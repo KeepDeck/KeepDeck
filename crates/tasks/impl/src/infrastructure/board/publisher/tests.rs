@@ -145,7 +145,10 @@ async fn a_page_that_subscribes_is_told_the_life_all_over_and_carried_on_from_th
     publishing.await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
+/// On one thread with time stopped: the clock moves only once every task is
+/// idle, so a pause after a change comes after the publisher has dealt with
+/// it — what it did not send, it will not.
+#[tokio::test(start_paused = true)]
 async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_page() {
     let (facts, receiver) = watch::channel(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1, recovering: false });
     let first = Arc::new(Heard::default());
@@ -153,7 +156,7 @@ async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_pa
     let publishing = tokio::spawn(publish_store(receiver, Arc::clone(&hub)));
     heard_up_to(&first, 1).await;
     facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1, recovering: true });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!(first.all().len(), 1, "a recovery opening is no change of the store's code");
     facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Writable }, generation: 1, recovering: false });
     heard_up_to(&first, 2).await;

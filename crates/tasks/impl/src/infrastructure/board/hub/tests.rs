@@ -23,6 +23,25 @@ fn gone(life: u64) -> Published {
 }
 
 #[test]
+fn the_epoch_moves_on_only_once_the_new_page_is_in_place() {
+    let hub = Arc::new(Hub::default());
+    let page = Arc::new(Page { hub: Arc::downgrade(&hub), heard: Mutex::new(Vec::new()) });
+    let mut epoch = hub.epoch();
+    epoch.mark_unchanged();
+    // A send in flight holds the channel: the page cannot be put in place.
+    let held = lock(&hub.channel);
+    let subscribing = std::thread::spawn({
+        let hub = Arc::clone(&hub);
+        move || hub.subscribe(page)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!epoch.has_changed().unwrap(), "a publisher woken now would send to the old page");
+    drop(held);
+    subscribing.join().unwrap();
+    assert!(epoch.has_changed().unwrap());
+}
+
+#[test]
 fn what_is_sent_goes_to_the_page_subscribed_now_and_with_none_nowhere() {
     let hub = Arc::new(Hub::default());
     hub.send(gone(1));
