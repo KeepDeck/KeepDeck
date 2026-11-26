@@ -2810,6 +2810,7 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
+ "keepdeck-purity",
  "log",
  "serde",
  "serde_json",
@@ -2827,6 +2828,10 @@ dependencies = [
  "libc",
  "portable-pty",
 ]
+
+[[package]]
+name = "keepdeck-purity"
+version = "0.1.0"
 
 [[package]]
 name = "keepdeck-tasks"
