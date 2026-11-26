@@ -42,7 +42,7 @@ pub fn board(next_id: u64, tasks: Vec<Arc<Task>>, relations: Vec<TaskRelation>) 
         if !is_task_uid(&relation.from) || !is_task_uid(&relation.to) || relation.from == relation.to {
             return Err(fault("its ends"));
         }
-        if relation.at < 0 {
+        if !exact(relation.at) {
             return Err(fault("its time"));
         }
         if !seen.insert((name, relation.from.as_str(), relation.to.as_str())) {
@@ -75,20 +75,27 @@ fn task_fault(task: &Task) -> Option<&'static str> {
     if task.team_id.is_empty() {
         return Some("team");
     }
-    if task.created < 0 || task.updated < 0 {
+    if !exact(task.created) || !exact(task.updated) {
         return Some("created/updated");
     }
     // The brief's versions are 1, 2, … up to the one before the current.
     if task.body_v < 1 || task.briefs.len() != task.body_v as usize - 1 || task.briefs.iter().zip(1..).any(|(brief, v)| brief.v != v) {
         return Some("brief versions");
     }
-    if task.comments.iter().any(|comment| comment.at < 0) {
+    if task.comments.iter().any(|comment| !exact(comment.at) || comment.n > COUNTER_MAX) {
         return Some("comments");
     }
-    if task.log.iter().any(|entry| entry.at < 0) {
+    if task.log.iter().any(|entry| !exact(entry.at)) {
         return Some("log");
     }
     None
+}
+
+/// Whether `value` is a count or a time the page reads exactly: not below
+/// zero, and not past 2^53 − 1. (A brief's version is narrower by its type,
+/// which no board with that many versions could reach.)
+fn exact(value: i64) -> bool {
+    u64::try_from(value).is_ok_and(|value| value <= COUNTER_MAX)
 }
 
 /// The number in a key known to be `task-N`; a number too long for one is

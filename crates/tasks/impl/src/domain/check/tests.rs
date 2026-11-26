@@ -39,6 +39,19 @@ fn a_task_whose_field_does_not_fit_is_named_by_its_key_and_field() {
     for (task, said) in cases {
         assert_eq!(read(2, vec![task], vec![]).unwrap_err(), said);
     }
+    // Past what the page reads exactly is no count or time either.
+    let past = COUNTER_MAX as i64 + 1;
+    let beyond = [
+        (Task { created: past, ..task("task-1") }, "task-1: created/updated"),
+        (Task { comments: vec![TaskComment { n: COUNTER_MAX + 1, at: 1, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
+        (Task { comments: vec![TaskComment { n: 1, at: past, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
+        (Task { log: vec![TaskLogEntry { at: past, from: "lead".into(), field: TaskField::Status.into(), was: None, now: None }], ..task("task-1") }, "task-1: log"),
+    ];
+    for (task, said) in beyond {
+        assert_eq!(read(2, vec![task], vec![]).unwrap_err(), said);
+    }
+    let at_the_edge = Task { created: COUNTER_MAX as i64, updated: COUNTER_MAX as i64, ..task("task-1") };
+    assert!(read_ok(2, vec![at_the_edge], vec![]), "2^53 − 1 itself is read exactly");
     let versions = Task { body_v: 3, briefs: vec![TaskBrief { v: 1, body: "a".into() }, TaskBrief { v: 2, body: "b".into() }], ..task("task-1") };
     assert!(read_ok(2, vec![versions], vec![]), "every version before the current one");
 }
@@ -65,6 +78,7 @@ fn a_link_that_cannot_be_is_named_by_its_kind_and_ends() {
     assert!(fault(vec![link(RelationTag::Known(RelationKind::Blocks), "uid-task-1", "not a uid")]).ends_with("its ends"));
     assert!(fault(vec![relation(RelationKind::Blocks, "task-1", "task-1")]).ends_with("its ends"));
     assert!(fault(vec![TaskRelation { at: -1, ..relation(RelationKind::Blocks, "task-1", "task-2") }]).ends_with("its time"));
+    assert!(fault(vec![TaskRelation { at: COUNTER_MAX as i64 + 1, ..relation(RelationKind::Blocks, "task-1", "task-2") }]).ends_with("its time"));
     let twice = relation(RelationKind::Blocks, "task-1", "task-2");
     assert!(fault(vec![twice.clone(), twice]).ends_with("a repeat of another link"));
     let two_epics = vec![relation(RelationKind::ChildOf, "task-1", "task-3"), relation(RelationKind::ChildOf, "task-1", "task-2")];

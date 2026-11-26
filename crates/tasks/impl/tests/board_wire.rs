@@ -114,6 +114,11 @@ fn a_board_read_that_does_not_hold_together_is_said_so() {
         Err(LoadFault::Inconsistent { detail }) => detail,
         other => panic!("held: {other:?}"),
     };
+    // Labels a hand edit left are read the way the board keeps them.
+    let mut edited = stored.clone();
+    edited.tasks[0].labels = vec!["UI".into(), " bug ".into(), "ui".into()];
+    let read = loaded(edited).expect("labels a hand edit left are read, not refused");
+    assert_eq!(read.board.find("task-1").unwrap().labels, ["bug", "ui"]);
     let mut bad = stored.clone();
     bad.tasks[0].status = "bogus".into();
     assert_eq!(fault(bad), "task-1: status \"bogus\"");
