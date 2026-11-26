@@ -16,7 +16,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use keepdeck_tasks::{Applied, ChangeSet, LegacyBoard, Store, StoreError};
+use keepdeck_tasks::infrastructure::store::{self as tasks_db, Applied, ChangeSet, LegacyBoard, Store, StoreError};
 use sha2::{Digest, Sha256};
 
 use crate::forgotten::{Gate, Source};
@@ -237,7 +237,7 @@ fn remove_files(root: &Path, workspace_id: &str) -> Result<(), String> {
 /// done; anything stored goes under the claim, taken for the drop.
 fn drop_while_off(root: &Path, workspace_id: &str) -> Result<(), String> {
     let stands = |path: PathBuf| fs::symlink_metadata(path).is_ok();
-    let database = stands(root.join(keepdeck_tasks::db::DB_FILE));
+    let database = stands(root.join(tasks_db::db::DB_FILE));
     if !database && !stands(root.join("ws").join(workspace_id)) {
         return Ok(());
     }
@@ -367,7 +367,7 @@ mod tests {
     }
 
     fn new_board(request: &str, workspace: &str, team: Option<&str>) -> ChangeSet {
-        let task = keepdeck_tasks::TaskWrite {
+        let task = tasks_db::TaskWrite {
             uid: format!("u-{request}"),
             board_pos: 0,
             team_id: team.map(str::to_owned),
@@ -390,7 +390,7 @@ mod tests {
         };
         ChangeSet {
             request_id: request.into(),
-            boards: vec![keepdeck_tasks::BoardChange {
+            boards: vec![tasks_db::BoardChange {
                 board: format!("b-{workspace}"),
                 workspace: Some(workspace.into()),
                 expected_rev: 0,
@@ -454,7 +454,7 @@ mod tests {
         on.enable(&root).unwrap();
         put(&dir, "ws-1", "{}");
         on.disable();
-        assert!(root.join(keepdeck_tasks::db::DB_FILE).is_file());
+        assert!(root.join(tasks_db::db::DB_FILE).is_file());
         off.drop_workspace("ws-1", &root).unwrap();
         assert!(!root.join("ws/ws-1").exists());
         off.enable(&root).expect("the drop let its claim go");
@@ -477,7 +477,7 @@ mod tests {
     fn enabling_opens_the_database_beside_the_files_and_is_idempotent() {
         let (dir, store) = enabled_store();
         store.enable(&dir.path().join("tasks")).expect("second enable");
-        assert!(matches!(store.with_db(|db| db.status()).unwrap(), keepdeck_tasks::StoreStatus::Ready { .. }));
+        assert!(matches!(store.with_db(|db| db.status()).unwrap(), tasks_db::StoreStatus::Ready { .. }));
         assert!(dir.path().join("tasks/tasks.db").is_file());
     }
 

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use diesel::prelude::*;
 use diesel::sql_types::Text;
 
-use crate::db;
-use crate::error::{Result, StoreError};
+use super::db;
+use super::error::{Result, StoreError};
 
 pub const BACKUP_DIR: &str = "backups";
 pub const BACKUPS_KEPT: usize = 3;

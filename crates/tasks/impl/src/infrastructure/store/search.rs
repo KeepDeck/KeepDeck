@@ -8,9 +8,9 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 
-use crate::error::Result;
-use crate::model::SearchHit;
-use crate::schema::{fts_docs, tasks};
+use super::error::Result;
+use super::model::SearchHit;
+use super::schema::{fts_docs, tasks};
 
 /// The task's own document — its title and brief as they are now.
 pub fn index_task(conn: &mut SqliteConnection, uid: &str, title: &str, body: &str) -> Result<()> {

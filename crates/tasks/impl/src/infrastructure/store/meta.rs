@@ -3,8 +3,8 @@
 
 use diesel::prelude::*;
 
-use crate::error::Result;
-use crate::schema::meta;
+use super::error::Result;
+use super::schema::meta;
 
 pub fn get(conn: &mut SqliteConnection, key: &str) -> Result<Option<String>> {
     Ok(meta::table.find(key).select(meta::value).first(conn).optional()?)

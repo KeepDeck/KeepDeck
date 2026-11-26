@@ -5,7 +5,7 @@
 
 use diesel::prelude::*;
 
-use crate::schema::*;
+use super::schema::*;
 
 #[derive(Queryable, Selectable, Insertable, AsChangeset, Debug, Clone, PartialEq)]
 #[diesel(table_name = boards, check_for_backend(diesel::sqlite::Sqlite))]

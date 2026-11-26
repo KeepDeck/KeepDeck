@@ -2,7 +2,7 @@
 name = "keepdeck-tasks"
 version = "0.1.0"
 edition = "2021"
-description = "The task board's store: one SQLite database for every board, the sole truth of the tracker."
+description = "The task board: its store, one SQLite database for every board and the sole truth of the tracker, as its infrastructure."
 
 [dependencies]
 diesel = { version = "2.3", default-features = false, features = ["sqlite", "with-deprecated", "returning_clauses_for_sqlite_3_35"] }

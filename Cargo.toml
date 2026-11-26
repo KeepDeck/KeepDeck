@@ -9,7 +9,7 @@ members = [
     "crates/keepdeck-pty",
     "crates/keepdeck-git",
     "crates/keepdeck-index",
-    "crates/keepdeck-tasks",
+    "crates/tasks/impl",
     "crates/keepdeck-usage",
     "crates/keepdeck-voice",
 ]

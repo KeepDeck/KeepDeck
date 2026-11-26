@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use keepdeck_tasks::*;
+use keepdeck_tasks::infrastructure::store::*;
 
 fn task(uid: &str, key: &str) -> StoredTask {
     StoredTask {

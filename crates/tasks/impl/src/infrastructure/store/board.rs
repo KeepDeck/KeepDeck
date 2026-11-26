@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 use diesel::prelude::*;
 
-use crate::error::{Result, StoreError};
-use crate::model::*;
-use crate::rows::*;
-use crate::schema::*;
-use crate::search;
+use super::error::{Result, StoreError};
+use super::model::*;
+use super::rows::*;
+use super::schema::*;
+use super::search;
 
 /// How many applied requests are remembered for answering a repeat.
 const REQUESTS_KEPT: i64 = 500;

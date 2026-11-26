@@ -12,7 +12,7 @@ use tauri::State;
 pub use store::TasksStore;
 use store::now_ms;
 
-use keepdeck_tasks::{
+use keepdeck_tasks::infrastructure::store::{
     Applied, ChangeSet, LegacyBoard, MigrationSource, MigrationState, SearchHit, StoreError, StoreStatus, StoredBoard,
 };
 

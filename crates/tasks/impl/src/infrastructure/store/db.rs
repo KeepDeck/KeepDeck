@@ -10,7 +10,7 @@ use diesel::sql_types::Text;
 use diesel::migration::MigrationSource;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use crate::error::{Result, StoreError};
+use super::error::{Result, StoreError};
 
 pub const DB_FILE: &str = "tasks.db";
 
@@ -132,7 +132,7 @@ fn migrate(conn: &mut SqliteConnection) -> Result<()> {
 /// What a step's failure is: the disk's or another opener's, as the one
 /// classification says (`error::classify`), or the step's own.
 fn step_failure(migration: &str, detail: &str) -> StoreError {
-    match crate::error::classify(detail) {
+    match super::error::classify(detail) {
         outside @ (StoreError::Busy | StoreError::DiskFull | StoreError::Io { .. } | StoreError::Corrupt { .. }) => outside,
         _ => StoreError::MigrationFailed { migration: migration.to_string(), detail: detail.to_string() },
     }

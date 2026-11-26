@@ -8,12 +8,12 @@
 
 use diesel::prelude::*;
 
-use crate::error::{Result, StoreError};
-use crate::meta;
-use crate::model::StoredBoard;
-use crate::rows::*;
-use crate::schema::*;
-use crate::search;
+use super::error::{Result, StoreError};
+use super::meta;
+use super::model::StoredBoard;
+use super::rows::*;
+use super::schema::*;
+use super::search;
 
 const STATE_KEY: &str = "migration";
 const SOURCE_PREFIX: &str = "migration_source:";
