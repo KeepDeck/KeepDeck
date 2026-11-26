@@ -254,6 +254,40 @@ impl Lives {
         let second_ready = step(&second_opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Board(Box::new(loaded)) });
         let mut second = vec![second_opened, second_ready];
         taken_and_saved(&mut second, change(1, "task-2", vec![TaskChange::Comment { body: "Waiting on the brief.".into() }]), 6);
+
+        // A rename whose write's outcome is lost until its caller is told it
+        // is not known to be saved; then refused with a conflict, the board
+        // read back without the task, another's write having taken it away:
+        // the rename is withdrawn, and the page told so.
+        let flight_of = |state: &State| {
+            let Stage::Ready(held) = &state.stage else { panic!("held: {:?}", state.stage) };
+            held.flight.clone().expect("a write in flight")
+        };
+        let wrote = |flight: &crate::domain::machine::Flight, outcome| Event::Wrote { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, outcome };
+        let mut state = step(second.last().expect("a state"), change(2, "task-2", vec![TaskChange::Title { to: "Review both briefs".into() }]));
+        second.push(state.clone());
+        for _ in 0..crate::domain::machine::UNKNOWNS_TOLD {
+            let flight = flight_of(&state);
+            state = step(&state, wrote(&flight, WriteOutcome::Unknown));
+            second.push(state.clone());
+            state = step(&state, Event::Resend { id: flight.id, attempt: flight.attempt });
+            second.push(state.clone());
+        }
+        state = step(&state, wrote(&flight_of(&state), WriteOutcome::Conflict));
+        second.push(state.clone());
+        let Stage::Ready(held) = &state.stage else { panic!("held: {:?}", state.stage) };
+        let owed = held.reread.expect("the board read back");
+        let first_task = std::sync::Arc::clone(held.confirmed.board.find("task-1").expect("the first task"));
+        let theirs = crate::domain::machine::LoadedBoard {
+            board: crate::domain::board::Board::new(3, vec![first_task], vec![]),
+            id: held.confirmed.id.clone(),
+            store_rev: 8,
+            landings: held.confirmed.landings.clone(),
+            receipt: Some("elsewhere".into()),
+        };
+        state = step(&state, Event::Reread { generation: owed.generation, attempt: owed.attempt, read: Read::Board(Box::new(theirs)) });
+        assert_eq!(state.notices.len(), 1, "the rename withdrawn");
+        second.push(state);
         Lives { lives: vec![first, second] }
     }
 
