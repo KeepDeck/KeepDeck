@@ -10,11 +10,13 @@ import type { CappedField } from "./generated/tasks/CappedField";
 import type { Hit } from "./generated/tasks/Hit";
 import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
 import type { Measure } from "./generated/tasks/Measure";
+import type { NotRead } from "./generated/tasks/NotRead";
 import type { Op } from "./generated/tasks/Op";
 import type { PageAnswer } from "./generated/tasks/PageAnswer";
 import type { PageRead } from "./generated/tasks/PageRead";
 import type { Published } from "./generated/tasks/Published";
 import type { TaskSearch } from "./generated/tasks/TaskSearch";
+import type { Unread } from "./generated/tasks/Unread";
 import type { Applied } from "./generated/tasks/Applied";
 import type { ChangeSet } from "./generated/tasks/ChangeSet";
 import type { LegacyBoard } from "./generated/tasks/LegacyBoard";
@@ -43,6 +45,18 @@ export async function tasksDisable(): Promise<void> {
 // ── The boards' machines (keepdeck-tasks): what they publish, what they are
 // asked and read. A refusal arrives as a code — `Unread`, `NotRead`, or an
 // `Asked` that says it — never a sentence.
+
+/** Whether a thrown value is a board's coded refusal to be opened. */
+export function isUnread(value: unknown): value is Unread {
+  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
+  return kind === "off" || kind === "refused" || kind === "unpublished";
+}
+
+/** Whether a thrown value is a read's coded refusal. */
+export function isNotRead(value: unknown): value is NotRead {
+  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
+  return kind === "board" || kind === "read" || kind === "store";
+}
 
 /** What the boards and the store publish, on one channel from now: every
  * board, and the store, tell this page their state all over. Once per page
