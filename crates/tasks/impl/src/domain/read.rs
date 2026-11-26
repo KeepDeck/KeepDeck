@@ -35,9 +35,9 @@ pub enum ReadRefusal {
     NotALabel { label: String },
     /// A log filter that names no field or link this build knows.
     UnknownField { field: String },
-    /// A revision mark above the store's count of the board: taken of a
-    /// database file no longer in place. Its marks are void; the list is
-    /// read again.
+    /// A revision mark above the store's count of the board: never given by
+    /// the row in place. The caller's marks are void: it reads the list
+    /// again and takes the revision its answer gives.
     MarkAhead {
         #[ts(type = "number")]
         mark: i64,
@@ -456,9 +456,10 @@ fn fields_of<'a>(entries: impl Iterator<Item = &'a TaskLogEntry>) -> Vec<LogFiel
 
 /// The tasks of `team` that changed after `mark`, read off `landings` — each
 /// task's, by uid — where the store's count of the board is `count`. The
-/// count only rises while one database file is in place, so a revision
-/// above it is a mark of another file — one restored or started empty
-/// since: refused, never answered as nothing changed.
+/// count only rises while the board's row lives, so a revision above it was
+/// never given by this row — one that went since, its file restored or
+/// started empty, the board forgotten, an import thrown away: refused,
+/// never answered as nothing changed.
 pub fn since(board: &Board, landings: &std::collections::BTreeMap<String, Landing>, count: i64, actor: &Actor, team: &str, mark: Mark) -> Result<Vec<Since>, ReadRefusal> {
     on_team(actor, team)?;
     if let Mark::Rev(rev) = mark {
