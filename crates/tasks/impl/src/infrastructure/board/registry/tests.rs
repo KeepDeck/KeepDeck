@@ -223,6 +223,19 @@ async fn a_board_read_before_the_move_holds_the_boards_moved_in() {
     assert_eq!(rows.iter().filter(|row| row.workspace.as_deref() == Some("ws-1")).count(), 1, "one row for the workspace");
 }
 
+/// The board of a store whose database is damaged answers at once that it
+/// cannot be read, saying why: what a person opening Tasks to restore meets.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_of_a_damaged_store_is_refused_as_unreadable_at_once() {
+    let world = world();
+    damaged(&world.base);
+    world.registry.enable().await.unwrap();
+    let asked = tokio::time::timeout(Duration::from_secs(5), world.registry.ask("ws-1", create("a"))).await.expect("answered");
+    let unreadable = matches!(&asked, Ok(Response::Replied(Answer::Refused { refusal: Refusal::Board(BoardRefusal::Unreadable { fault: crate::domain::machine::LoadFault::Failed { .. } }) })));
+    assert!(unreadable, "{asked:?}");
+    assert_eq!(opened(&world.registry, "ws-1").await, Ok(1), "and is shown so to the page");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_meeting_a_life_over_is_answered_by_the_next() {
     let world = world();

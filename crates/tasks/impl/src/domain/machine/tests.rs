@@ -186,6 +186,27 @@ fn a_board_not_read_under_a_failed_move_is_unreadable_for_it_until_a_move_is_und
 }
 
 #[test]
+fn a_board_under_a_store_not_ready_is_read_once_and_refused_never_left_waiting() {
+    for store in [Store::Damaged, Store::Missing, Store::TooNew] {
+        let opened = opened_under(store);
+        assert_eq!(work(&opened).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 0 })], "{store:?}: read, to be told why");
+        let refused = LoadFault::Failed { detail: "not ready".into() };
+        let (state, _) = step(&opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(refused) });
+        assert!(work(&state).into_iter().next().is_none(), "{store:?}: and not again until a new file");
+    }
+}
+
+#[test]
+fn a_board_unreadable_for_a_failed_move_is_read_once_its_store_reads_again_however_it_says_so() {
+    let (moved, _) = store_facts(&opened_under(MOVE_FAILED), WRITABLE, 1);
+    assert_eq!(moved.stage, Stage::Loading { attempt: 1 }, "the move went through between two facts");
+    assert_eq!(work(&moved).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 1 })]);
+    let (damaged, _) = store_facts(&opened_under(MOVE_FAILED), Store::Damaged, 1);
+    assert_eq!(damaged.stage, Stage::Loading { attempt: 1 }, "a store not ready says its own reason");
+    assert_eq!(work(&damaged).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 1 })]);
+}
+
+#[test]
 fn a_board_waiting_for_its_store_s_move_retires_at_once_and_is_forgotten() {
     let waiting = opened_under(PENDING);
     assert_eq!(step(&waiting, Event::Retire { generation: 1 }).0.stage, Stage::Done { why: Ended::Off });
