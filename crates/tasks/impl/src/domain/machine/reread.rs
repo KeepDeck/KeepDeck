@@ -3,6 +3,9 @@
 //! landed. Another's — the board is read again and every intent not yet
 //! written is decided again on it, in order, with its own time.
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::intent::{decide, rebind, Refusal};
 use super::write::{Fault, NotSaved, Phase};
 use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
@@ -33,11 +36,14 @@ pub struct Rereading {
 /// What became of an intent decided again that no longer passes, once its
 /// caller had already heard it was taken: its change is withdrawn, and the
 /// board says so.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
 pub struct Notice {
     /// Its number in this life of the board.
+    #[ts(type = "number")]
     pub id: u64,
     /// The revision the withdrawn change had made.
+    #[ts(type = "number")]
     pub rev: u64,
     pub refusal: Refusal,
 }
