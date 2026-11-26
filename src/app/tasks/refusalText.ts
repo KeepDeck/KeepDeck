@@ -96,6 +96,8 @@ export function storeErrorText(error: StoreError): string {
       return `the task database could not be brought to this KeepDeck's schema (step ${error.migration}): ${error.detail} — it is as it was, and a copy taken before the step is beside it`;
     case "forgotten":
       return "what this change was for is closed — nothing more is written for it";
+    case "stale":
+      return "the task database was replaced meanwhile — the board is read from the new one";
   }
 }
 

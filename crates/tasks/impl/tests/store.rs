@@ -877,6 +877,71 @@ fn a_restore_that_fails_on_the_way_leaves_the_damaged_store_as_it_was() {
     assert!(!dir.path().join("tasks.db.restoring").exists());
 }
 
+/// A store whose database was damaged after a backup of `b1`, opened again:
+/// what a restore is made on.
+fn damaged_with_backup(root: &Path) -> (Store, i64) {
+    let mut store = active_store(root);
+    let taken = backup_if_due(&mut store, 1).unwrap().unwrap();
+    drop(store);
+    std::fs::write(root.join("tasks.db"), b"garbage that is not sqlite at all, for sure").unwrap();
+    let _ = std::fs::remove_file(root.join("tasks.db-wal"));
+    (Store::open(root).unwrap(), taken.at)
+}
+
+#[test]
+fn each_file_put_in_place_is_another_generation_and_a_failed_replacement_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, at) = damaged_with_backup(dir.path());
+    assert_eq!(store.generation(), 1);
+    // The damaged file cannot be set aside: the checked copy is not put in.
+    let aside = dir.path().join("tasks.db.damaged-99");
+    std::fs::create_dir(&aside).unwrap();
+    std::fs::write(aside.join("in the way"), b"").unwrap();
+    assert!(matches!(store.restore_backup(at, 99), Err(StoreError::Io { .. })));
+    assert_eq!(store.generation(), 1, "the damaged file is still the one in place");
+    std::fs::remove_dir_all(&aside).unwrap();
+    store.restore_backup(at, 99).unwrap();
+    assert_eq!(store.generation(), 2);
+    drop(store);
+    std::fs::write(dir.path().join("tasks.db"), b"garbage that is not sqlite at all, for sure").unwrap();
+    let _ = std::fs::remove_file(dir.path().join("tasks.db-wal"));
+    let mut store = Store::open(dir.path()).unwrap();
+    store.start_empty(100).unwrap();
+    assert_eq!(store.generation(), 2, "as opened, then one start over");
+}
+
+#[test]
+fn a_call_made_for_a_file_since_replaced_is_refused_on_entry_and_nothing_lands() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, at) = damaged_with_backup(dir.path());
+    store.restore_backup(at, 99).unwrap();
+    let stale = StoreError::Stale { generation: 2 };
+    let write = change("r1", vec![board_change("b1", 0, 3, vec![])]);
+    assert_eq!(store.at(1).and_then(|store| store.apply(&write)).unwrap_err(), stale);
+    assert_eq!(store.at(1).and_then(|store| store.drop_workspace("ws-1")).unwrap_err(), stale);
+    assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale);
+    assert_eq!(store.at(3).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale, "nor a file not yet in place");
+    let kept = store.load("b1").unwrap();
+    assert_eq!((kept.rev, kept.tasks.len()), (0, 2), "nothing written, nothing deleted");
+    // Under the file in place, the same call goes through.
+    store.at(2).unwrap().apply(&write).unwrap();
+    assert_eq!(rev_of(&mut store, "b1"), 1);
+}
+
+#[test]
+fn the_store_s_connection_waits_for_the_disk_before_a_write_is_answered() {
+    use diesel::prelude::*;
+    #[derive(diesel::QueryableByName)]
+    struct Synchronous {
+        #[diesel(sql_type = diesel::sql_types::Integer)]
+        synchronous: i32,
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("tasks.db")).unwrap();
+    let mode: Vec<Synchronous> = diesel::sql_query("PRAGMA synchronous").load(&mut conn).unwrap();
+    assert_eq!(mode[0].synchronous, 2, "FULL");
+}
+
 #[test]
 fn a_restore_candidate_that_fails_its_check_is_removed_before_anything_moves() {
     let dir = tempfile::tempdir().unwrap();

@@ -52,6 +52,13 @@ pub enum StoreError {
     /// the pane writing it — is closed. Nothing more is written for it:
     /// never tried again.
     Forgotten,
+    /// The call was made for a file since replaced (a restore, a start
+    /// over): refused on entry, nothing done. The file now is of
+    /// `generation`.
+    Stale {
+        #[ts(type = "number")]
+        generation: u64,
+    },
 }
 
 impl StoreError {
@@ -82,6 +89,7 @@ impl std::fmt::Display for StoreError {
                 write!(f, "the task database could not be brought to this KeepDeck's schema (step {migration}): {detail}")
             }
             StoreError::Forgotten => write!(f, "what this change is for is closed; nothing more is written for it"),
+            StoreError::Stale { generation } => write!(f, "the task database was replaced meanwhile (now of generation {generation})"),
         }
     }
 }
