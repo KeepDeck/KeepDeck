@@ -12,6 +12,7 @@ use crate::domain::create::NewTask;
 use crate::domain::machine::{Intent, Op, Store as Standing, Writable};
 use crate::domain::model::Actor;
 use crate::infrastructure::base::testing::{base, Claims, Open};
+use crate::infrastructure::board::hub::Channel;
 
 /// A life's `Gone` the page holds, and the word that lets it go.
 type Hold = ((String, u64), std::sync::mpsc::Receiver<()>);
@@ -25,7 +26,7 @@ struct Page {
     hold: Mutex<Option<Hold>>,
 }
 
-impl Sink for Page {
+impl Channel for Page {
     fn send(&self, message: Published) {
         let held = {
             let mut hold = lock(&self.hold);
@@ -54,6 +55,13 @@ impl Page {
     fn heard(&self) -> Vec<Published> {
         lock(&self.heard).clone()
     }
+}
+
+/// A hub `page` is subscribed to.
+fn hub_of(page: Arc<dyn Channel>) -> Arc<Hub> {
+    let hub = Arc::new(Hub::default());
+    hub.subscribe(page);
+    hub
 }
 
 /// The lifecycle's facts, one stream per workspace.
@@ -86,7 +94,7 @@ struct World {
 fn world() -> World {
     let (dir, base, claims) = base();
     let (page, deck) = (Arc::new(Page::default()), Arc::new(Deck::default()));
-    let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), page.clone(), deck.clone());
+    let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), hub_of(page.clone()), deck.clone());
     World { _dir: dir, base, claims, registry, page, deck }
 }
 
@@ -208,6 +216,7 @@ async fn a_new_life_starts_only_once_the_last_is_let_go_and_reads_what_it_wrote(
     let of_life = |message: &Published| match message {
         Published::Board { life, .. } | Published::Withdrawn { life, .. } | Published::Gone { life, .. } => *life,
         Published::Delta(delta) => delta.life,
+        Published::Store { .. } => unreachable!("no store's publisher here"),
     };
     assert!(heard[..gone].iter().all(|message| of_life(message) == 1), "{heard:?}");
     assert!(gone < first_of_next, "every message of a life before its Gone, and its Gone before the next: {heard:?}");
@@ -304,7 +313,7 @@ struct Breaking {
     heard: Mutex<Vec<Published>>,
 }
 
-impl Sink for Breaking {
+impl Channel for Breaking {
     fn send(&self, message: Published) {
         if !self.broke.swap(true, Ordering::SeqCst) || self.always {
             panic!("the page broke its sender");
@@ -317,7 +326,7 @@ impl Sink for Breaking {
 async fn breaking(always: bool) -> (tempfile::TempDir, Base, Arc<Claims>, Registry, Arc<Breaking>) {
     let (dir, base, claims) = base();
     let page = Arc::new(Breaking { always, ..Breaking::default() });
-    let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), page.clone(), Arc::new(Deck::default()));
+    let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), hub_of(page.clone()), Arc::new(Deck::default()));
     registry.enable().await.unwrap();
     base.import(&[], &[]).unwrap();
     base.activate().unwrap();

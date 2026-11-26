@@ -15,7 +15,8 @@ use keepdeck_tasks::domain::change::TaskChange;
 use keepdeck_tasks::domain::machine::*;
 use keepdeck_tasks::domain::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus};
 use keepdeck_tasks::infrastructure::board::handler::Handler;
-use keepdeck_tasks::infrastructure::board::publisher::{publish, Published, Sink};
+use keepdeck_tasks::infrastructure::board::hub::{Channel, Hub};
+use keepdeck_tasks::infrastructure::board::publisher::{publish, Published};
 use keepdeck_tasks::infrastructure::board::{PendingCommands, PendingReplies, Requester};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -323,7 +324,7 @@ async fn a_forget_deletes_through_the_live_store_and_is_answered_once_the_file_i
 #[derive(Default)]
 struct Page(Mutex<Vec<Published>>);
 
-impl Sink for Page {
+impl Channel for Page {
     fn send(&self, message: Published) {
         self.0.lock().unwrap().push(message);
     }
@@ -348,7 +349,9 @@ async fn the_last_change_withdrawn_before_a_forget_reaches_the_page_though_only_
     let notices = board.machine().state().borrow().value.notices.clone();
     assert_eq!(notices.len(), 1);
     let page = Arc::new(Page::default());
-    publish(board.machine().state(), page.clone()).await;
+    let hub = Arc::new(Hub::default());
+    hub.subscribe(page.clone());
+    publish(board.machine().state(), hub).await;
     let ws = "ws-1".to_string();
     assert_eq!(*page.0.lock().unwrap(), [Published::Withdrawn { ws: ws.clone(), life: 1, notices }, Published::Gone { ws, life: 1 }]);
 }

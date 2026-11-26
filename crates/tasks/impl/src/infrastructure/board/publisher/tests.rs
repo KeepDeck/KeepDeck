@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use keepdeck_fsm_runtime::Runtime;
 
 use super::*;
-use crate::domain::machine::{update, work, BoardRefusal, CommandId, Event, Facts, Read, Refusal, Start, Store, Writable};
+use crate::domain::machine::{update, work, BoardRefusal, CommandId, Event, Facts, Read, Refusal, Start, Writable};
+use crate::infrastructure::board::hub::Channel;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
 use crate::infrastructure::board::port::StorePort;
@@ -17,7 +18,7 @@ use crate::infrastructure::board::{PendingCommands, PendingReplies};
 #[derive(Default)]
 struct Heard(Mutex<Vec<Published>>);
 
-impl Sink for Heard {
+impl Channel for Heard {
     fn send(&self, message: Published) {
         self.0.lock().unwrap().push(message);
     }
@@ -26,6 +27,13 @@ impl Sink for Heard {
 impl Heard {
     fn all(&self) -> Vec<Published> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// A hub `self` is the page of.
+    fn hub(self: &Arc<Heard>) -> Arc<Hub> {
+        let hub = Arc::new(Hub::default());
+        hub.subscribe(self.clone());
+        hub
     }
 }
 
@@ -100,8 +108,64 @@ fn lines(messages: &[Published]) -> Vec<String> {
             Published::Delta(delta) => format!("delta {}-{}{}", delta.from, delta.to, if delta.retiring { " retiring" } else { "" }),
             Published::Withdrawn { notices, .. } => format!("withdrawn {:?}", notices.iter().map(|notice| notice.id).collect::<Vec<_>>()),
             Published::Gone { .. } => "gone".into(),
+            Published::Store { store } => format!("store {store:?}"),
         })
         .collect()
+}
+
+/// Waits until `heard` holds `count` messages.
+async fn heard_up_to(heard: &Heard, count: usize) {
+    let start = std::time::Instant::now();
+    while heard.all().len() < count {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", lines(&heard.all()));
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_subscribes_is_told_the_life_all_over_and_carried_on_from_there() {
+    let (states, receiver) = watch::channel(at(1, ready()));
+    let first = Arc::new(Heard::default());
+    let hub = first.hub();
+    let publishing = tokio::spawn(publish(receiver, Arc::clone(&hub)));
+    heard_up_to(&first, 1).await;
+    states.send_replace(at(2, made(&ready(), "first")));
+    heard_up_to(&first, 2).await;
+    let second = Arc::new(Heard::default());
+    hub.subscribe(second.clone());
+    heard_up_to(&second, 1).await;
+    let restarted = second.all();
+    let Some(Published::Board { version: 2, stage: BoardStage::Ready { board }, .. }) = restarted.first() else { panic!("{:?}", lines(&restarted)) };
+    assert_eq!(board.tasks.len(), 1, "the board whole, as it stands");
+    states.send_replace(at(3, made(&made(&ready(), "first"), "second")));
+    heard_up_to(&second, 2).await;
+    assert_eq!(lines(&second.all()), ["board 2 ready", "delta 2-3"], "carried on from the view it was given");
+    assert_eq!(lines(&first.all()), ["board 1 ready", "delta 1-2"], "the old page hears no more");
+    drop(states);
+    publishing.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_page() {
+    let (facts, receiver) = watch::channel(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1, recovering: false });
+    let first = Arc::new(Heard::default());
+    let hub = first.hub();
+    let publishing = tokio::spawn(publish_store(receiver, Arc::clone(&hub)));
+    heard_up_to(&first, 1).await;
+    facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1, recovering: true });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(first.all().len(), 1, "a recovery opening is no change of the store's code");
+    facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Writable }, generation: 1, recovering: false });
+    heard_up_to(&first, 2).await;
+    assert_eq!(lines(&first.all()), ["store Ready { writable: Pending }", "store Ready { writable: Writable }"], "what is no store's code is not told");
+    let second = Arc::new(Heard::default());
+    hub.subscribe(second.clone());
+    heard_up_to(&second, 1).await;
+    assert_eq!(lines(&second.all()), ["store Ready { writable: Writable }"]);
+    let json = serde_json::to_value(Published::Store { store: Store::Ready { writable: Writable::Failed } }).unwrap();
+    assert_eq!(json, serde_json::json!({ "kind": "store", "store": { "kind": "ready", "writable": "failed" } }));
+    drop(facts);
+    publishing.await.unwrap();
 }
 
 /// `state` with a task made by the person.
@@ -181,7 +245,7 @@ async fn a_life_seen_only_at_its_end_tells_its_changes_withdrawn_and_then_that_i
     let (states, receiver) = watch::channel(at(1, ready()));
     states.send_replace(at(4, with_notices(done(), &[1])));
     let heard = Arc::new(Heard::default());
-    publish(receiver, heard.clone()).await;
+    publish(receiver, heard.hub()).await;
     assert_eq!(heard.all(), [withdrawn(&[1]), GONE()], "no board to show, and the change withdrawn told all the same");
     drop(states);
 }
@@ -190,7 +254,7 @@ async fn a_life_seen_only_at_its_end_tells_its_changes_withdrawn_and_then_that_i
 async fn a_life_whose_machine_is_gone_without_its_end_is_gone_all_the_same() {
     let (states, receiver) = watch::channel(at(1, ready()));
     let heard = Arc::new(Heard::default());
-    let publishing = tokio::spawn(publish(receiver, heard.clone()));
+    let publishing = tokio::spawn(publish(receiver, heard.hub()));
     tokio::task::yield_now().await;
     states.send_replace(at(2, with_notices(ready(), &[1])));
     drop(states);
@@ -212,7 +276,7 @@ async fn a_running_board_is_published_until_its_life_ends_and_gone_is_the_last_w
     let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
     let machine = Runtime::start(State::start(Start::Open, "ws-1", 1, "run-1", facts), update, work, handler);
     let heard = Arc::new(Heard::default());
-    let publishing = tokio::spawn(publish(machine.state(), heard.clone()));
+    let publishing = tokio::spawn(publish(machine.state(), heard.hub()));
     let mut states = machine.state();
     states.wait_for(|at| matches!(at.value.stage, Stage::Ready(_))).await.unwrap();
     machine.send(Event::Retire { generation: base.generation() });

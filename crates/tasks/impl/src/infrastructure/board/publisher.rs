@@ -26,8 +26,10 @@ use tokio::sync::watch;
 use ts_rs::TS;
 
 use super::delta::{Changes, Shown, Snapshot};
+use super::hub::Hub;
 use crate::domain::board::Board;
-use crate::domain::machine::{LoadFault, Notice, Saving, Stage, State};
+use crate::domain::machine::{LoadFault, Notice, Saving, Stage, State, Store};
+use crate::infrastructure::base::BaseFacts;
 
 /// What the tasks publish on their one channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -62,6 +64,10 @@ pub enum Published {
         #[ts(type = "number")]
         life: u64,
     },
+    /// The store as its facts say: read while the boards are on — before the
+    /// first turn-on the facts are no store's yet, and after a turn-off they
+    /// are the last known. It says nothing of the switch.
+    Store { store: Store },
 }
 
 /// Where a board's life stands, as the page shows it: whole, in a stage
@@ -105,20 +111,16 @@ pub struct Delta {
     pub changes: Changes,
 }
 
-/// Where the tasks' messages go: to the page, while one listens. Sending
-/// neither waits nor fails — with nobody listening a message is dropped — so
-/// a board's life ends whether or not a page hears it. Messages reach the
-/// page in the order their sends returned, whichever task made them: one
-/// life's last comes before the next life's first.
-pub trait Sink: Send + Sync {
-    fn send(&self, message: Published);
-}
-
 /// Publishes one board's life from its machine's `states`, until the life
 /// is over — the machine at `Done`, or gone — and then that it is gone.
-/// Returns once `Gone` is handed to `sink`: only then may the instance be
-/// let go, so a message of the life never comes after it.
-pub async fn publish(mut states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>) {
+/// A page subscribing meanwhile is told the life all over, its board
+/// whole. Returns once `Gone` is handed to `hub`: only then may the instance
+/// be let go, so a message of the life never comes after it.
+pub async fn publish(mut states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
+    // Taken before the first word: a page that subscribes after it is told
+    // over again.
+    let mut epoch = hub.epoch();
+    epoch.mark_unchanged();
     let mut sent = {
         let at = states.borrow();
         Sent::of(&at.value)
@@ -131,13 +133,54 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>
             (Seen::of(&at, sent.notice), matches!(at.value.stage, Stage::Done { .. }))
         };
         for message in sent.next(seen) {
-            sink.send(message);
+            hub.send(message);
         }
-        if over || states.changed().await.is_err() {
+        if over {
             break;
         }
+        tokio::select! {
+            changed = states.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            // The hub holds its sender as long as this holds the hub.
+            // The view started over with the state as it is now.
+            _ = epoch.changed() => {
+                epoch.mark_unchanged();
+                sent.start_over();
+            }
+        }
     }
-    sink.send(Published::Gone { ws: sent.ws, life: sent.life });
+    hub.send(Published::Gone { ws: sent.ws, life: sent.life });
+}
+
+/// Tells the page the store as its `facts` say: at once, at each change of
+/// it, and all over to a page that subscribes — the one sender of it, so
+/// no older word lands after a newer. Ends with the base.
+pub async fn publish_store(mut facts: watch::Receiver<BaseFacts>, hub: Arc<Hub>) {
+    let mut epoch = hub.epoch();
+    epoch.mark_unchanged();
+    let mut told = None;
+    loop {
+        let store = facts.borrow_and_update().store;
+        if told != Some(store) {
+            hub.send(Published::Store { store });
+            told = Some(store);
+        }
+        tokio::select! {
+            changed = facts.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            // The hub holds its sender as long as this holds the hub.
+            _ = epoch.changed() => {
+                epoch.mark_unchanged();
+                told = None;
+            }
+        }
+    }
 }
 
 /// What the publisher takes of a state under its borrow.
@@ -206,6 +249,13 @@ struct Sent {
 impl Sent {
     fn of(state: &State) -> Sent {
         Sent { ws: state.ws.clone(), life: state.life, version: 0, stage: None, shown: None, notice: 0 }
+    }
+
+    /// A new page, which holds nothing of the life: the next word starts its
+    /// view over. Changes withdrawn before it came are not told again.
+    fn start_over(&mut self) {
+        self.stage = None;
+        self.shown = None;
     }
 
     /// What to send of `seen`: the view started over when it shows another

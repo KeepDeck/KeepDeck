@@ -15,7 +15,8 @@ use tokio::task::JoinHandle;
 
 use super::handler::Handler;
 use super::port::StorePort;
-use super::publisher::{publish, Published, Sink};
+use super::hub::Hub;
+use super::publisher::{publish, Published};
 use super::{PendingCommands, PendingReplies, Requester};
 use crate::domain::machine::{update, work, Answer, AskId, BoardRefusal, CommandId, Event, Facts, Forgot, Refusal, Stage, Start, State};
 use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence, Recovering};
@@ -55,7 +56,7 @@ struct Shared {
     /// The app's run, which a board's writes are named in.
     run: String,
     fence: Arc<dyn Fence>,
-    sink: Arc<dyn Sink>,
+    hub: Arc<Hub>,
     workspaces: Arc<dyn Workspaces>,
     /// One turn-on or turn-off at a time: a turn-on comes after the boards
     /// a turn-off let go.
@@ -92,10 +93,10 @@ impl Instance {
 }
 
 impl Registry {
-    pub fn new(base: Base, run: impl Into<String>, fence: Arc<dyn Fence>, sink: Arc<dyn Sink>, workspaces: Arc<dyn Workspaces>) -> Registry {
+    pub fn new(base: Base, run: impl Into<String>, fence: Arc<dyn Fence>, hub: Arc<Hub>, workspaces: Arc<dyn Workspaces>) -> Registry {
         let switching = tokio::sync::Mutex::new(());
         let alive = watch::Sender::new(());
-        Registry(Arc::new(Shared { base, run: run.into(), fence, sink, workspaces, switching, boards: Mutex::default(), alive }))
+        Registry(Arc::new(Shared { base, run: run.into(), fence, hub, workspaces, switching, boards: Mutex::default(), alive }))
     }
 
     /// What the board of `ws` answers the ask `make` makes, once it is past
@@ -213,7 +214,7 @@ impl Registry {
         ];
         let (release, released) = watch::channel(false);
         let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release };
-        tokio::spawn(ending.run(machine.state(), Arc::clone(&shared.sink)));
+        tokio::spawn(ending.run(machine.state(), Arc::clone(&shared.hub)));
         let board = Instance { asks: Requester::new(machine.clone(), replies, AskId), commands: Commands::new(machine, commands, CommandId), released };
         boards.live.insert(ws.to_string(), board.clone());
         Ok(board)
@@ -276,11 +277,11 @@ impl Ending {
     /// publisher that broke on the way has the page told the life is gone for
     /// it; the life itself goes on to its end — its board still answers, and
     /// a turn-off retires it — and only then is it let go, by the drop.
-    async fn run(self, states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>) {
+    async fn run(self, states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
         let mut end = states.clone();
-        if tokio::spawn(publish(states, Arc::clone(&sink))).await.is_err() {
+        if tokio::spawn(publish(states, Arc::clone(&hub))).await.is_err() {
             let gone = Published::Gone { ws: self.ws.clone(), life: self.life };
-            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| sink.send(gone)));
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| hub.send(gone)));
             let _ = end.wait_for(|at| matches!(at.value.stage, Stage::Done { .. })).await;
         }
     }

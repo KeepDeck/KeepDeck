@@ -5,6 +5,7 @@
 
 pub mod delta;
 pub mod handler;
+pub mod hub;
 pub mod port;
 pub mod publisher;
 pub mod registry;

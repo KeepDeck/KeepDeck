@@ -15,6 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
+use serde::Serialize;
+use ts_rs::TS;
 
 use super::board::Board;
 use super::create::NotCarried;
@@ -34,7 +36,9 @@ pub struct AskId(pub u64);
 
 /// Whether the store takes writes for the generation it is in: a recovered
 /// file is not written to until its boards have moved in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
 pub enum Writable {
     /// Its boards are still being moved in.
     Pending,
@@ -44,7 +48,9 @@ pub enum Writable {
 }
 
 /// The store as the board last heard of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
 pub enum Store {
     Ready { writable: Writable },
     Damaged,

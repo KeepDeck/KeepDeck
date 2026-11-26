@@ -2,8 +2,9 @@
 import type { BoardStage } from "./BoardStage";
 import type { Delta } from "./Delta";
 import type { Notice } from "./Notice";
+import type { Store } from "./Store";
 
 /**
  * What the tasks publish on their one channel.
  */
-export type Published = { "kind": "board", ws: string, life: number, version: number, stage: BoardStage, } | { "kind": "delta" } & Delta | { "kind": "withdrawn", ws: string, life: number, notices: Array<Notice>, } | { "kind": "gone", ws: string, life: number, };
+export type Published = { "kind": "board", ws: string, life: number, version: number, stage: BoardStage, } | { "kind": "delta" } & Delta | { "kind": "withdrawn", ws: string, life: number, notices: Array<Notice>, } | { "kind": "gone", ws: string, life: number, } | { "kind": "store", store: Store, };
