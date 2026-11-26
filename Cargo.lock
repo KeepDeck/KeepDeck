@@ -2728,7 +2728,6 @@ dependencies = [
  "image",
  "infer",
  "keepdeck-env",
- "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-git",
  "keepdeck-index",
