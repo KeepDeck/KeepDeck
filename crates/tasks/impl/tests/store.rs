@@ -911,6 +911,21 @@ fn each_file_put_in_place_is_another_generation_and_a_failed_replacement_is_none
 }
 
 #[test]
+fn a_file_put_in_place_that_does_not_open_is_another_generation_still() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, at) = damaged_with_backup(dir.path());
+    // A backup that passes its check but cannot be opened for writing: its
+    // copy keeps the mode, moves in, and does not open.
+    let backup = backup::verified(&dir.path().join(backup::BACKUP_DIR)).unwrap().into_iter().find(|b| b.at == at).unwrap();
+    std::fs::set_permissions(&backup.path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(store.restore_backup(at, 99).is_err(), "put in place, not opened");
+    assert!(dir.path().join("tasks.db.damaged-99").exists(), "the damaged file went aside");
+    assert_eq!(store.generation(), 2);
+    assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), StoreError::Stale { generation: 2 });
+}
+
+#[test]
 fn a_call_made_for_a_file_since_replaced_is_refused_on_entry_and_nothing_lands() {
     let dir = tempfile::tempdir().unwrap();
     let (mut store, at) = damaged_with_backup(dir.path());

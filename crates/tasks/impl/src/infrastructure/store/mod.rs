@@ -320,10 +320,16 @@ impl Store {
         }
     }
 
+    /// What is in place goes aside, then the checked candidate moves in.
+    /// From the moment the old file is set aside, what is in place is not
+    /// the file a call was computed for — even when a failure moves it back,
+    /// or the new one does not open: the count grows then, once. A count
+    /// too high costs a board a read; one too low would let a call land on
+    /// a file it was not computed for.
     fn replace_with(&mut self, staged: &Path, now_ms: i64) -> Result<()> {
-        db::replace(&self.db_path(), staged, now_ms)?;
-        // Another file is in place, whether or not it opens.
+        let aside = db::set_aside(&self.db_path(), now_ms)?;
         self.generation += 1;
+        db::place(&self.db_path(), staged, &aside)?;
         match db::open(&self.db_path()) {
             Ok(conn) => {
                 self.state = State::Open { conn, writes: 1, backed_up: 0 };

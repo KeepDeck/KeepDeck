@@ -219,13 +219,12 @@ pub fn copy_durably(from: &Path, to: &Path) -> Result<()> {
     copied.map_err(|e| StoreError::Io { detail: format!("copying {}: {e}", from.display()) })
 }
 
-/// Put a checked candidate in the database's place: what is there goes
-/// aside first, then the candidate moves in. Either both happen or the
-/// files are as they were.
-pub fn replace(path: &Path, staged: &Path, now_ms: i64) -> Result<()> {
-    let aside = set_aside(path, now_ms)?;
+/// Put a checked candidate in the place of the database already set
+/// `aside` (`set_aside`). It moves in, or the database set aside moves
+/// back — as far as the disk lets it.
+pub fn place(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
     if let Err(e) = move_files(staged, path) {
-        if let Err(back) = move_files(&aside, path) {
+        if let Err(back) = move_files(aside, path) {
             log::error!("tasks: the database stays at {} — moving it back failed: {back}", aside.display());
         }
         remove_files(staged);
