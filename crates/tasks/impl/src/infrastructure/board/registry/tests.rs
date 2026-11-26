@@ -358,7 +358,9 @@ async fn a_life_is_told_released_only_together_with_its_entry_taken_out() {
         move || {
             let _boards = lock(&registry.0.boards);
             taken.send(()).unwrap();
-            let _ = wait.recv();
+            // Lets go by itself in the end: where the life's end holds the
+            // only worker, the test then fails rather than hangs.
+            let _ = wait.recv_timeout(Duration::from_secs(5));
         }
     });
     held.recv().unwrap();
