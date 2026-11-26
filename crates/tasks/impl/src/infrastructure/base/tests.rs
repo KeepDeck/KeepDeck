@@ -303,10 +303,29 @@ impl Fence for Holding {
     }
 }
 
+/// A replacement that has the store's lock first replaces its file, and the
+/// boards retire after it under the new one — or wait for the recovery it
+/// opened to close.
+#[test]
+fn a_replacement_before_the_retiring_has_the_boards_retire_under_its_file() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    base.start_empty(5).unwrap();
+    assert_eq!(base.facts().borrow().generation, 2);
+    assert_eq!(base.retire(), Err(Recovering), "its recovery still open");
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    assert_eq!(base.retire(), Ok(2), "retired under the new file");
+}
+
 /// A replacement past its lease and the boards' retiring, both waiting for
-/// the store's lock: whichever has it first, no file is replaced once the
-/// switch is off — the replacement looks at the switch again under the
-/// lock. Run over and over, so both come first.
+/// the store's lock, the retiring queued first: when it has the lock first,
+/// as it nearly always does, the replacement, once it has the lock, finds
+/// the switch off and replaces nothing — it looks at the switch again under
+/// the lock. Which one has the lock is the system's to say, so either
+/// outcome is checked, and the retiring is asked to have come first at
+/// least once over the rounds.
 #[test]
 fn a_replacement_and_a_retiring_waiting_for_the_store_together_replace_no_file_once_off() {
     let mut off_first = 0;
