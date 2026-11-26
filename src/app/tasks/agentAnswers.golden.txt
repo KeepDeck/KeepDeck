@@ -1,0 +1,918 @@
+## lead: task.create {"title":"Write the brief","body":"Two pages.","labels":"Docs,Copy Edit","priority":"high"}
+{
+  "id": "task-1",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "high",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 1
+}
+
+## lead: task.create {"title":"Review the brief","blockedBy":"task-1","assignee":"impl-1"}
+{
+  "id": "task-2",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": "impl-1",
+  "saved": true,
+  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-2",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 2
+}
+
+## lead: task.create {"title":"Docs","kind":"epic"}
+{
+  "id": "task-3",
+  "teamId": "<team-1>",
+  "kind": "epic",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 3
+}
+
+## lead: task.create {"title":"Index the docs","parent":"task-3","status":"backlog"}
+{
+  "id": "task-4",
+  "teamId": "<team-1>",
+  "parent": "task-3",
+  "status": "backlog",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 4
+}
+
+## impl-1: task.create {"title":"Mine","assignee":"lead"}
+refused: assignee is lead's to set on this team — you may create a task for yourself or the pool, or ask lead
+
+## lead: task.create {"title":""}
+refused: title must not be blank
+
+## lead: task.create {"title":"Bad label","labels":"!!!"}
+refused: "!!!" is not a label — one word of lowercase letters and digits, dashes between, at most 24 characters
+
+## lead: task.create {"title":"Too urgent","priority":"urgent"}
+refused: priority must be high, normal or low, not "urgent"
+
+## lead: task.create {"title":"Nowhere","parent":"task-1"}
+refused: task-1 is a task, not an epic — a task goes under an epic
+
+## lead: task.list {"status":"todo,backlog"}
+{
+  "count": 4,
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-2",
+      "title": "Review the brief",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-3",
+      "title": "Docs",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 1,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-4",
+      "title": "Index the docs",
+      "parent": "task-3",
+      "status": "backlog",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 4
+}
+
+## lead: task.list {}
+refused: missing required argument "status"
+
+## lead: task.list {"status":"todo","label":"docs"}
+{
+  "count": 1,
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 4
+}
+
+## lead: task.list {"status":"todo,backlog","kind":"epic"}
+{
+  "count": 1,
+  "tasks": [
+    {
+      "id": "task-3",
+      "title": "Docs",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 1,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 4
+}
+
+## lead: task.list {"status":"backlog","parent":"task-3"}
+{
+  "count": 1,
+  "tasks": [
+    {
+      "id": "task-4",
+      "title": "Index the docs",
+      "parent": "task-3",
+      "status": "backlog",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 4
+}
+
+## lead: task.list {"status":"nowhere"}
+refused: status must be one of backlog, todo, in-progress, blocked, review, done, cancelled, not "nowhere"
+
+## lead: task.get {"id":"task-1"}
+{
+  "task": {
+    "id": "task-1",
+    "teamId": "<team-1>",
+    "kind": "task",
+    "title": "Write the brief",
+    "body": "Two pages.",
+    "bodyV": 1,
+    "status": "todo",
+    "priority": "high",
+    "assignee": null,
+    "author": "lead",
+    "artifacts": [],
+    "labels": [
+      "copy-edit",
+      "docs"
+    ],
+    "created": "<time>",
+    "updated": "<time>",
+    "parent": null,
+    "comments": [],
+    "more": {
+      "comments": 0,
+      "history": 0,
+      "briefVersions": 0
+    },
+    "blockedBy": [],
+    "issuable": true,
+    "blockers": [],
+    "unblocks": [
+      "task-2"
+    ],
+    "copiedFrom": null,
+    "copies": []
+  },
+  "rev": 4
+}
+
+## lead: task.get {"id":"task-3"}
+{
+  "task": {
+    "id": "task-3",
+    "teamId": "<team-1>",
+    "kind": "epic",
+    "title": "Docs",
+    "body": "",
+    "bodyV": 1,
+    "status": "todo",
+    "priority": "normal",
+    "assignee": null,
+    "author": "lead",
+    "artifacts": [],
+    "labels": [],
+    "created": "<time>",
+    "updated": "<time>",
+    "parent": null,
+    "progress": {
+      "done": 0,
+      "open": 1,
+      "cancelled": 0
+    },
+    "comments": [],
+    "more": {
+      "comments": 0,
+      "history": 0,
+      "briefVersions": 0
+    },
+    "blockedBy": [],
+    "issuable": true,
+    "blockers": [],
+    "unblocks": [],
+    "copiedFrom": null,
+    "copies": []
+  },
+  "rev": 4
+}
+
+## lead: task.get {"id":"task-99"}
+refused: no such task: task-99
+
+## lead: task.get {"id":"one"}
+refused: "one" is not a task id — ids look like task-N
+
+## impl-1: task.update {"id":"task-1","status":"in-progress"}
+{
+  "id": "task-1",
+  "changed": [
+    "status",
+    "assignee"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "high",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 5
+}
+
+## impl-1: task.comment {"id":"task-1","body":"On it."}
+{
+  "id": "task-1",
+  "n": 1,
+  "saved": true,
+  "more": {
+    "comments": 1,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 6
+}
+
+## impl-1: task.update {"id":"task-1","body":"Two pages, with figures."}
+refused: body is lead's to set on this team — you may create a task for yourself or the pool, or ask lead
+
+## impl-1: task.update {"id":"task-1","status":"review"}
+{
+  "id": "task-1",
+  "changed": [
+    "status"
+  ],
+  "status": "review",
+  "assignee": "impl-1",
+  "priority": "high",
+  "saved": true,
+  "more": {
+    "comments": 1,
+    "history": 3,
+    "briefVersions": 0
+  },
+  "rev": 7
+}
+
+## impl-1: task.update {"id":"task-2","status":"in-progress"}
+refused: still blocked by task-1 — they must be done or cancelled first
+
+## lead: task.brief {}
+{
+  "board": {
+    "backlog": 1,
+    "todo": 2,
+    "in-progress": 0,
+    "blocked": 0,
+    "review": 1
+  },
+  "waitingOnYou": [
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "review",
+      "priority": "high",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 1,
+        "history": 3,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 7
+}
+
+## impl-1: task.brief {}
+refused: task.brief is for whoever hands out work — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>
+
+## lead: task.update {"id":"task-1","status":"done"}
+{
+  "id": "task-1",
+  "changed": [
+    "status"
+  ],
+  "status": "done",
+  "assignee": "impl-1",
+  "priority": "high",
+  "saved": true,
+  "more": {
+    "comments": 1,
+    "history": 4,
+    "briefVersions": 0
+  },
+  "rev": 8
+}
+
+## impl-1: task.update {"id":"task-2","status":"in-progress"}
+{
+  "id": "task-2",
+  "changed": [
+    "status"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 9
+}
+
+## lead: task.update {"id":"task-2","status":"done"}
+refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
+
+## lead: task.update {"id":"task-3","status":"done"}
+refused: this epic still has open work — task-4 (backlog); close or move them first (task.list parent=<epic> lists them all)
+
+## lead: task.update {"id":"task-1"}
+refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent
+
+## lead: task.update {"id":"task-4","labels":"docs","priority":"low"}
+{
+  "id": "task-4",
+  "changed": [
+    "priority",
+    "labels"
+  ],
+  "status": "backlog",
+  "assignee": null,
+  "priority": "low",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 10
+}
+
+## impl-1: task.update {"id":"task-4","assignee":"lead"}
+refused: assignee is lead's to set on this team — you may create a task for yourself or the pool, or ask lead
+
+## lead: task.duplicate {"id":"task-1"}
+{
+  "id": "task-5",
+  "copiedFrom": "task-1",
+  "status": "todo",
+  "priority": "high",
+  "saved": true,
+  "note": "copied from task-1, in the team's pool",
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.history {"id":"task-1"}
+{
+  "id": "task-1",
+  "log": [
+    {
+      "at": "<time>",
+      "from": "impl-1",
+      "field": "assignee",
+      "was": null,
+      "now": "impl-1"
+    },
+    {
+      "at": "<time>",
+      "from": "impl-1",
+      "field": "status",
+      "was": "todo",
+      "now": "in-progress"
+    },
+    {
+      "at": "<time>",
+      "from": "impl-1",
+      "field": "status",
+      "was": "in-progress",
+      "now": "review"
+    },
+    {
+      "at": "<time>",
+      "from": "lead",
+      "field": "status",
+      "was": "review",
+      "now": "done"
+    },
+    {
+      "at": "<time>",
+      "from": "lead",
+      "field": "copiedTo",
+      "was": null,
+      "now": "task-5"
+    }
+  ],
+  "more": {
+    "comments": 1,
+    "history": 5,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.history {"id":"task-1","kind":"comments"}
+{
+  "id": "task-1",
+  "comments": [
+    {
+      "n": 1,
+      "at": "<time>",
+      "from": "impl-1",
+      "body": "On it."
+    }
+  ],
+  "more": {
+    "comments": 1,
+    "history": 5,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.history {"id":"task-1","kind":"briefs"}
+{
+  "id": "task-1",
+  "current": 1,
+  "briefs": [],
+  "more": {
+    "comments": 1,
+    "history": 5,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.history {"id":"task-1","field":"status"}
+{
+  "id": "task-1",
+  "log": [
+    {
+      "at": "<time>",
+      "from": "impl-1",
+      "field": "status",
+      "was": "todo",
+      "now": "in-progress"
+    },
+    {
+      "at": "<time>",
+      "from": "impl-1",
+      "field": "status",
+      "was": "in-progress",
+      "now": "review"
+    },
+    {
+      "at": "<time>",
+      "from": "lead",
+      "field": "status",
+      "was": "review",
+      "now": "done"
+    }
+  ],
+  "more": {
+    "comments": 1,
+    "history": 5,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.history {"id":"task-1","kind":"bogus"}
+refused: kind must be log, comments, briefs, not "bogus"
+
+## lead: task.history {"id":"task-1","field":"bogus"}
+{
+  "id": "task-1",
+  "log": [],
+  "more": {
+    "comments": 1,
+    "history": 5,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.since {"since":"4"}
+{
+  "count": 4,
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "done",
+      "priority": "high",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 1,
+        "history": 5,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": false,
+        "comments": 1,
+        "fields": [
+          "assignee",
+          "status",
+          "copiedTo"
+        ]
+      }
+    },
+    {
+      "id": "task-2",
+      "title": "Review the brief",
+      "status": "in-progress",
+      "priority": "normal",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": false,
+        "comments": 0,
+        "fields": [
+          "status"
+        ]
+      }
+    },
+    {
+      "id": "task-4",
+      "title": "Index the docs",
+      "parent": "task-3",
+      "status": "backlog",
+      "priority": "low",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 2,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": false,
+        "comments": 0,
+        "fields": [
+          "priority",
+          "labels"
+        ]
+      }
+    },
+    {
+      "id": "task-5",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "copiedFrom"
+        ]
+      }
+    }
+  ],
+  "rev": 11
+}
+
+## lead: task.since {"since":"yesterday"}
+refused: "yesterday" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time
+
+## lead: task.since {"since":"999999"}
+{
+  "count": 0,
+  "tasks": [],
+  "rev": 11
+}
+
+## lead: task.search {"query":"brief"}
+{
+  "count": 3,
+  "hits": [
+    {
+      "id": "task-2",
+      "title": "Review the brief",
+      "status": "in-progress",
+      "priority": "normal",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "matched": "brief",
+      "snippet": "Review the [brief]\n"
+    },
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "done",
+      "priority": "high",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 1,
+        "history": 5,
+        "briefVersions": 0
+      },
+      "matched": "brief",
+      "snippet": "Write the [brief]\nTwo pages."
+    },
+    {
+      "id": "task-5",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "matched": "brief",
+      "snippet": "Write the [brief]\nTwo pages."
+    }
+  ],
+  "rev": 11
+}
+
+## lead: task.search {"query":"figures","status":"done"}
+{
+  "count": 0,
+  "hits": [],
+  "rev": 11
+}
+
+## lead: task.search {}
+refused: missing required argument "query"
+
+## impl-1: task.transfer {"id":"task-4","to":"two"}
+refused: handing a task to another team is lead's — ask them
+
+## lead: task.transfer {"id":"task-2","to":"two"}
+{
+  "id": "task-2",
+  "team": "two",
+  "saved": true,
+  "note": "on two's board now, unassigned — the board tells nobody; tell its lead with mail.send, naming task-2, and impl-1, who held it",
+  "more": {
+    "comments": 0,
+    "history": 5,
+    "briefVersions": 0
+  },
+  "rev": 12
+}
+
+## lead: task.transfer {"id":"task-4","to":"two"}
+{
+  "id": "task-4",
+  "team": "two",
+  "saved": true,
+  "note": "on two's board now, unassigned — the board tells nobody; tell its lead with mail.send, naming task-4",
+  "more": {
+    "comments": 0,
+    "history": 4,
+    "briefVersions": 0
+  },
+  "rev": 13
+}
+
+## lead: task.transfer {"id":"task-5","to":"nobody"}
+refused: no team "nobody" in workspace "ws"
+
+## lead: task.get {"id":"task-4"}
+refused: that task is on another team's board — you read and write only your own team's
+
+## lead: task.list {"status":"todo","team":"two"}
+refused: a board is read and written by its own team — you stand on "Team 1", not "two"
