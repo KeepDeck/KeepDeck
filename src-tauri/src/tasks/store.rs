@@ -8,7 +8,7 @@
 //! is closed), the backup ticker, and the old files — read once by the
 //! move into the database, then kept as `board.pre-db.json` copies, and
 //! removed with their workspace. A workspace id is a PATH SEGMENT, judged
-//! by the one shared `fs_names` wall; every file operation serializes on
+//! by the one shared `keepdeck_fs` wall; every file operation serializes on
 //! the data mutex.
 
 use std::fs;
@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::forgotten::{Gate, Source};
 use crate::fs_claim::{claim, ClaimedRoot};
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 
 const BOARD_FILE: &str = "board.json";
 
@@ -138,7 +138,7 @@ impl TasksStore {
             for entry in entries {
                 let entry = entry.map_err(|e| format!("reading {} failed: {e}", ws_dir.display()))?;
                 let Some(workspace) = entry.file_name().to_str().map(str::to_string) else { continue };
-                if !crate::fs_names::is_safe_segment(&workspace) {
+                if !keepdeck_fs::is_safe_segment(&workspace) {
                     continue;
                 }
                 let path = board_path(root, &workspace);
@@ -341,7 +341,7 @@ fn board_path(root: &Path, workspace_id: &str) -> PathBuf {
 /// segment: judged by the ONE shared wall, or `../../x` would read and
 /// delete outside the store.
 fn require_safe(workspace_id: &str) -> Result<(), String> {
-    if crate::fs_names::is_safe_segment(workspace_id) {
+    if keepdeck_fs::is_safe_segment(workspace_id) {
         Ok(())
     } else {
         Err(format!("unsafe workspace id: {workspace_id:?}"))

@@ -33,7 +33,7 @@ pub fn journal_append(lines: Vec<String>) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn journal_compact(lines: Vec<String>) -> Result<(), String> {
     let joined = join(&lines).map_err(|e| e.to_string())?;
-    crate::state::write_atomic(&journal_path()?, joined.as_bytes())
+    keepdeck_fs::write_atomic(&journal_path()?, joined.as_bytes())
         .map_err(|e| e.to_string())
 }
 

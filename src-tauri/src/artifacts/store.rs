@@ -44,7 +44,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 
 use crate::fs_claim::{claim, ClaimedRoot};
 use super::token::{self, mint_token};
@@ -670,11 +670,11 @@ fn artifact_dir(root: &Path, workspace_id: &str, slug: &str) -> PathBuf {
 }
 
 /// One path-segment safety check, judged by the ONE shared wall
-/// (`fs_names`) — the skills library's rule as a CALL now, not the copy
+/// (`keepdeck_fs`) — the skills library's rule as a CALL now, not the copy
 /// this used to be. Workspace ids arrive from the deck model, so the
 /// permissive segment rule fits them.
 fn require_safe(segment: &str, what: &str) -> StoreResult<()> {
-    if crate::fs_names::is_safe_segment(segment) {
+    if keepdeck_fs::is_safe_segment(segment) {
         Ok(())
     } else {
         Err(StoreError::new(format!("unsafe {what}: {segment:?}")))
@@ -710,11 +710,11 @@ fn validate_title(title: &str) -> StoreResult<&str> {
 }
 
 /// Subdirectories of `dir`, name-sorted; a missing dir is just empty
-/// (NotFound = absence, the shared `fs_names` listing). The wrapper
+/// (NotFound = absence, the shared `keepdeck_fs` listing). The wrapper
 /// keeps the store's error TYPE; the traversal of the dir is the one
 /// shared home.
 fn sorted_dirs(dir: &Path) -> StoreResult<Vec<PathBuf>> {
-    crate::fs_names::sorted_dirs(dir)
+    keepdeck_fs::sorted_dirs(dir)
         .map_err(|e| StoreError::new(format!("reading {dir:?} failed: {e}")))
 }
 

@@ -209,7 +209,7 @@ fn copy(
     for (from, to) in &replace {
         text = text.replace(from.as_str(), to);
     }
-    crate::state::write_atomic_mode(&to.path, text.as_bytes(), Some(FILE_MODE))
+    keepdeck_fs::write_atomic_mode(&to.path, text.as_bytes(), Some(FILE_MODE))
         .map_err(|e| e.to_string())
 }
 
@@ -252,7 +252,7 @@ fn write_file(
     if let Some(dir) = target.path.parent() {
         create_dirs_owner_only(dir, &target.root)?;
     }
-    crate::state::write_atomic_mode(&target.path, text.as_bytes(), Some(FILE_MODE))
+    keepdeck_fs::write_atomic_mode(&target.path, text.as_bytes(), Some(FILE_MODE))
         .map_err(|e| e.to_string())
 }
 

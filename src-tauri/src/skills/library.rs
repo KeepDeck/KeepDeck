@@ -26,16 +26,16 @@ pub struct SkillDto {
     pub name: String,
     pub content: String,
 }
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 
 pub(crate) const SKILL_FILE: &str = "SKILL.md";
 
-/// Path-segment safety, judged by the ONE shared wall (`fs_names`) —
+/// Path-segment safety, judged by the ONE shared wall (`keepdeck_fs`) —
 /// skill names, workspace ids and role ids (via the `skills` re-export)
 /// ride the same rule the artifacts store rides; this wrapper keeps the
 /// library's error wording.
 pub(crate) fn require_safe(segment: &str, what: &str) -> Result<(), String> {
-    if crate::fs_names::is_safe_segment(segment) {
+    if keepdeck_fs::is_safe_segment(segment) {
         Ok(())
     } else {
         Err(format!("unsafe {what}: {segment:?}"))
@@ -123,10 +123,10 @@ fn scope_skills(dir: &Path) -> io::Result<Vec<(String, String)>> {
 }
 
 /// Subdirectories of `dir`, name-sorted; a missing `dir` is just empty.
-/// The listing is the shared one (`fs_names`); the io error type is the
+/// The listing is the shared one (`keepdeck_fs`); the io error type is the
 /// library's own.
 pub(super) fn sorted_dirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    crate::fs_names::sorted_dirs(dir)
+    keepdeck_fs::sorted_dirs(dir)
 }
 
 pub(super) fn save(scope_dir: &Path, name: &str, content: &str) -> io::Result<()> {

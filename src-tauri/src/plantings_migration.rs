@@ -45,7 +45,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 
 /// The marker older builds put beside a config they planted.
 #[cfg(test)]

@@ -12,7 +12,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::skills::require_safe;
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 
 /// One stored role on the wire: the id its file NAME carries — so a record
 /// cannot disagree with its own address — and the raw JSON content, parsed

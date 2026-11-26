@@ -146,7 +146,7 @@ pub(crate) fn dir_for(root: &Path, plugin_id: &str, ws_id: &str) -> Result<PathB
     if !is_plugin_id(plugin_id) {
         return Err(format!("unsafe plugin id: {plugin_id:?}"));
     }
-    if !crate::fs_names::is_safe_segment(ws_id) {
+    if !keepdeck_fs::is_safe_segment(ws_id) {
         return Err(format!("unsafe workspace id: {ws_id:?}"));
     }
     let dir = of(root, plugin_id, ws_id);
@@ -224,15 +224,15 @@ fn create_owner_only(root: &Path, names: &[&str]) -> io::Result<()> {
 
 fn prune(root: &Path, gone: impl Fn(&str) -> bool) -> io::Result<()> {
     let mut leaving = Vec::new();
-    let plugins = crate::fs_names::sorted_dirs(root)?;
+    let plugins = keepdeck_fs::sorted_dirs(root)?;
     for plugin in &plugins {
-        for dir in crate::fs_names::sorted_dirs(plugin)? {
+        for dir in keepdeck_fs::sorted_dirs(plugin)? {
             if gone(&dir.file_name().unwrap_or_default().to_string_lossy()) {
                 leaving.push(dir);
             }
         }
     }
-    let removed = crate::fs_names::remove_each(leaving, |dir| fs::remove_dir_all(dir));
+    let removed = keepdeck_fs::remove_each(leaving, |dir| fs::remove_dir_all(dir));
     // A plugin left with no workspace keeps no empty folder behind.
     for plugin in &plugins {
         let _ = fs::remove_dir(plugin);

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::fs_beneath::Identity;
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 use crate::worktree_arm::ExcludeLine;
 
 /// One place KeepDeck manages: a path relative to a pane directory, for one

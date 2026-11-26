@@ -33,7 +33,7 @@ use super::bundled::BundledSkill;
 use super::fingerprint::{self, FINGERPRINT_COST, FINGERPRINT_FILE};
 use super::library::{sorted_dirs, SKILL_FILE};
 use super::tree::{self, Allowance, LeftOut, TreeCopy, Why, SKILL_MAX, VIEW_MAX};
-use crate::state::write_atomic;
+use keepdeck_fs::write_atomic;
 
 /// Per-workspace locks that serialize `stage()`. Tauri managed state, the
 /// `RepoLocks` idiom: overlapping stagings for the SAME workspace share the
@@ -542,7 +542,7 @@ pub(super) fn forget_views(locks: &SkillsLocks, root: &Path, ws_id: &str) -> io:
 /// keeps none of the rest, and is said.
 fn drop_views(locks: &SkillsLocks, root: &Path, gone: impl Fn(&str) -> bool) -> io::Result<()> {
     let leaving = sorted_dirs(&staging_dir(root))?.into_iter().filter(|dir| gone(&view_owner(dir)));
-    crate::fs_names::remove_each(leaving, |dir| locks.holding(&view_owner(dir), || fs::remove_dir_all(dir)))
+    keepdeck_fs::remove_each(leaving, |dir| locks.holding(&view_owner(dir), || fs::remove_dir_all(dir)))
 }
 
 /// The workspace a staging directory is of — its build-asides included.

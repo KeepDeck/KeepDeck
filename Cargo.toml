@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "src-tauri",
     "crates/keepdeck-env",
+    "crates/keepdeck-fs",
     "crates/keepdeck-fsm",
     "crates/keepdeck-fsm-runtime",
     "crates/lifecycle/impl",

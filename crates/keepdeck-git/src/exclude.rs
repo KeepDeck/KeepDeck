@@ -11,8 +11,10 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+
+use keepdeck_fs::write_atomic;
 
 /// The repo owning `path`: its COMMON git dir plus `path`'s location below
 /// the repo root, with components joined by `/` regardless of platform —
@@ -159,22 +161,6 @@ fn exclude_path(common_dir: &Path) -> PathBuf {
     common_dir.join("info").join("exclude")
 }
 
-/// tmp + fsync + rename, so a crash mid-write can never tear the user's
-/// exclude file (the crate stays dependency-free, hence its own copy).
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
-    let tmp = path.with_file_name(name);
-    {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp, path)
-}
 
 #[cfg(test)]
 mod tests {

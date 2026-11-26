@@ -116,7 +116,7 @@ fn adopt(old: &Path, new: &Path) -> bool {
     let Ok(bytes) = fs::read(old) else {
         return false; // nothing legacy, or unreadable — leave it alone
     };
-    let adopted = !new.exists() && crate::state::write_atomic(new, &bytes).is_ok();
+    let adopted = !new.exists() && keepdeck_fs::write_atomic(new, &bytes).is_ok();
     if new.exists() {
         let mut name = old.file_name().unwrap_or_default().to_os_string();
         name.push(".migrated");

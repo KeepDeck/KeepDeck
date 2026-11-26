@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::forgotten::{Gate, Source};
-use crate::state::write_atomic_mode;
+use keepdeck_fs::write_atomic_mode;
 
 const SERVER_FILE_EXT: &str = "json";
 /// Owner-only from the first byte: the file may hold a token.
@@ -79,10 +79,10 @@ pub struct McpServerDto {
     pub content: String,
 }
 
-/// Path-segment safety, judged by the ONE shared wall (`fs_names`); this
+/// Path-segment safety, judged by the ONE shared wall (`keepdeck_fs`); this
 /// wrapper keeps the library's error wording.
 fn require_safe(segment: &str, what: &str) -> Result<(), String> {
-    if crate::fs_names::is_safe_segment(segment) {
+    if keepdeck_fs::is_safe_segment(segment) {
         Ok(())
     } else {
         Err(format!("unsafe {what}: {segment:?}"))
@@ -117,7 +117,7 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
             content,
         });
     }
-    for ws in crate::fs_names::sorted_dirs(&root.join("ws"))? {
+    for ws in keepdeck_fs::sorted_dirs(&root.join("ws"))? {
         let ws_id = ws.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for (name, content) in scope_servers(&ws)? {
             out.push(McpServerDto {
@@ -270,10 +270,10 @@ pub(super) fn forget_workspace(root: &Path, ws_id: &str) -> io::Result<()> {
 /// workspace to take a freed id would inherit the scope. One stubborn
 /// directory does not keep the rest, and is said.
 pub(super) fn prune(root: &Path, live: &[String]) -> io::Result<()> {
-    let dead = crate::fs_names::sorted_dirs(&root.join("ws"))?
+    let dead = keepdeck_fs::sorted_dirs(&root.join("ws"))?
         .into_iter()
         .filter(|dir| !live.iter().any(|id| dir.file_name().is_some_and(|name| name == id.as_str())));
-    crate::fs_names::remove_each(dead, |dir| fs::remove_dir_all(dir))
+    keepdeck_fs::remove_each(dead, |dir| fs::remove_dir_all(dir))
 }
 
 /// One closed workspace's scope goes, under the library's lock.
