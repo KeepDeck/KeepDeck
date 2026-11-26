@@ -81,7 +81,7 @@ pub struct Fault {
 impl Fault {
     /// Whether trying again may help: the store's condition may clear; a
     /// forgotten workspace and a broken invariant do not.
-    fn retries(&self) -> bool {
+    pub(super) fn retries(&self) -> bool {
         matches!(self.code, NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. } | NotSaved::Conflict | NotSaved::Unreadable(_))
     }
 }
@@ -129,10 +129,15 @@ pub(super) fn owed(held: &Held, retries: bool, owed: keepdeck_fsm::Owed<Effect, 
         None => owed,
     };
     // A refusal waits for its pause — with no write in flight, or with one
-    // held for its receipt to be read again.
-    let held_back = held.flight.as_ref().is_none_or(|flight| flight.phase == Phase::Confirming) && held.reread.is_none();
+    // held for its receipt to be read again. A board that does not try a
+    // refused write again still reads a held write's receipt again: that
+    // write may have landed.
+    let confirming = held.flight.as_ref().is_some_and(|flight| flight.phase == Phase::Confirming);
+    let held_back = (held.flight.is_none() || confirming) && held.reread.is_none();
     match &held.fault {
-        Some(fault) if retries && held_back && fault.retries() => owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() }),
+        Some(fault) if (retries || confirming) && held_back && fault.retries() => {
+            owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() })
+        }
         _ => owed,
     }
 }
@@ -215,6 +220,10 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
             held.rounds = 0;
             answer(held, None, effects);
         }
+        // A send again after a lost outcome, refused for a reason that may
+        // pass, says nothing of the first send: it may have landed. The
+        // write stays unknown, and goes again under its id.
+        WriteOutcome::Refused(refusal) if flight.attempt > 0 && refusal != WriteRefusal::Forgotten => lost(held, flight, effects),
         WriteOutcome::Refused(refusal) => {
             let code = match refusal {
                 WriteRefusal::Busy => NotSaved::Busy,
@@ -226,15 +235,41 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
             held.unknowns = 0;
             held.fault = Some(Fault { write: flight.id.clone(), generation: flight.generation, code });
         }
-        WriteOutcome::Unknown => {
-            held.unknowns += 1;
-            if held.unknowns == UNKNOWNS_TOLD {
-                tell_not_saved(held, flight.to, &NotSaved::Unknown, effects);
-            }
-            held.flight = Some(Flight { phase: Phase::Resending, ..flight });
-        }
+        WriteOutcome::Unknown => lost(held, flight, effects),
     }
     true
+}
+
+/// The write's outcome is not known: it goes again after the pause, and
+/// from the third such outcome on, everyone waiting on it hears it is not
+/// known to be saved.
+fn lost(held: &mut Held, flight: Flight, effects: &mut Vec<Effect>) {
+    held.unknowns += 1;
+    if held.unknowns >= UNKNOWNS_TOLD {
+        tell_not_saved(held, flight.to, &NotSaved::Unknown, effects);
+    }
+    held.flight = Some(Flight { phase: Phase::Resending, ..flight });
+}
+
+/// Whether a waiter of revision `rev` is to hear at once that it is not
+/// known to be saved: the write that carries it has lost its outcome too
+/// often already.
+pub(super) fn told_unknown(held: &Held, rev: u64) -> bool {
+    held.unknowns >= UNKNOWNS_TOLD && held.flight.as_ref().is_some_and(|flight| rev <= flight.to)
+}
+
+/// A write left from a file since replaced, not in the air: its outcome
+/// tells of no file the board writes to now, nor does a refusal under that
+/// file. Both go, and the overlay owed to the new file writes all the board
+/// holds.
+pub(super) fn drop_stale(held: &mut Held, facts: &Facts) {
+    if held.flight.as_ref().is_some_and(|flight| flight.generation < facts.generation && flight.phase != Phase::Flying) {
+        held.flight = None;
+        held.unknowns = 0;
+    }
+    if held.fault.as_ref().is_some_and(|fault| fault.generation < facts.generation) {
+        held.fault = None;
+    }
 }
 
 /// The pause after an unknown outcome is over: the same write goes again,

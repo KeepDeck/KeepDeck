@@ -102,13 +102,18 @@ pub struct Confirmed {
     pub generation: u64,
 }
 
-/// An intent taken but not yet written: what deciding it again needs.
+/// An intent taken but not yet written: what deciding it again needs. One
+/// that changed nothing is kept too: deciding again may find it refused,
+/// or changing something after all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsaved {
-    /// The board's revision it made.
+    /// The board's revision it made, or that stood when it changed nothing.
     pub rev: u64,
     pub ask: AskId,
     pub op: Op,
+    /// The uid of the task it named, when it named one: deciding it again
+    /// follows that task, under whatever key it stands then.
+    pub target: Option<String>,
     pub actor: Actor,
     pub roster: Vec<String>,
     pub at: i64,
@@ -427,6 +432,7 @@ fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
         Stage::Retiring { held, checkout, checkouts } => (held, Some((checkout, checkouts))),
         Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Forgetting(_) | Stage::Done { .. } => return effects.into_iter().fold(to(state), Next::run),
     };
+    write::drop_stale(held, facts);
     facts::begin_overlay(held, facts);
     reread::confirm(held, facts);
     write::freeze(
@@ -470,24 +476,30 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
         Ok(decided) => decided,
         Err(refusal) => return refuse(intent.ask, refusal),
     };
-    if decided.board == held.data {
+    let target = intent::target(&held.data, &intent.op);
+    let changed = decided.board != held.data;
+    let rev = if changed { held.rev + 1 } else { held.rev };
+    let waiter = Waiter { ask: intent.ask, rev, tasks: decided.tasks, not_carried: decided.not_carried };
+    if !changed {
         // A batch that changed nothing still hears "saved" only once the
-        // board's writes up to now have landed.
-        let waiter = Waiter { ask: intent.ask, rev: held.rev, tasks: decided.tasks, not_carried: decided.not_carried };
+        // board's writes up to now have landed — or, when the write that
+        // carries them has lost its outcome too often, that it is not known.
         if held.saved >= held.rev {
             return stay().run(write::reply(waiter, None));
         }
-        let mut next = Held::clone(held);
-        next.waiting.push(waiter);
-        return to(State { stage: Stage::Ready(Box::new(next)), ..state.clone() });
+        if write::told_unknown(held, rev) {
+            return stay().run(write::reply(waiter, Some(NotSaved::Unknown)));
+        }
     }
     let mut next = Held::clone(held);
-    // A new intent asks for a write now: the last refusal does not wait.
-    next.fault = None;
-    next.data = decided.board;
-    next.rev += 1;
-    next.unsaved.push(Unsaved { rev: next.rev, ask: intent.ask, op: intent.op, actor: intent.actor, roster: intent.roster, at: intent.at });
-    next.waiting.push(Waiter { ask: intent.ask, rev: next.rev, tasks: decided.tasks, not_carried: decided.not_carried });
+    if changed {
+        // A new intent asks for a write now: the last refusal does not wait.
+        next.fault = None;
+        next.data = decided.board;
+        next.rev = rev;
+    }
+    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, target, actor: intent.actor, roster: intent.roster, at: intent.at });
+    next.waiting.push(waiter);
     settle(State { stage: Stage::Ready(Box::new(next)), ..state.clone() }, Vec::new())
 }
 

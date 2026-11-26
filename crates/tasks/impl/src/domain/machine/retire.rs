@@ -6,7 +6,7 @@
 
 use keepdeck_fsm::{stay, Next};
 
-use super::write::NotSaved;
+use super::write::{NotSaved, Phase};
 use super::{settle, Condition, Effect, Ended, Facts, Held, Stage, State, Store, Writable};
 
 /// Why a retiring board checks out.
@@ -60,8 +60,16 @@ fn overlaid(held: &Held, rose: bool, generation: u64) -> Box<Held> {
 /// under — and nothing left to write is all written. While the store moves
 /// its boards into a recovered file, the board waits.
 pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
-    if held.flight.is_some() || held.reread.is_some() {
+    if held.reread.is_some() {
         return None;
+    }
+    if let Some(flight) = &held.flight {
+        // A write held for its receipt is read again after the pause; one
+        // whose receipt can be read no more is given up.
+        return match &held.fault {
+            Some(fault) if flight.phase == Phase::Confirming && !fault.retries() => Some((Exit::GivingUp, fault.generation)),
+            _ => None,
+        };
     }
     if let Some(fault) = &held.fault {
         return Some((Exit::GivingUp, fault.generation));

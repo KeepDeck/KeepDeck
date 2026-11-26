@@ -3,7 +3,7 @@
 //! landed. Another's — the board is read again and every intent not yet
 //! written is decided again on it, in order, with its own time.
 
-use super::intent::{decide, Refusal};
+use super::intent::{decide, retarget, Refusal};
 use super::write::{Fault, NotSaved, Phase};
 use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
 
@@ -92,6 +92,12 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
         return true;
     }
     let flight = held.flight.take().expect("a write awaiting its receipt");
+    if flight.generation < generation {
+        // The write went to a file since replaced: the new file's receipt
+        // tells nothing of it. What the board holds is intact, and the
+        // overlay owed to the new file writes it all.
+        return true;
+    }
     if confirmed.receipt.as_deref() == Some(flight.id.as_str()) {
         // Ours landed.
         held.confirmed = confirmed;
@@ -127,7 +133,11 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
     }
     let mut kept = Vec::new();
     for unsaved in std::mem::take(&mut held.unsaved) {
-        match decide(&data, facts.teams.as_ref(), &unsaved.op, &unsaved.actor, &unsaved.roster, unsaved.at) {
+        // The task an intent named is the one it named then, by its uid —
+        // under whatever key it stands now, or gone.
+        let decided = retarget(&data, &unsaved.op, unsaved.target.as_deref())
+            .and_then(|op| decide(&data, facts.teams.as_ref(), &op, &unsaved.actor, &unsaved.roster, unsaved.at));
+        match decided {
             Ok(decided) => {
                 data = decided.board;
                 if let Some(waiter) = held.waiting.iter_mut().find(|waiter| waiter.ask == unsaved.ask) {

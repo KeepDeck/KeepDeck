@@ -109,6 +109,35 @@ pub(super) struct Decided {
     pub not_carried: Vec<NotCarried>,
 }
 
+/// The task `op` names, by its uid on `board`: what deciding it again
+/// follows, whatever key it stands under then. A task being made has none.
+pub(super) fn target(board: &Board, op: &Op) -> Option<String> {
+    match op {
+        Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => board.find(id).map(|task| task.uid.clone()),
+        Op::Create { .. } => None,
+    }
+}
+
+/// `op` naming the task `target` (a uid) as `board` keys it now — or, the
+/// task gone from it, refused by the key it was asked by.
+pub(super) fn retarget(board: &Board, op: &Op, target: Option<&str>) -> Result<Op, Refusal> {
+    let Some(uid) = target else { return Ok(op.clone()) };
+    let Some(task) = board.by_uid(uid) else {
+        let id = match op {
+            Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => id.clone(),
+            Op::Create { .. } => String::new(),
+        };
+        return Err(BoardRefusal::UnknownTask { id }.into());
+    };
+    let id = task.id.clone();
+    Ok(match op {
+        Op::Change { changes, .. } => Op::Change { id, changes: changes.clone() },
+        Op::Duplicate { uid, .. } => Op::Duplicate { id, uid: uid.clone() },
+        Op::Transfer { teams, .. } => Op::Transfer { id, teams: teams.clone() },
+        Op::Create { .. } => op.clone(),
+    })
+}
+
 /// `op` decided on `board` as `actor` asks, at `at`, the task's team's role
 /// addresses being `roster` and the workspace's live teams `teams` — or why
 /// not. A batch of changes is decided on a copy, each change on the board

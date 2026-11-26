@@ -132,8 +132,11 @@ pub(super) fn released(state: &State, attempt: u32, generation: u64) -> Next<Sta
     if generation == deleted {
         return gone(state, forgetting.commands.clone());
     }
+    // The store told of its file under its lock: the next delete goes there,
+    // whether or not the fact about it has come yet.
     let forgetting = Forgetting { deleted: None, attempt: forgetting.attempt + 1, ..Forgetting::clone(forgetting) };
-    to(State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() })
+    let facts = super::Facts { generation: generation.max(state.facts.generation), ..state.facts.clone() };
+    to(State { facts, stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() })
 }
 
 /// The board's rows are gone: its life ends, and every command hears so.

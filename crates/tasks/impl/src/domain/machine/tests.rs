@@ -165,7 +165,7 @@ fn a_batch_that_changes_nothing_answers_once_the_board_s_writes_up_to_now_have_l
     let (waiting, effects) = step(&changed, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     assert!(effects.is_empty());
     let held = held(&waiting);
-    assert_eq!((held.rev, held.unsaved.len()), (1, 1), "no revision and nothing to decide again");
+    assert_eq!((held.rev, held.unsaved.len()), (1, 2), "no revision, yet kept to be decided again in its turn");
     assert_eq!(held.waiting.iter().map(|waiter| (waiter.ask, waiter.rev)).collect::<Vec<_>>(), [(AskId(1), 1), (AskId(2), 1)]);
 }
 
@@ -699,11 +699,14 @@ fn a_retiring_board_whose_writes_do_not_get_through_gives_up_and_what_it_held_is
     let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::DiskFull));
     let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
     let (state, _) = wrote(&state, WriteOutcome::Refused(WriteRefusal::DiskFull));
+    // A caller whose batch changed nothing still waits for the board's writes.
+    let (state, _) = step(&state, ask(3, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     let (state, _) = retire(&state, 1);
     assert_eq!(retiring(&state).1, Some(Checkout { attempt: 1, generation: 1, exit: Exit::GivingUp }));
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::CheckOut { attempt: 1, generation: 1 })], "no retry: it gives up");
-    let (done, _) = step(&state, Event::CheckedOut { attempt: 1, generation: 1 });
+    let (done, effects) = step(&state, Event::CheckedOut { attempt: 1, generation: 1 });
     assert_eq!(done.stage, Stage::Done { why: Ended::Off });
+    assert_eq!(answers(&effects), [(AskId(3), 2, Some(NotSaved::Off))], "who still waits hears the boards went off");
 }
 
 #[test]
@@ -805,6 +808,11 @@ fn rows_deleted_from_a_file_since_replaced_are_deleted_again() {
     let (state, effects) = step(&state, Event::Released { attempt: 1, generation: 3 });
     assert!(effects.is_empty());
     assert_eq!((forgetting(&state).attempt, forgetting(&state).deleted), (2, None));
+    assert_eq!(
+        work(&state).into_iter().collect::<Vec<_>>(),
+        [Work::Run(Effect::Drop { generation: 3, attempt: 2 })],
+        "into the file the store told of, before the fact about it comes"
+    );
 }
 
 #[test]
@@ -835,4 +843,94 @@ fn a_forget_is_not_stopped_by_the_turn_off_and_stops_a_board_retiring() {
     assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Forgotten))]);
     assert_eq!(forgetting(&state).commands, [CommandId(7)]);
     assert!(update(&state, Event::Retire { generation: 1 }).state.is_none(), "the delete goes to its end");
+}
+
+/// The ready board `task-1` with a comment by ask 1, its write's outcome
+/// lost once and the write sent again.
+fn commented_and_resent() -> State {
+    let state = ready(board(vec![task("task-1")], vec![]));
+    let (state, _) = step(&state, ask(1, lead(), change("task-1", vec![TaskChange::Comment { body: "once".into() }])));
+    let (state, _) = wrote(&state, WriteOutcome::Unknown);
+    step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: 0 }).0
+}
+
+#[test]
+fn a_send_again_refused_for_a_passing_reason_stays_unknown_and_nothing_is_written_twice() {
+    let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Refused(WriteRefusal::Busy));
+    let kept = flight(&state);
+    assert_eq!((kept.id.as_str(), kept.phase, held(&state).fault.is_none()), ("run-1/ws-1/1/1", Phase::Resending, true), "the same write, not a new one");
+    let (state, _) = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: 1 });
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let target = flight(&state).target.clone();
+    let (state, effects) = reread(&state, read_back(target, "run-1/ws-1/1/1"));
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    assert_eq!(held(&state).data.find("task-1").unwrap().comments.len(), 1, "the comment the first send landed, once");
+}
+
+#[test]
+fn a_file_replaced_while_a_write_waits_for_its_receipt_keeps_what_the_board_holds_for_the_overlay() {
+    let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
+    let (state, _) = reread(&state, Read::Unreadable(LoadFault::Failed { detail: "eio".into() }));
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    assert!(held(&state).flight.is_none() && held(&state).fault.is_none(), "the old file's write and refusal go");
+    assert_eq!(held(&state).reread.map(|owed| owed.why), Some(Why::Overlay));
+    let (state, _) = reread(&state, Read::Nothing);
+    let kept = held(&state).data.find("task-1").expect("the task the board holds");
+    assert_eq!(kept.comments.len(), 1);
+    assert!(flight(&state).change.tasks.iter().any(|write| write.task.id == "task-1" && write.arrives), "written whole into the new file");
+}
+
+#[test]
+fn a_retiring_board_still_reads_a_held_write_s_receipt_again() {
+    let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
+    let (state, _) = reread(&state, Read::Unreadable(LoadFault::Failed { detail: "eio".into() }));
+    let (state, _) = retire(&state, 1);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })]);
+    let (state, _) = step(&state, Event::RetryDue { id: "run-1/ws-1/1/1".into() });
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Reread { generation: 1, attempt: 2 })]);
+    // A receipt that can be read no more is given up.
+    let (state, _) = reread(&state, Read::Off);
+    assert_eq!(retiring(&state).1.map(|checkout| checkout.exit), Some(Exit::GivingUp));
+}
+
+#[test]
+fn an_intent_decided_again_follows_the_task_it_named_by_its_uid() {
+    let state = ready(board(vec![], vec![]));
+    let create = Op::Create { task: NewTask { team_id: "team-1".into(), title: "mine".into(), ..NewTask::default() }, uid: "uid-a".into() };
+    let (state, _) = step(&state, ask(1, lead(), create));
+    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // Another write made task-1 meanwhile: another task, uid-b.
+    let theirs = board(vec![Task { uid: "uid-b".into(), ..task("task-1") }], vec![]);
+    let (state, _) = reread(&state, read_back(theirs, "elsewhere"));
+    let data = &held(&state).data;
+    assert_eq!(data.by_uid("uid-a").map(|task| (task.id.as_str(), task.priority)), Some(("task-2", TaskPriority::High)));
+    assert_eq!(data.by_uid("uid-b").map(|task| task.priority), Some(TaskPriority::Normal), "the other task is not touched");
+}
+
+#[test]
+fn a_batch_that_changed_nothing_is_decided_again_in_its_turn() {
+    let (state, _) = step(&changed(), ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let (_, effects) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
+    let gone = Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() });
+    let refusals: Vec<_> = effects
+        .iter()
+        .map(|effect| match effect {
+            Effect::Reply { ask, answer: Answer::Refused { refusal } } => (*ask, refusal.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(refusals, [(AskId(1), gone.clone()), (AskId(2), gone)], "neither hears saved for a task that is gone");
+}
+
+#[test]
+fn a_caller_that_comes_after_the_third_lost_outcome_hears_at_once() {
+    let mut state = changed();
+    for attempt in 0..UNKNOWNS_TOLD {
+        state = wrote(&state, WriteOutcome::Unknown).0;
+        state = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt }).0;
+    }
+    let (_, effects) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    assert_eq!(answers(&effects), [(AskId(2), 1, Some(NotSaved::Unknown))]);
 }
