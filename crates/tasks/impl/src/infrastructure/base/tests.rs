@@ -239,6 +239,20 @@ fn every_step_that_changes_what_a_board_follows_publishes_it() {
 }
 
 #[test]
+fn a_step_that_leaves_the_facts_as_they_were_wakes_nobody() {
+    let (_dir, base, _) = base();
+    base.enable().unwrap();
+    let mut follower = base.facts();
+    follower.mark_unchanged();
+    base.status().unwrap();
+    base.status().unwrap();
+    assert!(!follower.has_changed().unwrap(), "reading the status changes nothing a board follows");
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    assert!(follower.has_changed().unwrap(), "the move done does");
+}
+
+#[test]
 fn a_start_over_opens_a_recovery_its_move_closes() {
     let (_dir, base, _) = base();
     damaged(&base);

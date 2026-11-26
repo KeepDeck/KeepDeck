@@ -492,7 +492,10 @@ impl Lease {
 
 /// What a board follows, read under the store's lock and published: the
 /// base's flags changed by `change` first, and its copy of the generation
-/// refreshed in the same step.
+/// refreshed in the same step. Its followers are told only of a change: a
+/// step that leaves the facts as they were — a status read among them —
+/// wakes nobody, so nothing that follows them and reads the store wakes
+/// itself.
 fn publish(inner: &Inner, store: &mut Store, change: impl FnOnce(&mut State, bool)) {
     let migration = store.unusable().is_none().then(|| store.migration_state());
     let active = matches!(migration, Some(Ok(MigrationState::Active)));
@@ -507,7 +510,12 @@ fn publish(inner: &Inner, store: &mut Store, change: impl FnOnce(&mut State, boo
         None if state.move_failed => Standing::Ready { writable: Writable::Failed },
         None => Standing::Ready { writable: Writable::Pending },
     };
-    inner.facts.send_replace(BaseFacts { store: standing, generation: state.generation, recovering: state.recovering });
+    let now = BaseFacts { store: standing, generation: state.generation, recovering: state.recovering };
+    inner.facts.send_if_modified(|facts| {
+        let changed = *facts != now;
+        *facts = now;
+        changed
+    });
 }
 
 /// The fence's questions about one change: the writer, the workspace of
