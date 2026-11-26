@@ -10,8 +10,8 @@
 //! - `super::super` is refused, `self::super::super` too: from a domain file
 //!   it climbs out of the domain, and none needs it; nor does
 //!   `domain/mod.rs` use `super`;
-//! - `std`, `core` and `alloc` only for collections, formatting, iterators,
-//!   `mem` and slices, and of their other parts a span of time
+//! - `std`, `core` and `alloc` only for borrowing, collections, formatting,
+//!   iterators, `mem` and slices, and of their other parts a span of time
 //!   (`time::Duration`), shared ownership of a value (`sync::Arc`) and a
 //!   value computed once (`sync::LazyLock`) — each item named on its own
 //!   path, so no lock or atomic comes in beside it;
@@ -39,7 +39,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What the domain may take from the standard library.
-const STD: &[&str] = &["collections", "fmt", "iter", "mem", "slice"];
+const STD: &[&str] = &["borrow", "collections", "fmt", "iter", "mem", "slice"];
 
 /// The items the domain may take from parts of the standard library it may
 /// not take whole: none of them keeps time, does IO or holds state that
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn the_pure_parts_of_the_standard_library_and_the_allowed_dependencies_pass() {
-        let source = "use std::collections::BTreeMap;\nuse core::fmt;\nuse std::time::Duration;\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
+        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse core::fmt;\nuse std::time::Duration;\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
         assert_eq!(breaches_of(source), Vec::<String>::new());
     }
 
