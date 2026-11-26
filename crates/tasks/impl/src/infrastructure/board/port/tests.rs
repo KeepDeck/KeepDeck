@@ -14,6 +14,12 @@ use crate::infrastructure::board::handler::Handler;
 use crate::infrastructure::board::{PendingCommands, PendingReplies, Requester};
 use crate::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
 
+/// A board's port started now, as a starter makes it: holding the store
+/// while the boards are on, nothing while they are off.
+fn opened(base: &Base, fence: Arc<dyn Fence>) -> StorePort {
+    StorePort::new(base, base.lease().ok(), fence)
+}
+
 /// The boards on, moved in.
 fn on(base: &Base) {
     base.enable().unwrap();
@@ -25,7 +31,7 @@ fn on(base: &Base) {
 fn board(base: &Base, life: u64) -> Requester {
     let facts = Facts { store: Store::Ready { writable: Writable::Writable }, generation: base.generation(), teams: None, forgotten: false };
     let replies = PendingReplies::default();
-    let port = Arc::new(StorePort::new(base, Arc::new(Open)));
+    let port = Arc::new(opened(base, Arc::new(Open)));
     let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
     let machine = Runtime::start(State::start(Start::Open, "ws-1", life, "run-1", facts), update, work, handler);
     Requester::new(machine, replies, AskId)
@@ -92,7 +98,7 @@ impl Fence for Closed {
 fn a_board_s_write_is_fenced_like_any_writer_s() {
     let (_dir, base, _) = base();
     on(&base);
-    let port = StorePort::new(&base, Arc::new(Closed));
+    let port = opened(&base, Arc::new(Closed));
     let change = crate::domain::diff::BoardDiff { next_id: 1, tasks: vec![], removed: vec![], relations_put: vec![], relations_removed: vec![] };
     let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change };
     assert_eq!(port.write("ws-1", &write), WriteOutcome::Refused(WriteRefusal::Forgotten));
@@ -114,7 +120,7 @@ async fn a_delete_through_the_port_goes_through_the_live_store_and_its_release_r
     let (_dir, base, _) = base();
     on(&base);
     made(&base).await;
-    let port = StorePort::new(&base, Arc::new(Open));
+    let port = opened(&base, Arc::new(Open));
     assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Live));
     assert_eq!(port.generation(), 1);
     assert_eq!(port.load("ws-1", 1), Read::Nothing);
@@ -124,13 +130,13 @@ async fn a_delete_through_the_port_goes_through_the_live_store_and_its_release_r
 #[test]
 fn a_board_started_off_reads_off_and_a_read_for_another_file_is_stale() {
     let (_dir, base, _) = base();
-    let off = StorePort::new(&base, Arc::new(Open));
+    let off = opened(&base, Arc::new(Open));
     assert_eq!(off.load("ws-1", 1), Read::Off);
     let change = crate::domain::diff::BoardDiff { next_id: 1, tasks: vec![], removed: vec![], relations_put: vec![], relations_removed: vec![] };
     let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change };
     assert_eq!(off.write("ws-1", &write), WriteOutcome::Refused(WriteRefusal::Off));
     on(&base);
-    let port = StorePort::new(&base, Arc::new(Open));
+    let port = opened(&base, Arc::new(Open));
     assert_eq!(port.load("ws-1", 9), Read::Stale { generation: 1 });
     assert_eq!(port.load("ws-1", 1), Read::Nothing);
 }
@@ -171,7 +177,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
         relations_removed: vec![],
     };
     base.apply(&Open, &Writer::workspace("ws-1"), &ChangeSet { request_id: "r1".into(), boards: vec![board] }).unwrap();
-    let port = StorePort::new(&base, Arc::new(Open));
+    let port = opened(&base, Arc::new(Open));
     assert_eq!(port.load("ws-1", 1), Read::Unreadable(LoadFault::Inconsistent { detail: "task-1: status \"bogus\"".into() }));
 }
 
@@ -228,7 +234,7 @@ fn a_write_lands_at_its_own_board_s_revision_sent_once_or_again() {
     assert_eq!(rev_of(&[BoardRev { board: "a".into(), rev: 1 }, BoardRev { board: "b".into(), rev: 5 }], "b"), 5);
     let (_dir, base, _) = base();
     on(&base);
-    let port = StorePort::new(&base, Arc::new(Open));
+    let port = opened(&base, Arc::new(Open));
     let write = first_write();
     assert_eq!(port.write("ws-1", &write), WriteOutcome::Applied { store_rev: 1 });
     assert_eq!(port.write("ws-1", &write), WriteOutcome::Applied { store_rev: 1 }, "sent again: applied before, at its revision then");
@@ -241,12 +247,12 @@ fn a_write_lands_at_its_own_board_s_revision_sent_once_or_again() {
 fn a_board_started_off_deletes_cold() {
     let (_dir, base, _) = base();
     on(&base);
-    let writer = StorePort::new(&base, Arc::new(Open));
+    let writer = opened(&base, Arc::new(Open));
     assert_eq!(writer.write("ws-1", &first_write()), WriteOutcome::Applied { store_rev: 1 });
     drop(writer);
     base.disable();
-    let port = StorePort::new(&base, Arc::new(Open));
+    let port = opened(&base, Arc::new(Open));
     assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Cold), "no board holds the store any more");
     base.enable().unwrap();
-    assert_eq!(StorePort::new(&base, Arc::new(Open)).load("ws-1", 1), Read::Nothing, "its rows gone");
+    assert_eq!(opened(&base, Arc::new(Open)).load("ws-1", 1), Read::Nothing, "its rows gone");
 }

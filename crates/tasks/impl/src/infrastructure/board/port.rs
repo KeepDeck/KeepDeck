@@ -19,10 +19,12 @@ pub struct StorePort {
 }
 
 impl StorePort {
-    /// The port of a board started now: one started with the boards on holds
-    /// the store open for as long as it lives.
-    pub fn new(base: &Base, fence: Arc<dyn Fence>) -> StorePort {
-        StorePort { base: base.clone(), lease: base.lease().ok(), fence }
+    /// The port of a board started with `lease`, held for as long as it
+    /// lives — none for one started with the boards off, to forget its
+    /// workspace. Whether a board may start without one is its starter's to
+    /// say, from the base's own answer.
+    pub fn new(base: &Base, lease: Option<Lease>, fence: Arc<dyn Fence>) -> StorePort {
+        StorePort { base: base.clone(), lease, fence }
     }
 }
 

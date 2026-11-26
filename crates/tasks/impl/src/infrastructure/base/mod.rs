@@ -62,6 +62,11 @@ pub enum DeleteFault {
     Failed { detail: String },
 }
 
+/// Why the boards were not turned off for their boards to retire: a
+/// recovery is open, and its move needs them on to close it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recovering;
+
 /// Why the boards could not be turned on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Enabling {
@@ -215,6 +220,28 @@ impl Base {
         drop(held);
     }
 
+    /// Turn the boards off for their boards to retire, unless a recovery is
+    /// open: under the store's lock — the one a replacement takes — and then
+    /// the state's, so no recovery opens once the switch is off, and the
+    /// generation the boards retire under is the file's at that moment. With
+    /// no database alive no file can be replaced: the generation is the last
+    /// the base knew. The database closes with its last holder, outside both.
+    pub fn retire(&self) -> Result<u64, Recovering> {
+        let Some(lease) = self.live() else { return Ok(lock(&self.0.state).generation) };
+        let store = lock(&lease.db.store);
+        let held = {
+            let mut state = lock(&self.0.state);
+            if state.recovering {
+                return Err(Recovering);
+            }
+            state.on.take()
+        };
+        let generation = store.generation();
+        drop(store);
+        drop((lease, held));
+        Ok(generation)
+    }
+
     /// The store held open, while the boards are on.
     pub fn lease(&self) -> StoreResult<Lease> {
         let db = lock(&self.0.state).on.clone().ok_or(StoreError::Off)?;
@@ -293,11 +320,26 @@ impl Base {
     }
 
     pub fn restore(&self, at: i64, now_ms: i64) -> StoreResult<()> {
-        self.keep(|store| store.restore_backup(at, now_ms), new_file)
+        self.replace(|store| store.restore_backup(at, now_ms))
     }
 
     pub fn start_empty(&self, now_ms: i64) -> StoreResult<()> {
-        self.keep(|store| store.start_empty(now_ms), new_file)
+        self.replace(|store| store.start_empty(now_ms))
+    }
+
+    /// The store's file replaced by `op`, opening a recovery — unless the
+    /// boards were turned off while it waited for the store's lock: a
+    /// recovery opened then would have no move to close it.
+    fn replace(&self, op: impl FnOnce(&mut Store) -> StoreResult<()>) -> StoreResult<()> {
+        self.keep(
+            |store| {
+                if lock(&self.0.state).on.is_none() {
+                    return Err(StoreError::Off);
+                }
+                op(store)
+            },
+            new_file,
+        )
     }
 
     /// A housekeeping step under the store's lock: `then` changes the

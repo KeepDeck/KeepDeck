@@ -255,6 +255,65 @@ fn a_start_over_opens_a_recovery_its_move_closes() {
 }
 
 #[test]
+fn the_boards_retire_only_with_no_recovery_open_and_under_the_file_then_in_place() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    base.start_empty(5).unwrap();
+    assert_eq!(base.retire(), Err(Recovering));
+    assert!(base.lease().is_ok(), "left on: its move needs them");
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    assert_eq!(base.retire(), Ok(2));
+    assert_eq!(base.lease().err(), Some(StoreError::Off));
+    assert_eq!(base.retire(), Ok(2), "off already: the file the base knew");
+}
+
+/// Holds the store's lock while a write is in it, until told to let go: at
+/// the first of the fence's questions about it, which are asked in the lock.
+struct Holding {
+    inside: std::sync::mpsc::Sender<()>,
+    go: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Fence for Holding {
+    fn admits(&self, _: &Writer) -> bool {
+        if let Some(go) = lock(&self.go).take() {
+            self.inside.send(()).unwrap();
+            go.recv().unwrap();
+        }
+        true
+    }
+}
+
+#[test]
+fn a_replacement_waiting_for_the_store_when_the_boards_go_off_replaces_nothing() {
+    let (_dir, base, _) = base();
+    written(&base);
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let base = Arc::new(base);
+    let writing = std::thread::spawn({
+        let base = Arc::clone(&base);
+        move || base.apply(&Holding { inside, go: Mutex::new(Some(wait)) }, &Writer::workspace("ws-1"), &board("r2", "ws-1"))
+    });
+    entered.recv().unwrap();
+    let replacing = std::thread::spawn({
+        let base = Arc::clone(&base);
+        move || base.start_empty(5)
+    });
+    // Its lease taken, it waits for the store's lock while the boards go off.
+    std::thread::sleep(Duration::from_millis(100));
+    base.disable();
+    go.send(()).unwrap();
+    // Only its holding the lock matters, not how it went.
+    let _ = writing.join().unwrap();
+    assert_eq!(replacing.join().unwrap(), Err(StoreError::Off));
+    let facts = base.facts().borrow().clone();
+    assert_eq!((facts.generation, facts.recovering), (1, false), "no file replaced, no recovery opened");
+}
+
+#[test]
 fn a_recovery_closes_when_its_move_fails_and_not_when_a_cut_short_import_is_thrown_away() {
     let (_dir, base, _) = base();
     damaged(&base);

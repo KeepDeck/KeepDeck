@@ -149,7 +149,7 @@ async fn a_running_board_is_published_until_its_life_ends_and_gone_is_the_last_w
     base.activate().unwrap();
     let facts = Facts { generation: base.generation(), ..facts() };
     let replies = PendingReplies::default();
-    let port = Arc::new(StorePort::new(&base, Arc::new(Open)));
+    let port = Arc::new(StorePort::new(&base, base.lease().ok(), Arc::new(Open)));
     let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
     let machine = Runtime::start(State::start(Start::Open, "ws-1", 1, "run-1", facts), update, work, handler);
     let heard = Arc::new(Heard::default());
