@@ -55,9 +55,6 @@ pub struct Forgetting {
     /// Deleted through the live store under this generation: the release
     /// that makes it final is owed.
     pub deleted: Option<u64>,
-    /// The last delete failed and was told so: nothing more until another
-    /// forget asks again.
-    pub rejected: bool,
 }
 
 /// The lifecycle forgot the workspace and asks the board gone. From a board
@@ -74,26 +71,23 @@ pub(super) fn forget(state: &State, command: CommandId) -> Next<State, Effect> {
         Stage::Forgetting(forgetting) => {
             let mut forgetting = Forgetting::clone(forgetting);
             forgetting.commands.push(command);
-            if forgetting.rejected {
-                forgetting.rejected = false;
-                forgetting.attempt += 1;
-            }
             forgetting
         }
-        Stage::Loading { .. } | Stage::Unreadable { .. } => started(command),
+        Stage::Loading { .. } | Stage::Unreadable { .. } => started(vec![command]),
         Stage::Ready(held) | Stage::Retiring { held, .. } => {
             let mut held = Held::clone(held);
             let rev = held.rev;
             tell_not_saved(&mut held, rev, &NotSaved::Forgotten, &mut effects);
-            Forgetting { flight: held.flight.filter(|flight| flight.phase == Phase::Flying), ..started(command) }
+            Forgetting { flight: held.flight.filter(|flight| flight.phase == Phase::Flying), ..started(vec![command]) }
         }
     };
     settle(State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() }, effects)
 }
 
-/// A board's forgetting, begun for `command`.
-pub(super) fn started(command: CommandId) -> Forgetting {
-    Forgetting { flight: None, commands: vec![command], attempt: 0, deleted: None, rejected: false }
+/// A board's forgetting, begun for `commands` — none yet for an instance
+/// started for a forget, whose command comes as an event of its own.
+pub(super) fn started(commands: Vec<CommandId>) -> Forgetting {
+    Forgetting { flight: None, commands, attempt: 0, deleted: None }
 }
 
 /// The write that had gone to the store came back: whatever its outcome,
@@ -109,7 +103,7 @@ pub(super) fn landed(state: &State, id: &str, attempt: u32) -> Next<State, Effec
 /// The delete `attempt` under `generation` went `result`.
 pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Result<Deleted, DropFault>) -> Next<State, Effect> {
     let Stage::Forgetting(forgetting) = &state.stage else { return stay() };
-    if forgetting.attempt != attempt || forgetting.deleted.is_some() || forgetting.rejected {
+    if forgetting.attempt != attempt || forgetting.deleted.is_some() {
         return stay();
     }
     let mut forgetting = Forgetting::clone(forgetting);
@@ -129,11 +123,14 @@ pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Resu
         }
         Ok(Deleted::Cold) => gone(state, forgetting.commands),
         Err(DropFault::Stale { .. }) => again(forgetting),
+        // The rows could not be deleted: every command hears so, and the life
+        // ends, its workspace still forgotten. Trying again is the
+        // lifecycle's: its next forget hears this life closed and goes to a
+        // fresh one — so a board that cannot be deleted holds nothing open,
+        // a turn-off included.
         Err(DropFault::Failed { detail }) => {
-            let effects: Vec<Effect> =
-                forgetting.commands.drain(..).map(|command| Effect::AnswerCommand { command, outcome: Forgot::Rejected { detail: detail.clone() } }).collect();
-            forgetting.rejected = true;
-            effects.into_iter().fold(to(State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() }), Next::run)
+            let effects = forgetting.commands.into_iter().map(|command| Effect::AnswerCommand { command, outcome: Forgot::Rejected { detail: detail.clone() } });
+            effects.fold(to(State { stage: Stage::Done { why: Ended::Forgotten }, ..state.clone() }), Next::run)
         }
     }
 }

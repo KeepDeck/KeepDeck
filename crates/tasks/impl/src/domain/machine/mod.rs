@@ -235,8 +235,10 @@ pub enum Ended {
 pub enum Start {
     Open,
     /// Started for a forget: it goes to forgetting at once, though the
-    /// workspace is already forgotten when it does.
-    Forget { command: CommandId },
+    /// workspace is already forgotten when it does. The command comes as a
+    /// `Forget` of its own, which its caller can wait on; the rows are
+    /// deleted once it has, so there is always a command to hear how.
+    Forget,
 }
 
 /// One board's machine.
@@ -261,7 +263,7 @@ impl State {
     /// read: an ordinary ask cannot bring a forgotten board back.
     pub fn start(start: Start, ws: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
         let stage = match start {
-            Start::Forget { command } => Stage::Forgetting(Box::new(forget::started(command))),
+            Start::Forget => Stage::Forgetting(Box::new(forget::started(Vec::new()))),
             Start::Open if facts.forgotten => Stage::Done { why: Ended::Forgotten },
             Start::Open => Stage::Loading { attempt: 0 },
         };
@@ -449,11 +451,12 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             let retries = held.fault.as_ref().is_some_and(|fault| retire::waits_out(fault, &state.facts));
             write::owed(held, retries, Owed::nothing())
         }
-        // The write already in the store lands before the rows go; a delete
-        // through the live store is made final by its release.
+        // The write already in the store lands before the rows go, and they go
+        // once a command asks; a delete through the live store is made final
+        // by its release.
         Stage::Forgetting(forgetting) => match (&forgetting.flight, forgetting.deleted) {
             (Some(_), _) => Owed::nothing(),
-            (None, _) if forgetting.rejected => Owed::nothing(),
+            (None, _) if forgetting.commands.is_empty() => Owed::nothing(),
             (None, Some(generation)) => Owed::nothing().run(Effect::Release { attempt: forgetting.attempt, generation }),
             (None, None) => Owed::nothing().run(Effect::Drop { generation: state.facts.generation, attempt: forgetting.attempt }),
         },

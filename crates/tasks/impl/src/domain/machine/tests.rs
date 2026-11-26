@@ -818,9 +818,13 @@ fn commands(effects: &[Effect]) -> Vec<(CommandId, Forgot)> {
 }
 
 #[test]
-fn an_instance_started_for_a_forget_goes_to_forgetting_though_the_workspace_is_forgotten() {
+fn an_instance_started_for_a_forget_goes_to_forgetting_and_deletes_once_its_command_comes() {
     let forgotten = Facts { forgotten: true, ..facts() };
-    let state = State::start(Start::Forget { command: CommandId(7) }, "ws-1", 1, "run-1", forgotten.clone());
+    let state = State::start(Start::Forget, "ws-1", 1, "run-1", forgotten.clone());
+    assert!(forgetting(&state).commands.is_empty());
+    assert!(work(&state).into_iter().next().is_none(), "nobody to tell how the delete went yet");
+    assert_eq!(refused(&step(&state, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Forgotten));
+    let (state, _) = forget(&state, 7);
     assert_eq!(forgetting(&state).commands, [CommandId(7)]);
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 1, attempt: 0 })]);
     assert_eq!(State::start(Start::Open, "ws-1", 1, "run-1", forgotten).stage, Stage::Done { why: Ended::Forgotten }, "an ordinary ask does not");
@@ -871,16 +875,24 @@ fn rows_deleted_from_a_file_since_replaced_are_deleted_again() {
 }
 
 #[test]
-fn a_delete_that_fails_is_told_and_another_forget_tries_again() {
+fn a_delete_that_fails_is_told_and_ends_the_life_and_the_next_forget_goes_to_a_fresh_one() {
     let (state, _) = forget(&opened(), 7);
-    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err(DropFault::Failed { detail: "locked".into() }) });
-    assert_eq!(commands(&effects), [(CommandId(7), Forgot::Rejected { detail: "locked".into() })]);
-    assert!(work(&state).into_iter().next().is_none(), "trying again is the lifecycle's");
     let (state, _) = forget(&state, 8);
-    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 1, attempt: 1 })]);
+    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err(DropFault::Failed { detail: "locked".into() }) });
+    let rejected = Forgot::Rejected { detail: "locked".into() };
+    assert_eq!(commands(&effects), [(CommandId(7), rejected.clone()), (CommandId(8), rejected)], "every forget waiting hears it");
+    assert_eq!(state.stage, Stage::Done { why: Ended::Forgotten }, "nothing left open for a turn-off to wait on");
+    assert_eq!(commands(&forget(&state, 9).1), [(CommandId(9), Forgot::Closed)], "trying again is the lifecycle's, on a fresh instance");
+    assert_eq!(refused(&step(&state, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Forgotten));
+}
+
+#[test]
+fn a_forget_coming_while_the_rows_are_being_deleted_joins_the_ones_waiting() {
+    let (state, _) = forget(&opened(), 8);
     let (state, _) = forget(&state, 9);
-    let (_, effects) = step(&state, Event::Dropped { generation: 1, attempt: 1, result: Ok(Deleted::Cold) });
-    assert_eq!(commands(&effects), [(CommandId(8), Forgot::Dropped), (CommandId(9), Forgot::Dropped)], "a forget again joins the ones waiting");
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 1, attempt: 0 })], "one delete");
+    let (_, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Cold) });
+    assert_eq!(commands(&effects), [(CommandId(8), Forgot::Dropped), (CommandId(9), Forgot::Dropped)]);
 }
 
 #[test]
@@ -1120,6 +1132,24 @@ fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_on
 }
 
 const PENDING: Store = Store::Ready { writable: Writable::Pending };
+
+#[test]
+fn a_prune_nobody_asked_for_does_not_hold_a_turn_off_while_the_boards_move_in_but_an_intent_does() {
+    let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let moving = State::start(Start::Open, "ws-1", 1, "run-1", Facts { store: PENDING, ..facts() });
+    let (state, _) = step(&moving, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
+    assert_eq!((held(&state).rev, held(&state).saved), (1, 0), "the prune is not written: the store takes no write");
+    let (retired, _) = retire(&state, 1);
+    assert_eq!(retiring(&retired).1.map(|checkout| checkout.exit), Some(Exit::AllWritten), "pruned again at the next load");
+    // Asked while the store took writes, one written and the next caught by
+    // the move: that one waits for it.
+    let (state, _) = step(&changed(), ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "next".into() }])));
+    let (state, _) = store_facts(&state, PENDING, 1);
+    let (state, _) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!((held(&state).unsaved.len(), held(&state).flight.is_none()), (1, true));
+    let (retired, _) = retire(&state, 1);
+    assert_eq!(retiring(&retired).1, None, "what was asked waits for the move");
+}
 
 #[test]
 fn a_write_refused_for_a_file_since_replaced_learns_that_file_and_owes_it_an_overlay() {
