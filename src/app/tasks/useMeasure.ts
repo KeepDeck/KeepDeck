@@ -1,0 +1,33 @@
+import { useEffect, useRef, useState } from "react";
+import { log } from "../../ipc/log";
+
+/**
+ * What the board says of text as it is typed: how long it is as it would be
+ * kept, or a label as the board would keep it, and what it would be refused
+ * for. It is asked at each change of the text. The keystroke never waits on
+ * the answer, and only the answer for the text typed last is kept: one
+ * that comes after the text changed again is let go. Null until the first
+ * answer comes.
+ */
+export function useMeasure<T>(text: string, measure: (text: string) => Promise<T>): T | null {
+  const [measured, setMeasured] = useState<T | null>(null);
+  // The board's door as the caller hands it, which may be a new function
+  // each render: the text alone says when to ask again.
+  const door = useRef(measure);
+  door.current = measure;
+  useEffect(() => {
+    let current = true;
+    door.current(text).then(
+      (value) => {
+        if (current) setMeasured(value);
+      },
+      (error: unknown) => {
+        log.warn("web:tasks", `the text was not measured — ${error instanceof Error ? error.message : String(error)}`);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [text]);
+  return measured;
+}
