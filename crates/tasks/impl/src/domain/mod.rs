@@ -6,6 +6,7 @@ pub mod blockers;
 pub mod board;
 pub mod change;
 pub mod create;
+pub mod diff;
 pub mod family;
 pub mod ladder;
 pub mod model;

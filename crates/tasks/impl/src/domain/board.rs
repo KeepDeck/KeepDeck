@@ -121,7 +121,7 @@ impl Board {
     }
 
     /// Where on the board the task `uid` stands.
-    fn place(&self, uid: &str) -> Option<usize> {
+    pub(super) fn place(&self, uid: &str) -> Option<usize> {
         let order = &self.index().by_uid;
         let at = order.binary_search_by(|&at| self.tasks[at].uid.as_str().cmp(uid)).ok()?;
         Some(order[at])
