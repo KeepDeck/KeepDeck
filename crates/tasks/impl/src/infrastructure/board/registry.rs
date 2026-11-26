@@ -44,7 +44,9 @@ pub struct Off;
 /// A running board, for the lifecycle's forget commands.
 type Commands = request::Requester<State, Event, CommandId, Forgot>;
 
-/// The registry: a handle, cheap to clone.
+/// The registry: one per process, over its one base — a second would keep
+/// a second map, and a board two writers. A handle, cheap to clone; its last
+/// handle dropped lets every board it holds go.
 #[derive(Clone)]
 pub struct Registry(Arc<Shared>);
 
