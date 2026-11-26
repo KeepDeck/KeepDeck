@@ -44,8 +44,10 @@ export interface OpenTask {
   /** What the task could be linked to, as the newest answer says; null
    * before the first. */
   links(): Links | null;
-  /** Why the board would not be read for the task, as the last answer
-   * said; null once one is read. */
+  /** Why the board would not be read for the task: the details' last
+   * refusal until they are read, else the links' until newer links are.
+   * A refusal under a key the task has since left is asked again under the
+   * key it has now, not said. */
   refused(): NotRead | null;
   /** Called when the details, the links or the refusal change. */
   subscribe(listener: () => void): () => void;
@@ -65,12 +67,19 @@ function spliced<T>(list: T[], tail: Tail<T> | null | undefined): T[] {
 
 export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
   let key = id;
-  let uid: string | null = null;
+  /** The task followed: the one the view holds under `id` when it is
+   * opened, else the one the first answer names. */
+  let uid: string | null = Object.values(heldBoard(deps.feed.view(ws))?.tasks ?? {}).find((task) => task.head.id === id)?.head.uid ?? null;
   /** The details, and the state they stand at: no version while they are
    * voided and asked again. */
   let details: { life: number; at: number | null; task: TaskDetails } | null = null;
-  let links: { life: number; version: number; links: Links } | null = null;
-  let refused: NotRead | null = null;
+  /** The newest links taken, and the ask that brought them. */
+  let links: { life: number; version: number; links: Links; ask: number } | null = null;
+  let detailsRefused: NotRead | null = null;
+  /** The links' refusal, and the ask it answered: a later ask's links
+   * clear it, and it never stands over them. */
+  let linksRefused: { why: NotRead; ask: number } | null = null;
+  let linkAsks = 0;
   /** A details ask is out: one at a time, its answer weighed against the
    * view as it stands when it comes. */
   let asking = false;
@@ -88,51 +97,69 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
     return key;
   }
 
-  function failed(error: unknown, what: string): void {
-    if (isNotRead(error)) {
-      refused = error;
-      changed();
-    } else {
-      deps.warn(`tasks: the ${what} of ${key} on ${ws} were not read — ${error instanceof Error ? error.message : String(error)}`);
-    }
+  /** What a door threw that is no code, for the log. */
+  function warned(error: unknown, what: string): void {
+    deps.warn(`tasks: the ${what} of ${key} on ${ws} were not read — ${error instanceof Error ? error.message : String(error)}`);
   }
 
   function askDetails(): void {
     asking = true;
-    deps.task(ws, keyNow(), { kind: "details" }).then(
+    const asked = keyNow();
+    deps.task(ws, asked, { kind: "details" }).then(
       (answered) => {
         if (closed) return;
         asking = false;
         if (answered.answer.kind !== "details") return;
+        // Whatever state it was read at, it names the task followed.
+        uid = answered.answer.task.uid;
         const view = deps.feed.view(ws);
         if (view && before(answered.life, answered.version, view.life, view.version)) {
           askDetails();
           return;
         }
-        uid = answered.answer.task.uid;
         key = answered.answer.task.id;
         details = { life: answered.life, at: answered.version, task: answered.answer.task };
-        refused = null;
+        detailsRefused = null;
         changed();
       },
       (error: unknown) => {
         if (closed) return;
         asking = false;
-        failed(error, "details");
+        if (!isNotRead(error)) {
+          warned(error, "details");
+        } else if (keyNow() !== asked) {
+          // Refused under a key the task has since left: asked again under
+          // the one it has now.
+          askDetails();
+        } else {
+          detailsRefused = error;
+          changed();
+        }
       },
     );
   }
 
   function askLinks(): void {
-    deps.task(ws, keyNow(), { kind: "links" }).then(
+    const ask = ++linkAsks;
+    const asked = keyNow();
+    deps.task(ws, asked, { kind: "links" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "links") return;
         if (links && !before(links.life, links.version, answered.life, answered.version)) return;
-        links = { life: answered.life, version: answered.version, links: answered.answer.links };
+        links = { life: answered.life, version: answered.version, links: answered.answer.links, ask };
+        if (linksRefused && linksRefused.ask < ask) linksRefused = null;
         changed();
       },
       (error: unknown) => {
-        if (!closed) failed(error, "links");
+        if (closed) return;
+        if (!isNotRead(error)) {
+          warned(error, "links");
+        } else if (keyNow() !== asked) {
+          askLinks();
+        } else if ((links?.ask ?? 0) < ask && (linksRefused?.ask ?? 0) < ask) {
+          linksRefused = { why: error, ask };
+          changed();
+        }
       },
     );
   }
@@ -198,7 +225,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
   return {
     details: () => details?.task ?? null,
     links: () => links?.links ?? null,
-    refused: () => refused,
+    refused: () => detailsRefused ?? linksRefused?.why ?? null,
     subscribe(listener) {
       listeners.add(listener);
       return () => {

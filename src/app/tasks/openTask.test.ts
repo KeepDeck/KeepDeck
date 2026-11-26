@@ -200,6 +200,35 @@ describe("an open task's details (e)", () => {
     expect(of("links").map((ask) => ask.id)).toEqual(["task-1", "task-9"]);
   });
 
+  // Life 2: the copy is made as task-4 at 16, and decided again as task-5 at
+  // 18 when another's write takes its key.
+  it("follow the task the view holds when it is opened, a first read spanning its new key asked again under it", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
+    send(heard[heardAt(2, 18)], heard[heardAt(2, 19)]);
+    of("details")[0].answer(answered(2, 16, detailsAt(2, 16, "uid-copy")));
+    await settle();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+  });
+
+  it("follow the task a first answer names, read before the view held it", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(2, 15) + 1), "task-4");
+    send(heard[heardAt(2, 16)], heard[heardAt(2, 18)]);
+    of("details")[0].answer(answered(2, 16, detailsAt(2, 16, "uid-copy")));
+    await settle();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+  });
+
+  it("are asked again, not refused, when refused under a key the task has since left", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
+    send(heard[heardAt(2, 18)], heard[heardAt(2, 19)]);
+    of("details")[0].refuse({ kind: "read", refusal: { kind: "unknown-task", id: "task-4" } });
+    of("links")[0].refuse({ kind: "read", refusal: { kind: "unknown-task", id: "task-4" } });
+    await settle();
+    expect(open.refused()).toBeNull();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+    expect(of("links").map((ask) => ask.id)).toContain("task-5");
+  });
+
   it("log a throw that is no code, and hold no refusal for it", async () => {
     const { open, of, warn } = opened(heard.slice(0, heardAt(1, 4) + 1), "task-1");
     of("details")[0].refuse(new Error("the bridge is down"));
@@ -226,6 +255,27 @@ describe("an open task's links", () => {
     of("links")[1].answer(linked(1, 4, LATER_LINKS));
     of("links")[0].answer(linked(1, 3, LINKS));
     await settle();
+    expect(open.links()).toEqual(LATER_LINKS);
+  });
+
+  it("say their refusal until newer links come, and never over them", async () => {
+    const off = { kind: "board", refusal: { kind: "off" } };
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    of("details")[0].answer(answered(1, 3, detailsAt(1, 3, "uid-1")));
+    of("links")[0].refuse(off);
+    await settle();
+    expect(open.refused()).toEqual(off);
+    // A Delta carries the details on, and newer links clear the refusal.
+    send(heard[heardAt(1, 4)]);
+    of("links")[1].answer(linked(1, 4, LINKS));
+    await settle();
+    expect(open.refused()).toBeNull();
+    // An older ask's refusal, come after a newer ask's links, says nothing.
+    send(...[5, 6, 7, 8].map((version) => heard[heardAt(1, version)]));
+    of("links")[3].answer(linked(1, 8, LATER_LINKS));
+    of("links")[2].refuse(off);
+    await settle();
+    expect(open.refused()).toBeNull();
     expect(open.links()).toEqual(LATER_LINKS);
   });
 
