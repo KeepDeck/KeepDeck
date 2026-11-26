@@ -386,3 +386,122 @@ fn changes_that_cancel_out_need_no_write_and_their_callers_hear_saved_at_once() 
     let settled = next.state.unwrap();
     assert_eq!((held(&settled).saved, held(&settled).flight.is_none()), (1, true));
 }
+
+/// The ready board `task-1`, claimed by impl-1 in ask 1: a write frozen.
+fn claimed() -> State {
+    let state = ready(board(vec![task("task-1")], vec![]));
+    step(&state, ask(1, impl1(), change("task-1", vec![TaskChange::Claim]))).0
+}
+
+/// What the store holds after another's write: `board`, under the receipt `receipt`.
+fn read_back(board: Board, receipt: &str) -> Read {
+    Read::Board(Box::new(LoadedBoard { board, store_rev: 20, landings: BTreeMap::new(), receipt: Some(receipt.into()) }))
+}
+
+fn reread(state: &State, read: Read) -> (State, Vec<Effect>) {
+    let owed = held(state).reread.expect("a read owed");
+    step(state, Event::Reread { generation: owed.generation, attempt: owed.attempt, read })
+}
+
+#[test]
+fn a_write_refused_with_a_conflict_is_held_while_the_board_s_receipt_is_read_back() {
+    let (state, effects) = wrote(&claimed(), WriteOutcome::Conflict);
+    assert!(effects.is_empty());
+    assert_eq!(flight(&state).phase, Phase::Confirming);
+    assert_eq!(held(&state).reread, Some(Rereading { generation: 1, attempt: 1, why: Why::Conflict }));
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Reread { generation: 1, attempt: 1 })], "and the write is not sent");
+}
+
+#[test]
+fn a_receipt_that_is_the_write_s_own_says_it_landed() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
+    let target = flight(&state).target.clone();
+    let (state, effects) = reread(&state, read_back(target.clone(), "run-1/ws-1/1/1"));
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    let kept = held(&state);
+    assert_eq!((kept.saved, kept.unsaved.len(), kept.rounds, kept.confirmed.store_rev), (1, 0, 0, 20));
+    assert_eq!(kept.confirmed.board, target);
+    assert!(kept.flight.is_none() && kept.reread.is_none());
+}
+
+#[test]
+fn another_s_receipt_has_every_intent_not_yet_written_decided_again_on_the_store_s_board() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
+    // Someone else's write gave the task a title meanwhile.
+    let theirs = board(vec![Task { title: "Renamed".into(), ..task("task-1") }], vec![]);
+    let (state, effects) = reread(&state, read_back(theirs.clone(), "elsewhere"));
+    assert!(effects.is_empty(), "still taken: its caller waits for the new write");
+    let kept = held(&state);
+    assert_eq!(kept.confirmed.board, theirs);
+    let decided = kept.data.find("task-1").unwrap();
+    assert_eq!((decided.title.as_str(), decided.assignee.as_deref()), ("Renamed", Some("impl-1")));
+    assert_eq!(kept.waiting[0].tasks[0].title, "Renamed", "the caller hears the task as decided again");
+    assert_eq!(kept.rounds, 1);
+    let again = flight(&state);
+    assert_eq!((again.id.as_str(), again.from, again.to, again.phase), ("run-1/ws-1/1/2", 0, 1, Phase::Flying), "a new write over the store's board");
+}
+
+#[test]
+fn an_intent_that_no_longer_passes_is_refused_to_its_caller() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
+    let held_by_another = board(vec![Task { assignee: Some("impl-2".into()), ..task("task-1") }], vec![]);
+    let (state, effects) = reread(&state, read_back(held_by_another.clone(), "elsewhere"));
+    assert_eq!(refused(&effects, 1), Refusal::Task(TaskRefusal::AlreadyClaimed { assignee: "impl-2".into() }));
+    let kept = held(&state);
+    assert_eq!((kept.unsaved.len(), kept.waiting.len()), (0, 0));
+    assert_eq!(kept.data, held_by_another);
+    assert!(state.notices.is_empty());
+}
+
+#[test]
+fn an_intent_whose_caller_already_heard_it_taken_is_withdrawn_and_the_board_says_so() {
+    let mut state = claimed();
+    for attempt in 0..UNKNOWNS_TOLD {
+        state = wrote(&state, WriteOutcome::Unknown).0;
+        state = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt }).0;
+    }
+    assert!(held(&state).waiting.is_empty(), "told it is not known to be saved");
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let held_by_another = board(vec![Task { assignee: Some("impl-2".into()), ..task("task-1") }], vec![]);
+    let (state, effects) = reread(&state, read_back(held_by_another, "elsewhere"));
+    assert!(effects.is_empty(), "nobody to answer");
+    assert_eq!(state.notices, [Notice { id: 1, rev: 1, refusal: Refusal::Task(TaskRefusal::AlreadyClaimed { assignee: "impl-2".into() }) }]);
+    assert!(held(&state).unsaved.is_empty());
+}
+
+#[test]
+fn the_store_s_board_read_back_is_brought_to_the_live_teams_before_deciding_again() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
+    let with_gone = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let (state, _) = reread(&state, read_back(with_gone, "elsewhere"));
+    assert!(held(&state).data.find("task-2").is_none());
+    assert_eq!(held(&state).data.find("task-1").unwrap().assignee.as_deref(), Some("impl-1"));
+}
+
+#[test]
+fn past_three_rounds_a_conflict_is_a_refusal_and_its_pause_starts_a_new_series() {
+    let mut state = claimed();
+    for round in 1..=ROUNDS_MAX {
+        state = wrote(&state, WriteOutcome::Conflict).0;
+        state = reread(&state, read_back(board(vec![task("task-1")], vec![]), "elsewhere")).0;
+        assert_eq!(held(&state).rounds, round);
+    }
+    let (state, effects) = wrote(&state, WriteOutcome::Conflict);
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Conflict))]);
+    assert!(held(&state).reread.is_none());
+    let fault = held(&state).fault.clone().expect("a refusal");
+    assert_eq!(fault.code, NotSaved::Conflict);
+    let (state, _) = step(&state, Event::RetryDue { id: fault.write });
+    assert_eq!((held(&state).rounds, flight(&state).phase), (0, Phase::Flying));
+}
+
+#[test]
+fn a_read_of_another_attempt_is_passed_over_and_one_that_fails_leaves_the_write_unknown() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
+    assert!(update(&state, Event::Reread { generation: 1, attempt: 9, read: Read::Nothing }).state.is_none());
+    let fault = LoadFault::Failed { detail: "eio".into() };
+    let (failed, effects) = reread(&state, Read::Unreadable(fault.clone()));
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Unreadable(fault)))]);
+    assert!(held(&failed).flight.is_none());
+    assert_eq!(work(&failed).into_iter().count(), 1, "tried again after the pause");
+}

@@ -1,0 +1,129 @@
+//! A write refused with a conflict (§6): whether it landed is told by the
+//! receipt the store keeps on the board's row, read back. Ours — it
+//! landed. Another's — the board is read again and every intent not yet
+//! written is decided again on it, in order, with its own time.
+
+use super::intent::{decide, Refusal};
+use super::write::{Fault, NotSaved, Phase};
+use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
+
+/// Conflict rounds in a row — a conflict, the board read again, the intents
+/// decided again — after which a conflict is a refusal like any other, and
+/// the next series waits for the pause.
+pub const ROUNDS_MAX: u32 = 3;
+
+/// Why the board is read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// A write was refused with a conflict: the receipt tells whose landed.
+    Conflict,
+}
+
+/// A read of the board owed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rereading {
+    pub generation: u64,
+    pub attempt: u32,
+    pub why: Why,
+}
+
+/// What became of an intent decided again that no longer passes, once its
+/// caller had already heard it was taken: its change is withdrawn, and the
+/// board says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    /// Its number in this life of the board.
+    pub id: u64,
+    /// The revision the withdrawn change had made.
+    pub rev: u64,
+    pub refusal: Refusal,
+}
+
+/// The write in flight was refused with a conflict: the board is read
+/// again to learn whether it landed — or, past the rounds' limit, the
+/// conflict is a refusal like any other.
+pub(super) fn conflict(held: &mut Held, facts: &Facts, effects: &mut Vec<Effect>) {
+    let Some(flight) = held.flight.as_mut() else { return };
+    if held.rounds >= ROUNDS_MAX {
+        let flight = held.flight.take().expect("a write in flight");
+        super::write::tell_not_saved(held, flight.to, &NotSaved::Conflict, effects);
+        held.fault = Some(Fault { write: flight.id, generation: flight.generation, code: NotSaved::Conflict });
+        return;
+    }
+    flight.phase = Phase::Confirming;
+    held.rereads += 1;
+    held.reread = Some(Rereading { generation: facts.generation, attempt: held.rereads, why: Why::Conflict });
+}
+
+/// The board read again under `generation` by `attempt`. Answers whether
+/// it was the read owed.
+pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u32, read: Read, notices: &mut Vec<Notice>, effects: &mut Vec<Effect>) -> bool {
+    if held.reread.take_if(|owed| owed.attempt == attempt && owed.generation == generation).is_none() {
+        return false;
+    }
+    let loaded = match read {
+        Read::Board(loaded) => *loaded,
+        Read::Nothing => LoadedBoard::empty(),
+        Read::Off => return stop(held, NotSaved::Off, effects),
+        Read::Unreadable(fault) => return stop(held, NotSaved::Unreadable(fault), effects),
+    };
+    let flight = held.flight.take().expect("a write awaiting its receipt");
+    let confirmed = super::Confirmed { board: loaded.board, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };
+    if confirmed.receipt.as_deref() == Some(flight.id.as_str()) {
+        // Ours landed.
+        held.confirmed = confirmed;
+        held.saved = flight.to;
+        held.unsaved.retain(|unsaved| unsaved.rev > flight.to);
+        held.rounds = 0;
+        held.unknowns = 0;
+        super::write::answer(held, None, effects);
+        return true;
+    }
+    held.confirmed = confirmed;
+    held.rounds += 1;
+    decide_again(held, facts, notices, effects);
+    true
+}
+
+/// Every intent not yet written decided again, in order, with its own time
+/// and uid, on the board as the store holds it, brought to the live teams.
+/// One that passes goes in the next write; one that no longer passes is
+/// refused to its caller — or, when its caller already heard it was taken,
+/// withdrawn, and the board says so.
+fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effects: &mut Vec<Effect>) {
+    let mut data = held.confirmed.board.clone();
+    if let Some(teams) = &facts.teams {
+        data.keep_teams(teams);
+    }
+    let mut kept = Vec::new();
+    for unsaved in std::mem::take(&mut held.unsaved) {
+        match decide(&data, facts.teams.as_ref(), &unsaved.op, &unsaved.actor, &unsaved.roster, unsaved.at) {
+            Ok(decided) => {
+                data = decided.board;
+                if let Some(waiter) = held.waiting.iter_mut().find(|waiter| waiter.ask == unsaved.ask) {
+                    waiter.tasks = decided.tasks;
+                    waiter.not_carried = decided.not_carried;
+                }
+                kept.push(unsaved);
+            }
+            Err(refusal) => match held.waiting.iter().position(|waiter| waiter.ask == unsaved.ask) {
+                Some(at) => {
+                    let waiter = held.waiting.remove(at);
+                    effects.push(Effect::Reply { ask: waiter.ask, answer: Answer::Refused { refusal } });
+                }
+                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, refusal }),
+            },
+        }
+    }
+    held.data = data;
+    held.unsaved = kept;
+}
+
+/// The read that should tell whether the write landed did not come back
+/// whole: its outcome stays unknown, and the board tries again later.
+fn stop(held: &mut Held, code: NotSaved, effects: &mut Vec<Effect>) -> bool {
+    let flight = held.flight.take().expect("a write awaiting its receipt");
+    super::write::tell_not_saved(held, flight.to, &code, effects);
+    held.fault = Some(Fault { write: flight.id, generation: flight.generation, code });
+    true
+}

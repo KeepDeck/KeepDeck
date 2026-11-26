@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::domain::board::Board;
 use crate::domain::diff::{board_diff, BoardDiff, HistoryRewritten};
 
-use super::{Answer, Effect, Facts, Held, Landing, Waiter};
+use super::{Answer, Effect, Facts, Held, Landing, LoadFault, Waiter};
 
 /// The pause before a write whose outcome is unknown is sent again.
 pub const RESEND_AFTER: Duration = Duration::from_secs(1);
@@ -26,6 +26,9 @@ pub enum Phase {
     Flying,
     /// Its outcome was lost: it is sent again after the pause.
     Resending,
+    /// Refused with a conflict: the receipt read back tells whether it
+    /// landed, and it is not sent while that is read.
+    Confirming,
 }
 
 /// A write frozen: what it carries, and to which of the board's revisions.
@@ -58,6 +61,12 @@ pub enum NotSaved {
     Forgotten,
     /// The board would rewrite history the store holds — a broken invariant.
     Rewritten(HistoryRewritten),
+    /// Writes kept meeting another's, round after round.
+    Conflict,
+    /// The boards are off: the store took no call.
+    Off,
+    /// The board read back does not hold together.
+    Unreadable(LoadFault),
 }
 
 /// A write that did not land, and why.
@@ -73,7 +82,7 @@ impl Fault {
     /// Whether trying again may help: the store's condition may clear; a
     /// forgotten workspace and a broken invariant do not.
     fn retries(&self) -> bool {
-        matches!(self.code, NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. })
+        matches!(self.code, NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. } | NotSaved::Conflict | NotSaved::Unreadable(_))
     }
 }
 
@@ -93,6 +102,10 @@ pub enum WriteOutcome {
     /// revision in the store is `store_rev`.
     Applied { store_rev: i64 },
     Refused(WriteRefusal),
+    /// The store's board is not the one the write was computed against, or
+    /// would break one of its constraints: whose write landed is told by
+    /// the receipt.
+    Conflict,
     /// The answer was lost, or the work failed: whether it landed is not known.
     Unknown,
 }
@@ -105,10 +118,14 @@ pub(super) fn owed(held: &Held, owed: keepdeck_fsm::Owed<Effect, super::Event>) 
         Some(flight) if flight.phase == Phase::Flying => {
             owed.run(Effect::Write { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, change: flight.change.clone() })
         }
-        Some(flight) => {
+        Some(flight) if flight.phase == Phase::Resending => {
             let pause = if held.unknowns >= UNKNOWNS_TOLD { RETRY_AFTER } else { RESEND_AFTER };
             owed.after(pause, super::Event::Resend { id: flight.id.clone(), attempt: flight.attempt })
         }
+        Some(_) | None => owed,
+    };
+    let owed = match &held.reread {
+        Some(reread) => owed.run(Effect::Reread { generation: reread.generation, attempt: reread.attempt }),
         None => owed,
     };
     match &held.fault {
@@ -147,7 +164,7 @@ pub(super) fn freeze(held: &mut Held, facts: &Facts, id: impl FnOnce() -> String
 
 /// Answers every waiter whose revision is now saved: `unsaved` tells why
 /// it is not, when it is not.
-fn answer(held: &mut Held, unsaved: Option<&NotSaved>, effects: &mut Vec<Effect>) {
+pub(super) fn answer(held: &mut Held, unsaved: Option<&NotSaved>, effects: &mut Vec<Effect>) {
     let saved = held.saved;
     let (done, waiting): (Vec<Waiter>, Vec<Waiter>) = held.waiting.drain(..).partition(|waiter| waiter.rev <= saved);
     held.waiting = waiting;
@@ -156,7 +173,7 @@ fn answer(held: &mut Held, unsaved: Option<&NotSaved>, effects: &mut Vec<Effect>
 
 /// Tells every waiter up to `to` that what it asked was taken and is not
 /// saved: its intent stays to be written, and nobody waits on it any more.
-fn tell_not_saved(held: &mut Held, to: u64, code: &NotSaved, effects: &mut Vec<Effect>) {
+pub(super) fn tell_not_saved(held: &mut Held, to: u64, code: &NotSaved, effects: &mut Vec<Effect>) {
     let (told, waiting): (Vec<Waiter>, Vec<Waiter>) = held.waiting.drain(..).partition(|waiter| waiter.rev <= to);
     held.waiting = waiting;
     effects.extend(told.into_iter().map(|waiter| reply(waiter, Some(code.clone()))));
@@ -169,11 +186,16 @@ pub(super) fn reply(waiter: Waiter, unsaved: Option<NotSaved>) -> Effect {
 /// The write `id` by `attempt` came back `outcome`, under `generation`.
 /// Answers whether it was the flight's; a result of another write or
 /// attempt changes nothing.
-pub(super) fn wrote(held: &mut Held, id: &str, attempt: u32, outcome: WriteOutcome, effects: &mut Vec<Effect>) -> bool {
+pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, outcome: WriteOutcome, effects: &mut Vec<Effect>) -> bool {
     let Some(flight) = held.flight.take_if(|flight| flight.id == id && flight.attempt == attempt && flight.phase == Phase::Flying) else {
         return false;
     };
     match outcome {
+        WriteOutcome::Conflict => {
+            held.unknowns = 0;
+            held.flight = Some(flight);
+            super::reread::conflict(held, facts, effects);
+        }
         WriteOutcome::Applied { store_rev } => {
             land(held, &flight, store_rev);
             held.saved = flight.to;
@@ -221,11 +243,16 @@ pub(super) fn resend(held: &mut Held, id: &str, attempt: u32) -> bool {
 /// is let go and what is held is written again. Answers whether it was the
 /// fault's.
 pub(super) fn retry_due(held: &mut Held, id: &str) -> bool {
-    let due = held.flight.is_none() && held.fault.as_ref().is_some_and(|fault| fault.write == id);
-    if due {
-        held.fault = None;
+    let idle = held.flight.is_none();
+    let Some(fault) = held.fault.take_if(|fault| fault.write == id && idle) else {
+        return false;
+    };
+    // The rounds' limit is a brake, not a stop: its pause over, a new
+    // series of rounds may begin.
+    if fault.code == NotSaved::Conflict {
+        held.rounds = 0;
     }
-    due
+    true
 }
 
 /// The confirmed board is now the write's target, at the store's revision

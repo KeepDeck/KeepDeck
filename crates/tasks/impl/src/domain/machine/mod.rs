@@ -4,6 +4,7 @@
 //! carries it has landed or not.
 
 mod intent;
+mod reread;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,7 @@ use super::diff::BoardDiff;
 use super::model::{Actor, Task};
 
 pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
+pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use write::{Fault, Flight, NotSaved, Phase, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};
 
 /// A caller's ask, by the id its requester minted: what a reply names.
@@ -135,13 +137,19 @@ pub struct Held {
     pub fault: Option<Fault>,
     /// The write's unknown outcomes in a row.
     pub unknowns: u32,
+    /// The read of the board owed, and why.
+    pub reread: Option<Rereading>,
+    /// The reads of the board asked for in this hold: a read's attempt.
+    pub rereads: u32,
+    /// Conflict rounds since a write last landed.
+    pub rounds: u32,
 }
 
 impl Held {
     /// A board read under `generation` — `None` for one the store has no
     /// row of yet, which is born empty — brought to the live `teams`.
     fn read(read: Option<LoadedBoard>, generation: u64, teams: Option<&BTreeSet<String>>) -> Held {
-        let read = read.unwrap_or(LoadedBoard { board: Board::new(1, Vec::new(), Vec::new()), store_rev: 0, landings: BTreeMap::new(), receipt: None });
+        let read = read.unwrap_or_else(LoadedBoard::empty);
         let mut data = read.board.clone();
         let pruned = teams.is_some_and(|teams| data.keep_teams(teams));
         Held {
@@ -154,6 +162,9 @@ impl Held {
             flight: None,
             fault: None,
             unknowns: 0,
+            reread: None,
+            rereads: 0,
+            rounds: 0,
         }
     }
 }
@@ -190,6 +201,9 @@ pub struct State {
     pub stage: Stage,
     /// The writes frozen in this life: a write's id never repeats in it.
     pub writes: u64,
+    /// The changes withdrawn after their callers heard them taken, for the
+    /// life of the board; the publisher sends each once.
+    pub notices: Vec<Notice>,
 }
 
 impl State {
@@ -197,7 +211,7 @@ impl State {
     /// ordinary ask cannot bring a forgotten board back.
     pub fn open(ws: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
         let stage = if facts.forgotten { Stage::Done { why: Ended::Forgotten } } else { Stage::Loading { attempt: 0 } };
-        State { ws: ws.into(), life, run: run.into(), facts, stage, writes: 0 }
+        State { ws: ws.into(), life, run: run.into(), facts, stage, writes: 0, notices: Vec::new() }
     }
 }
 
@@ -208,6 +222,13 @@ pub struct LoadedBoard {
     pub store_rev: i64,
     pub landings: BTreeMap<String, Landing>,
     pub receipt: Option<String>,
+}
+
+impl LoadedBoard {
+    /// A board the store holds no row of: born empty.
+    fn empty() -> LoadedBoard {
+        LoadedBoard { board: Board::new(1, Vec::new(), Vec::new()), store_rev: 0, landings: BTreeMap::new(), receipt: None }
+    }
 }
 
 /// What a read of the board found.
@@ -250,6 +271,8 @@ pub enum Event {
     Resend { id: String, attempt: u32 },
     /// The pause after the write `id` was refused is over.
     RetryDue { id: String },
+    /// The board read again under `generation`, by the read `attempt`.
+    Reread { generation: u64, attempt: u32, read: Read },
 }
 
 /// What a caller hears.
@@ -269,6 +292,9 @@ pub enum Effect {
     /// Write `change` under the request `id`, by `attempt`, under
     /// `generation`; it comes back as `Wrote`.
     Write { id: String, attempt: u32, generation: u64, change: BoardDiff },
+    /// Read the board again under `generation`, its receipt with it; it
+    /// comes back as `Reread`.
+    Reread { generation: u64, attempt: u32 },
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -277,9 +303,12 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
         Event::StoreFacts { store, generation } => to(State { facts: Facts { store, generation, ..state.facts.clone() }, ..state.clone() }),
         Event::WorkspaceFacts { teams, forgotten } => to(State { facts: Facts { teams, forgotten, ..state.facts.clone() }, ..state.clone() }),
-        Event::Wrote { id, attempt, generation: _, outcome } => on_held(state, |held, effects| write::wrote(held, &id, attempt, outcome, effects)),
-        Event::Resend { id, attempt } => on_held(state, |held, _| write::resend(held, &id, attempt)),
-        Event::RetryDue { id } => on_held(state, |held, _| write::retry_due(held, &id)),
+        Event::Wrote { id, attempt, generation: _, outcome } => on_held(state, |held, _, effects| write::wrote(held, &state.facts, &id, attempt, outcome, effects)),
+        Event::Resend { id, attempt } => on_held(state, |held, _, _| write::resend(held, &id, attempt)),
+        Event::RetryDue { id } => on_held(state, |held, _, _| write::retry_due(held, &id)),
+        Event::Reread { generation, attempt, read } => {
+            on_held(state, |held, notices, effects| reread::reread(held, &state.facts, generation, attempt, read, notices, effects))
+        }
     }
 }
 
@@ -293,20 +322,21 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
 
 /// `step` made on a ready board: when it answers that the event was the
 /// board's, the board moves on and the next write is frozen if one is owed.
-fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Effect>) -> bool) -> Next<State, Effect> {
+fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Notice>, &mut Vec<Effect>) -> bool) -> Next<State, Effect> {
     let Stage::Ready(held) = &state.stage else { return stay() };
     let mut held = Held::clone(held);
+    let mut notices = state.notices.clone();
     let mut effects = Vec::new();
-    if !step(&mut held, &mut effects) {
+    if !step(&mut held, &mut notices, &mut effects) {
         return stay();
     }
-    settle(State { stage: Stage::Ready(Box::new(held)), ..state.clone() }, effects)
+    settle(State { stage: Stage::Ready(Box::new(held)), notices, ..state.clone() }, effects)
 }
 
 /// `state` with the next write frozen if a ready board owes one, and
 /// `effects` asked for in order.
 fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
-    let State { ws, life, run, facts, stage, writes } = &mut state;
+    let State { ws, life, run, facts, stage, writes, notices: _ } = &mut state;
     if let Stage::Ready(held) = stage {
         write::freeze(
             held,
