@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{labels_of, queue_order, Board, EpicProgress, StatusCounts};
+use super::board::{labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
 use super::model::{Task, TaskKind, TaskPriority, TaskStatus};
 use super::relations::Source;
 
@@ -140,10 +140,11 @@ impl Board {
 
     /// What the board's rules know about `task`.
     pub fn facts(&self, task: &Task) -> TaskFacts {
+        let open_blockers = self.open_blockers_of(task);
         TaskFacts {
             blocked_by: keys(self.blockers_of(task)),
-            open_blockers: keys(self.open_blockers_of(task)),
-            issuable: self.issuable(task),
+            issuable: ready(task, &open_blockers),
+            open_blockers: keys(open_blockers),
             unblocks: keys(self.unblocks(task)),
             epic: self.epic_of(task).map(|epic| epic.id.clone()),
             epic_tasks: (task.kind == TaskKind::Epic).then(|| {
@@ -211,6 +212,8 @@ mod tests {
         assert_eq!(facts.unblocks, ["task-4"]);
         assert_eq!((facts.epic, facts.epic_tasks, facts.copied_from), (None, None, None));
         assert!(facts.copies.is_empty());
+        // Nothing holds task-2, but it is in work: there is nothing to start.
+        assert!(!b.facts(&b.tasks()[1]).issuable);
     }
 
     #[test]

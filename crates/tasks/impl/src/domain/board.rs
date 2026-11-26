@@ -171,7 +171,7 @@ impl Board {
     /// with a mark, which is not the `blocked` status (that one is the
     /// assignee saying "I am waiting").
     pub fn issuable(&self, task: &Task) -> bool {
-        task.status == TaskStatus::Todo && self.open_blockers_of(task).is_empty()
+        ready(task, &self.open_blockers_of(task))
     }
 
     /// A team's tasks, in board order.
@@ -211,6 +211,12 @@ impl Board {
     pub fn epic_counts(&self, epic: &Task) -> StatusCounts {
         StatusCounts::of(self.tasks_of_epic(epic).into_iter().map(|task| task.status))
     }
+}
+
+/// [`Board::issuable`] for a caller that already holds `task`'s open
+/// blockers, so it does not ask for them twice.
+pub(super) fn ready(task: &Task, open_blockers: &[&Arc<Task>]) -> bool {
+    task.status == TaskStatus::Todo && open_blockers.is_empty()
 }
 
 /// The order work is handed out in: the more urgent first, then the older,
