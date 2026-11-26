@@ -70,8 +70,8 @@ fn board(version: u64, stage: BoardStage) -> Published {
     Published::Board { ws: "ws-1".into(), life: 1, version, stage }
 }
 
-fn delta(from: u64, to: u64, ids: &[u64]) -> Published {
-    Published::Delta { ws: "ws-1".into(), life: 1, from, to, withdrawn: ids.iter().map(|&id| notice(id)).collect() }
+fn withdrawn(ids: &[u64]) -> Published {
+    Published::Withdrawn { ws: "ws-1".into(), life: 1, notices: ids.iter().map(|&id| notice(id)).collect() }
 }
 
 const GONE: fn() -> Published = || Published::Gone { ws: "ws-1".into(), life: 1 };
@@ -97,22 +97,33 @@ fn a_board_is_shown_anew_each_time_the_page_would_show_another_stage_and_only_th
 }
 
 #[test]
-fn each_change_withdrawn_is_told_once_since_what_the_page_last_heard_before_the_stage() {
+fn each_change_withdrawn_is_told_once() {
     let mut sent = Sent::default();
     sent.next(&at(1, ready()));
-    assert_eq!(sent.next(&at(3, with_notices(ready(), &[1]))), [delta(1, 3, &[1])]);
+    assert_eq!(sent.next(&at(3, with_notices(ready(), &[1]))), [withdrawn(&[1])]);
     assert_eq!(sent.next(&at(4, with_notices(ready(), &[1]))), [], "told already");
     let retiring = with_notices(step(&ready(), Event::Retire { generation: 1 }), &[1, 2, 3]);
-    assert_eq!(sent.next(&at(6, retiring)), [delta(3, 6, &[2, 3]), board(6, BoardStage::Retiring)]);
+    assert_eq!(sent.next(&at(6, retiring)), [board(6, BoardStage::Retiring), withdrawn(&[2, 3])]);
+}
+
+#[test]
+fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
+    let json = |message: Published| serde_json::to_value(message).unwrap();
+    assert_eq!(json(board(3, BoardStage::Ready)), serde_json::json!({ "kind": "board", "ws": "ws-1", "life": 1, "version": 3, "stage": { "kind": "ready" } }));
+    let fault = BoardStage::Unreadable { fault: LoadFault::Inconsistent { detail: "rows".into() } };
+    assert_eq!(json(board(3, fault))["stage"], serde_json::json!({ "kind": "unreadable", "fault": { "kind": "inconsistent", "detail": "rows" } }));
+    let notice = serde_json::json!({ "id": 1, "rev": 1, "refusal": { "kind": "unknown-task", "id": "task-1" } });
+    assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "ws": "ws-1", "life": 1, "notices": [notice] }));
+    assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "ws": "ws-1", "life": 1 }));
 }
 
 #[tokio::test]
-async fn a_life_seen_only_at_its_end_tells_what_is_left_of_it_and_then_that_it_is_gone() {
+async fn a_life_seen_only_at_its_end_tells_its_changes_withdrawn_and_then_that_it_is_gone() {
     let (states, receiver) = watch::channel(at(1, ready()));
     states.send_replace(at(4, with_notices(done(), &[1])));
     let heard = Arc::new(Heard::default());
     publish(receiver, heard.clone()).await;
-    assert_eq!(heard.all(), [delta(0, 4, &[1]), GONE()], "the change withdrawn reaches the page though only the end was seen");
+    assert_eq!(heard.all(), [withdrawn(&[1]), GONE()], "no board to show, and the change withdrawn told all the same");
     drop(states);
 }
 
@@ -127,8 +138,7 @@ async fn a_life_whose_machine_is_gone_without_its_end_is_gone_all_the_same() {
     publishing.await.unwrap();
     let all = heard.all();
     assert_eq!(all.last(), Some(&GONE()));
-    let told = all.iter().any(|message| matches!(message, Published::Delta { to: 2, withdrawn, .. } if *withdrawn == [notice(1)]));
-    assert!(told, "its last state told before it: {all:?}");
+    assert!(all.contains(&withdrawn(&[1])), "its last state told before it: {all:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

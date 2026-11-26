@@ -5,4 +5,4 @@ import type { Notice } from "./Notice";
 /**
  * What the tasks publish on their one channel.
  */
-export type Published = { "kind": "board", ws: string, life: number, version: number, stage: BoardStage, } | { "kind": "delta", ws: string, life: number, from: number, to: number, withdrawn: Array<Notice>, } | { "kind": "gone", ws: string, life: number, };
+export type Published = { "kind": "board", ws: string, life: number, version: number, stage: BoardStage, } | { "kind": "withdrawn", ws: string, life: number, notices: Array<Notice>, } | { "kind": "gone", ws: string, life: number, };

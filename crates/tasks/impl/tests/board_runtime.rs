@@ -15,6 +15,7 @@ use keepdeck_tasks::domain::change::TaskChange;
 use keepdeck_tasks::domain::machine::*;
 use keepdeck_tasks::domain::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus};
 use keepdeck_tasks::infrastructure::board::handler::Handler;
+use keepdeck_tasks::infrastructure::board::publisher::{publish, Published, Sink};
 use keepdeck_tasks::infrastructure::board::{PendingCommands, PendingReplies, Requester};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -316,4 +317,38 @@ async fn a_forget_deletes_through_the_live_store_and_is_answered_once_the_file_i
     assert_eq!(heard.recv().await, Some(Call::Delete(2)));
     assert_eq!(heard.recv().await, Some(Call::Generation));
     assert!(matches!(forgot.await.unwrap(), Response::Replied(Forgot::Dropped)));
+}
+
+/// What the page is sent, in order.
+#[derive(Default)]
+struct Page(Mutex<Vec<Published>>);
+
+impl Sink for Page {
+    fn send(&self, message: Published) {
+        self.0.lock().unwrap().push(message);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_change_withdrawn_before_a_forget_reaches_the_page_though_only_the_end_is_published() {
+    let (fake, mut heard, board, commands) = ready().await;
+    // Refused, then met by a conflict: the receipt is another's, and its
+    // board no longer holds the task the comment was on.
+    fake.writes([WriteOutcome::Refused(WriteRefusal::Busy), WriteOutcome::Conflict]);
+    fake.loads([Some(stored("another", task("task-2")))]);
+    let asked = ask_comment(&board, "kept");
+    written(heard.recv().await);
+    assert_eq!(saved(asked.await.unwrap()), Some(NotSaved::Busy), "heard taken, not saved");
+    written(heard.recv().await);
+    assert_eq!(heard.recv().await, Some(Call::Load(1)));
+    let mut states = board.machine().state();
+    states.wait_for(|at| !at.value.notices.is_empty()).await.unwrap();
+    let forgot = commands.request(|command| Event::Forget { command }).await;
+    assert!(matches!(forgot, Response::Replied(Forgot::Dropped)));
+    let notices = board.machine().state().borrow().value.notices.clone();
+    assert_eq!(notices.len(), 1);
+    let page = Arc::new(Page::default());
+    publish(board.machine().state(), page.clone()).await;
+    let ws = "ws-1".to_string();
+    assert_eq!(*page.0.lock().unwrap(), [Published::Withdrawn { ws: ws.clone(), life: 1, notices }, Published::Gone { ws, life: 1 }]);
 }

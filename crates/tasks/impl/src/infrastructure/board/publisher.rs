@@ -1,8 +1,13 @@
 //! What one board's life tells the page (§7): each state its machine
 //! reaches, as the page needs it, on the tasks' one channel, until the life
 //! is over — and then that it is. The stream of states keeps only the latest,
-//! so the publisher may miss the ones between; it says what changed since
-//! what it last sent, by the machine's state version.
+//! so the publisher may miss the ones between; it says what is new since
+//! what it last sent.
+//!
+//! On the one channel every message of a life comes before its `Gone`, and a
+//! life's `Gone` before any message of the next: the registry starts a new
+//! life only once the old one is let go, after `publish` returned. So a page
+//! that drops what comes for a life it has seen gone drops nothing current.
 
 use std::sync::Arc;
 
@@ -18,8 +23,9 @@ use crate::domain::machine::{LoadFault, Notice, Stage, State};
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum Published {
-    /// A board's life where it stands, as of its state `version`: the
-    /// page's view of the board starts here, or starts over.
+    /// A board's life where it stands, as of its state `version` — which
+    /// rises with every state of the life: the page's view of the board
+    /// starts here, or starts over.
     Board {
         ws: String,
         #[ts(type = "number")]
@@ -28,20 +34,17 @@ pub enum Published {
         version: u64,
         stage: BoardStage,
     },
-    /// What changed in a board's life between its states `from` and `to`:
-    /// the changes withdrawn after their callers heard them taken.
-    Delta {
+    /// Changes withdrawn after their callers heard them taken, each told
+    /// once. They are no part of the board's view, so they need no version
+    /// and no view to land on: they are told whether or not the page holds
+    /// the board — of a life seen only at its end too.
+    Withdrawn {
         ws: String,
         #[ts(type = "number")]
         life: u64,
-        #[ts(type = "number")]
-        from: u64,
-        #[ts(type = "number")]
-        to: u64,
-        withdrawn: Vec<Notice>,
+        notices: Vec<Notice>,
     },
-    /// The board's life is over: the page lets go of its view of it. A
-    /// message of a life the page no longer knows is dropped.
+    /// The board's life is over: the page lets go of its view of it.
     Gone {
         ws: String,
         #[ts(type = "number")]
@@ -114,30 +117,26 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>
 /// What the page was last sent of a board's life.
 #[derive(Debug, Default)]
 struct Sent {
-    /// The state version it was sent as of.
-    version: u64,
     stage: Option<BoardStage>,
     /// The number of the last change withdrawn it was told of.
     notice: u64,
 }
 
 impl Sent {
-    /// What to send of the state `at`: the changes withdrawn since, then
-    /// the stage if it is not the one the page shows. A life over sends what
-    /// is left of it, and its stage no more.
+    /// What to send of the state `at`: the stage if it is not the one the
+    /// page shows, then the changes withdrawn since. A life over sends the
+    /// changes withdrawn, and its stage no more.
     fn next(&mut self, at: &At<State>) -> Vec<Published> {
         let state = &at.value;
         let mut messages = Vec::new();
-        let withdrawn: Vec<Notice> = state.notices.iter().filter(|notice| notice.id > self.notice).cloned().collect();
-        if let Some(last) = withdrawn.last() {
-            self.notice = last.id;
-            messages.push(Published::Delta { ws: state.ws.clone(), life: state.life, from: self.version, to: at.version, withdrawn });
-            self.version = at.version;
-        }
         if let Some(stage) = BoardStage::of(&state.stage).filter(|stage| self.stage.as_ref() != Some(stage)) {
             messages.push(Published::Board { ws: state.ws.clone(), life: state.life, version: at.version, stage: stage.clone() });
             self.stage = Some(stage);
-            self.version = at.version;
+        }
+        let notices: Vec<Notice> = state.notices.iter().filter(|notice| notice.id > self.notice).cloned().collect();
+        if let Some(last) = notices.last() {
+            self.notice = last.id;
+            messages.push(Published::Withdrawn { ws: state.ws.clone(), life: state.life, notices });
         }
         messages
     }
