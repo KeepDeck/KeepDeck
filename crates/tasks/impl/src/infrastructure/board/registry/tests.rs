@@ -154,6 +154,59 @@ async fn two_asks_and_a_forget_at_once_meet_one_instance() {
     assert_eq!(lives(registry, "ws-1"), 1, "one life");
 }
 
+/// The titles of a board as it is read.
+fn titles(reading: Reading<'_>) -> (u64, Vec<String>) {
+    (reading.life, reading.held.data.tasks().iter().map(|task| task.title.clone()).collect())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_is_read_past_its_loading_and_refused_as_an_ask_is() {
+    let world = world();
+    assert_eq!(world.registry.read("ws-1", false, titles).await.err(), Some(Unread::Off), "with the boards off none is started");
+    on(&world).await;
+    made(world.registry.ask("ws-1", create("a")).await);
+    let read = world.registry.read("ws-1", false, |reading| (reading.version > 0, titles(reading))).await;
+    assert_eq!(read, Ok((true, (1, vec!["a".to_string()]))));
+    let closing = world.registry.read("ws-1", true, titles).await;
+    assert_eq!(closing.err(), Some(Unread::Refused(BoardRefusal::Closing)), "a caller closing reads nothing");
+    world.deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
+    assert_eq!(world.registry.read("ws-2", false, titles).await.err(), Some(Unread::Refused(BoardRefusal::Forgotten)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_meeting_a_life_over_is_answered_by_the_next() {
+    let world = world();
+    on(&world).await;
+    made(world.registry.ask("ws-1", create("a")).await);
+    let go = world.page.hold("ws-1", 1);
+    let old = instance(&world.registry, "ws-1");
+    let disabling = tokio::spawn({
+        let registry = world.registry.clone();
+        async move { registry.disable().await }
+    });
+    ended(&old).await;
+    world.base.enable().unwrap();
+    let reading = tokio::spawn({
+        let registry = world.registry.clone();
+        async move { registry.read("ws-1", false, titles).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!reading.is_finished(), "told the life closed, it waits for the next");
+    go.send(()).unwrap();
+    assert_eq!(reading.await.unwrap(), Ok((2, vec!["a".to_string()])), "the next life, its board read whole");
+    disabling.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_is_opened_for_the_page_unless_its_life_shows_the_page_nothing_more() {
+    let world = world();
+    on(&world).await;
+    assert_eq!(world.registry.open("ws-1").await, Ok(1));
+    let (_dir, _base, _, registry, _page) = breaking(false).await;
+    assert_eq!(registry.open("ws-1").await, Err(Unread::Unpublished), "its publisher broke: no snapshot will come");
+    assert!(registry.read("ws-1", false, titles).await.is_ok(), "its board still answers reads");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn with_the_boards_off_an_ask_starts_no_board() {
     let world = world();

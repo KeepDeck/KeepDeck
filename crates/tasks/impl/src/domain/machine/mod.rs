@@ -537,21 +537,44 @@ fn refuse(ask: AskId, refusal: impl Into<Refusal>) -> Next<State, Effect> {
     stay().run(Effect::Reply { ask, answer: Answer::Refused { refusal: refusal.into() } })
 }
 
+/// What an ask means to do with the board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// To read it: a board held answers, a retiring one too.
+    ToRead,
+    /// To change it: only a board taking intents does.
+    ToChange,
+}
+
+impl State {
+    /// The board as an ask from a caller `closing` or not meets it: held, or
+    /// the board's own refusal — in the one order every ask is refused in,
+    /// a read's as an intent's.
+    pub fn met(&self, closing: bool, asks: Asks) -> Result<&Held, BoardRefusal> {
+        let held = match &self.stage {
+            Stage::Ready(held) => held,
+            Stage::Retiring { held, .. } if asks == Asks::ToRead => held,
+            Stage::Retiring { .. } => return Err(BoardRefusal::Off),
+            Stage::Loading { .. } => return Err(BoardRefusal::Loading),
+            Stage::Unreadable { fault, .. } => return Err(BoardRefusal::Unreadable { fault: fault.clone() }),
+            Stage::Forgetting(_) | Stage::Done { why: Ended::Forgotten | Ended::Dropped } => return Err(BoardRefusal::Forgotten),
+            Stage::Done { why: Ended::Off } => return Err(BoardRefusal::Closed),
+        };
+        if closing {
+            return Err(BoardRefusal::Closing);
+        }
+        if self.facts.forgotten {
+            return Err(BoardRefusal::Forgotten);
+        }
+        Ok(held)
+    }
+}
+
 fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
-    let held = match &state.stage {
-        Stage::Ready(held) => held,
-        Stage::Retiring { .. } => return refuse(intent.ask, BoardRefusal::Off),
-        Stage::Loading { .. } => return refuse(intent.ask, BoardRefusal::Loading),
-        Stage::Unreadable { fault, .. } => return refuse(intent.ask, BoardRefusal::Unreadable { fault: fault.clone() }),
-        Stage::Forgetting(_) | Stage::Done { why: Ended::Forgotten | Ended::Dropped } => return refuse(intent.ask, BoardRefusal::Forgotten),
-        Stage::Done { why: Ended::Off } => return refuse(intent.ask, BoardRefusal::Closed),
+    let held = match state.met(intent.closing, Asks::ToChange) {
+        Ok(held) => held,
+        Err(refusal) => return refuse(intent.ask, refusal),
     };
-    if intent.closing {
-        return refuse(intent.ask, BoardRefusal::Closing);
-    }
-    if state.facts.forgotten {
-        return refuse(intent.ask, BoardRefusal::Forgotten);
-    }
     if let Some(condition) = state.facts.store.read_only() {
         return refuse(intent.ask, BoardRefusal::ReadOnly { condition });
     }

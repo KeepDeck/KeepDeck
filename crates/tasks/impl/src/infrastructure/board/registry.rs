@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use keepdeck_fsm_runtime::request::{self, Response};
@@ -18,7 +19,7 @@ use super::port::StorePort;
 use super::hub::Hub;
 use super::publisher::{publish, Published};
 use super::{PendingCommands, PendingReplies, Requester};
-use crate::domain::machine::{update, work, Answer, AskId, BoardRefusal, CommandId, Event, Facts, Forgot, Refusal, Stage, Start, State};
+use crate::domain::machine::{update, work, Answer, AskId, Asks, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Refusal, Stage, Start, State};
 use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence, Recovering};
 
 /// What the lifecycle says of a workspace, for its board.
@@ -82,6 +83,29 @@ struct Instance {
     commands: Commands,
     /// True once it is let go.
     released: watch::Receiver<bool>,
+    /// False once its publisher broke: the page is shown no more of it.
+    published: Arc<AtomicBool>,
+}
+
+/// Why a board was not read, or not opened for the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// The boards are off: none is started for a read.
+    Off,
+    /// The board's own refusal, as an ask meets it.
+    Refused(BoardRefusal),
+    /// Its life's publisher broke: the page is told it is gone and shown
+    /// nothing more of it, though its board still answers reads and asks.
+    Unpublished,
+}
+
+/// A board as a read meets it, past its loading.
+pub struct Reading<'a> {
+    pub life: u64,
+    /// The machine's state version it is read at.
+    pub version: u64,
+    pub state: &'a State,
+    pub held: &'a Held,
 }
 
 impl Instance {
@@ -114,6 +138,60 @@ impl Registry {
                     board.released().await;
                 }
                 response => return Ok(response),
+            }
+        }
+    }
+
+    /// `f` of the board of `ws`, past its loading, for a caller `closing` or
+    /// not: refused as an ask is, in the same order — a retiring board
+    /// answers. `f` runs under the borrow of the board's state, so the
+    /// machine waits for it to publish its next one: it makes no store
+    /// call, takes no lock, and calls nothing of the registry. A board
+    /// whose life has closed is read in the next life once this one is let
+    /// go, as an ask goes.
+    pub async fn read<T>(&self, ws: &str, closing: bool, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
+        let mut f = Some(f);
+        loop {
+            let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
+            let states = board.asks.machine().state();
+            let read = {
+                let at = states.borrow();
+                match at.value.met(closing, Asks::ToRead) {
+                    Ok(held) => {
+                        let f = f.take().expect("a read is answered once");
+                        Ok(f(Reading { life: at.value.life, version: at.version, state: &at.value, held }))
+                    }
+                    Err(refusal) => Err(refusal),
+                }
+            };
+            match read {
+                Ok(answer) => return Ok(answer),
+                Err(BoardRefusal::Closed) => board.released().await,
+                Err(refusal) => return Err(Unread::Refused(refusal)),
+            }
+        }
+    }
+
+    /// The board of `ws` opened for the page to watch, past its loading:
+    /// the life the page is shown, its board coming on the channel — a
+    /// board that could not be read shown so too. A life whose publisher
+    /// broke shows the page nothing more, and is refused here.
+    pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
+        loop {
+            let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
+            let states = board.asks.machine().state();
+            let met = {
+                let at = states.borrow();
+                match at.value.met(false, Asks::ToRead) {
+                    Ok(_) | Err(BoardRefusal::Unreadable { .. }) => Ok(at.value.life),
+                    Err(refusal) => Err(refusal),
+                }
+            };
+            match met {
+                Ok(_) if !board.published.load(Ordering::SeqCst) => return Err(Unread::Unpublished),
+                Ok(life) => return Ok(life),
+                Err(BoardRefusal::Closed) => board.released().await,
+                Err(refusal) => return Err(Unread::Refused(refusal)),
             }
         }
     }
@@ -213,9 +291,11 @@ impl Registry {
             tokio::spawn(forward(workspace, shared.alive.subscribe(), machine.clone(), workspace_facts(&workspace_now), workspace_facts)),
         ];
         let (release, released) = watch::channel(false);
-        let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release };
+        let published = Arc::new(AtomicBool::new(true));
+        let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release, published: Arc::clone(&published) };
         tokio::spawn(ending.run(machine.state(), Arc::clone(&shared.hub)));
-        let board = Instance { asks: Requester::new(machine.clone(), replies, AskId), commands: Commands::new(machine, commands, CommandId), released };
+        let asks = Requester::new(machine.clone(), replies, AskId);
+        let board = Instance { asks, commands: Commands::new(machine, commands, CommandId), released, published };
         boards.live.insert(ws.to_string(), board.clone());
         Ok(board)
     }
@@ -270,6 +350,7 @@ struct Ending {
     /// They hold the machine; the streams they follow outlast it.
     links: [JoinHandle<()>; 2],
     release: watch::Sender<bool>,
+    published: Arc<AtomicBool>,
 }
 
 impl Ending {
@@ -280,6 +361,7 @@ impl Ending {
     async fn run(self, states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
         let mut end = states.clone();
         if tokio::spawn(publish(states, Arc::clone(&hub))).await.is_err() {
+            self.published.store(false, Ordering::SeqCst);
             let gone = Published::Gone { ws: self.ws.clone(), life: self.life };
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| hub.send(gone)));
             let _ = end.wait_for(|at| matches!(at.value.stage, Stage::Done { .. })).await;

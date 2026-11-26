@@ -1159,6 +1159,20 @@ fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_on
 
 const PENDING: Store = Store::Ready { writable: Writable::Pending };
 
+#[test]
+fn a_read_meets_the_board_as_an_intent_does_but_a_retiring_board_answers_it() {
+    let ready = ready(board(vec![task("task-1")], vec![]));
+    assert!(ready.met(false, Asks::ToRead).is_ok() && ready.met(false, Asks::ToChange).is_ok());
+    let (retiring, _) = retire(&changed(), 1);
+    assert!(retiring.met(false, Asks::ToRead).is_ok(), "it holds its board: it is read");
+    assert_eq!(retiring.met(false, Asks::ToChange).err(), Some(BoardRefusal::Off), "but takes no intent");
+    assert_eq!(opened().met(true, Asks::ToRead).err(), Some(BoardRefusal::Loading), "its stage first");
+    assert_eq!(ready.met(true, Asks::ToRead).err(), Some(BoardRefusal::Closing), "then the caller closing");
+    let forgotten = State { facts: Facts { forgotten: true, ..ready.facts.clone() }, ..ready.clone() };
+    assert_eq!(forgotten.met(false, Asks::ToRead).err(), Some(BoardRefusal::Forgotten));
+    assert_eq!(retire(&opened(), 1).0.met(false, Asks::ToRead).err(), Some(BoardRefusal::Closed), "a life over: a fresh one takes it");
+}
+
 /// The store's revision each answer in `effects` gives.
 fn store_revs(effects: &[Effect]) -> Vec<i64> {
     effects
