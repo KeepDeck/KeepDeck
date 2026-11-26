@@ -11,7 +11,10 @@
 //!   it climbs out of the domain, and none needs it; nor does
 //!   `domain/mod.rs` use `super`;
 //! - `std`, `core` and `alloc` only for collections, formatting, iterators,
-//!   `mem`, slices and `time::Duration`;
+//!   `mem` and slices, and of their other parts a span of time
+//!   (`time::Duration`), shared ownership of a value (`sync::Arc`) and a
+//!   value computed once (`sync::LazyLock`) — each item named on its own
+//!   path, so no lock or atomic comes in beside it;
 //! - of the crate's own dependencies — any table of them, one target's
 //!   included — only the ones its test allows; one the crate adds later is
 //!   refused with no edit to the test.
@@ -37,6 +40,11 @@ use std::path::{Path, PathBuf};
 
 /// What the domain may take from the standard library.
 const STD: &[&str] = &["collections", "fmt", "iter", "mem", "slice"];
+
+/// The items the domain may take from parts of the standard library it may
+/// not take whole: none of them keeps time, does IO or holds state that
+/// changes under a reader.
+const STD_ITEMS: &[(&str, &str)] = &[("time", "Duration"), ("sync", "Arc"), ("sync", "LazyLock")];
 
 /// The macros that print, or keep state per thread.
 const MACROS: &[&str] = &["print", "println", "eprint", "eprintln", "dbg", "thread_local"];
@@ -160,7 +168,8 @@ fn breaches_in(file: &Path, source: &str, dependencies: &BTreeSet<String>, allow
                 found.push(format!("{at}: `self::super` climbs out of the domain"))
             }
             "std" | "core" | "alloc" => {
-                let pure = next.is_some_and(|module| STD.contains(&module)) || (next == Some("time") && then == Some("Duration"));
+                let pure = next.is_some_and(|module| STD.contains(&module))
+                    || STD_ITEMS.iter().any(|&(module, item)| next == Some(module) && then == Some(item));
                 if !pure {
                     found.push(format!("{at}: `{path}` is not one of the standard library's pure parts"));
                 }
@@ -368,6 +377,16 @@ mod tests {
         assert_eq!(breaches_of("fn now() { let _ = std::time::SystemTime::now(); }").len(), 1);
         assert_eq!(breaches_of("fn go() { ::std::thread::spawn(|| {}); }").len(), 1);
         assert_eq!(breaches_of("fn f() -> ::std::io::Result<()> { Ok(()) }").len(), 1);
+    }
+
+    #[test]
+    fn of_a_part_taken_by_item_only_its_named_items_pass() {
+        assert!(breaches_of("use std::sync::Arc;\nuse std::sync::LazyLock;\nuse std::time::Duration;").is_empty());
+        assert_eq!(breaches_of("use std::sync::Mutex;").len(), 1);
+        assert_eq!(breaches_of("use std::sync::atomic::AtomicU64;").len(), 1);
+        assert_eq!(breaches_of("use std::time::Instant;").len(), 1);
+        // A group could bring a lock in beside an allowed item.
+        assert_eq!(breaches_of("use std::sync::{Arc, Mutex};").len(), 1);
     }
 
     #[test]
