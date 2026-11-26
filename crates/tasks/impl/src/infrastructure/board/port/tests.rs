@@ -1,0 +1,176 @@
+//! A board's port over a real temporary store: what a board writes through
+//! it the next board reads, and every refusal of the store is said in the
+//! machine's words.
+
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_fsm_runtime::Runtime;
+
+use super::*;
+use crate::domain::create::NewTask;
+use crate::domain::machine::{update, work, Answer, AskId, Event, Facts, Intent, Op, Stage, Start, State, Store, Writable};
+use crate::domain::model::Actor;
+use crate::infrastructure::base::testing::{base, Open};
+use crate::infrastructure::board::handler::Handler;
+use crate::infrastructure::board::{PendingCommands, PendingReplies, Requester};
+use crate::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
+
+/// The boards on, moved in.
+fn on(base: &Base) {
+    base.enable().unwrap();
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+}
+
+/// A board of `ws-1` in its `life`, through a port over `base`.
+fn board(base: &Base, life: u64) -> Requester {
+    let facts = Facts { store: Store::Ready { writable: Writable::Writable }, generation: base.generation(), teams: None, forgotten: false };
+    let replies = PendingReplies::default();
+    let port = Arc::new(StorePort::new(base, Arc::new(Open)));
+    let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
+    let machine = Runtime::start(State::start(Start::Open, "ws-1", life, "run-1", facts), update, work, handler);
+    Requester::new(machine, replies, AskId)
+}
+
+async fn held(board: &Requester) -> crate::domain::machine::Held {
+    let mut states = board.machine().state();
+    let at = states.wait_for(|at| matches!(at.value.stage, Stage::Ready(_))).await.expect("the board");
+    let Stage::Ready(held) = &at.value.stage else { unreachable!("waited for it") };
+    crate::domain::machine::Held::clone(held)
+}
+
+/// What a board writes through its port, as one task made.
+async fn made(base: &Base) {
+    let first = board(base, 1);
+    held(&first).await;
+    let task = NewTask { team_id: "team-1".into(), title: "written".into(), ..NewTask::default() };
+    let op = Op::Create { task, uid: "uid-a".into() };
+    let answer = first.request(|ask| Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))).await;
+    assert!(matches!(answer, Response::Replied(Answer::Applied { unsaved: None, .. })), "saved: {answer:?}");
+    assert_eq!(held(&first).await.confirmed.store_rev, 1, "the store's revision the write landed at");
+}
+
+/// Fences off every write.
+struct Closed;
+
+impl Fence for Closed {
+    fn admits(&self, _: &Writer) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_board_s_write_is_fenced_like_any_writer_s() {
+    let (_dir, base, _) = base();
+    on(&base);
+    let port = StorePort::new(&base, Arc::new(Closed));
+    let change = crate::domain::diff::BoardDiff { next_id: 1, tasks: vec![], removed: vec![], relations_put: vec![], relations_removed: vec![] };
+    let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change };
+    assert_eq!(port.write("ws-1", &write), WriteOutcome::Refused(WriteRefusal::Forgotten));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_made_through_a_board_s_port_is_on_the_next_board_read() {
+    let (_dir, base, _) = base();
+    on(&base);
+    made(&base).await;
+    let next = held(&board(&base, 2)).await;
+    assert_eq!(next.data.find("task-1").map(|task| task.title.as_str()), Some("written"));
+    assert_eq!(next.confirmed.receipt.as_deref(), Some("run-1/ws-1/1/1"), "the write's own receipt");
+    assert_eq!(next.confirmed.id.as_deref(), Some("run-1/ws-1/1/1"), "the board named by its first write");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_through_the_port_goes_through_the_live_store_and_its_release_reads_the_file_in_place() {
+    let (_dir, base, _) = base();
+    on(&base);
+    made(&base).await;
+    let port = StorePort::new(&base, Arc::new(Open));
+    assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Live));
+    assert_eq!(port.generation(), 1);
+    assert_eq!(port.load("ws-1", 1), Read::Nothing);
+    assert_eq!(port.delete("ws-1", 4), Err(DropFault::Stale { generation: 1 }), "a delete for another file does nothing");
+}
+
+#[test]
+fn a_board_started_off_reads_off_and_a_read_for_another_file_is_stale() {
+    let (_dir, base, _) = base();
+    let off = StorePort::new(&base, Arc::new(Open));
+    assert_eq!(off.load("ws-1", 1), Read::Off);
+    let change = crate::domain::diff::BoardDiff { next_id: 1, tasks: vec![], removed: vec![], relations_put: vec![], relations_removed: vec![] };
+    let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change };
+    assert_eq!(off.write("ws-1", &write), WriteOutcome::Refused(WriteRefusal::Off));
+    on(&base);
+    let port = StorePort::new(&base, Arc::new(Open));
+    assert_eq!(port.load("ws-1", 9), Read::Stale { generation: 1 });
+    assert_eq!(port.load("ws-1", 1), Read::Nothing);
+}
+
+#[test]
+fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
+    let (_dir, base, _) = base();
+    on(&base);
+    let task = TaskWrite {
+        uid: "uid-a".into(),
+        board_pos: 0,
+        team_id: Some("team-1".into()),
+        title: "t".into(),
+        body: String::new(),
+        body_v: 1,
+        kind: "task".into(),
+        status: "bogus".into(),
+        priority: "normal".into(),
+        assignee: None,
+        author: "lead".into(),
+        created: 1,
+        updated: 1,
+        key: Some("task-1".into()),
+        labels: None,
+        artifacts: None,
+        comments: vec![],
+        log: vec![],
+        briefs: vec![],
+    };
+    let board = BoardChange {
+        board: "b-1".into(),
+        workspace: Some("ws-1".into()),
+        expected_rev: 0,
+        next_id: 2,
+        tasks: vec![task],
+        removed: vec![],
+        relations_put: vec![],
+        relations_removed: vec![],
+    };
+    base.apply(&Open, &Writer::workspace("ws-1"), &ChangeSet { request_id: "r1".into(), boards: vec![board] }).unwrap();
+    let port = StorePort::new(&base, Arc::new(Open));
+    assert_eq!(port.load("ws-1", 1), Read::Unreadable(LoadFault::Inconsistent { detail: "task-1: status \"bogus\"".into() }));
+}
+
+#[test]
+fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
+    let io = || StoreError::Io { detail: "eio".into() };
+    let writes = [
+        (StoreError::Conflict { board: "b".into(), rev: 2 }, WriteOutcome::Conflict),
+        (StoreError::Constraint { detail: "twice".into() }, WriteOutcome::Conflict),
+        (StoreError::Stale { generation: 3 }, WriteOutcome::Stale { generation: 3 }),
+        (StoreError::Busy, WriteOutcome::Refused(WriteRefusal::Busy)),
+        (StoreError::DiskFull, WriteOutcome::Refused(WriteRefusal::DiskFull)),
+        (io(), WriteOutcome::Refused(WriteRefusal::Io { detail: "eio".into() })),
+        (StoreError::Forgotten, WriteOutcome::Refused(WriteRefusal::Forgotten)),
+        (StoreError::Off, WriteOutcome::Refused(WriteRefusal::Off)),
+        (StoreError::Corrupt { detail: "p".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
+        (StoreError::Missing { detail: "m".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
+        (StoreError::SchemaTooNew { migration: "9".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
+        (StoreError::NotMoved, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
+        (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
+        (StoreError::Inconsistent { board: "b".into(), detail: "rows".into() }, WriteOutcome::Refused(WriteRefusal::Inconsistent { detail: "rows".into() })),
+        (StoreError::Invalid { detail: "bad".into() }, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() })),
+    ];
+    for (error, outcome) in writes {
+        assert_eq!(write_refused(error.clone()), outcome, "{error:?}");
+    }
+    assert_eq!(read_refused(StoreError::Stale { generation: 3 }), Read::Stale { generation: 3 });
+    assert_eq!(read_refused(StoreError::Off), Read::Off);
+    let rows = StoreError::Inconsistent { board: "b".into(), detail: "rows".into() };
+    assert_eq!(read_refused(rows), Read::Unreadable(LoadFault::Inconsistent { detail: "rows".into() }));
+    assert_eq!(read_refused(StoreError::Busy), Read::Unreadable(LoadFault::Failed { detail: StoreError::Busy.to_string() }), "read again after the pause");
+}

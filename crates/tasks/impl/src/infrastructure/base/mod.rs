@@ -71,6 +71,9 @@ pub enum Enabling {
     Store(StoreError),
 }
 
+/// The base, held by the app and by every board's store port alike: a
+/// handle, cheap to clone.
+#[derive(Clone)]
 pub struct Base(Arc<Inner>);
 
 struct Inner {
@@ -216,6 +219,17 @@ impl Base {
     pub fn lease(&self) -> StoreResult<Lease> {
         let db = lock(&self.0.state).on.clone().ok_or(StoreError::Off)?;
         Ok(Lease { db, inner: Arc::clone(&self.0) })
+    }
+
+    /// The generation of the store's file: read under its lock — the one a
+    /// replacement takes — while a database is alive, whatever the switch
+    /// says; the last the base knew when none is. It cannot fail: a board
+    /// turning off or deleting waits on it.
+    pub fn generation(&self) -> u64 {
+        match self.live() {
+            Some(lease) => lease.generation(),
+            None => lock(&self.0.state).generation,
+        }
     }
 
     /// The database alive, whatever the switch says.
@@ -537,5 +551,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     })
 }
 
+#[cfg(test)]
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
