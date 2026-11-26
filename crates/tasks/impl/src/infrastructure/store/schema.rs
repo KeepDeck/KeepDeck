@@ -6,6 +6,7 @@ diesel::table! {
         workspace -> Nullable<Text>,
         next_id -> BigInt,
         rev -> BigInt,
+        receipt -> Nullable<Text>,
     }
 }
 

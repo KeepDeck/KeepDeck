@@ -18,4 +18,10 @@ workspace: string | null, nextId: number,
 /**
  * The number of the board's latest change; 0 for a board never written.
  */
-rev: number, tasks: Array<StoredTask>, relations: Array<StoredRelation>, };
+rev: number,
+/**
+ * The id of the latest request applied to it — whether a write whose
+ * answer was lost landed, after the request table let its id go. None
+ * for a board no request has written since the store kept receipts.
+ */
+receipt?: string, tasks: Array<StoredTask>, relations: Array<StoredRelation>, };

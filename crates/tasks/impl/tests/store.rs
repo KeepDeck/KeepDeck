@@ -36,7 +36,7 @@ fn task(uid: &str, key: &str) -> StoredTask {
 }
 
 fn board(id: &str, ws: Option<&str>, tasks: Vec<StoredTask>) -> StoredBoard {
-    StoredBoard { board: id.into(), workspace: ws.map(Into::into), next_id: tasks.len() as i64 + 1, rev: 0, tasks, relations: vec![] }
+    StoredBoard { board: id.into(), workspace: ws.map(Into::into), next_id: tasks.len() as i64 + 1, rev: 0, receipt: None, tasks, relations: vec![] }
 }
 
 fn write_of(t: &StoredTask, pos: i64) -> TaskWrite {
@@ -468,6 +468,46 @@ fn a_change_against_another_rev_is_a_conflict() {
     // A different request computed against rev 0 is not "already applied".
     let stale = store.apply(&change("r2", vec![board_change("b1", 0, 3, vec![])]));
     assert_eq!(stale, Err(StoreError::Conflict { board: "b1".into(), rev: 1 }));
+}
+
+/// A write sent again after its answer was lost, once the request table has
+/// let its id go, meets the board's rev and a conflict — which does not say
+/// whether it landed. The board's receipt does.
+#[test]
+fn a_board_keeps_the_id_of_the_last_request_applied_to_it_as_its_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = active_store(dir.path());
+    let receipt = |store: &mut Store, b: &str| store.load(b).unwrap().receipt;
+    assert_eq!(receipt(&mut store, "b1"), None, "no request has written it yet");
+    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r1"));
+
+    // A repeat is answered, not applied; a write refused lands nothing.
+    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    assert!(matches!(store.apply(&change("r2", vec![board_change("b1", 0, 3, vec![])])), Err(StoreError::Conflict { .. })));
+    assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r1"));
+
+    // Every board a change lands on carries it, one it makes too.
+    store.apply(&change("r3", vec![board_change("b1", 1, 3, vec![]), board_change("b2", 0, 1, vec![])])).unwrap();
+    assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r3"));
+    assert_eq!(receipt(&mut store, "b2").as_deref(), Some("r3"));
+
+    // Long after the request table let r3 go, b1 still names it.
+    for n in 0..501 {
+        store.apply(&change(&format!("f{n}"), vec![board_change("b2", n + 1, 1, vec![])])).unwrap();
+    }
+    let sent_again = store.apply(&change("r3", vec![board_change("b1", 1, 3, vec![]), board_change("b2", 0, 1, vec![])]));
+    assert!(matches!(sent_again, Err(StoreError::Conflict { .. })), "the id is forgotten: {sent_again:?}");
+    assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r3"));
+    assert_eq!(receipt(&mut store, "b2").as_deref(), Some("f500"));
+}
+
+#[test]
+fn a_board_written_before_the_store_kept_receipts_reads_with_none() {
+    let dir = tempfile::tempdir().unwrap();
+    at_first_schema(dir.path());
+    let mut store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.load("b1").unwrap().receipt, None);
 }
 
 #[test]

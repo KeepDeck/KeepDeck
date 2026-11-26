@@ -28,6 +28,12 @@ pub struct StoredBoard {
     /// The number of the board's latest change; 0 for a board never written.
     #[ts(type = "number")]
     pub rev: i64,
+    /// The id of the latest request applied to it — whether a write whose
+    /// answer was lost landed, after the request table let its id go. None
+    /// for a board no request has written since the store kept receipts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub receipt: Option<String>,
     pub tasks: Vec<StoredTask>,
     pub relations: Vec<StoredRelation>,
 }

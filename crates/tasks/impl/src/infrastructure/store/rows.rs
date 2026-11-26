@@ -14,6 +14,7 @@ pub struct BoardRow {
     pub workspace: Option<String>,
     pub next_id: i64,
     pub rev: i64,
+    pub receipt: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, AsChangeset, Debug, Clone, PartialEq)]

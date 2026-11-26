@@ -120,7 +120,7 @@ pub fn discard(conn: &mut SqliteConnection) -> Result<()> {
 fn write_boards(conn: &mut SqliteConnection, boards_in: &[StoredBoard]) -> Result<()> {
     let board_rows: Vec<BoardRow> = boards_in
         .iter()
-        .map(|b| BoardRow { board: b.board.clone(), workspace: b.workspace.clone(), next_id: b.next_id, rev: b.rev })
+        .map(|b| BoardRow { board: b.board.clone(), workspace: b.workspace.clone(), next_id: b.next_id, rev: b.rev, receipt: b.receipt.clone() })
         .collect();
     diesel::insert_into(boards::table).values(&board_rows).execute(conn).map_err(|e| named(e, "a board".into()))?;
     for board in boards_in {

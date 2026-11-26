@@ -179,6 +179,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
         workspace: stored.workspace,
         next_id: stored.next_id,
         rev: stored.rev,
+        receipt: stored.receipt,
         tasks: out,
         relations: links
             .into_iter()
@@ -214,7 +215,7 @@ pub fn apply(conn: &mut SqliteConnection, change: &ChangeSet) -> Result<Applied>
         }
         let mut revs = Vec::with_capacity(change.boards.len());
         for board_change in &change.boards {
-            revs.push(apply_board(conn, board_change, &in_change)?);
+            revs.push(apply_board(conn, &change.request_id, board_change, &in_change)?);
         }
         remember(conn, &change.request_id, &digest, &revs)?;
         Ok(Applied::Applied { revs })
@@ -255,7 +256,8 @@ fn remember(conn: &mut SqliteConnection, request_id: &str, digest: &str, revs: &
     Ok(())
 }
 
-fn apply_board(conn: &mut SqliteConnection, change: &BoardChange, in_change: &HashSet<&str>) -> Result<BoardRev> {
+/// One board's part of request `request_id`, its receipt written with it.
+fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChange, in_change: &HashSet<&str>) -> Result<BoardRev> {
     let stored: Option<BoardRow> =
         boards::table.find(&change.board).select(BoardRow::as_select()).first(conn).optional()?;
     let (next_id, rev) = match stored {
@@ -269,6 +271,7 @@ fn apply_board(conn: &mut SqliteConnection, change: &BoardChange, in_change: &Ha
                     workspace: change.workspace.clone(),
                     next_id: change.next_id,
                     rev: 0,
+                    receipt: None,
                 })
                 .execute(conn)?;
             (change.next_id, 0)
@@ -331,7 +334,7 @@ fn apply_board(conn: &mut SqliteConnection, change: &BoardChange, in_change: &Ha
         return Err(StoreError::Constraint { detail: format!("board {}: two tasks at place {pos}", change.board) });
     }
     diesel::update(boards::table.find(&change.board))
-        .set((boards::next_id.eq(change.next_id), boards::rev.eq(new_rev)))
+        .set((boards::next_id.eq(change.next_id), boards::rev.eq(new_rev), boards::receipt.eq(request_id)))
         .execute(conn)?;
     Ok(BoardRev { board: change.board.clone(), rev: new_rev })
 }
