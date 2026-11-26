@@ -520,7 +520,8 @@ fn an_intent_whose_caller_already_heard_it_taken_is_withdrawn_and_the_board_says
     let held_by_another = board(vec![Task { assignee: Some("impl-2".into()), ..task("task-1") }], vec![]);
     let (state, effects) = reread(&state, read_back(held_by_another, "elsewhere"));
     assert!(effects.is_empty(), "nobody to answer");
-    assert_eq!(state.notices, [Notice { id: 1, rev: 1, refusal: Refusal::Task(TaskRefusal::AlreadyClaimed { assignee: "impl-2".into() }) }]);
+    let refusal = Refusal::Task(TaskRefusal::AlreadyClaimed { assignee: "impl-2".into() });
+    assert_eq!(state.notices, [Notice { id: 1, rev: 1, tasks: vec!["task-1".into()], refusal }]);
     assert!(held(&state).unsaved.is_empty());
 }
 
@@ -1008,7 +1009,30 @@ fn a_caller_that_comes_after_the_third_lost_outcome_hears_at_once() {
     let (state, effects) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
     assert!(effects.is_empty(), "nobody waits");
     let gone = Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() });
-    assert_eq!(state.notices, [Notice { id: 1, rev: 1, refusal: gone.clone() }, Notice { id: 2, rev: 1, refusal: gone }]);
+    let notice = |id| Notice { id, rev: 1, tasks: vec!["task-1".into()], refusal: gone.clone() };
+    assert_eq!(state.notices, [notice(1), notice(2)]);
+}
+
+#[test]
+fn a_change_withdrawn_names_the_tasks_its_caller_heard_it_touched() {
+    let state = ready(board(vec![task("task-1")], vec![]));
+    let new = NewTask { team_id: "team-1".into(), title: "new".into(), blocked_by: Some(vec!["task-1".into()]), ..NewTask::default() };
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: new, uid: "uid-new".into() }));
+    // Another's write took the next key: decided again while its caller
+    // still waits, the task made is task-3.
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let (mut state, _) = reread(&state, read_back(Board::new(3, vec![Arc::new(task("task-1")), Arc::new(task("task-2"))], vec![]), "elsewhere"));
+    assert_eq!(held(&state).unsaved[0].heard, ["task-3"]);
+    for attempt in 0..UNKNOWNS_TOLD {
+        state = wrote(&state, WriteOutcome::Unknown).0;
+        state = step(&state, Event::Resend { id: flight(&state).id.clone(), attempt }).0;
+    }
+    assert!(held(&state).waiting.is_empty(), "told it is not known to be saved, as task-3");
+    // Then its blocker is gone: deciding it again refuses it, and the board
+    // says which task the change withdrawn was.
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let (state, _) = reread(&state, read_back(Board::new(4, vec![Arc::new(task("task-2"))], vec![]), "elsewhere"));
+    assert_eq!(state.notices.iter().map(|notice| notice.tasks.clone()).collect::<Vec<_>>(), [vec!["task-3".to_string()]]);
 }
 
 #[test]

@@ -123,6 +123,9 @@ pub struct Unsaved {
     pub actor: Actor,
     pub roster: Vec<String>,
     pub at: i64,
+    /// The keys of the tasks its caller hears it touched — as they stand
+    /// when it is answered: what its withdrawal names, once it is.
+    pub heard: Vec<String>,
 }
 
 /// A caller waiting for the write of revision `rev` to land.
@@ -558,7 +561,8 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     }
     // Kept to be decided again in its turn — a batch that changed nothing
     // too, and whether or not its caller still waits.
-    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at });
+    let heard = waiter.tasks.iter().map(|task| task.id.clone()).collect();
+    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
     let mut effects = Vec::new();
     match write::held_back(&next) {
         // Behind a write that has lost its outcome too often, or behind a

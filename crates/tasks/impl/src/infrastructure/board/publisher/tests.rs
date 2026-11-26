@@ -54,7 +54,7 @@ fn done() -> State {
 
 /// The change `id` withdrawn.
 fn notice(id: u64) -> Notice {
-    Notice { id, rev: id, refusal: Refusal::Board(BoardRefusal::UnknownTask { id: format!("task-{id}") }) }
+    Notice { id, rev: id, tasks: vec![format!("task-{id}")], refusal: Refusal::Board(BoardRefusal::UnknownTask { id: format!("task-{id}") }) }
 }
 
 fn with_notices(mut state: State, ids: &[u64]) -> State {
@@ -112,7 +112,7 @@ fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     assert_eq!(json(board(3, BoardStage::Ready)), serde_json::json!({ "kind": "board", "ws": "ws-1", "life": 1, "version": 3, "stage": { "kind": "ready" } }));
     let fault = BoardStage::Unreadable { fault: LoadFault::Inconsistent { detail: "rows".into() } };
     assert_eq!(json(board(3, fault))["stage"], serde_json::json!({ "kind": "unreadable", "fault": { "kind": "inconsistent", "detail": "rows" } }));
-    let notice = serde_json::json!({ "id": 1, "rev": 1, "refusal": { "kind": "unknown-task", "id": "task-1" } });
+    let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "refusal": { "kind": "unknown-task", "id": "task-1" } });
     assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "ws": "ws-1", "life": 1, "notices": [notice] }));
     assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "ws": "ws-1", "life": 1 }));
 }

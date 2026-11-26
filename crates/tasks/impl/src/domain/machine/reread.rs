@@ -45,6 +45,9 @@ pub struct Notice {
     /// The revision the withdrawn change had made.
     #[ts(type = "number")]
     pub rev: u64,
+    /// The keys of the tasks its caller heard it touched: what the change
+    /// withdrawn was about.
+    pub tasks: Vec<String>,
     pub refusal: Refusal,
 }
 
@@ -129,7 +132,7 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
         data.keep_teams(teams);
     }
     let mut kept = Vec::new();
-    for unsaved in std::mem::take(&mut held.unsaved) {
+    for mut unsaved in std::mem::take(&mut held.unsaved) {
         // The tasks an intent named are the ones it named then, by their
         // uids — under whatever keys they stand now, or gone.
         let decided = rebind(&data, &unsaved.op, &unsaved.binding)
@@ -137,7 +140,10 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
         match decided {
             Ok(decided) => {
                 data = decided.board;
+                // Its caller still waiting hears the tasks as they stand now;
+                // one answered already heard them as they stood then.
                 if let Some(waiter) = held.waiting.iter_mut().find(|waiter| waiter.ask == unsaved.ask) {
+                    unsaved.heard = decided.tasks.iter().map(|task| task.id.clone()).collect();
                     waiter.tasks = decided.tasks;
                     waiter.not_carried = decided.not_carried;
                 }
@@ -148,7 +154,7 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
                     let waiter = held.waiting.remove(at);
                     effects.push(Effect::Reply { ask: waiter.ask, answer: Answer::Refused { refusal } });
                 }
-                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, refusal }),
+                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, refusal }),
             },
         }
     }

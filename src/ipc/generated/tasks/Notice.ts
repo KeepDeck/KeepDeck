@@ -14,4 +14,9 @@ id: number,
 /**
  * The revision the withdrawn change had made.
  */
-rev: number, refusal: Refusal, };
+rev: number,
+/**
+ * The keys of the tasks its caller heard it touched: what the change
+ * withdrawn was about.
+ */
+tasks: Array<string>, refusal: Refusal, };
