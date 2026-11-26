@@ -401,6 +401,12 @@ impl RelationKind {
 }
 
 impl RelationTag {
+    /// The kind the wire spells `name`: one this build knows, or another
+    /// kept as read.
+    pub fn named(name: &str) -> RelationTag {
+        RelationKind::ALL.into_iter().find(|kind| kind.name() == name).map_or_else(|| RelationTag::Unknown(name.to_string()), RelationTag::Known)
+    }
+
     /// The kind, when this build knows it.
     pub fn known(&self) -> Option<RelationKind> {
         match self {
@@ -619,6 +625,10 @@ mod tests {
             assert_eq!(RelationTag::Known(kind).name(), kind.name());
         }
         assert_eq!(RelationTag::Unknown("relates".into()).name(), "relates");
+        for kind in RelationKind::ALL {
+            assert_eq!(RelationTag::named(kind.name()), RelationTag::Known(kind));
+        }
+        assert_eq!(RelationTag::named("relates"), RelationTag::Unknown("relates".into()), "a newer build's, kept as read");
     }
 
     #[test]

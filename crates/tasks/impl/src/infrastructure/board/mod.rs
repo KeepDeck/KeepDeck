@@ -4,6 +4,7 @@
 //! by effects the handler hands on.
 
 pub mod handler;
+pub mod wire;
 
 use keepdeck_fsm_runtime::request;
 
