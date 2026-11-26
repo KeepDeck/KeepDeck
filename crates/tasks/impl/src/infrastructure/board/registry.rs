@@ -5,10 +5,11 @@
 //! lets go — every decision about a board is its machine's.
 
 use std::collections::{BTreeSet, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, Weak};
 
 use keepdeck_fsm_runtime::request::{self, Response};
-use keepdeck_fsm_runtime::Runtime;
+use keepdeck_fsm_runtime::{At, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -58,6 +59,9 @@ struct Shared {
     /// a turn-off let go.
     switching: tokio::sync::Mutex<()>,
     boards: Mutex<Boards>,
+    /// The registry's life, which every fact link follows: never sent on,
+    /// it closes when the registry is gone, and the links end with it.
+    alive: watch::Sender<()>,
 }
 
 #[derive(Default)]
@@ -88,7 +92,8 @@ impl Instance {
 impl Registry {
     pub fn new(base: Base, run: impl Into<String>, fence: Arc<dyn Fence>, sink: Arc<dyn Sink>, workspaces: Arc<dyn Workspaces>) -> Registry {
         let switching = tokio::sync::Mutex::new(());
-        Registry(Arc::new(Shared { base, run: run.into(), fence, sink, workspaces, switching, boards: Mutex::default() }))
+        let alive = watch::Sender::new(());
+        Registry(Arc::new(Shared { base, run: run.into(), fence, sink, workspaces, switching, boards: Mutex::default(), alive }))
     }
 
     /// What the board of `ws` answers the ask `make` makes, once it is past
@@ -122,21 +127,19 @@ impl Registry {
     /// Forgets the board of `ws` through its instance, or one started for it
     /// — with the boards off too, deleting cold. A life that ended otherwise
     /// sends the forget to the next, once it is let go; a machine gone
-    /// without an answer, once more: a delete is safe to make twice.
-    pub async fn forget(&self, ws: &str) -> Forgot {
+    /// without an answer, once more: a delete is safe to make twice. What it
+    /// then hears is the caller's to word.
+    pub async fn forget(&self, ws: &str) -> Response<Forgot> {
         let mut again = true;
         loop {
             let Ok(board) = self.find(ws, Start::Forget) else { unreachable!("a forget's board is started with the boards off too") };
             match board.commands.request(|command| Event::Forget { command }).await {
                 Response::Replied(Forgot::Closed) => board.released().await,
-                Response::Replied(forgot) => return forgot,
                 Response::NotSent | Response::Unanswered if again => {
                     again = false;
                     board.released().await;
                 }
-                Response::NotSent | Response::Unanswered => {
-                    return Forgot::Rejected { detail: "the board's machine ended without answering the forget".into() };
-                }
+                response => return response,
             }
         }
     }
@@ -162,7 +165,9 @@ impl Registry {
                 }
             }
         };
-        // None starts for an ask from here: the base gives no lease.
+        // Collected once the switch is off: none starts for an ask from here,
+        // the base giving no lease, and one started while the turn-off waited
+        // for the store took its lease before — it is retired too.
         let boards: Vec<Instance> = lock(&shared.boards).live.values().cloned().collect();
         for board in &boards {
             board.asks.send(Event::Retire { generation });
@@ -201,8 +206,8 @@ impl Registry {
         let handler = Handler::new(ws, port, replies.clone(), commands.clone());
         let machine = Runtime::start(State::start(start, ws, life, shared.run.as_str(), facts), update, work, handler);
         let links = [
-            tokio::spawn(forward(store, machine.clone(), store_facts(&store_now), store_facts)),
-            tokio::spawn(forward(workspace, machine.clone(), workspace_facts(&workspace_now), workspace_facts)),
+            tokio::spawn(forward(store, shared.alive.subscribe(), machine.clone(), store_facts(&store_now), store_facts)),
+            tokio::spawn(forward(workspace, shared.alive.subscribe(), machine.clone(), workspace_facts(&workspace_now), workspace_facts)),
         ];
         let (release, released) = watch::channel(false);
         let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release };
@@ -222,10 +227,27 @@ fn workspace_facts(facts: &WorkspaceFacts) -> Event {
 }
 
 /// Tells `machine` of each change of `facts`, as the event `event` makes of
-/// it — only one it has not been told, `told` the first. The base's facts say
-/// whether a recovery is open too, which is no board's.
-async fn forward<T: Send + Sync + 'static>(mut facts: watch::Receiver<T>, machine: Runtime<State, Event>, mut told: Event, event: fn(&T) -> Event) {
-    while facts.changed().await.is_ok() {
+/// it — only one it has not been told, `told` the first; the base's facts say
+/// whether a recovery is open too, which is no board's. It ends with the
+/// registry, which `alive` follows: what holds a board's machine does not
+/// outlive what holds the board.
+async fn forward<T: Send + Sync + 'static>(
+    mut facts: watch::Receiver<T>,
+    mut alive: watch::Receiver<()>,
+    machine: Runtime<State, Event>,
+    mut told: Event,
+    event: fn(&T) -> Event,
+) {
+    loop {
+        tokio::select! {
+            changed = facts.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            // Never sent on: it changes only by the registry going.
+            _ = alive.changed() => return,
+        }
         let next = event(&facts.borrow_and_update());
         if next != told {
             if !machine.send(next.clone()) {
@@ -236,35 +258,53 @@ async fn forward<T: Send + Sync + 'static>(mut facts: watch::Receiver<T>, machin
     }
 }
 
-/// How one life ends, however its publishing does.
+/// How one life ends: published to its end, then let go — by its drop, so
+/// that whatever breaks on the way, an unwind included, lets it go too.
 struct Ending {
     shared: Weak<Shared>,
     ws: String,
     life: u64,
-    /// They hold the machine; the streams they follow never end.
+    /// They hold the machine; the streams they follow outlast it.
     links: [JoinHandle<()>; 2],
     release: watch::Sender<bool>,
 }
 
 impl Ending {
-    /// Publishes the life, then lets it go in one order: `Gone` said if the
-    /// publisher did not say it, the entry taken out, the links stopped — so
-    /// nothing holds the machine, its store or its claim — and the release
-    /// told.
-    async fn run(self, states: watch::Receiver<keepdeck_fsm_runtime::At<State>>, sink: Arc<dyn Sink>) {
+    /// Publishes the life to its end: the machine at `Done`, or gone. A
+    /// publisher that broke on the way has the page told the life is gone for
+    /// it; the life itself goes on to its end — its board still answers, and
+    /// a turn-off retires it — and only then is it let go. Its links are then
+    /// stopped, and waited for, so nothing holds the machine, its store or
+    /// its claim.
+    async fn run(mut self, states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>) {
+        let mut end = states.clone();
         if tokio::spawn(publish(states, Arc::clone(&sink))).await.is_err() {
-            sink.send(Published::Gone { ws: self.ws.clone(), life: self.life });
+            let gone = Published::Gone { ws: self.ws.clone(), life: self.life };
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| sink.send(gone)));
+            let _ = end.wait_for(|at| matches!(at.value.stage, Stage::Done { .. })).await;
         }
-        if let Some(shared) = self.shared.upgrade() {
-            // The entry is this life's: none other starts while it stands.
-            let ended = lock(&shared.boards).live.remove(&self.ws);
-            drop(ended);
-        }
-        for link in self.links {
+        for link in &mut self.links {
             link.abort();
             let _ = link.await;
         }
+    }
+}
+
+impl Drop for Ending {
+    /// The life let go: its links stopped, and under the registry's lock its
+    /// entry taken out and its release told together — whoever hears it
+    /// released finds the workspace free. The entry is this life's: no other
+    /// starts while it stands.
+    fn drop(&mut self) {
+        for link in &self.links {
+            link.abort();
+        }
+        let shared = self.shared.upgrade();
+        let mut boards = shared.as_ref().map(|shared| lock(&shared.boards));
+        let ended = boards.as_mut().and_then(|boards| boards.live.remove(&self.ws));
         self.release.send_replace(true);
+        drop(boards);
+        drop(ended);
     }
 }
 
