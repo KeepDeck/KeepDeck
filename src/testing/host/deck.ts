@@ -19,7 +19,7 @@ import type { Preview } from "../../ipc/generated/lifecycle/Preview";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import type { AppRuntime } from "../../app/runtime";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
-import type { Host } from "./host";
+import { callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 
 /** One process the page started for a pane, as it asked the host for it. */
@@ -220,15 +220,10 @@ function lastSnapshot(host: Host): object | null {
 /** The highest deck revision the page told the machine is on disk in the
  * app's current launch, from what it sent on the pipe; -1 for none. */
 function savedRevision(host: Host): number {
-  let saved = -1;
-  for (const { way, line } of host.tape.slice(host.launchedAt())) {
-    if (way !== "page →" || !line.includes('"cmd":"lifecycle_deck_saved"')) continue;
-    const said: unknown = JSON.parse(line);
-    const args = typeof said === "object" && said !== null ? Reflect.get(said, "args") : null;
-    const revision: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null;
-    if (typeof revision === "number") saved = Math.max(saved, revision);
-  }
-  return saved;
+  const revisions = callsOf(host, "lifecycle_deck_saved", host.launchedAt()).map((args: unknown) =>
+    typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null,
+  );
+  return Math.max(-1, ...revisions.filter((revision): revision is number => typeof revision === "number"));
 }
 
 /** An intent as the page sent it: an object with its kind — the wire's own
@@ -569,10 +564,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       return team;
     },
     intents: () =>
-      host.tape.flatMap(({ way, line }) => {
-        if (way !== "page →" || !line.includes('"cmd":"lifecycle_intent"')) return [];
-        const said: unknown = JSON.parse(line);
-        const args = typeof said === "object" && said !== null ? Reflect.get(said, "args") : null;
+      callsOf(host, "lifecycle_intent").flatMap((args: unknown) => {
         const intent: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "intent") : null;
         return isIntent(intent) ? [intent] : [];
       }),
