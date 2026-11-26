@@ -168,6 +168,9 @@ export interface Deck {
   /** Turn the task board on as the settings page does, and wait until the
    * deck offers its agents the board's commands. */
   tasksOn(): Promise<void>;
+  /** Wait until the page has told the machine that the deck as it stands
+   * now is on disk. */
+  deckSaved(): Promise<void>;
   /** A stub agent run outside the deck, holding `sessionId` as a CLI's own
    * interactive run would — in its registry while it runs; ended by the
    * answer. */
@@ -212,6 +215,20 @@ function lastSnapshot(host: Host): object | null {
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
   }
   return null;
+}
+
+/** The highest deck revision the page told the machine is on disk in the
+ * app's current launch, from what it sent on the pipe; -1 for none. */
+function savedRevision(host: Host): number {
+  let saved = -1;
+  for (const { way, line } of host.tape.slice(host.launchedAt())) {
+    if (way !== "page →" || !line.includes('"cmd":"lifecycle_deck_saved"')) continue;
+    const said: unknown = JSON.parse(line);
+    const args = typeof said === "object" && said !== null ? Reflect.get(said, "args") : null;
+    const revision: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null;
+    if (typeof revision === "number") saved = Math.max(saved, revision);
+  }
+  return saved;
 }
 
 /** An intent as the page sent it: an object with its kind — the wire's own
@@ -611,6 +628,10 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     async tasksOn() {
       settings.updateSettings({ tasks: true });
       await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);
+    },
+    async deckSaved() {
+      const revision = runtime.deckStore.revision();
+      await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
     },
     async ask(paneId, id, args) {
       await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
