@@ -6,10 +6,36 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use crate::domain::board::Board;
 use crate::domain::diff::{board_diff, BoardDiff, HistoryRewritten};
 
-use super::{Answer, Effect, Facts, Held, Landing, LoadFault, Waiter};
+use super::{Answer, Condition, Effect, Facts, Held, Landing, LoadFault, Waiter};
+
+/// Whether what a board holds is saved, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum Saving {
+    Saved,
+    /// Something asked of it is not written yet: the last write refused,
+    /// and why, if it was; and the reason this board's store takes no write
+    /// now, as its machine knows it.
+    Owed { fault: Option<NotSaved>, store: Option<Condition> },
+}
+
+impl Saving {
+    /// How `held` stands with the store its `facts` describe: owed while it
+    /// owes what was asked of it — the rule a retiring board waits on too.
+    pub fn of(held: &Held, facts: &Facts) -> Saving {
+        if !held.owes() {
+            return Saving::Saved;
+        }
+        Saving::Owed { fault: held.fault.as_ref().map(|fault| fault.code.clone()), store: facts.store.read_only() }
+    }
+}
 
 /// The pause before a write whose outcome is unknown is sent again.
 pub const RESEND_AFTER: Duration = Duration::from_secs(1);
@@ -57,7 +83,9 @@ pub struct Flight {
 }
 
 /// Why what was taken is not saved.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "code")]
+#[ts(export, export_to = "tasks/")]
 pub enum NotSaved {
     Busy,
     DiskFull,

@@ -68,10 +68,7 @@ pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
     if let Some(fault) = &held.fault {
         return (!waits_out(fault, facts)).then_some((Exit::GivingUp, fault.generation));
     }
-    // What it owes is what was asked of it: a team pruned with nobody asking
-    // is pruned again at the next load, and never holds a turn-off.
-    let owes = held.overlay.is_some() || !held.unsaved.is_empty();
-    match (owes, lastingly_read_only(facts)) {
+    match (held.owes(), lastingly_read_only(facts)) {
         (true, true) => Some((Exit::GivingUp, facts.generation)),
         (true, false) => None,
         (false, _) => Some((Exit::AllWritten, held.confirmed.generation)),

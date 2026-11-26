@@ -14,6 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::board::Board;
 use super::change::same_set;
 use super::model::{Task, TaskRelation};
@@ -54,7 +57,9 @@ pub struct BoardDiff {
 }
 
 /// Which part of a task's history was rewritten.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
 pub enum History {
     Comments,
     Log,
@@ -63,7 +68,8 @@ pub enum History {
 
 /// A board whose task does not continue the history the store holds: an
 /// entry lost or changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
 pub struct HistoryRewritten {
     /// The task's key.
     pub task: String,

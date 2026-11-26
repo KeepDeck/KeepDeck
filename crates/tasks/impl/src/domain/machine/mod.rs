@@ -26,7 +26,7 @@ pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
 pub use port::{BoardStore, BoardWrite};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use retire::{Checkout, Exit};
-pub use write::{Fault, Flight, NotSaved, Phase, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};
+pub use write::{Fault, Flight, NotSaved, Phase, Saving, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};
 
 /// A caller's ask, by the id its requester minted: what a reply names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -168,6 +168,14 @@ pub struct Held {
 }
 
 impl Held {
+    /// Whether it owes the store what was asked of it: an intent not yet
+    /// written, or all it holds written over a replaced file. A team pruned
+    /// with nobody asking is pruned again at the next load: it is owed
+    /// nobody, and never holds a turn-off.
+    pub fn owes(&self) -> bool {
+        self.overlay.is_some() || !self.unsaved.is_empty()
+    }
+
     /// A board read under `generation` — `None` for one the store has no
     /// row of yet, which is born empty — brought to the live `teams`.
     fn read(read: Option<LoadedBoard>, generation: u64, teams: Option<&BTreeSet<String>>) -> Held {
