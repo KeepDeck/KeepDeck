@@ -371,6 +371,26 @@ fn a_deck_that_did_not_load_keeps_the_barrier_up_and_a_quarantined_one_removes_n
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::RetainTeams { .. })).is_empty(), "no reconciliation by absence");
 }
 
+#[test]
+fn a_board_is_told_its_workspace_s_teams_only_once_the_deck_loaded_whole_and_whether_it_is_forgotten() {
+    use super::queries::{board_facts, BoardFacts};
+    let unknown = BoardFacts { teams: None, forgotten: false };
+    assert_eq!(board_facts(&Sim::new(Vec::new()).state, &ws()), unknown, "before the handshake");
+    let mut quarantined = Sim::new(Vec::new());
+    let ask = quarantined.next_ask();
+    quarantined.send(Event::Handshake { ask, deck: deck(), load: Load::Quarantined });
+    assert_eq!(board_facts(&quarantined.state, &ws()), unknown, "a deck that did not load whole");
+    let sim = Sim::booted();
+    assert_eq!(board_facts(&sim.state, &ws()), BoardFacts { teams: Some(vec![team("1"), team("r")]), forgotten: false });
+    assert_eq!(board_facts(&sim.state, &WorkspaceId("ws-x".into())), unknown, "a workspace the world does not hold");
+    let mut forgetting = sim.state.clone();
+    forgetting.forgotten.workspaces.insert(ws());
+    assert!(board_facts(&forgetting, &ws()).forgotten);
+    let mut a_team_forgotten = sim.state.clone();
+    a_team_forgotten.forgotten.teams.insert(team("1"));
+    assert!(!board_facts(&a_team_forgotten, &ws()).forgotten, "a team forgotten is not its workspace");
+}
+
 // ---------------------------------------------------------------- a close, end to end
 
 #[test]

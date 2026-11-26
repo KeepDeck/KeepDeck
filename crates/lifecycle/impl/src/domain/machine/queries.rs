@@ -1,5 +1,6 @@
 //! What doors ask of the machine's state without changing it: the offer of a
-//! Close or archive dialog, a place for a new team, who holds a folder.
+//! Close or archive dialog, a place for a new team, who holds a folder, and
+//! what a workspace's task board is told of it.
 
 use super::{capture, create, Kind, State};
 use crate::domain::dir::Dir;
@@ -29,6 +30,22 @@ pub struct Preview {
     /// An agent's close of the last member of its team: the team, which the
     /// dialog offers to disband instead — with its own offer.
     pub last_of: Option<(TeamId, Box<Preview>)>,
+}
+
+/// What a workspace's task board is told of it: the teams it holds, by which
+/// the board keeps only their tasks, and whether it is forgotten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardFacts {
+    /// None until the deck has loaded whole, and for a workspace the world
+    /// does not hold: no board is cut down by a deck that was not read, or
+    /// by a world that does not know its workspace.
+    pub teams: Option<Vec<TeamId>>,
+    pub forgotten: bool,
+}
+
+pub fn board_facts(state: &State, workspace: &WorkspaceId) -> BoardFacts {
+    let held = state.boot.cleans() && state.world.workspaces.contains_key(workspace);
+    BoardFacts { teams: held.then(|| state.world.teams_of(workspace)), forgotten: state.forgotten.source(workspace, None, None) }
 }
 
 fn empty(refusal: Option<Refusal>) -> Preview {
