@@ -6,6 +6,7 @@
 mod facts;
 mod forget;
 mod intent;
+mod port;
 mod reread;
 mod retire;
 mod write;
@@ -22,6 +23,7 @@ use super::model::{Actor, Task};
 
 pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
 pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
+pub use port::{BoardStore, BoardWrite};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use retire::{Checkout, Exit};
 pub use write::{Fault, Flight, NotSaved, Phase, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};

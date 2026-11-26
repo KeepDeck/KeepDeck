@@ -2840,6 +2840,7 @@ dependencies = [
  "diesel",
  "diesel_migrations",
  "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
  "keepdeck-purity",
  "libsqlite3-sys",
  "log",
@@ -2848,6 +2849,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
  "ts-rs",
  "unicode-normalization",
 ]

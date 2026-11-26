@@ -1,3 +1,5 @@
-//! What the board needs from the world: its store.
+//! What the board needs from the world: its store, and its machine's
+//! handler.
 
+pub mod board;
 pub mod store;

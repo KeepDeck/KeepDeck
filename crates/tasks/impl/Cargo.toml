@@ -9,6 +9,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The board's machine is written against it.
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The infrastructure runs each board's machine on it, and bounds the store's
+# steps in time.
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+tokio = { version = "1", features = ["time"] }
 # The TS side of the types that cross IPC, written into the webview's source
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml).
 ts-rs = "12"
@@ -29,3 +33,5 @@ sha2 = "0.10"
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
 tempfile = "3"
+# A board's machine run on the runtime under paused time, against a fake store.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
