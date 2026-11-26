@@ -84,7 +84,8 @@ impl BackupJob {
 pub struct Store {
     root: PathBuf,
     state: State,
-    /// Which file this is: 1 as opened, one more at each replacement.
+    /// Which file this is: as opened (1 for a first open), one more at each
+    /// replacement.
     generation: u64,
 }
 
@@ -96,6 +97,13 @@ impl Store {
     /// cannot be taken fails the open — said as the disk's refusal, never
     /// as damage to the database it copies — the schema as it was.
     pub fn open(root: &Path) -> Result<Store> {
+        Store::open_at(root, 1)
+    }
+
+    /// [`Store::open`], counting the file it opens as `generation`: a store
+    /// opened again in a process that knew a later count goes on from it, so
+    /// no call ever meets a number that went back.
+    pub fn open_at(root: &Path, generation: u64) -> Result<Store> {
         std::fs::create_dir_all(root)
             .map_err(|e| StoreError::Io { detail: format!("creating {}: {e}", root.display()) })?;
         let path = root.join(db::DB_FILE);
@@ -103,7 +111,7 @@ impl Store {
             if let Some(detail) = earlier_data(root)? {
                 let error = StoreError::Missing { detail };
                 log_unusable(&error);
-                return Ok(Store { root: root.to_path_buf(), state: State::Unusable(error), generation: 1 });
+                return Ok(Store { root: root.to_path_buf(), state: State::Unusable(error), generation });
             }
         }
         let backups = root.join(backup::BACKUP_DIR);
@@ -122,7 +130,7 @@ impl Store {
             }
             Err(other) => return Err(other),
         };
-        Ok(Store { root: root.to_path_buf(), state, generation: 1 })
+        Ok(Store { root: root.to_path_buf(), state, generation })
     }
 
     /// Which file the store holds: one more each time a restore or a start

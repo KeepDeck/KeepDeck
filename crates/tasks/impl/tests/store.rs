@@ -908,6 +908,11 @@ fn each_file_put_in_place_is_another_generation_and_a_failed_replacement_is_none
     let mut store = Store::open(dir.path()).unwrap();
     store.start_empty(100).unwrap();
     assert_eq!(store.generation(), 2, "as opened, then one start over");
+    // Opened again in a process that knew a later count: it goes on from it.
+    drop(store);
+    let mut store = Store::open_at(dir.path(), 7).unwrap();
+    assert_eq!(store.generation(), 7);
+    assert_eq!(store.at(2).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), StoreError::Stale { generation: 7 });
 }
 
 #[test]
