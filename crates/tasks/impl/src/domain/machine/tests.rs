@@ -1207,6 +1207,33 @@ fn a_retiring_board_with_a_write_whose_outcome_is_lost_gives_up_once_the_store_l
     let (state, _) = store_facts(&state, Store::Damaged, 1);
     assert_eq!(retiring(&state).1, Some(Checkout { attempt: 1, generation: 1, exit: Exit::GivingUp }));
     assert_eq!(flight(&state).phase, Phase::Resending, "kept as it was, its outcome not known");
+    assert_eq!(
+        work(&state).into_iter().collect::<Vec<_>>(),
+        [Work::Run(Effect::CheckOut { attempt: 1, generation: 1 })],
+        "not sent again while the last step is owed"
+    );
+}
+
+#[test]
+fn a_caller_behind_a_refusal_nothing_tries_again_hears_it_at_once_and_one_behind_a_pause_waits() {
+    let same = |n| ask(n, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }]));
+    let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() }));
+    let (state, effects) = step(&state, same(2));
+    assert_eq!(answers(&effects), [(AskId(2), 1, Some(NotSaved::Invalid { detail: "bad".into() }))]);
+    assert_eq!(held(&state).unsaved.len(), 2, "kept for any deciding again");
+    let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::Busy));
+    let (state, effects) = step(&state, same(2));
+    assert!(effects.is_empty(), "the pause's end writes, and answers it");
+    assert_eq!(held(&state).waiting.len(), 1);
+}
+
+#[test]
+fn a_read_begun_again_goes_to_its_end_whatever_the_store_says_meanwhile() {
+    let failed = LoadFault::Failed { detail: "busy".into() };
+    let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed) });
+    let (state, _) = step(&state, Event::LoadDue { attempt: 0 });
+    let (state, _) = store_facts(&state, Store::Damaged, 1);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 1 })], "not dropped, so never begun twice");
 }
 
 #[test]

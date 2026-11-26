@@ -437,16 +437,17 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
     match &state.stage {
         Stage::Loading { attempt } => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
         Stage::Ready(held) => write::owed(held, true, Owed::nothing()),
-        // A retiring board does not try a refused write again: it gives up.
-        Stage::Retiring { held, checkout, .. } => {
-            // A retiring board tries a refused write again only to wait out
-            // a store that takes none now.
+        // Once its last step is owed, a retiring board owes nothing else: a
+        // write kept as it was is not sent again, nor its receipt read, while
+        // the store says whether its file is still the one the board knows.
+        Stage::Retiring { checkout: Some(checkout), .. } => {
+            Owed::nothing().run(Effect::CheckOut { attempt: checkout.attempt, generation: checkout.generation })
+        }
+        // A retiring board tries a refused write again only to wait out a
+        // store that takes none now; otherwise it gives up.
+        Stage::Retiring { held, checkout: None, .. } => {
             let retries = held.fault.as_ref().is_some_and(|fault| retire::waits_out(fault, &state.facts));
-            let owed = write::owed(held, retries, Owed::nothing());
-            match checkout {
-                Some(checkout) => owed.run(Effect::CheckOut { attempt: checkout.attempt, generation: checkout.generation }),
-                None => owed,
-            }
+            write::owed(held, retries, Owed::nothing())
         }
         // The write already in the store lands before the rows go; a delete
         // through the live store is made final by its release.
@@ -457,12 +458,15 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             (None, None) => Owed::nothing().run(Effect::Drop { generation: state.facts.generation, attempt: forgetting.attempt }),
         },
         // A board the store could not read is read again after the pause,
-        // while the store is ready; one whose rows do not hold together, or
+        // while the store is ready — a read begun goes to its end whatever
+        // the store says meanwhile; one whose rows do not hold together, or
         // whose store is not ready, waits for a new file.
-        Stage::Unreadable { fault: LoadFault::Failed { .. }, attempt, reading } if retries_load(&state.facts) => match reading {
-            true => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
-            false => Owed::nothing().after(RETRY_AFTER, Event::LoadDue { attempt: *attempt }),
-        },
+        Stage::Unreadable { fault: LoadFault::Failed { .. }, attempt, reading: true } => {
+            Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt })
+        }
+        Stage::Unreadable { fault: LoadFault::Failed { .. }, attempt, reading: false } if retries_load(&state.facts) => {
+            Owed::nothing().after(RETRY_AFTER, Event::LoadDue { attempt: *attempt })
+        }
         Stage::Unreadable { .. } | Stage::Done { .. } => Owed::nothing(),
     }
 }
@@ -553,12 +557,11 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     // too, and whether or not its caller still waits.
     next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at });
     let mut effects = Vec::new();
-    if write::stuck(&next) {
-        // Behind a write that has lost its outcome too often: its caller
-        // hears at once that it is not known to be saved.
-        effects.push(write::reply(waiter, Some(NotSaved::Unknown)));
-    } else {
-        next.waiting.push(waiter);
+    match write::held_back(&next) {
+        // Behind a write that has lost its outcome too often, or behind a
+        // refusal nothing will try again: its caller hears so at once.
+        Some(code) => effects.push(write::reply(waiter, Some(code))),
+        None => next.waiting.push(waiter),
     }
     settle(State { stage: Stage::Ready(Box::new(next)), ..state.clone() }, effects)
 }

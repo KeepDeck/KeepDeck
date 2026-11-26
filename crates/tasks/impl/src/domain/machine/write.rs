@@ -314,6 +314,17 @@ pub(super) fn stuck(held: &Held) -> bool {
     held.unknowns >= UNKNOWNS_TOLD && held.flight.is_some()
 }
 
+/// Why a caller who comes now would wait with nothing to end the wait —
+/// behind a write stuck with no outcome, or a refusal nothing tries again —
+/// and so hears it at once; none when the board's work will answer it.
+pub(super) fn held_back(held: &Held) -> Option<NotSaved> {
+    match &held.fault {
+        _ if stuck(held) => Some(NotSaved::Unknown),
+        Some(fault) if !fault.retries() => Some(fault.code.clone()),
+        Some(_) | None => None,
+    }
+}
+
 /// A write left from a file since replaced, not in the air: its outcome
 /// tells of no file the board writes to now, nor does a refusal under that
 /// file. Both go, and the overlay owed to the new file writes all the board
