@@ -59,7 +59,8 @@ copies: Array<string>,
  */
 transferRefusal: TaskRefusal | null,
 /**
- * Whether handing it over interrupts work under way: it goes back to
- * the new team's queue.
+ * The tasks a handover would interrupt the work of — it, and for an
+ * epic every task under it that moves with it — whose work under way
+ * goes back to the new team's queue. By key, it first.
  */
-transferStopsWork: boolean, };
+transferStops: Array<string>, };

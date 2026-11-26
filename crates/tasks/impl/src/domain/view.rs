@@ -19,7 +19,7 @@ use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
-use super::transfer::transfer_problem;
+use super::transfer::{transfer_family, transfer_problem};
 
 /// A task as the board shows it until it is opened: [`Task`] without its
 /// brief, earlier briefs, thread and log.
@@ -99,9 +99,10 @@ pub struct TaskFacts {
     /// Why the person may not hand it to another team now; none when they
     /// may.
     pub transfer_refusal: Option<TaskRefusal>,
-    /// Whether handing it over interrupts work under way: it goes back to
-    /// the new team's queue.
-    pub transfer_stops_work: bool,
+    /// The tasks a handover would interrupt the work of — it, and for an
+    /// epic every task under it that moves with it — whose work under way
+    /// goes back to the new team's queue. By key, it first.
+    pub transfer_stops: Vec<String>,
 }
 
 /// A move the person may not make, and why.
@@ -251,7 +252,7 @@ impl Board {
             }),
             copies: keys(self.copies_of(task)),
             transfer_refusal: transfer_problem(self, task, &Actor::User),
-            transfer_stops_work: task.status.under_way(),
+            transfer_stops: transfer_family(self, task).into_iter().filter(|mover| mover.status.under_way()).map(|mover| mover.id.clone()).collect(),
         }
     }
 
@@ -367,7 +368,18 @@ mod tests {
         assert_eq!(facts(1).transfer_refusal, Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
         assert!(matches!(facts(0).transfer_refusal, Some(TaskRefusal::TransferLinked { .. })), "a live link ties it to its team");
         assert_eq!(facts(2).transfer_refusal, None);
-        assert_eq!([0, 1, 2, 3].map(|at| facts(at).transfer_stops_work), [true, false, false, false], "only work under way goes back to the queue");
+        let stops = [0, 1, 2, 3].map(|at| facts(at).transfer_stops);
+        assert_eq!(stops, [vec!["task-1".to_string()], vec![], vec![], vec![]], "only work under way goes back to the queue");
+    }
+
+    #[test]
+    fn an_epic_handed_over_names_the_work_under_way_of_every_task_that_moves_with_it() {
+        let b = board(
+            vec![epic("task-1"), in_status("task-2", TaskStatus::InProgress), task("task-3"), in_status("task-4", TaskStatus::Review), in_status("task-5", TaskStatus::Blocked)],
+            ["task-2", "task-3", "task-4"].map(|id| relation(RelationKind::ChildOf, id, "task-1")).to_vec(),
+        );
+        assert_eq!(b.facts(&b.tasks()[0]).transfer_stops, ["task-2", "task-4"], "the epic waits in todo; its work under way goes back to the queue");
+        assert_eq!(b.facts(&b.tasks()[1]).transfer_stops, ["task-2"], "work moves alone, out of its epic");
     }
 
     #[test]
@@ -408,7 +420,7 @@ mod tests {
                     "progress": { "done": 0, "open": 1, "cancelled": 0 },
                     "admitsWork": true
                 },
-                "copiedFrom": null, "copies": [], "transferRefusal": null, "transferStopsWork": false
+                "copiedFrom": null, "copies": [], "transferRefusal": null, "transferStops": []
             })
         );
         let work = to_value(b.view(&b.tasks()[1])).unwrap();
