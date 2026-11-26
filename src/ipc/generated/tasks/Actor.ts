@@ -4,18 +4,20 @@ import type { Standing } from "./Standing";
 /**
  * Who is acting: the person, from the app, or an agent from its pane,
  * standing where its role stands. The page says who acts, never whether it
- * may: that is the rules'.
+ * may: that is the rules'. Spelled as the page's `TaskActor` is, with one
+ * field more: the agent's pane, by which the app tells whether it is being
+ * closed before the board judges anything it asks.
  */
-export type Actor = { "kind": "person" } | { "kind": "agent", pane: string,
+export type Actor = { "kind": "user" } | { "kind": "agent", pane: string,
 /**
  * `None` for a pane that holds no role.
  */
 role: string | null,
 /**
- * `None` for a pane on no team.
- */
-team: string | null,
-/**
  * `None` for a role the catalog cannot place.
  */
-standing: Standing | null, };
+standing: Standing | null,
+/**
+ * `None` for a pane on no team.
+ */
+teamId: string | null, };
