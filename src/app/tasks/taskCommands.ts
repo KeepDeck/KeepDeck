@@ -27,12 +27,7 @@ import {
   type CommandSource,
   type CommandSpec,
 } from "../../domain/commands";
-import {
-  findWorkspaceOfPane,
-  teamOfPane,
-  type Team,
-  type Workspace,
-} from "../../domain/deck";
+import { type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import { senderOf } from "../../domain/mail";
 import {
@@ -42,7 +37,6 @@ import {
   changeSince,
   sinceMark,
   isOpen,
-  agentActor,
   blockerIdsOf,
   epicOf,
   epicProgress,
@@ -69,6 +63,7 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from "../../domain/tasks";
+import { agentCaller } from "./boardCaller";
 import { notCarriedText, refusalText } from "./refusalText";
 import type { TaskResult, TasksService } from "./tasksService";
 import { isOneOf } from "../../domain/json";
@@ -101,13 +96,10 @@ interface Caller {
 function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   const sender = senderOf(source);
   if (!sender) throw new Error(NOT_AN_AGENT);
-  const workspace = findWorkspaceOfPane(deps.workspaces(), sender.paneId);
-  const pane = workspace?.panes.find((candidate) => candidate.id === sender.paneId);
-  if (!workspace || !pane) throw new Error(NOT_AN_AGENT);
-  const team = teamOfPane(workspace, pane);
-  if (deps.forgotten({ workspace: workspace.id, team: team?.id ?? null, pane: pane.id })) throw new Error(BEING_CLOSED);
-  const role = pane.team?.role;
-  return { workspace, team, role, actor: agentActor(role, team?.id) };
+  const placed = agentCaller(deps.workspaces(), sender.paneId);
+  if (!placed) throw new Error(NOT_AN_AGENT);
+  if (deps.forgotten(placed.source)) throw new Error(BEING_CLOSED);
+  return { workspace: placed.workspace, team: placed.team, role: placed.pane.team?.role, actor: placed.actor };
 }
 
 /** The team a call is about: the caller's own, or the one it named — which

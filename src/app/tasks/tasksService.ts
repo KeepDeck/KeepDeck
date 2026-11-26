@@ -19,7 +19,7 @@
  * user's decision). The events this owner emits are for the HUMAN's
  * notifications, and only three of them.
  */
-import { membersOf, teamsOf, type Workspace } from "../../domain/deck";
+import { teamsOf, type Workspace } from "../../domain/deck";
 import {
   EMPTY_BOARD,
   createTask,
@@ -40,6 +40,7 @@ import {
 } from "../../domain/tasks";
 import { log } from "../../ipc/log";
 import { mintTaskUid } from "../ids";
+import { teamRoster } from "./boardCaller";
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { BoardState, Recovery, RestoreChoice } from "../../presentation/tasks/boardReadModels";
 
@@ -491,10 +492,7 @@ export function createTasksService(deps: TasksServiceDeps): TasksService {
     revision: () => revision,
     rosterOf(workspaceId, teamId) {
       const workspace = deps.workspaces().find((candidate) => candidate.id === workspaceId);
-      if (!workspace) return [];
-      return membersOf(workspace, teamId)
-        .map((pane) => pane.team?.role)
-        .filter((role): role is string => role !== undefined);
+      return workspace ? teamRoster(workspace, teamId) : [];
     },
     async create(workspaceId, input, actor) {
       await load(workspaceId);
