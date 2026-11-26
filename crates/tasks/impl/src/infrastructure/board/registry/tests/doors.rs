@@ -106,6 +106,8 @@ async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() 
     let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false, crate::domain::machine::Asks::ToRead).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
     assert_eq!(held, (3, 2), "three changes, two writes");
     assert_eq!(read.rev, Some(2), "what `since` counts in");
+    let since = registry.agent_read("ws-1", false, &impl1(), "team-1", &AgentRead::Since { mark: Mark::Rev(3) }).await;
+    assert_eq!(since, Err(NotRead::Read(crate::domain::read::ReadRefusal::MarkAhead { mark: 3, count: 2 })), "a mark is measured against the store's count");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -146,7 +148,9 @@ async fn a_search_asks_the_store_again_for_more_while_too_few_of_its_hits_are_th
         assert!(matches!(asked, Asked::Applied { unsaved: None, .. }), "{asked:?}");
     }
     let search = TaskSearch { query: "alpha".into(), filters: Filters::default(), limit: 2 };
-    let found = world.registry.search_tasks("ws-1", false, &impl1(), "team-1", &search).await.unwrap();
+    let agent = impl1();
+    let searching = world.registry.search_tasks("ws-1", false, &agent, "team-1", &search);
+    let found = tokio::time::timeout(Duration::from_secs(5), searching).await.expect("answered").unwrap();
     let ids: BTreeSet<String> = found.answer.iter().map(|hit| hit.row.id.clone()).collect();
     assert_eq!(ids, BTreeSet::from(["task-10".to_string(), "task-11".to_string()]), "the caller's, however far down the store ranks them");
     assert_eq!((found.life, found.rev), (1, Some(11)));
