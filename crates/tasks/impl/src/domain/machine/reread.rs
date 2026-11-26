@@ -3,7 +3,7 @@
 //! landed. Another's — the board is read again and every intent not yet
 //! written is decided again on it, in order, with its own time.
 
-use super::intent::{decide, retarget, Refusal};
+use super::intent::{decide, rebind, Refusal};
 use super::write::{Fault, NotSaved, Phase};
 use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
 
@@ -63,18 +63,11 @@ pub(super) fn confirm(held: &mut Held, facts: &Facts) {
 /// The board read again under `generation` by `attempt`. Answers whether
 /// it was the read owed.
 pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u32, read: Read, notices: &mut Vec<Notice>, effects: &mut Vec<Effect>) -> bool {
+    // A read owed is of the generation the board knows: one owed under a
+    // file since replaced went with it (`write::drop_stale`).
     let Some(owed) = held.reread.take_if(|owed| owed.attempt == attempt && owed.generation == generation) else {
         return false;
     };
-    if generation < facts.generation {
-        // Read under a file since replaced: it tells of no file the board
-        // writes to now. The write it was about goes; the overlay owed to
-        // the new file takes over.
-        if owed.why == Why::Conflict {
-            held.flight = None;
-        }
-        return true;
-    }
     let loaded = match read {
         Read::Board(loaded) => *loaded,
         Read::Nothing => LoadedBoard::empty(),
@@ -92,12 +85,6 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
         return true;
     }
     let flight = held.flight.take().expect("a write awaiting its receipt");
-    if flight.generation < generation {
-        // The write went to a file since replaced: the new file's receipt
-        // tells nothing of it. What the board holds is intact, and the
-        // overlay owed to the new file writes it all.
-        return true;
-    }
     if confirmed.receipt.as_deref() == Some(flight.id.as_str()) {
         // Ours landed.
         held.confirmed = confirmed;
@@ -133,9 +120,9 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
     }
     let mut kept = Vec::new();
     for unsaved in std::mem::take(&mut held.unsaved) {
-        // The task an intent named is the one it named then, by its uid —
-        // under whatever key it stands now, or gone.
-        let decided = retarget(&data, &unsaved.op, unsaved.target.as_deref())
+        // The tasks an intent named are the ones it named then, by their
+        // uids — under whatever keys they stand now, or gone.
+        let decided = rebind(&data, &unsaved.op, &unsaved.binding)
             .and_then(|op| decide(&data, facts.teams.as_ref(), &op, &unsaved.actor, &unsaved.roster, unsaved.at));
         match decided {
             Ok(decided) => {

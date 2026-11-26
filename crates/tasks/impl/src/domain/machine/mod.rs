@@ -111,9 +111,10 @@ pub struct Unsaved {
     pub rev: u64,
     pub ask: AskId,
     pub op: Op,
-    /// The uid of the task it named, when it named one: deciding it again
-    /// follows that task, under whatever key it stands then.
-    pub target: Option<String>,
+    /// The tasks it named, by the keys it named them by, as uids when it
+    /// was taken: deciding it again follows those tasks, under whatever keys
+    /// they stand then.
+    pub binding: BTreeMap<String, String>,
     pub actor: Actor,
     pub roster: Vec<String>,
     pub at: i64,
@@ -476,21 +477,15 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
         Ok(decided) => decided,
         Err(refusal) => return refuse(intent.ask, refusal),
     };
-    let target = intent::target(&held.data, &intent.op);
     let changed = decided.board != held.data;
     let rev = if changed { held.rev + 1 } else { held.rev };
     let waiter = Waiter { ask: intent.ask, rev, tasks: decided.tasks, not_carried: decided.not_carried };
-    if !changed {
-        // A batch that changed nothing still hears "saved" only once the
-        // board's writes up to now have landed — or, when the write that
-        // carries them has lost its outcome too often, that it is not known.
-        if held.saved >= held.rev {
-            return stay().run(write::reply(waiter, None));
-        }
-        if write::told_unknown(held, rev) {
-            return stay().run(write::reply(waiter, Some(NotSaved::Unknown)));
-        }
+    if !changed && held.saved >= held.rev {
+        // A batch that changed nothing on a board whose writes up to now
+        // have landed: nothing to wait for, nor to decide again.
+        return stay().run(write::reply(waiter, None));
     }
+    let binding = intent::bind(&held.data, &intent.op);
     let mut next = Held::clone(held);
     if changed {
         // A new intent asks for a write now: the last refusal does not wait.
@@ -498,9 +493,18 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
         next.data = decided.board;
         next.rev = rev;
     }
-    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, target, actor: intent.actor, roster: intent.roster, at: intent.at });
-    next.waiting.push(waiter);
-    settle(State { stage: Stage::Ready(Box::new(next)), ..state.clone() }, Vec::new())
+    // Kept to be decided again in its turn — a batch that changed nothing
+    // too, and whether or not its caller still waits.
+    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at });
+    let mut effects = Vec::new();
+    if write::stuck(&next) {
+        // Behind a write that has lost its outcome too often: its caller
+        // hears at once that it is not known to be saved.
+        effects.push(write::reply(waiter, Some(NotSaved::Unknown)));
+    } else {
+        next.waiting.push(waiter);
+    }
+    settle(State { stage: Stage::Ready(Box::new(next)), ..state.clone() }, effects)
 }
 
 fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<State, Effect> {

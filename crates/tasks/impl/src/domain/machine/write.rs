@@ -15,8 +15,9 @@ use super::{Answer, Effect, Facts, Held, Landing, LoadFault, Waiter};
 pub const RESEND_AFTER: Duration = Duration::from_secs(1);
 /// The pause before a write the store refused is tried again.
 pub const RETRY_AFTER: Duration = Duration::from_secs(3);
-/// Unknown outcomes in a row after which the waiting hear "not saved", and
-/// the write goes on being sent at the slower pace.
+/// Unknown outcomes in a row after which the write is stuck (`stuck`): every
+/// caller behind it hears "not saved" — those waiting and those still to
+/// come — and it goes on being sent at the slower pace.
 pub const UNKNOWNS_TOLD: u32 = 3;
 
 /// Where a frozen write stands.
@@ -119,7 +120,7 @@ pub(super) fn owed(held: &Held, retries: bool, owed: keepdeck_fsm::Owed<Effect, 
             owed.run(Effect::Write { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, change: flight.change.clone() })
         }
         Some(flight) if flight.phase == Phase::Resending => {
-            let pause = if held.unknowns >= UNKNOWNS_TOLD { RETRY_AFTER } else { RESEND_AFTER };
+            let pause = if stuck(held) { RETRY_AFTER } else { RESEND_AFTER };
             owed.after(pause, super::Event::Resend { id: flight.id.clone(), attempt: flight.attempt })
         }
         Some(_) | None => owed,
@@ -241,21 +242,21 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
 }
 
 /// The write's outcome is not known: it goes again after the pause, and
-/// from the third such outcome on, everyone waiting on it hears it is not
-/// known to be saved.
+/// once it is stuck, everyone waiting behind it hears so.
 fn lost(held: &mut Held, flight: Flight, effects: &mut Vec<Effect>) {
     held.unknowns += 1;
-    if held.unknowns >= UNKNOWNS_TOLD {
-        tell_not_saved(held, flight.to, &NotSaved::Unknown, effects);
-    }
     held.flight = Some(Flight { phase: Phase::Resending, ..flight });
+    if stuck(held) {
+        let rev = held.rev;
+        tell_not_saved(held, rev, &NotSaved::Unknown, effects);
+    }
 }
 
-/// Whether a waiter of revision `rev` is to hear at once that it is not
-/// known to be saved: the write that carries it has lost its outcome too
-/// often already.
-pub(super) fn told_unknown(held: &Held, rev: u64) -> bool {
-    held.unknowns >= UNKNOWNS_TOLD && held.flight.as_ref().is_some_and(|flight| rev <= flight.to)
+/// Whether the write in flight has lost its outcome too often: it goes on
+/// being sent at the slower pace, and every caller behind it — on its
+/// revisions or after them — hears at once that it is not known to be saved.
+pub(super) fn stuck(held: &Held) -> bool {
+    held.unknowns >= UNKNOWNS_TOLD && held.flight.is_some()
 }
 
 /// A write left from a file since replaced, not in the air: its outcome
@@ -269,6 +270,11 @@ pub(super) fn drop_stale(held: &mut Held, facts: &Facts) {
     }
     if held.fault.as_ref().is_some_and(|fault| fault.generation < facts.generation) {
         held.fault = None;
+    }
+    // A read owed under the old file reads nothing the board needs now; its
+    // late answer finds no read owed by its attempt.
+    if held.reread.is_some_and(|owed| owed.generation < facts.generation) {
+        held.reread = None;
     }
 }
 

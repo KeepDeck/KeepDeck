@@ -6,9 +6,9 @@ use keepdeck_fsm::Work;
 
 use super::super::change::TaskChange;
 use super::super::create::NewTask;
-use super::super::model::{Actor, Task, TaskPriority, TaskStatus};
+use super::super::model::{Actor, RelationKind, RelationTag, Task, TaskPriority, TaskStatus};
 use super::super::refusal::TaskRefusal;
-use super::super::support::{board, impl1, lead, roster, task};
+use super::super::support::{blocks, board, epic, impl1, lead, link, roster, task};
 use super::super::transfer::{TeamName, TransferTeams};
 use super::*;
 
@@ -914,14 +914,17 @@ fn a_batch_that_changed_nothing_is_decided_again_in_its_turn() {
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
     let (_, effects) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
     let gone = Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() });
-    let refusals: Vec<_> = effects
+    assert_eq!(refusals(&effects), [(AskId(1), gone.clone()), (AskId(2), gone)], "neither hears saved for a task that is gone");
+}
+
+fn refusals(effects: &[Effect]) -> Vec<(AskId, Refusal)> {
+    effects
         .iter()
         .map(|effect| match effect {
             Effect::Reply { ask, answer: Answer::Refused { refusal } } => (*ask, refusal.clone()),
-            other => panic!("{other:?}"),
+            other => panic!("not a refusal: {other:?}"),
         })
-        .collect();
-    assert_eq!(refusals, [(AskId(1), gone.clone()), (AskId(2), gone)], "neither hears saved for a task that is gone");
+        .collect()
 }
 
 #[test]
@@ -931,6 +934,97 @@ fn a_caller_that_comes_after_the_third_lost_outcome_hears_at_once() {
         state = wrote(&state, WriteOutcome::Unknown).0;
         state = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt }).0;
     }
-    let (_, effects) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    let (state, effects) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     assert_eq!(answers(&effects), [(AskId(2), 1, Some(NotSaved::Unknown))]);
+    // Still decided again in its turn: the task gone since, both are withdrawn.
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let (state, effects) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
+    assert!(effects.is_empty(), "nobody waits");
+    let gone = Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() });
+    assert_eq!(state.notices, [Notice { id: 1, rev: 1, refusal: gone.clone() }, Notice { id: 2, rev: 1, refusal: gone }]);
+}
+
+#[test]
+fn every_caller_behind_a_write_stuck_without_an_outcome_hears_so_and_what_it_asked_still_goes() {
+    let comment = |n: u64, body: &str| ask(n, lead(), change("task-1", vec![TaskChange::Comment { body: body.into() }]));
+    let mut state = changed();
+    for attempt in 0..UNKNOWNS_TOLD - 1 {
+        state = wrote(&state, WriteOutcome::Unknown).0;
+        state = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt }).0;
+    }
+    let (state, effects) = step(&state, comment(2, "behind it"));
+    assert!(effects.is_empty(), "waits behind the write in flight");
+    let (state, effects) = wrote(&state, WriteOutcome::Unknown);
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Unknown)), (AskId(2), 2, Some(NotSaved::Unknown))], "the write's caller and the one behind it");
+    let (state, _) = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: UNKNOWNS_TOLD - 1 });
+    let (state, effects) = step(&state, comment(3, "later still"));
+    assert_eq!(answers(&effects), [(AskId(3), 3, Some(NotSaved::Unknown))], "at once");
+    let (state, _) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!((flight(&state).from, flight(&state).to), (1, 3), "what waited behind it goes next");
+}
+
+#[test]
+fn an_epic_and_a_blocker_an_intent_named_are_followed_by_their_uids_too() {
+    let made = |title: &str| NewTask { team_id: "team-1".into(), title: title.into(), ..NewTask::default() };
+    let state = ready(board(vec![], vec![]));
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { kind: Some("epic".into()), ..made("epic") }, uid: "uid-a".into() }));
+    let (state, _) = step(&state, ask(2, lead(), Op::Create { task: NewTask { parent: Some("task-1".into()), ..made("child") }, uid: "uid-c".into() }));
+    let (state, _) = step(&state, ask(3, lead(), Op::Create { task: NewTask { blocked_by: Some(vec!["task-2".into()]), ..made("after") }, uid: "uid-d".into() }));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // Other writes made task-1 and task-2 meanwhile: other tasks.
+    let theirs = board(vec![Task { uid: "uid-b".into(), ..epic("task-1") }, Task { uid: "uid-x".into(), ..task("task-2") }], vec![]);
+    let (state, effects) = reread(&state, read_back(theirs, "elsewhere"));
+    assert!(effects.is_empty(), "nothing refused");
+    let data = &held(&state).data;
+    let child = data.by_uid("uid-c").expect("the child made");
+    assert_eq!(data.epic_of(child).map(|epic| epic.uid.as_str()), Some("uid-a"), "under the epic it was made under");
+    let after = data.by_uid("uid-d").expect("the task made");
+    assert_eq!(data.blockers_of(after).iter().map(|blocker| blocker.uid.as_str()).collect::<Vec<_>>(), ["uid-c"]);
+}
+
+#[test]
+fn a_task_an_intent_named_that_is_gone_since_is_not_the_one_under_its_key_now() {
+    let state = ready(board(vec![task("task-1"), task("task-2"), task("task-3"), epic("task-4")], vec![blocks("task-1", "task-3")]));
+    let (state, _) = step(&state, ask(1, lead(), change("task-2", vec![TaskChange::AddBlocker { id: "task-1".into() }])));
+    let (state, _) = step(&state, ask(2, lead(), change("task-3", vec![TaskChange::RemoveBlocker { id: "task-1".into() }])));
+    let (state, _) = step(&state, ask(3, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    let (state, _) = step(&state, ask(4, lead(), change("task-2", vec![TaskChange::Parent { to: Some("task-4".into()) }])));
+    let (state, _) = step(&state, ask(5, lead(), change("task-3", vec![TaskChange::BlockedBy { to: vec!["task-1".into()] }])));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // task-1 and the epic task-4 are gone; others stand under their keys,
+    // and the one under task-1 blocks task-3.
+    let theirs = board(
+        vec![Task { uid: "uid-z".into(), ..task("task-1") }, task("task-2"), task("task-3"), Task { uid: "uid-w".into(), ..epic("task-4") }],
+        vec![link(RelationTag::Known(RelationKind::Blocks), "uid-z", "uid-task-3")],
+    );
+    let (state, effects) = reread(&state, read_back(theirs, "elsewhere"));
+    let refused = |refusal: TaskRefusal| Refusal::Task(refusal);
+    assert_eq!(
+        refusals(&effects[..4]),
+        [
+            (AskId(1), refused(TaskRefusal::UnknownBlocker { ids: vec!["task-1".into()] })),
+            (AskId(3), Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() })),
+            (AskId(4), refused(TaskRefusal::UnknownEpic { id: "task-4".into() })),
+            (AskId(5), refused(TaskRefusal::UnknownBlocker { ids: vec!["task-1".into()] })),
+        ],
+        "none of them the task under its key now"
+    );
+    assert_eq!(answers(&effects[4..]), [(AskId(2), 2, None)], "a blocker taken off that is gone is off already");
+    let data = &held(&state).data;
+    let blocked = data.find("task-3").expect("task-3");
+    assert_eq!(data.blockers_of(blocked).iter().map(|blocker| blocker.uid.as_str()).collect::<Vec<_>>(), ["uid-z"], "the other's link stays");
+}
+
+#[test]
+fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_one() {
+    let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
+    let old = held(&state).reread.expect("the receipt's read");
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    let owed = held(&state).reread.expect("a read owed");
+    assert_eq!((owed.why, owed.generation), (Why::Overlay, 2));
+    // The old read's answer, though it read the new file, is passed over.
+    let late = Event::Reread { generation: 2, attempt: old.attempt, read: read_back(board(vec![], vec![]), "elsewhere") };
+    let (state, effects) = step(&state, late);
+    assert!(effects.is_empty());
+    assert_eq!(held(&state).reread, Some(owed));
 }

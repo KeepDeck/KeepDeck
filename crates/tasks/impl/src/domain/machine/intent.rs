@@ -1,7 +1,7 @@
 //! An intent: what a caller asks of the board, decided whole on the board as
 //! it stands — all of it, or none (`src/app/tasks/tasksService.ts`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use crate::domain::change::{transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
 use crate::domain::model::{Actor, Task};
 use crate::domain::refusal::TaskRefusal;
+use crate::domain::text::trimmed;
 use crate::domain::transfer::{transfer_task, TransferTeams};
 
 /// One thing a caller asks of the board, as the page and the agents ask it
@@ -109,32 +110,80 @@ pub(super) struct Decided {
     pub not_carried: Vec<NotCarried>,
 }
 
-/// The task `op` names, by its uid on `board`: what deciding it again
-/// follows, whatever key it stands under then. A task being made has none.
-pub(super) fn target(board: &Board, op: &Op) -> Option<String> {
-    match op {
-        Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => board.find(id).map(|task| task.uid.clone()),
-        Op::Create { .. } => None,
-    }
+/// What a key in an op names: the task it acts on, a blocker it sets or
+/// adds, one it takes off, or the epic it puts a task under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Task,
+    Blocker,
+    Unblocker,
+    Epic,
 }
 
-/// `op` naming the task `target` (a uid) as `board` keys it now — or, the
-/// task gone from it, refused by the key it was asked by.
-pub(super) fn retarget(board: &Board, op: &Op, target: Option<&str>) -> Result<Op, Refusal> {
-    let Some(uid) = target else { return Ok(op.clone()) };
-    let Some(task) = board.by_uid(uid) else {
-        let id = match op {
-            Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => id.clone(),
-            Op::Create { .. } => String::new(),
-        };
-        return Err(BoardRefusal::UnknownTask { id }.into());
-    };
-    let id = task.id.clone();
+/// The keys `ids` mapped by `map`, each naming a `role`.
+fn keys(ids: &[String], role: Role, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<String>, Refusal> {
+    ids.iter().map(|key| map(key, role)).collect()
+}
+
+/// `op` with every key it names mapped by `map`, told what the key names.
+fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Op, Refusal> {
     Ok(match op {
-        Op::Change { changes, .. } => Op::Change { id, changes: changes.clone() },
-        Op::Duplicate { uid, .. } => Op::Duplicate { id, uid: uid.clone() },
-        Op::Transfer { teams, .. } => Op::Transfer { id, teams: teams.clone() },
-        Op::Create { .. } => op.clone(),
+        Op::Change { id, changes } => {
+            let mut mapped = Vec::with_capacity(changes.len());
+            for change in changes {
+                mapped.push(match change {
+                    TaskChange::BlockedBy { to } => TaskChange::BlockedBy { to: keys(to, Role::Blocker, map)? },
+                    TaskChange::AddBlocker { id } => TaskChange::AddBlocker { id: map(id, Role::Blocker)? },
+                    TaskChange::RemoveBlocker { id } => TaskChange::RemoveBlocker { id: map(id, Role::Unblocker)? },
+                    TaskChange::Parent { to: Some(epic) } => TaskChange::Parent { to: Some(map(epic, Role::Epic)?) },
+                    other => other.clone(),
+                });
+            }
+            Op::Change { id: map(id, Role::Task)?, changes: mapped }
+        }
+        Op::Create { task, uid } => {
+            let blocked_by = match &task.blocked_by {
+                Some(ids) => Some(keys(ids, Role::Blocker, map)?),
+                None => None,
+            };
+            let parent = match &task.parent {
+                Some(epic) => Some(map(epic, Role::Epic)?),
+                None => None,
+            };
+            Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone() }
+        }
+        Op::Duplicate { id, uid } => Op::Duplicate { id: map(id, Role::Task)?, uid: uid.clone() },
+        Op::Transfer { id, teams } => Op::Transfer { id: map(id, Role::Task)?, teams: teams.clone() },
+    })
+}
+
+/// Every task `op` names, by the key it names it by, as a uid on `board`
+/// when it is taken: deciding it again follows those tasks, under whatever
+/// keys they stand then.
+pub(super) fn bind(board: &Board, op: &Op) -> BTreeMap<String, String> {
+    let mut binding = BTreeMap::new();
+    let _ = rewrite(op, &mut |key, _| {
+        if let Some(task) = board.find(trimmed(key)) {
+            binding.insert(key.to_string(), task.uid.clone());
+        }
+        Ok(key.to_string())
+    });
+    binding
+}
+
+/// `op` naming the tasks `binding` bound it to as `board` keys them now. A
+/// task gone is refused as the rules refuse a key that names nothing — but a
+/// blocker taken off that is gone is off already.
+pub(super) fn rebind(board: &Board, op: &Op, binding: &BTreeMap<String, String>) -> Result<Op, Refusal> {
+    rewrite(op, &mut |key, role| {
+        let Some(uid) = binding.get(key) else { return Ok(key.to_string()) };
+        match (board.by_uid(uid), role) {
+            (Some(task), _) => Ok(task.id.clone()),
+            (None, Role::Unblocker) => Ok(String::new()),
+            (None, Role::Task) => Err(BoardRefusal::UnknownTask { id: key.to_string() }.into()),
+            (None, Role::Blocker) => Err(TaskRefusal::UnknownBlocker { ids: vec![key.to_string()] }.into()),
+            (None, Role::Epic) => Err(TaskRefusal::UnknownEpic { id: key.to_string() }.into()),
+        }
     })
 }
 
