@@ -4,7 +4,8 @@
 #     migrations
 #     (`diesel print-schema`; Diesel checks every query against it);
 #   - src/ipc/generated/tasks/*.ts, the TS side of the store's wire types
-#     (ts-rs, run by the crate's export tests).
+#     (ts-rs, run by the crate's export tests), and the board's real lives
+#     the page's feed is tested on (feedExamples.ts, written by its test).
 # Both are committed. CI runs this and fails when the tree changes.
 # Needs diesel_cli 2.3.13 (CI pins it):
 #   cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
@@ -24,7 +25,7 @@ db="$(mktemp -d)/schema.db"
   diesel print-schema --database-url "$db" > src/infrastructure/store/schema.rs
 )
 rm -rf "$root/src/ipc/generated/tasks"
-(cd "$root" && cargo test -q -p keepdeck-tasks --lib export_bindings >/dev/null)
+(cd "$root" && cargo test -q -p keepdeck-tasks --lib -- export_bindings the_feed_s_examples_are_written_beside_the_exported_types >/dev/null)
 # ts-rs leaves a space at the end of some lines; the repo's diff check
 # refuses trailing whitespace, so the generated files are trimmed.
 perl -pi -e 's/[ \t]+$//' "$root/src/ipc/generated/tasks/"*.ts

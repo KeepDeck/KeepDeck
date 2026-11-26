@@ -200,6 +200,145 @@ async fn a_page_subscribed_is_heeded_before_a_state_that_came_with_it() {
     }
 }
 
+/// The board's every state through two lives — each one the machine's own,
+/// stepped by its own events — and what the page is told of each, as one
+/// channel hears it: the page's feed is tested on these (task-1039).
+struct Lives {
+    /// Each life's states, in order: the version of each is its place.
+    lives: Vec<Vec<State>>,
+}
+
+impl Lives {
+    fn record() -> Lives {
+        use crate::domain::change::TaskChange;
+        use crate::domain::create::NewTask;
+        use crate::domain::machine::{AskId, Intent, Op, WriteOutcome};
+        use crate::domain::model::Actor;
+        let ask = |n: u64, op: Op| Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster: vec![], op, at: 1_000 + n as i64 * 10 }));
+        let change = |n: u64, id: &str, changes: Vec<TaskChange>| ask(n, Op::Change { id: id.into(), changes });
+        let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
+            let task = NewTask { team_id: "team-1".into(), title: title.into(), blocked_by, ..NewTask::default() };
+            ask(n, Op::Create { task, uid: format!("uid-{n}") })
+        };
+        // An intent taken, then its write landed: each a state of its own.
+        let taken_and_saved = |states: &mut Vec<State>, event: Event, store_rev: i64| {
+            let taken = step(states.last().expect("a state"), event);
+            let Stage::Ready(held) = &taken.stage else { panic!("held: {:?}", taken.stage) };
+            let flight = held.flight.as_ref().expect("its write in flight");
+            let wrote = Event::Wrote { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, outcome: WriteOutcome::Applied { store_rev } };
+            let saved = step(&taken, wrote);
+            states.extend([taken, saved]);
+        };
+
+        let mut first = vec![opened(), ready()];
+        taken_and_saved(&mut first, create(1, "Write the brief", None), 1);
+        taken_and_saved(&mut first, change(2, "task-1", vec![TaskChange::Comment { body: "On it.".into() }]), 2);
+        taken_and_saved(&mut first, change(3, "task-1", vec![TaskChange::Title { to: "Write the whole brief".into() }, TaskChange::Body { to: "Two pages.".into() }]), 3);
+        taken_and_saved(&mut first, create(4, "Review the brief", Some(vec!["task-1".into()])), 4);
+        taken_and_saved(&mut first, change(5, "task-1", vec![TaskChange::AddLabel { label: "Docs".into() }]), 5);
+        let retiring = step(first.last().expect("a state"), Event::Retire { generation: 1 });
+        let done = step(&retiring, Event::CheckedOut { attempt: 1, generation: 1 });
+        first.extend([retiring, done]);
+
+        // The next life reads what the first wrote.
+        let Stage::Ready(held) = &first[first.len() - 3].stage else { panic!("held before it retired") };
+        let confirmed = &held.confirmed;
+        let loaded = crate::domain::machine::LoadedBoard {
+            board: confirmed.board.clone(),
+            id: confirmed.id.clone(),
+            store_rev: confirmed.store_rev,
+            landings: confirmed.landings.clone(),
+            receipt: confirmed.receipt.clone(),
+        };
+        let second_opened = State::start(Start::Open, "ws-1", 2, "run-1", facts());
+        let second_ready = step(&second_opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Board(Box::new(loaded)) });
+        let mut second = vec![second_opened, second_ready];
+        taken_and_saved(&mut second, change(1, "task-2", vec![TaskChange::Comment { body: "Waiting on the brief.".into() }]), 6);
+        Lives { lives: vec![first, second] }
+    }
+
+    /// What one channel hears of every life: each state as the publisher
+    /// sends it, and each life's end.
+    fn heard(&self) -> Vec<Published> {
+        let mut heard = Vec::new();
+        for states in &self.lives {
+            let mut sent = Sent::of(&states[0]);
+            for (version, state) in states.iter().enumerate() {
+                heard.extend(next(&mut sent, version as u64, state.clone()));
+            }
+            heard.push(Published::Gone { ws: states[0].ws.clone(), life: states[0].life });
+        }
+        heard
+    }
+
+    /// What a page subscribing at each state of a life would be shown first:
+    /// the board as it stands then — none once the life is over.
+    fn fresh(&self) -> Vec<serde_json::Value> {
+        let mut fresh = Vec::new();
+        for states in &self.lives {
+            for (version, state) in states.iter().enumerate() {
+                if let Some(board @ Published::Board { .. }) = next(&mut Sent::of(state), version as u64, state.clone()).into_iter().next() {
+                    fresh.push(serde_json::json!({ "life": state.life, "version": version, "board": board }));
+                }
+            }
+        }
+        fresh
+    }
+
+    /// The first task's details as the page reads them at each state that
+    /// holds it.
+    fn details(&self) -> Vec<serde_json::Value> {
+        let mut details = Vec::new();
+        for states in &self.lives {
+            for (version, state) in states.iter().enumerate() {
+                let task = state.met(false, crate::domain::machine::Asks::ToRead).ok().and_then(|held| held.data.find("task-1").cloned());
+                if let Some(task) = task {
+                    let task = crate::domain::read::TaskDetails::of(&task);
+                    details.push(serde_json::json!({ "life": state.life, "version": version, "task": task }));
+                }
+            }
+        }
+        details
+    }
+}
+
+/// The board's real lives, written beside the exported types for the page's
+/// feed to be tested on — written only when they changed, so the generated
+/// folder's drift check covers them.
+#[test]
+fn the_feed_s_examples_are_written_beside_the_exported_types() {
+    let lives = Lives::record();
+    let heard = lives.heard();
+    assert!(matches!(heard.last(), Some(Published::Gone { life: 2, .. })), "each life ends with its Gone");
+    let typed = |name: &str, doc: &str, ty: &str, value: serde_json::Value| {
+        format!("/** {doc} */\nexport const {name}: {ty} = {};\n", serde_json::to_string_pretty(&value).expect("json"))
+    };
+    let text = [
+        "// Written by the tasks crate's test `the_feed_s_examples_are_written_beside_the_exported_types`. Do not edit.\n".to_string(),
+        "import type { Published } from \"./Published\";\nimport type { TaskDetails } from \"./TaskDetails\";\n".to_string(),
+        typed("heard", "What one channel heard of two lives of one board: every state of each, as its publisher sent it.", "Published[]", serde_json::json!(heard)),
+        typed(
+            "fresh",
+            "What a page subscribing at each state would be shown first: the board whole.",
+            "{ life: number; version: number; board: Published }[]",
+            serde_json::json!(lives.fresh()),
+        ),
+        typed(
+            "details",
+            "The first task's details as the page reads them at each state that holds it.",
+            "{ life: number; version: number; task: TaskDetails }[]",
+            serde_json::json!(lives.details()),
+        ),
+    ]
+    .join("\n");
+    let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("tasks");
+    let file = dir.join("feedExamples.ts");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+        std::fs::create_dir_all(&dir).expect("the folder");
+        std::fs::write(&file, text).expect("written");
+    }
+}
+
 /// Waits until `heard` holds `count` messages.
 async fn heard_up_to(heard: &Heard, count: usize) {
     let start = std::time::Instant::now();
