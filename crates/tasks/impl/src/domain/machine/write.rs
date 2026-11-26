@@ -128,8 +128,11 @@ pub(super) fn owed(held: &Held, owed: keepdeck_fsm::Owed<Effect, super::Event>) 
         Some(reread) => owed.run(Effect::Reread { generation: reread.generation, attempt: reread.attempt }),
         None => owed,
     };
+    // A refusal waits for its pause — with no write in flight, or with one
+    // held for its receipt to be read again.
+    let held_back = held.flight.as_ref().is_none_or(|flight| flight.phase == Phase::Confirming) && held.reread.is_none();
     match &held.fault {
-        Some(fault) if held.flight.is_none() && fault.retries() => owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() }),
+        Some(fault) if held_back && fault.retries() => owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() }),
         _ => owed,
     }
 }
@@ -201,7 +204,7 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
         WriteOutcome::Conflict => {
             held.unknowns = 0;
             held.flight = Some(flight);
-            super::reread::conflict(held, facts, effects);
+            super::reread::conflict(held);
         }
         WriteOutcome::Applied { store_rev } => {
             land(held, &flight, store_rev);
@@ -209,6 +212,7 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
             held.unsaved.retain(|unsaved| unsaved.rev > flight.to);
             held.fault = None;
             held.unknowns = 0;
+            held.rounds = 0;
             answer(held, None, effects);
         }
         WriteOutcome::Refused(refusal) => {
@@ -250,8 +254,7 @@ pub(super) fn resend(held: &mut Held, id: &str, attempt: u32) -> bool {
 /// is let go and what is held is written again. Answers whether it was the
 /// fault's.
 pub(super) fn retry_due(held: &mut Held, id: &str) -> bool {
-    let idle = held.flight.is_none();
-    let Some(fault) = held.fault.take_if(|fault| fault.write == id && idle) else {
+    let Some(fault) = held.fault.take_if(|fault| fault.write == id) else {
         return false;
     };
     // The rounds' limit is a brake, not a stop: its pause over, a new

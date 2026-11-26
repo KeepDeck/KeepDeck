@@ -479,20 +479,73 @@ fn the_store_s_board_read_back_is_brought_to_the_live_teams_before_deciding_agai
 }
 
 #[test]
-fn past_three_rounds_a_conflict_is_a_refusal_and_its_pause_starts_a_new_series() {
+fn three_rounds_of_another_s_receipt_are_the_brake_and_its_pause_starts_a_new_series() {
+    let theirs = || read_back(board(vec![task("task-1")], vec![]), "elsewhere");
     let mut state = claimed();
-    for round in 1..=ROUNDS_MAX {
+    for round in 1..ROUNDS_MAX {
         state = wrote(&state, WriteOutcome::Conflict).0;
-        state = reread(&state, read_back(board(vec![task("task-1")], vec![]), "elsewhere")).0;
-        assert_eq!(held(&state).rounds, round);
+        state = reread(&state, theirs()).0;
+        assert_eq!((held(&state).rounds, flight(&state).phase), (round, Phase::Flying), "decided again, and written again at once");
     }
-    let (state, effects) = wrote(&state, WriteOutcome::Conflict);
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let (state, effects) = reread(&state, theirs());
     assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Conflict))]);
-    assert!(held(&state).reread.is_none());
-    let fault = held(&state).fault.clone().expect("a refusal");
+    let braked = held(&state);
+    assert_eq!((braked.rounds, braked.unsaved.len(), braked.flight.is_none()), (ROUNDS_MAX, 1, true), "decided again and held");
+    assert_eq!(braked.confirmed.receipt.as_deref(), Some("elsewhere"), "the board as the store holds it");
+    let fault = braked.fault.clone().expect("the brake");
     assert_eq!(fault.code, NotSaved::Conflict);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: fault.write.clone() })]);
     let (state, _) = step(&state, Event::RetryDue { id: fault.write });
     assert_eq!((held(&state).rounds, flight(&state).phase), (0, Phase::Flying));
+}
+
+#[test]
+fn at_the_brake_a_new_intent_writes_over_the_board_as_the_store_holds_it() {
+    let theirs = || read_back(board(vec![task("task-1")], vec![]), "elsewhere");
+    let mut state = claimed();
+    for _ in 0..ROUNDS_MAX {
+        state = wrote(&state, WriteOutcome::Conflict).0;
+        state = reread(&state, theirs()).0;
+    }
+    assert!(held(&state).fault.is_some(), "braked");
+    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
+    assert_eq!(flight(&state).phase, Phase::Flying, "a new intent asks for a write at once");
+    let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 30 });
+    assert_eq!(answers(&effects), [(AskId(2), 2, None)]);
+    assert_eq!((held(&state).saved, held(&state).rounds), (2, 0));
+}
+
+#[test]
+fn a_write_sent_again_after_a_lost_outcome_is_never_let_go_unread_even_at_the_brake() {
+    let mut state = ready(board(vec![task("task-1")], vec![]));
+    let Stage::Ready(board_held) = &mut state.stage else { unreachable!() };
+    board_held.rounds = ROUNDS_MAX;
+    let (state, _) = step(&state, ask(1, lead(), change("task-1", vec![TaskChange::Comment { body: "once".into() }])));
+    let (state, _) = wrote(&state, WriteOutcome::Unknown);
+    let (state, _) = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: 0 });
+    let (state, effects) = wrote(&state, WriteOutcome::Conflict);
+    assert!(effects.is_empty());
+    assert_eq!(flight(&state).phase, Phase::Confirming, "it may have landed: its receipt is read");
+    let target = flight(&state).target.clone();
+    let (state, effects) = reread(&state, read_back(target, "run-1/ws-1/1/1"));
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    assert_eq!(held(&state).data.find("task-1").unwrap().comments.len(), 1, "no second comment");
+    assert!(held(&state).unsaved.is_empty());
+}
+
+#[test]
+fn a_write_sent_again_whose_receipt_cannot_be_read_is_held_and_read_again_after_the_pause() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Unknown);
+    let (state, _) = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: 0 });
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let fault = LoadFault::Failed { detail: "eio".into() };
+    let (state, effects) = reread(&state, Read::Unreadable(fault.clone()));
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Unreadable(fault)))]);
+    assert_eq!(flight(&state).phase, Phase::Confirming, "held");
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })]);
+    let (state, _) = step(&state, Event::RetryDue { id: "run-1/ws-1/1/1".into() });
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Reread { generation: 1, attempt: 2 })], "its receipt read again");
 }
 
 #[test]

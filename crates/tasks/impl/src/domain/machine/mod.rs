@@ -346,6 +346,7 @@ fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
     let State { ws, life, run, facts, stage, writes, notices: _ } = &mut state;
     if let Stage::Ready(held) = stage {
         facts::begin_overlay(held, facts);
+        reread::confirm(held, facts);
         write::freeze(
             held,
             facts,

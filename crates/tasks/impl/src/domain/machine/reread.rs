@@ -7,9 +7,9 @@ use super::intent::{decide, Refusal};
 use super::write::{Fault, NotSaved, Phase};
 use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
 
-/// Conflict rounds in a row — a conflict, the board read again, the intents
-/// decided again — after which a conflict is a refusal like any other, and
-/// the next series waits for the pause.
+/// Conflict rounds in a row — a conflict, the receipt another's, the
+/// intents decided again — after which the next write waits for the pause.
+/// The brake comes after the receipt: a write is never let go unread.
 pub const ROUNDS_MAX: u32 = 3;
 
 /// Why the board is read again.
@@ -42,20 +42,22 @@ pub struct Notice {
     pub refusal: Refusal,
 }
 
-/// The write in flight was refused with a conflict: the board is read
-/// again to learn whether it landed — or, past the rounds' limit, the
-/// conflict is a refusal like any other.
-pub(super) fn conflict(held: &mut Held, facts: &Facts, effects: &mut Vec<Effect>) {
-    let Some(flight) = held.flight.as_mut() else { return };
-    if held.rounds >= ROUNDS_MAX {
-        let flight = held.flight.take().expect("a write in flight");
-        super::write::tell_not_saved(held, flight.to, &NotSaved::Conflict, effects);
-        held.fault = Some(Fault { write: flight.id, generation: flight.generation, code: NotSaved::Conflict });
-        return;
+/// The write in flight was refused with a conflict: it is held while the
+/// board is read again to learn whether it landed.
+pub(super) fn conflict(held: &mut Held) {
+    if let Some(flight) = held.flight.as_mut() {
+        flight.phase = Phase::Confirming;
     }
-    flight.phase = Phase::Confirming;
-    held.rereads += 1;
-    held.reread = Some(Rereading { generation: facts.generation, attempt: held.rereads, why: Why::Conflict });
+}
+
+/// Asks for the read a write awaiting its receipt needs, unless a refusal
+/// waits for its pause first.
+pub(super) fn confirm(held: &mut Held, facts: &Facts) {
+    let confirming = held.flight.as_ref().is_some_and(|flight| flight.phase == Phase::Confirming);
+    if confirming && held.reread.is_none() && held.fault.is_none() {
+        held.rereads += 1;
+        held.reread = Some(Rereading { generation: facts.generation, attempt: held.rereads, why: Why::Conflict });
+    }
 }
 
 /// The board read again under `generation` by `attempt`. Answers whether
@@ -103,6 +105,13 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
     held.confirmed = confirmed;
     held.rounds += 1;
     decide_again(held, facts, notices, effects);
+    if held.rounds >= ROUNDS_MAX {
+        // The brake: what is decided again is held, its callers hear "not
+        // saved", and the next write waits for the pause.
+        let rev = held.rev;
+        super::write::tell_not_saved(held, rev, &NotSaved::Conflict, effects);
+        held.fault = Some(Fault { write: flight.id, generation, code: NotSaved::Conflict });
+    }
     true
 }
 
@@ -140,11 +149,18 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
     held.unsaved = kept;
 }
 
-/// The read did not come back whole: a write awaiting its receipt stays
-/// unknown, an overlay stays owed, its callers hear "not saved", and the
-/// board tries again after the pause.
+/// The read did not come back whole: its callers hear "not saved", and the
+/// board tries again after the pause. A write sent again after a lost
+/// outcome may have landed, so it is held and its receipt read again then;
+/// a first send's conflict was its answer, and it goes. An overlay stays
+/// owed.
 fn stop(held: &mut Held, owed: Rereading, code: NotSaved, effects: &mut Vec<Effect>) -> bool {
     let (write, to) = match held.flight.take() {
+        Some(flight) if flight.attempt > 0 => {
+            let kept = (flight.id.clone(), flight.to);
+            held.flight = Some(flight);
+            kept
+        }
         Some(flight) => (flight.id, flight.to),
         None => (format!("reread/{}", owed.attempt), held.rev),
     };
