@@ -111,9 +111,38 @@ fn a_store_turned_off_ends_the_board_and_a_board_that_does_not_hold_together_is_
     assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::Closed));
     let fault = LoadFault::Inconsistent { detail: "task u has no current address".into() };
     let (unreadable, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(fault.clone()) });
-    assert_eq!(unreadable.stage, Stage::Unreadable { fault: fault.clone(), attempt: 0 });
+    assert_eq!(unreadable.stage, Stage::Unreadable { fault: fault.clone(), attempt: 0, reading: false });
     let (_, effects) = step(&unreadable, ask(2, lead(), change("task-1", vec![])));
     assert_eq!(refused(&effects, 2), Refusal::Board(BoardRefusal::Unreadable { fault }));
+    assert!(work(&unreadable).into_iter().next().is_none(), "the same rows read again say the same: it waits for a new file");
+}
+
+#[test]
+fn a_board_its_store_could_not_read_is_read_again_after_the_pause_under_the_same_stage() {
+    let failed = LoadFault::Failed { detail: "busy".into() };
+    let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed.clone()) });
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::LoadDue { attempt: 0 })]);
+    let (state, _) = step(&state, Event::LoadDue { attempt: 0 });
+    assert_eq!(state.stage, Stage::Unreadable { fault: failed.clone(), attempt: 1, reading: true }, "callers hear the same meanwhile");
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 1 })]);
+    assert!(step(&state, Event::LoadDue { attempt: 0 }).0 == state, "a pause already over changes nothing");
+    // It fails again: the pause again.
+    let (again, _) = step(&state, Event::Loaded { generation: 1, attempt: 1, read: Read::Unreadable(failed.clone()) });
+    assert_eq!(work(&again).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::LoadDue { attempt: 1 })]);
+    // Or it reads.
+    let (read, _) = step(&state, Event::Loaded { generation: 1, attempt: 1, read: loaded(board(vec![task("task-1")], vec![])) });
+    assert!(matches!(read.stage, Stage::Ready(_)));
+}
+
+#[test]
+fn a_board_whose_store_is_not_ready_is_not_read_again_until_it_is() {
+    let failed = LoadFault::Failed { detail: "damaged".into() };
+    let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed) });
+    let (state, _) = store_facts(&state, Store::Damaged, 1);
+    assert!(work(&state).into_iter().next().is_none(), "a call that cannot succeed is not repeated");
+    assert!(step(&state, Event::LoadDue { attempt: 0 }).0 == state, "nor by a pause armed before");
+    let (state, _) = store_facts(&state, PENDING, 1);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::LoadDue { attempt: 0 })], "a move does not stop a read");
 }
 
 #[test]

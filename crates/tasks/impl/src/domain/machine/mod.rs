@@ -193,8 +193,11 @@ impl Held {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
     Loading { attempt: u32 },
-    /// The board does not hold together as read — not damage to the store.
-    Unreadable { fault: LoadFault, attempt: u32 },
+    /// The board could not be read whole: its rows do not hold together, or
+    /// the store could not read them. The latter is read again after the
+    /// pause while the store is ready — `reading` while it is — and the
+    /// stage stays, so callers hear the same and nothing else changes.
+    Unreadable { fault: LoadFault, attempt: u32, reading: bool },
     Ready(Box<Held>),
     /// The boards are being turned off: no new intent is taken, what was
     /// taken is written while there is something to write, and the last
@@ -327,6 +330,8 @@ pub enum Event {
     Resend { id: String, attempt: u32 },
     /// The pause after the write `id` was refused is over.
     RetryDue { id: String },
+    /// The pause after the load `attempt` the store could not make is over.
+    LoadDue { attempt: u32 },
     /// The board read again under `generation`, by the read `attempt`.
     Reread { generation: u64, attempt: u32, read: Read },
     /// The boards are being turned off; the store's generation as read
@@ -416,6 +421,7 @@ fn handle(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Resend { id, attempt } => on_held(state, |held, _, _| write::resend(held, &id, attempt)),
         Event::RetryDue { id } => on_held(state, |held, _, _| write::retry_due(held, &id)),
+        Event::LoadDue { attempt } => on_load_due(state, attempt),
         Event::Reread { generation, attempt, read } => {
             on_held(state, |held, notices, effects| reread::reread(held, &state.facts, generation, attempt, read, notices, effects))
         }
@@ -449,6 +455,13 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             (None, _) if forgetting.rejected => Owed::nothing(),
             (None, Some(generation)) => Owed::nothing().run(Effect::Release { attempt: forgetting.attempt, generation }),
             (None, None) => Owed::nothing().run(Effect::Drop { generation: state.facts.generation, attempt: forgetting.attempt }),
+        },
+        // A board the store could not read is read again after the pause,
+        // while the store is ready; one whose rows do not hold together, or
+        // whose store is not ready, waits for a new file.
+        Stage::Unreadable { fault: LoadFault::Failed { .. }, attempt, reading } if retries_load(&state.facts) => match reading {
+            true => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
+            false => Owed::nothing().after(RETRY_AFTER, Event::LoadDue { attempt: *attempt }),
         },
         Stage::Unreadable { .. } | Stage::Done { .. } => Owed::nothing(),
     }
@@ -550,10 +563,28 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     settle(State { stage: Stage::Ready(Box::new(next)), ..state.clone() }, effects)
 }
 
+/// Whether a load the store could not make is made again: while the store
+/// is ready — any move of its boards will do for a read. A store not ready
+/// refuses reads until a new file, which starts a load of its own.
+fn retries_load(facts: &Facts) -> bool {
+    matches!(facts.store, Store::Ready { .. })
+}
+
+/// The pause after the load `attempt` the store could not make is over: the
+/// board is read again, its stage kept.
+fn on_load_due(state: &State, attempt: u32) -> Next<State, Effect> {
+    match &state.stage {
+        Stage::Unreadable { fault: fault @ LoadFault::Failed { .. }, attempt: now, reading: false } if *now == attempt && retries_load(&state.facts) => {
+            to(State { stage: Stage::Unreadable { fault: fault.clone(), attempt: attempt + 1, reading: true }, ..state.clone() })
+        }
+        _ => stay(),
+    }
+}
+
 fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<State, Effect> {
     // A read is this attempt's, under the generation the board knows; an
     // older one's is passed over — the current generation's is listed.
-    let current = matches!(state.stage, Stage::Loading { attempt: now } if now == attempt);
+    let current = matches!(state.stage, Stage::Loading { attempt: now } | Stage::Unreadable { attempt: now, reading: true, .. } if now == attempt);
     if !current || generation < state.facts.generation {
         return stay();
     }
@@ -561,7 +592,7 @@ fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<S
         Read::Board(board) => Stage::Ready(Box::new(Held::read(Some(*board), generation, state.facts.teams.as_ref()))),
         Read::Nothing => Stage::Ready(Box::new(Held::read(None, generation, state.facts.teams.as_ref()))),
         Read::Off => Stage::Done { why: Ended::Off },
-        Read::Unreadable(fault) => Stage::Unreadable { fault, attempt },
+        Read::Unreadable(fault) => Stage::Unreadable { fault, attempt, reading: false },
         // Refused for another file: that file is learned before this (see
         // `update`), and the load under it is owed.
         Read::Stale { .. } => return stay(),
