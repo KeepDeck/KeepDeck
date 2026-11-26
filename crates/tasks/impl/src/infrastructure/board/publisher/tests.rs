@@ -288,6 +288,49 @@ impl Lives {
         state = step(&state, Event::Reread { generation: owed.generation, attempt: owed.attempt, read: Read::Board(Box::new(theirs)) });
         assert_eq!(state.notices.len(), 1, "the rename withdrawn");
         second.push(state);
+
+        // A second team's task, then that team closed: its tasks leave the
+        // board, and the team with them.
+        let theirs = NewTask { team_id: "team-2".into(), title: "Ship the site".into(), ..NewTask::default() };
+        taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into() }), 9);
+        let teams = Some(std::collections::BTreeSet::from(["team-1".to_string()]));
+        let pruned = step(second.last().expect("a state"), Event::WorkspaceFacts { teams, forgotten: false });
+        second.push(pruned);
+
+        // The first task copied; the write refused with a conflict, another's
+        // write having taken the copy's key meanwhile. Decided again, the
+        // copy gets the next key, and the first task's log line that named
+        // the copy is written over: a tail that starts inside the history.
+        let mut state = step(second.last().expect("a state"), ask(4, Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
+        second.push(state.clone());
+        state = step(&state, wrote(&flight_of(&state), WriteOutcome::Conflict));
+        second.push(state.clone());
+        let Stage::Ready(held) = &state.stage else { panic!("held: {:?}", state.stage) };
+        let owed = held.reread.expect("the board read back");
+        let stored = &held.confirmed.board;
+        let first_task = stored.find("task-1").expect("the first task");
+        let another = crate::domain::model::Task {
+            uid: "uid-another".into(),
+            id: format!("task-{}", stored.next_id()),
+            title: "Another's task".into(),
+            log: vec![],
+            comments: vec![],
+            briefs: vec![],
+            ..(**first_task).clone()
+        };
+        let mut tasks = stored.tasks().to_vec();
+        tasks.push(std::sync::Arc::new(another));
+        let theirs = crate::domain::machine::LoadedBoard {
+            board: crate::domain::board::Board::new(stored.next_id() + 1, tasks, stored.relations().to_vec()),
+            id: held.confirmed.id.clone(),
+            store_rev: 10,
+            landings: held.confirmed.landings.clone(),
+            receipt: Some("elsewhere".into()),
+        };
+        state = step(&state, Event::Reread { generation: owed.generation, attempt: owed.attempt, read: Read::Board(Box::new(theirs)) });
+        second.push(state.clone());
+        let saved = step(&state, wrote(&flight_of(&state), WriteOutcome::Applied { store_rev: 11 }));
+        second.push(saved);
         Lives { lives: vec![first, second] }
     }
 
@@ -319,15 +362,15 @@ impl Lives {
         fresh
     }
 
-    /// The first task's details as the page reads them at each state that
-    /// holds it.
+    /// Each task's details as the page reads them at each state that holds
+    /// the board.
     fn details(&self) -> Vec<serde_json::Value> {
         let mut details = Vec::new();
         for states in &self.lives {
             for (version, state) in states.iter().enumerate() {
-                let task = state.met(false, crate::domain::machine::Asks::ToRead).ok().and_then(|held| held.data.find("task-1").cloned());
-                if let Some(task) = task {
-                    let task = crate::domain::read::TaskDetails::of(&task);
+                let Ok(held) = state.met(false, crate::domain::machine::Asks::ToRead) else { continue };
+                for task in held.data.tasks() {
+                    let task = crate::domain::read::TaskDetails::of(task);
                     details.push(serde_json::json!({ "life": state.life, "version": version, "task": task }));
                 }
             }
@@ -359,7 +402,7 @@ fn the_feed_s_examples_are_written_beside_the_exported_types() {
         ),
         typed(
             "details",
-            "The first task's details as the page reads them at each state that holds it.",
+            "Each task's details as the page reads them at each state that holds the board.",
             "{ life: number; version: number; task: TaskDetails }[]",
             serde_json::json!(lives.details()),
         ),

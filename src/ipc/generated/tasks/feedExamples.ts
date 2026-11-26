@@ -1175,6 +1175,499 @@ export const heard: Published[] = [
     "ws": "ws-1"
   },
   {
+    "born": [
+      {
+        "facts": {
+          "blockedBy": [],
+          "copiedFrom": null,
+          "copies": [],
+          "epic": null,
+          "epicTasks": null,
+          "issuable": true,
+          "moves": [
+            "backlog",
+            "in-progress",
+            "blocked",
+            "review",
+            "done",
+            "cancelled"
+          ],
+          "openBlockers": [],
+          "refusedMoves": [],
+          "transferRefusal": null,
+          "transferStops": [],
+          "unblocks": []
+        },
+        "head": {
+          "artifacts": [],
+          "assignee": null,
+          "author": "user",
+          "bodyV": 1,
+          "created": 1030,
+          "id": "task-3",
+          "kind": "task",
+          "labels": [],
+          "priority": "normal",
+          "status": "todo",
+          "teamId": "team-2",
+          "title": "Ship the site",
+          "uid": "uid-site",
+          "updated": 1030
+        }
+      }
+    ],
+    "changed": [],
+    "details": [],
+    "from": 12,
+    "kind": "delta",
+    "life": 2,
+    "log": [],
+    "removed": [],
+    "retiring": false,
+    "rev": 3,
+    "saving": {
+      "fault": null,
+      "kind": "owed",
+      "store": null
+    },
+    "teams": {
+      "team-2": {
+        "awaiting": [],
+        "counts": {
+          "backlog": 0,
+          "blocked": 0,
+          "cancelled": 0,
+          "done": 0,
+          "in-progress": 0,
+          "review": 0,
+          "todo": 1
+        },
+        "labels": [],
+        "newTaskEpics": [],
+        "queue": [
+          "task-3"
+        ]
+      }
+    },
+    "teamsGone": [],
+    "to": 13,
+    "ws": "ws-1"
+  },
+  {
+    "born": [],
+    "changed": [],
+    "details": [],
+    "from": 13,
+    "kind": "delta",
+    "life": 2,
+    "log": [],
+    "removed": [],
+    "retiring": false,
+    "rev": 3,
+    "saving": {
+      "kind": "saved"
+    },
+    "teams": {},
+    "teamsGone": [],
+    "to": 14,
+    "ws": "ws-1"
+  },
+  {
+    "born": [],
+    "changed": [],
+    "details": [],
+    "from": 14,
+    "kind": "delta",
+    "life": 2,
+    "log": [],
+    "removed": [
+      "uid-site"
+    ],
+    "retiring": false,
+    "rev": 4,
+    "saving": null,
+    "teams": {},
+    "teamsGone": [
+      "team-2"
+    ],
+    "to": 15,
+    "ws": "ws-1"
+  },
+  {
+    "born": [
+      {
+        "facts": {
+          "blockedBy": [],
+          "copiedFrom": {
+            "id": "task-1",
+            "kind": "task"
+          },
+          "copies": [],
+          "epic": null,
+          "epicTasks": null,
+          "issuable": true,
+          "moves": [
+            "backlog",
+            "in-progress",
+            "blocked",
+            "review",
+            "done",
+            "cancelled"
+          ],
+          "openBlockers": [],
+          "refusedMoves": [],
+          "transferRefusal": null,
+          "transferStops": [],
+          "unblocks": []
+        },
+        "head": {
+          "artifacts": [],
+          "assignee": null,
+          "author": "user",
+          "bodyV": 1,
+          "created": 1040,
+          "id": "task-4",
+          "kind": "task",
+          "labels": [
+            "docs"
+          ],
+          "priority": "normal",
+          "status": "todo",
+          "teamId": "team-1",
+          "title": "Write the whole brief",
+          "uid": "uid-copy",
+          "updated": 1040
+        }
+      }
+    ],
+    "changed": [
+      {
+        "facts": {
+          "blockedBy": [],
+          "copiedFrom": null,
+          "copies": [
+            "task-4"
+          ],
+          "epic": null,
+          "epicTasks": null,
+          "issuable": true,
+          "moves": [
+            "backlog",
+            "in-progress",
+            "blocked",
+            "review",
+            "done",
+            "cancelled"
+          ],
+          "openBlockers": [],
+          "refusedMoves": [],
+          "transferRefusal": null,
+          "transferStops": [],
+          "unblocks": []
+        },
+        "head": {
+          "artifacts": [],
+          "assignee": null,
+          "author": "user",
+          "bodyV": 2,
+          "created": 1010,
+          "id": "task-1",
+          "kind": "task",
+          "labels": [
+            "docs"
+          ],
+          "priority": "normal",
+          "status": "todo",
+          "teamId": "team-1",
+          "title": "Write the whole brief",
+          "uid": "uid-1",
+          "updated": 1050
+        }
+      }
+    ],
+    "details": [
+      {
+        "body": "Two pages.",
+        "briefs": null,
+        "comments": null,
+        "task": "uid-copy"
+      }
+    ],
+    "from": 15,
+    "kind": "delta",
+    "life": 2,
+    "log": [
+      {
+        "entries": [
+          {
+            "at": 1040,
+            "field": "copiedTo",
+            "from": "user",
+            "now": "task-4",
+            "was": null
+          }
+        ],
+        "from": 3,
+        "task": "uid-1"
+      },
+      {
+        "entries": [
+          {
+            "at": 1040,
+            "field": "copiedFrom",
+            "from": "user",
+            "now": "task-1",
+            "was": null
+          }
+        ],
+        "from": 0,
+        "task": "uid-copy"
+      }
+    ],
+    "removed": [],
+    "retiring": false,
+    "rev": 5,
+    "saving": {
+      "fault": null,
+      "kind": "owed",
+      "store": null
+    },
+    "teams": {
+      "team-1": {
+        "awaiting": [],
+        "counts": {
+          "backlog": 0,
+          "blocked": 0,
+          "cancelled": 0,
+          "done": 0,
+          "in-progress": 0,
+          "review": 0,
+          "todo": 2
+        },
+        "labels": [
+          "docs"
+        ],
+        "newTaskEpics": [],
+        "queue": [
+          "task-1",
+          "task-4"
+        ]
+      }
+    },
+    "teamsGone": [],
+    "to": 16,
+    "ws": "ws-1"
+  },
+  {
+    "born": [
+      {
+        "facts": {
+          "blockedBy": [],
+          "copiedFrom": null,
+          "copies": [],
+          "epic": null,
+          "epicTasks": null,
+          "issuable": true,
+          "moves": [
+            "backlog",
+            "in-progress",
+            "blocked",
+            "review",
+            "done",
+            "cancelled"
+          ],
+          "openBlockers": [],
+          "refusedMoves": [],
+          "transferRefusal": null,
+          "transferStops": [],
+          "unblocks": []
+        },
+        "head": {
+          "artifacts": [],
+          "assignee": null,
+          "author": "user",
+          "bodyV": 2,
+          "created": 1010,
+          "id": "task-4",
+          "kind": "task",
+          "labels": [
+            "docs"
+          ],
+          "priority": "normal",
+          "status": "todo",
+          "teamId": "team-1",
+          "title": "Another's task",
+          "uid": "uid-another",
+          "updated": 1050
+        }
+      }
+    ],
+    "changed": [
+      {
+        "facts": {
+          "blockedBy": [],
+          "copiedFrom": null,
+          "copies": [
+            "task-5"
+          ],
+          "epic": null,
+          "epicTasks": null,
+          "issuable": true,
+          "moves": [
+            "backlog",
+            "in-progress",
+            "blocked",
+            "review",
+            "done",
+            "cancelled"
+          ],
+          "openBlockers": [],
+          "refusedMoves": [],
+          "transferRefusal": null,
+          "transferStops": [],
+          "unblocks": []
+        },
+        "head": {
+          "artifacts": [],
+          "assignee": null,
+          "author": "user",
+          "bodyV": 2,
+          "created": 1010,
+          "id": "task-1",
+          "kind": "task",
+          "labels": [
+            "docs"
+          ],
+          "priority": "normal",
+          "status": "todo",
+          "teamId": "team-1",
+          "title": "Write the whole brief",
+          "uid": "uid-1",
+          "updated": 1050
+        }
+      },
+      {
+        "facts": {
+          "blockedBy": [],
+          "copiedFrom": {
+            "id": "task-1",
+            "kind": "task"
+          },
+          "copies": [],
+          "epic": null,
+          "epicTasks": null,
+          "issuable": true,
+          "moves": [
+            "backlog",
+            "in-progress",
+            "blocked",
+            "review",
+            "done",
+            "cancelled"
+          ],
+          "openBlockers": [],
+          "refusedMoves": [],
+          "transferRefusal": null,
+          "transferStops": [],
+          "unblocks": []
+        },
+        "head": {
+          "artifacts": [],
+          "assignee": null,
+          "author": "user",
+          "bodyV": 1,
+          "created": 1040,
+          "id": "task-5",
+          "kind": "task",
+          "labels": [
+            "docs"
+          ],
+          "priority": "normal",
+          "status": "todo",
+          "teamId": "team-1",
+          "title": "Write the whole brief",
+          "uid": "uid-copy",
+          "updated": 1040
+        }
+      }
+    ],
+    "details": [
+      {
+        "body": "Two pages.",
+        "briefs": null,
+        "comments": null,
+        "task": "uid-another"
+      }
+    ],
+    "from": 16,
+    "kind": "delta",
+    "life": 2,
+    "log": [
+      {
+        "entries": [
+          {
+            "at": 1040,
+            "field": "copiedTo",
+            "from": "user",
+            "now": "task-5",
+            "was": null
+          }
+        ],
+        "from": 3,
+        "task": "uid-1"
+      }
+    ],
+    "removed": [],
+    "retiring": false,
+    "rev": 5,
+    "saving": null,
+    "teams": {
+      "team-1": {
+        "awaiting": [],
+        "counts": {
+          "backlog": 0,
+          "blocked": 0,
+          "cancelled": 0,
+          "done": 0,
+          "in-progress": 0,
+          "review": 0,
+          "todo": 3
+        },
+        "labels": [
+          "docs"
+        ],
+        "newTaskEpics": [],
+        "queue": [
+          "task-1",
+          "task-4",
+          "task-5"
+        ]
+      }
+    },
+    "teamsGone": [],
+    "to": 18,
+    "ws": "ws-1"
+  },
+  {
+    "born": [],
+    "changed": [],
+    "details": [],
+    "from": 18,
+    "kind": "delta",
+    "life": 2,
+    "log": [],
+    "removed": [],
+    "retiring": false,
+    "rev": 5,
+    "saving": {
+      "kind": "saved"
+    },
+    "teams": {},
+    "teamsGone": [],
+    "to": 19,
+    "ws": "ws-1"
+  },
+  {
     "kind": "gone",
     "life": 2,
     "ws": "ws-1"
@@ -5094,10 +5587,1284 @@ export const fresh: { life: number; version: number; board: Published }[] = [
     },
     "life": 2,
     "version": 12
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 3,
+          "saving": {
+            "fault": null,
+            "kind": "owed",
+            "store": null
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 1,
+                "created": 1030,
+                "id": "task-3",
+                "kind": "task",
+                "labels": [],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-2",
+                "title": "Ship the site",
+                "uid": "uid-site",
+                "updated": 1030
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 1
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1"
+              ]
+            },
+            "team-2": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 1
+              },
+              "labels": [],
+              "newTaskEpics": [],
+              "queue": [
+                "task-3"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 13,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 13
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 3,
+          "saving": {
+            "kind": "saved"
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 1,
+                "created": 1030,
+                "id": "task-3",
+                "kind": "task",
+                "labels": [],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-2",
+                "title": "Ship the site",
+                "uid": "uid-site",
+                "updated": 1030
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 1
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1"
+              ]
+            },
+            "team-2": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 1
+              },
+              "labels": [],
+              "newTaskEpics": [],
+              "queue": [
+                "task-3"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 14,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 14
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 4,
+          "saving": {
+            "kind": "saved"
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 1
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 15,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 15
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 5,
+          "saving": {
+            "fault": null,
+            "kind": "owed",
+            "store": null
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [
+                  "task-4"
+                ],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": {
+                  "id": "task-1",
+                  "kind": "task"
+                },
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 1,
+                "created": 1040,
+                "id": "task-4",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-copy",
+                "updated": 1040
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 2
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1",
+                "task-4"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 16,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 16
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 5,
+          "saving": {
+            "fault": null,
+            "kind": "owed",
+            "store": null
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [
+                  "task-4"
+                ],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": {
+                  "id": "task-1",
+                  "kind": "task"
+                },
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 1,
+                "created": 1040,
+                "id": "task-4",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-copy",
+                "updated": 1040
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 2
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1",
+                "task-4"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 17,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 17
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 5,
+          "saving": {
+            "fault": null,
+            "kind": "owed",
+            "store": null
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [
+                  "task-5"
+                ],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-4",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Another's task",
+                "uid": "uid-another",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": {
+                  "id": "task-1",
+                  "kind": "task"
+                },
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 1,
+                "created": 1040,
+                "id": "task-5",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-copy",
+                "updated": 1040
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 3
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1",
+                "task-4",
+                "task-5"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 18,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 18
+  },
+  {
+    "board": {
+      "kind": "board",
+      "life": 2,
+      "stage": {
+        "board": {
+          "board": {
+            "caps": {
+              "body": 8192,
+              "comment": 4000,
+              "label": 24,
+              "labels": 5,
+              "title": 120
+            },
+            "createStatuses": [
+              "todo",
+              "backlog"
+            ],
+            "defaultPriority": "normal",
+            "kinds": [
+              "task",
+              "epic"
+            ],
+            "open": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review"
+            ],
+            "person": "user",
+            "priorities": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "statuses": [
+              "backlog",
+              "todo",
+              "in-progress",
+              "blocked",
+              "review",
+              "done",
+              "cancelled"
+            ],
+            "underEpic": [
+              "task"
+            ]
+          },
+          "rev": 5,
+          "saving": {
+            "kind": "saved"
+          },
+          "tasks": [
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [
+                  "task-5"
+                ],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-1",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-1",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": null,
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 2,
+                "created": 1010,
+                "id": "task-4",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Another's task",
+                "uid": "uid-another",
+                "updated": 1050
+              }
+            },
+            {
+              "facts": {
+                "blockedBy": [],
+                "copiedFrom": {
+                  "id": "task-1",
+                  "kind": "task"
+                },
+                "copies": [],
+                "epic": null,
+                "epicTasks": null,
+                "issuable": true,
+                "moves": [
+                  "backlog",
+                  "in-progress",
+                  "blocked",
+                  "review",
+                  "done",
+                  "cancelled"
+                ],
+                "openBlockers": [],
+                "refusedMoves": [],
+                "transferRefusal": null,
+                "transferStops": [],
+                "unblocks": []
+              },
+              "head": {
+                "artifacts": [],
+                "assignee": null,
+                "author": "user",
+                "bodyV": 1,
+                "created": 1040,
+                "id": "task-5",
+                "kind": "task",
+                "labels": [
+                  "docs"
+                ],
+                "priority": "normal",
+                "status": "todo",
+                "teamId": "team-1",
+                "title": "Write the whole brief",
+                "uid": "uid-copy",
+                "updated": 1040
+              }
+            }
+          ],
+          "teams": {
+            "team-1": {
+              "awaiting": [],
+              "counts": {
+                "backlog": 0,
+                "blocked": 0,
+                "cancelled": 0,
+                "done": 0,
+                "in-progress": 0,
+                "review": 0,
+                "todo": 3
+              },
+              "labels": [
+                "docs"
+              ],
+              "newTaskEpics": [],
+              "queue": [
+                "task-1",
+                "task-4",
+                "task-5"
+              ]
+            }
+          }
+        },
+        "kind": "ready"
+      },
+      "version": 19,
+      "ws": "ws-1"
+    },
+    "life": 2,
+    "version": 19
   }
 ];
 
-/** The first task's details as the page reads them at each state that holds it. */
+/** Each task's details as the page reads them at each state that holds the board. */
 export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 1,
@@ -5288,6 +7055,19 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 1,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
+    },
+    "version": 8
+  },
+  {
+    "life": 1,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5322,6 +7102,19 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 9
+  },
+  {
+    "life": 1,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
     },
     "version": 9
   },
@@ -5375,6 +7168,19 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 1,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
+    },
+    "version": 10
+  },
+  {
+    "life": 1,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5422,6 +7228,19 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 1,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
+    },
+    "version": 11
+  },
+  {
+    "life": 1,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5463,6 +7282,19 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 12
+  },
+  {
+    "life": 1,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
     },
     "version": 12
   },
@@ -5516,6 +7348,19 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 2,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
+    },
+    "version": 1
+  },
+  {
+    "life": 2,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5557,6 +7402,26 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 2
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
     },
     "version": 2
   },
@@ -5610,6 +7475,26 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 2,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [],
+      "uid": "uid-4"
+    },
+    "version": 3
+  },
+  {
+    "life": 2,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5651,6 +7536,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 4
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
     },
     "version": 4
   },
@@ -5704,6 +7617,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 2,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
+    },
+    "version": 5
+  },
+  {
+    "life": 2,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5745,6 +7686,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 6
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
     },
     "version": 6
   },
@@ -5798,6 +7767,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 2,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
+    },
+    "version": 7
+  },
+  {
+    "life": 2,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5839,6 +7836,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 8
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
     },
     "version": 8
   },
@@ -5892,6 +7917,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 2,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
+    },
+    "version": 9
+  },
+  {
+    "life": 2,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -5933,6 +7986,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
         }
       ],
       "uid": "uid-1"
+    },
+    "version": 10
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
     },
     "version": 10
   },
@@ -5986,6 +8067,34 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
   {
     "life": 2,
     "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [
+        {
+          "at": 1010,
+          "body": "Waiting on the brief.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-2",
+      "log": [
+        {
+          "at": 1020,
+          "field": "title",
+          "from": "user",
+          "now": "Review both briefs",
+          "was": "Review the brief"
+        }
+      ],
+      "uid": "uid-4"
+    },
+    "version": 11
+  },
+  {
+    "life": 2,
+    "task": {
       "body": "Two pages.",
       "bodyV": 2,
       "briefs": [
@@ -6029,5 +8138,498 @@ export const details: { life: number; version: number; task: TaskDetails }[] = [
       "uid": "uid-1"
     },
     "version": 12
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 13
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-3",
+      "log": [],
+      "uid": "uid-site"
+    },
+    "version": 13
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 14
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-3",
+      "log": [],
+      "uid": "uid-site"
+    },
+    "version": 14
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 15
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        },
+        {
+          "at": 1040,
+          "field": "copiedTo",
+          "from": "user",
+          "now": "task-4",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 16
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-4",
+      "log": [
+        {
+          "at": 1040,
+          "field": "copiedFrom",
+          "from": "user",
+          "now": "task-1",
+          "was": null
+        }
+      ],
+      "uid": "uid-copy"
+    },
+    "version": 16
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        },
+        {
+          "at": 1040,
+          "field": "copiedTo",
+          "from": "user",
+          "now": "task-4",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 17
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-4",
+      "log": [
+        {
+          "at": 1040,
+          "field": "copiedFrom",
+          "from": "user",
+          "now": "task-1",
+          "was": null
+        }
+      ],
+      "uid": "uid-copy"
+    },
+    "version": 17
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        },
+        {
+          "at": 1040,
+          "field": "copiedTo",
+          "from": "user",
+          "now": "task-5",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 18
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [],
+      "comments": [],
+      "id": "task-4",
+      "log": [],
+      "uid": "uid-another"
+    },
+    "version": 18
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-5",
+      "log": [
+        {
+          "at": 1040,
+          "field": "copiedFrom",
+          "from": "user",
+          "now": "task-1",
+          "was": null
+        }
+      ],
+      "uid": "uid-copy"
+    },
+    "version": 18
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [
+        {
+          "body": "",
+          "v": 1
+        }
+      ],
+      "comments": [
+        {
+          "at": 1020,
+          "body": "On it.",
+          "from": "user",
+          "n": 1
+        }
+      ],
+      "id": "task-1",
+      "log": [
+        {
+          "at": 1030,
+          "field": "title",
+          "from": "user",
+          "now": "Write the whole brief",
+          "was": "Write the brief"
+        },
+        {
+          "at": 1030,
+          "field": "body",
+          "from": "user",
+          "now": "2",
+          "was": "1"
+        },
+        {
+          "at": 1050,
+          "field": "labels",
+          "from": "user",
+          "now": "docs",
+          "was": null
+        },
+        {
+          "at": 1040,
+          "field": "copiedTo",
+          "from": "user",
+          "now": "task-5",
+          "was": null
+        }
+      ],
+      "uid": "uid-1"
+    },
+    "version": 19
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 2,
+      "briefs": [],
+      "comments": [],
+      "id": "task-4",
+      "log": [],
+      "uid": "uid-another"
+    },
+    "version": 19
+  },
+  {
+    "life": 2,
+    "task": {
+      "body": "Two pages.",
+      "bodyV": 1,
+      "briefs": [],
+      "comments": [],
+      "id": "task-5",
+      "log": [
+        {
+          "at": 1040,
+          "field": "copiedFrom",
+          "from": "user",
+          "now": "task-1",
+          "was": null
+        }
+      ],
+      "uid": "uid-copy"
+    },
+    "version": 19
   }
 ];
