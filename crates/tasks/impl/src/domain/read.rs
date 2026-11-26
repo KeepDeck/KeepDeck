@@ -33,6 +33,8 @@ pub enum ReadRefusal {
     Task { refusal: TaskRefusal },
     /// A label filter that names no label.
     NotALabel { label: String },
+    /// A log filter that names no field or link this build knows.
+    UnknownField { field: String },
     /// The brief is for whoever hands out work.
     HandsOutNoWork,
 }
@@ -320,10 +322,11 @@ pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefu
 }
 
 /// Which part of a task's past is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Past {
-    /// The change log, or only the changes of one field of it.
-    Log { field: Option<LogField> },
+    /// The change log, or only the changes of one field of it — named as
+    /// the log spells it.
+    Log { field: Option<String> },
     Comments,
     /// Its earlier briefs, beside the number of the current one.
     Briefs,
@@ -339,12 +342,15 @@ pub enum TaskPast {
     Briefs { id: String, current: u32, briefs: Vec<TaskBrief>, more: More },
 }
 
-/// The part `past` of the past of the task `id`.
+/// The part `past` of the past of the task `id`. A field this build does
+/// not know is refused: no log could hold it, and an empty answer would
+/// hide the mistake.
 pub fn history(board: &Board, actor: &Actor, id: &str, past: Past) -> Result<TaskPast, ReadRefusal> {
     let task = visible(board, actor, id)?;
     let (id, more) = (task.id.clone(), More::of(task));
     Ok(match past {
         Past::Log { field } => {
+            let field = field.map(|name| LogField::named(&name).ok_or(ReadRefusal::UnknownField { field: name })).transpose()?;
             let log = task.log.iter().filter(|entry| field.is_none_or(|field| entry.field == field)).cloned().collect();
             TaskPast::Log { id, log, more }
         }

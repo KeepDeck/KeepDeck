@@ -160,8 +160,15 @@ fn a_task_s_past_is_read_one_part_at_a_time_and_its_log_by_a_field() {
     };
     let b = board(vec![past, another_team("task-2")], vec![]);
     let read = |past: Past| history(&b, &impl1(), "task-1", past).unwrap();
-    let TaskPast::Log { log, .. } = read(Past::Log { field: Some(LogField::Field(TaskField::Status)) }) else { panic!("a log") };
+    let TaskPast::Log { log, .. } = read(Past::Log { field: Some("status".into()) }) else { panic!("a log") };
     assert_eq!(log.iter().map(|entry| entry.at).collect::<Vec<_>>(), [1, 3]);
+    let TaskPast::Log { log, .. } = read(Past::Log { field: Some("copiedFrom".into()) }) else { panic!("a log") };
+    assert!(log.is_empty(), "a link is a log's field too");
+    assert_eq!(
+        history(&b, &impl1(), "task-1", Past::Log { field: Some("colour".into()) }),
+        Err(ReadRefusal::UnknownField { field: "colour".into() }),
+        "a field no log could hold is refused, not answered empty"
+    );
     let TaskPast::Log { log, more, .. } = read(Past::Log { field: None }) else { panic!("a log") };
     assert_eq!((log.len(), more), (3, More { comments: 1, history: 3, brief_versions: 1 }));
     let TaskPast::Comments { comments, .. } = read(Past::Comments) else { panic!("comments") };
