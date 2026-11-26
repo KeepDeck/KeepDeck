@@ -51,11 +51,32 @@ async fn made(base: &Base) -> Requester {
     first
 }
 
-/// `board` let go, and its life over: the store it held is let go with it.
-async fn ended(board: Requester) {
-    let mut states = board.machine().state();
-    drop(board);
-    while states.changed().await.is_ok() {}
+/// The first write of `ws-1`'s board `b-1`: one task made.
+fn first_write() -> BoardWrite {
+    let task = crate::domain::model::Task {
+        uid: "uid-a".into(),
+        id: "task-1".into(),
+        team_id: "team-1".into(),
+        kind: crate::domain::model::TaskKind::Task,
+        title: "t".into(),
+        body: String::new(),
+        body_v: 1,
+        briefs: vec![],
+        status: crate::domain::model::TaskStatus::Todo,
+        priority: crate::domain::model::TaskPriority::Normal,
+        assignee: None,
+        author: "lead".into(),
+        artifacts: vec![],
+        labels: vec![],
+        comments: vec![],
+        log: vec![],
+        created: 1,
+        updated: 1,
+    };
+    let empty = crate::domain::board::Board::new(1, vec![], vec![]);
+    let one = crate::domain::board::Board::new(2, vec![Arc::new(task)], vec![]);
+    let change = crate::domain::diff::board_diff(&empty, &one).unwrap().unwrap();
+    BoardWrite { id: "w1".into(), generation: 1, board: "b-1".into(), expected_rev: 0, change }
 }
 
 /// Fences off every write.
@@ -208,39 +229,21 @@ fn a_write_lands_at_its_own_board_s_revision_sent_once_or_again() {
     let (_dir, base, _) = base();
     on(&base);
     let port = StorePort::new(&base, Arc::new(Open));
-    let task = crate::domain::model::Task {
-        uid: "uid-a".into(),
-        id: "task-1".into(),
-        team_id: "team-1".into(),
-        kind: crate::domain::model::TaskKind::Task,
-        title: "t".into(),
-        body: String::new(),
-        body_v: 1,
-        briefs: vec![],
-        status: crate::domain::model::TaskStatus::Todo,
-        priority: crate::domain::model::TaskPriority::Normal,
-        assignee: None,
-        author: "lead".into(),
-        artifacts: vec![],
-        labels: vec![],
-        comments: vec![],
-        log: vec![],
-        created: 1,
-        updated: 1,
-    };
-    let empty = crate::domain::board::Board::new(1, vec![], vec![]);
-    let one = crate::domain::board::Board::new(2, vec![Arc::new(task)], vec![]);
-    let change = crate::domain::diff::board_diff(&empty, &one).unwrap().unwrap();
-    let write = BoardWrite { id: "w1".into(), generation: 1, board: "b-1".into(), expected_rev: 0, change };
+    let write = first_write();
     assert_eq!(port.write("ws-1", &write), WriteOutcome::Applied { store_rev: 1 });
     assert_eq!(port.write("ws-1", &write), WriteOutcome::Applied { store_rev: 1 }, "sent again: applied before, at its revision then");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_board_started_off_deletes_cold() {
+/// The store is let go with the last port that held it. A running board's
+/// port goes with its handler and the work it ran, on their own threads, so
+/// the rows are written through a port dropped here.
+#[test]
+fn a_board_started_off_deletes_cold() {
     let (_dir, base, _) = base();
     on(&base);
-    ended(made(&base).await).await;
+    let writer = StorePort::new(&base, Arc::new(Open));
+    assert_eq!(writer.write("ws-1", &first_write()), WriteOutcome::Applied { store_rev: 1 });
+    drop(writer);
     base.disable();
     let port = StorePort::new(&base, Arc::new(Open));
     assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Cold), "no board holds the store any more");
