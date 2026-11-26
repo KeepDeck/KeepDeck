@@ -2,18 +2,28 @@
 name = "keepdeck-tasks"
 version = "0.1.0"
 edition = "2021"
-description = "The task board: its store, one SQLite database for every board and the sole truth of the tracker, as its infrastructure."
+description = "The task board: its rules as a pure domain, and its store, one SQLite database for every board and the sole truth of the tracker, as its infrastructure."
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The TS side of the types that cross IPC, written into the webview's source
+# by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml).
+ts-rs = "12"
+# The text rules: a label's composed spelling, and the one pattern a word in
+# any script fits.
+regex = "1"
+unicode-normalization = "0.1"
+# The infrastructure only — the domain names none of these, and a test holds
+# it to that.
 diesel = { version = "2.3", default-features = false, features = ["sqlite", "with-deprecated", "returning_clauses_for_sqlite_3_35"] }
 diesel_migrations = { version = "2.3", features = ["sqlite"] }
 # The same SQLite the rest of the app links (rusqlite's), compiled in.
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }
 log = "0.4"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 sha2 = "0.10"
-ts-rs = "12"
 
 [dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
 tempfile = "3"

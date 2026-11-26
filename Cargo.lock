@@ -2839,13 +2839,16 @@ version = "0.1.0"
 dependencies = [
  "diesel",
  "diesel_migrations",
+ "keepdeck-purity",
  "libsqlite3-sys",
  "log",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "ts-rs",
+ "unicode-normalization",
 ]
 
 [[package]]

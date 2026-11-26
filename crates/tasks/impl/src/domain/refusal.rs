@@ -1,0 +1,195 @@
+//! Why the board did not do what was asked: a code and its data, never a
+//! sentence. The words for each are the page's, said by one function in
+//! presentation for every surface — a dialog, a notice, a command's answer to
+//! an agent. Spelled on the wire as the page reads them today
+//! (`TaskRefusal` in `src/domain/tasks/transition.ts`).
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::model::{TaskField, TaskKind, TaskStatus};
+
+/// A text field held to a cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
+pub enum CappedField {
+    Title,
+    Body,
+    Comment,
+}
+
+/// A text field that may not be blank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
+pub enum BlankField {
+    Title,
+    Comment,
+}
+
+/// Open work under an epic, where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct OpenWork {
+    pub id: String,
+    pub status: TaskStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum TaskRefusal {
+    /// The agent stands on no team, or holds no role the deck can name.
+    NotAnAgentOnATeam,
+    /// The agent's team is not the task's.
+    NotOnTeam,
+    /// A working role moving a task that is somebody else's.
+    NotYourTask { assignee: Option<String> },
+    /// A working role editing what only whoever hands out work sets.
+    NotYoursToAssign { field: TaskField },
+    /// A working role making a move that is whoever hands out work's:
+    /// accepting, reopening, cancelling, or moving a task off its ladder.
+    NotYoursToMove,
+    IllegalTransition {
+        from: TaskStatus,
+        to: TaskStatus,
+        /// Where this actor may move the task from `from` — on a status
+        /// move, so a refusal teaches the ladder. Absent for a claim.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reachable: Option<Vec<TaskStatus>>,
+    },
+    BlockedByOpen { blockers: Vec<String> },
+    AlreadyClaimed { assignee: String },
+    ClaimNeedsAnAgent,
+    AssigneeNotOnTeam { assignee: String },
+    UnknownBlocker { ids: Vec<String> },
+    CrossTeamBlocker { ids: Vec<String> },
+    SelfBlocker,
+    CyclicBlocker { ids: Vec<String> },
+    /// An epic named that the board does not hold.
+    UnknownEpic { id: String },
+    /// A task named as an epic that is work.
+    NotAnEpic { id: String },
+    /// An epic put under an epic: the family is one level deep.
+    EpicUnderEpic,
+    CrossTeamEpic { id: String },
+    /// Open work entering an epic that is closed — made in it, put under it,
+    /// or reopened under it. The epic is reopened first.
+    ClosedEpic { id: String },
+    /// Under the epic, the task would wait on its own epic's close: the epic
+    /// already waits on these, which the task comes after.
+    CyclicEpic { id: String, ids: Vec<String> },
+    /// An epic closed while work under it is open.
+    EpicHasOpenWork { open: Vec<OpenWork> },
+    /// A task asked to be made as something that is neither work nor epic.
+    BadCreateKind { value: String, allowed: Vec<TaskKind> },
+    /// A field past its cap, measured as it would be kept.
+    FieldCap {
+        field: CappedField,
+        #[ts(type = "number")]
+        max: usize,
+        #[ts(type = "number")]
+        length: usize,
+    },
+    TransferClosed { status: TaskStatus },
+    TransferSameTeam,
+    NotYoursToTransfer,
+    /// A task still linked by blockers to its team: what it waits on, and
+    /// what waits on it — a link across teams is not kept.
+    TransferLinked { blockers: Vec<String>, dependants: Vec<String> },
+    /// A task asked to start anywhere but where a task may be made.
+    BadCreateStatus { status: String, allowed: Vec<TaskStatus> },
+    /// A label that is not a word: empty, too long, or with a character a
+    /// word does not hold.
+    BadLabel {
+        label: String,
+        #[ts(type = "number")]
+        max: usize,
+    },
+    TooManyLabels {
+        #[ts(type = "number")]
+        max: usize,
+    },
+    /// A working role labelling a task that is not its own.
+    NotYoursToLabel { assignee: Option<String> },
+    Blank { field: BlankField },
+    /// The key counter cannot mint another safe integer. Unreachable by
+    /// honest use; refused rather than overflowed.
+    CounterExhausted,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{from_value, json, to_value};
+
+    /// The kind every refusal goes by on the wire, one of each, and the
+    /// page's own list of them (`TaskRefusal` in transition.ts).
+    #[test]
+    fn every_refusal_goes_by_the_kind_the_page_reads() {
+        let all = [
+            TaskRefusal::NotAnAgentOnATeam,
+            TaskRefusal::NotOnTeam,
+            TaskRefusal::NotYourTask { assignee: None },
+            TaskRefusal::NotYoursToAssign { field: TaskField::Priority },
+            TaskRefusal::NotYoursToMove,
+            TaskRefusal::IllegalTransition { from: TaskStatus::Todo, to: TaskStatus::Done, reachable: None },
+            TaskRefusal::BlockedByOpen { blockers: vec![] },
+            TaskRefusal::AlreadyClaimed { assignee: "impl-1".into() },
+            TaskRefusal::ClaimNeedsAnAgent,
+            TaskRefusal::AssigneeNotOnTeam { assignee: "x".into() },
+            TaskRefusal::UnknownBlocker { ids: vec![] },
+            TaskRefusal::CrossTeamBlocker { ids: vec![] },
+            TaskRefusal::SelfBlocker,
+            TaskRefusal::CyclicBlocker { ids: vec![] },
+            TaskRefusal::UnknownEpic { id: "task-1".into() },
+            TaskRefusal::NotAnEpic { id: "task-1".into() },
+            TaskRefusal::EpicUnderEpic,
+            TaskRefusal::CrossTeamEpic { id: "task-1".into() },
+            TaskRefusal::ClosedEpic { id: "task-1".into() },
+            TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec![] },
+            TaskRefusal::EpicHasOpenWork { open: vec![] },
+            TaskRefusal::BadCreateKind { value: "x".into(), allowed: vec![] },
+            TaskRefusal::FieldCap { field: CappedField::Title, max: 1, length: 2 },
+            TaskRefusal::TransferClosed { status: TaskStatus::Done },
+            TaskRefusal::TransferSameTeam,
+            TaskRefusal::NotYoursToTransfer,
+            TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![] },
+            TaskRefusal::BadCreateStatus { status: "done".into(), allowed: vec![] },
+            TaskRefusal::BadLabel { label: "a/b".into(), max: 24 },
+            TaskRefusal::TooManyLabels { max: 5 },
+            TaskRefusal::NotYoursToLabel { assignee: None },
+            TaskRefusal::Blank { field: BlankField::Comment },
+            TaskRefusal::CounterExhausted,
+        ];
+        let kinds: Vec<_> = all.iter().map(|refusal| to_value(refusal).unwrap()["kind"].clone()).collect();
+        let page = [
+            "not-an-agent-on-a-team", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
+            "blocked-by-open", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
+            "self-blocker", "cyclic-blocker", "unknown-epic", "not-an-epic", "epic-under-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
+            "epic-has-open-work", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",
+            "transfer-linked", "bad-create-status", "bad-label", "too-many-labels", "not-yours-to-label", "blank", "counter-exhausted",
+        ];
+        assert_eq!(kinds, page.map(|kind| json!(kind)));
+    }
+
+    #[test]
+    fn a_refusal_carries_its_data_as_the_page_reads_it() {
+        let cap = TaskRefusal::FieldCap { field: CappedField::Comment, max: 4000, length: 4001 };
+        assert_eq!(to_value(&cap).unwrap(), json!({ "kind": "field-cap", "field": "comment", "max": 4000, "length": 4001 }));
+        let field = TaskRefusal::NotYoursToAssign { field: TaskField::BlockedBy };
+        assert_eq!(to_value(&field).unwrap(), json!({ "kind": "not-yours-to-assign", "field": "blockedBy" }));
+        let open = TaskRefusal::EpicHasOpenWork { open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::InProgress }] };
+        assert_eq!(to_value(&open).unwrap(), json!({ "kind": "epic-has-open-work", "open": [{ "id": "task-2", "status": "in-progress" }] }));
+    }
+
+    #[test]
+    fn a_move_says_where_the_task_can_go_and_a_claim_says_nothing_of_it() {
+        let claim = TaskRefusal::IllegalTransition { from: TaskStatus::Review, to: TaskStatus::InProgress, reachable: None };
+        assert_eq!(to_value(&claim).unwrap(), json!({ "kind": "illegal-transition", "from": "review", "to": "in-progress" }));
+        let moved: TaskRefusal = from_value(json!({ "kind": "illegal-transition", "from": "todo", "to": "done", "reachable": ["backlog"] })).unwrap();
+        assert_eq!(moved, TaskRefusal::IllegalTransition { from: TaskStatus::Todo, to: TaskStatus::Done, reachable: Some(vec![TaskStatus::Backlog]) });
+    }
+}
