@@ -180,12 +180,18 @@ pub enum Under {
 #[serde(default)]
 #[ts(export, export_to = "tasks/")]
 pub struct Filters {
+    #[ts(optional = nullable)]
     pub statuses: Option<Vec<TaskStatus>>,
+    #[ts(optional = nullable)]
     pub assignee: Option<Holder>,
+    #[ts(optional = nullable)]
     pub priority: Option<TaskPriority>,
     /// As typed: it is matched as the board keeps labels.
+    #[ts(optional = nullable)]
     pub label: Option<String>,
+    #[ts(optional = nullable)]
     pub kind: Option<TaskKind>,
+    #[ts(optional = nullable)]
     pub parent: Option<Under>,
 }
 

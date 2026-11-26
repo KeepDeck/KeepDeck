@@ -192,6 +192,12 @@ static LABEL_WORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!("^{start}{rest}(?:-{start}{rest})*$")).expect("the label pattern compiles")
 });
 
+/// Builds the pattern labels are judged by now, so the first label a person
+/// types is not kept waiting while it is built: once, at the app's start.
+pub fn prepare_label_pattern() {
+    LazyLock::force(&LABEL_WORD);
+}
+
 /// Why one label, already normalized, cannot be kept, or nothing.
 fn label_problem(label: &str) -> Option<TaskRefusal> {
     (label.chars().count() > LABEL_MAX || !LABEL_WORD.is_match(label)).then(|| TaskRefusal::BadLabel { label: label.to_string(), max: LABEL_MAX })

@@ -49,6 +49,87 @@ async fn an_intent_is_answered_in_codes_and_a_read_with_its_life_and_the_store_s
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_intent_is_asked_as_whom_it_names_and_a_read_gives_its_state_version_and_the_store_s_revision() {
+    use crate::domain::change::TaskChange;
+    use crate::domain::model::{TaskField, TaskPriority};
+    let world = world();
+    on(&world).await;
+    let roster = vec!["lead".to_string(), "impl-1".to_string()];
+    let ask = |actor: Actor, changes: Vec<TaskChange>| {
+        let (registry, roster) = (world.registry.clone(), roster.clone());
+        async move { registry.intend("ws-1", actor, false, roster, Op::Change { id: "task-1".into(), changes }, 9_000).await }
+    };
+    let Asked::Applied { tasks, .. } = world.registry.intend("ws-1", Actor::User, false, roster.clone(), make("team-1", "a", "uid-a"), 7_000).await else { panic!("made") };
+    assert_eq!(tasks[0].task.created, 7_000, "made at the time it was asked at");
+    let priority = |to| TaskChange::Priority { to };
+    assert_eq!(ask(stranger(), vec![priority(TaskPriority::High)]).await, Asked::Refused { refusal: Refusal::Task(TaskRefusal::NotOnTeam) }, "asked as the one it names");
+    let off_roster = TaskChange::Assign { assignee: Some("impl-9".into()) };
+    assert_eq!(ask(Actor::User, vec![off_roster]).await, Asked::Refused { refusal: Refusal::Task(TaskRefusal::AssigneeNotOnTeam { assignee: "impl-9".into() }) });
+    let on_roster = TaskChange::Assign { assignee: Some("impl-1".into()) };
+    assert!(matches!(ask(Actor::User, vec![on_roster]).await, Asked::Applied { .. }), "the roster it was asked with");
+    let Asked::Applied { tasks, .. } = ask(Actor::User, vec![priority(TaskPriority::High)]).await else { panic!("changed") };
+    assert_eq!(tasks[0].changed, [TaskField::Priority], "what it changed of the task");
+    let version = || instance(&world.registry, "ws-1").asks.machine().state().borrow().version;
+    let before = version();
+    let read = world.registry.agent_read("ws-1", false, &impl1(), "team-1", &AgentRead::List { filters: Filters::default() }).await.unwrap();
+    assert!(read.version > 0 && before <= read.version && read.version <= version(), "the state version it was read at: {}", read.version);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() {
+    let (_dir, base, _) = base();
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let fence = Arc::new(Holding { inside, go: Mutex::new(Some(wait)) });
+    let registry = Registry::new(base.clone(), "run-1", fence, hub_of(Arc::new(Page::default())), Arc::new(Deck::default()));
+    registry.enable().await.unwrap();
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    let spawn = |title: &'static str| {
+        let registry = registry.clone();
+        tokio::spawn(async move { intend(&registry, false, make("team-1", title, &format!("uid-{title}"))).await })
+    };
+    // The first write held in the store; two more taken behind it go in one
+    // write after it.
+    let first = spawn("a");
+    tokio::task::block_in_place(|| entered.recv()).unwrap();
+    let (second, third) = (spawn("b"), spawn("c"));
+    let board = instance(&registry, "ws-1");
+    board.asks.machine().state().wait_for(|at| matches!(&at.value.stage, Stage::Ready(held) if held.rev == 3)).await.unwrap();
+    go.send(()).unwrap();
+    for asked in [first, second, third] {
+        assert!(matches!(asked.await.unwrap(), Asked::Applied { unsaved: None, .. }));
+    }
+    let read = registry.agent_read("ws-1", false, &impl1(), "team-1", &AgentRead::List { filters: Filters::default() }).await.unwrap();
+    let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false, crate::domain::machine::Asks::ToRead).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
+    assert_eq!(held, (3, 2), "three changes, two writes");
+    assert_eq!(read.rev, Some(2), "what `since` counts in");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_ends_once_the_store_has_no_more_and_keeps_at_most_its_limit() {
+    let world = world();
+    on(&world).await;
+    for n in 0..3 {
+        assert!(matches!(intend(&world.registry, false, make("team-2", &format!("beta {n}"), &format!("uid-b{n}"))).await, Asked::Applied { .. }));
+        assert!(matches!(intend(&world.registry, false, make("team-1", &format!("gamma {n}"), &format!("uid-g{n}"))).await, Asked::Applied { .. }));
+    }
+    // Fewer hits than asked for, none of them the caller's.
+    let beta = TaskSearch { query: "beta".into(), filters: Filters::default(), limit: 5 };
+    let found = tokio::time::timeout(Duration::from_secs(5), world.registry.search_tasks("ws-1", false, &impl1(), "team-1", &beta)).await.expect("answered");
+    assert!(found.unwrap().answer.is_empty());
+    let gamma = TaskSearch { query: "gamma".into(), filters: Filters::default(), limit: 2 };
+    assert_eq!(world.registry.search_tasks("ws-1", false, &impl1(), "team-1", &gamma).await.unwrap().answer.len(), 2, "at most its limit");
+}
+
+#[test]
+fn the_store_off_is_the_boards_off_to_a_read() {
+    assert_eq!(NotRead::from(crate::infrastructure::store::StoreError::Off), NotRead::Board(Unread::Off));
+    let busy = crate::infrastructure::store::StoreError::Busy;
+    assert_eq!(NotRead::from(busy.clone()), NotRead::Store(busy));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_search_asks_the_store_again_for_more_while_too_few_of_its_hits_are_the_caller_s() {
     let world = world();
     on(&world).await;

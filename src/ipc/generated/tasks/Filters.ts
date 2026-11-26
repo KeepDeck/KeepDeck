@@ -8,8 +8,8 @@ import type { Under } from "./Under";
 /**
  * What every list-shaped answer is held to, besides the caller's team.
  */
-export type Filters = { statuses: Array<TaskStatus> | null, assignee: Holder | null, priority: TaskPriority | null,
+export type Filters = { statuses?: Array<TaskStatus> | null, assignee?: Holder | null, priority?: TaskPriority | null,
 /**
  * As typed: it is matched as the board keeps labels.
  */
-label: string | null, kind: TaskKind | null, parent: Under | null, };
+label?: string | null, kind?: TaskKind | null, parent?: Under | null, };

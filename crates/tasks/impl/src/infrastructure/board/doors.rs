@@ -103,6 +103,17 @@ pub enum NotRead {
     Store(StoreError),
 }
 
+/// The store's refusal of a search, as a read says it: the store off is the
+/// boards off, said one way wherever it is met.
+impl From<StoreError> for NotRead {
+    fn from(error: StoreError) -> NotRead {
+        match error {
+            StoreError::Off => NotRead::Board(Unread::Off),
+            other => NotRead::Store(other),
+        }
+    }
+}
+
 fn read_out<T>(read: Result<Result<T, ReadRefusal>, Unread>) -> Result<T, NotRead> {
     read.map_err(NotRead::Board)?.map_err(NotRead::Read)
 }
@@ -203,7 +214,7 @@ impl Registry {
             let board = self.read(ws, closing, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
             // A board the store holds no row of has nothing saved to find.
             let found = match board {
-                Some(board) => self.store_search(query, board, asked).await.map_err(NotRead::Store)?,
+                Some(board) => self.store_search(query, board, asked).await?,
                 None => Vec::new(),
             };
             let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;

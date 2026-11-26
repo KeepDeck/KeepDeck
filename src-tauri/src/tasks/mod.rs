@@ -28,7 +28,7 @@ use keepdeck_tasks::domain::machine::Op;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
 use keepdeck_tasks::domain::refusal::CappedField;
-use keepdeck_tasks::domain::text::{measure, measure_label, LabelMeasure, Measure};
+use keepdeck_tasks::domain::text::{measure, measure_label, prepare_label_pattern, LabelMeasure, Measure};
 use keepdeck_tasks::infrastructure::base::now_ms;
 use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
@@ -60,6 +60,7 @@ impl TasksState {
     /// now, each board's workspace followed from its start. Call where a
     /// tokio runtime is entered.
     pub fn start(gate: Gate, lifecycle: watch::Receiver<At<Lifecycle>>) -> TasksState {
+        prepare_label_pattern();
         TasksState { tasks: store_root().map(|root| Tasks::start(root, gate, lifecycle)) }
     }
 
@@ -209,6 +210,8 @@ pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Resu
 
 /// What a caller asks of its workspace's board; never refused here — every
 /// answer, the board's refusals and the boards off among them, is `Asked`.
+/// A `Result` only because Tauri wants one of an async command that borrows
+/// its state.
 #[tauri::command]
 pub async fn tasks_intent(
     state: State<'_, TasksState>,
