@@ -1,0 +1,298 @@
+//! The base's life on a real temporary database, with a claim that holds
+//! like the app's: one at a time, counted, its letting go as slow as a test
+//! asks. The real lock's own tests stay beside it in the app.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use super::*;
+use crate::infrastructure::store::{BoardChange, TaskWrite};
+
+/// One claim at a time on the root, like the kernel's lock: a second is
+/// refused while the first is held.
+#[derive(Default)]
+struct Claims {
+    taken: AtomicUsize,
+    held: Mutex<bool>,
+    /// How long letting go takes, in ms: what a database closing looks like.
+    letting_go: AtomicU64,
+}
+
+struct Held(Arc<Claims>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(self.0.letting_go.load(Ordering::SeqCst)));
+        *lock(&self.0.held) = false;
+    }
+}
+
+struct Claiming(Arc<Claims>);
+
+impl Claim for Claiming {
+    fn claim(&self, _: &Path) -> Result<Claimed, ClaimRefusal> {
+        let mut held = lock(&self.0.held);
+        if *held {
+            return Err(ClaimRefusal::Held);
+        }
+        *held = true;
+        self.0.taken.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Held(Arc::clone(&self.0))))
+    }
+}
+
+struct Open;
+
+impl Fence for Open {
+    fn admits(&self, _: &Writer) -> bool {
+        true
+    }
+}
+
+fn base() -> (tempfile::TempDir, Base, Arc<Claims>) {
+    let dir = tempfile::tempdir().unwrap();
+    let claims = Arc::new(Claims::default());
+    let base = Base::new(dir.path().join("tasks"), Arc::new(Claiming(Arc::clone(&claims))));
+    (dir, base, claims)
+}
+
+/// The boards on, moved in, with `ws-1`'s board written.
+fn written(base: &Base) {
+    base.enable().unwrap();
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    base.apply(&Open, &Writer::workspace("ws-1"), &board("r1", "ws-1")).unwrap();
+}
+
+fn board(request: &str, workspace: &str) -> ChangeSet {
+    let task = TaskWrite {
+        uid: "u-1".into(),
+        board_pos: 0,
+        team_id: Some("team-1".into()),
+        title: "t".into(),
+        body: String::new(),
+        body_v: 1,
+        kind: "task".into(),
+        status: "todo".into(),
+        priority: "normal".into(),
+        assignee: None,
+        author: "lead".into(),
+        created: 1,
+        updated: 1,
+        key: Some("task-1".into()),
+        labels: None,
+        artifacts: None,
+        comments: vec![],
+        log: vec![],
+        briefs: vec![],
+    };
+    let change = BoardChange {
+        board: format!("b-{workspace}"),
+        workspace: Some(workspace.into()),
+        expected_rev: 0,
+        next_id: 2,
+        tasks: vec![task],
+        removed: vec![],
+        relations_put: vec![],
+        relations_removed: vec![],
+    };
+    ChangeSet { request_id: request.into(), boards: vec![change] }
+}
+
+fn files_of(base: &Base, workspace: &str) -> PathBuf {
+    let dir = base.root().join("ws").join(workspace);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("board.json"), "{}").unwrap();
+    dir
+}
+
+#[test]
+fn a_lease_held_when_the_boards_go_off_keeps_the_database_open_for_its_write() {
+    let (_dir, base, _) = base();
+    written(&base);
+    let lease = base.lease().unwrap();
+    base.disable();
+    assert_eq!(base.lease().err(), Some(StoreError::Off), "no new lease");
+    let mut later = board("r2", "ws-1");
+    later.boards[0].expected_rev = 1;
+    later.boards[0].tasks[0].key = None;
+    let landed = lease.write(&Open, &Writer::workspace("ws-1"), &later, 1);
+    assert!(landed.is_ok(), "the write already on its way lands: {landed:?}");
+}
+
+#[test]
+fn turning_on_again_while_the_database_is_held_attaches_to_it_without_a_second_claim() {
+    let (_dir, base, claims) = base();
+    written(&base);
+    let lease = base.lease().unwrap();
+    base.disable();
+    base.enable().expect("attached");
+    assert_eq!(claims.taken.load(Ordering::SeqCst), 1);
+    drop(lease);
+    assert!(base.lease().is_ok(), "the base holds it while the boards are on");
+}
+
+#[test]
+fn turning_on_after_the_last_holder_waits_for_the_database_to_close_then_claims_again() {
+    let (_dir, base, claims) = base();
+    written(&base);
+    claims.letting_go.store(300, Ordering::SeqCst);
+    let lease = base.lease().unwrap();
+    base.disable();
+    // The last holder lets go on another thread: the database is closing.
+    let closing = std::thread::spawn(move || drop(lease));
+    std::thread::sleep(Duration::from_millis(50));
+    base.enable().expect("waited for it to close, never met its own claim");
+    closing.join().unwrap();
+    assert_eq!(claims.taken.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_delete_goes_through_the_live_database_whatever_the_switch_says() {
+    let (_dir, base, claims) = base();
+    written(&base);
+    let files = files_of(&base, "ws-1");
+    let lease = base.lease().unwrap();
+    base.disable();
+    assert_eq!(base.delete("ws-1", Some(1)), Ok(Deleted::Live));
+    assert_eq!(lease.load("ws-1", 1).unwrap(), None, "its rows gone");
+    assert!(!files.exists(), "its files gone");
+    assert_eq!(claims.taken.load(Ordering::SeqCst), 1, "no claim of its own");
+}
+
+#[test]
+fn a_delete_with_no_live_database_goes_cold_under_a_claim_it_lets_go() {
+    let (_dir, base, claims) = base();
+    written(&base);
+    base.disable();
+    let files = files_of(&base, "ws-1");
+    assert_eq!(base.delete("ws-1", Some(1)), Ok(Deleted::Cold));
+    assert!(!files.exists());
+    assert_eq!(claims.taken.load(Ordering::SeqCst), 2);
+    base.enable().expect("the delete let its claim go");
+    assert_eq!(base.lease().unwrap().load("ws-1", 1).unwrap(), None, "its rows gone");
+}
+
+#[test]
+fn nothing_stored_is_nothing_to_delete_and_nothing_is_claimed_for_it() {
+    let (_dir, base, claims) = base();
+    assert_eq!(base.delete("ws-1", None), Ok(Deleted::Cold));
+    assert_eq!(claims.taken.load(Ordering::SeqCst), 0);
+    assert!(!base.root().exists(), "no store is made to delete nothing from");
+    assert!(matches!(base.delete("../x", None), Err(DropFault::Failed { .. })), "an unsafe workspace id is refused");
+}
+
+#[test]
+fn a_delete_made_for_another_file_does_nothing() {
+    let (_dir, base, _) = base();
+    written(&base);
+    let files = files_of(&base, "ws-1");
+    assert_eq!(base.delete("ws-1", Some(7)), Err(DropFault::Stale { generation: 1 }));
+    assert!(files.exists());
+    assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some());
+}
+
+/// A root whose database is damaged: what a start over is made on.
+fn damaged(base: &Base) {
+    std::fs::create_dir_all(base.root()).unwrap();
+    std::fs::write(base.root().join("tasks.db"), b"garbage that is not sqlite at all, for sure").unwrap();
+}
+
+#[test]
+fn the_generation_goes_on_across_a_reopen_and_never_back() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    base.start_empty(5).unwrap();
+    assert_eq!(base.facts().borrow().generation, 2);
+    base.disable();
+    base.enable().unwrap();
+    let lease = base.lease().unwrap();
+    assert_eq!((lease.generation(), base.facts().borrow().generation), (2, 2), "opened again where it was");
+    assert_eq!(lease.load("ws-1", 1).unwrap_err(), StoreError::Stale { generation: 2 });
+}
+
+#[test]
+fn every_step_that_changes_what_a_board_follows_publishes_it() {
+    let (_dir, base, _) = base();
+    let standing = |base: &Base| base.facts().borrow().clone();
+    let pending = Standing::Ready { writable: Writable::Pending };
+    base.enable().unwrap();
+    assert_eq!(standing(&base).store, pending, "not moved in yet");
+    base.import(&[], &[]).unwrap();
+    base.discard().unwrap();
+    assert_eq!(standing(&base).store, Standing::Ready { writable: Writable::Failed }, "the move thrown away");
+    base.import(&[], &[]).unwrap();
+    assert_eq!(standing(&base).store, pending, "moving again");
+    base.activate().unwrap();
+    assert_eq!(standing(&base).store, Standing::Ready { writable: Writable::Writable });
+}
+
+#[test]
+fn a_start_over_opens_a_recovery_its_move_closes() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    assert_eq!(base.facts().borrow().store, Standing::Damaged);
+    base.start_empty(5).unwrap();
+    let facts = base.facts().borrow().clone();
+    assert_eq!((facts.store, facts.generation, facts.recovering), (Standing::Ready { writable: Writable::Pending }, 2, true));
+    base.import(&[], &[]).unwrap();
+    assert!(base.facts().borrow().recovering, "open until the move is done");
+    base.activate().unwrap();
+    let facts = base.facts().borrow().clone();
+    assert_eq!((facts.store, facts.recovering), (Standing::Ready { writable: Writable::Writable }, false));
+}
+
+#[test]
+fn every_call_refuses_while_off_and_a_panic_under_the_lock_leaves_the_store_usable() {
+    let (_dir, base, _) = base();
+    assert_eq!(base.legacy_boards().unwrap_err(), StoreError::Off);
+    assert_eq!(base.status().unwrap_err(), StoreError::Off);
+    base.enable().unwrap();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = base.with_store(|_| -> StoreResult<()> { panic!("mid-operation") });
+    }));
+    assert!(caught.is_err());
+    assert!(base.status().is_ok());
+    assert_eq!(base.lease().unwrap().generation(), 1, "the last step's read survives it too");
+}
+
+#[test]
+fn a_change_for_a_writer_workspace_or_team_fenced_off_is_refused_and_nothing_lands() {
+    struct Gone(&'static str);
+    impl Fence for Gone {
+        fn admits(&self, writer: &Writer) -> bool {
+            ![Some(writer.workspace.as_str()), writer.team.as_deref(), writer.pane.as_deref()].contains(&Some(self.0))
+        }
+    }
+    let (_dir, base, _) = base();
+    base.enable().unwrap();
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    let lead = Writer { workspace: "ws-1".into(), team: Some("team-a".into()), pane: Some("pane-1".into()) };
+    assert_eq!(base.apply(&Gone("pane-1"), &lead, &board("r1", "ws-1")), Err(StoreError::Forgotten));
+    assert_eq!(base.apply(&Gone("ws-2"), &lead, &board("r2", "ws-2")), Err(StoreError::Forgotten));
+    assert_eq!(base.apply(&Gone("team-1"), &lead, &board("r3", "ws-1")), Err(StoreError::Forgotten));
+    assert_eq!(base.with_store(|store| store.load_all()).unwrap(), vec![], "nothing landed");
+    assert!(base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r4", "ws-1"), 1).is_ok());
+}
+
+#[test]
+fn the_move_reads_every_board_file_at_once_and_retiring_keeps_each_first_copy() {
+    let (_dir, base, _) = base();
+    base.enable().unwrap();
+    assert_eq!(base.legacy_boards().unwrap(), vec![]);
+    std::fs::create_dir_all(base.root().join("ws/ws-2")).unwrap();
+    std::fs::write(base.root().join("ws/ws-2/board.json"), "two").unwrap();
+    let one = files_of(&base, "ws-1");
+    std::fs::write(one.join("board.json"), "one").unwrap();
+    std::fs::create_dir_all(base.root().join("ws/.hidden")).unwrap();
+    std::fs::write(base.root().join("ws/.hidden/board.json"), "x").unwrap();
+    let boards = base.legacy_boards().unwrap();
+    assert_eq!(boards.iter().map(|b| (b.workspace.as_str(), b.json.as_str())).collect::<Vec<_>>(), [("ws-1", "one"), ("ws-2", "two")]);
+    assert_eq!(boards[0].checksum, files::checksum("one"));
+    base.retire_legacy().unwrap();
+    assert_eq!(std::fs::read_to_string(one.join("board.pre-db.json")).unwrap(), "one");
+    assert!(!one.join("board.json").exists());
+    assert_eq!(base.legacy_boards().unwrap(), vec![]);
+}

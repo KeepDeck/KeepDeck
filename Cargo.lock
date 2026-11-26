@@ -2848,6 +2848,7 @@ version = "0.1.0"
 dependencies = [
  "diesel",
  "diesel_migrations",
+ "keepdeck-fs",
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-purity",

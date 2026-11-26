@@ -139,6 +139,15 @@ impl Store {
         self.generation
     }
 
+    /// Why the store neither reads nor writes, when it does not — read off
+    /// its state, with no call to the disk.
+    pub fn unusable(&self) -> Option<&StoreError> {
+        match &self.state {
+            State::Open { .. } => None,
+            State::Unusable(error) => Some(error),
+        }
+    }
+
     /// The store, for a call made under `generation` — refused on entry,
     /// with the file's own generation, when it is another file's: nothing
     /// computed against one file is done to the next.
