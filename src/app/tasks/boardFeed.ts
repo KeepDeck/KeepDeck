@@ -17,6 +17,7 @@
  *   one: by the time it arrives, the life it names may already be shown,
  *   and gone.
  */
+import { errorMessage } from "@keepdeck/plugin-api";
 import { isUnread } from "../../ipc/tasks";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { BoardStage } from "../../ipc/generated/tasks/BoardStage";
@@ -187,7 +188,7 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
           refusals.set(ws, error);
           changed();
         } else {
-          deps.warn(`tasks: the board of ${ws} did not open — ${error instanceof Error ? error.message : String(error)}`);
+          deps.warn(`tasks: the board of ${ws} did not open — ${errorMessage(error)}`);
         }
       },
     );

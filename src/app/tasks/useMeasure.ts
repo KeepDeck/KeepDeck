@@ -1,3 +1,4 @@
+import { errorMessage } from "@keepdeck/plugin-api";
 import { useEffect, useRef, useState } from "react";
 import { log } from "../../ipc/log";
 
@@ -22,7 +23,7 @@ export function useMeasure<T>(text: string, measure: (text: string) => Promise<T
         if (current) setMeasured(value);
       },
       (error: unknown) => {
-        log.warn("web:tasks", `the text was not measured — ${error instanceof Error ? error.message : String(error)}`);
+        log.warn("web:tasks", `the text was not measured — ${errorMessage(error)}`);
       },
     );
     return () => {

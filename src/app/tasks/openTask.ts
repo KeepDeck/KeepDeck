@@ -17,6 +17,7 @@
  * The links have no history: they are asked again on every Delta that
  * changes tasks and on every held Board, and the newest answer wins.
  */
+import { errorMessage } from "@keepdeck/plugin-api";
 import { isNotRead } from "../../ipc/tasks";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Delta } from "../../ipc/generated/tasks/Delta";
@@ -99,7 +100,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
 
   /** What a door threw that is no code, for the log. */
   function warned(error: unknown, what: string): void {
-    deps.warn(`tasks: the ${what} of ${key} on ${ws} were not read — ${error instanceof Error ? error.message : String(error)}`);
+    deps.warn(`tasks: the ${what} of ${key} on ${ws} were not read — ${errorMessage(error)}`);
   }
 
   function askDetails(): void {
