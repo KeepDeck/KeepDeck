@@ -143,7 +143,62 @@ fn a_board_whose_store_is_not_ready_is_not_read_again_until_it_is() {
     assert!(work(&state).into_iter().next().is_none(), "a call that cannot succeed is not repeated");
     assert!(step(&state, Event::LoadDue { attempt: 0 }).0 == state, "nor by a pause armed before");
     let (state, _) = store_facts(&state, PENDING, 1);
-    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::LoadDue { attempt: 0 })], "a move does not stop a read");
+    assert!(work(&state).into_iter().next().is_none(), "nor while its boards are moving in");
+    let (state, _) = store_facts(&state, Store::Ready { writable: Writable::Writable }, 1);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::LoadDue { attempt: 0 })], "only once they have");
+}
+
+/// A board started on a store that says `store`.
+fn opened_under(store: Store) -> State {
+    State::start(Start::Open, "ws-1", 1, "run-1", Facts { store, ..facts() })
+}
+
+const MOVE_FAILED: Store = Store::Ready { writable: Writable::Failed };
+
+#[test]
+fn a_board_is_read_only_once_its_store_s_boards_have_moved_in() {
+    let waiting = opened_under(Store::Ready { writable: Writable::Pending });
+    assert_eq!(waiting.stage, Stage::Loading { attempt: 0 });
+    assert!(work(&waiting).into_iter().next().is_none(), "nothing read while they move in: a board born empty would keep none of them");
+    let (_, effects) = step(&waiting, ask(1, lead(), change("task-1", vec![])));
+    assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::Loading));
+    let (moved, _) = store_facts(&waiting, WRITABLE, 1);
+    assert_eq!(work(&moved).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 0 })], "read once they have, under the same file");
+}
+
+#[test]
+fn a_board_not_read_under_a_failed_move_is_unreadable_for_it_until_a_move_is_under_way() {
+    let unreadable = Stage::Unreadable { fault: LoadFault::MoveFailed, attempt: 0, reading: false };
+    let failed = opened_under(MOVE_FAILED);
+    assert_eq!(failed.stage, unreadable);
+    assert!(work(&failed).into_iter().next().is_none(), "nothing read, and no pause to read again");
+    let (_, effects) = step(&failed, ask(1, lead(), change("task-1", vec![])));
+    assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::Unreadable { fault: LoadFault::MoveFailed }), "refused at once, never waited on");
+    let (state, _) = store_facts(&opened_under(PENDING), MOVE_FAILED, 1);
+    assert_eq!(state.stage, unreadable, "a board waiting for the move when it fails");
+    let (state, _) = store_facts(&state, PENDING, 1);
+    assert_eq!(state.stage, Stage::Loading { attempt: 1 }, "a move under way again");
+    assert!(work(&state).into_iter().next().is_none(), "waits for it");
+    let (state, _) = store_facts(&state, WRITABLE, 1);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 1 })]);
+    let (held, _) = store_facts(&ready(board(vec![task("task-1")], vec![])), MOVE_FAILED, 1);
+    assert!(matches!(held.stage, Stage::Ready(_)), "a board held keeps its edits");
+}
+
+#[test]
+fn a_board_waiting_for_its_store_s_move_retires_at_once_and_is_forgotten() {
+    let waiting = opened_under(PENDING);
+    assert_eq!(step(&waiting, Event::Retire { generation: 1 }).0.stage, Stage::Done { why: Ended::Off });
+    assert!(matches!(step(&waiting, Event::Forget { command: CommandId(1) }).0.stage, Stage::Forgetting(_)));
+}
+
+#[test]
+fn a_board_unreadable_on_a_new_file_whose_boards_move_in_waits_for_them() {
+    let failed = LoadFault::Failed { detail: "eio".into() };
+    let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed) });
+    let (state, _) = store_facts(&state, PENDING, 2);
+    assert_eq!(state.stage, Stage::Loading { attempt: 1 });
+    assert!(work(&state).into_iter().next().is_none(), "held until they have");
 }
 
 #[test]
@@ -1263,6 +1318,8 @@ fn a_write_refused_for_a_file_since_replaced_learns_that_file_and_owes_it_an_ove
 fn a_load_refused_for_a_file_since_replaced_is_made_again_under_the_file_in_place() {
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Stale { generation: 2 } });
     assert_eq!(state.facts.generation, 2);
+    assert!(work(&state).into_iter().next().is_none(), "whether the new file's boards have moved in is not known yet");
+    let (state, _) = store_facts(&state, Store::Ready { writable: Writable::Writable }, 2);
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 2, attempt: 0 })]);
 }
 

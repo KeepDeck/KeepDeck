@@ -99,6 +99,9 @@ pub enum LoadFault {
     Inconsistent { detail: String },
     /// The store could not read it.
     Failed { detail: String },
+    /// The boards' move into the store failed: nothing is read from it until
+    /// a move goes through, since what it holds was never verified.
+    MoveFailed,
 }
 
 /// An intent decided: the board it leaves, the tasks it touched as they now

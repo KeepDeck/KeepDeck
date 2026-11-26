@@ -174,6 +174,55 @@ async fn a_board_is_read_past_its_loading_and_refused_as_an_ask_is() {
     assert_eq!(world.registry.read("ws-2", false, titles).await.err(), Some(Unread::Refused(BoardRefusal::Forgotten)));
 }
 
+/// A board asked for before its store's boards have moved in waits for the
+/// move and then reads them: the moved board is the one it holds, and its
+/// write lands on that board's row — never on a second one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_read_before_the_move_holds_the_boards_moved_in() {
+    use crate::infrastructure::store::{StoredBoard, StoredTask};
+    let world = world();
+    world.registry.enable().await.unwrap();
+    let reading = tokio::spawn({
+        let registry = world.registry.clone();
+        async move { registry.read("ws-1", false, titles).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!reading.is_finished(), "nothing read before the move");
+    let moved = StoredTask {
+        uid: "uid-moved".into(),
+        key: "task-1".into(),
+        old_keys: vec![],
+        team_id: Some("team-1".into()),
+        title: "moved".into(),
+        body: String::new(),
+        body_v: 1,
+        kind: "task".into(),
+        status: "todo".into(),
+        priority: "normal".into(),
+        assignee: None,
+        author: "lead".into(),
+        created: 1_000,
+        updated: 1_000,
+        rev: 0,
+        labels: vec![],
+        artifacts: vec![],
+        comments: vec![],
+        log: vec![],
+        briefs: vec![],
+        created_rev: 0,
+        comment_revs: vec![],
+        log_revs: vec![],
+    };
+    let board = StoredBoard { board: "b-ws-1".into(), workspace: Some("ws-1".into()), next_id: 2, rev: 0, receipt: None, tasks: vec![moved], relations: vec![] };
+    world.base.import(&[board], &[]).unwrap();
+    world.base.activate().unwrap();
+    let read = tokio::time::timeout(Duration::from_secs(5), reading).await.expect("read once moved").unwrap();
+    assert_eq!(read, Ok((1, vec!["moved".to_string()])), "the board moved in");
+    assert_eq!(made(world.registry.ask("ws-1", create("b")).await), ["task-2"], "a write lands");
+    let rows = world.base.with_store(|store| store.load_all()).unwrap();
+    assert_eq!(rows.iter().filter(|row| row.workspace.as_deref() == Some("ws-1")).count(), 1, "one row for the workspace");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_meeting_a_life_over_is_answered_by_the_next() {
     let world = world();
@@ -764,17 +813,30 @@ async fn a_turn_off_waits_for_an_open_recovery_and_then_nothing_holds_the_store(
     damaged(&world.base);
     world.registry.enable().await.unwrap();
     world.base.start_empty(5).unwrap();
-    let _ = world.registry.ask("ws-1", create("a")).await;
+    // A board asked for while its boards move in waits for the move.
+    let asking = tokio::spawn({
+        let registry = world.registry.clone();
+        async move { registry.ask("ws-1", create("a")).await }
+    });
+    let start = std::time::Instant::now();
+    while !lock(&world.registry.0.boards).live.contains_key("ws-1") {
+        assert!(start.elapsed() < Duration::from_secs(5), "started for the ask");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     let disabling = tokio::spawn({
         let registry = world.registry.clone();
         async move { registry.disable().await }
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!disabling.is_finished(), "the recovery is open");
+    assert!(!asking.is_finished(), "nor is the board read before its move");
     assert!(world.base.lease().is_ok(), "its move needs the boards on");
     world.base.import(&[], &[]).unwrap();
     world.base.activate().unwrap();
     disabling.await.unwrap();
+    let asked = asking.await.unwrap();
+    let off = Ok(Response::Replied(Answer::Refused { refusal: Refusal::Board(BoardRefusal::Off) }));
+    assert!(matches!(&asked, Ok(Response::Replied(Answer::Applied { .. }))) || asked == off || asked == Err(Off), "{asked:?}");
     assert!(world.base.lease().is_err());
     assert_eq!(world.page.heard().last(), Some(&Published::Gone { ws: "ws-1".into(), life: 1 }));
     // Its links stopped, nothing holds the machine, its store or its claim.

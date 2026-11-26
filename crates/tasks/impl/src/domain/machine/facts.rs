@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use keepdeck_fsm::{stay, Next};
 
 use super::reread::{Rereading, Why};
-use super::{settle, Effect, Facts, Held, Stage, State, Store, Writable};
+use super::{meeting_store, settle, Effect, Facts, Held, Stage, State, Store, Writable};
 
 /// The store said how it is, and under which generation. A risen
 /// generation is a replaced file: a held board owes it an overlay — every
@@ -24,6 +24,7 @@ pub(super) fn store(state: &State, store: Store, generation: u64) -> Next<State,
     let mut next = state.clone();
     replaced(&mut next, generation);
     next.facts.store = store;
+    next.stage = meeting_store(next.stage, store);
     settle(next, Vec::new())
 }
 
