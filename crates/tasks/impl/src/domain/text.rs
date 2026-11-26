@@ -79,7 +79,7 @@ fn flush(kept: &mut String, run: &mut String) {
 
 /// A capped field's text as it is kept: a title on one line and trimmed, a
 /// comment trimmed, a brief as written.
-fn kept(field: CappedField, text: &str) -> Cow<'_, str> {
+pub(super) fn kept(field: CappedField, text: &str) -> Cow<'_, str> {
     match field {
         CappedField::Title => Cow::Owned(kept_title(text)),
         CappedField::Body => Cow::Borrowed(text),

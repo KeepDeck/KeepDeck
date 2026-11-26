@@ -41,6 +41,19 @@ impl TaskStatus {
         TaskStatus::Cancelled,
     ];
 
+    /// The status as the wire and the log spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskStatus::Backlog => "backlog",
+            TaskStatus::Todo => "todo",
+            TaskStatus::InProgress => "in-progress",
+            TaskStatus::Blocked => "blocked",
+            TaskStatus::Review => "review",
+            TaskStatus::Done => "done",
+            TaskStatus::Cancelled => "cancelled",
+        }
+    }
+
     /// Whether a task in this status is still on the board's live half.
     pub fn is_open(self) -> bool {
         !matches!(self, TaskStatus::Done | TaskStatus::Cancelled)
@@ -66,6 +79,15 @@ pub enum TaskPriority {
 
 impl TaskPriority {
     pub const ALL: [TaskPriority; 3] = [TaskPriority::High, TaskPriority::Normal, TaskPriority::Low];
+
+    /// The priority as the wire and the log spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskPriority::High => "high",
+            TaskPriority::Normal => "normal",
+            TaskPriority::Low => "low",
+        }
+    }
 }
 
 /// Work, or an epic — a task that groups others under it, one level deep.
@@ -500,6 +522,16 @@ mod tests {
         assert_eq!(gates, [RelationKind::Blocks], "only a blocker holds a task off the start");
         let tags = [RelationTag::Known(RelationKind::Blocks), RelationTag::Known(RelationKind::ChildOf), RelationTag::Unknown("relates".into())];
         assert_eq!(tags.map(|tag| tag.gates_start()), [true, false, false], "the column, read through a tag; an unknown kind holds nothing");
+    }
+
+    #[test]
+    fn a_status_s_and_a_priority_s_name_is_their_wire_spelling() {
+        for status in TaskStatus::ALL {
+            assert_eq!(json!(status.name()), to_value(status).unwrap());
+        }
+        for priority in TaskPriority::ALL {
+            assert_eq!(json!(priority.name()), to_value(priority).unwrap());
+        }
     }
 
     #[test]

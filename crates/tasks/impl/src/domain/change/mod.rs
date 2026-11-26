@@ -1,0 +1,318 @@
+//! Every way a task changes, and who may change it — asked by the commands
+//! and the page alike (`src/domain/tasks/transition.ts`). A refusal is a code;
+//! nothing here writes words.
+//!
+//! Authority is the actor's standing: a role that leads (or a peer on a flat
+//! team) hands work out and accepts it; a role that reports moves only its own
+//! task along the ladder; the person outranks everyone and walks no ladder at
+//! all. A prohibition binds the act, never the channel.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::blockers::validate_blockers;
+use super::board::{keys, Board};
+use super::family::{parent_problem, Joining};
+use super::ladder::{moved, reachable_statuses};
+use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
+use super::refusal::{CappedField, TaskRefusal};
+use super::text::{body_problem, comment_problem, kept, kept_title, normalize_label, normalize_labels, title_problem};
+
+/// One change asked of one task, spelled as the page's `TaskChange`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum TaskChange {
+    /// Take a pool task for yourself, without starting it.
+    Claim,
+    Assign { assignee: Option<String> },
+    Status { to: TaskStatus },
+    Priority { to: TaskPriority },
+    Title { to: String },
+    Body { to: String },
+    BlockedBy { to: Vec<String> },
+    /// The epic the task is under, by key, or none.
+    Parent { to: Option<String> },
+    /// One blocker on, or off — applied to the blockers as they stand when
+    /// the change lands, so one set meanwhile stays.
+    AddBlocker { id: String },
+    RemoveBlocker { id: String },
+    Artifacts { to: Vec<String> },
+    /// The whole set, replacing what is there.
+    Labels { to: Vec<String> },
+    /// One label on, or off — applied to the labels as they stand when the
+    /// change lands, so one put on meanwhile stays.
+    AddLabel { label: String },
+    RemoveLabel { label: String },
+    Comment { body: String },
+}
+
+/// What a change is judged and stamped with besides the board.
+#[derive(Clone, Copy, Debug)]
+pub struct Context<'a> {
+    /// The role addresses on the task's team — what an assignee must be.
+    pub roster: &'a [String],
+    /// When it is made, in milliseconds since the epoch.
+    pub at: i64,
+}
+
+/// Whether `actor` hands out work: the person, or a role that accepts it.
+pub fn may_assign(actor: &Actor) -> bool {
+    match actor {
+        Actor::User => true,
+        Actor::Agent { standing, .. } => standing.is_some_and(|standing| standing.accepts_work()),
+    }
+}
+
+/// The person passes; an agent must stand on `team_id` under a role.
+pub(super) fn on_team(actor: &Actor, team_id: &str) -> Result<(), TaskRefusal> {
+    match actor {
+        Actor::User => Ok(()),
+        Actor::Agent { role: None, .. } | Actor::Agent { team_id: None, .. } => Err(TaskRefusal::NotAnAgentOnATeam),
+        Actor::Agent { team_id: Some(team), .. } if team != team_id => Err(TaskRefusal::NotOnTeam),
+        Actor::Agent { .. } => Ok(()),
+    }
+}
+
+/// A field only whoever hands out work sets.
+fn lead_sets(actor: &Actor, field: TaskField) -> Result<(), TaskRefusal> {
+    if may_assign(actor) {
+        Ok(())
+    } else {
+        Err(TaskRefusal::NotYoursToAssign { field })
+    }
+}
+
+/// Whether `actor` sets `task`'s labels: whoever hands out work, and the
+/// assignee on its own task — a label is how it files what it holds.
+pub(super) fn may_label(actor: &Actor, assignee: Option<&str>) -> bool {
+    may_assign(actor) || matches!(actor, Actor::Agent { role: Some(role), .. } if assignee == Some(role.as_str()))
+}
+
+/// One line of a task's log.
+pub(super) fn entry(at: i64, by: &str, field: TaskField, was: Option<String>, now: Option<String>) -> TaskLogEntry {
+    TaskLogEntry { at, from: by.into(), field: LogField::Field(field), was, now }
+}
+
+/// `task` with `entries` added to its log, changed at `at` — the fields the
+/// entries tell of are the caller's to set.
+pub(super) fn logged(task: &Task, entries: impl IntoIterator<Item = TaskLogEntry>, at: i64) -> Task {
+    let mut next = task.clone();
+    next.log.extend(entries);
+    next.updated = at;
+    next
+}
+
+/// A list as one log value: its items joined by commas, or nothing for none.
+pub(super) fn joined(ids: &[String]) -> Option<String> {
+    (!ids.is_empty()).then(|| ids.join(","))
+}
+
+/// Keys as a caller named them: trimmed, each once, the blank ones dropped.
+pub(super) fn normalize_ids(ids: &[String]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty()) {
+        if !kept.iter().any(|seen| seen == id) {
+            kept.push(id.to_string());
+        }
+    }
+    kept
+}
+
+/// Whether two key lists name the same keys, in any order.
+fn same_ids(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|id| b.contains(id))
+}
+
+/// Applies `change` to `task`, a task on `board`, as `actor` asks — or says
+/// why not, and then the board is as it was. Answers the task as it now
+/// stands: the same one when nothing changed, and then neither did the board.
+pub fn transition(board: &mut Board, task: &Arc<Task>, change: &TaskChange, actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
+    on_team(actor, &task.team_id)?;
+    let Some(next) = change_task(board, task, change, actor, ctx)? else { return Ok(Arc::clone(task)) };
+    let next = Arc::new(next);
+    board.replace_task(Arc::clone(&next));
+    Ok(next)
+}
+
+/// The task as `change` leaves it, `None` when it changes nothing; a change
+/// of its links is made on `board` once every check has passed.
+fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Actor, ctx: Context<'_>) -> Result<Option<Task>, TaskRefusal> {
+    let by = actor.name().unwrap_or_default();
+    let at = ctx.at;
+    match change {
+        TaskChange::Claim => claim(board, task, actor, at),
+        TaskChange::Assign { assignee } => {
+            lead_sets(actor, TaskField::Assignee)?;
+            if let Some(stranger) = assignee.as_ref().filter(|assignee| !ctx.roster.contains(assignee)) {
+                return Err(TaskRefusal::AssigneeNotOnTeam { assignee: stranger.clone() });
+            }
+            if *assignee == task.assignee {
+                return Ok(None);
+            }
+            let mut next = logged(task, [entry(at, by, TaskField::Assignee, task.assignee.clone(), assignee.clone())], at);
+            next.assignee = assignee.clone();
+            Ok(Some(next))
+        }
+        TaskChange::Status { to } => match moved(board, task, *to, actor, by, at) {
+            Err(TaskRefusal::IllegalTransition { from, to, .. }) => {
+                Err(TaskRefusal::IllegalTransition { from, to, reachable: Some(reachable_statuses(board, task, actor)) })
+            }
+            other => other,
+        },
+        TaskChange::Priority { to } => {
+            lead_sets(actor, TaskField::Priority)?;
+            if *to == task.priority {
+                return Ok(None);
+            }
+            let mut next = logged(task, [entry(at, by, TaskField::Priority, Some(task.priority.name().into()), Some(to.name().into()))], at);
+            next.priority = *to;
+            Ok(Some(next))
+        }
+        TaskChange::Title { to } => {
+            lead_sets(actor, TaskField::Title)?;
+            if let Some(problem) = title_problem(to) {
+                return Err(problem);
+            }
+            let title = kept_title(to);
+            if title == task.title {
+                return Ok(None);
+            }
+            let mut next = logged(task, [entry(at, by, TaskField::Title, Some(task.title.clone()), Some(title.clone()))], at);
+            next.title = title;
+            Ok(Some(next))
+        }
+        TaskChange::Body { to } => {
+            lead_sets(actor, TaskField::Body)?;
+            if let Some(problem) = body_problem(to) {
+                return Err(problem);
+            }
+            if *to == task.body {
+                return Ok(None);
+            }
+            // The previous brief becomes a version; the log says which
+            // version replaced which, by whom and when, and holds no text.
+            let v = task.body_v + 1;
+            let mut next = logged(task, [entry(at, by, TaskField::Body, Some(task.body_v.to_string()), Some(v.to_string()))], at);
+            next.briefs.push(TaskBrief { v: task.body_v, body: task.body.clone() });
+            next.body = to.clone();
+            next.body_v = v;
+            Ok(Some(next))
+        }
+        TaskChange::BlockedBy { to } => {
+            lead_sets(actor, TaskField::BlockedBy)?;
+            let ids = normalize_ids(to);
+            validate_blockers(board, Some(task), &task.team_id, &ids)?;
+            let was = keys(board.blockers_of(task));
+            if same_ids(&ids, &was) {
+                return Ok(None);
+            }
+            // Validated: every one is on the board.
+            let uids: Vec<String> = ids.iter().filter_map(|id| board.find(id)).map(|blocker| blocker.uid.clone()).collect();
+            let uids: Vec<&str> = uids.iter().map(String::as_str).collect();
+            board.set_blockers(task, &uids, at, Some(by));
+            // Both sides in board order: a set named in another order is the
+            // same set, and the log does not say otherwise.
+            let now = keys(board.blockers_of(task));
+            Ok(Some(logged(task, [entry(at, by, TaskField::BlockedBy, joined(&was), joined(&now))], at)))
+        }
+        TaskChange::Parent { to } => {
+            lead_sets(actor, TaskField::Parent)?;
+            let id = to.as_deref().map(str::trim);
+            let was = board.epic_of(task).map(|epic| epic.id.clone());
+            if id == was.as_deref() {
+                return Ok(None);
+            }
+            let epic = match id {
+                None => None,
+                Some(id) => {
+                    if let Some(problem) = parent_problem(board, Joining::from(task), id, &[]) {
+                        return Err(problem);
+                    }
+                    board.find(id).map(|epic| epic.uid.clone())
+                }
+            };
+            board.set_epic(task, epic.as_deref(), at, Some(by));
+            Ok(Some(logged(task, [entry(at, by, TaskField::Parent, was, id.map(str::to_owned))], at)))
+        }
+        TaskChange::AddBlocker { id } => {
+            let mut to = keys(board.blockers_of(task));
+            to.push(id.clone());
+            change_task(board, task, &TaskChange::BlockedBy { to }, actor, ctx)
+        }
+        TaskChange::RemoveBlocker { id } => {
+            let to = keys(board.blockers_of(task)).into_iter().filter(|blocker| blocker != id).collect();
+            change_task(board, task, &TaskChange::BlockedBy { to }, actor, ctx)
+        }
+        TaskChange::Artifacts { to } => {
+            // Any member attaches: the assignee's report belongs on its task.
+            let ids = normalize_ids(to);
+            if ids == task.artifacts {
+                return Ok(None);
+            }
+            let mut next = logged(task, [entry(at, by, TaskField::Artifacts, joined(&task.artifacts), joined(&ids))], at);
+            next.artifacts = ids;
+            Ok(Some(next))
+        }
+        TaskChange::Labels { to } => {
+            if !may_label(actor, task.assignee.as_deref()) {
+                return Err(TaskRefusal::NotYoursToLabel { assignee: task.assignee.clone() });
+            }
+            let labels = normalize_labels(to)?;
+            if labels == task.labels {
+                return Ok(None);
+            }
+            let mut next = logged(task, [entry(at, by, TaskField::Labels, joined(&task.labels), joined(&labels))], at);
+            next.labels = labels;
+            Ok(Some(next))
+        }
+        TaskChange::AddLabel { label } => {
+            let mut to = task.labels.clone();
+            to.push(label.clone());
+            change_task(board, task, &TaskChange::Labels { to }, actor, ctx)
+        }
+        TaskChange::RemoveLabel { label } => {
+            let gone = normalize_label(label);
+            let to = task.labels.iter().filter(|label| **label != gone).cloned().collect();
+            change_task(board, task, &TaskChange::Labels { to }, actor, ctx)
+        }
+        TaskChange::Comment { body } => {
+            if let Some(problem) = comment_problem(body) {
+                return Err(problem);
+            }
+            // Ordinals never repeat: the next is one past the highest.
+            let n = task.comments.iter().map(|comment| comment.n).max().unwrap_or(0) + 1;
+            let mut next = task.clone();
+            next.comments.push(TaskComment { n, at, from: by.into(), body: kept(CappedField::Comment, body).into_owned() });
+            next.updated = at;
+            Ok(Some(next))
+        }
+    }
+}
+
+/// A pool task given to the agent asking, without starting it: in todo, and
+/// waiting on nothing open.
+fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Task>, TaskRefusal> {
+    let Actor::Agent { role: Some(role), .. } = actor else { return Err(TaskRefusal::ClaimNeedsAnAgent) };
+    if task.assignee.as_deref() == Some(role.as_str()) {
+        return Ok(None);
+    }
+    if let Some(holder) = &task.assignee {
+        return Err(TaskRefusal::AlreadyClaimed { assignee: holder.clone() });
+    }
+    if task.status != TaskStatus::Todo {
+        return Err(TaskRefusal::IllegalTransition { from: task.status, to: TaskStatus::InProgress, reachable: None });
+    }
+    let open = board.open_blockers_of(task);
+    if !open.is_empty() {
+        return Err(TaskRefusal::BlockedByOpen { blockers: keys(open) });
+    }
+    let mut next = logged(task, [entry(at, role, TaskField::Assignee, None, Some(role.clone()))], at);
+    next.assignee = Some(role.clone());
+    Ok(Some(next))
+}
+
+#[cfg(test)]
+mod tests;

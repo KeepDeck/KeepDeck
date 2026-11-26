@@ -154,6 +154,18 @@ impl Board {
         order[start..start + len].iter().map(move |&at| &self.relations[at]).filter(move |link| link.kind.known() == Some(kind))
     }
 
+    /// Puts `task` in place of the task that shares its uid; a uid the board
+    /// does not hold changes nothing. A task keeps its uid and its key on
+    /// its board, so the index stands — unless the key is not the one it
+    /// had.
+    pub fn replace_task(&mut self, task: Arc<Task>) {
+        let Some(at) = self.place(&task.uid) else { return };
+        if self.tasks[at].id != task.id {
+            self.index = OnceLock::new();
+        }
+        self.tasks[at] = task;
+    }
+
     /// Puts `relations` in place of the board's own, in the board's order.
     pub(super) fn relink(&mut self, mut relations: Vec<TaskRelation>) {
         relations.sort_by(link_order);
@@ -211,6 +223,11 @@ impl Board {
     pub fn epic_counts(&self, epic: &Task) -> StatusCounts {
         StatusCounts::of(self.tasks_of_epic(epic).into_iter().map(|task| task.status))
     }
+}
+
+/// The keys of `tasks`, in their order — how a fact or a refusal names them.
+pub(super) fn keys(tasks: Vec<&Arc<Task>>) -> Vec<String> {
+    tasks.into_iter().map(|task| task.id.clone()).collect()
 }
 
 /// [`Board::issuable`] for a caller that already holds `task`'s open
@@ -330,6 +347,22 @@ mod tests {
         assert_eq!(uid_of(&b, "task-3"), None);
         assert!(b.keep_teams(&BTreeSet::from(["team-1"])));
         assert_eq!([uid_of(&b, "task-1"), uid_of(&b, "task-2"), uid_of(&b, "task-10")], [Some("zz".into()), None, Some("mm".into())]);
+    }
+
+    #[test]
+    fn a_task_replaced_stands_in_its_place_and_is_found_by_its_key_afresh() {
+        let mut b = board(vec![task("task-1"), task("task-2")], vec![]);
+        assert!(b.find("task-2").is_some(), "asked once, so the index is built");
+        b.replace_task(Arc::new(Task { title: "renamed".into(), ..task("task-2") }));
+        assert_eq!(b.tasks().iter().map(|task| task.title.as_str()).collect::<Vec<_>>(), ["Task task-1", "renamed"]);
+        assert_eq!(b.find("task-2").map(|task| task.title.as_str()), Some("renamed"));
+        // Under another key, it is found by that one.
+        b.replace_task(Arc::new(Task { uid: "uid-task-2".into(), ..task("task-7") }));
+        assert_eq!(b.find("task-7").map(|task| task.uid.as_str()), Some("uid-task-2"));
+        assert!(b.find("task-2").is_none());
+        let before = b.clone();
+        b.replace_task(Arc::new(task("task-9")));
+        assert_eq!(b, before, "a task not on the board replaces nothing");
     }
 
     #[test]

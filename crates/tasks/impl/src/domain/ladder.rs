@@ -1,0 +1,136 @@
+//! The status ladder: every move a task makes, whose it is, what it waits
+//! for, and who holds the task after (`src/domain/tasks/transition.ts`). The
+//! person walks no ladder: any status from any status, blockers
+//! notwithstanding — the board is theirs to correct — but for the family's
+//! rule, which binds everyone ([`super::family::epic_move_problem`]).
+
+use super::board::{keys, Board};
+use super::change::{entry, logged, may_assign, on_team};
+use super::family::epic_move_problem;
+use super::model::{Actor, Task, TaskField, TaskStatus};
+use super::refusal::TaskRefusal;
+
+/// The assignee's own steps — the lead's and the person's too. A backlog task
+/// is no one's to start until it is moved to todo; one handed in for review
+/// is withdrawn by its own assignee to finish what review found missing.
+pub const WORKER_STEPS: [(TaskStatus, TaskStatus); 7] = [
+    (TaskStatus::Backlog, TaskStatus::Todo),
+    (TaskStatus::Todo, TaskStatus::Backlog),
+    (TaskStatus::Todo, TaskStatus::InProgress),
+    (TaskStatus::InProgress, TaskStatus::Blocked),
+    (TaskStatus::Blocked, TaskStatus::InProgress),
+    (TaskStatus::InProgress, TaskStatus::Review),
+    (TaskStatus::Review, TaskStatus::InProgress),
+];
+
+/// Whose a move is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Who {
+    /// The assignee's, and whoever hands out work's.
+    Worker,
+    /// Whoever hands out work's only.
+    Acceptor,
+}
+
+/// Whose the move from `from` to `to` is, or `None` when an agent has no such
+/// move. The worker's are [`WORKER_STEPS`]; whoever hands out work runs the
+/// queue: any move between open statuses, acceptance from review only (done
+/// means accepted, a step of its own even on the lead's own task), cancelling
+/// anything open, and reopening a closed task into todo or the backlog.
+fn edge(from: TaskStatus, to: TaskStatus) -> Option<Who> {
+    if from == to {
+        return None;
+    }
+    if WORKER_STEPS.contains(&(from, to)) {
+        return Some(Who::Worker);
+    }
+    let acceptor = (from.is_open() && (to.is_open() || to == TaskStatus::Cancelled))
+        || (from == TaskStatus::Review && to == TaskStatus::Done)
+        || (!from.is_open() && matches!(to, TaskStatus::Todo | TaskStatus::Backlog));
+    acceptor.then_some(Who::Acceptor)
+}
+
+/// A move that starts or resumes work — from the queue or a block. Out of
+/// review into in-progress is a send-back, or the assignee's withdrawal to
+/// finish what review found: back to work already begun, not a start.
+fn enters_work(from: TaskStatus, to: TaskStatus) -> bool {
+    to == TaskStatus::InProgress && from != TaskStatus::Review
+}
+
+/// Where an agent's move needs every blocker resolved: entering work and
+/// acceptance — a task waiting on open work is neither to be begun nor called
+/// done. Every other move steps away from the work and is never held up.
+fn needs_blockers_resolved(from: TaskStatus, to: TaskStatus) -> bool {
+    enters_work(from, to) || (from == TaskStatus::Review && to == TaskStatus::Done)
+}
+
+/// Who holds a task after an agent's move: a pool task started is the
+/// starter's — a working role, a lead or a peer alike; work sent back to the
+/// queue (todo or the backlog) goes back to the pool. Every other move leaves
+/// the holder as it was.
+fn holder_after(task: &Task, to: TaskStatus, role: Option<&str>) -> Option<String> {
+    if task.assignee.is_none() && enters_work(task.status, to) {
+        return role.map(str::to_owned);
+    }
+    let working = matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked | TaskStatus::Review);
+    if working && matches!(to, TaskStatus::Todo | TaskStatus::Backlog) {
+        return None;
+    }
+    task.assignee.clone()
+}
+
+/// Whether `actor`, on the task's team, may move `task` to `to` — another
+/// status than its own — and who holds it after, or why not.
+fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<Option<String>, TaskRefusal> {
+    if let Some(problem) = epic_move_problem(board, task, to) {
+        return Err(problem);
+    }
+    // The person takes nothing and is held to nothing else.
+    let Actor::Agent { role, .. } = actor else { return Ok(task.assignee.clone()) };
+    let who = edge(task.status, to).ok_or(TaskRefusal::IllegalTransition { from: task.status, to, reachable: None })?;
+    let hands_out = may_assign(actor);
+    if who == Who::Acceptor && !hands_out {
+        return Err(TaskRefusal::NotYoursToMove);
+    }
+    // A working role moves its own task — or a pool task waiting in todo,
+    // which it takes by starting it, and only so.
+    let takes_pool = task.assignee.is_none() && task.status == TaskStatus::Todo && enters_work(task.status, to);
+    if !hands_out && task.assignee.as_deref() != role.as_deref() && !takes_pool {
+        return Err(TaskRefusal::NotYourTask { assignee: task.assignee.clone() });
+    }
+    if needs_blockers_resolved(task.status, to) {
+        let open = board.open_blockers_of(task);
+        if !open.is_empty() {
+            return Err(TaskRefusal::BlockedByOpen { blockers: keys(open) });
+        }
+    }
+    Ok(holder_after(task, to, role.as_deref()))
+}
+
+/// `task` moved to `to` by `actor`, signed `by` at `at`: the holder logged
+/// first when it changes, then the status. `None` when it stands there.
+pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, by: &str, at: i64) -> Result<Option<Task>, TaskRefusal> {
+    if to == task.status {
+        return Ok(None);
+    }
+    let holder = decide(board, task, to, actor)?;
+    let mut entries = Vec::new();
+    if holder != task.assignee {
+        entries.push(entry(at, by, TaskField::Assignee, task.assignee.clone(), holder.clone()));
+    }
+    entries.push(entry(at, by, TaskField::Status, Some(task.status.name().into()), Some(to.name().into())));
+    let mut next = logged(task, entries, at);
+    next.status = to;
+    next.assignee = holder;
+    Ok(Some(next))
+}
+
+/// The statuses `actor` may move `task` to from where it stands, in ladder
+/// order — the picker's options and the board's drop targets, asked of the
+/// same rules as the move, so the two never disagree.
+pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<TaskStatus> {
+    if on_team(actor, &task.team_id).is_err() {
+        return Vec::new();
+    }
+    TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(board, task, to, actor).is_ok()).collect()
+}
