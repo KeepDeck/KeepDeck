@@ -56,7 +56,7 @@ impl Board {
 
     /// Where `task` was copied from, or `None` for a task that is no copy.
     pub fn copied_from(&self, task: &Task) -> Option<Source<'_>> {
-        let link = self.links_from(RelationKind::CopiedFrom, &task.uid).first()?;
+        let link = self.links_from(RelationKind::CopiedFrom, &task.uid).next()?;
         Some(self.by_uid(&link.to).map_or(Source::Gone, Source::Task))
     }
 
@@ -68,7 +68,7 @@ impl Board {
     /// The epic `task` is under, when it is on the board; `None` for a task
     /// under none — or under one that is not here, which holds nothing.
     pub fn epic_of(&self, task: &Task) -> Option<&Arc<Task>> {
-        let link = self.links_from(RelationKind::ChildOf, &task.uid).first()?;
+        let link = self.links_from(RelationKind::ChildOf, &task.uid).next()?;
         self.by_uid(&link.to)
     }
 
@@ -118,7 +118,7 @@ impl Board {
     /// the same epic again keeps who put it there and when. One epic per
     /// task: the link to any other goes. Answers whether the links changed.
     pub fn set_epic(&mut self, task: &Task, epic: Option<&str>, at: i64, by: Option<&str>) -> bool {
-        let current = self.links_from(RelationKind::ChildOf, &task.uid);
+        let current: Vec<&TaskRelation> = self.links_from(RelationKind::ChildOf, &task.uid).collect();
         let same = match epic {
             None => current.is_empty(),
             Some(epic) => current.len() == 1 && current[0].to == epic,
@@ -302,10 +302,33 @@ mod tests {
     fn links_keep_one_order_kind_then_from_then_to() {
         let b = board(
             vec![task("task-1"), task("task-2"), task("task-3")],
-            vec![relation(RelationKind::CopiedFrom, "task-1", "task-2"), blocks("task-2", "task-1"), blocks("task-1", "task-3")],
+            vec![relation(RelationKind::CopiedFrom, "task-1", "task-2"), blocks("task-2", "task-1"), blocks("task-1", "task-3"), blocks("task-1", "task-2")],
         );
         let order: Vec<_> = b.relations().iter().map(|link| (link.kind.name(), link.from.as_str(), link.to.as_str())).collect();
-        assert_eq!(order, [("blocks", "uid-task-1", "uid-task-3"), ("blocks", "uid-task-2", "uid-task-1"), ("copied-from", "uid-task-1", "uid-task-2")]);
+        assert_eq!(
+            order,
+            [
+                ("blocks", "uid-task-1", "uid-task-2"),
+                ("blocks", "uid-task-1", "uid-task-3"),
+                ("blocks", "uid-task-2", "uid-task-1"),
+                ("copied-from", "uid-task-1", "uid-task-2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_link_of_a_kind_this_build_does_not_know_is_opaque_to_questions_and_changes_alike_even_spelled_as_one_it_knows() {
+        // What a caller could build in Rust; the wire never reads it so.
+        let opaque = link(RelationTag::Unknown("blocks".into()), "uid-task-1", "uid-task-2");
+        let mut b = board(vec![task("task-1"), task("task-2")], vec![opaque.clone()]);
+        let waiting = held(&b, 1);
+        assert!(b.blockers_of(&waiting).is_empty());
+        assert!(b.unblocks(&b.tasks()[0]).is_empty());
+        assert!(!b.set_blockers(&waiting, &[], 9, None), "nothing of a blocker's to take off");
+        assert!(b.set_blockers(&waiting, &["uid-task-1"], 9, Some("lead")));
+        assert_eq!(keys(&b.blockers_of(&waiting)), ["task-1"]);
+        assert!(b.set_blockers(&waiting, &[], 10, None));
+        assert_eq!(b.relations(), [opaque], "it stays through both changes, as it came");
     }
 
     fn family() -> Board {

@@ -61,7 +61,11 @@ fn link_order(a: &TaskRelation, b: &TaskRelation) -> Ordering {
     (a.kind.name(), a.from.as_str(), a.to.as_str()).cmp(&(b.kind.name(), b.from.as_str(), b.to.as_str()))
 }
 
-/// A link by its kind and its `from` end — how the links stand.
+/// A link by its kind and its `from` end — how the links stand. The kind is
+/// read by its wire name, so a kind this build does not know but spelled as
+/// one it knows would stand among them; the questions take only the links
+/// whose tag is the known kind, as every change does, so such a link is as
+/// opaque to the one as to the other.
 fn from_end(link: &TaskRelation) -> (&str, &str) {
     (link.kind.name(), link.from.as_str())
 }
@@ -134,11 +138,11 @@ impl Board {
     }
 
     /// The links of `kind` going out of `uid` — it is their `from`.
-    pub(super) fn links_from(&self, kind: RelationKind, uid: &str) -> &[TaskRelation] {
+    pub(super) fn links_from<'a>(&'a self, kind: RelationKind, uid: &str) -> impl Iterator<Item = &'a TaskRelation> + 'a {
         let key = (kind.name(), uid);
         let start = self.relations.partition_point(|link| from_end(link) < key);
         let len = self.relations[start..].partition_point(|link| from_end(link) == key);
-        &self.relations[start..start + len]
+        self.relations[start..start + len].iter().filter(move |link| link.kind.known() == Some(kind))
     }
 
     /// The links of `kind` coming into `uid` — it is their `to`.
@@ -147,7 +151,7 @@ impl Board {
         let key = (kind.name(), uid);
         let start = order.partition_point(|&at| to_end(&self.relations[at]) < key);
         let len = order[start..].partition_point(|&at| to_end(&self.relations[at]) == key);
-        order[start..start + len].iter().map(move |&at| &self.relations[at])
+        order[start..start + len].iter().map(move |&at| &self.relations[at]).filter(move |link| link.kind.known() == Some(kind))
     }
 
     /// Puts `relations` in place of the board's own, in the board's order.
@@ -304,6 +308,23 @@ mod tests {
     use super::super::relations::Source;
     use super::super::support::{blocks, board, epic, in_status, keys, relation, task};
     use super::*;
+
+    #[test]
+    fn a_task_is_found_by_its_key_whatever_its_uid_and_after_the_board_changed() {
+        let mut b = board(
+            vec![
+                Task { uid: "zz".into(), ..task("task-1") },
+                Task { uid: "aa".into(), team_id: "team-2".into(), ..task("task-2") },
+                Task { uid: "mm".into(), ..task("task-10") },
+            ],
+            vec![],
+        );
+        let uid_of = |b: &Board, id: &str| b.find(id).map(|task| task.uid.clone());
+        assert_eq!([uid_of(&b, "task-1"), uid_of(&b, "task-2"), uid_of(&b, "task-10")], [Some("zz".into()), Some("aa".into()), Some("mm".into())]);
+        assert_eq!(uid_of(&b, "task-3"), None);
+        assert!(b.keep_teams(&BTreeSet::from(["team-1"])));
+        assert_eq!([uid_of(&b, "task-1"), uid_of(&b, "task-2"), uid_of(&b, "task-10")], [Some("zz".into()), None, Some("mm".into())]);
+    }
 
     #[test]
     fn a_task_is_issuable_in_todo_with_every_blocker_resolved() {
