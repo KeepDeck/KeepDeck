@@ -1,0 +1,345 @@
+// @vitest-environment happy-dom
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { RawArgs } from "../../domain/commands";
+import { useHost } from "../../testing/host/host";
+import { deckOnDisk, startDeck, type Answer, type Deck } from "../../testing/host/deck";
+import { recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
+
+/** Commands as one agent calls them. */
+type Ask = (id: string, args: RawArgs) => Promise<Answer>;
+
+/**
+ * The team's task board, end to end on the app itself: every call is an
+ * agent's, sent from its pane through the deck's MCP socket to the page's
+ * command registry, and the board it reads and writes is the one the app
+ * keeps in its store. What a call did is read back through the board's own
+ * commands, the way an agent reads it — and, once, after the app crashed
+ * and came back. These scenarios pin the board as it works today, before
+ * its rules move: they have to pass unchanged once they have.
+ */
+describe("the task board, on the host", () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  const open = async () => (deck = await startDeck(host()));
+  const asAgent = (d: Deck, paneId: string): Ask => (id, args) => d.ask(paneId, id, args);
+
+  /** What a command answered, when it was carried out. */
+  function answered(result: Answer): Record<string, unknown> {
+    if (!result.ok) throw new Error(`refused: ${result.error.message}`);
+    return recordOf(result.value, "the answer");
+  }
+  /** That a command was refused. */
+  function refused(result: Answer): void {
+    if (result.ok) throw new Error(`carried out: ${JSON.stringify(result.value)}`);
+  }
+  /** Put a task on the board; its id. */
+  async function create(ask: Ask, args: RawArgs): Promise<string> {
+    const made = answered(await ask("task.create", args));
+    expect(made.saved).toBe(true);
+    return stringOf(made.id, "the new task's id");
+  }
+  /** One task as task.get reads it. */
+  async function get(ask: Ask, id: string): Promise<Record<string, unknown>> {
+    return recordOf(answered(await ask("task.get", { id })).task, `${id} as task.get reads it`);
+  }
+  /** A task's change log, oldest first. */
+  async function log(ask: Ask, id: string, field?: string): Promise<Record<string, unknown>[]> {
+    return recordsOf(answered(await ask("task.history", { id, ...(field === undefined ? {} : { field }) })).log, `${id}'s log`);
+  }
+  /** Move a task, as `ask`; the answer. */
+  async function move(ask: Ask, id: string, status: string): Promise<Record<string, unknown>> {
+    const moved = answered(await ask("task.update", { id, status }));
+    expect(moved).toMatchObject({ id, status, saved: true });
+    return moved;
+  }
+  /** Take a task through the ladder to done: its assignee works it and
+   * hands it in, the lead accepts it. */
+  async function finish(lead: Ask, assignee: Ask, id: string): Promise<void> {
+    await move(assignee, id, "in-progress");
+    await move(assignee, id, "review");
+    await move(lead, id, "done");
+  }
+
+  /** A team on the root with its lead and one working role, both up and
+   * bound, the board on. */
+  async function team(d: Deck) {
+    const { ws, paneId: lead } = await d.agentUp();
+    const teamId = d.pane(lead).team?.teamId ?? "";
+    const impl = await d.memberUp(teamId, "impl-1");
+    await d.tasksOn();
+    return { ws, teamId, leadPane: lead, implPane: impl, lead: asAgent(d, lead), impl: asAgent(d, impl) };
+  }
+
+  it("task.create puts a task on the board as the lead filled it in, and task.duplicate copies it as a fresh task linked to its source", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const made = answered(await lead("task.create", { title: "Write the parser", body: "Tokens first.", assignee: "impl-1", priority: "high", labels: "parser" }));
+    expect(made).toMatchObject({ status: "todo", priority: "high", assignee: "impl-1", saved: true });
+    const id = stringOf(made.id, "the new task's id");
+    expect(await get(lead, id)).toMatchObject({
+      id,
+      title: "Write the parser",
+      body: "Tokens first.",
+      status: "todo",
+      priority: "high",
+      assignee: "impl-1",
+      author: "lead",
+      labels: ["parser"],
+      issuable: true,
+      comments: [],
+      copiedFrom: null,
+      copies: [],
+    });
+
+    const copied = answered(await lead("task.duplicate", { id }));
+    expect(copied).toMatchObject({ copiedFrom: id, status: "todo", priority: "high", saved: true });
+    const copy = stringOf(copied.id, "the copy's id");
+    expect(copy).not.toBe(id);
+    // The same work, held by no one, its thread its own.
+    expect(await get(lead, copy)).toMatchObject({ title: "Write the parser", body: "Tokens first.", priority: "high", labels: ["parser"], assignee: null, comments: [], copiedFrom: id });
+    expect(await get(lead, id)).toMatchObject({ copies: [copy] });
+    expect(await log(lead, copy)).toContainEqual(expect.objectContaining({ field: "copiedFrom", now: id }));
+    expect(await log(lead, id)).toContainEqual(expect.objectContaining({ field: "copiedTo", now: copy }));
+
+    // A working role puts work on the board for itself or the pool, at the
+    // normal priority — whom it goes to and how urgently is the lead's.
+    expect(answered(await impl("task.create", { title: "Note a gap", assignee: "impl-1" }))).toMatchObject({ assignee: "impl-1", priority: "normal", saved: true });
+    refused(await impl("task.create", { title: "Rush it", priority: "high" }));
+    refused(await impl("task.create", { title: "For the lead", assignee: "lead" }));
+    expect(answered(await lead("task.list", { status: "todo" }))).toMatchObject({ count: 3 });
+  });
+
+  it("moves a task along its statuses: its assignee works it, the lead accepts or cancels it, and a move that is not the caller's is refused", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const id = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    expect(await move(impl, id, "in-progress")).toMatchObject({ changed: ["status"] });
+    // Off the ladder for anyone: work is accepted from review.
+    refused(await impl("task.update", { id, status: "done" }));
+    await move(impl, id, "review");
+    // Accepting it is the lead's.
+    refused(await impl("task.update", { id, status: "done" }));
+    expect(await get(lead, id)).toMatchObject({ status: "review" });
+    await move(lead, id, "done");
+    expect(await log(lead, id, "status")).toEqual([
+      expect.objectContaining({ from: "impl-1", was: "todo", now: "in-progress" }),
+      expect.objectContaining({ from: "impl-1", was: "in-progress", now: "review" }),
+      expect.objectContaining({ from: "lead", was: "review", now: "done" }),
+    ]);
+
+    // A pool task is taken by whoever starts it.
+    const pool = await create(lead, { title: "Tidy the logs" });
+    expect(await move(impl, pool, "in-progress")).toMatchObject({ assignee: "impl-1", changed: ["status", "assignee"] });
+
+    // Another's task, and the team's queue — who holds what, how urgent,
+    // what is dropped — are not a working role's.
+    const leads = await create(lead, { title: "Plan the release", assignee: "lead" });
+    refused(await impl("task.update", { id: leads, status: "in-progress" }));
+    refused(await impl("task.update", { id: leads, assignee: "impl-1" }));
+    refused(await impl("task.update", { id: pool, priority: "high" }));
+    refused(await impl("task.update", { id: leads, status: "cancelled" }));
+    expect(await get(lead, leads)).toMatchObject({ status: "todo", assignee: "lead", priority: "normal" });
+    expect(await get(lead, pool)).toMatchObject({ status: "in-progress", priority: "normal" });
+    await move(lead, leads, "cancelled");
+  });
+
+  it("a task waits on its blockers: not issuable and not started until each is done or cancelled", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const first = await create(lead, { title: "Define the schema", assignee: "impl-1" });
+    const dropped = await create(lead, { title: "Ask the vendor", assignee: "impl-1" });
+    const then = await create(lead, { title: "Migrate the rows", assignee: "impl-1", blockedBy: `${first},${dropped}` });
+    expect(await get(lead, then)).toMatchObject({
+      issuable: false,
+      blockedBy: [first, dropped],
+      blockers: [
+        { id: first, status: "todo" },
+        { id: dropped, status: "todo" },
+      ],
+    });
+    expect(await get(lead, first)).toMatchObject({ issuable: true, unblocks: [then] });
+    const rows = recordsOf(answered(await impl("task.list", { status: "todo", assignee: "impl-1" })).tasks, "impl-1's todo");
+    expect(rows.map((row) => [row.id, row.issuable])).toEqual([
+      [first, true],
+      [dropped, true],
+      [then, false],
+    ]);
+
+    refused(await impl("task.update", { id: then, status: "in-progress" }));
+    await finish(lead, impl, first);
+    // One blocker still open holds it.
+    refused(await impl("task.update", { id: then, status: "in-progress" }));
+    expect(await get(lead, then)).toMatchObject({ status: "todo", issuable: false });
+    // A cancelled one holds nothing.
+    await move(lead, dropped, "cancelled");
+    expect(await get(lead, then)).toMatchObject({
+      issuable: true,
+      blockers: [
+        { id: first, status: "done" },
+        { id: dropped, status: "cancelled" },
+      ],
+    });
+    await move(impl, then, "in-progress");
+
+    // Who waits on what is the lead's to say.
+    const later = await create(lead, { title: "Report on it", assignee: "impl-1" });
+    refused(await impl("task.update", { id: later, blockedBy: then }));
+    expect(answered(await lead("task.update", { id: later, blockedBy: then }))).toMatchObject({ changed: ["blockedBy"], saved: true });
+    expect(await get(lead, later)).toMatchObject({ blockedBy: [then], issuable: false });
+  });
+
+  it("an epic counts its tasks' progress, and closes only once every task under it is closed", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const epic = await create(lead, { title: "Ship the importer", kind: "epic" });
+    const one = await create(lead, { title: "Read the files", parent: epic, assignee: "impl-1" });
+    const two = await create(lead, { title: "Write the rows", parent: epic });
+    expect(await get(lead, epic)).toMatchObject({ kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } });
+    expect(await get(lead, one)).toMatchObject({ parent: { id: epic, title: "Ship the importer" } });
+    const under = recordsOf(answered(await lead("task.list", { status: "todo", parent: epic })).tasks, "the epic's tasks");
+    expect(under.map((row) => [row.id, row.parent])).toEqual([
+      [one, epic],
+      [two, epic],
+    ]);
+    const epics = recordsOf(answered(await lead("task.list", { status: "todo", kind: "epic" })).tasks, "the epics");
+    expect(epics).toEqual([expect.objectContaining({ id: epic, kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } })]);
+
+    await move(lead, epic, "review");
+    // Open work under it holds it open.
+    refused(await lead("task.update", { id: epic, status: "done" }));
+    await finish(lead, impl, one);
+    expect(await get(lead, epic)).toMatchObject({ status: "review", progress: { done: 1, open: 1, cancelled: 0 } });
+    refused(await lead("task.update", { id: epic, status: "done" }));
+    await move(lead, two, "cancelled");
+    await move(lead, epic, "done");
+    expect(await get(lead, epic)).toMatchObject({ status: "done", progress: { done: 1, open: 0, cancelled: 1 } });
+
+    // A closed epic holds no open work: its task reopens after it does.
+    refused(await lead("task.update", { id: two, status: "todo" }));
+    refused(await lead("task.create", { title: "One more", parent: epic }));
+    await move(lead, epic, "todo");
+    await move(lead, two, "todo");
+    expect(await get(lead, epic)).toMatchObject({ progress: { done: 1, open: 1, cancelled: 0 } });
+  });
+
+  it("task.transfer hands a task to another team: the same task, unassigned and back in todo, on their board and off this one", async () => {
+    const d = await open();
+    const { teamId, lead, impl } = await team(d);
+    const cwd = join(host().work, "two");
+    mkdirSync(cwd, { recursive: true });
+    const two = await d.teamUp("two", { kind: "existing", cwd });
+    const theirs = asAgent(d, await d.memberUp(two, "lead"));
+    const ours = (d.workspace().teams ?? []).find((candidate) => candidate.id === teamId)?.name ?? "";
+
+    const id = await create(lead, { title: "Port the client", body: "Their API.", assignee: "impl-1", labels: "client" });
+    await move(impl, id, "in-progress");
+    answered(await lead("task.comment", { id, body: "They own the client now." }));
+    // Handing work to another team is whoever hands out work's.
+    refused(await impl("task.transfer", { id, to: "two" }));
+    expect(answered(await lead("task.transfer", { id, to: "two" }))).toMatchObject({ id, team: "two", saved: true });
+
+    refused(await lead("task.get", { id }));
+    expect(answered(await lead("task.list", { status: "todo,in-progress" }))).toMatchObject({ count: 0 });
+    expect(await get(theirs, id)).toMatchObject({
+      id,
+      title: "Port the client",
+      body: "Their API.",
+      labels: ["client"],
+      status: "todo",
+      assignee: null,
+      comments: [expect.objectContaining({ from: "lead", body: "They own the client now." })],
+    });
+    expect(await log(theirs, id)).toContainEqual(expect.objectContaining({ field: "transferred", was: ours, now: "two" }));
+
+    // Closed work stays where it was closed.
+    const closed = await create(theirs, { title: "Old work" });
+    await move(theirs, closed, "cancelled");
+    refused(await theirs("task.transfer", { id: closed, to: ours }));
+    expect(await get(theirs, closed)).toMatchObject({ status: "cancelled" });
+  });
+
+  it("a task keeps its thread and its past: comments in order, every change in its log, each brief it had, and what changed since a mark", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const id = await create(lead, { title: "Profile the startup", body: "Measure it.", assignee: "impl-1" });
+    const other = await create(lead, { title: "Something else" });
+    const mark = answered(await lead("task.get", { id: other })).rev;
+
+    expect(answered(await impl("task.comment", { id, body: "The tokenizer dominates." }))).toMatchObject({ id, n: 1, saved: true });
+    expect(answered(await lead("task.comment", { id, body: "Cache it." }))).toMatchObject({ id, n: 2, saved: true });
+    expect(answered(await lead("task.update", { id, body: "Measure it, then cache the tokens." }))).toMatchObject({ changed: ["body"], saved: true });
+    await move(impl, id, "in-progress");
+
+    expect(await get(lead, id)).toMatchObject({
+      body: "Measure it, then cache the tokens.",
+      bodyV: 2,
+      comments: [
+        expect.objectContaining({ n: 1, from: "impl-1", body: "The tokenizer dominates." }),
+        expect.objectContaining({ n: 2, from: "lead", body: "Cache it." }),
+      ],
+      more: { comments: 2, history: 2, briefVersions: 1 },
+    });
+    expect(await log(lead, id)).toEqual([
+      expect.objectContaining({ from: "lead", field: "body", was: "1", now: "2" }),
+      expect.objectContaining({ from: "impl-1", field: "status", was: "todo", now: "in-progress" }),
+    ]);
+    expect(answered(await lead("task.history", { id, kind: "briefs" }))).toMatchObject({ current: 2, briefs: [{ v: 1, body: "Measure it." }] });
+
+    // What changed since the mark: this task, and nothing else.
+    const since = recordsOf(answered(await lead("task.since", { since: String(mark) })).tasks, "what changed");
+    expect(since).toEqual([expect.objectContaining({ id, changed: expect.objectContaining({ comments: 2 }) })]);
+    // Found by the words of its thread.
+    const hits = recordsOf(answered(await lead("task.search", { query: "tokenizer" })).hits, "the hits");
+    expect(hits).toEqual([expect.objectContaining({ id, matched: "comment 1" })]);
+
+    // Closed, its thread is read from its history.
+    await move(impl, id, "review");
+    await move(lead, id, "done");
+    expect(await get(lead, id)).not.toHaveProperty("comments");
+    expect(recordsOf(answered(await lead("task.history", { id, kind: "comments" })).comments, "its comments").map((comment) => comment.n)).toEqual([1, 2]);
+  });
+
+  it("what a command answered as saved is on disk: the board is all there after the app crashes and comes back", async () => {
+    const first = await open();
+    const { leadPane, implPane, lead, impl } = await team(first);
+    const epic = await create(lead, { title: "Ship the importer", kind: "epic" });
+    const work = await create(lead, { title: "Read the files", parent: epic, assignee: "impl-1", labels: "io" });
+    const waits = await create(lead, { title: "Write the rows", parent: epic, blockedBy: work });
+    await move(impl, work, "in-progress");
+    expect(answered(await impl("task.comment", { id: work, body: "Halfway." }))).toMatchObject({ saved: true });
+    const before = {
+      epic: await get(lead, epic),
+      work: await get(lead, work),
+      waits: await get(lead, waits),
+    };
+    const settingsOnDisk = () => {
+      const file = join(host().home, "settings.json");
+      return existsSync(file) ? readFileSync(file, "utf8") : "";
+    };
+    await host().until("the deck and the board's switch are on disk", () => [leadPane, implPane].every((paneId) => deckOnDisk(host()).includes(`"id":"${paneId}"`)) && settingsOnDisk().includes('"tasks":true'), 15_000);
+    first.dispose();
+    deck = null;
+    await host().relaunch("crash");
+
+    const d = await open();
+    await d.tasksOn();
+    await d.upAndBound(leadPane);
+    const again = asAgent(d, leadPane);
+    // Read back whole, its times and counts included: nothing changed it since.
+    expect(await get(again, epic)).toEqual(before.epic);
+    expect(await get(again, work)).toEqual(before.work);
+    expect(await get(again, waits)).toEqual(before.waits);
+    expect(await log(again, work)).toContainEqual(expect.objectContaining({ from: "impl-1", field: "status", now: "in-progress" }));
+    // A key is never minted twice.
+    const next = await create(again, { title: "After the crash" });
+    expect([epic, work, waits]).not.toContain(next);
+  });
+});

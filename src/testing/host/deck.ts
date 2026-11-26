@@ -165,6 +165,9 @@ export interface Deck {
   gitRepo(): void;
   /** Change settings as the settings page does. */
   updateSettings(patch: Partial<Settings>): void;
+  /** Turn the task board on as the settings page does, and wait until the
+   * deck offers its agents the board's commands. */
+  tasksOn(): Promise<void>;
   /** A stub agent run outside the deck, holding `sessionId` as a CLI's own
    * interactive run would — in its registry while it runs; ended by the
    * answer. */
@@ -327,6 +330,12 @@ export interface DeckStart {
   waitForPlugins?: boolean;
 }
 
+/** The MCP calls the deck's agents were cued to make: each one's JSON-RPC
+ * id, so its answer is told apart in the pane's output — counted across the
+ * app's launches, since a pane's output keeps what its earlier launches
+ * printed. */
+let mcpCalls = 0;
+
 /** Start the page's runtime on `host`, and wait for the machine to open and
  * the stub plugin to be active — its stub agent told `told` from the first
  * plan on (a launch's boot resumes are planned before this answers). */
@@ -383,9 +392,6 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
 
   /** The stub agents run outside the deck, ended with it. */
   const outside: ChildProcess[] = [];
-  /** The MCP calls the deck's agents were cued to make: each one's JSON-RPC
-   * id, so its answer is told apart in the pane's output. */
-  let mcpCalls = 0;
   const workspace = (): Workspace => {
     const ws = runtime.deckStore.getSnapshot().workspaces[0];
     if (!ws) throw new Error("no workspace on the deck");
@@ -602,6 +608,10 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       rows: 24,
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
+    async tasksOn() {
+      settings.updateSettings({ tasks: true });
+      await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);
+    },
     async ask(paneId, id, args) {
       await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
       const call = ++mcpCalls;
