@@ -129,6 +129,22 @@ pub fn measure(field: CappedField, text: &str) -> Measure {
     Measure { kept: length, cap: field.cap(), problem: problem(field, &kept, length) }
 }
 
+/// What a person typing a label is told of it: the label as the board would
+/// keep it, and what it would be refused for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct LabelMeasure {
+    pub kept: String,
+    pub problem: Option<TaskRefusal>,
+}
+
+/// The label kept once, and judged by what was kept.
+pub fn measure_label(raw: &str) -> LabelMeasure {
+    let kept = normalize_label(raw);
+    let problem = label_problem(&kept);
+    LabelMeasure { kept, problem }
+}
+
 /// What is wrong with a title, or nothing.
 pub fn title_problem(title: &str) -> Option<TaskRefusal> {
     measure(CappedField::Title, title).problem
@@ -258,6 +274,13 @@ mod tests {
         let long = measure(CappedField::Body, &"x".repeat(BODY_MAX + 2));
         assert_eq!((long.kept, long.cap), (BODY_MAX + 2, BODY_MAX));
         assert!(matches!(long.problem, Some(TaskRefusal::FieldCap { .. })));
+    }
+
+    #[test]
+    fn a_label_measure_tells_the_label_kept_and_the_refusal_to_come() {
+        assert_eq!(measure_label("  Copy Edit "), LabelMeasure { kept: "copy-edit".into(), problem: None });
+        assert_eq!(measure_label(" - "), LabelMeasure { kept: String::new(), problem: Some(TaskRefusal::BadLabel { label: String::new(), max: LABEL_MAX }) });
+        assert_eq!(measure_label("a/b").problem, Some(TaskRefusal::BadLabel { label: "a/b".into(), max: LABEL_MAX }), "judged as the change judges it");
     }
 
     #[test]

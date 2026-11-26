@@ -84,6 +84,22 @@ pub fn epic_candidates<'a>(board: &'a Board, task: Joining<'_>) -> Vec<&'a Arc<T
         .collect()
 }
 
+/// The tasks that could be put under `epic` now — its team's, under no epic,
+/// that the parent rule admits — in board order: what the epic's "add a
+/// task" offers, so it never offers what the change refuses.
+pub fn epic_task_candidates<'a>(board: &'a Board, epic: &Task) -> Vec<&'a Arc<Task>> {
+    board.tasks_of_team(&epic.team_id).filter(|task| joins(board, task, epic)).collect()
+}
+
+/// Whether any task could be put under `epic` now — stopping at the first.
+pub fn has_epic_task_candidate(board: &Board, epic: &Task) -> bool {
+    board.tasks_of_team(&epic.team_id).any(|task| joins(board, task, epic))
+}
+
+fn joins(board: &Board, task: &Task, epic: &Task) -> bool {
+    board.epic_of(task).is_none() && parent_problem(board, Joining::from(task), &epic.id, &[]).is_none()
+}
+
 /// What a status move breaks of the family, or nothing: an epic does not
 /// close while work under it is open, and a closed task does not reopen
 /// under a closed epic.
@@ -153,6 +169,26 @@ mod tests {
         // A task being made is under none yet.
         let made = Joining { kind: TaskKind::Task, team_id: "team-1", status: TaskStatus::Todo, uid: None };
         assert_eq!(epic_candidates(&b, made).iter().map(|epic| epic.id.as_str()).collect::<Vec<_>>(), ["task-1"]);
+    }
+
+    #[test]
+    fn an_epic_s_picker_offers_the_tasks_that_could_go_under_it_now() {
+        let b = family(TaskStatus::InProgress, TaskStatus::Todo);
+        let ids = |id: &str| keys_of(epic_task_candidates(&b, at(&b, id)));
+        // Not task-2 or task-3, already under it; not task-1, an epic; not
+        // another team's.
+        assert_eq!(ids("task-1"), ["task-4"]);
+        assert!(has_epic_task_candidate(&b, at(&b, "task-1")));
+        // Open work enters no closed epic.
+        assert!(ids("task-6").is_empty());
+        assert!(!has_epic_task_candidate(&b, at(&b, "task-6")));
+        // Closed work under no epic may.
+        let closed = board(vec![Task { status: TaskStatus::Done, ..epic("task-1") }, in_status("task-2", TaskStatus::Done), task("task-3")], vec![]);
+        assert_eq!(keys_of(epic_task_candidates(&closed, at(&closed, "task-1"))), ["task-2"]);
+        // A task already under another epic is not offered.
+        let other = board(vec![epic("task-1"), epic("task-2"), task("task-3")], vec![relation(RelationKind::ChildOf, "task-3", "task-2")]);
+        assert!(epic_task_candidates(&other, at(&other, "task-1")).is_empty());
+        assert!(!has_epic_task_candidate(&other, at(&other, "task-1")));
     }
 
     #[test]

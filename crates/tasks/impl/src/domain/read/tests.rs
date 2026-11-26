@@ -1,0 +1,260 @@
+use std::collections::BTreeMap;
+
+use serde_json::to_value;
+
+use super::super::model::{RelationKind, RelationTag, TaskField};
+use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, no_team, peer1, relation, stranger, task};
+use super::*;
+
+fn comment(n: u64, at: i64) -> TaskComment {
+    TaskComment { n, at, from: "lead".into(), body: format!("comment {n}") }
+}
+
+fn entry(at: i64, field: TaskField) -> TaskLogEntry {
+    TaskLogEntry { at, from: "lead".into(), field: LogField::Field(field), was: None, now: None }
+}
+
+fn another_team(id: &str) -> Task {
+    Task { team_id: "team-2".into(), ..task(id) }
+}
+
+fn any() -> Filters {
+    Filters::default()
+}
+
+#[test]
+fn a_task_is_read_by_its_key_by_a_caller_on_its_team() {
+    let b = board(vec![task("task-1"), another_team("task-2")], vec![]);
+    assert_eq!(visible(&b, &impl1(), "task-1").map(|task| task.id.as_str()), Ok("task-1"));
+    assert_eq!(visible(&b, &impl1(), "task-9").unwrap_err(), ReadRefusal::UnknownTask { id: "task-9".into() });
+    assert_eq!(visible(&b, &impl1(), "task-2").unwrap_err(), ReadRefusal::Task { refusal: TaskRefusal::NotOnTeam });
+    assert_eq!(visible(&b, &no_team(), "task-1").unwrap_err(), TaskRefusal::NotAnAgentOnATeam.into());
+    assert!(visible(&b, &Actor::User, "task-2").is_ok(), "the person reads every team's");
+}
+
+#[test]
+fn a_row_shows_a_task_s_standing_and_says_what_only_some_tasks_have_only_where_they_have_it() {
+    let busy = Task {
+        assignee: Some("impl-1".into()),
+        body: "the brief".into(),
+        labels: vec!["ui".into()],
+        artifacts: vec!["a".into(), "b".into()],
+        comments: vec![comment(1, 2_000)],
+        ..task("task-2")
+    };
+    let b = board(
+        vec![epic("task-1"), busy, in_status("task-3", TaskStatus::Done), task("task-4")],
+        vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-3", "task-1"), blocks("task-4", "task-2")],
+    );
+    let work = row(&b, b.find("task-2").unwrap());
+    assert_eq!((work.kind, work.progress, work.parent.as_deref()), (None, None, Some("task-1")));
+    assert_eq!((work.blocked_by.as_slice(), work.issuable, work.artifacts), (["task-4".to_string()].as_slice(), false, 2));
+    assert_eq!((work.assignee.as_deref(), work.labels.as_slice()), (Some("impl-1"), ["ui".to_string()].as_slice()));
+    assert_eq!(work.more, More { comments: 1, history: 0, brief_versions: 0 });
+    let wire = to_value(&work).unwrap();
+    for hidden in ["uid", "body", "comments", "kind", "progress"] {
+        assert!(wire.get(hidden).is_none(), "{hidden} is not a work task's row's");
+    }
+    let whole = row(&b, b.find("task-1").unwrap());
+    assert_eq!((whole.kind, whole.progress), (Some(TaskKind::Epic), Some(EpicProgress { done: 1, open: 1, cancelled: 0 })));
+    assert!(to_value(&whole).unwrap().get("parent").is_none(), "under no epic, it names none");
+}
+
+#[test]
+fn a_task_whole_shows_its_thread_only_while_it_is_open_and_never_its_uid() {
+    let open = Task {
+        body: "new".into(),
+        body_v: 2,
+        briefs: vec![TaskBrief { v: 1, body: "old".into() }],
+        comments: vec![comment(1, 2_000)],
+        log: vec![entry(2_000, TaskField::Body)],
+        ..task("task-2")
+    };
+    let b = board(
+        vec![
+            Task { title: "The epic".into(), ..epic("task-1") },
+            open,
+            in_status("task-3", TaskStatus::Done),
+            Task { comments: vec![comment(1, 2_000)], ..in_status("task-4", TaskStatus::Done) },
+            task("task-5"),
+        ],
+        vec![
+            relation(RelationKind::ChildOf, "task-2", "task-1"),
+            blocks("task-3", "task-2"),
+            blocks("task-2", "task-5"),
+            relation(RelationKind::CopiedFrom, "task-5", "task-2"),
+            link(RelationTag::Known(RelationKind::CopiedFrom), "uid-task-4", "uid-gone"),
+        ],
+    );
+    let whole = full(&b, b.find("task-2").unwrap());
+    assert_eq!(whole.parent, Some(Parent { id: "task-1".into(), title: "The epic".into() }));
+    assert_eq!(whole.blockers, [Blocker { id: "task-3".into(), status: TaskStatus::Done }]);
+    assert_eq!(whole.blocked_by, ["task-3"]);
+    assert!(whole.issuable, "its one blocker is done");
+    assert_eq!((whole.unblocks.as_slice(), whole.copies.as_slice(), &whole.copied_from), (["task-5".to_string()].as_slice(), ["task-5".to_string()].as_slice(), &None));
+    assert_eq!(whole.comments.as_ref().map(Vec::len), Some(1), "open: its thread is there");
+    assert_eq!(whole.more, More { comments: 1, history: 1, brief_versions: 1 });
+    assert_eq!(whole.progress, None);
+    let wire = to_value(&whole).unwrap();
+    for hidden in ["uid", "log", "briefs"] {
+        assert!(wire.get(hidden).is_none(), "{hidden} is not a task whole's");
+    }
+    assert_eq!((wire["body"].as_str(), wire["bodyV"].as_u64()), (Some("new"), Some(2)));
+    let closed = full(&b, b.find("task-4").unwrap());
+    assert_eq!(closed.comments, None, "a closed task's thread is its past's");
+    assert!(to_value(&closed).unwrap().get("comments").is_none());
+    assert_eq!(closed.copied_from, Some(CopySource::Gone));
+    assert_eq!(full(&b, b.find("task-5").unwrap()).copied_from, Some(CopySource::Task { id: "task-2".into() }));
+    assert_eq!(full(&b, b.find("task-1").unwrap()).progress, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
+}
+
+#[test]
+fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
+    let held = Task { assignee: Some("impl-1".into()), priority: TaskPriority::High, labels: vec!["copy-edit".into()], ..task("task-2") };
+    let b = board(vec![epic("task-1"), held, in_status("task-3", TaskStatus::Done), another_team("task-4")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
+    let ids = |filters: Filters| list(&b, &impl1(), "team-1", &filters).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(ids(any()), ["task-1", "task-2", "task-3"], "its team's, in board order");
+    assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Done]), ..any() }), ["task-3"]);
+    assert_eq!(ids(Filters { assignee: Some(Holder::Role("impl-1".into())), ..any() }), ["task-2"]);
+    assert_eq!(ids(Filters { assignee: Some(Holder::Pool), ..any() }), ["task-1", "task-3"]);
+    assert_eq!(ids(Filters { priority: Some(TaskPriority::High), ..any() }), ["task-2"]);
+    assert_eq!(ids(Filters { label: Some(" Copy Edit".into()), ..any() }), ["task-2"], "a label is matched as the board keeps it");
+    assert_eq!(ids(Filters { kind: Some(TaskKind::Epic), ..any() }), ["task-1"]);
+    assert_eq!(ids(Filters { parent: Some(Under::Epic("task-1".into())), ..any() }), ["task-2"]);
+    assert_eq!(ids(Filters { parent: Some(Under::NoEpic), ..any() }), ["task-1", "task-3"]);
+    assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Todo]), assignee: Some(Holder::Pool), ..any() }), ["task-1"], "every filter at once");
+    assert_eq!(list(&b, &impl1(), "team-1", &Filters { label: Some(" _ ".into()), ..any() }), Err(ReadRefusal::NotALabel { label: " _ ".into() }));
+    assert_eq!(list(&b, &stranger(), "team-1", &any()), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(list(&b, &Actor::User, "team-2", &any()).unwrap().len(), 1, "the person names the team");
+}
+
+#[test]
+fn a_brief_counts_the_open_work_in_ladder_order_and_lists_what_waits_on_a_decision() {
+    let b = board(
+        vec![
+            in_status("task-1", TaskStatus::Blocked),
+            Task { priority: TaskPriority::High, ..in_status("task-2", TaskStatus::Review) },
+            in_status("task-3", TaskStatus::Done),
+            task("task-4"),
+            Task { team_id: "team-2".into(), ..in_status("task-5", TaskStatus::Review) },
+        ],
+        vec![],
+    );
+    let told = brief(&b, &lead(), "team-1").unwrap();
+    assert_eq!(serde_json::to_string(&told.board).unwrap(), r#"{"backlog":0,"todo":1,"in-progress":0,"blocked":1,"review":1}"#);
+    assert_eq!(told.waiting_on_you.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["task-2", "task-1"], "most urgent first");
+    assert!(brief(&b, &peer1(), "team-1").is_ok(), "a peer hands out work too");
+    assert!(brief(&b, &Actor::User, "team-1").is_ok());
+    assert_eq!(brief(&b, &impl1(), "team-1"), Err(ReadRefusal::HandsOutNoWork));
+    assert_eq!(brief(&b, &stranger(), "team-1"), Err(TaskRefusal::NotOnTeam.into()), "the team is asked first");
+}
+
+#[test]
+fn a_task_s_past_is_read_one_part_at_a_time_and_its_log_by_a_field() {
+    let past = Task {
+        log: vec![entry(1, TaskField::Status), entry(2, TaskField::Title), entry(3, TaskField::Status)],
+        comments: vec![comment(1, 2_000)],
+        briefs: vec![TaskBrief { v: 1, body: "old".into() }],
+        body_v: 2,
+        ..in_status("task-1", TaskStatus::Done)
+    };
+    let b = board(vec![past, another_team("task-2")], vec![]);
+    let read = |past: Past| history(&b, &impl1(), "task-1", past).unwrap();
+    let TaskPast::Log { log, .. } = read(Past::Log { field: Some(LogField::Field(TaskField::Status)) }) else { panic!("a log") };
+    assert_eq!(log.iter().map(|entry| entry.at).collect::<Vec<_>>(), [1, 3]);
+    let TaskPast::Log { log, more, .. } = read(Past::Log { field: None }) else { panic!("a log") };
+    assert_eq!((log.len(), more), (3, More { comments: 1, history: 3, brief_versions: 1 }));
+    let TaskPast::Comments { comments, .. } = read(Past::Comments) else { panic!("comments") };
+    assert_eq!(comments.len(), 1, "a closed task's thread is read here");
+    assert_eq!(read(Past::Briefs), TaskPast::Briefs { id: "task-1".into(), current: 2, briefs: vec![TaskBrief { v: 1, body: "old".into() }], more });
+    assert_eq!(history(&b, &impl1(), "task-2", Past::Comments), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(history(&b, &impl1(), "task-9", Past::Comments), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+}
+
+#[test]
+fn what_changed_since_a_revision_is_read_off_where_each_part_landed() {
+    let log = vec![entry(1, TaskField::Status), entry(2, TaskField::Status), entry(3, TaskField::Title), entry(4, TaskField::Status), entry(5, TaskField::Labels)];
+    let changed = Task { comments: vec![comment(1, 10), comment(2, 20)], log, ..task("task-1") };
+    // The last log entry has no landing known: it is not counted.
+    let landing = Landing { created: 3, rev: 9, comments: vec![4, 8], log: vec![4, 6, 8, 9] };
+    let fields = |fields: &[TaskField]| fields.iter().map(|field| LogField::Field(*field)).collect::<Vec<_>>();
+    assert_eq!(
+        change_since(&changed, Mark::Rev(5), Some(&landing)),
+        Some(ChangedSince { new: false, comments: 1, fields: fields(&[TaskField::Status, TaskField::Title]) }),
+        "each field once, in order"
+    );
+    assert_eq!(change_since(&changed, Mark::Rev(2), Some(&landing)).map(|since| since.new), Some(true));
+    assert_eq!(change_since(&changed, Mark::Rev(3), Some(&landing)).map(|since| since.new), Some(false), "made at the mark is not since it");
+    assert_eq!(change_since(&changed, Mark::Rev(9), Some(&landing)), None, "nothing after its last landing");
+    assert_eq!(change_since(&changed, Mark::Rev(0), None), None, "nothing known to have landed");
+}
+
+#[test]
+fn what_changed_since_a_moment_counts_that_moment_and_reads_every_entry() {
+    // The clock stepped back: the last entry is older than the one before.
+    let changed = Task { comments: vec![comment(1, 3_000)], log: vec![entry(5_000, TaskField::Status), entry(2_000, TaskField::Title)], ..task("task-1") };
+    assert_eq!(changed_at(&changed), 5_000, "the latest entry, not the last");
+    assert_eq!(changed_at(&Task { updated: 9_000, ..changed.clone() }), 9_000);
+    assert_eq!(changed_at(&task("task-2")), 1_000, "its making");
+    let status = vec![LogField::Field(TaskField::Status)];
+    assert_eq!(change_since(&changed, Mark::At(5_000), None), Some(ChangedSince { new: false, comments: 0, fields: status.clone() }), "the moment itself counts");
+    assert_eq!(change_since(&changed, Mark::At(5_001), None), None);
+    assert_eq!(change_since(&changed, Mark::At(2_500), None), Some(ChangedSince { new: false, comments: 1, fields: status }));
+    assert_eq!(change_since(&changed, Mark::At(1_000), None).map(|since| since.new), Some(true), "made at the moment, made since it");
+}
+
+#[test]
+fn the_team_s_tasks_changed_since_a_mark_are_listed_with_what_changed() {
+    let b = board(vec![task("task-1"), task("task-2"), another_team("task-3")], vec![]);
+    let landing = |rev| Landing { created: 1, rev, comments: vec![], log: vec![] };
+    let landings = BTreeMap::from([("uid-task-1".to_string(), landing(3)), ("uid-task-2".to_string(), landing(9)), ("uid-task-3".to_string(), landing(9))]);
+    let changed = since(&b, &landings, &impl1(), "team-1", Mark::Rev(5)).unwrap();
+    assert_eq!(changed.iter().map(|since| since.row.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
+    let wire = to_value(&changed[0]).unwrap();
+    assert_eq!((wire["id"].as_str(), wire["changed"]["new"].as_bool()), (Some("task-2"), Some(false)), "a row, with what changed");
+    assert_eq!(since(&b, &landings, &stranger(), "team-1", Mark::Rev(5)), Err(TaskRefusal::NotOnTeam.into()));
+}
+
+#[test]
+fn a_search_keeps_the_store_s_ranking_held_to_the_team_its_filters_and_the_limit() {
+    let b = board(vec![task("task-1"), in_status("task-2", TaskStatus::Done), another_team("task-3"), task("task-4")], vec![]);
+    let found = |uid: &str, comment| Found { uid: uid.into(), comment, snippet: format!("[{uid}]") };
+    let ranked = [found("uid-task-4", Some(2)), found("uid-task-3", None), found("uid-gone", None), found("uid-task-2", None), found("uid-task-1", None)];
+    let ids = |filters: &Filters, limit| hits(&b, &impl1(), "team-1", filters, &ranked, limit).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
+    let hit = |id: &str, matched| (id.to_string(), matched);
+    assert_eq!(ids(&any(), 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief), hit("task-1", Matched::Brief)]);
+    assert_eq!(ids(&Filters { statuses: Some(vec![TaskStatus::Todo]), ..any() }, 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Brief)]);
+    assert_eq!(ids(&any(), 2), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief)], "the limit counts what is kept");
+    let first = &hits(&b, &impl1(), "team-1", &any(), &ranked, 1).unwrap()[0];
+    assert_eq!(first.snippet, "[uid-task-4]");
+    assert_eq!(hits(&b, &stranger(), "team-1", &any(), &ranked, 10), Err(TaskRefusal::NotOnTeam.into()));
+}
+
+#[test]
+fn the_task_a_person_has_open_is_read_with_its_details_and_what_it_could_be_linked_to() {
+    // task-3 → task-1 → task-2: each waits on the one before.
+    let b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-3", "task-1"), blocks("task-1", "task-2")]);
+    let at = |id: &str| b.find(id).unwrap();
+    let details = TaskDetails::of(at("task-2"));
+    assert_eq!((details.uid.as_str(), details.id.as_str()), ("uid-task-2", "task-2"), "the page follows it by uid");
+    // task-2 may still wait on task-3 directly; nothing may wait on it
+    // without a loop.
+    let last = Links::of(&b, at("task-2"));
+    assert_eq!((last.can_add_blocker, last.can_add_dependant), (true, false));
+    assert_eq!(candidates(&b, at("task-2"), Pick::Blockers(BlockerSide::BlockedBy)), ["task-3"]);
+    assert!(candidates(&b, at("task-2"), Pick::Blockers(BlockerSide::Blocks)).is_empty());
+    let first = Links::of(&b, at("task-3"));
+    assert_eq!((first.can_add_blocker, first.can_add_dependant), (false, true));
+    assert_eq!(candidates(&b, at("task-3"), Pick::Blockers(BlockerSide::Blocks)), ["task-2"]);
+    assert!(last.epics.is_empty() && last.admits_task.is_none(), "no epic to go under; no epic itself");
+    assert!(to_value(&last).unwrap().get("admitsTask").is_none());
+
+    let b = board(vec![task("task-1"), task("task-2"), epic("task-3"), Task { status: TaskStatus::Done, ..epic("task-4") }], vec![relation(RelationKind::ChildOf, "task-2", "task-3")]);
+    let at = |id: &str| b.find(id).unwrap();
+    assert_eq!(Links::of(&b, at("task-1")).epics, ["task-3"], "open work: not the closed epic");
+    assert!(Links::of(&b, at("task-2")).epics.is_empty(), "not the one it is under");
+    assert_eq!(Links::of(&b, at("task-3")).admits_task, Some(true));
+    assert_eq!(candidates(&b, at("task-3"), Pick::EpicTasks), ["task-1"]);
+    assert_eq!(Links::of(&b, at("task-4")).admits_task, Some(false), "a closed epic takes no open work");
+    assert!(candidates(&b, at("task-4"), Pick::EpicTasks).is_empty());
+}
