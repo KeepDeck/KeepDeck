@@ -17,7 +17,7 @@ fn facts() -> Facts {
 }
 
 fn opened() -> State {
-    State::open("ws-1", 1, "run-1", facts())
+    State::start(Start::Open,"ws-1", 1, "run-1", facts())
 }
 
 fn loaded(board: Board) -> Read {
@@ -66,7 +66,7 @@ fn a_board_opened_is_read_under_the_generation_the_store_is_in() {
 
 #[test]
 fn a_forgotten_workspace_s_board_is_not_read_and_takes_nothing() {
-    let state = State::open("ws-1", 1, "run-1", Facts { forgotten: true, ..facts() });
+    let state = State::start(Start::Open,"ws-1", 1, "run-1", Facts { forgotten: true, ..facts() });
     assert_eq!(state.stage, Stage::Done { why: Ended::Forgotten });
     assert!(work(&state).into_iter().next().is_none());
     let (_, effects) = step(&state, ask(1, lead(), change("task-1", vec![])));
@@ -91,7 +91,7 @@ fn a_board_read_is_brought_to_the_workspace_s_live_teams_and_that_is_a_change() 
     assert_eq!(pruned.confirmed.board.tasks().len(), 2);
     assert_eq!(pruned.rev, 1, "the pruned board is not yet written");
     // With no fact about the teams, no team's tasks are touched.
-    let blind = State::open("ws-1", 1, "run-1", Facts { teams: None, ..facts() });
+    let blind = State::start(Start::Open,"ws-1", 1, "run-1", Facts { teams: None, ..facts() });
     let (blind, _) = step(&blind, Event::Loaded { generation: 1, attempt: 0, read: loaded(board(vec![Task { team_id: "team-9".into(), ..task("task-1") }], vec![])) });
     assert_eq!((held(&blind).data.tasks().len(), held(&blind).rev), (1, 0));
 }
@@ -368,7 +368,7 @@ fn a_batch_that_changed_nothing_hears_saved_once_the_write_before_it_lands() {
 #[test]
 fn a_store_that_takes_no_write_gets_none_and_the_board_holds_its_changes() {
     let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
-    let damaged = State::open("ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
+    let damaged = State::start(Start::Open,"ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
     let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
     assert_eq!((held(&state).rev, held(&state).flight.is_none()), (1, true));
     assert!(work(&state).into_iter().next().is_none());
@@ -629,7 +629,7 @@ fn a_board_not_read_whole_is_read_again_under_a_new_file() {
 #[test]
 fn a_store_that_takes_writes_again_has_the_held_changes_written() {
     let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
-    let damaged = State::open("ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
+    let damaged = State::start(Start::Open,"ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
     let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
     assert!(held(&state).flight.is_none());
     let (state, _) = store_facts(&state, WRITABLE, 1);
@@ -736,4 +736,103 @@ fn a_store_that_stops_taking_writes_while_the_board_retires_has_it_give_up() {
     let (state, _) = store_facts(&state, Store::Damaged, 1);
     let (state, _) = wrote(&state, WriteOutcome::Refused(WriteRefusal::Io { detail: "eio".into() }));
     assert_eq!(retiring(&state).1.map(|checkout| (checkout.exit, checkout.generation)), Some((Exit::GivingUp, 1)));
+}
+
+fn forgetting(state: &State) -> &Forgetting {
+    match &state.stage {
+        Stage::Forgetting(forgetting) => forgetting,
+        other => panic!("not forgetting: {other:?}"),
+    }
+}
+
+fn forget(state: &State, command: u64) -> (State, Vec<Effect>) {
+    step(state, Event::Forget { command: CommandId(command) })
+}
+
+fn commands(effects: &[Effect]) -> Vec<(CommandId, Forgot)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::AnswerCommand { command, outcome } => Some((*command, outcome.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_instance_started_for_a_forget_goes_to_forgetting_though_the_workspace_is_forgotten() {
+    let forgotten = Facts { forgotten: true, ..facts() };
+    let state = State::start(Start::Forget { command: CommandId(7) }, "ws-1", 1, "run-1", forgotten.clone());
+    assert_eq!(forgetting(&state).commands, [CommandId(7)]);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 1, attempt: 0 })]);
+    assert_eq!(State::start(Start::Open, "ws-1", 1, "run-1", forgotten).stage, Stage::Done { why: Ended::Forgotten }, "an ordinary ask does not");
+}
+
+#[test]
+fn a_forget_lets_the_write_in_the_store_land_cancels_what_waits_and_deletes_through_the_live_store() {
+    let (state, effects) = forget(&changed(), 7);
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Forgotten))]);
+    assert!(work(&state).into_iter().next().is_none(), "the write that went to the store lands first");
+    assert_eq!(refused(&step(&state, ask(2, lead(), change("task-1", vec![]))).1, 2), Refusal::Board(BoardRefusal::Forgotten));
+    let flight_id = forgetting(&state).flight.as_ref().unwrap().id.clone();
+    let (state, _) = step(&state, Event::Wrote { id: flight_id, attempt: 0, generation: 1, outcome: WriteOutcome::Applied { store_rev: 8 } });
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 1, attempt: 0 })]);
+    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Live) });
+    assert!(effects.is_empty(), "not final until released");
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Release { attempt: 0, generation: 1 })]);
+    assert!(update(&state, Event::Released { attempt: 9, generation: 1 }).state.is_none(), "another attempt's answer");
+    let (done, effects) = step(&state, Event::Released { attempt: 0, generation: 1 });
+    assert_eq!(done.stage, Stage::Done { why: Ended::Dropped });
+    assert_eq!(commands(&effects), [(CommandId(7), Forgot::Dropped)]);
+}
+
+#[test]
+fn a_cold_delete_is_final_as_it_is() {
+    let (state, _) = forget(&opened(), 7);
+    let (done, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Cold) });
+    assert_eq!(done.stage, Stage::Done { why: Ended::Dropped });
+    assert_eq!(commands(&effects), [(CommandId(7), Forgot::Dropped)]);
+}
+
+#[test]
+fn rows_deleted_from_a_file_since_replaced_are_deleted_again() {
+    let (state, _) = forget(&opened(), 7);
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    let (state, _) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Live) });
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 2, attempt: 1 })]);
+    let (state, _) = step(&state, Event::Dropped { generation: 2, attempt: 1, result: Ok(Deleted::Live) });
+    // Replaced again before the release: deleted again.
+    let (state, effects) = step(&state, Event::Released { attempt: 1, generation: 3 });
+    assert!(effects.is_empty());
+    assert_eq!((forgetting(&state).attempt, forgetting(&state).deleted), (2, None));
+}
+
+#[test]
+fn a_delete_that_fails_is_told_and_another_forget_tries_again() {
+    let (state, _) = forget(&opened(), 7);
+    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err("locked".into()) });
+    assert_eq!(commands(&effects), [(CommandId(7), Forgot::Rejected { detail: "locked".into() })]);
+    assert!(work(&state).into_iter().next().is_none(), "trying again is the lifecycle's");
+    let (state, _) = forget(&state, 8);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 1, attempt: 1 })]);
+    let (state, _) = forget(&state, 9);
+    let (_, effects) = step(&state, Event::Dropped { generation: 1, attempt: 1, result: Ok(Deleted::Cold) });
+    assert_eq!(commands(&effects), [(CommandId(8), Forgot::Dropped), (CommandId(9), Forgot::Dropped)], "a forget again joins the ones waiting");
+}
+
+#[test]
+fn a_forget_at_the_end_of_a_life_is_answered_by_how_it_ended() {
+    let (dropped, _) = step(&forget(&opened(), 7).0, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Cold) });
+    assert_eq!(commands(&forget(&dropped, 8).1), [(CommandId(8), Forgot::Dropped)]);
+    let off = retire(&opened(), 1).0;
+    assert_eq!(commands(&forget(&off, 9).1), [(CommandId(9), Forgot::Closed)], "a fresh instance takes it");
+}
+
+#[test]
+fn a_forget_is_not_stopped_by_the_turn_off_and_stops_a_board_retiring() {
+    let (retired, _) = retire(&changed(), 1);
+    let (state, effects) = forget(&retired, 7);
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Forgotten))]);
+    assert_eq!(forgetting(&state).commands, [CommandId(7)]);
+    assert!(update(&state, Event::Retire { generation: 1 }).state.is_none(), "the delete goes to its end");
 }

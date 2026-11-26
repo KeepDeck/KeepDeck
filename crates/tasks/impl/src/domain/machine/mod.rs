@@ -4,6 +4,7 @@
 //! carries it has landed or not.
 
 mod facts;
+mod forget;
 mod intent;
 mod reread;
 mod retire;
@@ -19,6 +20,7 @@ use super::create::NotCarried;
 use super::diff::BoardDiff;
 use super::model::{Actor, Task};
 
+pub use forget::{CommandId, Deleted, Forgetting, Forgot};
 pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use retire::{Checkout, Exit};
@@ -187,6 +189,8 @@ pub enum Stage {
     /// taken is written while there is something to write, and the last
     /// step is owed once it is done.
     Retiring { held: Box<Held>, checkout: Option<Checkout>, checkouts: u32 },
+    /// The workspace was forgotten: the board's rows are being deleted.
+    Forgetting(Box<Forgetting>),
     /// The last stage: the registry lets the instance go.
     Done { why: Ended },
 }
@@ -196,7 +200,7 @@ impl Stage {
     fn held_mut(&mut self) -> Option<&mut Held> {
         match self {
             Stage::Ready(held) | Stage::Retiring { held, .. } => Some(held),
-            Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Done { .. } => None,
+            Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Forgetting(_) | Stage::Done { .. } => None,
         }
     }
 }
@@ -206,8 +210,19 @@ impl Stage {
 pub enum Ended {
     /// The boards were turned off.
     Off,
-    /// The workspace was forgotten.
+    /// The workspace was forgotten, and the board never read.
     Forgotten,
+    /// The workspace was forgotten, and the board's rows deleted.
+    Dropped,
+}
+
+/// Why an instance is started: to open the board, or to forget it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    Open,
+    /// Started for a forget: it goes to forgetting at once, though the
+    /// workspace is already forgotten when it does.
+    Forget { command: CommandId },
 }
 
 /// One board's machine.
@@ -228,10 +243,14 @@ pub struct State {
 }
 
 impl State {
-    /// A board opened to be read. A forgotten workspace's is not: an
-    /// ordinary ask cannot bring a forgotten board back.
-    pub fn open(ws: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
-        let stage = if facts.forgotten { Stage::Done { why: Ended::Forgotten } } else { Stage::Loading { attempt: 0 } };
+    /// An instance started for `start`. A forgotten workspace's board is not
+    /// read: an ordinary ask cannot bring a forgotten board back.
+    pub fn start(start: Start, ws: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
+        let stage = match start {
+            Start::Forget { command } => Stage::Forgetting(Box::new(forget::started(command))),
+            Start::Open if facts.forgotten => Stage::Done { why: Ended::Forgotten },
+            Start::Open => Stage::Loading { attempt: 0 },
+        };
         State { ws: ws.into(), life, run: run.into(), facts, stage, writes: 0, notices: Vec::new() }
     }
 }
@@ -299,6 +318,12 @@ pub enum Event {
     Retire { generation: u64 },
     /// The store answered the last step `attempt`: its file is of `generation`.
     CheckedOut { attempt: u32, generation: u64 },
+    /// The lifecycle forgot the workspace and asks its board gone.
+    Forget { command: CommandId },
+    /// The delete `attempt` under `generation` went `result`.
+    Dropped { generation: u64, attempt: u32, result: Result<Deleted, String> },
+    /// The store answered the release `attempt`: its file is of `generation`.
+    Released { attempt: u32, generation: u64 },
 }
 
 /// What a caller hears.
@@ -324,6 +349,13 @@ pub enum Effect {
     /// Ask the store, under its lock, whether its file is still of
     /// `generation`; it comes back as `CheckedOut`.
     CheckOut { attempt: u32, generation: u64 },
+    /// Delete the board's rows under `generation`; it comes back as `Dropped`.
+    Drop { generation: u64, attempt: u32 },
+    /// Ask the store, under its lock, whether the rows were deleted from its
+    /// file, of `generation`; it comes back as `Released`.
+    Release { attempt: u32, generation: u64 },
+    /// Answer a lifecycle command.
+    AnswerCommand { command: CommandId, outcome: Forgot },
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -332,6 +364,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
         Event::StoreFacts { store, generation } => facts::store(state, store, generation),
         Event::WorkspaceFacts { teams, forgotten } => facts::workspace(state, teams, forgotten),
+        Event::Wrote { id, attempt, .. } if matches!(state.stage, Stage::Forgetting(_)) => forget::landed(state, &id, attempt),
         Event::Wrote { id, attempt, generation, outcome } => {
             on_held(state, |held, _, effects| write::wrote(held, &state.facts, &id, attempt, generation, outcome, effects))
         }
@@ -342,6 +375,9 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Retire { generation } => retire::retire(state, generation),
         Event::CheckedOut { attempt, generation } => retire::checked_out(state, attempt, generation),
+        Event::Forget { command } => forget::forget(state, command),
+        Event::Dropped { generation, attempt, result } => forget::dropped(state, generation, attempt, result),
+        Event::Released { attempt, generation } => forget::released(state, attempt, generation),
     }
 }
 
@@ -357,6 +393,14 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
                 None => owed,
             }
         }
+        // The write already in the store lands before the rows go; a delete
+        // through the live store is made final by its release.
+        Stage::Forgetting(forgetting) => match (&forgetting.flight, forgetting.deleted) {
+            (Some(_), _) => Owed::nothing(),
+            (None, _) if forgetting.rejected => Owed::nothing(),
+            (None, Some(generation)) => Owed::nothing().run(Effect::Release { attempt: forgetting.attempt, generation }),
+            (None, None) => Owed::nothing().run(Effect::Drop { generation: state.facts.generation, attempt: forgetting.attempt }),
+        },
         Stage::Unreadable { .. } | Stage::Done { .. } => Owed::nothing(),
     }
 }
@@ -381,7 +425,7 @@ fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
     let (held, retiring) = match stage {
         Stage::Ready(held) => (held, None),
         Stage::Retiring { held, checkout, checkouts } => (held, Some((checkout, checkouts))),
-        Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Done { .. } => return effects.into_iter().fold(to(state), Next::run),
+        Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Forgetting(_) | Stage::Done { .. } => return effects.into_iter().fold(to(state), Next::run),
     };
     facts::begin_overlay(held, facts);
     reread::confirm(held, facts);
@@ -410,7 +454,7 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
         Stage::Retiring { .. } => return refuse(intent.ask, BoardRefusal::Off),
         Stage::Loading { .. } => return refuse(intent.ask, BoardRefusal::Loading),
         Stage::Unreadable { fault, .. } => return refuse(intent.ask, BoardRefusal::Unreadable { fault: fault.clone() }),
-        Stage::Done { why: Ended::Forgotten } => return refuse(intent.ask, BoardRefusal::Forgotten),
+        Stage::Forgetting(_) | Stage::Done { why: Ended::Forgotten | Ended::Dropped } => return refuse(intent.ask, BoardRefusal::Forgotten),
         Stage::Done { why: Ended::Off } => return refuse(intent.ask, BoardRefusal::Closed),
     };
     if intent.closing {

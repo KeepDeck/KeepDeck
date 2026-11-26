@@ -41,7 +41,8 @@ pub(super) fn retire(state: &State, generation: u64) -> Next<State, Effect> {
         Stage::Loading { .. } | Stage::Unreadable { .. } => Stage::Done { why: Ended::Off },
         Stage::Ready(held) => Stage::Retiring { held: overlaid(held, rose, generation), checkout: None, checkouts: 0 },
         Stage::Retiring { held, checkout, checkouts } => Stage::Retiring { held: overlaid(held, rose, generation), checkout: *checkout, checkouts: *checkouts },
-        Stage::Done { .. } => return stay(),
+        // A forget is not stopped by the turn-off: the delete goes to its end.
+        Stage::Forgetting(_) | Stage::Done { .. } => return stay(),
     };
     settle(State { facts, stage, ..state.clone() }, Vec::new())
 }
