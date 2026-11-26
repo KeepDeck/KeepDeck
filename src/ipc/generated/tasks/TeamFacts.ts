@@ -21,4 +21,8 @@ awaiting: Array<string>,
 /**
  * The labels its tasks carry, most used first.
  */
-labels: Array<string>, };
+labels: Array<string>,
+/**
+ * The epics a task it makes now could go under, in board order.
+ */
+new_task_epics: Array<string>, };

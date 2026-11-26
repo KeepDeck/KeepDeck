@@ -11,8 +11,10 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
-use super::model::{Task, TaskKind, TaskPriority, TaskStatus};
+use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
+use super::family::{epic_candidates, Joining};
+use super::ladder::reachable_statuses;
+use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus};
 use super::relations::Source;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
@@ -67,6 +69,9 @@ impl TaskHead {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct TaskFacts {
+    /// Where the person may move it, in ladder order — the picker's options
+    /// and the board's drop targets.
+    pub moves: Vec<TaskStatus>,
     /// The tasks it waits on that are on the board: its `blockedBy`.
     pub blocked_by: Vec<String>,
     /// Those of them still open — what holds it.
@@ -126,10 +131,8 @@ pub struct TeamFacts {
     pub awaiting: Vec<String>,
     /// The labels its tasks carry, most used first.
     pub labels: Vec<String>,
-}
-
-fn keys(tasks: Vec<&Arc<Task>>) -> Vec<String> {
-    tasks.into_iter().map(|task| task.id.clone()).collect()
+    /// The epics a task it makes now could go under, in board order.
+    pub new_task_epics: Vec<String>,
 }
 
 impl Board {
@@ -142,6 +145,7 @@ impl Board {
     pub fn facts(&self, task: &Task) -> TaskFacts {
         let open_blockers = self.open_blockers_of(task);
         TaskFacts {
+            moves: reachable_statuses(self, task, &Actor::User),
             blocked_by: keys(self.blockers_of(task)),
             issuable: ready(task, &open_blockers),
             open_blockers: keys(open_blockers),
@@ -168,6 +172,7 @@ impl Board {
             queue: keys(queue),
             awaiting: keys(self.awaiting_decision(team_id)),
             labels: labels_of(self.tasks_of_team(team_id)),
+            new_task_epics: keys(epic_candidates(self, Joining { kind: TaskKind::Task, team_id, status: TaskStatus::Todo, uid: None })),
         }
     }
 }
@@ -258,6 +263,7 @@ mod tests {
         assert_eq!(
             facts,
             json!({
+                "moves": ["backlog", "in-progress", "blocked", "review"],
                 "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null,
                 "epicTasks": {
                     "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
@@ -289,6 +295,31 @@ mod tests {
         assert_eq!(facts.queue, ["task-2", "task-4", "task-1"]);
         assert_eq!(facts.awaiting, ["task-4", "task-1"]);
         assert_eq!(facts.labels, ["ui", "bell"]);
-        assert_eq!(b.team_facts("team-9"), TeamFacts { counts: StatusCounts::default(), queue: vec![], awaiting: vec![], labels: vec![] });
+        assert_eq!(
+            b.team_facts("team-9"),
+            TeamFacts { counts: StatusCounts::default(), queue: vec![], awaiting: vec![], labels: vec![], new_task_epics: vec![] }
+        );
+    }
+
+    #[test]
+    fn a_task_s_moves_are_where_the_person_may_take_it_its_family_s_rule_counted() {
+        let b = board(
+            vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }],
+            vec![relation(RelationKind::ChildOf, "task-2", "task-1")],
+        );
+        use TaskStatus::{Backlog, Blocked, Cancelled, Done, InProgress, Review, Todo};
+        assert_eq!(b.facts(&b.tasks()[1]).moves, [Backlog, InProgress, Blocked, Review, Done, Cancelled]);
+        assert_eq!(b.facts(&b.tasks()[0]).moves, [Backlog, InProgress, Blocked, Review], "an epic with open work does not close");
+        assert_eq!(b.facts(&b.tasks()[2]).moves, [Backlog, Todo, InProgress, Blocked, Review, Cancelled]);
+    }
+
+    #[test]
+    fn a_team_s_new_task_may_go_under_its_open_epics() {
+        let b = board(
+            vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, Task { team_id: "team-2".into(), ..epic("task-4") }, epic("task-5")],
+            vec![],
+        );
+        assert_eq!(b.team_facts("team-1").new_task_epics, ["task-1", "task-5"]);
+        assert_eq!(b.team_facts("team-2").new_task_epics, ["task-4"]);
     }
 }
