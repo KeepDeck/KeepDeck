@@ -313,6 +313,34 @@ fn a_replacement_waiting_for_the_store_when_the_boards_go_off_replaces_nothing()
     assert_eq!((facts.generation, facts.recovering), (1, false), "no file replaced, no recovery opened");
 }
 
+/// The boards turned off for retiring wait for whatever holds the store's
+/// lock — a replacement past its own check of the switch included, which
+/// says whether it opened a recovery only once it lets the lock go.
+#[test]
+fn the_boards_retire_only_once_the_store_s_lock_is_free() {
+    let (_dir, base, _) = base();
+    written(&base);
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let base = Arc::new(base);
+    let writing = std::thread::spawn({
+        let base = Arc::clone(&base);
+        move || base.apply(&Holding { inside, go: Mutex::new(Some(wait)) }, &Writer::workspace("ws-1"), &board("r2", "ws-1"))
+    });
+    entered.recv().unwrap();
+    let retiring = std::thread::spawn({
+        let base = Arc::clone(&base);
+        move || base.retire()
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!retiring.is_finished(), "waits behind the lock");
+    assert!(base.lease().is_ok(), "and leaves the switch on meanwhile");
+    go.send(()).unwrap();
+    let _ = writing.join().unwrap();
+    assert_eq!(retiring.join().unwrap(), Ok(1));
+    assert_eq!(base.lease().err(), Some(StoreError::Off));
+}
+
 #[test]
 fn a_recovery_closes_when_its_move_fails_and_not_when_a_cut_short_import_is_thrown_away() {
     let (_dir, base, _) = base();
