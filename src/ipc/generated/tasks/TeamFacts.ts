@@ -25,4 +25,4 @@ labels: Array<string>,
 /**
  * The epics a task it makes now could go under, in board order.
  */
-new_task_epics: Array<string>, };
+newTaskEpics: Array<string>, };

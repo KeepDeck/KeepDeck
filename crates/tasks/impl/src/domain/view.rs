@@ -121,6 +121,7 @@ pub struct TaskView {
 /// What the board's rules know about a team's tasks taken together. Tasks
 /// are named by their keys.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct TeamFacts {
     /// How many of its tasks stand in each status.
@@ -321,5 +322,13 @@ mod tests {
         );
         assert_eq!(b.team_facts("team-1").new_task_epics, ["task-1", "task-5"]);
         assert_eq!(b.team_facts("team-2").new_task_epics, ["task-4"]);
+        assert_eq!(
+            to_value(b.team_facts("team-2")).unwrap(),
+            json!({
+                "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
+                "queue": ["task-4"], "awaiting": [], "labels": [], "newTaskEpics": ["task-4"]
+            }),
+            "spelled for the page"
+        );
     }
 }
