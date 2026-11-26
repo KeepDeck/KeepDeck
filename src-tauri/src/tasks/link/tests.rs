@@ -43,6 +43,81 @@ async fn work_that_panics_is_answered_refused_as_failed() {
     assert_eq!(*heard.lock().unwrap(), [(id, Outcome::Rejected { why: Why(json!({ "kind": "failed" })) })]);
 }
 
+#[test]
+fn a_forget_is_applied_only_once_its_rows_are_gone() {
+    let ws = workspace("ws-a");
+    let failed = Outcome::Rejected { why: Why(json!({ "kind": "failed" })) };
+    assert_eq!(forgotten(&ws, Response::Replied(Forgot::Dropped)), Outcome::Applied { revision: None });
+    for went in [Response::Replied(Forgot::Rejected { detail: "disk full".into() }), Response::Replied(Forgot::Closed), Response::NotSent, Response::Unanswered] {
+        assert_eq!(forgotten(&ws, went.clone()), failed, "{went:?}");
+    }
+}
+
+/// The answers a test hears, in order.
+type Heard = Arc<Mutex<Vec<(CommandId, Outcome)>>>;
+
+/// Answers heard, in order.
+fn heard() -> (Heard, Answer) {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&heard);
+    (heard, Arc::new(move |id, outcome| into.lock().unwrap().push((id, outcome))))
+}
+
+/// Waits until `heard` holds an answer for `id`.
+async fn answered_for(heard: &Mutex<Vec<(CommandId, Outcome)>>, id: CommandId) {
+    let start = std::time::Instant::now();
+    while !heard.lock().unwrap().iter().any(|(answered, _)| *answered == id) {
+        assert!(start.elapsed() < Duration::from_secs(5), "{id:?} answered");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forget_held_up_holds_up_no_other_command() {
+    let forget = Forget::default();
+    let (_machine, states) = watch::channel(At { version: 1, value: booted() });
+    let state = TasksState::start(forget.gate(), states);
+    state.enable().await.unwrap();
+    let store = state.store().unwrap();
+    store.base().import(&[], &[]).unwrap();
+    store.base().activate().unwrap();
+    store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-1"))).unwrap();
+    // The store's lock held: the forget waits on it.
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let holding = std::thread::spawn({
+        let base = store.base().clone();
+        move || {
+            base.with_store(|_| {
+                inside.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            })
+        }
+    });
+    tokio::task::block_in_place(|| entered.recv()).unwrap();
+    // Let go of in any case after a while: carried one after the other, the
+    // second would only come after the first, and the test says so rather
+    // than hang.
+    let safety = go.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        let _ = safety.send(());
+    });
+    let registry = state.tasks().unwrap().registry.clone();
+    let (heard, answer) = heard();
+    let forgetting = due(1, Cmd::ForgetBoards { workspace: workspace("ws-a") });
+    let retaining = due(2, Cmd::RetainTeams { teams: vec![] });
+    dispatch(forgetting.clone(), registry.clone(), Arc::clone(&answer));
+    dispatch(retaining.clone(), registry, answer);
+    answered_for(&heard, retaining.id).await;
+    assert!(!heard.lock().unwrap().iter().any(|(id, _)| *id == forgetting.id), "the forget still waits on the store");
+    go.send(()).unwrap();
+    let _ = holding.join().unwrap();
+    answered_for(&heard, forgetting.id).await;
+    assert!(heard.lock().unwrap().contains(&(forgetting.id, Outcome::Applied { revision: None })));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forget_goes_to_the_registry_and_a_team_s_tasks_are_done_at_once() {
     let forget = Forget::default();

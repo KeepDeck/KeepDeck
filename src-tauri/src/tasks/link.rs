@@ -84,8 +84,7 @@ pub fn carry_boards(mut states: watch::Receiver<At<State>>, carried: &'static [O
         loop {
             let due = snapshot(&states.borrow_and_update().value).commands;
             for due in carrying.take(due) {
-                let (registry, answer) = (registry.clone(), Arc::clone(&answer));
-                tokio::spawn(answered(due.id, outcome_of(due.cmd, registry), answer));
+                dispatch(due, registry.clone(), Arc::clone(&answer));
             }
             if states.changed().await.is_err() {
                 return;
@@ -108,6 +107,12 @@ impl Carrying {
     }
 }
 
+/// `due` carried in a task of its own, and answered: a command held up holds
+/// up no other.
+fn dispatch(due: Due, registry: Registry, answer: Answer) {
+    tokio::spawn(answered(due.id, outcome_of(due.cmd, registry), answer));
+}
+
 /// `work`'s outcome answered for the command `id` — refused, as failed,
 /// when the work panicked.
 async fn answered(id: CommandId, work: impl Future<Output = Outcome> + Send + 'static, answer: Answer) {
@@ -122,16 +127,23 @@ async fn answered(id: CommandId, work: impl Future<Output = Outcome> + Send + 's
 async fn outcome_of(cmd: Cmd, registry: Registry) -> Outcome {
     let applied = Outcome::Applied { revision: None };
     match cmd {
-        Cmd::ForgetBoards { workspace } => match registry.forget(&workspace.0).await {
-            Response::Replied(Forgot::Dropped) => applied,
-            Response::Replied(Forgot::Rejected { detail }) => {
-                log::warn!("tasks: the boards of {} were not forgotten — {detail}", workspace.0);
-                refused("failed", None)
-            }
-            Response::Replied(Forgot::Closed) | Response::NotSent | Response::Unanswered => refused("failed", None),
-        },
+        Cmd::ForgetBoards { workspace } => forgotten(&workspace, registry.forget(&workspace.0).await),
         Cmd::DeleteTeamTasks { .. } | Cmd::RetainTeams { .. } => applied,
         other => refused("wrongOwner", Some(serde_json::to_value(&other).map(|cmd| cmd["kind"].clone()).unwrap_or_default())),
+    }
+}
+
+/// What a forget of the boards of `workspace` answers: applied only once
+/// its rows are gone; refused, as failed, however else it went — the close
+/// it is for never settles on rows still there.
+fn forgotten(workspace: &WorkspaceId, response: Response<Forgot>) -> Outcome {
+    match response {
+        Response::Replied(Forgot::Dropped) => Outcome::Applied { revision: None },
+        Response::Replied(Forgot::Rejected { detail }) => {
+            log::warn!("tasks: the boards of {} were not forgotten — {detail}", workspace.0);
+            refused("failed", None)
+        }
+        Response::Replied(Forgot::Closed) | Response::NotSent | Response::Unanswered => refused("failed", None),
     }
 }
 
