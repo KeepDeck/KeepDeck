@@ -17,6 +17,9 @@ pub const ROUNDS_MAX: u32 = 3;
 pub enum Why {
     /// A write was refused with a conflict: the receipt tells whose landed.
     Conflict,
+    /// The store's file was replaced: what the board holds is written over
+    /// the new file's board, whatever it held written under the old one.
+    Overlay,
 }
 
 /// A read of the board owed.
@@ -58,17 +61,35 @@ pub(super) fn conflict(held: &mut Held, facts: &Facts, effects: &mut Vec<Effect>
 /// The board read again under `generation` by `attempt`. Answers whether
 /// it was the read owed.
 pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u32, read: Read, notices: &mut Vec<Notice>, effects: &mut Vec<Effect>) -> bool {
-    if held.reread.take_if(|owed| owed.attempt == attempt && owed.generation == generation).is_none() {
+    let Some(owed) = held.reread.take_if(|owed| owed.attempt == attempt && owed.generation == generation) else {
         return false;
+    };
+    if generation < facts.generation {
+        // Read under a file since replaced: it tells of no file the board
+        // writes to now. The write it was about goes; the overlay owed to
+        // the new file takes over.
+        if owed.why == Why::Conflict {
+            held.flight = None;
+        }
+        return true;
     }
     let loaded = match read {
         Read::Board(loaded) => *loaded,
         Read::Nothing => LoadedBoard::empty(),
-        Read::Off => return stop(held, NotSaved::Off, effects),
-        Read::Unreadable(fault) => return stop(held, NotSaved::Unreadable(fault), effects),
+        Read::Off => return stop(held, owed, NotSaved::Off, effects),
+        Read::Unreadable(fault) => return stop(held, owed, NotSaved::Unreadable(fault), effects),
     };
-    let flight = held.flight.take().expect("a write awaiting its receipt");
     let confirmed = super::Confirmed { board: loaded.board, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };
+    if owed.why == Why::Overlay {
+        // Memory is newer than the file: all the board holds goes over it.
+        held.confirmed = confirmed;
+        held.overlay = None;
+        if held.data != held.confirmed.board {
+            held.rev += 1;
+        }
+        return true;
+    }
+    let flight = held.flight.take().expect("a write awaiting its receipt");
     if confirmed.receipt.as_deref() == Some(flight.id.as_str()) {
         // Ours landed.
         held.confirmed = confirmed;
@@ -119,11 +140,15 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
     held.unsaved = kept;
 }
 
-/// The read that should tell whether the write landed did not come back
-/// whole: its outcome stays unknown, and the board tries again later.
-fn stop(held: &mut Held, code: NotSaved, effects: &mut Vec<Effect>) -> bool {
-    let flight = held.flight.take().expect("a write awaiting its receipt");
-    super::write::tell_not_saved(held, flight.to, &code, effects);
-    held.fault = Some(Fault { write: flight.id, generation: flight.generation, code });
+/// The read did not come back whole: a write awaiting its receipt stays
+/// unknown, an overlay stays owed, its callers hear "not saved", and the
+/// board tries again after the pause.
+fn stop(held: &mut Held, owed: Rereading, code: NotSaved, effects: &mut Vec<Effect>) -> bool {
+    let (write, to) = match held.flight.take() {
+        Some(flight) => (flight.id, flight.to),
+        None => (format!("reread/{}", owed.attempt), held.rev),
+    };
+    super::write::tell_not_saved(held, to, &code, effects);
+    held.fault = Some(Fault { write, generation: owed.generation, code });
     true
 }

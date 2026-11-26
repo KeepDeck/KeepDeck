@@ -505,3 +505,92 @@ fn a_read_of_another_attempt_is_passed_over_and_one_that_fails_leaves_the_write_
     assert!(held(&failed).flight.is_none());
     assert_eq!(work(&failed).into_iter().count(), 1, "tried again after the pause");
 }
+
+fn store_facts(state: &State, store: Store, generation: u64) -> (State, Vec<Effect>) {
+    step(state, Event::StoreFacts { store, generation })
+}
+
+const WRITABLE: Store = Store::Ready { writable: Writable::Writable };
+
+#[test]
+fn a_replaced_file_has_every_held_board_write_all_it_holds_over_it_once_the_store_takes_writes() {
+    let clean = ready(board(vec![task("task-1")], vec![]));
+    // Recovered: the new file's boards are still being moved in.
+    let (pending, _) = store_facts(&clean, Store::Ready { writable: Writable::Pending }, 2);
+    assert_eq!(held(&pending).overlay, Some(2), "a clean board owes it too");
+    assert!(work(&pending).into_iter().next().is_none(), "nothing until the store takes writes");
+    let (writable, _) = store_facts(&pending, WRITABLE, 2);
+    assert_eq!(work(&writable).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Reread { generation: 2, attempt: 1 })]);
+    // The backup holds an older board: memory is newer, and goes over it.
+    let older = board(vec![Task { title: "Older".into(), ..task("task-1") }], vec![]);
+    let (overlaid, _) = reread(&writable, read_back(older.clone(), "old-request"));
+    let kept = held(&overlaid);
+    assert_eq!((kept.overlay, kept.confirmed.board.clone(), kept.confirmed.generation, kept.rev), (None, older, 2, 1));
+    let write = flight(&overlaid);
+    assert_eq!((write.generation, write.change.tasks[0].task.title.as_str()), (2, "Task task-1"));
+}
+
+#[test]
+fn a_file_with_no_row_of_the_board_is_given_it_by_the_overlay() {
+    let (state, _) = store_facts(&ready(board(vec![task("task-1")], vec![])), WRITABLE, 2);
+    let (state, _) = reread(&state, Read::Nothing);
+    let write = flight(&state);
+    assert_eq!((write.change.next_id, write.change.tasks.len(), write.change.tasks[0].arrives), (2, 1, true));
+}
+
+#[test]
+fn a_write_s_result_under_a_replaced_file_is_stale_whatever_it_says_and_the_overlay_takes_over() {
+    let (state, _) = store_facts(&changed(), WRITABLE, 2);
+    let old = flight(&state).clone();
+    let (state, effects) = step(&state, Event::Wrote { id: old.id.clone(), attempt: 0, generation: 1, outcome: WriteOutcome::Applied { store_rev: 8 } });
+    assert!(effects.is_empty(), "landed in a file the store no longer has: nobody hears saved");
+    assert!(held(&state).flight.is_none());
+    assert_eq!(held(&state).saved, 0);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Reread { generation: 2, attempt: 1 })]);
+    let (state, _) = reread(&state, read_back(board(vec![task("task-1")], vec![]), "old-request"));
+    let (_, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 3 });
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)], "its caller hears saved once the overlay lands");
+}
+
+#[test]
+fn a_read_under_a_replaced_file_is_stale_and_the_write_it_confirmed_goes_with_it() {
+    let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    let (state, effects) = step(&state, Event::Reread { generation: 1, attempt: 1, read: read_back(board(vec![task("task-1")], vec![]), "elsewhere") });
+    assert!(effects.is_empty());
+    assert!(held(&state).flight.is_none());
+    assert_eq!(held(&state).reread.map(|owed| (owed.generation, owed.why)), Some((2, Why::Overlay)));
+}
+
+#[test]
+fn a_board_not_read_whole_is_read_again_under_a_new_file() {
+    let fault = LoadFault::Inconsistent { detail: "x".into() };
+    let (unreadable, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(fault) });
+    let (again, _) = store_facts(&unreadable, WRITABLE, 2);
+    assert_eq!(again.stage, Stage::Loading { attempt: 1 });
+    assert_eq!(work(&again).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 2, attempt: 1 })]);
+    let (loading, _) = store_facts(&opened(), WRITABLE, 2);
+    assert_eq!(work(&loading).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 2, attempt: 0 })]);
+}
+
+#[test]
+fn a_store_that_takes_writes_again_has_the_held_changes_written() {
+    let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let damaged = State::open("ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
+    let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
+    assert!(held(&state).flight.is_none());
+    let (state, _) = store_facts(&state, WRITABLE, 1);
+    assert_eq!((flight(&state).from, flight(&state).to), (0, 1));
+}
+
+#[test]
+fn a_team_gone_takes_its_tasks_off_the_board_and_with_no_fact_none_is_touched() {
+    let state = ready(board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![]));
+    let (blind, _) = step(&state, Event::WorkspaceFacts { teams: None, forgotten: false });
+    assert_eq!((held(&blind).data.tasks().len(), held(&blind).rev), (2, 0));
+    let (gone, _) = step(&state, Event::WorkspaceFacts { teams: Some(BTreeSet::from(["team-1".into()])), forgotten: false });
+    assert_eq!((held(&gone).data.tasks().len(), held(&gone).rev), (1, 1));
+    assert_eq!(flight(&gone).change.removed, ["uid-task-2"]);
+    let (forgotten, _) = step(&state, Event::WorkspaceFacts { teams: state.facts.teams.clone(), forgotten: true });
+    assert_eq!(refused(&step(&forgotten, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Forgotten));
+}

@@ -140,7 +140,8 @@ pub(super) fn owed(held: &Held, owed: keepdeck_fsm::Owed<Effect, super::Event>) 
 /// refusal go before they ask for a write: the last refusal does not tell
 /// of the write that goes now.
 pub(super) fn freeze(held: &mut Held, facts: &Facts, id: impl FnOnce() -> String, effects: &mut Vec<Effect>) {
-    if held.flight.is_some() || held.fault.is_some() || held.rev == held.saved || facts.store.read_only().is_some() {
+    let waits = held.flight.is_some() || held.fault.is_some() || held.overlay.is_some() || held.reread.is_some();
+    if waits || held.rev == held.saved || facts.store.read_only().is_some() {
         return;
     }
     match board_diff(&held.confirmed.board, &held.data) {
@@ -186,10 +187,16 @@ pub(super) fn reply(waiter: Waiter, unsaved: Option<NotSaved>) -> Effect {
 /// The write `id` by `attempt` came back `outcome`, under `generation`.
 /// Answers whether it was the flight's; a result of another write or
 /// attempt changes nothing.
-pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, outcome: WriteOutcome, effects: &mut Vec<Effect>) -> bool {
+pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, generation: u64, outcome: WriteOutcome, effects: &mut Vec<Effect>) -> bool {
     let Some(flight) = held.flight.take_if(|flight| flight.id == id && flight.attempt == attempt && flight.phase == Phase::Flying) else {
         return false;
     };
+    if generation < facts.generation {
+        // Stale: done under a file since replaced, whatever it says. The
+        // overlay owed to the new file writes all the board holds.
+        held.unknowns = 0;
+        return true;
+    }
     match outcome {
         WriteOutcome::Conflict => {
             held.unknowns = 0;

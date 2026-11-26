@@ -3,6 +3,7 @@
 //! decides every intent on it whole, and answers each once the write that
 //! carries it has landed or not.
 
+mod facts;
 mod intent;
 mod reread;
 mod write;
@@ -143,6 +144,9 @@ pub struct Held {
     pub rereads: u32,
     /// Conflict rounds since a write last landed.
     pub rounds: u32,
+    /// The store's generation the board owes an overlay to: a replaced file
+    /// all it holds is written over.
+    pub overlay: Option<u64>,
 }
 
 impl Held {
@@ -165,6 +169,7 @@ impl Held {
             reread: None,
             rereads: 0,
             rounds: 0,
+            overlay: None,
         }
     }
 }
@@ -301,9 +306,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     match event {
         Event::Intent(intent) => on_intent(state, *intent),
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
-        Event::StoreFacts { store, generation } => to(State { facts: Facts { store, generation, ..state.facts.clone() }, ..state.clone() }),
-        Event::WorkspaceFacts { teams, forgotten } => to(State { facts: Facts { teams, forgotten, ..state.facts.clone() }, ..state.clone() }),
-        Event::Wrote { id, attempt, generation: _, outcome } => on_held(state, |held, _, effects| write::wrote(held, &state.facts, &id, attempt, outcome, effects)),
+        Event::StoreFacts { store, generation } => facts::store(state, store, generation),
+        Event::WorkspaceFacts { teams, forgotten } => facts::workspace(state, teams, forgotten),
+        Event::Wrote { id, attempt, generation, outcome } => {
+            on_held(state, |held, _, effects| write::wrote(held, &state.facts, &id, attempt, generation, outcome, effects))
+        }
         Event::Resend { id, attempt } => on_held(state, |held, _, _| write::resend(held, &id, attempt)),
         Event::RetryDue { id } => on_held(state, |held, _, _| write::retry_due(held, &id)),
         Event::Reread { generation, attempt, read } => {
@@ -338,6 +345,7 @@ fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Notice>, &mut Ve
 fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
     let State { ws, life, run, facts, stage, writes, notices: _ } = &mut state;
     if let Stage::Ready(held) = stage {
+        facts::begin_overlay(held, facts);
         write::freeze(
             held,
             facts,
