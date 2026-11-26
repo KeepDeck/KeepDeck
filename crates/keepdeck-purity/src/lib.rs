@@ -10,11 +10,11 @@
 //! - `super::super` is refused, `self::super::super` too: from a domain file
 //!   it climbs out of the domain, and none needs it; nor does
 //!   `domain/mod.rs` use `super`;
-//! - `std`, `core` and `alloc` only for borrowing, collections, formatting,
-//!   iterators, `mem` and slices, and of their other parts a span of time
-//!   (`time::Duration`), shared ownership of a value (`sync::Arc`) and a
-//!   value computed once (`sync::LazyLock`) — each item named on its own
-//!   path, so no lock or atomic comes in beside it;
+//! - `std`, `core` and `alloc` only for borrowing, comparing, collections,
+//!   formatting, iterators, `mem` and slices, and of their other parts a span
+//!   of time (`time::Duration`), shared ownership of a value (`sync::Arc`)
+//!   and a value computed once (`sync::LazyLock`, `sync::OnceLock`) — each
+//!   item named on its own path, so no lock or atomic comes in beside it;
 //! - of the crate's own dependencies — any table of them, one target's
 //!   included — only the ones its test allows; one the crate adds later is
 //!   refused with no edit to the test.
@@ -39,12 +39,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What the domain may take from the standard library.
-const STD: &[&str] = &["borrow", "collections", "fmt", "iter", "mem", "slice"];
+const STD: &[&str] = &["borrow", "cmp", "collections", "fmt", "iter", "mem", "slice"];
 
 /// The items the domain may take from parts of the standard library it may
 /// not take whole: none of them keeps time, does IO or holds state that
 /// changes under a reader.
-const STD_ITEMS: &[(&str, &str)] = &[("time", "Duration"), ("sync", "Arc"), ("sync", "LazyLock")];
+const STD_ITEMS: &[(&str, &str)] = &[("time", "Duration"), ("sync", "Arc"), ("sync", "LazyLock"), ("sync", "OnceLock")];
 
 /// The macros that print, or keep state per thread.
 const MACROS: &[&str] = &["print", "println", "eprint", "eprintln", "dbg", "thread_local"];
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn the_pure_parts_of_the_standard_library_and_the_allowed_dependencies_pass() {
-        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse core::fmt;\nuse std::time::Duration;\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
+        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse std::cmp::Ordering;\nuse core::fmt;\nuse std::time::Duration;\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
         assert_eq!(breaches_of(source), Vec::<String>::new());
     }
 
@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn of_a_part_taken_by_item_only_its_named_items_pass() {
-        assert!(breaches_of("use std::sync::Arc;\nuse std::sync::LazyLock;\nuse std::time::Duration;").is_empty());
+        assert!(breaches_of("use std::sync::Arc;\nuse std::sync::LazyLock;\nuse std::sync::OnceLock;\nuse std::time::Duration;").is_empty());
         assert_eq!(breaches_of("use std::sync::Mutex;").len(), 1);
         assert_eq!(breaches_of("use std::sync::atomic::AtomicU64;").len(), 1);
         assert_eq!(breaches_of("use std::time::Instant;").len(), 1);
