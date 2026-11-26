@@ -59,6 +59,13 @@ impl TaskStatus {
         !matches!(self, TaskStatus::Done | TaskStatus::Cancelled)
     }
 
+    /// Whether work on a task in this status is under way: begun, held up,
+    /// or in review — what sending it back to the queue, or to another team,
+    /// interrupts.
+    pub fn under_way(self) -> bool {
+        matches!(self, TaskStatus::InProgress | TaskStatus::Blocked | TaskStatus::Review)
+    }
+
     /// Whether a task in this status no longer holds what waits on it.
     pub fn resolves_blocker(self) -> bool {
         !self.is_open()

@@ -12,10 +12,13 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
-use super::family::{epic_candidates, Joining};
+use super::create::CREATE_STATUSES;
+use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
-use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus};
+use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
+use super::refusal::TaskRefusal;
 use super::relations::Source;
+use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
 use super::transfer::transfer_problem;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
@@ -73,6 +76,10 @@ pub struct TaskFacts {
     /// Where the person may move it, in ladder order — the picker's options
     /// and the board's drop targets.
     pub moves: Vec<TaskStatus>,
+    /// The moves the family rule refuses the person, and why, in ladder
+    /// order: the only rule that binds the person, so the only one the
+    /// picker shows — greyed, with the reason.
+    pub refused_moves: Vec<RefusedMove>,
     /// The tasks it waits on that are on the board: its `blockedBy`.
     pub blocked_by: Vec<String>,
     /// Those of them still open — what holds it.
@@ -89,17 +96,32 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
-    /// Whether the person may hand it to another team now.
-    pub transferable: bool,
+    /// Why the person may not hand it to another team now; none when they
+    /// may.
+    pub transfer_refusal: Option<TaskRefusal>,
+    /// Whether handing it over interrupts work under way: it goes back to
+    /// the new team's queue.
+    pub transfer_stops_work: bool,
+}
+
+/// A move the person may not make, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct RefusedMove {
+    pub to: TaskStatus,
+    pub refusal: TaskRefusal,
 }
 
 /// How an epic's tasks stand: how many in each status, and the progress that
 /// makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct EpicTasks {
     pub counts: StatusCounts,
     pub progress: EpicProgress,
+    /// Whether open work may go under it now.
+    pub admits_work: bool,
 }
 
 /// Where a copy came from.
@@ -139,6 +161,64 @@ pub struct TeamFacts {
     pub new_task_epics: Vec<String>,
 }
 
+/// What every board's rules hold the same (§8 "на доску"): the caps and the
+/// words a board is spelled in, read from the snapshot — the page keeps no
+/// second copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub struct BoardFacts {
+    pub caps: Caps,
+    /// Every status, in ladder order.
+    pub statuses: Vec<TaskStatus>,
+    /// The ones on the board's live half.
+    pub open: Vec<TaskStatus>,
+    /// Every priority, highest first, and the one a task gets unasked.
+    pub priorities: Vec<TaskPriority>,
+    pub default_priority: TaskPriority,
+    /// Every kind, and the ones that may stand under an epic.
+    pub kinds: Vec<TaskKind>,
+    pub under_epic: Vec<TaskKind>,
+    /// The statuses a task may be made in.
+    pub create_statuses: Vec<TaskStatus>,
+    /// The name the log and a thread give the person.
+    pub person: String,
+}
+
+/// The longest each text may be kept, in characters, and the most labels a
+/// task carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct Caps {
+    #[ts(type = "number")]
+    pub title: usize,
+    #[ts(type = "number")]
+    pub body: usize,
+    #[ts(type = "number")]
+    pub comment: usize,
+    #[ts(type = "number")]
+    pub labels: usize,
+    #[ts(type = "number")]
+    pub label: usize,
+}
+
+impl BoardFacts {
+    /// What this build's rules hold.
+    pub fn now() -> BoardFacts {
+        BoardFacts {
+            caps: Caps { title: TITLE_MAX, body: BODY_MAX, comment: COMMENT_MAX, labels: LABELS_MAX, label: LABEL_MAX },
+            statuses: TaskStatus::ALL.to_vec(),
+            open: TaskStatus::ALL.into_iter().filter(|status| status.is_open()).collect(),
+            priorities: TaskPriority::ALL.to_vec(),
+            default_priority: TaskPriority::default(),
+            kinds: TaskKind::ALL.to_vec(),
+            under_epic: TaskKind::ALL.into_iter().filter(|kind| kind.can_have_epic()).collect(),
+            create_statuses: CREATE_STATUSES.to_vec(),
+            person: USER_NAME.into(),
+        }
+    }
+}
+
 impl Board {
     /// `task` as the board publishes it.
     pub fn view(&self, task: &Task) -> TaskView {
@@ -148,8 +228,14 @@ impl Board {
     /// What the board's rules know about `task`.
     pub fn facts(&self, task: &Task) -> TaskFacts {
         let open_blockers = self.open_blockers_of(task);
+        let refused_moves = TaskStatus::ALL
+            .into_iter()
+            .filter(|&to| to != task.status)
+            .filter_map(|to| epic_move_problem(self, task, to).map(|refusal| RefusedMove { to, refusal }))
+            .collect();
         TaskFacts {
             moves: reachable_statuses(self, task, &Actor::User),
+            refused_moves,
             blocked_by: keys(self.blockers_of(task)),
             issuable: ready(task, &open_blockers),
             open_blockers: keys(open_blockers),
@@ -157,14 +243,15 @@ impl Board {
             epic: self.epic_of(task).map(|epic| epic.id.clone()),
             epic_tasks: (task.kind == TaskKind::Epic).then(|| {
                 let counts = self.epic_counts(task);
-                EpicTasks { counts, progress: EpicProgress::of(counts) }
+                EpicTasks { counts, progress: EpicProgress::of(counts), admits_work: admits_open_work(task) }
             }),
             copied_from: self.copied_from(task).map(|source| match source {
                 Source::Task(source) => CopySource::Task { id: source.id.clone() },
                 Source::Gone => CopySource::Gone,
             }),
             copies: keys(self.copies_of(task)),
-            transferable: transfer_problem(self, task, &Actor::User).is_none(),
+            transfer_refusal: transfer_problem(self, task, &Actor::User),
+            transfer_stops_work: task.status.under_way(),
         }
     }
 
@@ -245,9 +332,53 @@ mod tests {
         );
         let counts = StatusCounts { done: 1, blocked: 1, cancelled: 1, ..StatusCounts::default() };
         let progress = EpicProgress { done: 1, open: 1, cancelled: 1 };
-        assert_eq!(b.facts(&b.tasks()[0]).epic_tasks, Some(EpicTasks { counts, progress }));
+        assert_eq!(b.facts(&b.tasks()[0]).epic_tasks, Some(EpicTasks { counts, progress, admits_work: true }));
         assert_eq!(b.facts(&b.tasks()[1]).epic.as_deref(), Some("task-1"));
         assert_eq!(b.facts(&b.tasks()[1]).epic_tasks, None, "work has no tasks of its own to count");
+        let closed = board(vec![Task { status: TaskStatus::Done, ..epic("task-1") }], vec![]);
+        assert!(!closed.facts(&closed.tasks()[0]).epic_tasks.unwrap().admits_work, "a closed epic takes no open work");
+    }
+
+    #[test]
+    fn the_moves_the_family_refuses_the_person_are_named_with_why_and_are_no_moves() {
+        let b = board(
+            vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, in_status("task-4", TaskStatus::Done)],
+            vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-4", "task-3")],
+        );
+        let open = TaskRefusal::EpicHasOpenWork { open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
+        let facts = b.facts(&b.tasks()[0]);
+        let refused: Vec<(TaskStatus, &TaskRefusal)> = facts.refused_moves.iter().map(|refused| (refused.to, &refused.refusal)).collect();
+        assert_eq!(refused, [(TaskStatus::Done, &open), (TaskStatus::Cancelled, &open)], "an epic does not close over open work");
+        assert!(!facts.moves.contains(&TaskStatus::Done));
+        let reopening = b.facts(&b.tasks()[3]);
+        let closed_epic = TaskRefusal::ClosedEpic { id: "task-3".into() };
+        assert!(reopening.refused_moves.iter().all(|refused| refused.to.is_open() && refused.refusal == closed_epic), "nor work reopen under a closed one");
+        assert_eq!(reopening.refused_moves.len(), 5);
+        assert!(b.facts(&b.tasks()[1]).refused_moves.is_empty());
+    }
+
+    #[test]
+    fn a_task_says_why_it_may_not_be_handed_over_and_whether_that_stops_work_under_way() {
+        let b = board(
+            vec![in_status("task-1", TaskStatus::InProgress), in_status("task-2", TaskStatus::Done), in_status("task-3", TaskStatus::Backlog), task("task-4")],
+            vec![blocks("task-4", "task-1")],
+        );
+        let facts = |at: usize| b.facts(&b.tasks()[at]);
+        assert_eq!(facts(1).transfer_refusal, Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
+        assert!(matches!(facts(0).transfer_refusal, Some(TaskRefusal::TransferLinked { .. })), "a live link ties it to its team");
+        assert_eq!(facts(2).transfer_refusal, None);
+        assert_eq!([0, 1, 2, 3].map(|at| facts(at).transfer_stops_work), [true, false, false, false], "only work under way goes back to the queue");
+    }
+
+    #[test]
+    fn every_board_is_published_with_this_build_s_caps_and_words() {
+        let facts = to_value(BoardFacts::now()).unwrap();
+        assert_eq!(facts["caps"], json!({ "title": 120, "body": 8192, "comment": 4000, "labels": 5, "label": 24 }));
+        assert_eq!(facts["statuses"], json!(["backlog", "todo", "in-progress", "blocked", "review", "done", "cancelled"]));
+        assert_eq!(facts["open"], json!(["backlog", "todo", "in-progress", "blocked", "review"]));
+        assert_eq!((facts["priorities"].clone(), facts["defaultPriority"].clone()), (json!(["high", "normal", "low"]), json!("normal")));
+        assert_eq!((facts["kinds"].clone(), facts["underEpic"].clone()), (json!(["task", "epic"]), json!(["task"])));
+        assert_eq!((facts["createStatuses"].clone(), facts["person"].clone()), (json!(["todo", "backlog"]), json!("user")));
     }
 
     #[test]
@@ -265,16 +396,19 @@ mod tests {
     fn a_view_is_spelled_for_the_page() {
         let b = board(vec![epic("task-1"), task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::CopiedFrom, "task-2", "task-9")]);
         let facts = to_value(b.facts(&b.tasks()[0])).unwrap();
+        let open = json!({ "kind": "epic-has-open-work", "open": [{ "id": "task-2", "status": "todo" }] });
         assert_eq!(
             facts,
             json!({
                 "moves": ["backlog", "in-progress", "blocked", "review"],
+                "refusedMoves": [{ "to": "done", "refusal": open }, { "to": "cancelled", "refusal": open }],
                 "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null,
                 "epicTasks": {
                     "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
-                    "progress": { "done": 0, "open": 1, "cancelled": 0 }
+                    "progress": { "done": 0, "open": 1, "cancelled": 0 },
+                    "admitsWork": true
                 },
-                "copiedFrom": null, "copies": [], "transferable": true
+                "copiedFrom": null, "copies": [], "transferRefusal": null, "transferStopsWork": false
             })
         );
         let work = to_value(b.view(&b.tasks()[1])).unwrap();
@@ -321,7 +455,7 @@ mod tests {
     #[test]
     fn a_task_is_transferable_while_it_is_open_and_nothing_live_ties_it_to_its_team() {
         let b = board(vec![task("task-1"), task("task-2"), task("task-3"), Task { status: TaskStatus::Done, ..task("task-4") }], vec![blocks("task-1", "task-2")]);
-        let transferable = |n: usize| b.facts(&b.tasks()[n]).transferable;
+        let transferable = |n: usize| b.facts(&b.tasks()[n]).transfer_refusal.is_none();
         assert_eq!([0, 1, 2, 3].map(transferable), [false, false, true, false]);
     }
 

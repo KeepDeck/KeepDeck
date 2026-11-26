@@ -72,8 +72,7 @@ fn holder_after(task: &Task, to: TaskStatus, role: Option<&str>) -> Option<Strin
     if task.assignee.is_none() && enters_work(task.status, to) {
         return role.map(str::to_owned);
     }
-    let working = matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked | TaskStatus::Review);
-    if working && matches!(to, TaskStatus::Todo | TaskStatus::Backlog) {
+    if task.status.under_way() && matches!(to, TaskStatus::Todo | TaskStatus::Backlog) {
         return None;
     }
     task.assignee.clone()
