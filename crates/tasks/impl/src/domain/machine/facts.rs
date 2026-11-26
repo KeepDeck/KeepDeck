@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use keepdeck_fsm::Next;
+use keepdeck_fsm::{stay, Next};
 
 use super::reread::{Rereading, Why};
 use super::{settle, Effect, Facts, Held, Stage, State, Store, Writable};
@@ -15,6 +15,12 @@ use super::{settle, Effect, Facts, Held, Stage, State, Store, Writable};
 /// board, even one that held itself written, since memory is newer than a
 /// backup — and a board not read whole is read again.
 pub(super) fn store(state: &State, store: Store, generation: u64) -> Next<State, Effect> {
+    // A fact about a file older than the one the board knows — learned from
+    // an answer under the store's lock before this fact came — says nothing
+    // of the file in place.
+    if generation < state.facts.generation {
+        return stay();
+    }
     let mut next = state.clone();
     replaced(&mut next, generation);
     next.facts.store = store;

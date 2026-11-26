@@ -279,9 +279,14 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
                 WriteRefusal::Inconsistent { detail } => NotSaved::Unreadable(LoadFault::Inconsistent { detail }),
                 WriteRefusal::Invalid { detail } => NotSaved::Invalid { detail },
             };
-            tell_not_saved(held, flight.to, &code, effects);
+            let fault = Fault { write: flight.id.clone(), generation: flight.generation, code };
+            // A refusal tried again after the pause holds back the callers
+            // behind the write until then; a final one holds them back for
+            // good, so they hear it too. What they asked stays held.
+            let to = if fault.retries() { flight.to } else { held.rev };
+            tell_not_saved(held, to, &fault.code, effects);
             held.unknowns = 0;
-            held.fault = Some(Fault { write: flight.id.clone(), generation: flight.generation, code });
+            held.fault = Some(fault);
         }
         WriteOutcome::Unknown => lost(held, flight, effects),
         // Refused for a file since replaced: it did not land, and the

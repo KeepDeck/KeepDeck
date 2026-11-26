@@ -48,16 +48,20 @@ pub(super) fn retire(state: &State, generation: u64) -> Next<State, Effect> {
 /// Whether a retiring board is done writing, and how: with nothing in
 /// flight or being read, a refusal gives up — in the generation it came
 /// under — and nothing left to write is all written. While the store moves
-/// its boards into a recovered file, the board waits.
+/// its boards into a recovered file, the board waits; once its facts say it
+/// lastingly takes no write, the board gives up under the file it knows.
 pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
     if held.reread.is_some() {
         return None;
     }
     if let Some(flight) = &held.flight {
-        // A write held for its receipt is read again after the pause; one
-        // whose receipt can be read no more is given up.
+        // A write held for its receipt is read again after the pause, and one
+        // whose outcome is lost is sent again — until the receipt can be read
+        // no more, or the store lastingly takes no write: then the board
+        // gives up, the write kept as it was, its outcome not known.
         return match &held.fault {
             Some(fault) if flight.phase == Phase::Confirming && !fault.retries() => Some((Exit::GivingUp, fault.generation)),
+            _ if flight.phase != Phase::Flying && lastingly_read_only(facts) => Some((Exit::GivingUp, facts.generation)),
             _ => None,
         };
     }
@@ -65,12 +69,17 @@ pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
         return (!waits_out(fault, facts)).then_some((Exit::GivingUp, fault.generation));
     }
     let owes = held.overlay.is_some() || held.rev > held.saved;
-    match facts.store.read_only() {
-        Some(Condition::Pending) if owes => None,
-        Some(_) if owes => Some((Exit::GivingUp, facts.generation)),
-        _ if owes => None,
-        _ => Some((Exit::AllWritten, held.confirmed.generation)),
+    match (owes, lastingly_read_only(facts)) {
+        (true, true) => Some((Exit::GivingUp, facts.generation)),
+        (true, false) => None,
+        (false, _) => Some((Exit::AllWritten, held.confirmed.generation)),
     }
+}
+
+/// Whether the facts say the store lastingly takes no write: damaged,
+/// missing, too new, or its boards' move failed — not while they are moving.
+fn lastingly_read_only(facts: &Facts) -> bool {
+    facts.store.read_only().is_some_and(|condition| condition != Condition::Pending)
 }
 
 /// Whether a retiring board waits out a write refused by a store that takes
@@ -78,7 +87,7 @@ pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
 /// it takes them, the pause tries again; once they say it lastingly takes
 /// none, the board gives up.
 pub(super) fn waits_out(fault: &Fault, facts: &Facts) -> bool {
-    fault.code == NotSaved::ReadOnly && matches!(facts.store.read_only(), None | Some(Condition::Pending))
+    fault.code == NotSaved::ReadOnly && !lastingly_read_only(facts)
 }
 
 /// The store answered the last step `attempt`: its file is of `generation`.

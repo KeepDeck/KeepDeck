@@ -1157,6 +1157,41 @@ fn a_send_again_refused_as_malformed_is_final_like_its_first_send_would_be() {
 }
 
 #[test]
+fn a_fact_about_an_older_file_says_nothing_of_the_one_in_place() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Stale { generation: 2 });
+    let (state, _) = retire(&state, 2);
+    let (state, _) = store_facts(&state, Store::Damaged, 1);
+    assert_eq!(state.facts.store, PENDING, "the old file's damage is not the new file's");
+    assert_eq!(retiring(&state).1, None, "the overlay waits for the new file: no giving up");
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    assert_eq!(retiring(&state).0.reread.map(|owed| owed.why), Some(Why::Overlay));
+    let (late, effects) = step(&state, Event::StoreFacts { store: PENDING, generation: 1 });
+    assert!(effects.is_empty());
+    assert_eq!(late, state, "nor does a late word of it hold the new file back");
+}
+
+#[test]
+fn a_retiring_board_with_a_write_whose_outcome_is_lost_gives_up_once_the_store_lastingly_takes_none() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Unknown);
+    let (state, _) = retire(&state, 1);
+    assert_eq!(retiring(&state).1, None, "the write goes again");
+    let (state, _) = store_facts(&state, Store::Damaged, 1);
+    assert_eq!(retiring(&state).1, Some(Checkout { attempt: 1, generation: 1, exit: Exit::GivingUp }));
+    assert_eq!(flight(&state).phase, Phase::Resending, "kept as it was, its outcome not known");
+}
+
+#[test]
+fn a_final_refusal_is_told_to_every_caller_behind_the_write_and_a_passing_one_to_its_own() {
+    let behind = |state: &State| step(state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }]))).0;
+    let (state, effects) = wrote(&behind(&changed()), WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() }));
+    let invalid = Some(NotSaved::Invalid { detail: "bad".into() });
+    assert_eq!(answers(&effects), [(AskId(1), 1, invalid.clone()), (AskId(2), 2, invalid)], "nothing will write after it");
+    assert_eq!(held(&state).unsaved.len(), 2, "what they asked stays held");
+    let (_, effects) = wrote(&behind(&changed()), WriteOutcome::Refused(WriteRefusal::Busy));
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Busy))], "the one behind waits for the pause");
+}
+
+#[test]
 fn a_retiring_board_waits_out_a_store_that_takes_no_write_until_its_facts_say_it_will_not() {
     let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::ReadOnly));
     let (state, _) = retire(&state, 1);
