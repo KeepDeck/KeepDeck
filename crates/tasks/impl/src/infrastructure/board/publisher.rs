@@ -8,6 +8,8 @@
 //! life's `Gone` before any message of the next: the registry starts a new
 //! life only once the old one is let go, after `publish` returned. So a page
 //! that drops what comes for a life it has seen gone drops nothing current.
+//! Lives only rise for a workspace in a run, so dropping what names a lower
+//! life than the one the page holds does not even need that order.
 
 use std::sync::Arc;
 
@@ -84,7 +86,9 @@ impl BoardStage {
 
 /// Where the tasks' messages go: to the page, while one listens. Sending
 /// neither waits nor fails — with nobody listening a message is dropped — so
-/// a board's life ends whether or not a page hears it.
+/// a board's life ends whether or not a page hears it. Messages reach the
+/// page in the order their sends returned, whichever task made them: one
+/// life's last comes before the next life's first.
 pub trait Sink: Send + Sync {
     fn send(&self, message: Published);
 }

@@ -19,6 +19,13 @@ pub(crate) struct Claims {
     pub letting_go: AtomicU64,
 }
 
+impl Claims {
+    /// Whether the root is claimed now.
+    pub fn held(&self) -> bool {
+        *lock(&self.held)
+    }
+}
+
 struct Held(Arc<Claims>);
 
 impl Drop for Held {

@@ -6,6 +6,7 @@
 pub mod handler;
 pub mod port;
 pub mod publisher;
+pub mod registry;
 pub mod wire;
 
 use keepdeck_fsm_runtime::request;

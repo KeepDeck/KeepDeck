@@ -586,7 +586,7 @@ pub fn now_ms() -> i64 {
 /// A lock that outlives a panic under it: one call that panicked must not
 /// turn every later call into a panic too. What it was doing is the store's
 /// transaction to have rolled back.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| {
         log::error!("tasks: a task operation panicked; carrying on");
         poisoned.into_inner()
