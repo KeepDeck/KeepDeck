@@ -10,21 +10,29 @@ mod store;
 use tauri::State;
 
 pub use store::TasksStore;
-use store::now_ms;
 
+use keepdeck_tasks::infrastructure::base::now_ms;
 use keepdeck_tasks::infrastructure::store::{
     Applied, ChangeSet, LegacyBoard, MigrationSource, MigrationState, SearchHit, StoreError, StoreStatus, StoredBoard,
 };
 
+/// The store, or why there is none: no KeepDeck home to hold it.
 pub struct TasksState {
-    store: TasksStore,
+    store: Result<TasksStore, String>,
 }
 
 impl TasksState {
     pub fn new() -> Self {
-        Self {
-            store: TasksStore::default(),
-        }
+        Self { store: store_root().map(TasksStore::new) }
+    }
+
+    fn store(&self) -> Result<&TasksStore, String> {
+        self.store.as_ref().map_err(Clone::clone)
+    }
+
+    /// The store, its absence said as the database's refusal.
+    fn db(&self) -> Result<&TasksStore, StoreError> {
+        self.store.as_ref().map_err(|detail| StoreError::Io { detail: detail.clone() })
     }
 }
 
@@ -45,15 +53,17 @@ fn store_root() -> Result<std::path::PathBuf, String> {
 
 #[tauri::command(async)]
 pub fn tasks_enable(state: State<TasksState>) -> Result<(), String> {
-    let root = store_root()?;
-    state.store.enable(&root)?;
-    log::info!("tasks: board store claimed at {}", root.display());
+    let store = state.store()?;
+    store.enable()?;
+    log::info!("tasks: board store claimed at {}", store.base().root().display());
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn tasks_disable(state: State<TasksState>) {
-    state.store.disable();
+    if let Ok(store) = state.store() {
+        store.disable();
+    }
     log::info!("tasks: board store released");
 }
 
@@ -62,7 +72,7 @@ pub fn tasks_disable(state: State<TasksState>) {
 /// Idempotent.
 #[tauri::command(async)]
 pub fn tasks_drop_workspace(state: State<TasksState>, ws_id: String) -> Result<(), String> {
-    state.store.drop_workspace(&ws_id, &store_root()?)
+    state.store()?.drop_workspace(&ws_id)
 }
 
 // ── The database (keepdeck-tasks): every board in one store ──────────────
@@ -71,19 +81,19 @@ pub fn tasks_drop_workspace(state: State<TasksState>, ws_id: String) -> Result<(
 
 #[tauri::command(async)]
 pub fn tasks_status(state: State<TasksState>) -> Result<StoreStatus, StoreError> {
-    state.store.with_db(|db| db.status())
+    state.db()?.base().status()
 }
 
 /// A workspace's board, or null when it has none yet.
 #[tauri::command(async)]
 pub fn tasks_load(state: State<TasksState>, workspace: String) -> Result<Option<StoredBoard>, StoreError> {
-    state.store.with_db(|db| db.load_workspace(&workspace))
+    state.db()?.with_db(|db| db.load_workspace(&workspace))
 }
 
 /// Every board, attached or not — what a migration is read back as.
 #[tauri::command(async)]
 pub fn tasks_load_all(state: State<TasksState>) -> Result<Vec<StoredBoard>, StoreError> {
-    state.store.with_db(|db| db.load_all())
+    state.db()?.with_db(|db| db.load_all())
 }
 
 /// A change from `source` — the writer, set by the app: its workspace, and
@@ -95,7 +105,7 @@ pub fn tasks_apply(
     source: crate::forgotten::Source,
     change: ChangeSet,
 ) -> Result<Applied, StoreError> {
-    state.store.apply(&gate, &source, &change)
+    state.db()?.apply(&gate, &source, &change)
 }
 
 #[tauri::command(async)]
@@ -105,7 +115,7 @@ pub fn tasks_search(
     boards: Vec<String>,
     limit: i64,
 ) -> Result<Vec<SearchHit>, StoreError> {
-    state.store.with_db(|db| db.search(&query, &boards, limit))
+    state.db()?.with_db(|db| db.search(&query, &boards, limit))
 }
 
 // ── The migration from the JSON files: every board at once ───────────────
@@ -113,7 +123,7 @@ pub fn tasks_search(
 /// Every board file on disk, read at once.
 #[tauri::command(async)]
 pub fn tasks_legacy_boards(state: State<TasksState>) -> Result<Vec<LegacyBoard>, String> {
-    state.store.legacy_boards()
+    state.store()?.legacy_boards()
 }
 
 #[tauri::command(async)]
@@ -122,18 +132,18 @@ pub fn tasks_import(
     boards: Vec<StoredBoard>,
     sources: Vec<MigrationSource>,
 ) -> Result<(), StoreError> {
-    state.store.with_db(|db| db.import(&boards, &sources))
+    state.db()?.base().import(&boards, &sources)
 }
 
 #[tauri::command(async)]
 pub fn tasks_migration_sources(state: State<TasksState>) -> Result<Vec<MigrationSource>, StoreError> {
-    state.store.with_db(|db| db.migration_sources())
+    state.db()?.with_db(|db| db.migration_sources())
 }
 
 /// The import read back equal: the database becomes the source.
 #[tauri::command(async)]
 pub fn tasks_activate_migration(state: State<TasksState>) -> Result<(), StoreError> {
-    state.store.with_db(|db| db.activate_migration())
+    state.db()?.base().activate()
 }
 
 /// The database is the source: every board file left becomes its
@@ -142,27 +152,29 @@ pub fn tasks_activate_migration(state: State<TasksState>) -> Result<(), StoreErr
 /// is finished by the next.
 #[tauri::command(async)]
 pub fn tasks_retire_legacy(state: State<TasksState>) -> Result<(), StoreError> {
-    if state.store.with_db(|db| db.migration_state())? != MigrationState::Active {
+    let store = state.db()?;
+    if store.with_db(|db| db.migration_state())? != MigrationState::Active {
         return Err(StoreError::NotMoved);
     }
-    state.store.retire_legacy().map_err(|detail| StoreError::Io { detail })
+    store.base().retire_legacy()
 }
 
+/// The move thrown away: the files stay the source.
 #[tauri::command(async)]
 pub fn tasks_discard_migration(state: State<TasksState>) -> Result<(), StoreError> {
-    state.store.with_db(|db| db.discard_migration())
+    state.db()?.base().discard()
 }
 
 // ── Restoring a damaged database: only ever the person's act ─────────────
 
 #[tauri::command(async)]
 pub fn tasks_restore_backup(state: State<TasksState>, at: i64) -> Result<(), StoreError> {
-    state.store.with_db(|db| db.restore_backup(at, now_ms()))
+    state.db()?.base().restore(at, now_ms())
 }
 
 /// No backup to restore: the person starts an empty database, what was
 /// there set aside.
 #[tauri::command(async)]
 pub fn tasks_start_empty(state: State<TasksState>) -> Result<(), StoreError> {
-    state.store.with_db(|db| db.start_empty(now_ms()))
+    state.db()?.base().start_empty(now_ms())
 }

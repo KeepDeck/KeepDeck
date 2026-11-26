@@ -91,13 +91,23 @@ pub(crate) fn claim_within(root: &Path, patience: Duration) -> Result<ClaimedRoo
 /// sentence the store's toggle shows.
 pub(crate) fn claim(root: &Path, what: &str) -> Result<ClaimedRoot, String> {
     claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| match refusal {
-        Refusal::Held { .. } => format!("{what} is owned by another KeepDeck process"),
-        Refusal::Fault { step: Step::MakeRoot, error } => format!("creating the {what} root failed: {error}"),
-        Refusal::Fault { step: Step::OpenLock, error } => {
-            format!("opening {} failed: {error}", root.join(LOCK_FILE).display())
-        }
-        Refusal::Fault { step: Step::Lock, error } => format!("claiming the {what} failed: {error}"),
+        Refusal::Held { .. } => held_words(what),
+        Refusal::Fault { step, error } => fault_words(root, what, step, &error),
     })
+}
+
+/// The sentence for a root another process holds.
+pub(crate) fn held_words(what: &str) -> String {
+    format!("{what} is owned by another KeepDeck process")
+}
+
+/// The sentence for a claim whose `step` failed with `error`.
+pub(crate) fn fault_words(root: &Path, what: &str, step: Step, error: &dyn std::fmt::Display) -> String {
+    match step {
+        Step::MakeRoot => format!("creating the {what} root failed: {error}"),
+        Step::OpenLock => format!("opening {} failed: {error}", root.join(LOCK_FILE).display()),
+        Step::Lock => format!("claiming the {what} failed: {error}"),
+    }
 }
 
 /// Who holds `root`, as its lock says — `None` when nothing does, or when
