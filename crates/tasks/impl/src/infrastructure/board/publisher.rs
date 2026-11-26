@@ -272,7 +272,9 @@ impl Sent {
                     Some(shown) => {
                         let changes = shown.changes(&next);
                         let now_retiring = kind == Kind::Retiring && self.stage == Some(Kind::Ready);
-                        if !changes.is_empty() || now_retiring || shown.rev() != next.rev() {
+                        // A revision rises only with what changes a view: an
+                        // intent taken, or a team pruned.
+                        if !changes.is_empty() || now_retiring {
                             let delta = Delta { ws: self.ws.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), retiring: now_retiring, changes };
                             messages.push(Published::Delta(Box::new(delta)));
                             self.version = seen.version;

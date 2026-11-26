@@ -1158,6 +1158,23 @@ fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_on
 const PENDING: Store = Store::Ready { writable: Writable::Pending };
 
 #[test]
+fn a_board_is_saved_until_it_owes_and_says_what_holds_up_what_it_owes() {
+    let ready = ready(board(vec![task("task-1")], vec![]));
+    assert_eq!(Saving::of(held(&ready), &ready.facts), Saving::Saved);
+    let flying = changed();
+    assert_eq!(Saving::of(held(&flying), &flying.facts), Saving::Owed { fault: None, store: None }, "written, not yet landed");
+    let (refused, _) = wrote(&flying, WriteOutcome::Refused(WriteRefusal::Busy));
+    assert_eq!(Saving::of(held(&refused), &refused.facts), Saving::Owed { fault: Some(NotSaved::Busy), store: None }, "the last write refused, and why");
+    // Asked while the store took writes, caught by a move into a recovered file.
+    let (state, _) = step(&flying, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "next".into() }])));
+    let (state, _) = store_facts(&state, PENDING, 1);
+    let (state, _) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(Saving::of(held(&state), &state.facts), Saving::Owed { fault: None, store: Some(Condition::Pending) }, "this board's store takes no write now");
+    let (landed, _) = wrote(&flying, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(Saving::of(held(&landed), &landed.facts), Saving::Saved);
+}
+
+#[test]
 fn a_prune_nobody_asked_for_does_not_hold_a_turn_off_while_the_boards_move_in_but_an_intent_does() {
     let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
     let moving = State::start(Start::Open, "ws-1", 1, "run-1", Facts { store: PENDING, ..facts() });

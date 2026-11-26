@@ -20,6 +20,7 @@ use crate::domain::view::{BoardFacts, TaskHead, TaskView, TeamFacts};
 
 /// A held board, whole: what the page's view of it starts from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Snapshot {
     /// The board's revision: the one an intent's answer names.
@@ -68,6 +69,7 @@ impl Changes {
 /// A part of a task's history from the place it starts to differ from what
 /// was shown: every entry from `from` on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Tail<T> {
     /// The task's uid.
@@ -80,6 +82,7 @@ pub struct Tail<T> {
 /// What changed of a task's details: its brief, when it did, and its thread
 /// and earlier briefs from where they start to differ.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Details {
     /// The task's uid.
