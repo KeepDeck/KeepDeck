@@ -18,7 +18,7 @@ use super::family::{parent_problem, Joining};
 use super::ladder::{moved, reachable_statuses};
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
 use super::refusal::{CappedField, TaskRefusal};
-use super::text::{body_problem, comment_problem, kept, kept_title, normalize_label, normalize_labels, title_problem};
+use super::text::{body_problem, comment_problem, kept, kept_title, normalize_label, normalize_labels, title_problem, trimmed};
 
 /// One change asked of one task, spelled as the page's `TaskChange`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -113,7 +113,7 @@ pub(super) fn joined(ids: &[String]) -> Option<String> {
 /// Keys as a caller named them: trimmed, each once, the blank ones dropped.
 pub(super) fn normalize_ids(ids: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::with_capacity(ids.len());
-    for id in ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty()) {
+    for id in ids.iter().map(|id| trimmed(id)).filter(|id| !id.is_empty()) {
         if !kept.iter().any(|seen| seen == id) {
             kept.push(id.to_string());
         }
@@ -121,9 +121,19 @@ pub(super) fn normalize_ids(ids: &[String]) -> Vec<String> {
     kept
 }
 
-/// Whether two key lists name the same keys, in any order.
-fn same_ids(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len() && a.iter().all(|id| b.contains(id))
+/// Whether two lists kept as sets — keys, labels — hold the same items, in
+/// any order.
+pub(super) fn same_set(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|item| b.contains(item))
+}
+
+/// Whether `assignee` may hold a task of the team whose role addresses are
+/// `roster`: one of them, or the pool.
+pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) -> Result<(), TaskRefusal> {
+    match assignee.filter(|assignee| !roster.contains(assignee)) {
+        Some(stranger) => Err(TaskRefusal::AssigneeNotOnTeam { assignee: stranger.clone() }),
+        None => Ok(()),
+    }
 }
 
 /// Applies `change` to `task`, a task on `board`, as `actor` asks — or says
@@ -146,9 +156,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
         TaskChange::Claim => claim(board, task, actor, at),
         TaskChange::Assign { assignee } => {
             lead_sets(actor, TaskField::Assignee)?;
-            if let Some(stranger) = assignee.as_ref().filter(|assignee| !ctx.roster.contains(assignee)) {
-                return Err(TaskRefusal::AssigneeNotOnTeam { assignee: stranger.clone() });
-            }
+            validate_assignee(assignee.as_ref(), ctx.roster)?;
             if *assignee == task.assignee {
                 return Ok(None);
             }
@@ -206,7 +214,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             let ids = normalize_ids(to);
             validate_blockers(board, Some(task), &task.team_id, &ids)?;
             let was = keys(board.blockers_of(task));
-            if same_ids(&ids, &was) {
+            if same_set(&ids, &was) {
                 return Ok(None);
             }
             // Validated: every one is on the board.
@@ -220,7 +228,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
         }
         TaskChange::Parent { to } => {
             lead_sets(actor, TaskField::Parent)?;
-            let id = to.as_deref().map(str::trim);
+            let id = to.as_deref().map(trimmed);
             let was = board.epic_of(task).map(|epic| epic.id.clone());
             if id == was.as_deref() {
                 return Ok(None);

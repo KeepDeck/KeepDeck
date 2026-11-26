@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::board::Board;
+use super::change::same_set;
 use super::model::{Task, TaskRelation};
 
 /// One task to write: the task whole as it stands, where it stands, and
@@ -120,10 +121,6 @@ fn task_diff(was: Option<&Task>, task: &Arc<Task>, pos: usize) -> Result<TaskDif
 fn appended<T: PartialEq>(before: Option<&[T]>, now: &[T]) -> Option<usize> {
     let before = before.unwrap_or_default();
     (now.len() >= before.len() && now[..before.len()] == *before).then_some(before.len())
-}
-
-fn same_set(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len() && a.iter().all(|value| b.contains(value))
 }
 
 #[cfg(test)]

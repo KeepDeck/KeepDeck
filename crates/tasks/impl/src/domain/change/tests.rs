@@ -437,6 +437,18 @@ fn one_blocker_is_added_and_taken_off_on_the_blockers_as_they_stand() {
 }
 
 #[test]
+fn keys_and_an_epic_are_trimmed_as_the_page_trims_them() {
+    // U+FEFF is a space to JavaScript, U+0085 is not.
+    let mut b = board(vec![epic("task-1"), task("task-2"), task("task-3")], vec![]);
+    let set = apply(&mut b, "task-3", TaskChange::BlockedBy { to: ids(&["\u{feff}task-2"]) }, &lead()).unwrap();
+    assert_eq!(keys(&b.blockers_of(&set)), ["task-2"]);
+    let under = apply(&mut b, "task-3", TaskChange::Parent { to: Some("\u{feff}task-1".into()) }, &lead()).unwrap();
+    assert_eq!(b.epic_of(&under).map(|epic| epic.id.as_str()), Some("task-1"));
+    assert_eq!(apply(&mut b, "task-2", TaskChange::BlockedBy { to: ids(&["\u{85}task-3"]) }, &lead()), Err(TaskRefusal::UnknownBlocker { ids: ids(&["\u{85}task-3"]) }));
+    assert_eq!(apply(&mut b, "task-2", TaskChange::Parent { to: Some("\u{85}task-1".into()) }, &lead()), Err(TaskRefusal::UnknownEpic { id: "\u{85}task-1".into() }));
+}
+
+#[test]
 fn a_set_of_blockers_is_logged_in_board_order_whatever_order_it_was_named_in() {
     let mut b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![]);
     let set = apply(&mut b, "task-3", TaskChange::BlockedBy { to: ids(&["task-2", "task-1"]) }, &lead()).unwrap();

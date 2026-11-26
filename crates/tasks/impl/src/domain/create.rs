@@ -10,11 +10,11 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::change::{entry, joined, logged, may_assign, may_label, normalize_ids, on_team, Context};
+use super::change::{entry, joined, logged, may_assign, may_label, normalize_ids, on_team, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
 use super::refusal::TaskRefusal;
-use super::text::{body_problem, kept_title, normalize_labels, title_problem};
+use super::text::{body_problem, kept_title, normalize_labels, title_problem, trimmed};
 
 /// The largest key number the page reads exactly: a JavaScript number is
 /// exact up to 2^53 − 1, and the counter must stay inside it.
@@ -35,8 +35,9 @@ pub struct NewTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub body: Option<String>,
+    /// A role address, or the pool — absent or `null` alike.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[ts(optional = nullable)]
     pub assignee: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -91,9 +92,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
             return Err(TaskRefusal::NotYoursToAssign { field: TaskField::Priority });
         }
     }
-    if let Some(stranger) = assignee.as_ref().filter(|assignee| !ctx.roster.contains(assignee)) {
-        return Err(TaskRefusal::AssigneeNotOnTeam { assignee: stranger.clone() });
-    }
+    validate_assignee(assignee.as_ref(), ctx.roster)?;
     let blocked_by = normalize_ids(input.blocked_by.as_deref().unwrap_or_default());
     validate_blockers(board, None, &input.team_id, &blocked_by)?;
     let status_word = input.status.as_deref().unwrap_or(TaskStatus::Todo.name());
@@ -113,7 +112,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     // Validated: every one is on the board.
     let blocker_uids: Vec<String> = blocked_by.iter().filter_map(|id| board.find(id)).map(|blocker| blocker.uid.clone()).collect();
     let blocker_uids: Vec<&str> = blocker_uids.iter().map(String::as_str).collect();
-    let parent = input.parent.as_deref().map(str::trim).filter(|parent| !parent.is_empty());
+    let parent = input.parent.as_deref().map(trimmed).filter(|parent| !parent.is_empty());
     let epic = match parent {
         None => None,
         Some(parent) => {

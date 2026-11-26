@@ -135,6 +135,37 @@ fn a_task_made_under_an_epic_waits_on_nothing_its_epic_waits_on() {
 }
 
 #[test]
+fn a_brief_over_its_cap_is_refused_at_creation_too() {
+    let mut b = board(vec![], vec![]);
+    let long = NewTask { body: Some("x".repeat(super::super::text::BODY_MAX + 1)), ..titled("x") };
+    assert!(matches!(make(&mut b, long, &lead()), Err(TaskRefusal::FieldCap { field: super::super::refusal::CappedField::Body, .. })));
+    assert_eq!(b, board(vec![], vec![]));
+}
+
+#[test]
+fn of_two_faults_the_one_the_page_checks_first_is_named_and_the_board_is_left_as_it_was() {
+    let mut b = board(vec![task("task-1")], vec![]);
+    let before = b.clone();
+    // Blockers are checked before the status, the status before the labels.
+    let both = NewTask { blocked_by: words(&["task-9"]), status: Some("done".into()), labels: words(&["a/b"]), ..titled("x") };
+    assert_eq!(make(&mut b, both, &lead()), Err(TaskRefusal::UnknownBlocker { ids: vec!["task-9".into()] }));
+    let later = NewTask { status: Some("done".into()), labels: words(&["a/b"]), ..titled("x") };
+    assert!(matches!(make(&mut b, later, &lead()), Err(TaskRefusal::BadCreateStatus { .. })));
+    assert_eq!(b, before);
+}
+
+#[test]
+fn keys_and_an_epic_are_trimmed_as_the_page_trims_them() {
+    let mut b = board(vec![epic("task-1"), task("task-2")], vec![]);
+    // U+FEFF is a space to JavaScript, U+0085 is not.
+    let made = make(&mut b, NewTask { parent: Some("\u{feff}task-1".into()), blocked_by: words(&["\u{feff}task-2"]), ..titled("x") }, &lead()).unwrap();
+    assert_eq!(b.epic_of(&made).map(|epic| epic.id.as_str()), Some("task-1"));
+    assert_eq!(keys(&b.blockers_of(&made)), ["task-2"]);
+    assert_eq!(make(&mut b, NewTask { parent: Some("\u{85}task-1".into()), ..titled("x") }, &lead()), Err(TaskRefusal::UnknownEpic { id: "\u{85}task-1".into() }));
+    assert_eq!(make(&mut b, NewTask { blocked_by: words(&["\u{85}task-2"]), ..titled("x") }, &lead()), Err(TaskRefusal::UnknownBlocker { ids: vec!["\u{85}task-2".into()] }));
+}
+
+#[test]
 fn a_new_task_is_spelled_as_the_page_sends_it() {
     let read: NewTask = from_value(json!({ "teamId": "team-1", "title": "x", "blockedBy": ["task-1"], "status": "backlog", "assignee": null })).unwrap();
     assert_eq!(read, NewTask { blocked_by: words(&["task-1"]), status: Some("backlog".into()), ..titled("x") });

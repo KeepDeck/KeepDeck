@@ -46,7 +46,9 @@ fn is_space(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
-fn trimmed(text: &str) -> &str {
+/// `text` trimmed as JavaScript's `trim` does — every rule that trims what a
+/// caller sent trims it so.
+pub(super) fn trimmed(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 

@@ -6,7 +6,11 @@ import type { TaskPriority } from "./TaskPriority";
  * `CreateTaskInput`. Its status and kind are words as a caller sent them:
  * this is where one the board does not know is refused.
  */
-export type NewTask = { teamId: string, title: string, body?: string, assignee?: string, priority?: TaskPriority, blockedBy?: Array<string>, artifacts?: Array<string>, labels?: Array<string>,
+export type NewTask = { teamId: string, title: string, body?: string,
+/**
+ * A role address, or the pool — absent or `null` alike.
+ */
+assignee?: string | null, priority?: TaskPriority, blockedBy?: Array<string>, artifacts?: Array<string>, labels?: Array<string>,
 /**
  * Where it starts: `todo`, the default, or parked in `backlog`.
  */
