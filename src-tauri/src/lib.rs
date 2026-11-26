@@ -234,7 +234,6 @@ fn compose<R: tauri::Runtime>(
         .manage(history::HistoryIndex::default())
         .manage(usage_ledger::UsageLedgerState::default())
         .manage(artifacts::ArtifactsState::new())
-        .manage(tasks::TasksState::new())
         .manage(exec_once::OnceRunner::new())
         .manage(worktree::RepoLocks::default())
         .manage(skills::SkillsLocks::default())
@@ -276,8 +275,15 @@ fn compose<R: tauri::Runtime>(
             sessions.link(lifecycle.requester());
             // The stores' commit gate answers from the machine's forgotten set.
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
+            let gate = forgotten::Gate::new(forgetting);
+            // The tasks' boards follow the machine's facts of their
+            // workspaces, and write through the same gate.
+            let states = lifecycle.requester().machine().state();
+            let tasks_gate = gate.clone();
+            let tasks = tauri::async_runtime::block_on(async move { tasks::TasksState::start(tasks_gate, states) });
             app.manage(lifecycle);
-            app.manage(forgotten::Gate::new(forgetting));
+            app.manage(gate);
+            app.manage(tasks);
             app.manage(sessions);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
@@ -306,6 +312,8 @@ fn compose<R: tauri::Runtime>(
             artifacts::artifact_resolve_urls,
             tasks::tasks_enable,
             tasks::tasks_disable,
+            tasks::tasks_subscribe,
+            tasks::tasks_open,
             tasks::tasks_drop_workspace,
             tasks::tasks_status,
             tasks::tasks_load,
@@ -598,8 +606,10 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
-        // `app.manage(forgotten::Gate::new(forgetting));`
+        // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",
+        // `let tasks = … tasks::TasksState::start(tasks_gate, states) …; app.manage(tasks);`
+        "TasksState",
     ];
 
     /// The final path segment of a type expression: `crate::artifacts::

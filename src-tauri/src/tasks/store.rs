@@ -35,18 +35,13 @@ impl TasksStore {
         &self.base
     }
 
-    /// Turn the boards on — on already is what was asked. A refusal says
-    /// why in the toggle's words.
-    pub fn enable(&self) -> Result<(), String> {
-        self.base.enable().map_err(|refused| match refused {
+    /// Why the boards did not go on, in the toggle's words.
+    pub fn enabling_words(&self, refused: Enabling) -> String {
+        match refused {
             Enabling::Claim(refusal) => claim_words(self.base.root(), &refusal),
             Enabling::Closing => "the task database is still closing — try again".into(),
             Enabling::Store(error) => error.to_string(),
-        })
-    }
-
-    pub fn disable(&self) {
-        self.base.disable();
+        }
     }
 
     /// `op` on the open database.
@@ -119,8 +114,9 @@ impl Claim for RootClaim {
     }
 }
 
-/// The lifecycle's commit gate, asked at a write under the store's lock.
-struct GateFence(Gate);
+/// The lifecycle's commit gate, asked at a write under the store's lock —
+/// the page's writes and the boards' own alike.
+pub(super) struct GateFence(pub(super) Gate);
 
 impl Fence for GateFence {
     fn admits(&self, writer: &Writer) -> bool {
@@ -134,13 +130,24 @@ mod tests {
     //! The base's own life is tested in its crate against a claim like this
     //! one; here, what needs the real lock and the app's words.
 
+    use super::super::testing::new_board;
     use super::*;
     use keepdeck_tasks::infrastructure::store as tasks_db;
+
+    /// The boards on, a refusal in the toggle's words.
+    fn enable(store: &TasksStore) -> Result<(), String> {
+        store.base().enable().map_err(|refused| store.enabling_words(refused))
+    }
+
+    /// The boards off, as the registry turns them off.
+    fn retire(store: &TasksStore) {
+        store.base().retire().expect("no recovery open");
+    }
 
     fn enabled_store() -> (tempfile::TempDir, TasksStore) {
         let dir = tempfile::tempdir().unwrap();
         let store = TasksStore::new(dir.path().join("tasks"));
-        store.enable().expect("enable");
+        enable(&store).expect("enable");
         (dir, store)
     }
 
@@ -151,42 +158,6 @@ mod tests {
         std::fs::write(path.join("board.json"), json).unwrap();
     }
 
-    fn new_board(request: &str, workspace: &str, team: Option<&str>) -> ChangeSet {
-        let task = tasks_db::TaskWrite {
-            uid: format!("u-{request}"),
-            board_pos: 0,
-            team_id: team.map(str::to_owned),
-            title: "t".into(),
-            body: String::new(),
-            body_v: 1,
-            kind: "task".into(),
-            status: "todo".into(),
-            priority: "normal".into(),
-            assignee: None,
-            author: "lead".into(),
-            created: 1,
-            updated: 1,
-            key: Some("task-1".into()),
-            labels: None,
-            artifacts: None,
-            comments: vec![],
-            log: vec![],
-            briefs: vec![],
-        };
-        ChangeSet {
-            request_id: request.into(),
-            boards: vec![tasks_db::BoardChange {
-                board: format!("b-{workspace}"),
-                workspace: Some(workspace.into()),
-                expected_rev: 0,
-                next_id: 2,
-                tasks: vec![task],
-                removed: vec![],
-                relations_put: vec![],
-                relations_removed: vec![],
-            }],
-        }
-    }
 
     #[test]
     fn the_lifecycle_gate_fences_a_forgotten_writer_workspace_or_team_and_nothing_lands() {
@@ -226,13 +197,13 @@ mod tests {
         let store = TasksStore::new(&root);
         store.drop_workspace("ws-1").unwrap();
         assert!(!root.exists(), "no store is made to drop nothing from");
-        store.enable().unwrap();
+        enable(&store).unwrap();
         put(&dir, "ws-1", "{}");
-        store.disable();
+        retire(&store);
         assert!(root.join(tasks_db::db::DB_FILE).is_file());
         store.drop_workspace("ws-1").unwrap();
         assert!(!root.join("ws/ws-1").exists());
-        store.enable().expect("the drop let its claim go");
+        enable(&store).expect("the drop let its claim go");
     }
 
     /// Another copy holding the board: the drop is not raced but said, and
@@ -250,7 +221,7 @@ mod tests {
     #[test]
     fn enabling_opens_the_database_beside_the_files_and_is_idempotent() {
         let (dir, store) = enabled_store();
-        store.enable().expect("second enable");
+        enable(&store).expect("second enable");
         assert!(matches!(store.with_db(|db| db.status()).unwrap(), tasks_db::StoreStatus::Ready { .. }));
         assert!(dir.path().join("tasks/tasks.db").is_file());
     }
@@ -271,7 +242,7 @@ mod tests {
         std::fs::write(root.join("tasks.db"), b"garbage that is not sqlite at all, for sure").unwrap();
         put(&dir, "ws-1", "{}");
         let store = TasksStore::new(&root);
-        store.enable().unwrap();
+        enable(&store).unwrap();
         let said = store.drop_workspace("ws-1").unwrap_err();
         assert!(said.contains("kept the board of ws-1"), "{said}");
         assert!(!dir.path().join("tasks/ws/ws-1").exists());
@@ -293,13 +264,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tasks");
         let first = TasksStore::new(&root);
-        first.enable().unwrap();
+        enable(&first).unwrap();
         let held = first.base().lease().unwrap();
-        first.disable();
+        retire(&first);
         let second = TasksStore::new(&root);
-        assert_eq!(second.enable().unwrap_err(), "task board is owned by another KeepDeck process");
+        assert_eq!(enable(&second).unwrap_err(), "task board is owned by another KeepDeck process");
         drop(held);
-        second.enable().expect("claim after the last holder let go");
+        enable(&second).expect("claim after the last holder let go");
     }
 
     #[test]
@@ -307,10 +278,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tasks");
         let first = TasksStore::new(&root);
-        first.enable().unwrap();
+        enable(&first).unwrap();
         let second = TasksStore::new(&root);
-        assert_eq!(second.enable().unwrap_err(), "task board is owned by another KeepDeck process");
-        first.disable();
-        second.enable().expect("claim after release");
+        assert_eq!(enable(&second).unwrap_err(), "task board is owned by another KeepDeck process");
+        retire(&first);
+        enable(&second).expect("claim after release");
     }
 }

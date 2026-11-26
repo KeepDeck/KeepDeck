@@ -211,15 +211,6 @@ impl Base {
         Ok(())
     }
 
-    /// Turn the boards off: no new lease is had. The database closes with
-    /// its last holder — at once, or once a write already in it lands.
-    pub fn disable(&self) {
-        // Let go outside the lock: closing the last holder's database must
-        // not keep a waiting enable from its patience.
-        let held = lock(&self.0.state).on.take();
-        drop(held);
-    }
-
     /// Turn the boards off for their boards to retire, unless a recovery is
     /// open: under the store's lock — the one a replacement takes — and then
     /// the state's, so no recovery opens once the switch is off, and the

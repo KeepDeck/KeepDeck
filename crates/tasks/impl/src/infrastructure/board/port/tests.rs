@@ -250,7 +250,7 @@ fn a_board_started_off_deletes_cold() {
     let writer = opened(&base, Arc::new(Open));
     assert_eq!(writer.write("ws-1", &first_write()), WriteOutcome::Applied { store_rev: 1 });
     drop(writer);
-    base.disable();
+    base.retire().unwrap();
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Cold), "no board holds the store any more");
     base.enable().unwrap();

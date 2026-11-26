@@ -63,7 +63,7 @@ fn a_lease_held_when_the_boards_go_off_keeps_the_database_open_for_its_write() {
     let (_dir, base, _) = base();
     written(&base);
     let lease = base.lease().unwrap();
-    base.disable();
+    base.retire().unwrap();
     assert_eq!(base.lease().err(), Some(StoreError::Off), "no new lease");
     let mut later = board("r2", "ws-1");
     later.boards[0].expected_rev = 1;
@@ -77,7 +77,7 @@ fn turning_on_again_while_the_database_is_held_attaches_to_it_without_a_second_c
     let (_dir, base, claims) = base();
     written(&base);
     let lease = base.lease().unwrap();
-    base.disable();
+    base.retire().unwrap();
     base.enable().expect("attached");
     assert_eq!(claims.taken.load(Ordering::SeqCst), 1);
     drop(lease);
@@ -90,7 +90,7 @@ fn turning_on_after_the_last_holder_waits_for_the_database_to_close_then_claims_
     written(&base);
     claims.letting_go.store(300, Ordering::SeqCst);
     let lease = base.lease().unwrap();
-    base.disable();
+    base.retire().unwrap();
     // The last holder lets go on another thread: the database is closing.
     let closing = std::thread::spawn(move || drop(lease));
     std::thread::sleep(Duration::from_millis(50));
@@ -105,7 +105,7 @@ fn a_delete_goes_through_the_live_database_whatever_the_switch_says() {
     written(&base);
     let files = files_of(&base, "ws-1");
     let lease = base.lease().unwrap();
-    base.disable();
+    base.retire().unwrap();
     assert_eq!(base.delete("ws-1", Some(1)), Ok(Deleted::Live));
     assert_eq!(lease.load("ws-1", 1).unwrap(), None, "its rows gone");
     assert!(!files.exists(), "its files gone");
@@ -116,7 +116,7 @@ fn a_delete_goes_through_the_live_database_whatever_the_switch_says() {
 fn a_delete_with_no_live_database_goes_cold_under_a_claim_it_lets_go() {
     let (_dir, base, claims) = base();
     written(&base);
-    base.disable();
+    base.retire().unwrap();
     let files = files_of(&base, "ws-1");
     assert_eq!(base.delete("ws-1", Some(1)), Ok(Deleted::Cold));
     assert!(!files.exists());
@@ -142,7 +142,7 @@ fn a_delete_made_for_another_file_does_nothing_live_or_cold() {
     assert_eq!(base.delete("ws-1", Some(7)), Err(DeleteFault::Stale { generation: 1 }));
     assert!(files.exists());
     assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some());
-    base.disable();
+    base.retire().unwrap();
     assert_eq!(base.delete("ws-1", Some(7)), Err(DeleteFault::Stale { generation: 1 }), "checked before anything is claimed or opened");
     assert!(files.exists());
     assert_eq!(claims.taken.load(Ordering::SeqCst), 1);
@@ -167,7 +167,7 @@ fn a_delete_refused_has_left_the_rows_live_or_cold() {
     stuck(&files);
     assert!(matches!(base.delete("ws-1", Some(1)), Err(DeleteFault::Failed { .. })));
     assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some(), "live: the board is still there");
-    base.disable();
+    base.retire().unwrap();
     assert!(matches!(base.delete("ws-1", Some(1)), Err(DeleteFault::Failed { .. })));
     unstuck(&files);
     base.enable().unwrap();
@@ -191,13 +191,13 @@ fn turning_the_boards_off_lets_the_database_close_outside_the_base_s_lock() {
     let base = Arc::new(base);
     let off = std::thread::spawn({
         let base = Arc::clone(&base);
-        move || base.disable()
+        move || base.retire()
     });
     std::thread::sleep(Duration::from_millis(50));
     let asked = std::time::Instant::now();
     assert_eq!(base.lease().err(), Some(StoreError::Off));
     assert!(asked.elapsed() < Duration::from_millis(300), "not held behind the closing database");
-    off.join().unwrap();
+    assert_eq!(off.join().unwrap(), Ok(1));
 }
 
 /// A root whose database is damaged: what a start over is made on.
@@ -213,7 +213,10 @@ fn the_generation_goes_on_across_a_reopen_and_never_back() {
     base.enable().unwrap();
     base.start_empty(5).unwrap();
     assert_eq!(base.facts().borrow().generation, 2);
-    base.disable();
+    // The recovery the start over opened closes with its move.
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    assert_eq!(base.retire(), Ok(2));
     base.enable().unwrap();
     let lease = base.lease().unwrap();
     assert_eq!((lease.generation(), base.facts().borrow().generation), (2, 2), "opened again where it was");
@@ -300,31 +303,62 @@ impl Fence for Holding {
     }
 }
 
+/// A replacement past its lease and the boards' retiring, both waiting for
+/// the store's lock: whichever has it first, no file is replaced once the
+/// switch is off — the replacement looks at the switch again under the
+/// lock. Run over and over, so both come first.
 #[test]
-fn a_replacement_waiting_for_the_store_when_the_boards_go_off_replaces_nothing() {
-    let (_dir, base, _) = base();
-    written(&base);
-    let (inside, entered) = std::sync::mpsc::channel();
-    let (go, wait) = std::sync::mpsc::channel();
-    let base = Arc::new(base);
-    let writing = std::thread::spawn({
-        let base = Arc::clone(&base);
-        move || base.apply(&Holding { inside, go: Mutex::new(Some(wait)) }, &Writer::workspace("ws-1"), &board("r2", "ws-1"))
-    });
-    entered.recv().unwrap();
-    let replacing = std::thread::spawn({
-        let base = Arc::clone(&base);
-        move || base.start_empty(5)
-    });
-    // Its lease taken, it waits for the store's lock while the boards go off.
-    std::thread::sleep(Duration::from_millis(100));
-    base.disable();
-    go.send(()).unwrap();
-    // Only its holding the lock matters, not how it went.
-    let _ = writing.join().unwrap();
-    assert_eq!(replacing.join().unwrap(), Err(StoreError::Off));
-    let facts = base.facts().borrow().clone();
-    assert_eq!((facts.generation, facts.recovering), (1, false), "no file replaced, no recovery opened");
+fn a_replacement_and_a_retiring_waiting_for_the_store_together_replace_no_file_once_off() {
+    let mut off_first = 0;
+    for _ in 0..12 {
+        let (_dir, base, _) = base();
+        // Damaged: what a start over replaces.
+        damaged(&base);
+        base.enable().unwrap();
+        let (inside, entered) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let base = Arc::new(base);
+        let writing = std::thread::spawn({
+            let base = Arc::clone(&base);
+            move || {
+                base.with_store(|_| {
+                    inside.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(())
+                })
+            }
+        });
+        entered.recv().unwrap();
+        // The retiring waits first; the replacement still takes its lease,
+        // the switch going off only under the lock.
+        let retiring = std::thread::spawn({
+            let base = Arc::clone(&base);
+            move || base.retire()
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let replacing = std::thread::spawn({
+            let base = Arc::clone(&base);
+            move || base.start_empty(5)
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        go.send(()).unwrap();
+        // Only its holding the lock matters, not how it went.
+        let _ = writing.join().unwrap();
+        let (replaced, retired) = (replacing.join().unwrap(), retiring.join().unwrap());
+        let generation = base.facts().borrow().generation;
+        match replaced {
+            Err(StoreError::Off) => {
+                off_first += 1;
+                assert_eq!((retired, generation), (Ok(1), 1), "off first: no file replaced");
+            }
+            Ok(()) => {
+                assert_eq!(generation, 2, "replaced first");
+                assert!(matches!(retired, Ok(2) | Err(Recovering)), "and retired only under the new file: {retired:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(off_first > 0, "the boards went off first at least once");
 }
 
 /// The boards turned off for retiring wait for whatever holds the store's
@@ -401,7 +435,7 @@ fn a_file_replaced_through_the_open_store_is_published_too() {
             Ok(taken)
         })
         .unwrap();
-    base.disable();
+    base.retire().unwrap();
     damaged(&base);
     base.enable().unwrap();
     // A backup that passes its check but does not open for writing: set in

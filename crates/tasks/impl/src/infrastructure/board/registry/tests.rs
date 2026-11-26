@@ -636,7 +636,7 @@ async fn a_registry_let_go_lets_its_boards_go_with_it() {
     base.activate().unwrap();
     made(registry.ask("ws-1", create("a")).await);
     drop(registry);
-    base.disable();
+    base.retire().unwrap();
     let start = std::time::Instant::now();
     while claims.held() {
         assert!(start.elapsed() < Duration::from_secs(5), "nothing left holding the board's store");

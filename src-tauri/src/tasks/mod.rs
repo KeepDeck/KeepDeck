@@ -1,46 +1,137 @@
 //! Tasks: the team-owned board of work orders, every board in ONE
-//! database (keepdeck-tasks). The store owns the disk; the TS domain owns
-//! every rule about what a board holds; the TS owner keeps the live board
-//! and hands the store the change from what the database confirmed.
+//! database (keepdeck-tasks). The store owns the disk. Each board's rules
+//! are its machine's, run by the boards' registry, which follows the
+//! lifecycle's facts and asks its gate at every write; the hub carries
+//! what the boards publish to the page. Until the page moves onto them
+//! (task-1039) the TS owner still keeps the live board and hands the store
+//! the change from what the database confirmed.
 //! No display server and no delivery: a task never reaches an agent on
 //! its own — the board is a record (the user's decision, 2026-09-19).
 
+mod link;
 mod store;
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod tests;
 
+use std::sync::Arc;
+
+use tauri::ipc::Channel;
 use tauri::State;
 
 pub use store::TasksStore;
 
+use keepdeck_fsm_runtime::At;
+use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_tasks::infrastructure::base::now_ms;
+use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
+use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
+use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
 use keepdeck_tasks::infrastructure::store::{
     Applied, ChangeSet, LegacyBoard, MigrationSource, MigrationState, SearchHit, StoreError, StoreStatus, StoredBoard,
 };
+use tokio::sync::watch;
 
-/// The store, or why there is none: no KeepDeck home to hold it.
+use crate::forgotten::Gate;
+
+/// The tasks of this run, or why there are none: no KeepDeck home to hold
+/// them.
 pub struct TasksState {
-    store: Result<TasksStore, String>,
+    tasks: Result<Tasks, String>,
+}
+
+/// The store, the boards over it, and the page's channel to them.
+struct Tasks {
+    store: TasksStore,
+    registry: Registry,
+    hub: Arc<Hub>,
 }
 
 impl TasksState {
-    pub fn new() -> Self {
-        Self { store: store_root().map(TasksStore::new) }
+    /// The tasks of this run, on the lifecycle's commit `gate` and the
+    /// `lifecycle` machine's states: the store's standing published from
+    /// now, each board's workspace followed from its start. Call where a
+    /// tokio runtime is entered.
+    pub fn start(gate: Gate, lifecycle: watch::Receiver<At<Lifecycle>>) -> TasksState {
+        TasksState { tasks: store_root().map(|root| Tasks::start(root, gate, lifecycle)) }
+    }
+
+    fn tasks(&self) -> Result<&Tasks, String> {
+        self.tasks.as_ref().map_err(Clone::clone)
     }
 
     fn store(&self) -> Result<&TasksStore, String> {
-        self.store.as_ref().map_err(Clone::clone)
+        self.tasks().map(|tasks| &tasks.store)
     }
 
     /// The store, for the database's calls. With no home to hold it, the
     /// boards never went on: they are off, as they always answered — the
     /// enable is what says why.
     fn db(&self) -> Result<&TasksStore, StoreError> {
-        self.store.as_ref().map_err(|_| StoreError::Off)
+        self.tasks.as_ref().map(|tasks| &tasks.store).map_err(|_| StoreError::Off)
+    }
+
+    /// Turns the boards on, through their registry: after a turn-off under
+    /// way. A refusal says why in the toggle's words.
+    pub async fn enable(&self) -> Result<(), String> {
+        let tasks = self.tasks()?;
+        tasks.registry.enable().await.map_err(|refused| tasks.store.enabling_words(refused))?;
+        log::info!("tasks: board store claimed at {}", tasks.store.base().root().display());
+        Ok(())
+    }
+
+    /// Turns the boards off, whole: once no recovery is open, every board
+    /// retired and let go.
+    pub async fn disable(&self) {
+        if let Ok(tasks) = self.tasks() {
+            tasks.registry.disable().await;
+        }
+        log::info!("tasks: board store released");
+    }
+
+    /// `channel` is the page's from now: every board, and the store, tell
+    /// it their state all over.
+    pub fn subscribe(&self, channel: Arc<dyn hub::Channel>) {
+        if let Ok(tasks) = self.tasks() {
+            tasks.hub.subscribe(channel);
+        }
+    }
+
+    /// The board of `ws` opened for the page: the life it is shown.
+    pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
+        match self.tasks() {
+            Ok(tasks) => tasks.registry.open(ws).await,
+            Err(_) => Err(Unread::Off),
+        }
     }
 }
 
-impl Default for TasksState {
-    fn default() -> Self {
-        Self::new()
+impl Tasks {
+    fn start(root: std::path::PathBuf, gate: Gate, lifecycle: watch::Receiver<At<Lifecycle>>) -> Tasks {
+        let store = TasksStore::new(root);
+        let hub = Arc::new(Hub::default());
+        tokio::spawn(publish_store(store.base().facts(), Arc::clone(&hub)));
+        let workspaces = link::LifecycleWorkspaces::start(lifecycle);
+        let registry = Registry::new(store.base().clone(), run(), Arc::new(store::GateFence(gate)), Arc::clone(&hub), workspaces);
+        Tasks { store, registry, hub }
+    }
+}
+
+/// This run's name, which every write a board makes is named in: the
+/// store keeps the last one on the board's row, and a board tells its own
+/// landed by it, so no other run's may read as this one's.
+fn run() -> String {
+    format!("{}-{}", std::process::id(), now_ms())
+}
+
+/// The page's end of the boards' channel. A page gone is no failure: the
+/// next page subscribes anew.
+struct PageChannel(Channel<Published>);
+
+impl hub::Channel for PageChannel {
+    fn send(&self, message: Published) {
+        let _ = self.0.send(message);
     }
 }
 
@@ -53,20 +144,27 @@ fn store_root() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "no KeepDeck home to hold the task board".to_string())
 }
 
-#[tauri::command(async)]
-pub fn tasks_enable(state: State<TasksState>) -> Result<(), String> {
-    let store = state.store()?;
-    store.enable()?;
-    log::info!("tasks: board store claimed at {}", store.base().root().display());
+#[tauri::command]
+pub async fn tasks_enable(state: State<'_, TasksState>) -> Result<(), String> {
+    state.enable().await
+}
+
+/// Answers once every board has retired and been let go; never refused.
+#[tauri::command]
+pub async fn tasks_disable(state: State<'_, TasksState>) -> Result<(), String> {
+    state.disable().await;
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn tasks_disable(state: State<TasksState>) {
-    if let Ok(store) = state.store() {
-        store.disable();
-    }
-    log::info!("tasks: board store released");
+/// The page's channel for what the boards and the store publish.
+#[tauri::command]
+pub fn tasks_subscribe(state: State<TasksState>, on_published: Channel<Published>) {
+    state.subscribe(Arc::new(PageChannel(on_published)));
+}
+
+#[tauri::command]
+pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Result<u64, Unread> {
+    state.open(&workspace).await
 }
 
 /// Drop a closing workspace's board — its rows in the database and its

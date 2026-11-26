@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, Weak};
 
 use keepdeck_fsm_runtime::request::{self, Response};
 use keepdeck_fsm_runtime::{At, Runtime};
+use serde::Serialize;
 use tokio::sync::watch;
+use ts_rs::TS;
 use tokio::task::JoinHandle;
 
 use super::handler::Handler;
@@ -87,7 +89,9 @@ struct Instance {
 }
 
 /// Why a board was not read, or not opened for the page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "refusal")]
+#[ts(export, export_to = "tasks/")]
 pub enum Unread {
     /// The boards are off: none is started for a read.
     Off,
