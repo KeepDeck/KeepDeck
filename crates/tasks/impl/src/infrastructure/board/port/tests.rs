@@ -38,8 +38,9 @@ async fn held(board: &Requester) -> crate::domain::machine::Held {
     crate::domain::machine::Held::clone(held)
 }
 
-/// What a board writes through its port, as one task made.
-async fn made(base: &Base) {
+/// What a board writes through its port, as one task made: the board that
+/// made it, still running.
+async fn made(base: &Base) -> Requester {
     let first = board(base, 1);
     held(&first).await;
     let task = NewTask { team_id: "team-1".into(), title: "written".into(), ..NewTask::default() };
@@ -47,6 +48,14 @@ async fn made(base: &Base) {
     let answer = first.request(|ask| Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))).await;
     assert!(matches!(answer, Response::Replied(Answer::Applied { unsaved: None, .. })), "saved: {answer:?}");
     assert_eq!(held(&first).await.confirmed.store_rev, 1, "the store's revision the write landed at");
+    first
+}
+
+/// `board` let go, and its life over: the store it held is let go with it.
+async fn ended(board: Requester) {
+    let mut states = board.machine().state();
+    drop(board);
+    while states.changed().await.is_ok() {}
 }
 
 /// Fences off every write.
@@ -172,5 +181,69 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
     assert_eq!(read_refused(StoreError::Off), Read::Off);
     let rows = StoreError::Inconsistent { board: "b".into(), detail: "rows".into() };
     assert_eq!(read_refused(rows), Read::Unreadable(LoadFault::Inconsistent { detail: "rows".into() }));
-    assert_eq!(read_refused(StoreError::Busy), Read::Unreadable(LoadFault::Failed { detail: StoreError::Busy.to_string() }), "read again after the pause");
+    // Every other refusal of a read is the store's failing to read: read
+    // again after the pause.
+    let failing = [
+        StoreError::Busy,
+        StoreError::DiskFull,
+        io(),
+        StoreError::Constraint { detail: "c".into() },
+        StoreError::Conflict { board: "b".into(), rev: 2 },
+        StoreError::Corrupt { detail: "p".into() },
+        StoreError::Missing { detail: "m".into() },
+        StoreError::SchemaTooNew { migration: "9".into() },
+        StoreError::Invalid { detail: "bad".into() },
+        StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() },
+        StoreError::Forgotten,
+        StoreError::NotMoved,
+    ];
+    for error in failing {
+        assert_eq!(read_refused(error.clone()), Read::Unreadable(LoadFault::Failed { detail: error.to_string() }), "{error:?}");
+    }
+}
+
+#[test]
+fn a_write_lands_at_its_own_board_s_revision_sent_once_or_again() {
+    assert_eq!(rev_of(&[BoardRev { board: "a".into(), rev: 1 }, BoardRev { board: "b".into(), rev: 5 }], "b"), 5);
+    let (_dir, base, _) = base();
+    on(&base);
+    let port = StorePort::new(&base, Arc::new(Open));
+    let task = crate::domain::model::Task {
+        uid: "uid-a".into(),
+        id: "task-1".into(),
+        team_id: "team-1".into(),
+        kind: crate::domain::model::TaskKind::Task,
+        title: "t".into(),
+        body: String::new(),
+        body_v: 1,
+        briefs: vec![],
+        status: crate::domain::model::TaskStatus::Todo,
+        priority: crate::domain::model::TaskPriority::Normal,
+        assignee: None,
+        author: "lead".into(),
+        artifacts: vec![],
+        labels: vec![],
+        comments: vec![],
+        log: vec![],
+        created: 1,
+        updated: 1,
+    };
+    let empty = crate::domain::board::Board::new(1, vec![], vec![]);
+    let one = crate::domain::board::Board::new(2, vec![Arc::new(task)], vec![]);
+    let change = crate::domain::diff::board_diff(&empty, &one).unwrap().unwrap();
+    let write = BoardWrite { id: "w1".into(), generation: 1, board: "b-1".into(), expected_rev: 0, change };
+    assert_eq!(port.write("ws-1", &write), WriteOutcome::Applied { store_rev: 1 });
+    assert_eq!(port.write("ws-1", &write), WriteOutcome::Applied { store_rev: 1 }, "sent again: applied before, at its revision then");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_started_off_deletes_cold() {
+    let (_dir, base, _) = base();
+    on(&base);
+    ended(made(&base).await).await;
+    base.disable();
+    let port = StorePort::new(&base, Arc::new(Open));
+    assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Cold), "no board holds the store any more");
+    base.enable().unwrap();
+    assert_eq!(StorePort::new(&base, Arc::new(Open)).load("ws-1", 1), Read::Nothing, "its rows gone");
 }
