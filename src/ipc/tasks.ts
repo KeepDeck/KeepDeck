@@ -1,6 +1,20 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { WriteSource } from "../domain/lifecycle";
 import { sourceWire } from "./writeSource";
+import type { Actor } from "./generated/tasks/Actor";
+import type { AgentAnswer } from "./generated/tasks/AgentAnswer";
+import type { AgentRead } from "./generated/tasks/AgentRead";
+import type { Answered } from "./generated/tasks/Answered";
+import type { Asked } from "./generated/tasks/Asked";
+import type { CappedField } from "./generated/tasks/CappedField";
+import type { Hit } from "./generated/tasks/Hit";
+import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
+import type { Measure } from "./generated/tasks/Measure";
+import type { Op } from "./generated/tasks/Op";
+import type { PageAnswer } from "./generated/tasks/PageAnswer";
+import type { PageRead } from "./generated/tasks/PageRead";
+import type { Published } from "./generated/tasks/Published";
+import type { TaskSearch } from "./generated/tasks/TaskSearch";
 import type { Applied } from "./generated/tasks/Applied";
 import type { ChangeSet } from "./generated/tasks/ChangeSet";
 import type { LegacyBoard } from "./generated/tasks/LegacyBoard";
@@ -24,6 +38,60 @@ export async function tasksEnable(): Promise<void> {
 
 export async function tasksDisable(): Promise<void> {
   await invoke("tasks_disable");
+}
+
+// ── The boards' machines (keepdeck-tasks): what they publish, what they are
+// asked and read. A refusal arrives as a code — `Unread`, `NotRead`, or an
+// `Asked` that says it — never a sentence.
+
+/** What the boards and the store publish, on one channel from now: every
+ * board, and the store, tell this page their state all over. Once per page
+ * life. */
+export async function tasksSubscribe(onPublished: (message: Published) => void): Promise<void> {
+  const channel = new Channel<Published>();
+  channel.onmessage = onPublished;
+  await invoke("tasks_subscribe", { onPublished: channel });
+}
+
+/** The board of `workspace` opened for the page: the life it is shown,
+ * once its board was handed to the channel. Refused with an `Unread`. */
+export function tasksOpen(workspace: string): Promise<number> {
+  return invoke<number>("tasks_open", { workspace });
+}
+
+/** What `actor`, of the team's `roster`, asks of the board of `source`'s
+ * workspace — `source` the writer as the app knows it. Never refused: every
+ * answer is an `Asked`. */
+export function tasksIntent(source: WriteSource, actor: Actor, roster: string[], op: Op): Promise<Asked> {
+  return invoke<Asked>("tasks_intent", { source: sourceWire(source), actor, roster, op });
+}
+
+/** What an agent reads of its team's tasks. Refused with a `NotRead`. */
+export function tasksRead(source: WriteSource, actor: Actor, team: string, read: AgentRead): Promise<Answered<AgentAnswer>> {
+  return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), actor, team, read });
+}
+
+/** An agent's search of its team's tasks. Refused with a `NotRead`. */
+export function tasksFind(source: WriteSource, actor: Actor, team: string, search: TaskSearch): Promise<Answered<Hit[]>> {
+  return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), actor, team, search });
+}
+
+/** What the page reads of the task a person has open. Refused with a
+ * `NotRead`. */
+export function tasksTask(workspace: string, id: string, read: PageRead): Promise<Answered<PageAnswer>> {
+  return invoke<Answered<PageAnswer>>("tasks_task", { workspace, id, read });
+}
+
+/** A capped field as it is typed: kept length, cap, and what it would be
+ * refused for. */
+export function tasksMeasure(field: CappedField, text: string): Promise<Measure> {
+  return invoke<Measure>("tasks_measure", { field, text });
+}
+
+/** A label as it is typed: as the board would keep it, and what it would be
+ * refused for. */
+export function tasksMeasureLabel(text: string): Promise<LabelMeasure> {
+  return invoke<LabelMeasure>("tasks_measure_label", { text });
 }
 
 /** Drop a closing workspace's board — its rows and its old files.
