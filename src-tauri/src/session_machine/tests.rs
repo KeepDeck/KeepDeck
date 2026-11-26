@@ -8,12 +8,13 @@ use super::{OpenError, SessionMachine, Stopped, Tag};
 use super::test_support::{first_pid, pid_after, sleeper};
 use keepdeck_pty::sessions::{self, CallerRefusal, Event as SessionsEvent, Named, PaneSecrets, Secret, CALLER_WAIT};
 use crate::lifecycle::{AppDoors, Lifecycle};
-use keepdeck_lifecycle::infrastructure::door::Door;
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::session::{SpawnSecrets, SpawnSpec};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, SessionId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::{Event, LaunchOwner, LeaseAsk, Load};
-use keepdeck_lifecycle::domain::model::{Answer, Refusal, Reply};
+use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,21 +81,21 @@ async fn rig() -> Rig {
     let sessions = SessionMachine::start();
     let doors = AppDoors::new(sessions.clone(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
-    sessions.link(lifecycle.door());
-    let reply = lifecycle.door().ask(|ask| Event::Handshake { ask, deck: deck(&cwd), load: Load::Loaded }).await;
-    assert!(matches!(reply, Reply::Answered { answer: Answer::Booted { .. } }), "{reply:?}");
+    sessions.link(lifecycle.requester());
+    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(&cwd), load: Load::Loaded }).await;
+    assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
     Rig { sessions, lifecycle, cwd, _journal: journal, _work: work }
 }
 
 impl Rig {
-    fn door(&self) -> Door {
-        self.lifecycle.door()
+    fn lifecycle(&self) -> Requester {
+        self.lifecycle.requester()
     }
 
     async fn permit(&self, pane: u64) -> PermitId {
         let lease = LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Pane { pane: PaneId(pane) }, dir: Some(Dir::new(&self.cwd)) };
-        match self.door().ask(|ask| Event::Lease { ask, lease }).await {
-            Reply::Answered { answer: Answer::Leased { permit } } => permit,
+        match self.lifecycle().request(|ask| Event::Lease { ask, lease }).await {
+            Response::Replied(Answer::Leased { permit }) => permit,
             other => panic!("no permit: {other:?}"),
         }
     }
@@ -134,7 +135,7 @@ impl Rig {
         let mut spec = self.spec(script);
         spec.secrets = secrets;
         let owner = LaunchOwner::Pane { pane: PaneId(pane) };
-        let session = self.sessions.open(&self.door(), permit, owner, spec, on_event).await.expect("started");
+        let session = self.sessions.open(&self.lifecycle(), permit, owner, spec, on_event).await.expect("started");
         let mut seen = String::new();
         loop {
             if let Some(pids) = names.iter().map(|name| pid_after(&seen, name)).collect() {
@@ -145,7 +146,7 @@ impl Rig {
     }
 
     async fn open(&self, permit: PermitId, pane: u64, script: &str) -> Result<SessionId, OpenError> {
-        self.sessions.open(&self.door(), permit, LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script), |_| true).await
+        self.sessions.open(&self.lifecycle(), permit, LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script), |_| true).await
     }
 
     /// Open a session and wait until it has printed `READY` — the point past
@@ -161,7 +162,7 @@ impl Rig {
             true
         };
         let owner = LaunchOwner::Pane { pane: PaneId(pane) };
-        let session = self.sessions.open(&self.door(), permit, owner, self.spec(script), on_event).await.expect("started");
+        let session = self.sessions.open(&self.lifecycle(), permit, owner, self.spec(script), on_event).await.expect("started");
         let mut seen = String::new();
         while !seen.contains("READY") {
             seen.push_str(&heard.recv_timeout(Duration::from_secs(5)).expect("READY"));
@@ -172,7 +173,7 @@ impl Rig {
     /// The lifecycle machine's word on a session: seen, and whether over.
     async fn seen(&self, session: SessionId, ended: bool) {
         for _ in 0..200 {
-            let state = self.door().machine().state().borrow().value.clone();
+            let state = self.lifecycle().machine().state().borrow().value.clone();
             if state.sessions.get(&session).is_some_and(|row| row.ended == ended) {
                 return;
             }
@@ -193,10 +194,10 @@ async fn a_watcher_that_ends_tells_the_lifecycle_the_sessions_are_gone() {
     let doors = AppDoors::new(SessionMachine::start(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
     let watched = SessionMachine::start();
-    watched.link(lifecycle.door());
+    watched.link(lifecycle.requester());
     drop(watched);
     for _ in 0..200 {
-        if lifecycle.door().machine().state().borrow().value.sessions_down {
+        if lifecycle.requester().machine().state().borrow().value.sessions_down {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -482,11 +483,11 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     let permit = rig.permit(2).await;
     // A Close took the attempt over before the door crossed: the attempt the
     // admission will make is the next one; cancel it ahead.
-    let attempt = keepdeck_lifecycle::domain::ids::AttemptId(rig.door().machine().state().borrow().value.next.attempt.next().0);
+    let attempt = keepdeck_lifecycle::domain::ids::AttemptId(rig.lifecycle().machine().state().borrow().value.next.attempt.next().0);
     assert!(rig.sessions.boundary.cancel(&[attempt]).is_empty());
     let opened = rig.open(permit, 2, "sleep 30").await;
     assert_eq!(opened, Err(OpenError::NotStarted(super::NotStarted::Cancelled)));
-    let mut states = rig.door().machine().state();
+    let mut states = rig.lifecycle().machine().state();
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
     assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
 }

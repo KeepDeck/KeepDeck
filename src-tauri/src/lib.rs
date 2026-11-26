@@ -272,11 +272,11 @@ fn compose<R: tauri::Runtime>(
             let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks, stores));
             let lifecycle = tauri::async_runtime::block_on(async move { lifecycle::Lifecycle::start(doors, home) });
             // The sessions' watcher and the stores' commit gate hold the
-            // machine's door rather than look it up in the managed state, so
-            // the order of `manage` calls cannot make either lose it.
-            sessions.link(lifecycle.door());
+            // machine's requester rather than look it up in the managed
+            // state, so the order of `manage` calls cannot make either lose it.
+            sessions.link(lifecycle.requester());
             // The stores' commit gate answers from the machine's forgotten set.
-            let forgetting = lifecycle::MachineForgetting::new(lifecycle.door());
+            let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             app.manage(lifecycle);
             app.manage(forgotten::Gate::new(forgetting));
             app.manage(sessions);

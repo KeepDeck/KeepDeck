@@ -1,13 +1,14 @@
 //! The lifecycle machine, running: started on `keepdeck-fsm-runtime` with its
-//! handler, on the journal in a folder, behind the waiting door. Whoever
+//! handler, on the journal in a folder, behind its requester. Whoever
 //! builds the app owns the folder's claim and the doors; this starts the
 //! machine on them.
 
-use super::door::{Door, Waiters};
 use super::handler::Handler;
 use super::journal::DiskJournal;
 pub use super::journal::Loaded;
+use super::requester::{PendingReplies, Requester};
 use crate::domain::doors::Doors;
+use crate::domain::ids::AskId;
 use crate::domain::machine::{update, work, State};
 use keepdeck_fsm_runtime::Runtime;
 use std::path::Path;
@@ -28,7 +29,7 @@ pub fn load_journal(root: &Path, lock: &str) -> std::io::Result<Loaded> {
 /// files that read dropped are logged here, where the log is up: their
 /// content is the only record left of them. Call where a tokio runtime is
 /// entered.
-pub fn start(root: &Path, lock: &str, journal: Loaded, doors: Arc<dyn Doors>) -> Door {
+pub fn start(root: &Path, lock: &str, journal: Loaded, doors: Arc<dyn Doors>) -> Requester {
     for dropped in &journal.dropped {
         log::error!(
             "lifecycle: journal file {} is not replayed ({:?}); removed: {:?}; content: {}",
@@ -39,14 +40,14 @@ pub fn start(root: &Path, lock: &str, journal: Loaded, doors: Arc<dyn Doors>) ->
         );
     }
     let disk = DiskJournal::new(root.to_path_buf(), lock);
-    let waiters = Waiters::default();
-    let handler = Handler::new(doors, disk, waiters.clone());
+    let pending = PendingReplies::default();
+    let handler = Handler::new(doors, disk, pending.clone());
     let machine = Runtime::start(State::start(journal.entries), update, work, handler);
-    Door::new(machine, waiters)
+    Requester::new(machine, pending, AskId)
 }
 
-/// The machine on its real runtime, handler, journal on disk and waiting
-/// door, with fake doors for git, the stores and the sessions machine.
+/// The machine on its real runtime, handler, journal on disk and requester,
+/// with fake doors for git, the stores and the sessions machine.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,7 +57,8 @@ mod tests {
     use crate::domain::journal::Ticket;
     use crate::domain::machine::snapshot::snapshot;
     use crate::domain::machine::{Clean, Event, Load};
-    use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Reply, Site};
+    use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site};
+    use keepdeck_fsm_runtime::request::Response;
     use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
     use std::sync::Mutex;
     use std::time::Duration;
@@ -124,23 +126,23 @@ mod tests {
         }
     }
 
-    async fn handshake(door: &Door) -> Reply {
-        door.ask(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await
+    async fn handshake(requester: &Requester) -> Response<Answer> {
+        requester.request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await
     }
 
-    async fn booted(root: &Path, doors: Arc<FakeDoors>) -> Door {
-        let door = start(root, LOCK_FILE, load_journal(root, LOCK_FILE).expect("the journal"), doors);
-        let reply = handshake(&door).await;
-        assert!(matches!(reply, Reply::Answered { answer: Answer::Booted { .. } }), "{reply:?}");
-        door
+    async fn booted(root: &Path, doors: Arc<FakeDoors>) -> Requester {
+        let requester = start(root, LOCK_FILE, load_journal(root, LOCK_FILE).expect("the journal"), doors);
+        let response = handshake(&requester).await;
+        assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
+        requester
     }
 
     /// Owners answer every command in the snapshot, the deck saves, until the
     /// machine has nothing left of its own.
-    async fn owners_until_idle(door: &Door) {
+    async fn owners_until_idle(requester: &Requester) {
         let mut revision = 0;
         for _ in 0..200 {
-            let state = door.machine().state().borrow().value.clone();
+            let state = requester.machine().state().borrow().value.clone();
             if state.ops.is_empty() {
                 return;
             }
@@ -151,12 +153,12 @@ mod tests {
                 } else {
                     Outcome::Applied { revision: None }
                 };
-                door.tell(Event::Answered { id: command.id, outcome });
+                requester.send(Event::Answered { id: command.id, outcome });
             }
-            door.tell(Event::DeckSaved { revision: Revision(revision) });
+            requester.send(Event::DeckSaved { revision: Revision(revision) });
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("the machine did not finish: {:#?}", door.machine().state().borrow().value.ops);
+        panic!("the machine did not finish: {:#?}", requester.machine().state().borrow().value.ops);
     }
 
     fn close_agent(pane: u64) -> Intent {
@@ -166,14 +168,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_close_is_answered_only_with_its_entry_on_disk_and_the_entry_goes_when_it_is_done() {
         let dir = tempfile::tempdir().unwrap();
-        let door = booted(dir.path(), Arc::new(FakeDoors::default())).await;
-        let reply = door.ask(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
-        let Reply::Answered { answer: Answer::Accepted { op, .. } } = reply else { panic!("{reply:?}") };
+        let requester = booted(dir.path(), Arc::new(FakeDoors::default())).await;
+        let reply = requester.request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+        let Response::Replied(Answer::Accepted { op, .. }) = reply else { panic!("{reply:?}") };
         let file = dir.path().join(format!("{op}.json"));
         assert!(file.exists(), "accepted means on disk");
-        owners_until_idle(&door).await;
+        owners_until_idle(&requester).await;
         assert!(!file.exists(), "removed once every step is done");
-        let state = door.machine().state().borrow().value.clone();
+        let state = requester.machine().state().borrow().value.clone();
         assert!(!state.world.panes.contains_key(&PaneId(2)));
     }
 
@@ -182,25 +184,25 @@ mod tests {
     async fn a_journal_the_disk_refuses_answers_journal_unavailable_and_lets_the_pane_go() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let door = booted(dir.path(), Arc::new(FakeDoors::default())).await;
+        let requester = booted(dir.path(), Arc::new(FakeDoors::default())).await;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-        let reply = door.ask(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+        let reply = requester.request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(reply, Reply::Answered { answer: Answer::refused(Refusal::JournalUnavailable) });
-        let again = door.ask(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
-        assert!(matches!(again, Reply::Answered { answer: Answer::Accepted { .. } }), "the capture was let go: {again:?}");
+        assert_eq!(reply, Response::Replied(Answer::refused(Refusal::JournalUnavailable)));
+        let again = requester.request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+        assert!(matches!(again, Response::Replied(Answer::Accepted { .. })), "the capture was let go: {again:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_door_that_panics_is_an_outcome_and_the_step_stays_owed() {
         let dir = tempfile::tempdir().unwrap();
-        let door = booted(dir.path(), Arc::new(FakeDoors { panic_on_clean: true, ..FakeDoors::default() })).await;
+        let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_clean: true, ..FakeDoors::default() })).await;
         // The reconciliation's own cleanup panics: it is said, and done with.
         let consent = Consent { stops: vec![PaneId(1), PaneId(2)], ..Consent::default() };
-        let reply = door.ask(|ask| Event::Intent { ask, intent: Intent::CloseWorkspace { workspace: ws(), consent } }).await;
-        assert!(matches!(reply, Reply::Answered { answer: Answer::Accepted { .. } }));
+        let reply = requester.request(|ask| Event::Intent { ask, intent: Intent::CloseWorkspace { workspace: ws(), consent } }).await;
+        assert!(matches!(reply, Response::Replied(Answer::Accepted { .. })));
         for _ in 0..200 {
-            let state = door.machine().state().borrow().value.clone();
+            let state = requester.machine().state().borrow().value.clone();
             if state.ops.values().any(|op| op.owed) {
                 let on_disk = std::fs::read_dir(dir.path()).unwrap().filter_map(|entry| entry.ok()).any(|entry| entry.file_name().to_string_lossy().starts_with("op-"));
                 assert!(on_disk, "a debt keeps its entry");
@@ -211,32 +213,32 @@ mod tests {
                     Cmd::RemoveWorkspace { .. } => Outcome::Applied { revision: Some(Revision(1)) },
                     _ => Outcome::Applied { revision: None },
                 };
-                door.tell(Event::Answered { id: command.id, outcome });
+                requester.send(Event::Answered { id: command.id, outcome });
             }
-            door.tell(Event::DeckSaved { revision: Revision(1) });
+            requester.send(Event::DeckSaved { revision: Revision(1) });
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("no debt: {:#?}", door.machine().state().borrow().value.ops);
+        panic!("no debt: {:#?}", requester.machine().state().borrow().value.ops);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_restart_reads_the_journal_and_finishes_what_it_left() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let door = booted(dir.path(), Arc::new(FakeDoors::default())).await;
-            let reply = door.ask(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
-            assert!(matches!(reply, Reply::Answered { answer: Answer::Accepted { .. } }));
+            let requester = booted(dir.path(), Arc::new(FakeDoors::default())).await;
+            let reply = requester.request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+            assert!(matches!(reply, Response::Replied(Answer::Accepted { .. })));
             // The app dies here, and its machine with it — and, as with a
             // process that has exited, nothing of it writes any more.
-            let mut states = door.machine().state();
-            drop(door);
+            let mut states = requester.machine().state();
+            drop(requester);
             while states.changed().await.is_ok() {}
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let door = booted(dir.path(), Arc::new(FakeDoors::default())).await;
-        let state = door.machine().state().borrow().value.clone();
+        let requester = booted(dir.path(), Arc::new(FakeDoors::default())).await;
+        let state = requester.machine().state().borrow().value.clone();
         assert!(state.forgotten.panes.contains(&PaneId(2)), "forgotten from the journal before any door opens");
-        owners_until_idle(&door).await;
+        owners_until_idle(&requester).await;
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "every entry done and removed");
     }
 
@@ -245,13 +247,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_probe_that_cannot_look_says_the_place_is_taken() {
         let dir = tempfile::tempdir().unwrap();
-        let door = booted(dir.path(), Arc::new(FakeDoors { panic_on_probe: true, ..FakeDoors::default() })).await;
+        let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_probe: true, ..FakeDoors::default() })).await;
         let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None };
         let intent = Intent::CreateTeam { workspace: ws(), team: TeamId("team-n".into()), site, draft: Draft::default(), members: vec![] };
         // A place taken as free would wait on its creation, which no owner
         // here carries out: the refusal is the prompt answer.
-        let reply = tokio::time::timeout(Duration::from_secs(5), door.ask(|ask| Event::Intent { ask, intent })).await;
-        assert_eq!(reply.ok(), Some(Reply::Answered { answer: Answer::refused(Refusal::LocationHeld) }));
+        let reply = tokio::time::timeout(Duration::from_secs(5), requester.request(|ask| Event::Intent { ask, intent })).await;
+        assert_eq!(reply.ok(), Some(Response::Replied(Answer::refused(Refusal::LocationHeld))));
     }
 
     /// A journal that cannot be read is an error, never an empty journal:

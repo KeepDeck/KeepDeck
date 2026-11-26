@@ -23,15 +23,15 @@ pub use stores::{AppStores, StoreDoors};
 use crate::fs_claim::{self, ClaimedRoot};
 use crate::single::Owned;
 use keepdeck_lifecycle::domain::doors::Doors;
-use keepdeck_lifecycle::infrastructure::door::Door;
 use keepdeck_lifecycle::infrastructure::machine;
+use keepdeck_lifecycle::infrastructure::requester::Requester;
 use std::sync::Arc;
 
 /// The running machine, in the app's managed state, with the claim it runs
 /// on. Not `Clone`: the claim is held once. What needs the machine apart
-/// from the managed state holds its [`Door`].
+/// from the managed state holds its [`Requester`].
 pub struct Lifecycle {
-    door: Door,
+    requester: Requester,
     doors: Arc<dyn Doors>,
     claim: ClaimedRoot,
 }
@@ -42,13 +42,13 @@ impl Lifecycle {
     /// tokio runtime is entered.
     pub fn start(doors: Arc<dyn Doors>, home: Owned) -> Lifecycle {
         let Owned { claim, journal } = home;
-        let door = machine::start(claim.root(), fs_claim::LOCK_FILE, journal, doors.clone());
-        Lifecycle { door, doors, claim }
+        let requester = machine::start(claim.root(), fs_claim::LOCK_FILE, journal, doors.clone());
+        Lifecycle { requester, doors, claim }
     }
 
-    /// The machine's door.
-    pub fn door(&self) -> Door {
-        self.door.clone()
+    /// The machine, for its requests and the events it is told.
+    pub fn requester(&self) -> Requester {
+        self.requester.clone()
     }
 
     pub fn doors(&self) -> Arc<dyn Doors> {

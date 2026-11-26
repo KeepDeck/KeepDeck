@@ -1,6 +1,6 @@
 //! The machine as the app holds it — behind the journal folder's claim, in
 //! managed state, behind the stores' gate — with doors that do what is asked.
-//! The machine itself on its runtime, handler, journal and door is the
+//! The machine itself on its runtime, handler, journal and requester is the
 //! crate's to test.
 
 use super::Lifecycle;
@@ -11,7 +11,8 @@ use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, SessionId, TeamId, Work
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
-use keepdeck_lifecycle::domain::model::{Answer, Consent, Intent, Reply};
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_lifecycle::domain::model::{Answer, Consent, Intent};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -71,18 +72,18 @@ fn claimed(home: &std::path::Path) -> crate::single::Owned {
 
 async fn booted(home: &std::path::Path, doors: Arc<FakeDoors>) -> Lifecycle {
     let lifecycle = Lifecycle::start(doors, claimed(home));
-    let reply = lifecycle.door().ask(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await;
-    assert!(matches!(reply, Reply::Answered { answer: Answer::Booted { .. } }), "{reply:?}");
+    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await;
+    assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
     lifecycle
 }
 
 /// Owners answer every command in the snapshot, the deck saves, until the
 /// machine has nothing left of its own.
 async fn owners_until_idle(lifecycle: &Lifecycle) {
-    let door = lifecycle.door();
+    let requester = lifecycle.requester();
     let mut revision = 0;
     for _ in 0..200 {
-        let state = door.machine().state().borrow().value.clone();
+        let state = requester.machine().state().borrow().value.clone();
         if state.ops.is_empty() {
             return;
         }
@@ -93,12 +94,12 @@ async fn owners_until_idle(lifecycle: &Lifecycle) {
             } else {
                 Outcome::Applied { revision: None }
             };
-            door.tell(Event::Answered { id: command.id, outcome });
+            requester.send(Event::Answered { id: command.id, outcome });
         }
-        door.tell(Event::DeckSaved { revision: Revision(revision) });
+        requester.send(Event::DeckSaved { revision: Revision(revision) });
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("the machine did not finish: {:#?}", door.machine().state().borrow().value.ops);
+    panic!("the machine did not finish: {:#?}", requester.machine().state().borrow().value.ops);
 }
 
 fn close_agent(pane: u64) -> Intent {
@@ -110,12 +111,12 @@ async fn the_stores_gate_refuses_a_closed_panes_writes_and_no_one_elses() {
     use crate::forgotten::{Gate, Source};
     let dir = tempfile::tempdir().unwrap();
     let lifecycle = booted(dir.path(), Arc::new(FakeDoors)).await;
-    let gate = Gate::new(super::MachineForgetting::new(lifecycle.door()));
+    let gate = Gate::new(super::MachineForgetting::new(lifecycle.requester()));
     let from = |pane: &str| Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: Some(pane.into()) };
     assert!(gate.admit(&from("pane-2")).is_ok(), "nothing is forgotten yet");
 
-    let reply = lifecycle.door().ask(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
-    assert!(matches!(reply, Reply::Answered { answer: Answer::Accepted { .. } }));
+    let response = lifecycle.requester().request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+    assert!(matches!(response, Response::Replied(Answer::Accepted { .. })));
     owners_until_idle(&lifecycle).await;
     assert!(gate.admit(&from("pane-2")).is_err(), "the closed pane");
     assert!(gate.admit(&from("pane-1")).is_ok(), "its teammate");
