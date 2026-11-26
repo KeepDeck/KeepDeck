@@ -40,6 +40,8 @@ async fn an_intent_is_answered_in_codes_and_a_read_with_its_life_and_the_store_s
     assert!(tasks.is_empty(), "nothing after the revision the answer gave");
     let Ok((_, _, AgentAnswer::Since { tasks })) = read(&world.registry, &impl1(), since(0)).await else { panic!("since") };
     assert_eq!((tasks.len(), tasks[0].changed.new), (1, true));
+    let ahead = read(&world.registry, &impl1(), since(5)).await;
+    assert_eq!(ahead, Err(NotRead::Read(crate::domain::read::ReadRefusal::MarkAhead { mark: 5, count: 1 })), "measured against the store's count");
 
     let unknown = Op::Change { id: "task-9".into(), changes: vec![] };
     assert_eq!(intend(&world.registry, false, unknown).await, Asked::Refused { refusal: Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }) });

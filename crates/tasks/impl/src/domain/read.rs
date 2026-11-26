@@ -35,6 +35,15 @@ pub enum ReadRefusal {
     NotALabel { label: String },
     /// A log filter that names no field or link this build knows.
     UnknownField { field: String },
+    /// A revision mark above the store's count of the board: taken of a
+    /// database file no longer in place. Its marks are void; the list is
+    /// read again.
+    MarkAhead {
+        #[ts(type = "number")]
+        mark: i64,
+        #[ts(type = "number")]
+        count: i64,
+    },
     /// The brief is for whoever hands out work.
     HandsOutNoWork,
 }
@@ -446,9 +455,17 @@ fn fields_of<'a>(entries: impl Iterator<Item = &'a TaskLogEntry>) -> Vec<LogFiel
 }
 
 /// The tasks of `team` that changed after `mark`, read off `landings` — each
-/// task's, by uid.
-pub fn since(board: &Board, landings: &std::collections::BTreeMap<String, Landing>, actor: &Actor, team: &str, mark: Mark) -> Result<Vec<Since>, ReadRefusal> {
+/// task's, by uid — where the store's count of the board is `count`. The
+/// count only rises while one database file is in place, so a revision
+/// above it is a mark of another file — one restored or started empty
+/// since: refused, never answered as nothing changed.
+pub fn since(board: &Board, landings: &std::collections::BTreeMap<String, Landing>, count: i64, actor: &Actor, team: &str, mark: Mark) -> Result<Vec<Since>, ReadRefusal> {
     on_team(actor, team)?;
+    if let Mark::Rev(rev) = mark {
+        if rev > count {
+            return Err(ReadRefusal::MarkAhead { mark: rev, count });
+        }
+    }
     Ok(board
         .tasks_of_team(team)
         .filter_map(|task| change_since(task, mark, landings.get(&task.uid)).map(|changed| Since { row: row(board, task), changed }))

@@ -215,11 +215,21 @@ fn the_team_s_tasks_changed_since_a_mark_are_listed_with_what_changed() {
     let b = board(vec![task("task-1"), task("task-2"), another_team("task-3")], vec![]);
     let landing = |rev| Landing { created: 1, rev, comments: vec![], log: vec![] };
     let landings = BTreeMap::from([("uid-task-1".to_string(), landing(3)), ("uid-task-2".to_string(), landing(9)), ("uid-task-3".to_string(), landing(9))]);
-    let changed = since(&b, &landings, &impl1(), "team-1", Mark::Rev(5)).unwrap();
+    let changed = since(&b, &landings, 9, &impl1(), "team-1", Mark::Rev(5)).unwrap();
     assert_eq!(changed.iter().map(|since| since.row.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
     let wire = to_value(&changed[0]).unwrap();
     assert_eq!((wire["id"].as_str(), wire["changed"]["new"].as_bool()), (Some("task-2"), Some(false)), "a row, with what changed");
-    assert_eq!(since(&b, &landings, &stranger(), "team-1", Mark::Rev(5)), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(since(&b, &landings, 9, &stranger(), "team-1", Mark::Rev(5)), Err(TaskRefusal::NotOnTeam.into()));
+}
+
+#[test]
+fn a_revision_mark_above_the_store_s_count_is_of_another_file_and_refused() {
+    let b = board(vec![task("task-1")], vec![]);
+    let landings = BTreeMap::from([("uid-task-1".to_string(), Landing { created: 1, rev: 3, comments: vec![], log: vec![] })]);
+    assert_eq!(since(&b, &landings, 3, &impl1(), "team-1", Mark::Rev(3)), Ok(vec![]), "at the count: nothing since");
+    assert_eq!(since(&b, &landings, 3, &impl1(), "team-1", Mark::Rev(40)), Err(ReadRefusal::MarkAhead { mark: 40, count: 3 }), "a mark of a file restored over");
+    assert_eq!(since(&b, &landings, 0, &impl1(), "team-1", Mark::Rev(1)), Err(ReadRefusal::MarkAhead { mark: 1, count: 0 }), "or started empty");
+    assert!(since(&b, &landings, 0, &impl1(), "team-1", Mark::At(5)).is_ok(), "a time mark knows no count");
 }
 
 #[test]

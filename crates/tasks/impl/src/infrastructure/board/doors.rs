@@ -191,7 +191,8 @@ impl Registry {
                     AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, task)) }),
                     AgentRead::History { id, past } => read::history(board, actor, id, past.clone()).map(|past| AgentAnswer::History { past }),
                     AgentRead::Since { mark } => {
-                        read::since(board, &reading.held.confirmed.landings, actor, team, *mark).map(|tasks| AgentAnswer::Since { tasks })
+                        let confirmed = &reading.held.confirmed;
+                        read::since(board, &confirmed.landings, confirmed.store_rev, actor, team, *mark).map(|tasks| AgentAnswer::Since { tasks })
                     }
                     AgentRead::Brief => read::brief(board, actor, team).map(|brief| AgentAnswer::Brief { brief }),
                 };
