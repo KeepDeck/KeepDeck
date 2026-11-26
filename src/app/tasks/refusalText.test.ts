@@ -39,6 +39,7 @@ describe("the task database's refusals", () => {
     );
     expect(storeErrorText({ code: "conflict", board: "b", rev: 3 })).toContain("read again");
     expect(storeErrorText({ code: "forgotten" })).toBe("what this change was for is closed — nothing more is written for it");
+    expect(storeErrorText({ code: "notMoved" })).toBe("the boards have not moved to the task database yet");
     expect(storeErrorText({ code: "stale", generation: 2 })).toBe("the task database was replaced meanwhile — the board is read from the new one");
     expect(storeErrorText({ code: "schemaTooNew", migration: "2099" })).toBe(
       "a newer KeepDeck wrote the task database (2099) — this one neither reads nor writes it",

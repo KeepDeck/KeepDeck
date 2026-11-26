@@ -235,7 +235,7 @@ impl Store {
     fn require_active(&mut self) -> Result<()> {
         match self.read(import::migration_state)? {
             MigrationState::Active => Ok(()),
-            _ => Err(StoreError::Invalid { detail: "the boards have not moved to the database yet".into() }),
+            _ => Err(StoreError::NotMoved),
         }
     }
 

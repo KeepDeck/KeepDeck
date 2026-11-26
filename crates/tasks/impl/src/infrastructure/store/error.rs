@@ -52,6 +52,9 @@ pub enum StoreError {
     /// the pane writing it — is closed. Nothing more is written for it:
     /// never tried again.
     Forgotten,
+    /// The boards have not moved into the database yet: while their files
+    /// are the source, it takes no write.
+    NotMoved,
     /// The call was made for a file since replaced (a restore, a start
     /// over): refused on entry, nothing done. The file now is of
     /// `generation`.
@@ -89,6 +92,7 @@ impl std::fmt::Display for StoreError {
                 write!(f, "the task database could not be brought to this KeepDeck's schema (step {migration}): {detail}")
             }
             StoreError::Forgotten => write!(f, "what this change is for is closed; nothing more is written for it"),
+            StoreError::NotMoved => write!(f, "the boards have not moved to the database yet"),
             StoreError::Stale { generation } => write!(f, "the task database was replaced meanwhile (now of generation {generation})"),
         }
     }

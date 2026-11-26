@@ -341,7 +341,7 @@ fn a_migration_is_pending_until_activated_and_no_write_lands_before() {
     assert_eq!(store.load_all().unwrap(), vec![imported]);
     // Nothing is written while the files are still the source.
     let refused = store.apply(&change("r1", vec![board_change("b1", 0, 2, vec![])]));
-    assert!(matches!(refused, Err(StoreError::Invalid { .. })));
+    assert_eq!(refused, Err(StoreError::NotMoved), "its own code: a board told from a broken request");
     store.activate_migration().unwrap();
     assert_eq!(store.migration_state().unwrap(), MigrationState::Active);
     assert!(store.migration_sources().unwrap().is_empty());

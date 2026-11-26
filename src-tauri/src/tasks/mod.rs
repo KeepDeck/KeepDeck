@@ -143,7 +143,7 @@ pub fn tasks_activate_migration(state: State<TasksState>) -> Result<(), StoreErr
 #[tauri::command(async)]
 pub fn tasks_retire_legacy(state: State<TasksState>) -> Result<(), StoreError> {
     if state.store.with_db(|db| db.migration_state())? != MigrationState::Active {
-        return Err(StoreError::Invalid { detail: "the boards have not moved to the database yet".into() });
+        return Err(StoreError::NotMoved);
     }
     state.store.retire_legacy().map_err(|detail| StoreError::Io { detail })
 }

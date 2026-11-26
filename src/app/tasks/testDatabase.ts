@@ -143,7 +143,7 @@ export function testDatabase(files: LegacyBoard[] = []) {
       sources = [];
     },
     retireLegacy: async () => {
-      if (migration !== "active") throw { code: "invalid", detail: "not moved yet" } satisfies StoreError;
+      if (migration !== "active") throw { code: "notMoved" } satisfies StoreError;
       const fault = retireFault;
       retireFault = null;
       if (fault !== null) throw fault;
