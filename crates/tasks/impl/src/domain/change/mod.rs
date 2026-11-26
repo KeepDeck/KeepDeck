@@ -58,7 +58,6 @@ pub struct Context<'a> {
     pub at: i64,
 }
 
-/// Whether `actor` hands out work: the person, or a role that accepts it.
 /// The fields of `task` that differ from what `before` held of it, as a
 /// command reports what it changed — its blockers and its epic read off
 /// each board's links. A task `before` did not hold changed none: it is
@@ -82,6 +81,7 @@ pub fn changed_fields(before: &Board, after: &Board, task: &Task) -> Vec<TaskFie
         .collect()
 }
 
+/// Whether `actor` hands out work: the person, or a role that accepts it.
 pub fn may_assign(actor: &Actor) -> bool {
     match actor {
         Actor::User => true,

@@ -493,6 +493,7 @@ fn another_s_receipt_has_every_intent_not_yet_written_decided_again_on_the_store
     let decided = kept.data.find("task-1").unwrap();
     assert_eq!((decided.title.as_str(), decided.assignee.as_deref()), ("Renamed", Some("impl-1")));
     assert_eq!(kept.waiting[0].tasks[0].task.title, "Renamed", "the caller hears the task as decided again");
+    assert_eq!(kept.waiting[0].tasks[0].changed, [super::super::model::TaskField::Assignee], "and what it changed of the board it was decided again on");
     assert_eq!(kept.rounds, 1);
     let again = flight(&state);
     assert_eq!((again.id.as_str(), again.from, again.to, again.phase), ("run-1/ws-1/1/2", 0, 1, Phase::Flying), "a new write over the store's board");
@@ -979,6 +980,17 @@ fn an_intent_decided_again_follows_the_task_it_named_by_its_uid() {
 }
 
 #[test]
+fn a_change_another_s_write_already_made_is_no_change_once_decided_again() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Conflict);
+    assert_eq!(held(&state).waiting[0].tasks[0].changed, [super::super::model::TaskField::Priority]);
+    // Another's write raised the priority too.
+    let theirs = board(vec![Task { priority: TaskPriority::High, ..task("task-1") }], vec![]);
+    let (_, effects) = reread(&state, read_back(theirs, "elsewhere"));
+    let [Effect::Reply { answer: Answer::Applied { tasks, unsaved: None, .. }, .. }] = &effects[..] else { panic!("answered saved: {effects:?}") };
+    assert!(tasks[0].changed.is_empty(), "nothing left for it to change: it is heard so");
+}
+
+#[test]
 fn a_batch_that_changed_nothing_is_decided_again_in_its_turn() {
     let (state, _) = step(&changed(), ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
@@ -1006,6 +1018,7 @@ fn a_caller_that_comes_after_the_third_lost_outcome_hears_at_once() {
     }
     let (state, effects) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     assert_eq!(answers(&effects), [(AskId(2), 1, Some(NotSaved::Unknown))]);
+    assert_eq!(store_revs(&effects), [7], "held back: where the store still stands");
     // Still decided again in its turn: the task gone since, both are withdrawn.
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
     let (state, effects) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
