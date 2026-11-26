@@ -221,3 +221,168 @@ fn a_refusal_is_spelled_as_the_page_reads_a_problem() {
     let op: Op = serde_json::from_value(json!({ "kind": "change", "id": "task-1", "changes": [{ "kind": "claim" }] })).unwrap();
     assert_eq!(op, change("task-1", vec![TaskChange::Claim]));
 }
+
+/// The ready board `task-1` with the priority set high by ask 1: a write frozen.
+fn changed() -> State {
+    let state = ready(board(vec![task("task-1")], vec![]));
+    step(&state, ask(1, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }]))).0
+}
+
+fn flight(state: &State) -> &Flight {
+    held(state).flight.as_ref().expect("a write in flight")
+}
+
+fn wrote(state: &State, outcome: WriteOutcome) -> (State, Vec<Effect>) {
+    let flight = flight(state);
+    step(state, Event::Wrote { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, outcome })
+}
+
+fn answers(effects: &[Effect]) -> Vec<(AskId, u64, Option<NotSaved>)> {
+    effects
+        .iter()
+        .map(|effect| match effect {
+            Effect::Reply { ask, answer: Answer::Applied { rev, unsaved, .. } } => (*ask, *rev, unsaved.clone()),
+            other => panic!("not an applied answer: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_taken_intent_freezes_a_write_of_the_change_from_the_confirmed_board() {
+    let state = changed();
+    let flight = flight(&state);
+    assert_eq!((flight.id.as_str(), flight.from, flight.to, flight.attempt, flight.generation), ("run-1/ws-1/1/1", 0, 1, 0, 1));
+    assert_eq!(flight.phase, Phase::Flying);
+    assert_eq!(flight.change.tasks.iter().map(|write| write.task.id.as_str()).collect::<Vec<_>>(), ["task-1"]);
+    assert_eq!(flight.target, held(&state).data);
+    assert_eq!(
+        work(&state).into_iter().collect::<Vec<_>>(),
+        [Work::Run(Effect::Write { id: flight.id.clone(), attempt: 0, generation: 1, change: flight.change.clone() })]
+    );
+}
+
+#[test]
+fn a_write_that_landed_is_what_the_store_confirms_and_its_callers_hear_it_saved() {
+    let (state, effects) = wrote(&changed(), WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    let held = held(&state);
+    assert_eq!((held.saved, held.rev, held.unsaved.len(), held.waiting.len()), (1, 1, 0, 0));
+    assert_eq!(held.confirmed.board, held.data);
+    assert_eq!((held.confirmed.store_rev, held.confirmed.receipt.as_deref()), (8, Some("run-1/ws-1/1/1")));
+    assert_eq!(held.confirmed.landings["uid-task-1"], Landing { created: 8, rev: 8, comments: vec![], log: vec![8] });
+    assert!(held.flight.is_none());
+    assert!(work(&state).into_iter().next().is_none(), "nothing is owed");
+}
+
+#[test]
+fn what_is_taken_while_a_write_flies_goes_in_the_next_one_once_it_lands() {
+    let (state, _) = step(&changed(), ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
+    assert_eq!((flight(&state).id.as_str(), flight(&state).to), ("run-1/ws-1/1/1", 1), "one write at a time");
+    let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    let next = flight(&state);
+    assert_eq!((next.id.as_str(), next.from, next.to), ("run-1/ws-1/1/2", 1, 2));
+    let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 9 });
+    assert_eq!(answers(&effects), [(AskId(2), 2, None)]);
+    assert_eq!(held(&state).confirmed.landings["uid-task-1"], Landing { created: 8, rev: 9, comments: vec![9], log: vec![8] });
+}
+
+#[test]
+fn a_result_of_another_write_or_attempt_changes_nothing() {
+    let state = changed();
+    let other = Event::Wrote { id: "run-1/ws-1/1/9".into(), attempt: 0, generation: 1, outcome: WriteOutcome::Applied { store_rev: 8 } };
+    assert!(update(&state, other).state.is_none());
+    let late = Event::Wrote { id: flight(&state).id.clone(), attempt: 4, generation: 1, outcome: WriteOutcome::Applied { store_rev: 8 } };
+    assert!(update(&state, late).state.is_none());
+    assert!(update(&state, Event::Resend { id: flight(&state).id.clone(), attempt: 0 }).state.is_none(), "it is not waiting to be sent again");
+}
+
+#[test]
+fn a_refused_write_tells_its_callers_not_saved_and_why_and_is_tried_again_after_the_pause() {
+    for (refusal, code) in [
+        (WriteRefusal::Busy, NotSaved::Busy),
+        (WriteRefusal::DiskFull, NotSaved::DiskFull),
+        (WriteRefusal::Io { detail: "eio".into() }, NotSaved::Io { detail: "eio".into() }),
+    ] {
+        let (state, effects) = wrote(&changed(), WriteOutcome::Refused(refusal));
+        assert_eq!(answers(&effects), [(AskId(1), 1, Some(code.clone()))]);
+        let kept = held(&state);
+        assert_eq!((kept.saved, kept.unsaved.len(), kept.waiting.len()), (0, 1, 0), "taken, held, not saved");
+        assert_eq!(kept.fault, Some(Fault { write: "run-1/ws-1/1/1".into(), generation: 1, code }));
+        assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })]);
+        let (state, effects) = step(&state, Event::RetryDue { id: "run-1/ws-1/1/1".into() });
+        assert!(effects.is_empty());
+        assert_eq!(held(&state).fault, None);
+        let again = flight(&state);
+        assert_eq!((again.id.as_str(), again.from, again.to), ("run-1/ws-1/1/2", 0, 1), "a new write, from the confirmed board to all it holds");
+    }
+}
+
+#[test]
+fn a_new_intent_after_a_refusal_freezes_a_new_write_and_lets_the_fault_go() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::Busy));
+    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
+    assert_eq!(held(&state).fault, None);
+    assert_eq!((flight(&state).id.as_str(), flight(&state).from, flight(&state).to), ("run-1/ws-1/1/2", 0, 2));
+    assert!(update(&state, Event::RetryDue { id: "run-1/ws-1/1/1".into() }).state.is_none(), "the old timer finds nothing to retry");
+}
+
+#[test]
+fn a_write_refused_for_a_forgotten_workspace_is_not_tried_again() {
+    let (state, effects) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::Forgotten));
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Forgotten))]);
+    assert!(work(&state).into_iter().next().is_none());
+}
+
+#[test]
+fn a_write_whose_outcome_is_lost_is_sent_again_as_it_was_and_its_callers_hear_after_three() {
+    let mut state = changed();
+    let frozen = flight(&state).clone();
+    for attempt in 0..UNKNOWNS_TOLD {
+        let (lost, effects) = wrote(&state, WriteOutcome::Unknown);
+        let pause = if attempt + 1 == UNKNOWNS_TOLD { RETRY_AFTER } else { RESEND_AFTER };
+        assert_eq!(work(&lost).into_iter().collect::<Vec<_>>(), [Work::After(pause, Event::Resend { id: frozen.id.clone(), attempt })]);
+        if attempt + 1 == UNKNOWNS_TOLD {
+            assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Unknown))], "told once, after the third");
+        } else {
+            assert!(effects.is_empty(), "not yet");
+        }
+        state = step(&lost, Event::Resend { id: frozen.id.clone(), attempt }).0;
+        let again = flight(&state);
+        assert_eq!((again.id.as_str(), again.attempt, again.phase), (frozen.id.as_str(), attempt + 1, Phase::Flying));
+        assert_eq!((&again.change, &again.target), (&frozen.change, &frozen.target), "the same bytes");
+    }
+    let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert!(effects.is_empty(), "its caller already heard");
+    assert_eq!((held(&state).saved, held(&state).unknowns), (1, 0));
+}
+
+#[test]
+fn a_batch_that_changed_nothing_hears_saved_once_the_write_before_it_lands() {
+    let (state, effects) = step(&changed(), ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    assert!(effects.is_empty());
+    let (_, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(answers(&effects), [(AskId(1), 1, None), (AskId(2), 1, None)]);
+}
+
+#[test]
+fn a_store_that_takes_no_write_gets_none_and_the_board_holds_its_changes() {
+    let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let damaged = State::open("ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
+    let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
+    assert_eq!((held(&state).rev, held(&state).flight.is_none()), (1, true));
+    assert!(work(&state).into_iter().next().is_none());
+}
+
+#[test]
+fn changes_that_cancel_out_need_no_write_and_their_callers_hear_saved_at_once() {
+    let mut state = ready(board(vec![task("task-1")], vec![]));
+    let Stage::Ready(board_held) = &mut state.stage else { unreachable!() };
+    board_held.rev = 1;
+    board_held.waiting.push(Waiter { ask: AskId(1), rev: 1, tasks: vec![], not_carried: vec![] });
+    assert!(update(&state, Event::RetryDue { id: "none".into() }).state.is_none(), "an event that is not the board's settles nothing");
+    let next = settle(state.clone(), Vec::new());
+    assert_eq!(answers(&next.effects), [(AskId(1), 1, None)]);
+    let settled = next.state.unwrap();
+    assert_eq!((held(&settled).saved, held(&settled).flight.is_none()), (1, true));
+}

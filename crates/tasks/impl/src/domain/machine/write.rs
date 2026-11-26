@@ -1,0 +1,252 @@
+//! Writing the board (§5, §6): a write is frozen when there is something to
+//! write and none is in flight, carries the change from the confirmed board
+//! to the board held, and is sent again, under its id and with its bytes,
+//! until its outcome is known.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::domain::board::Board;
+use crate::domain::diff::{board_diff, BoardDiff, HistoryRewritten};
+
+use super::{Answer, Effect, Facts, Held, Landing, Waiter};
+
+/// The pause before a write whose outcome is unknown is sent again.
+pub const RESEND_AFTER: Duration = Duration::from_secs(1);
+/// The pause before a write the store refused is tried again.
+pub const RETRY_AFTER: Duration = Duration::from_secs(3);
+/// Unknown outcomes in a row after which the waiting hear "not saved", and
+/// the write goes on being sent at the slower pace.
+pub const UNKNOWNS_TOLD: u32 = 3;
+
+/// Where a frozen write stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Sent; its outcome is awaited.
+    Flying,
+    /// Its outcome was lost: it is sent again after the pause.
+    Resending,
+}
+
+/// A write frozen: what it carries, and to which of the board's revisions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Flight {
+    /// The request id the store keeps, made of the run, the workspace, the
+    /// board's life and the write's number: never used twice.
+    pub id: String,
+    /// The store's generation it is sent under.
+    pub generation: u64,
+    /// The revision the confirmed board covered, and the one this covers.
+    pub from: u64,
+    pub to: u64,
+    pub change: BoardDiff,
+    /// The board it carries the store to.
+    pub target: Board,
+    pub attempt: u32,
+    pub phase: Phase,
+}
+
+/// Why what was taken is not saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSaved {
+    Busy,
+    DiskFull,
+    Io { detail: String },
+    /// The write's outcome is not known: it may have landed.
+    Unknown,
+    /// The workspace was forgotten: the store takes no write of it.
+    Forgotten,
+    /// The board would rewrite history the store holds — a broken invariant.
+    Rewritten(HistoryRewritten),
+}
+
+/// A write that did not land, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// The write it was.
+    pub write: String,
+    pub generation: u64,
+    pub code: NotSaved,
+}
+
+impl Fault {
+    /// Whether trying again may help: the store's condition may clear; a
+    /// forgotten workspace and a broken invariant do not.
+    fn retries(&self) -> bool {
+        matches!(self.code, NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. })
+    }
+}
+
+/// Why the store refused a write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteRefusal {
+    Busy,
+    DiskFull,
+    Io { detail: String },
+    Forgotten,
+}
+
+/// How a write went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// It landed — now, or before, under the same id — and the board's
+    /// revision in the store is `store_rev`.
+    Applied { store_rev: i64 },
+    Refused(WriteRefusal),
+    /// The answer was lost, or the work failed: whether it landed is not known.
+    Unknown,
+}
+
+/// The work a held board owes for its write: the write in flight, the
+/// pause before sending it again, and the pause before trying again after a
+/// refusal.
+pub(super) fn owed(held: &Held, owed: keepdeck_fsm::Owed<Effect, super::Event>) -> keepdeck_fsm::Owed<Effect, super::Event> {
+    let owed = match &held.flight {
+        Some(flight) if flight.phase == Phase::Flying => {
+            owed.run(Effect::Write { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, change: flight.change.clone() })
+        }
+        Some(flight) => {
+            let pause = if held.unknowns >= UNKNOWNS_TOLD { RETRY_AFTER } else { RESEND_AFTER };
+            owed.after(pause, super::Event::Resend { id: flight.id.clone(), attempt: flight.attempt })
+        }
+        None => owed,
+    };
+    match &held.fault {
+        Some(fault) if held.flight.is_none() && fault.retries() => owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() }),
+        _ => owed,
+    }
+}
+
+/// Freezes the next write when there is something to write, none in flight,
+/// no refusal waiting for its pause, and a store that takes writes — and
+/// answers what needs no write. The pause's end and a new intent let a
+/// refusal go before they ask for a write: the last refusal does not tell
+/// of the write that goes now.
+pub(super) fn freeze(held: &mut Held, facts: &Facts, id: impl FnOnce() -> String, effects: &mut Vec<Effect>) {
+    if held.flight.is_some() || held.fault.is_some() || held.rev == held.saved || facts.store.read_only().is_some() {
+        return;
+    }
+    match board_diff(&held.confirmed.board, &held.data) {
+        Ok(Some(change)) => {
+            let flight = Flight { id: id(), generation: facts.generation, from: held.saved, to: held.rev, change, target: held.data.clone(), attempt: 0, phase: Phase::Flying };
+            held.flight = Some(flight);
+        }
+        // The changes taken cancel out: there is nothing to write.
+        Ok(None) => {
+            held.saved = held.rev;
+            held.unsaved.clear();
+            answer(held, None, effects);
+        }
+        Err(rewritten) => {
+            let fault = Fault { write: id(), generation: facts.generation, code: NotSaved::Rewritten(rewritten) };
+            tell_not_saved(held, held.rev, &fault.code, effects);
+            held.fault = Some(fault);
+        }
+    }
+}
+
+/// Answers every waiter whose revision is now saved: `unsaved` tells why
+/// it is not, when it is not.
+fn answer(held: &mut Held, unsaved: Option<&NotSaved>, effects: &mut Vec<Effect>) {
+    let saved = held.saved;
+    let (done, waiting): (Vec<Waiter>, Vec<Waiter>) = held.waiting.drain(..).partition(|waiter| waiter.rev <= saved);
+    held.waiting = waiting;
+    effects.extend(done.into_iter().map(|waiter| reply(waiter, unsaved.cloned())));
+}
+
+/// Tells every waiter up to `to` that what it asked was taken and is not
+/// saved: its intent stays to be written, and nobody waits on it any more.
+fn tell_not_saved(held: &mut Held, to: u64, code: &NotSaved, effects: &mut Vec<Effect>) {
+    let (told, waiting): (Vec<Waiter>, Vec<Waiter>) = held.waiting.drain(..).partition(|waiter| waiter.rev <= to);
+    held.waiting = waiting;
+    effects.extend(told.into_iter().map(|waiter| reply(waiter, Some(code.clone()))));
+}
+
+pub(super) fn reply(waiter: Waiter, unsaved: Option<NotSaved>) -> Effect {
+    Effect::Reply { ask: waiter.ask, answer: Answer::Applied { rev: waiter.rev, unsaved, tasks: waiter.tasks, not_carried: waiter.not_carried } }
+}
+
+/// The write `id` by `attempt` came back `outcome`, under `generation`.
+/// Answers whether it was the flight's; a result of another write or
+/// attempt changes nothing.
+pub(super) fn wrote(held: &mut Held, id: &str, attempt: u32, outcome: WriteOutcome, effects: &mut Vec<Effect>) -> bool {
+    let Some(flight) = held.flight.take_if(|flight| flight.id == id && flight.attempt == attempt && flight.phase == Phase::Flying) else {
+        return false;
+    };
+    match outcome {
+        WriteOutcome::Applied { store_rev } => {
+            land(held, &flight, store_rev);
+            held.saved = flight.to;
+            held.unsaved.retain(|unsaved| unsaved.rev > flight.to);
+            held.fault = None;
+            held.unknowns = 0;
+            answer(held, None, effects);
+        }
+        WriteOutcome::Refused(refusal) => {
+            let code = match refusal {
+                WriteRefusal::Busy => NotSaved::Busy,
+                WriteRefusal::DiskFull => NotSaved::DiskFull,
+                WriteRefusal::Io { detail } => NotSaved::Io { detail },
+                WriteRefusal::Forgotten => NotSaved::Forgotten,
+            };
+            tell_not_saved(held, flight.to, &code, effects);
+            held.unknowns = 0;
+            held.fault = Some(Fault { write: flight.id.clone(), generation: flight.generation, code });
+        }
+        WriteOutcome::Unknown => {
+            held.unknowns += 1;
+            if held.unknowns == UNKNOWNS_TOLD {
+                tell_not_saved(held, flight.to, &NotSaved::Unknown, effects);
+            }
+            held.flight = Some(Flight { phase: Phase::Resending, ..flight });
+        }
+    }
+    true
+}
+
+/// The pause after an unknown outcome is over: the same write goes again,
+/// by its next attempt. Answers whether it was the flight's.
+pub(super) fn resend(held: &mut Held, id: &str, attempt: u32) -> bool {
+    match &mut held.flight {
+        Some(flight) if flight.id == id && flight.attempt == attempt && flight.phase == Phase::Resending => {
+            flight.attempt += 1;
+            flight.phase = Phase::Flying;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The pause after a refusal is over: with no write in flight, the fault
+/// is let go and what is held is written again. Answers whether it was the
+/// fault's.
+pub(super) fn retry_due(held: &mut Held, id: &str) -> bool {
+    let due = held.flight.is_none() && held.fault.as_ref().is_some_and(|fault| fault.write == id);
+    if due {
+        held.fault = None;
+    }
+    due
+}
+
+/// The confirmed board is now the write's target, at the store's revision
+/// `store_rev`: every task it carried landed there, with what it appended.
+fn land(held: &mut Held, flight: &Flight, store_rev: i64) {
+    let landings: &mut BTreeMap<String, Landing> = &mut held.confirmed.landings;
+    for write in &flight.change.tasks {
+        let was = landings.remove(&write.task.uid);
+        let (created, mut comments, mut log) = match was {
+            Some(was) => (was.created, was.comments, was.log),
+            None => (store_rev, Vec::new(), Vec::new()),
+        };
+        comments.extend(std::iter::repeat_n(store_rev, write.task.comments.len() - write.comments_from));
+        log.extend(std::iter::repeat_n(store_rev, write.task.log.len() - write.log_from));
+        landings.insert(write.task.uid.clone(), Landing { created, rev: store_rev, comments, log });
+    }
+    for uid in &flight.change.removed {
+        landings.remove(uid);
+    }
+    held.confirmed.board = flight.target.clone();
+    held.confirmed.store_rev = store_rev;
+    held.confirmed.receipt = Some(flight.id.clone());
+    held.confirmed.generation = flight.generation;
+}
