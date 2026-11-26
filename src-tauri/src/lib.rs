@@ -318,6 +318,7 @@ fn compose<R: tauri::Runtime>(
             tasks::tasks_activate_migration,
             tasks::tasks_retire_legacy,
             tasks::tasks_discard_migration,
+            tasks::tasks_fail_migration,
             tasks::tasks_restore_backup,
             tasks::tasks_start_empty,
             bridge::bridge_nudge,

@@ -33,7 +33,11 @@ export interface MigrationPort {
   activate(): Promise<void>;
   /** Once it is: every board file left becomes its copy. */
   retireLegacy(): Promise<void>;
+  /** An import not activated thrown away; the move may go on. */
   discard(): Promise<void>;
+  /** The move ended without the boards moving in: a recovery waiting on
+   * it closes. */
+  failed(): Promise<void>;
 }
 
 export type MigrationOutcome =
@@ -64,7 +68,23 @@ export interface MigrationDeps {
   mintUid(): string;
 }
 
+/**
+ * Move every board into the database at once. However the move ends but
+ * with the boards moved in — failed, refused, thrown, or meeting a store it
+ * cannot use — the store is told, from this one place, so a recovery
+ * waiting on the move closes; its own refusal to hear it says nothing more.
+ */
 export async function migrateBoards(port: MigrationPort, deps: MigrationDeps): Promise<MigrationOutcome> {
+  let outcome: MigrationOutcome | null = null;
+  try {
+    outcome = await move(port, deps);
+    return outcome;
+  } finally {
+    if (outcome?.kind !== "active") await port.failed().catch(() => undefined);
+  }
+}
+
+async function move(port: MigrationPort, deps: MigrationDeps): Promise<MigrationOutcome> {
   const status = await port.status();
   if (status.kind !== "ready") return { kind: "unusable", status };
   if (status.migration === "active") return { kind: "active", moved: [], retireError: await retire(port) };
@@ -72,21 +92,13 @@ export async function migrateBoards(port: MigrationPort, deps: MigrationDeps): P
   // files are still the source, so it starts over from them.
   if (status.migration === "pending") await port.discard();
 
-  // The move failed before anything was imported: the store is told, so a
-  // recovery waiting on the move closes. There is nothing to throw away, so
-  // the store's refusal to throw it away says nothing more.
-  const failed = async (reason: string): Promise<MigrationOutcome> => {
-    await port.discard().catch(() => undefined);
-    return { kind: "failed", reason };
-  };
-
   const files = await port.legacyBoards();
   const read: { file: LegacyBoard; board: TaskBoard; adapted: boolean; dropped: readonly DroppedBlockers[] }[] = [];
   for (const file of files) {
     const decoded = decodeBoard(file.json, deps.mintUid);
-    if (!decoded.ok) return failed(`${file.workspace}: ${decodeFaultText(decoded.fault)}`);
+    if (!decoded.ok) return { kind: "failed", reason: `${file.workspace}: ${decodeFaultText(decoded.fault)}` };
     const lost = countsLost(file.json, decoded.board, decoded.dropped);
-    if (lost !== null) return failed(`${file.workspace}: reading the board lost ${lost}`);
+    if (lost !== null) return { kind: "failed", reason: `${file.workspace}: reading the board lost ${lost}` };
     read.push({ file, board: decoded.board, adapted: decoded.migrated || encodeBoard(decoded.board) !== file.json, dropped: decoded.dropped });
   }
 
@@ -98,7 +110,7 @@ export async function migrateBoards(port: MigrationPort, deps: MigrationDeps): P
   try {
     await port.import(stored, sources);
   } catch (e: unknown) {
-    return failed(`importing the boards: ${describe(e)}`);
+    return { kind: "failed", reason: `importing the boards: ${describe(e)}` };
   }
 
   // From here a failure throws the import away whole: the files stay the source.

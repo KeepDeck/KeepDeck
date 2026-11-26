@@ -161,10 +161,17 @@ pub fn tasks_retire_legacy(state: State<TasksState>) -> Result<(), StoreError> {
     store.base().retire_legacy()
 }
 
-/// The move thrown away: the files stay the source.
+/// An import not activated thrown away: the files stay the source.
 #[tauri::command(async)]
 pub fn tasks_discard_migration(state: State<TasksState>) -> Result<(), StoreError> {
     state.db()?.base().discard()
+}
+
+/// The move ended without the boards moving in: a recovery waiting on it
+/// closes, and the boards are not written to until a move succeeds.
+#[tauri::command(async)]
+pub fn tasks_fail_migration(state: State<TasksState>) -> Result<(), StoreError> {
+    state.db()?.base().move_failed()
 }
 
 // ── Restoring a damaged database: only ever the person's act ─────────────

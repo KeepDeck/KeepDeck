@@ -94,6 +94,11 @@ export async function tasksDiscardMigration(): Promise<void> {
   await invoke("tasks_discard_migration");
 }
 
+/** The move ended without the boards moving in: a recovery waiting on it closes. */
+export async function tasksFailMigration(): Promise<void> {
+  await invoke("tasks_fail_migration");
+}
+
 export async function tasksRestoreBackup(at: number): Promise<void> {
   await invoke("tasks_restore_backup", { at });
 }

@@ -276,7 +276,9 @@ fn every_step_that_changes_what_a_board_follows_publishes_it() {
     assert_eq!(standing(&base).store, pending, "not moved in yet");
     base.import(&[], &[]).unwrap();
     base.discard().unwrap();
-    assert_eq!(standing(&base).store, Standing::Ready { writable: Writable::Failed }, "the move thrown away");
+    assert_eq!(standing(&base).store, pending, "an import thrown away says nothing of the move");
+    base.move_failed().unwrap();
+    assert_eq!(standing(&base).store, Standing::Ready { writable: Writable::Failed }, "the move failed");
     base.import(&[], &[]).unwrap();
     assert_eq!(standing(&base).store, pending, "moving again");
     base.activate().unwrap();
@@ -300,17 +302,36 @@ fn a_start_over_opens_a_recovery_its_move_closes() {
 }
 
 #[test]
-fn a_recovery_whose_move_fails_closes_though_there_is_nothing_to_throw_away() {
+fn a_recovery_closes_when_its_move_fails_and_not_when_a_cut_short_import_is_thrown_away() {
     let (_dir, base, _) = base();
     damaged(&base);
     base.enable().unwrap();
     base.start_empty(5).unwrap();
-    assert!(base.facts().borrow().recovering);
-    // The move failed before anything was imported: the store refuses the
-    // throwing away, and the recovery closes all the same.
-    assert!(base.discard().is_err());
+    // A move cut short starts over: its import thrown away, the recovery
+    // stays open for the move that goes on.
+    base.import(&[], &[]).unwrap();
+    base.discard().unwrap();
+    let facts = base.facts().borrow().clone();
+    assert_eq!((facts.store, facts.recovering), (Standing::Ready { writable: Writable::Pending }, true));
+    // The move ends without the boards moving in: the recovery closes.
+    base.move_failed().unwrap();
     let facts = base.facts().borrow().clone();
     assert_eq!((facts.store, facts.recovering), (Standing::Ready { writable: Writable::Failed }, false));
+}
+
+#[test]
+fn a_file_replaced_by_a_call_that_then_panics_is_published_before_the_panic_goes_on() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = base.with_store(|store| -> StoreResult<()> {
+            store.start_empty(5)?;
+            panic!("after the new file was put in place")
+        });
+    }));
+    assert!(caught.is_err());
+    assert_eq!(base.facts().borrow().generation, 2);
 }
 
 #[test]

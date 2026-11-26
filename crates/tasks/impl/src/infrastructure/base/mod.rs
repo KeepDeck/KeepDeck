@@ -229,7 +229,7 @@ impl Base {
     /// until the boards' machines take them over. A step that changes what a
     /// board follows goes through its own method, which changes the base's
     /// flags with it; whatever `op` does, a file it replaced or damage it met
-    /// is published all the same.
+    /// is published all the same — a panic on the way included.
     pub fn with_store<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>) -> StoreResult<T> {
         self.lease()?.run(op)
     }
@@ -257,19 +257,25 @@ impl Base {
         })
     }
 
-    /// The move thrown away: it failed, and the files stay the source. The
-    /// move is over whatever the store answers — one with nothing to throw
-    /// away, or whose throwing away failed, stays pending for the next
-    /// enable to throw away — so the recovery it was for closes.
+    /// An import not activated thrown away: the files stay the source. The
+    /// move it was part of may go on — one cut short starts over — so it
+    /// says nothing of how the move ends.
     pub fn discard(&self) -> StoreResult<()> {
+        self.keep(Store::discard_migration, |_, _| {})
+    }
+
+    /// The move of the boards into the database ended without them moving
+    /// in — failed, thrown, or met a store it cannot use: the recovery it
+    /// was for closes, and the store takes no board's write until a move
+    /// succeeds. What it left behind is the store's own to throw away.
+    pub fn move_failed(&self) -> StoreResult<()> {
         let lease = self.lease()?;
         let mut store = lock(&lease.db.store);
-        let result = store.discard_migration();
         publish(&self.0, &mut store, |state, _| {
             state.move_failed = true;
             state.recovering = false;
         });
-        result
+        Ok(())
     }
 
     pub fn restore(&self, at: i64, now_ms: i64) -> StoreResult<()> {
@@ -351,7 +357,7 @@ impl Base {
         if database {
             // Opened as the next enable opens it: a schema this build moves
             // forward is moved forward here.
-            let mut store = Store::open_at(root, known).map_err(|e| kept(workspace, e))?;
+            let mut store = Store::open_at(root, known).map_err(|e| failed(e.to_string()))?;
             let rows = store.drop_workspace(workspace);
             store.close();
             rows.map_err(|e| kept(workspace, e))?;
@@ -395,15 +401,15 @@ fn new_file(state: &mut State, active: bool) {
 
 impl Lease {
     /// `op` on the store under its lock; a file it replaced, or damage it
-    /// met, is published.
+    /// met, is published — before a panic it raised goes on.
     fn run<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>) -> StoreResult<T> {
         let mut store = lock(&self.db.store);
         let was = (store.unusable().is_some(), store.generation());
-        let result = op(&mut store);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&mut store)));
         if (store.unusable().is_some(), store.generation()) != was {
             publish(&self.inner, &mut store, |_, _| {});
         }
-        result
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 
     /// The workspace's board, read under `generation`.

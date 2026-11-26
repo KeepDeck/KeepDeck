@@ -108,22 +108,43 @@ describe("migrateBoards — every board at once, nothing lost", () => {
 
   it("moves nothing when any board does not read — naming the board and why, and telling the store the move failed", async () => {
     const db = testDatabase([file("ws-1", encodeBoard(current())), file("ws-2", '{"nextId":1,"tasks":[],"relations":[],"colour":1}')]);
-    const discard = vi.spyOn(db.port, "discard").mockRejectedValue({ code: "invalid", detail: "nothing to throw away" });
+    const failed = vi.spyOn(db.port, "failed").mockRejectedValue({ code: "off" });
     const outcome = await migrateBoards(db.port, deps());
     expect(outcome).toEqual({ kind: "failed", reason: 'ws-2: board.json: a field this KeepDeck does not know — "colour"' });
-    expect(discard).toHaveBeenCalledOnce();
+    expect(failed).toHaveBeenCalledOnce();
     expect(db.migration()).toBe("none");
     expect(db.boards()).toEqual([]);
     expect(db.legacy()).toHaveLength(2);
   });
 
-  it("tells the store the move failed when the import is refused", async () => {
+  it("tells the store the move failed however it ends but moved in — refused, thrown, or the store unusable", async () => {
+    const refused = testDatabase([file("ws-1", encodeBoard(current()))]);
+    vi.spyOn(refused.port, "import").mockRejectedValue({ code: "diskFull" });
+    const told = vi.spyOn(refused.port, "failed");
+    expect(await migrateBoards(refused.port, deps())).toEqual({ kind: "failed", reason: `importing the boards: ${JSON.stringify({ code: "diskFull" })}` });
+    expect(told).toHaveBeenCalledOnce();
+
+    const thrown = testDatabase([file("ws-1", encodeBoard(current()))]);
+    vi.spyOn(thrown.port, "legacyBoards").mockRejectedValue(new Error("the folder went"));
+    const toldThrown = vi.spyOn(thrown.port, "failed");
+    await expect(migrateBoards(thrown.port, deps())).rejects.toThrow("the folder went");
+    expect(toldThrown).toHaveBeenCalledOnce();
+
+    const unusable = testDatabase([]);
+    vi.spyOn(unusable.port, "status").mockResolvedValue({ kind: "tooNew", migration: "2099" });
+    const toldUnusable = vi.spyOn(unusable.port, "failed");
+    expect((await migrateBoards(unusable.port, deps())).kind).toBe("unusable");
+    expect(toldUnusable).toHaveBeenCalledOnce();
+  });
+
+  it("says nothing of failing when the boards moved in, and throws a cut-short import away without ending the move", async () => {
     const db = testDatabase([file("ws-1", encodeBoard(current()))]);
-    vi.spyOn(db.port, "import").mockRejectedValue({ code: "diskFull" });
+    await db.port.import([], []);
     const discard = vi.spyOn(db.port, "discard");
-    const outcome = await migrateBoards(db.port, deps());
-    expect(outcome).toEqual({ kind: "failed", reason: `importing the boards: ${JSON.stringify({ code: "diskFull" })}` });
+    const failed = vi.spyOn(db.port, "failed");
+    expect((await migrateBoards(db.port, deps())).kind).toBe("active");
     expect(discard).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it("throws the whole import away when a file changed while it was moved — the files stay the source", async () => {

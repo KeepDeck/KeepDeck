@@ -154,6 +154,8 @@ export function testDatabase(files: LegacyBoard[] = []) {
       sources = [];
       migration = "none";
     },
+    // The store hears the move failed; nothing it holds changes.
+    failed: async () => {},
     load: async (workspace) => {
       // What it answers is decided now; when, on release.
       const fault = loadFault;
