@@ -325,16 +325,65 @@ async fn an_open_meeting_a_life_over_opens_the_next_once_that_one_is_let_go() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_life_whose_publisher_broke_is_refused_its_opening_only_where_it_would_open() {
-    let deck = Arc::new(Deck::default());
-    deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
     let page = Arc::new(Breaking { always: true, ..Breaking::default() });
-    let (_dir, _base, _, registry) = over(page, deck).await;
+    let (_dir, base, _, registry) = over(page, Arc::new(Deck::default())).await;
     assert_eq!(opened(&registry, "ws-1").await, Err(Unread::Unpublished));
-    // Started, and its publisher known broken, before it is opened.
-    assert_eq!(registry.read("ws-2", false, titles).await.err(), Some(Unread::Refused(BoardRefusal::Forgotten)));
-    let mut showing = instance(&registry, "ws-2").showing;
-    showing.wait_for(|showing| *showing == Showing::Broke).await.unwrap();
-    assert_eq!(opened(&registry, "ws-2").await, Err(Unread::Refused(BoardRefusal::Forgotten)), "the board's own refusal first");
+    let board = instance(&registry, "ws-1");
+    board.showing.clone().wait_for(|showing| *showing == Showing::Broke).await.unwrap();
+    // Its forget held behind a write in the store: the life stands,
+    // forgetting, its publisher broken.
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let writing = std::thread::spawn({
+        let base = base.clone();
+        let holding = Holding { inside, go: Mutex::new(Some(wait)) };
+        let hold = crate::infrastructure::store::ChangeSet { request_id: "hold".into(), boards: vec![] };
+        move || base.apply(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold)
+    });
+    tokio::task::block_in_place(|| entered.recv()).unwrap();
+    let forgetting = tokio::spawn({
+        let registry = registry.clone();
+        async move { registry.forget("ws-1").await }
+    });
+    let mut states = board.asks.machine().state();
+    states.wait_for(|at| matches!(at.value.stage, Stage::Forgetting(_))).await.unwrap();
+    assert_eq!(opened(&registry, "ws-1").await, Err(Unread::Refused(BoardRefusal::Forgotten)), "the board's own refusal first");
+    go.send(()).unwrap();
+    let _ = writing.join().unwrap();
+    assert_eq!(forgetting.await.unwrap(), Response::Replied(Forgot::Dropped));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_life_that_ends_before_the_page_was_shown_its_board_leaves_the_opening_to_the_next() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let gate = Arc::new(Gate { go: Mutex::new(Some(wait)), breaks: false, heard: Mutex::default() });
+    let (_dir, _base, _, registry) = over(gate.clone(), Arc::new(Deck::default())).await;
+    // The publisher held at the life's first word; the board met ready.
+    let opening = tokio::spawn({
+        let registry = registry.clone();
+        async move { registry.open("ws-1").await }
+    });
+    let start = std::time::Instant::now();
+    while !lock(&registry.0.boards).live.contains_key("ws-1") {
+        assert!(start.elapsed() < Duration::from_secs(5), "started for the opening");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let board = instance(&registry, "ws-1");
+    board.asks.machine().state().wait_for(|at| matches!(at.value.stage, Stage::Ready(_))).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Turned off, the life ends while the page has seen none of it.
+    let disabling = tokio::spawn({
+        let registry = registry.clone();
+        async move { registry.disable().await }
+    });
+    ended(&board).await;
+    assert!(!opening.is_finished());
+    go.send(()).unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("answered").unwrap();
+    assert_eq!(answer, Err(Unread::Off), "not said shown: the next life is asked for, and the boards are off");
+    disabling.await.unwrap();
+    let heard = lock(&gate.heard).clone();
+    assert!(!heard.iter().any(|message| matches!(message, Published::Board { stage: BoardStage::Ready { .. }, .. })), "{heard:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

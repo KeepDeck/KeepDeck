@@ -174,7 +174,7 @@ impl Registry {
     /// the life the page is shown, once the page that subscribed last has
     /// been handed the board as it was met — a board that could not be read
     /// shown so too. A life whose publisher broke shows the page nothing
-    /// more, and is refused here; one let go before it showed the board
+    /// more, and is refused here; one that ended before it showed the board
     /// leaves it to the next.
     pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
         loop {
@@ -197,8 +197,8 @@ impl Registry {
                     match showing.wait_for(|showing| showing.settles(page, version)).await.map(|showing| *showing) {
                         Ok(Showing::Broke) => return Err(Unread::Unpublished),
                         Ok(_) => return Ok(life),
-                        // Let go unshown, which the publisher's order rules
-                        // out: the next life is opened.
+                        // Its life ended, and was let go, before the page
+                        // was shown the board as met: the next life is opened.
                         Err(_) => {}
                     }
                 }

@@ -161,10 +161,12 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, hub: Arc<Hub>, show
         for message in sent.next(seen) {
             hub.send(message);
         }
-        showing.send_replace(Showing::Upto { epoch: page, version });
+        // The life over shows the page no board: it is not said shown, so a
+        // state met before it and never shown stays unshown.
         if over {
             break;
         }
+        showing.send_replace(Showing::Upto { epoch: page, version });
         tokio::select! {
             // A page subscribed is heeded before a state: what is sent next
             // goes to it, so it is told the life over first — and what is
