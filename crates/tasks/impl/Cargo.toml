@@ -7,6 +7,8 @@ description = "The task board: its rules as a pure domain, and its store, one SQ
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The board's machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The TS side of the types that cross IPC, written into the webview's source
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml).
 ts-rs = "12"

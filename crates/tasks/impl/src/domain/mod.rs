@@ -9,6 +9,7 @@ pub mod create;
 pub mod diff;
 pub mod family;
 pub mod ladder;
+pub mod machine;
 pub mod model;
 pub mod refusal;
 pub mod relations;

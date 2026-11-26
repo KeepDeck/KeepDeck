@@ -1,0 +1,333 @@
+//! The board machine: one instance per workspace board, the one writer of
+//! it (artifact `board-machine`, §4–§6). It reads the board from the store,
+//! decides every intent on it whole, and answers each once the write that
+//! carries it has landed or not.
+
+mod intent;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use keepdeck_fsm::{stay, to, Next, Owed};
+
+use super::board::Board;
+use super::create::NotCarried;
+use super::model::{Actor, Task};
+
+pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
+
+/// A caller's ask, by the id its requester minted: what a reply names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AskId(pub u64);
+
+/// Whether the store takes writes for the generation it is in: a recovered
+/// file is not written to until its boards have moved in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writable {
+    /// Its boards are still being moved in.
+    Pending,
+    Writable,
+    /// Moving them in failed.
+    Failed,
+}
+
+/// The store as the board last heard of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    Ready { writable: Writable },
+    Damaged,
+    Missing,
+    TooNew,
+}
+
+impl Store {
+    /// Why nothing can be written now, or nothing when it can.
+    fn read_only(self) -> Option<Condition> {
+        match self {
+            Store::Ready { writable: Writable::Writable } => None,
+            Store::Ready { writable: Writable::Pending } => Some(Condition::Pending),
+            Store::Ready { writable: Writable::Failed } => Some(Condition::Failed),
+            Store::Damaged => Some(Condition::Damaged),
+            Store::Missing => Some(Condition::Missing),
+            Store::TooNew => Some(Condition::TooNew),
+        }
+    }
+}
+
+/// The last value of each fact the board follows (§3, §10): read at the
+/// start from the streams it then follows, so none is missed between.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub store: Store,
+    /// Rises with every replacement of the store's file.
+    pub generation: u64,
+    /// The workspace's live teams; `None` while there is no such fact, and
+    /// then no team's tasks are touched.
+    pub teams: Option<BTreeSet<String>>,
+    /// The lifecycle forgot the workspace.
+    pub forgotten: bool,
+}
+
+/// Where each task's parts landed in the store, by the store's revisions —
+/// what `task.since` reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub created: i64,
+    pub rev: i64,
+    pub comments: Vec<i64>,
+    pub log: Vec<i64>,
+}
+
+/// The board as the store confirmed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmed {
+    pub board: Board,
+    /// The store's revision of the board.
+    pub store_rev: i64,
+    /// Each task's landings, by uid.
+    pub landings: BTreeMap<String, Landing>,
+    /// The id of the last request the store applied to the board.
+    pub receipt: Option<String>,
+    /// The store's generation it was confirmed under.
+    pub generation: u64,
+}
+
+/// An intent taken but not yet written: what deciding it again needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsaved {
+    /// The board's revision it made.
+    pub rev: u64,
+    pub ask: AskId,
+    pub op: Op,
+    pub actor: Actor,
+    pub roster: Vec<String>,
+    pub at: i64,
+}
+
+/// A caller waiting for the write of revision `rev` to land.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiter {
+    pub ask: AskId,
+    pub rev: u64,
+    pub tasks: Vec<Arc<Task>>,
+    pub not_carried: Vec<NotCarried>,
+}
+
+/// A board read and held: what it is now, what the store confirmed, and
+/// what is still owed between the two.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// The board now.
+    pub data: Board,
+    /// Rises by one with every intent taken.
+    pub rev: u64,
+    pub confirmed: Confirmed,
+    /// The revision `confirmed` covers.
+    pub saved: u64,
+    pub unsaved: Vec<Unsaved>,
+    pub waiting: Vec<Waiter>,
+}
+
+impl Held {
+    /// A board read under `generation` — `None` for one the store has no
+    /// row of yet, which is born empty — brought to the live `teams`.
+    fn read(read: Option<LoadedBoard>, generation: u64, teams: Option<&BTreeSet<String>>) -> Held {
+        let read = read.unwrap_or(LoadedBoard { board: Board::new(1, Vec::new(), Vec::new()), store_rev: 0, landings: BTreeMap::new(), receipt: None });
+        let mut data = read.board.clone();
+        let pruned = teams.is_some_and(|teams| data.keep_teams(teams));
+        Held {
+            data,
+            rev: u64::from(pruned),
+            confirmed: Confirmed { board: read.board, store_rev: read.store_rev, landings: read.landings, receipt: read.receipt, generation },
+            saved: 0,
+            unsaved: Vec::new(),
+            waiting: Vec::new(),
+        }
+    }
+}
+
+/// Where the board's life stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Loading { attempt: u32 },
+    /// The board does not hold together as read — not damage to the store.
+    Unreadable { fault: LoadFault, attempt: u32 },
+    Ready(Box<Held>),
+    /// The last stage: the registry lets the instance go.
+    Done { why: Ended },
+}
+
+/// Why a board's life ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The boards were turned off.
+    Off,
+    /// The workspace was forgotten.
+    Forgotten,
+}
+
+/// One board's machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct State {
+    pub ws: String,
+    /// Which birth of the board this is; the registry numbers them.
+    pub life: u64,
+    /// The app's run.
+    pub run: String,
+    pub facts: Facts,
+    pub stage: Stage,
+}
+
+impl State {
+    /// A board opened to be read. A forgotten workspace's is not: an
+    /// ordinary ask cannot bring a forgotten board back.
+    pub fn open(ws: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
+        let stage = if facts.forgotten { Stage::Done { why: Ended::Forgotten } } else { Stage::Loading { attempt: 0 } };
+        State { ws: ws.into(), life, run: run.into(), facts, stage }
+    }
+}
+
+/// A board as the store read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedBoard {
+    pub board: Board,
+    pub store_rev: i64,
+    pub landings: BTreeMap<String, Landing>,
+    pub receipt: Option<String>,
+}
+
+/// What a read of the board found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Read {
+    Board(Box<LoadedBoard>),
+    /// The store holds no row of the board yet.
+    Nothing,
+    /// The boards are off: the store takes no call.
+    Off,
+    Unreadable(LoadFault),
+}
+
+/// What a caller asks: who, of which team's roster, what, and when. The
+/// command that sends it says whether the caller is being closed — a fact
+/// the app holds; whether that refuses the ask is the machine's to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Intent {
+    pub ask: AskId,
+    pub actor: Actor,
+    pub closing: bool,
+    pub roster: Vec<String>,
+    pub op: Op,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Intent(Box<Intent>),
+    /// The board read under `generation`, by the load `attempt`.
+    Loaded { generation: u64, attempt: u32, read: Read },
+    /// The store's state and generation, as its housekeeping last said.
+    StoreFacts { store: Store, generation: u64 },
+    /// The workspace's live teams and whether it is forgotten, as the
+    /// lifecycle last said.
+    WorkspaceFacts { teams: Option<BTreeSet<String>>, forgotten: bool },
+}
+
+/// What a caller hears.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Taken, as of the board's revision `rev`, with the tasks it touched as
+    /// they then stood.
+    Applied { rev: u64, tasks: Vec<Arc<Task>>, not_carried: Vec<NotCarried> },
+    Refused { refusal: Refusal },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Reply { ask: AskId, answer: Answer },
+    /// Read the board under `generation`; it comes back as `Loaded`.
+    Load { generation: u64, attempt: u32 },
+}
+
+pub fn update(state: &State, event: Event) -> Next<State, Effect> {
+    match event {
+        Event::Intent(intent) => on_intent(state, *intent),
+        Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
+        Event::StoreFacts { store, generation } => to(State { facts: Facts { store, generation, ..state.facts.clone() }, ..state.clone() }),
+        Event::WorkspaceFacts { teams, forgotten } => to(State { facts: Facts { teams, forgotten, ..state.facts.clone() }, ..state.clone() }),
+    }
+}
+
+pub fn work(state: &State) -> Owed<Effect, Event> {
+    match &state.stage {
+        Stage::Loading { attempt } => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
+        Stage::Unreadable { .. } | Stage::Ready(_) | Stage::Done { .. } => Owed::nothing(),
+    }
+}
+
+fn refuse(ask: AskId, refusal: impl Into<Refusal>) -> Next<State, Effect> {
+    stay().run(Effect::Reply { ask, answer: Answer::Refused { refusal: refusal.into() } })
+}
+
+fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
+    let held = match &state.stage {
+        Stage::Ready(held) => held,
+        Stage::Loading { .. } => return refuse(intent.ask, BoardRefusal::Loading),
+        Stage::Unreadable { fault, .. } => return refuse(intent.ask, BoardRefusal::Unreadable { fault: fault.clone() }),
+        Stage::Done { why: Ended::Forgotten } => return refuse(intent.ask, BoardRefusal::Forgotten),
+        Stage::Done { why: Ended::Off } => return refuse(intent.ask, BoardRefusal::Closed),
+    };
+    if intent.closing {
+        return refuse(intent.ask, BoardRefusal::Closing);
+    }
+    if state.facts.forgotten {
+        return refuse(intent.ask, BoardRefusal::Forgotten);
+    }
+    if let Some(condition) = state.facts.store.read_only() {
+        return refuse(intent.ask, BoardRefusal::ReadOnly { condition });
+    }
+    let decided = match intent::decide(&held.data, state.facts.teams.as_ref(), &intent.op, &intent.actor, &intent.roster, intent.at) {
+        Ok(decided) => decided,
+        Err(refusal) => return refuse(intent.ask, refusal),
+    };
+    if decided.board == held.data {
+        // A batch that changed nothing still hears "saved" only once the
+        // board's writes up to now have landed.
+        let waiter = Waiter { ask: intent.ask, rev: held.rev, tasks: decided.tasks, not_carried: decided.not_carried };
+        if held.saved >= held.rev {
+            return stay().run(applied(waiter));
+        }
+        let mut next = Held::clone(held);
+        next.waiting.push(waiter);
+        return to(State { stage: Stage::Ready(Box::new(next)), ..state.clone() });
+    }
+    let mut next = Held::clone(held);
+    next.data = decided.board;
+    next.rev += 1;
+    next.unsaved.push(Unsaved { rev: next.rev, ask: intent.ask, op: intent.op, actor: intent.actor, roster: intent.roster, at: intent.at });
+    next.waiting.push(Waiter { ask: intent.ask, rev: next.rev, tasks: decided.tasks, not_carried: decided.not_carried });
+    to(State { stage: Stage::Ready(Box::new(next)), ..state.clone() })
+}
+
+/// The reply to a waiter whose revision is written.
+fn applied(waiter: Waiter) -> Effect {
+    Effect::Reply { ask: waiter.ask, answer: Answer::Applied { rev: waiter.rev, tasks: waiter.tasks, not_carried: waiter.not_carried } }
+}
+
+fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<State, Effect> {
+    // A read is this attempt's, under the generation the board knows; an
+    // older one's is passed over — the current generation's is listed.
+    let current = matches!(state.stage, Stage::Loading { attempt: now } if now == attempt);
+    if !current || generation < state.facts.generation {
+        return stay();
+    }
+    let stage = match read {
+        Read::Board(board) => Stage::Ready(Box::new(Held::read(Some(*board), generation, state.facts.teams.as_ref()))),
+        Read::Nothing => Stage::Ready(Box::new(Held::read(None, generation, state.facts.teams.as_ref()))),
+        Read::Off => Stage::Done { why: Ended::Off },
+        Read::Unreadable(fault) => Stage::Unreadable { fault, attempt },
+    };
+    to(State { stage, ..state.clone() })
+}
+
+#[cfg(test)]
+mod tests;
