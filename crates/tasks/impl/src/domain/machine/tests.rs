@@ -37,8 +37,8 @@ fn ready(board: Board) -> State {
 
 fn held(state: &State) -> &Held {
     match &state.stage {
-        Stage::Ready(held) => held,
-        other => panic!("not ready: {other:?}"),
+        Stage::Ready(held) | Stage::Retiring { held, .. } => held,
+        other => panic!("no board held: {other:?}"),
     }
 }
 
@@ -646,4 +646,94 @@ fn a_team_gone_takes_its_tasks_off_the_board_and_with_no_fact_none_is_touched() 
     assert_eq!(flight(&gone).change.removed, ["uid-task-2"]);
     let (forgotten, _) = step(&state, Event::WorkspaceFacts { teams: state.facts.teams.clone(), forgotten: true });
     assert_eq!(refused(&step(&forgotten, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Forgotten));
+}
+
+fn retiring(state: &State) -> (&Held, Option<Checkout>) {
+    match &state.stage {
+        Stage::Retiring { held, checkout, .. } => (held, *checkout),
+        other => panic!("not retiring: {other:?}"),
+    }
+}
+
+fn retire(state: &State, generation: u64) -> (State, Vec<Effect>) {
+    step(state, Event::Retire { generation })
+}
+
+#[test]
+fn a_board_not_read_yet_or_not_whole_ends_at_once_when_the_boards_are_turned_off() {
+    assert_eq!(retire(&opened(), 1).0.stage, Stage::Done { why: Ended::Off });
+    let (unreadable, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(LoadFault::Failed { detail: "x".into() }) });
+    assert_eq!(retire(&unreadable, 1).0.stage, Stage::Done { why: Ended::Off });
+    let done = retire(&opened(), 1).0;
+    assert!(update(&done, Event::Retire { generation: 1 }).state.is_none());
+}
+
+#[test]
+fn a_board_with_all_written_checks_out_and_its_life_ends_in_the_same_file() {
+    let (state, _) = retire(&ready(board(vec![task("task-1")], vec![])), 1);
+    let (_, checkout) = retiring(&state);
+    assert_eq!(checkout, Some(Checkout { attempt: 1, generation: 1, exit: Exit::AllWritten }));
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::CheckOut { attempt: 1, generation: 1 })]);
+    assert_eq!(refused(&step(&state, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Off), "no new intent");
+    assert!(update(&state, Event::CheckedOut { attempt: 9, generation: 1 }).state.is_none(), "another attempt's answer");
+    let (done, _) = step(&state, Event::CheckedOut { attempt: 1, generation: 1 });
+    assert_eq!(done.stage, Stage::Done { why: Ended::Off });
+}
+
+#[test]
+fn a_retiring_board_writes_what_it_took_before_it_checks_out() {
+    let (state, _) = step(&changed(), ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
+    let (state, _) = retire(&state, 1);
+    assert_eq!(retiring(&state).1, None, "a write in flight: it waits for its outcome");
+    let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    assert_eq!((retiring(&state).0.flight.as_ref().map(|flight| flight.to), retiring(&state).1), (Some(2), None), "the next write, frozen");
+    let id = retiring(&state).0.flight.as_ref().unwrap().id.clone();
+    let (state, effects) = step(&state, Event::Wrote { id, attempt: 0, generation: 1, outcome: WriteOutcome::Applied { store_rev: 9 } });
+    assert_eq!(answers(&effects), [(AskId(2), 2, None)]);
+    assert_eq!(retiring(&state).1.map(|checkout| checkout.exit), Some(Exit::AllWritten));
+}
+
+#[test]
+fn a_retiring_board_whose_writes_do_not_get_through_gives_up_and_what_it_held_is_not_saved() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::DiskFull));
+    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
+    let (state, _) = wrote(&state, WriteOutcome::Refused(WriteRefusal::DiskFull));
+    let (state, _) = retire(&state, 1);
+    assert_eq!(retiring(&state).1, Some(Checkout { attempt: 1, generation: 1, exit: Exit::GivingUp }));
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::CheckOut { attempt: 1, generation: 1 })], "no retry: it gives up");
+    let (done, _) = step(&state, Event::CheckedOut { attempt: 1, generation: 1 });
+    assert_eq!(done.stage, Stage::Done { why: Ended::Off });
+}
+
+#[test]
+fn a_file_replaced_before_the_turn_off_is_owed_an_overlay_the_board_learns_of_from_the_retire() {
+    let (state, _) = retire(&ready(board(vec![task("task-1")], vec![])), 2);
+    assert_eq!((retiring(&state).0.overlay, retiring(&state).1), (Some(2), None), "a clean board owes it too, and waits to hear the file takes writes");
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    let (state, _) = reread(&state, read_back(board(vec![], vec![]), "old"));
+    let write = retiring(&state).0.flight.clone().expect("the overlay's write");
+    let (state, _) = step(&state, Event::Wrote { id: write.id, attempt: 0, generation: 2, outcome: WriteOutcome::Applied { store_rev: 1 } });
+    assert_eq!(retiring(&state).1, Some(Checkout { attempt: 1, generation: 2, exit: Exit::AllWritten }));
+}
+
+#[test]
+fn a_file_replaced_after_a_quick_turn_on_is_not_passed_by_the_last_step() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::DiskFull));
+    let (state, _) = retire(&state, 1);
+    assert_eq!(retiring(&state).1.map(|checkout| checkout.exit), Some(Exit::GivingUp));
+    // Another workspace recovered the store meanwhile: the refusal was the old file's.
+    let (state, _) = step(&state, Event::CheckedOut { attempt: 1, generation: 2 });
+    let (kept, checkout) = retiring(&state);
+    assert_eq!((kept.fault.is_none(), kept.overlay, checkout, kept.unsaved.len()), (true, Some(2), None, 1), "its changes stay, owed to the new file");
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Reread { generation: 2, attempt: 1 })]);
+}
+
+#[test]
+fn a_store_that_stops_taking_writes_while_the_board_retires_has_it_give_up() {
+    let (state, _) = retire(&claimed(), 1);
+    let (state, _) = store_facts(&state, Store::Damaged, 1);
+    let (state, _) = wrote(&state, WriteOutcome::Refused(WriteRefusal::Io { detail: "eio".into() }));
+    assert_eq!(retiring(&state).1.map(|checkout| (checkout.exit, checkout.generation)), Some((Exit::GivingUp, 1)));
 }

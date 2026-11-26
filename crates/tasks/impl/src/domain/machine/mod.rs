@@ -6,6 +6,7 @@
 mod facts;
 mod intent;
 mod reread;
+mod retire;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +21,7 @@ use super::model::{Actor, Task};
 
 pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
+pub use retire::{Checkout, Exit};
 pub use write::{Fault, Flight, NotSaved, Phase, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};
 
 /// A caller's ask, by the id its requester minted: what a reply names.
@@ -181,8 +183,22 @@ pub enum Stage {
     /// The board does not hold together as read — not damage to the store.
     Unreadable { fault: LoadFault, attempt: u32 },
     Ready(Box<Held>),
+    /// The boards are being turned off: no new intent is taken, what was
+    /// taken is written while there is something to write, and the last
+    /// step is owed once it is done.
+    Retiring { held: Box<Held>, checkout: Option<Checkout>, checkouts: u32 },
     /// The last stage: the registry lets the instance go.
     Done { why: Ended },
+}
+
+impl Stage {
+    /// The board held, in a stage that holds one.
+    fn held_mut(&mut self) -> Option<&mut Held> {
+        match self {
+            Stage::Ready(held) | Stage::Retiring { held, .. } => Some(held),
+            Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Done { .. } => None,
+        }
+    }
 }
 
 /// Why a board's life ended.
@@ -278,6 +294,11 @@ pub enum Event {
     RetryDue { id: String },
     /// The board read again under `generation`, by the read `attempt`.
     Reread { generation: u64, attempt: u32, read: Read },
+    /// The boards are being turned off; the store's generation as read
+    /// under its lock.
+    Retire { generation: u64 },
+    /// The store answered the last step `attempt`: its file is of `generation`.
+    CheckedOut { attempt: u32, generation: u64 },
 }
 
 /// What a caller hears.
@@ -300,6 +321,9 @@ pub enum Effect {
     /// Read the board again under `generation`, its receipt with it; it
     /// comes back as `Reread`.
     Reread { generation: u64, attempt: u32 },
+    /// Ask the store, under its lock, whether its file is still of
+    /// `generation`; it comes back as `CheckedOut`.
+    CheckOut { attempt: u32, generation: u64 },
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -316,46 +340,62 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Reread { generation, attempt, read } => {
             on_held(state, |held, notices, effects| reread::reread(held, &state.facts, generation, attempt, read, notices, effects))
         }
+        Event::Retire { generation } => retire::retire(state, generation),
+        Event::CheckedOut { attempt, generation } => retire::checked_out(state, attempt, generation),
     }
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
     match &state.stage {
         Stage::Loading { attempt } => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
-        Stage::Ready(held) => write::owed(held, Owed::nothing()),
+        Stage::Ready(held) => write::owed(held, true, Owed::nothing()),
+        // A retiring board does not try a refused write again: it gives up.
+        Stage::Retiring { held, checkout, .. } => {
+            let owed = write::owed(held, false, Owed::nothing());
+            match checkout {
+                Some(checkout) => owed.run(Effect::CheckOut { attempt: checkout.attempt, generation: checkout.generation }),
+                None => owed,
+            }
+        }
         Stage::Unreadable { .. } | Stage::Done { .. } => Owed::nothing(),
     }
 }
 
-/// `step` made on a ready board: when it answers that the event was the
-/// board's, the board moves on and the next write is frozen if one is owed.
+/// `step` made on the board held: when it answers that the event was the
+/// board's, the board moves on and what is owed next is settled.
 fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Notice>, &mut Vec<Effect>) -> bool) -> Next<State, Effect> {
-    let Stage::Ready(held) = &state.stage else { return stay() };
-    let mut held = Held::clone(held);
-    let mut notices = state.notices.clone();
+    let mut next = state.clone();
+    let Some(held) = next.stage.held_mut() else { return stay() };
     let mut effects = Vec::new();
-    if !step(&mut held, &mut notices, &mut effects) {
+    if !step(held, &mut next.notices, &mut effects) {
         return stay();
     }
-    settle(State { stage: Stage::Ready(Box::new(held)), notices, ..state.clone() }, effects)
+    settle(next, effects)
 }
 
-/// `state` with the next write frozen if a ready board owes one, and
-/// `effects` asked for in order.
+/// `state` with what a held board owes next settled — an overlay begun, a
+/// receipt read, a write frozen, and for a retiring board its last step —
+/// and `effects` asked for in order.
 fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
     let State { ws, life, run, facts, stage, writes, notices: _ } = &mut state;
-    if let Stage::Ready(held) = stage {
-        facts::begin_overlay(held, facts);
-        reread::confirm(held, facts);
-        write::freeze(
-            held,
-            facts,
-            || {
-                *writes += 1;
-                format!("{run}/{ws}/{life}/{writes}")
-            },
-            &mut effects,
-        );
+    let (held, retiring) = match stage {
+        Stage::Ready(held) => (held, None),
+        Stage::Retiring { held, checkout, checkouts } => (held, Some((checkout, checkouts))),
+        Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Done { .. } => return effects.into_iter().fold(to(state), Next::run),
+    };
+    facts::begin_overlay(held, facts);
+    reread::confirm(held, facts);
+    write::freeze(
+        held,
+        facts,
+        || {
+            *writes += 1;
+            format!("{run}/{ws}/{life}/{writes}")
+        },
+        &mut effects,
+    );
+    if let Some((checkout, checkouts)) = retiring {
+        retire::check(held, facts, checkout, checkouts);
     }
     effects.into_iter().fold(to(state), Next::run)
 }
@@ -367,6 +407,7 @@ fn refuse(ask: AskId, refusal: impl Into<Refusal>) -> Next<State, Effect> {
 fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     let held = match &state.stage {
         Stage::Ready(held) => held,
+        Stage::Retiring { .. } => return refuse(intent.ask, BoardRefusal::Off),
         Stage::Loading { .. } => return refuse(intent.ask, BoardRefusal::Loading),
         Stage::Unreadable { fault, .. } => return refuse(intent.ask, BoardRefusal::Unreadable { fault: fault.clone() }),
         Stage::Done { why: Ended::Forgotten } => return refuse(intent.ask, BoardRefusal::Forgotten),

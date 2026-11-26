@@ -16,34 +16,28 @@ use super::{settle, Effect, Facts, Held, Stage, State, Store, Writable};
 /// backup — and a board not read whole is read again.
 pub(super) fn store(state: &State, store: Store, generation: u64) -> Next<State, Effect> {
     let rose = generation > state.facts.generation;
-    let facts = Facts { store, generation: generation.max(state.facts.generation), ..state.facts.clone() };
-    let stage = match &state.stage {
-        Stage::Ready(held) if rose => {
-            let mut held = Held::clone(held);
-            held.overlay = Some(facts.generation);
-            Stage::Ready(Box::new(held))
+    let mut next = State { facts: Facts { store, generation: generation.max(state.facts.generation), ..state.facts.clone() }, ..state.clone() };
+    if rose {
+        if let Stage::Unreadable { attempt, .. } = next.stage {
+            next.stage = Stage::Loading { attempt: attempt + 1 };
+        } else if let Some(held) = next.stage.held_mut() {
+            held.overlay = Some(next.facts.generation);
         }
-        Stage::Unreadable { attempt, .. } if rose => Stage::Loading { attempt: attempt + 1 },
-        other => other.clone(),
-    };
-    settle(State { facts, stage, ..state.clone() }, Vec::new())
+    }
+    settle(next, Vec::new())
 }
 
 /// The lifecycle said which of the workspace's teams live, and whether it
 /// is forgotten. A team gone takes its tasks off the board; with no fact
 /// about the teams, none is touched.
 pub(super) fn workspace(state: &State, teams: Option<BTreeSet<String>>, forgotten: bool) -> Next<State, Effect> {
-    let stage = match (&state.stage, &teams) {
-        (Stage::Ready(held), Some(live)) => {
-            let mut held = Held::clone(held);
-            if held.data.keep_teams(live) {
-                held.rev += 1;
-            }
-            Stage::Ready(Box::new(held))
+    let mut next = State { facts: Facts { teams, forgotten, ..state.facts.clone() }, ..state.clone() };
+    if let (Some(live), Some(held)) = (&next.facts.teams, next.stage.held_mut()) {
+        if held.data.keep_teams(live) {
+            held.rev += 1;
         }
-        (other, _) => other.clone(),
-    };
-    settle(State { facts: Facts { teams, forgotten, ..state.facts.clone() }, stage, ..state.clone() }, Vec::new())
+    }
+    settle(next, Vec::new())
 }
 
 /// Starts the overlay a held board owes once the store takes writes under

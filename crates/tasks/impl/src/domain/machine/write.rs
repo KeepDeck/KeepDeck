@@ -111,9 +111,9 @@ pub enum WriteOutcome {
 }
 
 /// The work a held board owes for its write: the write in flight, the
-/// pause before sending it again, and the pause before trying again after a
-/// refusal.
-pub(super) fn owed(held: &Held, owed: keepdeck_fsm::Owed<Effect, super::Event>) -> keepdeck_fsm::Owed<Effect, super::Event> {
+/// pause before sending it again, the read owed, and — when it `retries` —
+/// the pause before trying again after a refusal.
+pub(super) fn owed(held: &Held, retries: bool, owed: keepdeck_fsm::Owed<Effect, super::Event>) -> keepdeck_fsm::Owed<Effect, super::Event> {
     let owed = match &held.flight {
         Some(flight) if flight.phase == Phase::Flying => {
             owed.run(Effect::Write { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, change: flight.change.clone() })
@@ -132,7 +132,7 @@ pub(super) fn owed(held: &Held, owed: keepdeck_fsm::Owed<Effect, super::Event>) 
     // held for its receipt to be read again.
     let held_back = held.flight.as_ref().is_none_or(|flight| flight.phase == Phase::Confirming) && held.reread.is_none();
     match &held.fault {
-        Some(fault) if held_back && fault.retries() => owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() }),
+        Some(fault) if retries && held_back && fault.retries() => owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() }),
         _ => owed,
     }
 }
