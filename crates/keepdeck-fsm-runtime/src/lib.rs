@@ -2,6 +2,8 @@
 
 use keepdeck_fsm::{Next, Owed, Work};
 use std::future::Future;
+
+pub mod request;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -163,11 +165,11 @@ where
     }
 
     /// Send the machine an event. Needs no tokio runtime, so a plain
-    /// synchronous command can call it.
-    pub fn send(&self, event: E) {
-        // Fails only once the machine's task is gone, and then there is
-        // nobody to tell: whoever cares watches the state stream end.
-        let _ = self.mailbox.send(Mail::Event(event));
+    /// synchronous command can call it. False once the machine's task is
+    /// gone: the event reached nobody. Whoever only tells may ignore it;
+    /// [`request::Requester`] answers `NotSent` by it.
+    pub fn send(&self, event: E) -> bool {
+        self.mailbox.send(Mail::Event(event)).is_ok()
     }
 
     /// The stream of states: the latest one, then each change. It keeps only

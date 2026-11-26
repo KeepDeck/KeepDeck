@@ -66,6 +66,30 @@ event it owes the machine is sent whatever happened.
 A request that needs an answer gets it as an effect of the feature: `update`
 asks for it, and the handler delivers it to whoever is waiting.
 
+## Request-reply
+
+A machine serves no requests. A caller at the edge that waits for one reply
+— a Tauri command, an MCP call — goes through `request`, the way RPC over a
+broker does (RabbitMQ's `reply_to` and `correlation_id`):
+
+```text
+Requester::new(machine, pending, mint)  mint: the feature's id from a count
+requester.request(|id| Event::…{ id, … }) -> Response<A>
+requester.send(event) -> bool           an event that needs no reply
+pending.complete(id, reply) -> bool     the handler, on the reply effect
+```
+
+- The id is the feature's own type, made by `mint` — a tuple struct's
+  constructor will do — so the feature's domain names it without naming this
+  crate. The event carries it in; the machine's reply effect carries it out.
+- The pending reply is registered before the event is sent, so a reply never
+  comes first. A caller that stops waiting takes its pending reply with it;
+  the event already sent is not taken back, and its reply then finds nobody
+  (`complete` answers false).
+- `Response` is `Replied(A)` — a refusal with its code included — `NotSent`
+  when the event reached no machine, or `Unanswered` when the machine went
+  after the send without replying.
+
 ## The state stream
 
 `state()` is a tokio `watch` of `At { version, value }`. The version counts
