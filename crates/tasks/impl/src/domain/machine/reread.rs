@@ -74,7 +74,8 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
         Read::Off => return stop(held, owed, NotSaved::Off, effects),
         Read::Unreadable(fault) => return stop(held, owed, NotSaved::Unreadable(fault), effects),
     };
-    let confirmed = super::Confirmed { board: loaded.board, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };
+    let confirmed =
+        super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };
     if owed.why == Why::Overlay {
         // Memory is newer than the file: all the board holds goes over it.
         held.confirmed = confirmed;

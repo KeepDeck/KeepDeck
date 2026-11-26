@@ -40,6 +40,12 @@ pub struct Flight {
     pub id: String,
     /// The store's generation it is sent under.
     pub generation: u64,
+    /// The store's own id of the board it writes: the confirmed one's, or —
+    /// for a board the store holds no row of — this write's id, the same on
+    /// every send.
+    pub board: String,
+    /// The store's revision of the board it was computed against.
+    pub expected_rev: i64,
     /// The revision the confirmed board covered, and the one this covers.
     pub from: u64,
     pub to: u64,
@@ -116,9 +122,14 @@ pub enum WriteOutcome {
 /// the pause before trying again after a refusal.
 pub(super) fn owed(held: &Held, retries: bool, owed: keepdeck_fsm::Owed<Effect, super::Event>) -> keepdeck_fsm::Owed<Effect, super::Event> {
     let owed = match &held.flight {
-        Some(flight) if flight.phase == Phase::Flying => {
-            owed.run(Effect::Write { id: flight.id.clone(), attempt: flight.attempt, generation: flight.generation, change: flight.change.clone() })
-        }
+        Some(flight) if flight.phase == Phase::Flying => owed.run(Effect::Write {
+            id: flight.id.clone(),
+            attempt: flight.attempt,
+            generation: flight.generation,
+            board: flight.board.clone(),
+            expected_rev: flight.expected_rev,
+            change: flight.change.clone(),
+        }),
         Some(flight) if flight.phase == Phase::Resending => {
             let pause = if stuck(held) { RETRY_AFTER } else { RESEND_AFTER };
             owed.after(pause, super::Event::Resend { id: flight.id.clone(), attempt: flight.attempt })
@@ -155,8 +166,11 @@ pub(super) fn freeze(held: &mut Held, facts: &Facts, id: impl FnOnce() -> String
     }
     match board_diff(&held.confirmed.board, &held.data) {
         Ok(Some(change)) => {
-            let flight = Flight { id: id(), generation: facts.generation, from: held.saved, to: held.rev, change, target: held.data.clone(), attempt: 0, phase: Phase::Flying };
-            held.flight = Some(flight);
+            let id = id();
+            let board = held.confirmed.id.clone().unwrap_or_else(|| id.clone());
+            let expected_rev = held.confirmed.store_rev;
+            let (from, to, target) = (held.saved, held.rev, held.data.clone());
+            held.flight = Some(Flight { id, generation: facts.generation, board, expected_rev, from, to, change, target, attempt: 0, phase: Phase::Flying });
         }
         // The changes taken cancel out: there is nothing to write.
         Ok(None) => {
@@ -324,6 +338,7 @@ fn land(held: &mut Held, flight: &Flight, store_rev: i64) {
         landings.remove(uid);
     }
     held.confirmed.board = flight.target.clone();
+    held.confirmed.id = Some(flight.board.clone());
     held.confirmed.store_rev = store_rev;
     held.confirmed.receipt = Some(flight.id.clone());
     held.confirmed.generation = flight.generation;

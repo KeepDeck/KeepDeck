@@ -21,7 +21,7 @@ fn opened() -> State {
 }
 
 fn loaded(board: Board) -> Read {
-    Read::Board(Box::new(LoadedBoard { board, store_rev: 7, landings: BTreeMap::new(), receipt: Some("req-1".into()) }))
+    Read::Board(Box::new(LoadedBoard { board, id: Some("b-1".into()), store_rev: 7, landings: BTreeMap::new(), receipt: Some("req-1".into()) }))
 }
 
 /// `state` after `event`: the state it moves to, and the effects it asks for.
@@ -257,8 +257,34 @@ fn a_taken_intent_freezes_a_write_of_the_change_from_the_confirmed_board() {
     assert_eq!(flight.target, held(&state).data);
     assert_eq!(
         work(&state).into_iter().collect::<Vec<_>>(),
-        [Work::Run(Effect::Write { id: flight.id.clone(), attempt: 0, generation: 1, change: flight.change.clone() })]
+        [Work::Run(Effect::Write {
+            id: flight.id.clone(),
+            attempt: 0,
+            generation: 1,
+            board: "b-1".into(),
+            expected_rev: 7,
+            change: flight.change.clone()
+        })],
+        "to the store's board, against its revision as read"
     );
+}
+
+#[test]
+fn a_board_the_store_holds_no_row_of_is_named_by_its_first_write_and_known_by_that_name_after() {
+    let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Nothing });
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { team_id: "team-1".into(), title: "first".into(), ..NewTask::default() }, uid: "uid-a".into() }));
+    let first = flight(&state).clone();
+    assert_eq!((first.board.as_str(), first.expected_rev), ("run-1/ws-1/1/1", 0), "a new board, named once");
+    // Sent again after a lost outcome: the same board, the same bytes.
+    let (state, _) = wrote(&state, WriteOutcome::Unknown);
+    let (state, _) = step(&state, Event::Resend { id: first.id.clone(), attempt: 0 });
+    assert_eq!((flight(&state).board.as_str(), flight(&state).expected_rev), ("run-1/ws-1/1/1", 0));
+    let (state, _) = wrote(&state, WriteOutcome::Applied { store_rev: 1 });
+    assert_eq!(held(&state).confirmed.id.as_deref(), Some("run-1/ws-1/1/1"));
+    // The next write goes to the board the first one made.
+    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    let next = flight(&state);
+    assert_eq!((next.id.as_str(), next.board.as_str(), next.expected_rev), ("run-1/ws-1/1/2", "run-1/ws-1/1/1", 1));
 }
 
 #[test]
@@ -395,7 +421,7 @@ fn claimed() -> State {
 
 /// What the store holds after another's write: `board`, under the receipt `receipt`.
 fn read_back(board: Board, receipt: &str) -> Read {
-    Read::Board(Box::new(LoadedBoard { board, store_rev: 20, landings: BTreeMap::new(), receipt: Some(receipt.into()) }))
+    Read::Board(Box::new(LoadedBoard { board, id: Some("b-1".into()), store_rev: 20, landings: BTreeMap::new(), receipt: Some(receipt.into()) }))
 }
 
 fn reread(state: &State, read: Read) -> (State, Vec<Effect>) {

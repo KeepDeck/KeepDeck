@@ -92,6 +92,9 @@ pub struct Landing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmed {
     pub board: Board,
+    /// The store's own id of the board — never the workspace's, which is
+    /// used again; none while the store holds no row of it.
+    pub id: Option<String>,
     /// The store's revision of the board.
     pub store_rev: i64,
     /// Each task's landings, by uid.
@@ -169,7 +172,7 @@ impl Held {
         Held {
             data,
             rev: u64::from(pruned),
-            confirmed: Confirmed { board: read.board, store_rev: read.store_rev, landings: read.landings, receipt: read.receipt, generation },
+            confirmed: Confirmed { board: read.board, id: read.id, store_rev: read.store_rev, landings: read.landings, receipt: read.receipt, generation },
             saved: 0,
             unsaved: Vec::new(),
             waiting: Vec::new(),
@@ -265,6 +268,8 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedBoard {
     pub board: Board,
+    /// The store's own id of the board; none for a board it holds no row of.
+    pub id: Option<String>,
     pub store_rev: i64,
     pub landings: BTreeMap<String, Landing>,
     pub receipt: Option<String>,
@@ -273,7 +278,7 @@ pub struct LoadedBoard {
 impl LoadedBoard {
     /// A board the store holds no row of: born empty.
     fn empty() -> LoadedBoard {
-        LoadedBoard { board: Board::new(1, Vec::new(), Vec::new()), store_rev: 0, landings: BTreeMap::new(), receipt: None }
+        LoadedBoard { board: Board::new(1, Vec::new(), Vec::new()), id: None, store_rev: 0, landings: BTreeMap::new(), receipt: None }
     }
 }
 
@@ -346,9 +351,10 @@ pub enum Effect {
     Reply { ask: AskId, answer: Answer },
     /// Read the board under `generation`; it comes back as `Loaded`.
     Load { generation: u64, attempt: u32 },
-    /// Write `change` under the request `id`, by `attempt`, under
+    /// Write `change` to the store's board `board`, computed against its
+    /// revision `expected_rev`, under the request `id`, by `attempt`, under
     /// `generation`; it comes back as `Wrote`.
-    Write { id: String, attempt: u32, generation: u64, change: BoardDiff },
+    Write { id: String, attempt: u32, generation: u64, board: String, expected_rev: i64, change: BoardDiff },
     /// Read the board again under `generation`, its receipt with it; it
     /// comes back as `Reread`.
     Reread { generation: u64, attempt: u32 },
