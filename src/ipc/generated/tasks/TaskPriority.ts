@@ -2,5 +2,6 @@
 
 /**
  * Three rungs and no numbers: numbers breed arguments about 7 versus 8.
+ * Ordered by urgency, the most urgent first — the queue's first key.
  */
 export type TaskPriority = "high" | "normal" | "low";

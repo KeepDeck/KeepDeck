@@ -6,6 +6,8 @@
 //! Every name is spelled on the wire as the page reads it today
 //! (`src/domain/tasks/model.ts`), so the two read one board the same way.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -51,7 +53,8 @@ impl TaskStatus {
 }
 
 /// Three rungs and no numbers: numbers breed arguments about 7 versus 8.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// Ordered by urgency, the most urgent first — the queue's first key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "tasks/")]
 pub enum TaskPriority {
@@ -78,6 +81,12 @@ pub enum TaskKind {
 
 impl TaskKind {
     pub const ALL: [TaskKind; 2] = [TaskKind::Task, TaskKind::Epic];
+
+    /// Whether a task of this kind may stand under an epic — what a
+    /// `child-of` link's `from` end must be: work does, an epic does not.
+    pub fn can_have_epic(self) -> bool {
+        RelationKind::ChildOf.rule().ends.is_some_and(|(from, _)| from == self)
+    }
 }
 
 /// A field a change can touch, as the log names it and a command reports it
@@ -278,6 +287,15 @@ pub struct RelationRule {
 impl RelationKind {
     pub const ALL: [RelationKind; 3] = [RelationKind::Blocks, RelationKind::CopiedFrom, RelationKind::ChildOf];
 
+    /// The kind as the wire spells it — the first key of the links' order.
+    pub fn name(self) -> &'static str {
+        match self {
+            RelationKind::Blocks => "blocks",
+            RelationKind::CopiedFrom => "copied-from",
+            RelationKind::ChildOf => "child-of",
+        }
+    }
+
     pub fn rule(self) -> RelationRule {
         match self {
             RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, outlives_its_to: false, ends: None, orders_ends: true },
@@ -301,6 +319,38 @@ impl RelationTag {
         match self {
             RelationTag::Known(kind) => Some(*kind),
             RelationTag::Unknown(_) => None,
+        }
+    }
+
+    /// The kind as the wire spells it, known or not.
+    pub fn name(&self) -> &str {
+        match self {
+            RelationTag::Known(kind) => kind.name(),
+            RelationTag::Unknown(name) => name,
+        }
+    }
+
+    /// Whether a link of this kind holds its `to` end off the ladder's start
+    /// — the table's column, for every rule that asks; a kind this build does
+    /// not know holds nothing.
+    pub fn gates_start(&self) -> bool {
+        self.known().is_some_and(|kind| kind.rule().gates_start)
+    }
+}
+
+impl TaskRelation {
+    /// Whether this link stays once the tasks in `gone` (uids) have left the
+    /// board: a link with no end left goes; one whose `from` left goes (the
+    /// copy, or the blocker, is gone); one whose `to` left stays only as a
+    /// fact (`outlives_its_to`). A kind this build does not know is carried
+    /// while either end is here — it is not this build's to judge.
+    pub fn outlives(&self, gone: &BTreeSet<&str>) -> bool {
+        let lost_from = gone.contains(self.from.as_str());
+        let lost_to = gone.contains(self.to.as_str());
+        match (lost_from, lost_to) {
+            (false, false) => true,
+            (true, true) => false,
+            _ => self.kind.known().is_none_or(|kind| !lost_from && kind.rule().outlives_its_to),
         }
     }
 }
@@ -448,6 +498,53 @@ mod tests {
         assert_eq!(child.ends, Some((TaskKind::Task, TaskKind::Epic)));
         let gates: Vec<_> = RelationKind::ALL.into_iter().filter(|kind| kind.rule().gates_start).collect();
         assert_eq!(gates, [RelationKind::Blocks], "only a blocker holds a task off the start");
+        let tags = [RelationTag::Known(RelationKind::Blocks), RelationTag::Known(RelationKind::ChildOf), RelationTag::Unknown("relates".into())];
+        assert_eq!(tags.map(|tag| tag.gates_start()), [true, false, false], "the column, read through a tag; an unknown kind holds nothing");
+    }
+
+    #[test]
+    fn a_kind_s_name_is_its_wire_spelling() {
+        for kind in RelationKind::ALL {
+            assert_eq!(json!(kind.name()), to_value(kind).unwrap());
+            assert_eq!(RelationTag::Known(kind).name(), kind.name());
+        }
+        assert_eq!(RelationTag::Unknown("relates".into()).name(), "relates");
+    }
+
+    #[test]
+    fn work_stands_under_an_epic_and_an_epic_does_not() {
+        assert_eq!(TaskKind::ALL.map(TaskKind::can_have_epic), [true, false]);
+    }
+
+    #[test]
+    fn priorities_order_by_urgency() {
+        let mut shuffled = [TaskPriority::Low, TaskPriority::High, TaskPriority::Normal];
+        shuffled.sort();
+        assert_eq!(shuffled, TaskPriority::ALL);
+    }
+
+    fn link(kind: RelationTag, from: &str, to: &str) -> TaskRelation {
+        TaskRelation { kind, from: from.into(), to: to.into(), at: 1, by: None }
+    }
+
+    #[test]
+    fn a_link_that_held_something_goes_with_an_end_a_fact_stays_and_one_with_no_end_left_goes() {
+        let blocks = link(RelationTag::Known(RelationKind::Blocks), "uid-a", "uid-b");
+        let copy = link(RelationTag::Known(RelationKind::CopiedFrom), "uid-b", "uid-a");
+        let child = link(RelationTag::Known(RelationKind::ChildOf), "uid-b", "uid-a");
+        let gone = BTreeSet::from(["uid-a"]);
+        assert!(!blocks.outlives(&gone));
+        assert!(copy.outlives(&gone), "a copy still came from its source");
+        assert!(!child.outlives(&gone), "an epic that left holds no task");
+        assert!(!child.outlives(&BTreeSet::from(["uid-b"])), "a task that left is none of its epic's");
+        // The copy itself gone: the fact about it goes with it.
+        assert!(!copy.outlives(&BTreeSet::from(["uid-b"])));
+        assert!(!copy.outlives(&BTreeSet::from(["uid-a", "uid-b"])));
+        assert!(blocks.outlives(&BTreeSet::new()));
+        // A kind this build does not know is not its to judge: kept while an end is here.
+        let relates = link(RelationTag::Unknown("relates".into()), "uid-a", "uid-b");
+        assert!(relates.outlives(&gone));
+        assert!(!relates.outlives(&BTreeSet::from(["uid-a", "uid-b"])));
     }
 
     #[test]

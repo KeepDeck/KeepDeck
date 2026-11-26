@@ -9,6 +9,7 @@
 //! wrote reads back here unchanged.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -178,13 +179,18 @@ fn label_problem(label: &str) -> Option<TaskRefusal> {
     (label.chars().count() > LABEL_MAX || !LABEL_WORD.is_match(label)).then(|| TaskRefusal::BadLabel { label: label.to_string(), max: LABEL_MAX })
 }
 
+/// The order labels are kept and listed in, as the page sorts text: by UTF-16
+/// units, so a character beyond the basic plane sorts before U+E000–U+FFFF,
+/// not after.
+pub fn label_order(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
 /// A task's labels as kept — normalized, each once, sorted as the page sorts
 /// them, so a reordering is no edit — or why they cannot be.
 pub fn normalize_labels(raw: &[String]) -> Result<Vec<String>, TaskRefusal> {
     let mut labels: Vec<String> = raw.iter().map(|label| normalize_label(label)).collect();
-    // JavaScript sorts by UTF-16 units: a character beyond the basic plane
-    // sorts before U+E000–U+FFFF, not after.
-    labels.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    labels.sort_by(|a, b| label_order(a, b));
     labels.dedup();
     if let Some(problem) = labels.iter().find_map(|label| label_problem(label)) {
         return Err(problem);
