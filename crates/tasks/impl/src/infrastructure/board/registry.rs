@@ -275,28 +275,23 @@ impl Ending {
     /// Publishes the life to its end: the machine at `Done`, or gone. A
     /// publisher that broke on the way has the page told the life is gone for
     /// it; the life itself goes on to its end — its board still answers, and
-    /// a turn-off retires it — and only then is it let go. Its links are then
-    /// stopped, and waited for, so nothing holds the machine, its store or
-    /// its claim.
-    async fn run(mut self, states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>) {
+    /// a turn-off retires it — and only then is it let go, by the drop.
+    async fn run(self, states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>) {
         let mut end = states.clone();
         if tokio::spawn(publish(states, Arc::clone(&sink))).await.is_err() {
             let gone = Published::Gone { ws: self.ws.clone(), life: self.life };
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| sink.send(gone)));
             let _ = end.wait_for(|at| matches!(at.value.stage, Stage::Done { .. })).await;
         }
-        for link in &mut self.links {
-            link.abort();
-            let _ = link.await;
-        }
     }
 }
 
 impl Drop for Ending {
-    /// The life let go: its links stopped, and under the registry's lock its
-    /// entry taken out and its release told together — whoever hears it
-    /// released finds the workspace free. The entry is this life's: no other
-    /// starts while it stands.
+    /// The life let go, the one place that does it: its links stopped — so
+    /// nothing holds the machine, its store or its claim once they are — and
+    /// under the registry's lock its entry taken out and its release told
+    /// together: whoever hears it released finds the workspace free. The
+    /// entry is this life's: no other starts while it stands.
     fn drop(&mut self) {
         for link in &self.links {
             link.abort();

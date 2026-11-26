@@ -363,12 +363,15 @@ async fn a_life_is_told_released_only_together_with_its_entry_taken_out() {
     });
     held.recv().unwrap();
     board.asks.send(Event::Retire { generation: 1 });
-    ended(&board).await;
+    // Its end waits for the lock on a worker of its own: bounded, to fail
+    // rather than hang where there is none to spare.
+    let patience = Duration::from_secs(5);
+    tokio::time::timeout(patience, ended(&board)).await.expect("the life ended");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!*board.released.borrow(), "not released while its entry cannot be taken out");
     free.send(()).unwrap();
     holder.join().unwrap();
-    board.released().await;
+    tokio::time::timeout(patience, board.released()).await.expect("released once the lock is free");
     assert!(lock(&world.registry.0.boards).live.is_empty(), "whoever hears it released finds the workspace free");
 }
 
@@ -465,9 +468,12 @@ async fn a_board_started_while_the_turn_off_waited_for_the_store_is_retired_too(
     go.send(()).unwrap();
     let _ = writing.join().unwrap();
     disabling.await.unwrap();
+    // However the race for its board went, the ask is told off, or answered
+    // saved: a write taken before `Retire` is written while the board retires.
     let asked = asking.await.unwrap();
-    assert!(matches!(asked, Err(Off) | Ok(Response::Replied(Answer::Refused { refusal: Refusal::Board(BoardRefusal::Off) }))), "retired with the rest: {asked:?}");
-    assert!(lock(&world.registry.0.boards).live.is_empty());
+    let off = Answer::Refused { refusal: Refusal::Board(BoardRefusal::Off) };
+    assert!(matches!(&asked, Err(Off) | Ok(Response::Replied(Answer::Applied { unsaved: None, .. }))) || asked == Ok(Response::Replied(off)), "{asked:?}");
+    assert!(lock(&world.registry.0.boards).live.is_empty(), "retired with the rest, and let go");
     assert!(world.base.lease().is_err());
 }
 
