@@ -12,7 +12,6 @@ mod retire;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use serde::Serialize;
@@ -21,10 +20,10 @@ use ts_rs::TS;
 use super::board::Board;
 use super::create::NotCarried;
 use super::diff::BoardDiff;
-use super::model::{Actor, Task};
+use super::model::Actor;
 
 pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
-pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
+pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal, Touched};
 pub use port::{BoardStore, BoardWrite};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use retire::{Checkout, Exit};
@@ -139,7 +138,7 @@ pub struct Unsaved {
 pub struct Waiter {
     pub ask: AskId,
     pub rev: u64,
-    pub tasks: Vec<Arc<Task>>,
+    pub tasks: Vec<Touched>,
     pub not_carried: Vec<NotCarried>,
 }
 
@@ -370,8 +369,11 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// Taken, as of the board's revision `rev`, with the tasks it touched as
-    /// they then stood — saved, or not and why.
-    Applied { rev: u64, unsaved: Option<NotSaved>, tasks: Vec<Arc<Task>>, not_carried: Vec<NotCarried> },
+    /// they then stood and what it changed of each — saved, or not and why.
+    /// `store_rev` is the store's revision of the board as the answer is
+    /// given: the one the write landed at, once it has — what an agent's
+    /// `task.since` takes next.
+    Applied { rev: u64, store_rev: i64, unsaved: Option<NotSaved>, tasks: Vec<Touched>, not_carried: Vec<NotCarried> },
     Refused { refusal: Refusal },
 }
 
@@ -563,7 +565,7 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     if !changed && held.saved >= held.rev {
         // A batch that changed nothing on a board whose writes up to now
         // have landed: nothing to wait for, nor to decide again.
-        return stay().run(write::reply(waiter, None));
+        return stay().run(write::reply(waiter, held.confirmed.store_rev, None));
     }
     let binding = intent::bind(&held.data, &intent.op);
     let mut next = Held::clone(held);
@@ -575,13 +577,13 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     }
     // Kept to be decided again in its turn — a batch that changed nothing
     // too, and whether or not its caller still waits.
-    let heard = waiter.tasks.iter().map(|task| task.id.clone()).collect();
+    let heard = waiter.tasks.iter().map(|touched| touched.task.id.clone()).collect();
     next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
     let mut effects = Vec::new();
     match write::held_back(&next) {
         // Behind a write that has lost its outcome too often, or behind a
         // refusal nothing will try again: its caller hears so at once.
-        Some(code) => effects.push(write::reply(waiter, Some(code))),
+        Some(code) => effects.push(write::reply(waiter, next.confirmed.store_rev, Some(code))),
         None => next.waiting.push(waiter),
     }
     settle(State { stage: Stage::Ready(Box::new(next)), ..state.clone() }, effects)

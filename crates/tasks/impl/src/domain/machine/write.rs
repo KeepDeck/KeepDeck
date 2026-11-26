@@ -246,22 +246,25 @@ pub(super) fn freeze(held: &mut Held, facts: &Facts, id: impl FnOnce() -> String
 /// Answers every waiter whose revision is now saved: `unsaved` tells why
 /// it is not, when it is not.
 pub(super) fn answer(held: &mut Held, unsaved: Option<&NotSaved>, effects: &mut Vec<Effect>) {
-    let saved = held.saved;
+    let (saved, store_rev) = (held.saved, held.confirmed.store_rev);
     let (done, waiting): (Vec<Waiter>, Vec<Waiter>) = held.waiting.drain(..).partition(|waiter| waiter.rev <= saved);
     held.waiting = waiting;
-    effects.extend(done.into_iter().map(|waiter| reply(waiter, unsaved.cloned())));
+    effects.extend(done.into_iter().map(|waiter| reply(waiter, store_rev, unsaved.cloned())));
 }
 
 /// Tells every waiter up to `to` that what it asked was taken and is not
 /// saved: its intent stays to be written, and nobody waits on it any more.
 pub(super) fn tell_not_saved(held: &mut Held, to: u64, code: &NotSaved, effects: &mut Vec<Effect>) {
+    let store_rev = held.confirmed.store_rev;
     let (told, waiting): (Vec<Waiter>, Vec<Waiter>) = held.waiting.drain(..).partition(|waiter| waiter.rev <= to);
     held.waiting = waiting;
-    effects.extend(told.into_iter().map(|waiter| reply(waiter, Some(code.clone()))));
+    effects.extend(told.into_iter().map(|waiter| reply(waiter, store_rev, Some(code.clone()))));
 }
 
-pub(super) fn reply(waiter: Waiter, unsaved: Option<NotSaved>) -> Effect {
-    Effect::Reply { ask: waiter.ask, answer: Answer::Applied { rev: waiter.rev, unsaved, tasks: waiter.tasks, not_carried: waiter.not_carried } }
+/// `waiter`'s answer, given while the store's board stands at `store_rev`.
+pub(super) fn reply(waiter: Waiter, store_rev: i64, unsaved: Option<NotSaved>) -> Effect {
+    let answer = Answer::Applied { rev: waiter.rev, store_rev, unsaved, tasks: waiter.tasks, not_carried: waiter.not_carried };
+    Effect::Reply { ask: waiter.ask, answer }
 }
 
 /// The write `id` by `attempt` came back `outcome`, under `generation`.

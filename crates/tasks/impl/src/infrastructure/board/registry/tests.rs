@@ -124,7 +124,7 @@ fn create(title: &str) -> impl Fn(AskId) -> Event {
 /// The keys of the tasks an ask made, saved.
 fn made(response: Result<Response<Answer>, Off>) -> Vec<String> {
     match response {
-        Ok(Response::Replied(Answer::Applied { tasks, unsaved: None, .. })) => tasks.iter().map(|task| task.id.clone()).collect(),
+        Ok(Response::Replied(Answer::Applied { tasks, unsaved: None, .. })) => tasks.iter().map(|touched| touched.task.id.clone()).collect(),
         other => panic!("not saved: {other:?}"),
     }
 }

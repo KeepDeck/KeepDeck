@@ -59,6 +59,29 @@ pub struct Context<'a> {
 }
 
 /// Whether `actor` hands out work: the person, or a role that accepts it.
+/// The fields of `task` that differ from what `before` held of it, as a
+/// command reports what it changed — its blockers and its epic read off
+/// each board's links. A task `before` did not hold changed none: it is
+/// new.
+pub fn changed_fields(before: &Board, after: &Board, task: &Task) -> Vec<TaskField> {
+    let Some(was) = before.by_uid(&task.uid) else { return Vec::new() };
+    let epic = |board: &Board, task: &Task| board.epic_of(task).map(|epic| epic.id.clone());
+    TaskField::ALL
+        .into_iter()
+        .filter(|field| match field {
+            TaskField::Status => was.status != task.status,
+            TaskField::Assignee => was.assignee != task.assignee,
+            TaskField::Priority => was.priority != task.priority,
+            TaskField::Title => was.title != task.title,
+            TaskField::Body => was.body != task.body,
+            TaskField::BlockedBy => keys(before.blockers_of(was)) != keys(after.blockers_of(task)),
+            TaskField::Parent => epic(before, was) != epic(after, task),
+            TaskField::Artifacts => was.artifacts != task.artifacts,
+            TaskField::Labels => was.labels != task.labels,
+        })
+        .collect()
+}
+
 pub fn may_assign(actor: &Actor) -> bool {
     match actor {
         Actor::User => true,

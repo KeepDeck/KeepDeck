@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::board::Board;
-use crate::domain::change::{transition, Context, TaskChange};
+use crate::domain::change::{changed_fields, transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
-use crate::domain::model::{Actor, Task};
+use crate::domain::model::{Actor, Task, TaskField};
 use crate::domain::refusal::TaskRefusal;
 use crate::domain::text::trimmed;
 use crate::domain::transfer::{transfer_task, TransferTeams};
@@ -106,8 +106,23 @@ pub enum LoadFault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Decided {
     pub board: Board,
-    pub tasks: Vec<Arc<Task>>,
+    pub tasks: Vec<Touched>,
     pub not_carried: Vec<NotCarried>,
+}
+
+/// A task an intent touched, as it then stood, and the fields of it the
+/// intent changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Touched {
+    pub task: Arc<Task>,
+    pub changed: Vec<TaskField>,
+}
+
+/// `board` decided from `before`, touching `tasks`: each with the fields it
+/// changed.
+fn decided(before: &Board, board: Board, tasks: Vec<Arc<Task>>, not_carried: Vec<NotCarried>) -> Decided {
+    let tasks = tasks.into_iter().map(|task| Touched { changed: changed_fields(before, &board, &task), task }).collect();
+    Decided { board, tasks, not_carried }
 }
 
 /// What a key in an op names: the task it acts on, a blocker it sets or
@@ -211,16 +226,16 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
             for change in changes {
                 task = transition(&mut next, &task, change, actor, ctx)?;
             }
-            Ok(Decided { board: next, tasks: vec![task], not_carried: Vec::new() })
+            Ok(decided(board, next, vec![task], Vec::new()))
         }
         Op::Create { task, uid } => {
             let made = create_task(&mut next, task, actor, ctx, uid)?;
-            Ok(Decided { board: next, tasks: vec![made], not_carried: Vec::new() })
+            Ok(decided(board, next, vec![made], Vec::new()))
         }
         Op::Duplicate { id, uid } => {
             let source = found(id)?;
             let copied = duplicate_task(&mut next, &source, actor, ctx, uid)?;
-            Ok(Decided { board: next, tasks: vec![copied.copy, copied.source], not_carried: copied.not_carried })
+            Ok(decided(board, next, vec![copied.copy, copied.source], copied.not_carried))
         }
         Op::Transfer { id, teams: names } => {
             let task = found(id)?;
@@ -228,7 +243,7 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
                 return Err(BoardRefusal::UnknownTeam { team: names.to.id.clone() }.into());
             }
             let moved = transfer_task(&mut next, &task, names, actor, at)?;
-            Ok(Decided { board: next, tasks: vec![moved], not_carried: Vec::new() })
+            Ok(decided(board, next, vec![moved], Vec::new()))
         }
     }
 }

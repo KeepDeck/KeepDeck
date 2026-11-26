@@ -1,6 +1,7 @@
 //! The board machine on plain `update` and `work`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use keepdeck_fsm::Work;
 
@@ -167,7 +168,8 @@ fn an_intent_taken_moves_the_board_on_one_revision_and_waits_for_its_write() {
     assert_eq!(held.confirmed.board.find("task-1").unwrap().priority, TaskPriority::Normal);
     assert_eq!(held.unsaved.iter().map(|unsaved| (unsaved.rev, unsaved.ask, unsaved.at)).collect::<Vec<_>>(), [(1, AskId(1), 5_000)]);
     assert_eq!(held.waiting.iter().map(|waiter| (waiter.ask, waiter.rev)).collect::<Vec<_>>(), [(AskId(1), 1)]);
-    assert_eq!(held.waiting[0].tasks[0].priority, TaskPriority::High, "the task as the intent left it");
+    assert_eq!(held.waiting[0].tasks[0].task.priority, TaskPriority::High, "the task as the intent left it");
+    assert_eq!(held.waiting[0].tasks[0].changed, [super::super::model::TaskField::Priority], "and what the intent changed of it");
 }
 
 #[test]
@@ -228,7 +230,7 @@ fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
     assert_eq!(held(&made).data.find("task-2").map(|task| task.uid.as_str()), Some("uid-new"));
     let (copied, _) = step(&made, ask(2, lead(), Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
     let waiter = &held(&copied).waiting[1];
-    assert_eq!(waiter.tasks.iter().map(|task| task.id.as_str()).collect::<Vec<_>>(), ["task-3", "task-1"], "the copy, then its source");
+    assert_eq!(waiter.tasks.iter().map(|touched| touched.task.id.as_str()).collect::<Vec<_>>(), ["task-3", "task-1"], "the copy, then its source");
     let teams = |to: &str| TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: to.into(), name: "web".into() } };
     let (moved, _) = step(&copied, ask(3, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2") }));
     assert_eq!(held(&moved).data.find("task-2").unwrap().team_id, "team-2");
@@ -490,7 +492,7 @@ fn another_s_receipt_has_every_intent_not_yet_written_decided_again_on_the_store
     assert_eq!(kept.confirmed.board, theirs);
     let decided = kept.data.find("task-1").unwrap();
     assert_eq!((decided.title.as_str(), decided.assignee.as_deref()), ("Renamed", Some("impl-1")));
-    assert_eq!(kept.waiting[0].tasks[0].title, "Renamed", "the caller hears the task as decided again");
+    assert_eq!(kept.waiting[0].tasks[0].task.title, "Renamed", "the caller hears the task as decided again");
     assert_eq!(kept.rounds, 1);
     let again = flight(&state);
     assert_eq!((again.id.as_str(), again.from, again.to, again.phase), ("run-1/ws-1/1/2", 0, 1, Phase::Flying), "a new write over the store's board");
@@ -1156,6 +1158,29 @@ fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_on
 }
 
 const PENDING: Store = Store::Ready { writable: Writable::Pending };
+
+/// The store's revision each answer in `effects` gives.
+fn store_revs(effects: &[Effect]) -> Vec<i64> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Reply { answer: Answer::Applied { store_rev, .. }, .. } => Some(*store_rev),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_answer_gives_the_store_s_revision_the_write_landed_at_or_the_one_it_stands_at() {
+    // The board was read at the store's revision 7.
+    let (_, landed) = wrote(&changed(), WriteOutcome::Applied { store_rev: 8 });
+    assert_eq!(store_revs(&landed), [8], "saved: what the next `since` starts from");
+    let (_, refused) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::Busy));
+    assert_eq!(store_revs(&refused), [7], "not saved: where the store still stands");
+    let ready = ready(board(vec![task("task-1")], vec![]));
+    let (_, at_once) = step(&ready, ask(1, lead(), change("task-1", vec![])));
+    assert_eq!(store_revs(&at_once), [7], "nothing to write: where the store stands");
+}
 
 #[test]
 fn a_board_is_saved_until_it_owes_and_says_what_holds_up_what_it_owes() {

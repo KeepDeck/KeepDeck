@@ -143,7 +143,7 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
                 // Its caller still waiting hears the tasks as they stand now;
                 // one answered already heard them as they stood then.
                 if let Some(waiter) = held.waiting.iter_mut().find(|waiter| waiter.ask == unsaved.ask) {
-                    unsaved.heard = decided.tasks.iter().map(|task| task.id.clone()).collect();
+                    unsaved.heard = decided.tasks.iter().map(|touched| touched.task.id.clone()).collect();
                     waiter.tasks = decided.tasks;
                     waiter.not_carried = decided.not_carried;
                 }

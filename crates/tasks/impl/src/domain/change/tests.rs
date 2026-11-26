@@ -651,3 +651,28 @@ fn a_change_is_spelled_as_the_page_sends_it() {
     assert_eq!(from_value::<TaskChange>(json!({ "kind": "comment", "body": "hi" })).unwrap(), TaskChange::Comment { body: "hi".into() });
     assert!(from_value::<TaskChange>(json!({ "kind": "rename", "to": "x" })).is_err());
 }
+
+#[test]
+fn what_a_change_changed_is_read_off_the_task_and_its_links_as_a_command_reports_it() {
+    use super::super::model::TaskField;
+    let before = board(vec![task("task-1"), task("task-2"), epic("task-3")], vec![]);
+    let changed = Task {
+        status: InProgress,
+        assignee: Some("impl-1".into()),
+        priority: TaskPriority::High,
+        title: "Renamed".into(),
+        body: "a brief".into(),
+        artifacts: vec!["a".into()],
+        labels: vec!["ui".into()],
+        ..task("task-1")
+    };
+    let links = vec![blocks("task-2", "task-1"), relation(RelationKind::ChildOf, "task-1", "task-3")];
+    let after = board(vec![changed.clone(), task("task-2"), epic("task-3")], links);
+    assert_eq!(changed_fields(&before, &after, &changed), TaskField::ALL, "every field, in the order a command reports them");
+    assert!(changed_fields(&before, &before, &before.tasks()[0]).is_empty(), "nothing changed, nothing said");
+    let made = board(vec![task("task-1"), task("task-2"), epic("task-3"), task("task-4")], vec![]);
+    assert!(changed_fields(&before, &made, &made.tasks()[3]).is_empty(), "a task made is new, not changed");
+    let rekeyed = Task { id: "task-9".into(), ..task("task-1") };
+    let renamed = board(vec![rekeyed.clone(), task("task-2"), epic("task-3")], vec![]);
+    assert!(changed_fields(&before, &renamed, &rekeyed).is_empty(), "a key is no field of it");
+}
