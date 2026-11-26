@@ -4,6 +4,13 @@
 //! so the publisher may miss the ones between; it says what is new since
 //! what it last sent.
 //!
+//! A `Board` starts the page's view of a life over: with the board whole in
+//! a stage that holds one. A `Delta` carries a held view on, from the state
+//! it was last sent at to this one: the page applies it only to its view of
+//! the same life standing exactly at its `from`. Every message names the
+//! machine's state version; the board's own revision, the one an intent's
+//! answer names, travels with a held board.
+//!
 //! On the one channel every message of a life comes before its `Gone`, and a
 //! life's `Gone` before any message of the next: the registry starts a new
 //! life only once the old one is let go, after `publish` returned. So a page
@@ -18,7 +25,9 @@ use serde::Serialize;
 use tokio::sync::watch;
 use ts_rs::TS;
 
-use crate::domain::machine::{LoadFault, Notice, Stage, State};
+use super::delta::{Changes, Shown, Snapshot};
+use crate::domain::board::Board;
+use crate::domain::machine::{LoadFault, Notice, Saving, Stage, State};
 
 /// What the tasks publish on their one channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -36,6 +45,7 @@ pub enum Published {
         version: u64,
         stage: BoardStage,
     },
+    Delta(Box<Delta>),
     /// Changes withdrawn after their callers heard them taken, each told
     /// once. They are no part of the board's view, so they need no version
     /// and no view to land on: they are told whether or not the page holds
@@ -54,7 +64,8 @@ pub enum Published {
     },
 }
 
-/// Where a board's life stands, as the page shows it.
+/// Where a board's life stands, as the page shows it: whole, in a stage
+/// that holds the board.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
@@ -62,26 +73,36 @@ pub enum BoardStage {
     Loading,
     /// The board could not be read whole.
     Unreadable { fault: LoadFault },
-    Ready,
+    Ready { board: Box<Snapshot> },
     /// The boards are being turned off: what was taken is being written,
     /// and nothing new is taken.
-    Retiring,
+    Retiring { board: Box<Snapshot> },
     /// The workspace was forgotten: the board is being deleted.
     Forgetting,
 }
 
-impl BoardStage {
-    /// How the page shows `stage`; a life over is shown no more.
-    fn of(stage: &Stage) -> Option<BoardStage> {
-        match stage {
-            Stage::Loading { .. } => Some(BoardStage::Loading),
-            Stage::Unreadable { fault, .. } => Some(BoardStage::Unreadable { fault: fault.clone() }),
-            Stage::Ready(_) => Some(BoardStage::Ready),
-            Stage::Retiring { .. } => Some(BoardStage::Retiring),
-            Stage::Forgetting(_) => Some(BoardStage::Forgetting),
-            Stage::Done { .. } => None,
-        }
-    }
+/// What changed in a held view of a board's life from its state `from` to
+/// its state `to`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub struct Delta {
+    pub ws: String,
+    #[ts(type = "number")]
+    pub life: u64,
+    #[ts(type = "number")]
+    pub from: u64,
+    #[ts(type = "number")]
+    pub to: u64,
+    /// The board's revision at `to`.
+    #[ts(type = "number")]
+    pub rev: u64,
+    /// The boards began to be turned off: the view is retiring from here —
+    /// the one move a held view makes and stays held.
+    pub retiring: bool,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub changes: Changes,
 }
 
 /// Where the tasks' messages go: to the page, while one listens. Sending
@@ -98,51 +119,151 @@ pub trait Sink: Send + Sync {
 /// Returns once `Gone` is handed to `sink`: only then may the instance be
 /// let go, so a message of the life never comes after it.
 pub async fn publish(mut states: watch::Receiver<At<State>>, sink: Arc<dyn Sink>) {
-    let (ws, life) = {
+    let mut sent = {
         let at = states.borrow();
-        (at.value.ws.clone(), at.value.life)
+        Sent::of(&at.value)
     };
-    let mut sent = Sent::default();
     loop {
-        let (messages, over) = {
+        // What is needed is taken under the borrow and worked on outside
+        // it: the machine publishes its next state meanwhile.
+        let (seen, over) = {
             let at = states.borrow_and_update();
-            (sent.next(&at), matches!(at.value.stage, Stage::Done { .. }))
+            (Seen::of(&at, sent.notice), matches!(at.value.stage, Stage::Done { .. }))
         };
-        for message in messages {
+        for message in sent.next(seen) {
             sink.send(message);
         }
         if over || states.changed().await.is_err() {
             break;
         }
     }
-    sink.send(Published::Gone { ws, life });
+    sink.send(Published::Gone { ws: sent.ws, life: sent.life });
+}
+
+/// What the publisher takes of a state under its borrow.
+struct Seen {
+    version: u64,
+    stage: Shows,
+    /// The changes withdrawn it has not told yet.
+    notices: Vec<Notice>,
+}
+
+/// What a stage shows the page.
+enum Shows {
+    Loading,
+    Unreadable(LoadFault),
+    Held { board: Board, rev: u64, saving: Saving, retiring: bool },
+    Forgetting,
+    Over,
+}
+
+impl Seen {
+    fn of(at: &At<State>, told: u64) -> Seen {
+        let state = &at.value;
+        let held = |held: &crate::domain::machine::Held, retiring| Shows::Held {
+            board: held.data.clone(),
+            rev: held.rev,
+            saving: Saving::of(held, &state.facts),
+            retiring,
+        };
+        let stage = match &state.stage {
+            Stage::Loading { .. } => Shows::Loading,
+            Stage::Unreadable { fault, .. } => Shows::Unreadable(fault.clone()),
+            Stage::Ready(board) => held(board, false),
+            Stage::Retiring { held: board, .. } => held(board, true),
+            Stage::Forgetting(_) => Shows::Forgetting,
+            Stage::Done { .. } => Shows::Over,
+        };
+        let notices = state.notices.iter().filter(|notice| notice.id > told).cloned().collect();
+        Seen { version: at.version, stage, notices }
+    }
+}
+
+/// The stage the page was last shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Kind {
+    Loading,
+    Unreadable(LoadFault),
+    Ready,
+    Retiring,
+    Forgetting,
 }
 
 /// What the page was last sent of a board's life.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Sent {
-    stage: Option<BoardStage>,
+    ws: String,
+    life: u64,
+    /// The state version its view stands at.
+    version: u64,
+    stage: Option<Kind>,
+    /// The held board it was shown, while one is.
+    shown: Option<Shown>,
     /// The number of the last change withdrawn it was told of.
     notice: u64,
 }
 
 impl Sent {
-    /// What to send of the state `at`: the stage if it is not the one the
-    /// page shows, then the changes withdrawn since. A life over sends the
+    fn of(state: &State) -> Sent {
+        Sent { ws: state.ws.clone(), life: state.life, version: 0, stage: None, shown: None, notice: 0 }
+    }
+
+    /// What to send of `seen`: the view started over when it shows another
+    /// stage than the page's — whole, in a held one — or carried on by what
+    /// changed; then the changes withdrawn since. A life over sends the
     /// changes withdrawn, and its stage no more.
-    fn next(&mut self, at: &At<State>) -> Vec<Published> {
-        let state = &at.value;
+    fn next(&mut self, seen: Seen) -> Vec<Published> {
         let mut messages = Vec::new();
-        if let Some(stage) = BoardStage::of(&state.stage).filter(|stage| self.stage.as_ref() != Some(stage)) {
-            messages.push(Published::Board { ws: state.ws.clone(), life: state.life, version: at.version, stage: stage.clone() });
-            self.stage = Some(stage);
+        match seen.stage {
+            Shows::Held { board, rev, saving, retiring } => {
+                let next = Shown::of(board, rev, saving, self.shown.as_ref());
+                let kind = if retiring { Kind::Retiring } else { Kind::Ready };
+                match self.shown.as_ref().filter(|_| matches!(self.stage, Some(Kind::Ready | Kind::Retiring))) {
+                    Some(shown) => {
+                        let changes = shown.changes(&next);
+                        let now_retiring = kind == Kind::Retiring && self.stage == Some(Kind::Ready);
+                        if !changes.is_empty() || now_retiring || shown.rev() != next.rev() {
+                            let delta = Delta { ws: self.ws.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), retiring: now_retiring, changes };
+                            messages.push(Published::Delta(Box::new(delta)));
+                            self.version = seen.version;
+                        }
+                    }
+                    None => {
+                        let board = Box::new(next.snapshot());
+                        let stage = if retiring { BoardStage::Retiring { board } } else { BoardStage::Ready { board } };
+                        messages.push(self.board(seen.version, stage));
+                    }
+                }
+                self.shown = Some(next);
+                self.stage = Some(kind);
+            }
+            Shows::Loading => self.show(&mut messages, seen.version, Kind::Loading, BoardStage::Loading),
+            Shows::Unreadable(fault) => {
+                self.show(&mut messages, seen.version, Kind::Unreadable(fault.clone()), BoardStage::Unreadable { fault });
+            }
+            Shows::Forgetting => self.show(&mut messages, seen.version, Kind::Forgetting, BoardStage::Forgetting),
+            Shows::Over => self.shown = None,
         }
-        let notices: Vec<Notice> = state.notices.iter().filter(|notice| notice.id > self.notice).cloned().collect();
-        if let Some(last) = notices.last() {
+        if let Some(last) = seen.notices.last() {
             self.notice = last.id;
-            messages.push(Published::Withdrawn { ws: state.ws.clone(), life: state.life, notices });
+            messages.push(Published::Withdrawn { ws: self.ws.clone(), life: self.life, notices: seen.notices });
         }
         messages
+    }
+
+    /// The view started over at a stage that holds no board, unless the page
+    /// is shown it already.
+    fn show(&mut self, messages: &mut Vec<Published>, version: u64, kind: Kind, stage: BoardStage) {
+        self.shown = None;
+        if self.stage.as_ref() != Some(&kind) {
+            messages.push(self.board(version, stage));
+            self.stage = Some(kind);
+        }
+    }
+
+    fn board(&mut self, version: u64, stage: BoardStage) -> Published {
+        self.version = version;
+        Published::Board { ws: self.ws.clone(), life: self.life, version, stage }
     }
 }
 

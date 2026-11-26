@@ -76,42 +76,101 @@ fn withdrawn(ids: &[u64]) -> Published {
 
 const GONE: fn() -> Published = || Published::Gone { ws: "ws-1".into(), life: 1 };
 
+/// What `sent` sends of `state` at `version`.
+fn next(sent: &mut Sent, version: u64, state: State) -> Vec<Published> {
+    let seen = Seen::of(&at(version, state), sent.notice);
+    sent.next(seen)
+}
+
+/// Each message as a line: what it is, and the versions it names.
+fn lines(messages: &[Published]) -> Vec<String> {
+    messages
+        .iter()
+        .map(|message| match message {
+            Published::Board { version, stage, .. } => {
+                let stage = match stage {
+                    BoardStage::Loading => "loading",
+                    BoardStage::Unreadable { .. } => "unreadable",
+                    BoardStage::Ready { .. } => "ready",
+                    BoardStage::Retiring { .. } => "retiring",
+                    BoardStage::Forgetting => "forgetting",
+                };
+                format!("board {version} {stage}")
+            }
+            Published::Delta(delta) => format!("delta {}-{}{}", delta.from, delta.to, if delta.retiring { " retiring" } else { "" }),
+            Published::Withdrawn { notices, .. } => format!("withdrawn {:?}", notices.iter().map(|notice| notice.id).collect::<Vec<_>>()),
+            Published::Gone { .. } => "gone".into(),
+        })
+        .collect()
+}
+
+/// `state` with a task made by the person.
+fn made(state: &State, title: &str) -> State {
+    let task = crate::domain::create::NewTask { team_id: "team-1".into(), title: title.into(), ..Default::default() };
+    let op = crate::domain::machine::Op::Create { task, uid: format!("uid-{title}") };
+    let intent = crate::domain::machine::Intent { ask: crate::domain::machine::AskId(1), actor: crate::domain::model::Actor::User, closing: false, roster: vec![], op, at: 5 };
+    step(state, Event::Intent(Box::new(intent)))
+}
+
 #[test]
 fn a_board_is_shown_anew_each_time_the_page_would_show_another_stage_and_only_then() {
-    let mut sent = Sent::default();
-    assert_eq!(sent.next(&at(0, opened())), [board(0, BoardStage::Loading)]);
+    let mut sent = Sent::of(&opened());
+    assert_eq!(lines(&next(&mut sent, 0, opened())), ["board 0 loading"]);
     let failed = |detail: &str| Read::Unreadable(LoadFault::Failed { detail: detail.into() });
     let unreadable = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: failed("eio") });
-    let fault = BoardStage::Unreadable { fault: LoadFault::Failed { detail: "eio".into() } };
-    assert_eq!(sent.next(&at(1, unreadable.clone())), [board(1, fault.clone())]);
+    assert_eq!(lines(&next(&mut sent, 1, unreadable.clone())), ["board 1 unreadable"]);
     let reading = step(&unreadable, Event::LoadDue { attempt: 0 });
     assert_ne!(reading.stage, unreadable.stage);
-    assert_eq!(sent.next(&at(2, reading)), [], "read again: the page shows the same");
-    assert_eq!(sent.next(&at(3, ready())), [board(3, BoardStage::Ready)]);
-    assert_eq!(sent.next(&at(4, ready())), [], "the same stage");
+    assert!(next(&mut sent, 2, reading).is_empty(), "read again: the page shows the same");
+    assert_eq!(lines(&next(&mut sent, 3, ready())), ["board 3 ready"]);
+    assert!(next(&mut sent, 4, ready()).is_empty(), "the same board");
     let retiring = step(&ready(), Event::Retire { generation: 1 });
-    assert_eq!(sent.next(&at(5, retiring)), [board(5, BoardStage::Retiring)]);
+    assert_eq!(lines(&next(&mut sent, 5, retiring)), ["delta 3-5 retiring"], "a held view goes on into the turn-off");
     let forgetting = step(&ready(), Event::Forget { command: CommandId(1) });
-    assert_eq!(sent.next(&at(6, forgetting)), [board(6, BoardStage::Forgetting)]);
-    assert_eq!(sent.next(&at(7, done())), [], "a life over is shown no more");
+    assert_eq!(lines(&next(&mut sent, 6, forgetting)), ["board 6 forgetting"]);
+    assert!(next(&mut sent, 7, done()).is_empty(), "a life over is shown no more");
+}
+
+#[test]
+fn a_held_board_is_carried_on_from_the_version_the_page_holds() {
+    let mut sent = Sent::of(&opened());
+    next(&mut sent, 1, ready());
+    let one = made(&ready(), "first");
+    let sent_one = next(&mut sent, 2, one.clone());
+    let Some(Published::Delta(delta)) = sent_one.first() else { panic!("a delta: {sent_one:?}") };
+    assert_eq!((delta.from, delta.to, delta.rev), (1, 2, 1));
+    assert_eq!(delta.changes.born.iter().map(|view| view.head.title.as_str()).collect::<Vec<_>>(), ["first"]);
+    assert!(matches!(delta.changes.saving, Some(Saving::Owed { .. })), "taken, not yet written");
+    assert!(next(&mut sent, 3, one.clone()).is_empty(), "nothing new: nothing sent");
+    let two = made(&one, "second");
+    assert_eq!(lines(&next(&mut sent, 5, two)), ["delta 2-5"], "from the version the page holds, the states between skipped");
 }
 
 #[test]
 fn each_change_withdrawn_is_told_once() {
-    let mut sent = Sent::default();
-    sent.next(&at(1, ready()));
-    assert_eq!(sent.next(&at(3, with_notices(ready(), &[1]))), [withdrawn(&[1])]);
-    assert_eq!(sent.next(&at(4, with_notices(ready(), &[1]))), [], "told already");
+    let mut sent = Sent::of(&opened());
+    next(&mut sent, 1, ready());
+    assert_eq!(next(&mut sent, 3, with_notices(ready(), &[1])), [withdrawn(&[1])]);
+    assert!(next(&mut sent, 4, with_notices(ready(), &[1])).is_empty(), "told already");
     let retiring = with_notices(step(&ready(), Event::Retire { generation: 1 }), &[1, 2, 3]);
-    assert_eq!(sent.next(&at(6, retiring)), [board(6, BoardStage::Retiring), withdrawn(&[2, 3])]);
+    assert_eq!(lines(&next(&mut sent, 6, retiring)), ["delta 1-6 retiring", "withdrawn [2, 3]"]);
 }
 
 #[test]
 fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     let json = |message: Published| serde_json::to_value(message).unwrap();
-    assert_eq!(json(board(3, BoardStage::Ready)), serde_json::json!({ "kind": "board", "ws": "ws-1", "life": 1, "version": 3, "stage": { "kind": "ready" } }));
+    assert_eq!(json(board(3, BoardStage::Loading)), serde_json::json!({ "kind": "board", "ws": "ws-1", "life": 1, "version": 3, "stage": { "kind": "loading" } }));
     let fault = BoardStage::Unreadable { fault: LoadFault::Inconsistent { detail: "rows".into() } };
     assert_eq!(json(board(3, fault))["stage"], serde_json::json!({ "kind": "unreadable", "fault": { "kind": "inconsistent", "detail": "rows" } }));
+    let mut sent = Sent::of(&opened());
+    let ready = json(next(&mut sent, 1, ready()).remove(0));
+    assert_eq!((ready["stage"]["kind"].clone(), ready["stage"]["board"]["rev"].clone()), (serde_json::json!("ready"), serde_json::json!(0)));
+    let delta = json(next(&mut sent, 2, made(&self::ready(), "first")).remove(0));
+    let fields: Vec<&str> = delta.as_object().unwrap().keys().map(String::as_str).collect();
+    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "saving"];
+    expected.sort_unstable();
+    assert_eq!(fields, expected, "the delta's own fields and its changes, side by side");
+    assert_eq!(delta["kind"], serde_json::json!("delta"));
     let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "refusal": { "kind": "unknown-task", "id": "task-1" } });
     assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "ws": "ws-1", "life": 1, "notices": [notice] }));
     assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "ws": "ws-1", "life": 1 }));

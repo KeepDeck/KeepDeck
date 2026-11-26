@@ -205,7 +205,11 @@ async fn a_new_life_starts_only_once_the_last_is_let_go_and_reads_what_it_wrote(
     let heard = world.page.heard();
     let gone = heard.iter().position(|message| *message == Published::Gone { ws: "ws-1".into(), life: 1 }).expect("the first life gone");
     let first_of_next = heard.iter().position(|message| matches!(message, Published::Board { life: 2, .. })).expect("the next life");
-    assert!(heard[..gone].iter().all(|message| matches!(message, Published::Board { life: 1, .. } | Published::Withdrawn { life: 1, .. })));
+    let of_life = |message: &Published| match message {
+        Published::Board { life, .. } | Published::Withdrawn { life, .. } | Published::Gone { life, .. } => *life,
+        Published::Delta(delta) => delta.life,
+    };
+    assert!(heard[..gone].iter().all(|message| of_life(message) == 1), "{heard:?}");
     assert!(gone < first_of_next, "every message of a life before its Gone, and its Gone before the next: {heard:?}");
 }
 

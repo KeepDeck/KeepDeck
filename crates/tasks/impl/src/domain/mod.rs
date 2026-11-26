@@ -19,4 +19,4 @@ pub mod transfer;
 pub mod view;
 
 #[cfg(test)]
-mod support;
+pub(crate) mod support;

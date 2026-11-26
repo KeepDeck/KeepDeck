@@ -3,6 +3,7 @@
 //! machine names each caller's ask and each lifecycle command, and replies
 //! by effects the handler hands on.
 
+pub mod delta;
 pub mod handler;
 pub mod port;
 pub mod publisher;
