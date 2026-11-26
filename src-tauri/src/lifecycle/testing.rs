@@ -1,0 +1,104 @@
+//! The machine as the app's tests hold it: booted behind a claim on a test
+//! home, on the deck of one workspace, with doors that do what is asked and
+//! owners a test plays.
+
+use super::Lifecycle;
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
+use keepdeck_lifecycle::domain::dir::Dir;
+use keepdeck_lifecycle::domain::doors::Doors;
+use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, SessionId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::journal::Ticket;
+use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
+use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
+use keepdeck_lifecycle::domain::model::Answer;
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub struct FakeDoors;
+
+impl Doors for FakeDoors {
+    fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
+        false
+    }
+    fn create_worktree(&self, _ticket: &Ticket) -> Result<(), String> {
+        Ok(())
+    }
+    fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+    fn clean(&self, _how: &Clean) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _session: SessionId) {}
+    fn cancel(&self, _attempts: &[AttemptId]) -> Vec<AttemptId> {
+        Vec::new()
+    }
+}
+
+pub fn ws() -> WorkspaceId {
+    WorkspaceId("ws-a".into())
+}
+
+/// The workspace `ws-a` on /repo, its team-r in the root with panes 1 and 2.
+pub fn deck() -> DeckFacts {
+    DeckFacts {
+        workspaces: vec![WorkspaceFacts {
+            id: ws(),
+            name: "app".into(),
+            cwd: Dir::new("/repo"),
+            worktree_base: Some(Dir::new("/wt")),
+            archived: false,
+            archiving: false,
+            repo: None,
+            teams: vec![TeamFacts { id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
+            panes: vec![
+                PaneFacts { id: PaneId(1), team: Some(TeamId("team-r".into())), remote: false, suspended: false },
+                PaneFacts { id: PaneId(2), team: Some(TeamId("team-r".into())), remote: false, suspended: false },
+            ],
+        }],
+    }
+}
+
+/// The home a copy on `home` would own.
+pub fn claimed(home: &std::path::Path) -> crate::single::Owned {
+    let crate::single::Admission::This(owned) = crate::single::enter(home) else { panic!("a free home") };
+    owned
+}
+
+pub async fn booted(home: &std::path::Path, doors: Arc<FakeDoors>) -> Lifecycle {
+    let lifecycle = Lifecycle::start(doors, claimed(home));
+    let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await;
+    assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
+    lifecycle
+}
+
+/// Owners answer every command in the snapshot but those of `carried` —
+/// someone else's to answer — the deck saves, until the machine has nothing
+/// left of its own.
+pub async fn owners_until_idle_but(lifecycle: &Lifecycle, carried: &[Owner]) {
+    let requester = lifecycle.requester();
+    let mut revision = 0;
+    for _ in 0..200 {
+        let state = requester.machine().state().borrow().value.clone();
+        if state.ops.is_empty() {
+            return;
+        }
+        for command in snapshot(&state).commands.into_iter().filter(|command| !carried.contains(&command.owner)) {
+            let outcome = if command.cmd.owner() == Owner::Deck {
+                revision += 1;
+                Outcome::Applied { revision: Some(Revision(revision)) }
+            } else {
+                Outcome::Applied { revision: None }
+            };
+            requester.send(Event::Answered { id: command.id, outcome });
+        }
+        requester.send(Event::DeckSaved { revision: Revision(revision) });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the machine did not finish: {:#?}", requester.machine().state().borrow().value.ops);
+}

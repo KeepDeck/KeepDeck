@@ -3,7 +3,7 @@
 //! decides nothing itself.
 
 use super::Lifecycle;
-use keepdeck_lifecycle::domain::command::{Outcome, Revision};
+use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, Location, PlaceHeld, Preview};
@@ -29,18 +29,21 @@ fn state_now(lifecycle: &Lifecycle) -> State {
 #[tauri::command]
 pub async fn lifecycle_subscribe(lifecycle: tauri::State<'_, Lifecycle>, on_heard: Channel<Heard>) -> Result<(), String> {
     let states = lifecycle.requester().machine().state();
-    tauri::async_runtime::spawn(publish(states, move |heard| on_heard.send(heard).is_ok()));
+    tauri::async_runtime::spawn(publish(states, super::CARRIED, move |heard| on_heard.send(heard).is_ok()));
     Ok(())
 }
 
-/// Each state of the machine as a snapshot, while `send` is heard. When the
-/// machine's stream ends, the page is told it stopped: the app has one
-/// machine, and nothing starts another.
-pub(super) async fn publish(mut states: watch::Receiver<At<State>>, mut send: impl FnMut(Heard) -> bool) {
+/// Each state of the machine as a snapshot, while `send` is heard: its due
+/// commands but those of the owners the app carries itself (`carried`).
+/// When the machine's stream ends, the page is told it stopped: the app has
+/// one machine, and nothing starts another.
+pub(super) async fn publish(mut states: watch::Receiver<At<State>>, carried: &[Owner], mut send: impl FnMut(Heard) -> bool) {
     loop {
         let heard = {
             let at = states.borrow_and_update();
-            Heard::Snapshot { versioned: Box::new(Versioned { version: at.version, snapshot: snapshot(&at.value) }) }
+            let mut shown = snapshot(&at.value);
+            shown.commands.retain(|due| !carried.contains(&due.owner));
+            Heard::Snapshot { versioned: Box::new(Versioned { version: at.version, snapshot: shown }) }
         };
         if !send(heard) {
             return;

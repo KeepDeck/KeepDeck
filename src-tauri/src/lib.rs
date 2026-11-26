@@ -280,7 +280,16 @@ fn compose<R: tauri::Runtime>(
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
             let tasks_gate = gate.clone();
-            let tasks = tauri::async_runtime::block_on(async move { tasks::TasksState::start(tasks_gate, states) });
+            let carried_from = lifecycle.requester();
+            let answer: tasks::Answer = std::sync::Arc::new(move |id, outcome| {
+                carried_from.send(keepdeck_lifecycle::domain::machine::Event::Answered { id, outcome });
+            });
+            let tasks = tauri::async_runtime::block_on(async move {
+                let tasks = tasks::TasksState::start(tasks_gate, states.clone());
+                // Its commands to the boards, while the app carries them.
+                tasks.carry_lifecycle(states, lifecycle::CARRIED, answer);
+                tasks
+            });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);

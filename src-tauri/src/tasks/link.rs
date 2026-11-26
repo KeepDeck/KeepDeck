@@ -1,16 +1,23 @@
-//! The boards' links to the lifecycle machine: what the lifecycle says of
-//! each workspace whose board the registry follows. The lifecycle's own
-//! question answers it (`queries::board_facts`); this carries the answer,
-//! each change of it to the one board it is about.
+//! The boards' links to the lifecycle machine, both ways. What the
+//! lifecycle says of each workspace whose board the registry follows: the
+//! lifecycle's own question answers it (`queries::board_facts`), and each
+//! change of the answer goes to the one board it is about. And the
+//! lifecycle's commands to the boards, carried to the registry and answered
+//! back — while the app carries them in Rust at all (`lifecycle::CARRIED`).
 
 use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use keepdeck_fsm_runtime::request::Response;
 use keepdeck_fsm_runtime::At;
-use keepdeck_lifecycle::domain::ids::WorkspaceId;
+use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Why};
+use keepdeck_lifecycle::domain::ids::{CommandId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::queries::board_facts;
+use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Due};
 use keepdeck_lifecycle::domain::machine::State;
-use keepdeck_tasks::infrastructure::board::registry::{WorkspaceFacts, Workspaces};
+use keepdeck_tasks::domain::machine::Forgot;
+use keepdeck_tasks::infrastructure::board::registry::{Registry, WorkspaceFacts, Workspaces};
 use tokio::sync::watch;
 
 /// Each followed workspace's facts, off the lifecycle machine's states.
@@ -59,6 +66,82 @@ impl Workspaces for LifecycleWorkspaces {
         let sender = followed.entry(ws.to_string()).or_insert_with(|| watch::Sender::new(facts_of(&self.states.borrow().value, ws)));
         sender.subscribe()
     }
+}
+
+/// Where a command's answer goes: the lifecycle machine.
+pub type Answer = Arc<dyn Fn(CommandId, Outcome) + Send + Sync>;
+
+/// Carries the lifecycle's commands to the boards, from its `states`, while
+/// `carried` names the boards: each one due carried once in this run, in a
+/// task of its own — a forget waits on its board and on no other command.
+/// Ends with the machine.
+pub fn carry_boards(mut states: watch::Receiver<At<State>>, carried: &'static [Owner], registry: Registry, answer: Answer) {
+    if !carried.contains(&Owner::Boards) {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut carrying = Carrying::default();
+        loop {
+            let due = snapshot(&states.borrow_and_update().value).commands;
+            for due in carrying.take(due) {
+                let (registry, answer) = (registry.clone(), Arc::clone(&answer));
+                tokio::spawn(answered(due.id, outcome_of(due.cmd, registry), answer));
+            }
+            if states.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// The boards' commands being carried, by name: each is carried once, and
+/// let go of once it is no longer due.
+#[derive(Default)]
+struct Carrying(BTreeSet<CommandId>);
+
+impl Carrying {
+    /// Of `due`, the boards' commands not carried yet.
+    fn take(&mut self, due: Vec<Due>) -> Vec<Due> {
+        let due: Vec<Due> = due.into_iter().filter(|due| due.owner == Owner::Boards).collect();
+        self.0.retain(|id| due.iter().any(|due| due.id == *id));
+        due.into_iter().filter(|due| self.0.insert(due.id)).collect()
+    }
+}
+
+/// `work`'s outcome answered for the command `id` — refused, as failed,
+/// when the work panicked.
+async fn answered(id: CommandId, work: impl Future<Output = Outcome> + Send + 'static, answer: Answer) {
+    let outcome = tokio::spawn(work).await.unwrap_or_else(|_| refused("failed", None));
+    answer(id, outcome);
+}
+
+/// What the boards answer `cmd`. A workspace's boards are forgotten through
+/// the registry. A team's tasks, and the teams kept, go by the board's own
+/// rule: each board holds itself to its workspace's teams as the lifecycle
+/// says them, so they are done at once.
+async fn outcome_of(cmd: Cmd, registry: Registry) -> Outcome {
+    let applied = Outcome::Applied { revision: None };
+    match cmd {
+        Cmd::ForgetBoards { workspace } => match registry.forget(&workspace.0).await {
+            Response::Replied(Forgot::Dropped) => applied,
+            Response::Replied(Forgot::Rejected { detail }) => {
+                log::warn!("tasks: the boards of {} were not forgotten — {detail}", workspace.0);
+                refused("failed", None)
+            }
+            Response::Replied(Forgot::Closed) | Response::NotSent | Response::Unanswered => refused("failed", None),
+        },
+        Cmd::DeleteTeamTasks { .. } | Cmd::RetainTeams { .. } => applied,
+        other => refused("wrongOwner", Some(serde_json::to_value(&other).map(|cmd| cmd["kind"].clone()).unwrap_or_default())),
+    }
+}
+
+/// An owner's refusal of `kind`, as the page words owners' refusals.
+fn refused(kind: &str, command: Option<serde_json::Value>) -> Outcome {
+    let mut why = serde_json::json!({ "kind": kind });
+    if let Some(command) = command {
+        why["command"] = command;
+    }
+    Outcome::Rejected { why: Why(why) }
 }
 
 fn facts_of(state: &State, ws: &str) -> WorkspaceFacts {

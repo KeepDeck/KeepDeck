@@ -13,6 +13,8 @@ mod doors;
 mod forgetting;
 mod stores;
 #[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
 mod tests;
 
 pub use commands::*;
@@ -22,10 +24,17 @@ pub use stores::{AppStores, StoreDoors};
 
 use crate::fs_claim::{self, ClaimedRoot};
 use crate::single::Owned;
+use keepdeck_lifecycle::domain::command::Owner;
 use keepdeck_lifecycle::domain::doors::Doors;
 use keepdeck_lifecycle::infrastructure::machine;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use std::sync::Arc;
+
+/// The owners whose commands the app carries in Rust, each by a link to its
+/// own machine. The page carries the rest and is shown only those, so no
+/// command has two carriers. Empty until the page moves onto the boards'
+/// machines (task-1039).
+pub const CARRIED: &[Owner] = &[];
 
 /// The running machine, in the app's managed state, with the claim it runs
 /// on. Not `Clone`: the claim is held once. What needs the machine apart

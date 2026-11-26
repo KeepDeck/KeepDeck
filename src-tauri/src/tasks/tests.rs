@@ -95,6 +95,56 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     assert_eq!(found, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
 }
 
+/// Both machines running: a workspace closed by the lifecycle has its board
+/// forgotten through the registry, and the lifecycle hears it and finishes
+/// — while the app carries the boards' commands, and only then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_workspace_s_board_is_forgotten_through_the_registry_while_the_app_carries_the_boards() {
+    use crate::lifecycle::testing::{booted as lifecycle_booted, owners_until_idle_but, FakeDoors};
+    use keepdeck_lifecycle::domain::command::Outcome;
+    use keepdeck_lifecycle::domain::machine::Event;
+    use keepdeck_lifecycle::domain::model::{Answer as Reply, Consent, Intent};
+    use keepdeck_tasks::domain::create::NewTask;
+    let dir = tempfile::tempdir().unwrap();
+    let lifecycle = lifecycle_booted(dir.path(), Arc::new(FakeDoors)).await;
+    let gate = Gate::new(crate::lifecycle::MachineForgetting::new(lifecycle.requester()));
+    let states = lifecycle.requester().machine().state();
+    let state = TasksState::start(gate.clone(), states.clone());
+    state.enable().await.unwrap();
+    let store = state.store().unwrap();
+    store.base().import(&[], &[]).unwrap();
+    store.base().activate().unwrap();
+    let make = Op::Create { task: NewTask { team_id: "team-r".into(), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into() };
+    let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
+    assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make).await, Asked::Applied { unsaved: None, .. }));
+
+    let carried = Arc::new(Mutex::new(Vec::new()));
+    let (into, requester) = (Arc::clone(&carried), lifecycle.requester());
+    state.carry_lifecycle(
+        states.clone(),
+        &[Owner::Boards],
+        Arc::new(move |id, outcome: Outcome| {
+            into.lock().unwrap().push(outcome.clone());
+            requester.send(Event::Answered { id, outcome });
+        }),
+    );
+    let idle = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&idle);
+    state.carry_lifecycle(states, &[], Arc::new(move |_, outcome| into.lock().unwrap().push(outcome)));
+
+    // Closed as its dialog would: the agents it stops agreed to.
+    let asked = Intent::CloseWorkspace { workspace: crate::lifecycle::testing::ws(), consent: Consent::default() };
+    let offer = keepdeck_lifecycle::domain::machine::queries::preview(&lifecycle.requester().machine().state().borrow().value, &asked);
+    let close = Intent::CloseWorkspace { workspace: crate::lifecycle::testing::ws(), consent: Consent { stops: offer.stops, ..Consent::default() } };
+    let response = lifecycle.requester().request(|ask| Event::Intent { ask, intent: close }).await;
+    assert!(matches!(response, keepdeck_fsm_runtime::request::Response::Replied(Reply::Accepted { .. })), "{response:?}");
+    // Every other owner answers; the boards' commands are the link's.
+    owners_until_idle_but(&lifecycle, &[Owner::Boards]).await;
+    assert!(store.with_db(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its board's rows gone");
+    assert!(carried.lock().unwrap().contains(&Outcome::Applied { revision: None }), "the forget answered applied");
+    assert!(idle.lock().unwrap().is_empty(), "nothing carried while the boards are not named");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_on_refused_says_why_in_the_toggle_s_words() {
     let (_machine, states) = lifecycle();

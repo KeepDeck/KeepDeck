@@ -20,9 +20,11 @@ use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
 
+pub use link::Answer;
 pub use store::TasksStore;
 
 use keepdeck_fsm_runtime::At;
+use keepdeck_lifecycle::domain::command::Owner;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_tasks::domain::machine::Op;
 use keepdeck_tasks::domain::model::Actor;
@@ -102,6 +104,15 @@ impl TasksState {
     pub fn subscribe(&self, channel: Arc<dyn hub::Channel>) {
         if let Ok(tasks) = self.tasks() {
             tasks.hub.subscribe(channel);
+        }
+    }
+
+    /// The lifecycle's commands to the boards carried from its `states` to
+    /// the registry, and answered by `answer` — while `carried` names the
+    /// boards. With no home there are no boards to carry them to.
+    pub fn carry_lifecycle(&self, states: watch::Receiver<At<Lifecycle>>, carried: &'static [Owner], answer: link::Answer) {
+        if let Ok(tasks) = self.tasks() {
+            link::carry_boards(states, carried, tasks.registry.clone(), answer);
         }
     }
 
