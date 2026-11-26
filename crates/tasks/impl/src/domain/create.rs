@@ -14,11 +14,8 @@ use super::change::{entry, joined, logged, may_assign, may_label, normalize_ids,
 use super::family::{parent_problem, Joining};
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
 use super::refusal::TaskRefusal;
+use super::board::COUNTER_MAX;
 use super::text::{body_problem, kept_title, normalize_labels, title_problem, trimmed};
-
-/// The largest key number the page reads exactly: a JavaScript number is
-/// exact up to 2^53 − 1, and the counter must stay inside it.
-const COUNTER_MAX: u64 = (1 << 53) - 1;
 
 /// The statuses a task may be made in: on the ladder, or parked.
 pub const CREATE_STATUSES: [TaskStatus; 2] = [TaskStatus::Todo, TaskStatus::Backlog];

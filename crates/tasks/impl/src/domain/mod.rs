@@ -5,6 +5,7 @@
 pub mod blockers;
 pub mod board;
 pub mod change;
+pub mod check;
 pub mod create;
 pub mod diff;
 pub mod family;

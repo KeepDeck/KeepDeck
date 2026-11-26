@@ -16,6 +16,10 @@ use ts_rs::TS;
 use super::model::{RelationKind, Task, TaskRelation, TaskStatus};
 use super::text::label_order;
 
+/// The largest key number the page reads exactly: a JavaScript number is
+/// exact up to 2^53 − 1, and a board's counter must stay inside it.
+pub const COUNTER_MAX: u64 = (1 << 53) - 1;
+
 /// One board: the next key to mint; its tasks in board order — the order
 /// they were made, which every list of them reads in; and its links in one
 /// order — kind, then `from`, then `to`, by their bytes, as the store reads

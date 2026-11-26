@@ -149,6 +149,21 @@ impl TaskField {
         TaskField::Artifacts,
         TaskField::Labels,
     ];
+
+    /// The field as the wire and the log spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskField::Status => "status",
+            TaskField::Assignee => "assignee",
+            TaskField::Priority => "priority",
+            TaskField::Title => "title",
+            TaskField::Body => "body",
+            TaskField::BlockedBy => "blockedBy",
+            TaskField::Parent => "parent",
+            TaskField::Artifacts => "artifacts",
+            TaskField::Labels => "labels",
+        }
+    }
 }
 
 /// What one log entry names: a field a change touched; a copy's two ends —
@@ -172,6 +187,36 @@ pub enum LogLink {
     CopiedFrom,
     CopiedTo,
     Transferred,
+}
+
+impl LogLink {
+    pub const ALL: [LogLink; 3] = [LogLink::CopiedFrom, LogLink::CopiedTo, LogLink::Transferred];
+
+    /// The name as the wire and the log spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            LogLink::CopiedFrom => "copiedFrom",
+            LogLink::CopiedTo => "copiedTo",
+            LogLink::Transferred => "transferred",
+        }
+    }
+}
+
+impl LogField {
+    /// The name as the wire and the log spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            LogField::Field(field) => field.name(),
+            LogField::Link(link) => link.name(),
+        }
+    }
+
+    /// The field or link a log spells `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<LogField> {
+        let fields = TaskField::ALL.into_iter().map(LogField::Field);
+        let links = LogLink::ALL.into_iter().map(LogField::Link);
+        fields.chain(links).find(|field| field.name() == name)
+    }
 }
 
 impl From<TaskField> for LogField {
@@ -555,6 +600,16 @@ mod tests {
         for kind in TaskKind::ALL {
             assert_eq!(json!(kind.name()), to_value(kind).unwrap());
         }
+    }
+
+    #[test]
+    fn a_log_field_s_name_is_its_wire_spelling_and_reads_back() {
+        let every = TaskField::ALL.into_iter().map(LogField::Field).chain(LogLink::ALL.into_iter().map(LogField::Link));
+        for field in every {
+            assert_eq!(json!(field.name()), to_value(field).unwrap());
+            assert_eq!(LogField::named(field.name()), Some(field));
+        }
+        assert_eq!(LogField::named("relatesTo"), None, "a name this build does not know");
     }
 
     #[test]
