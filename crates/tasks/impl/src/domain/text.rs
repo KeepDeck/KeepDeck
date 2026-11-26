@@ -8,6 +8,7 @@
 //! to what JavaScript counts as a space and how it sorts: a board the page
 //! wrote reads back here unchanged.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -75,42 +76,35 @@ fn flush(kept: &mut String, run: &mut String) {
     run.clear();
 }
 
-/// A capped field's length as it is kept, in the characters a person counts:
-/// a title and a comment are kept trimmed, so spaces at their ends never
-/// count; a brief is kept as written. The one measure the caps, the refusals
-/// and the counters read.
-pub fn kept_length(field: CappedField, text: &str) -> usize {
+/// A capped field's text as it is kept: a title on one line and trimmed, a
+/// comment trimmed, a brief as written.
+fn kept(field: CappedField, text: &str) -> Cow<'_, str> {
     match field {
-        CappedField::Title => kept_title(text).chars().count(),
-        CappedField::Body => text.chars().count(),
-        CappedField::Comment => trimmed(text).chars().count(),
+        CappedField::Title => Cow::Owned(kept_title(text)),
+        CappedField::Body => Cow::Borrowed(text),
+        CappedField::Comment => Cow::Borrowed(trimmed(text)),
     }
 }
 
-fn over_cap(field: CappedField, text: &str) -> Option<TaskRefusal> {
-    let length = kept_length(field, text);
+/// A capped field's length as it is kept, in the characters a person counts:
+/// spaces at a title's or a comment's ends are not kept, so they never count;
+/// a brief's do. The one measure the caps, the refusals and the counters read.
+pub fn kept_length(field: CappedField, text: &str) -> usize {
+    kept(field, text).chars().count()
+}
+
+/// What is wrong with a field kept as `kept`, `length` characters long, or
+/// nothing: a title and a comment may not be blank, and none may pass its cap.
+fn problem(field: CappedField, kept: &str, length: usize) -> Option<TaskRefusal> {
+    let blank = match field {
+        CappedField::Title => Some(BlankField::Title),
+        CappedField::Comment => Some(BlankField::Comment),
+        CappedField::Body => None,
+    };
+    if let Some(field) = blank.filter(|_| kept.is_empty()) {
+        return Some(TaskRefusal::Blank { field });
+    }
     (length > field.cap()).then_some(TaskRefusal::FieldCap { field, max: field.cap(), length })
-}
-
-/// What is wrong with a title, or nothing.
-pub fn title_problem(title: &str) -> Option<TaskRefusal> {
-    if kept_title(title).is_empty() {
-        return Some(TaskRefusal::Blank { field: BlankField::Title });
-    }
-    over_cap(CappedField::Title, title)
-}
-
-/// What is wrong with a brief, or nothing.
-pub fn body_problem(body: &str) -> Option<TaskRefusal> {
-    over_cap(CappedField::Body, body)
-}
-
-/// What is wrong with a comment, or nothing.
-pub fn comment_problem(body: &str) -> Option<TaskRefusal> {
-    if trimmed(body).is_empty() {
-        return Some(TaskRefusal::Blank { field: BlankField::Comment });
-    }
-    over_cap(CappedField::Comment, body)
 }
 
 /// What a person typing into a capped field is told of it: how long it is as
@@ -125,13 +119,26 @@ pub struct Measure {
     pub problem: Option<TaskRefusal>,
 }
 
+/// The field kept once, measured, and judged by what was kept.
 pub fn measure(field: CappedField, text: &str) -> Measure {
-    let problem = match field {
-        CappedField::Title => title_problem(text),
-        CappedField::Body => body_problem(text),
-        CappedField::Comment => comment_problem(text),
-    };
-    Measure { kept: kept_length(field, text), cap: field.cap(), problem }
+    let kept = kept(field, text);
+    let length = kept.chars().count();
+    Measure { kept: length, cap: field.cap(), problem: problem(field, &kept, length) }
+}
+
+/// What is wrong with a title, or nothing.
+pub fn title_problem(title: &str) -> Option<TaskRefusal> {
+    measure(CappedField::Title, title).problem
+}
+
+/// What is wrong with a brief, or nothing.
+pub fn body_problem(body: &str) -> Option<TaskRefusal> {
+    measure(CappedField::Body, body).problem
+}
+
+/// What is wrong with a comment, or nothing.
+pub fn comment_problem(body: &str) -> Option<TaskRefusal> {
+    measure(CappedField::Comment, body).problem
 }
 
 /// A label as the board keeps it: in its compatibility-composed form (a
