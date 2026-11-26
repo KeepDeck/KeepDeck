@@ -24,7 +24,13 @@ pub use store::TasksStore;
 
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
+use keepdeck_tasks::domain::machine::Op;
+use keepdeck_tasks::domain::model::Actor;
+use keepdeck_tasks::domain::read::Hit;
+use keepdeck_tasks::domain::refusal::CappedField;
+use keepdeck_tasks::domain::text::{measure, measure_label, LabelMeasure, Measure};
 use keepdeck_tasks::infrastructure::base::now_ms;
+use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
 use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
@@ -33,7 +39,7 @@ use keepdeck_tasks::infrastructure::store::{
 };
 use tokio::sync::watch;
 
-use crate::forgotten::Gate;
+use crate::forgotten::{Gate, Source};
 
 /// The tasks of this run, or why there are none: no KeepDeck home to hold
 /// them.
@@ -105,6 +111,40 @@ impl TasksState {
             Err(_) => Err(Unread::Off),
         }
     }
+
+    /// `op` from `source` — the writer the app set — by `actor` of the
+    /// team's `roster`, now: the caller closing when the gate refuses its
+    /// source.
+    pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op) -> Asked {
+        match self.tasks() {
+            Ok(tasks) => tasks.registry.intend(&source.workspace, actor, closing(gate, source), roster, op, now_ms()).await,
+            Err(_) => Asked::Off,
+        }
+    }
+
+    /// What `actor`, from `source`, reads of `team`'s tasks.
+    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, team: &str, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+        let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
+        tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, team, ask).await
+    }
+
+    /// `search` of `team`'s tasks, for `actor` from `source`.
+    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, team: &str, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+        let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
+        tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, team, search).await
+    }
+
+    /// What the page reads of the task `id` a person has open on the board
+    /// of `ws`.
+    pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
+        let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
+        tasks.registry.page_read(ws, id, ask).await
+    }
+}
+
+/// Whether the caller from `source` is being closed: the gate refuses it.
+fn closing(gate: &Gate, source: &Source) -> bool {
+    gate.admit(source).is_err()
 }
 
 impl Tasks {
@@ -165,6 +205,66 @@ pub fn tasks_subscribe(state: State<TasksState>, on_published: Channel<Published
 #[tauri::command]
 pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Result<u64, Unread> {
     state.open(&workspace).await
+}
+
+/// What a caller asks of its workspace's board; never refused here — every
+/// answer, the board's refusals and the boards off among them, is `Asked`.
+#[tauri::command]
+pub async fn tasks_intent(
+    state: State<'_, TasksState>,
+    gate: State<'_, Gate>,
+    source: Source,
+    actor: Actor,
+    roster: Vec<String>,
+    op: Op,
+) -> Result<Asked, String> {
+    Ok(state.intend(&gate, &source, actor, roster, op).await)
+}
+
+/// What an agent reads of its team's tasks.
+#[tauri::command]
+pub async fn tasks_read(
+    state: State<'_, TasksState>,
+    gate: State<'_, Gate>,
+    source: Source,
+    actor: Actor,
+    team: String,
+    read: AgentRead,
+) -> Result<Answered<AgentAnswer>, NotRead> {
+    state.agent_read(&gate, &source, &actor, &team, &read).await
+}
+
+/// An agent's search of its team's tasks.
+#[tauri::command]
+pub async fn tasks_find(
+    state: State<'_, TasksState>,
+    gate: State<'_, Gate>,
+    source: Source,
+    actor: Actor,
+    team: String,
+    search: TaskSearch,
+) -> Result<Answered<Vec<Hit>>, NotRead> {
+    state.search_tasks(&gate, &source, &actor, &team, &search).await
+}
+
+/// What the page reads of the task a person has open.
+#[tauri::command]
+pub async fn tasks_task(state: State<'_, TasksState>, workspace: String, id: String, read: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
+    state.page_read(&workspace, &id, read).await
+}
+
+/// A capped field as a person types it: how long it is kept, its cap, and
+/// what it would be refused for.
+#[tauri::command]
+pub fn tasks_measure(field: CappedField, text: String) -> Measure {
+    measure(field, &text)
+}
+
+/// A label as a person types it: as the board would keep it, and what it
+/// would be refused for.
+#[tauri::command]
+pub fn tasks_measure_label(text: String) -> LabelMeasure {
+    measure_label(&text)
 }
 
 /// Drop a closing workspace's board — its rows in the database and its

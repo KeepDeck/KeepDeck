@@ -785,3 +785,5 @@ async fn a_turn_off_waits_for_an_open_recovery_and_then_nothing_holds_the_store(
     }
     assert_eq!(world.claims.taken.load(Ordering::SeqCst), 1);
 }
+
+mod doors;

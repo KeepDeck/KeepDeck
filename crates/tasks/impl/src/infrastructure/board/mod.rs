@@ -4,6 +4,7 @@
 //! by effects the handler hands on.
 
 pub mod delta;
+pub mod doors;
 pub mod handler;
 pub mod hub;
 pub mod port;

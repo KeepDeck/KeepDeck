@@ -1,0 +1,247 @@
+//! What the app's commands ask of the boards, and the codes they are
+//! answered in: an intent's answer, and every read of `domain::read` met as
+//! the registry meets an ask. A read answers with the life and the machine's
+//! state version it was read at, and the store's revision of the board — the
+//! one `task.since` takes next. The rules are the domain's; this reads and
+//! hands on.
+
+use keepdeck_fsm_runtime::request::Response;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::registry::{Off, Reading, Registry, Unread};
+use crate::domain::create::NotCarried;
+use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
+use crate::domain::model::{Actor, Task, TaskField};
+use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, ReadRefusal, Row, Since, TaskDetails, TaskPast};
+use crate::infrastructure::store::StoreError;
+
+/// How many times more hits a search asks the store for than it keeps —
+/// again, as many times more, while too few of them were the caller's.
+pub const OVERFETCH: usize = 4;
+
+/// A task an intent touched, as it then stood, and what it changed of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct TouchedTask {
+    pub task: Task,
+    pub changed: Vec<TaskField>,
+}
+
+/// An intent's answer, as a command hands it on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum Asked {
+    /// Taken, saved or not.
+    #[serde(rename_all = "camelCase")]
+    Applied {
+        /// The board's own revision.
+        #[ts(type = "number")]
+        rev: u64,
+        /// The store's revision of the board: what `task.since` takes next.
+        #[ts(type = "number")]
+        store_rev: i64,
+        unsaved: Option<NotSaved>,
+        tasks: Vec<TouchedTask>,
+        not_carried: Vec<NotCarried>,
+    },
+    Refused { refusal: Refusal },
+    /// The boards are off: none took it.
+    Off,
+    /// It reached no board: the one it was sent to ended as it was sent.
+    NotSent,
+    /// Its board ended before it answered.
+    Unanswered,
+}
+
+impl From<Result<Response<Answer>, Off>> for Asked {
+    fn from(response: Result<Response<Answer>, Off>) -> Asked {
+        match response {
+            Err(Off) => Asked::Off,
+            Ok(Response::NotSent) => Asked::NotSent,
+            Ok(Response::Unanswered) => Asked::Unanswered,
+            Ok(Response::Replied(Answer::Refused { refusal })) => Asked::Refused { refusal },
+            Ok(Response::Replied(Answer::Applied { rev, store_rev, unsaved, tasks, not_carried })) => {
+                let tasks = tasks.into_iter().map(|touched| TouchedTask { task: (*touched.task).clone(), changed: touched.changed }).collect();
+                Asked::Applied { rev, store_rev, unsaved, tasks, not_carried }
+            }
+        }
+    }
+}
+
+/// A read's answer: what was read, of which life, at which state version,
+/// and the store's revision of the board — none while the store holds no
+/// row of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct Answered<T> {
+    #[ts(type = "number")]
+    pub life: u64,
+    #[ts(type = "number")]
+    pub version: u64,
+    #[ts(type = "number | null")]
+    pub rev: Option<i64>,
+    pub answer: T,
+}
+
+impl<T> Answered<T> {
+    fn of(reading: &Reading<'_>, answer: T) -> Answered<T> {
+        let confirmed = &reading.held.confirmed;
+        Answered { life: reading.life, version: reading.version, rev: confirmed.id.as_ref().map(|_| confirmed.store_rev), answer }
+    }
+}
+
+/// Why a read was not answered: the board's, the read's own, or the store's
+/// for a search.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "refusal")]
+#[ts(export, export_to = "tasks/")]
+pub enum NotRead {
+    Board(Unread),
+    Read(ReadRefusal),
+    Store(StoreError),
+}
+
+fn read_out<T>(read: Result<Result<T, ReadRefusal>, Unread>) -> Result<T, NotRead> {
+    read.map_err(NotRead::Board)?.map_err(NotRead::Read)
+}
+
+/// What an agent reads of its team's board.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum AgentRead {
+    List { filters: Filters },
+    Get { id: String },
+    History { id: String, past: Past },
+    Since { mark: Mark },
+    Brief,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum AgentAnswer {
+    List { tasks: Vec<Row> },
+    Get { task: Box<Full> },
+    History { past: TaskPast },
+    Since { tasks: Vec<Since> },
+    Brief { brief: Brief },
+}
+
+/// An agent's search of its team's tasks: the words, the filters every list
+/// is held to, and how many hits at most.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct TaskSearch {
+    pub query: String,
+    #[serde(default)]
+    pub filters: Filters,
+    #[ts(type = "number")]
+    pub limit: usize,
+}
+
+/// What the page reads of the task a person has open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum PageRead {
+    Details,
+    Links,
+    Candidates { pick: Pick },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum PageAnswer {
+    Details { task: TaskDetails },
+    Links { links: Links },
+    Candidates { candidates: Vec<String> },
+}
+
+impl Registry {
+    /// `op` asked of the board of `ws` by `actor` of `roster`, at `at` — the
+    /// caller `closing` or not.
+    pub async fn intend(&self, ws: &str, actor: Actor, closing: bool, roster: Vec<String>, op: Op, at: i64) -> Asked {
+        let make = |ask| Event::Intent(Box::new(Intent { ask, actor: actor.clone(), closing, roster: roster.clone(), op: op.clone(), at }));
+        Asked::from(self.ask(ws, make).await)
+    }
+
+    /// What `actor` reads of `team`'s tasks on the board of `ws`: the board
+    /// as it holds it, taken and not yet saved included.
+    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, team: &str, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+        let read = self
+            .read(ws, closing, |reading| {
+                let board = &reading.held.data;
+                let answer = match ask {
+                    AgentRead::List { filters } => read::list(board, actor, team, filters).map(|tasks| AgentAnswer::List { tasks }),
+                    AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, task)) }),
+                    AgentRead::History { id, past } => read::history(board, actor, id, past.clone()).map(|past| AgentAnswer::History { past }),
+                    AgentRead::Since { mark } => {
+                        read::since(board, &reading.held.confirmed.landings, actor, team, *mark).map(|tasks| AgentAnswer::Since { tasks })
+                    }
+                    AgentRead::Brief => read::brief(board, actor, team).map(|brief| AgentAnswer::Brief { brief }),
+                };
+                answer.map(|answer| Answered::of(&reading, answer))
+            })
+            .await;
+        read_out(read)
+    }
+
+    /// The first `limit` of `team`'s tasks matching the search's words that
+    /// its filters hold, in the store's ranking. The store ranks over the
+    /// whole board and sees what was saved: it is asked for more than is
+    /// kept, and again for more while too few of what it found were the
+    /// caller's and it had more to give.
+    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, team: &str, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+        let TaskSearch { query, filters, limit } = search;
+        let limit = *limit;
+        let mut asked = limit.saturating_mul(OVERFETCH);
+        loop {
+            let board = self.read(ws, closing, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
+            // A board the store holds no row of has nothing saved to find.
+            let found = match board {
+                Some(board) => self.store_search(query, board, asked).await.map_err(NotRead::Store)?,
+                None => Vec::new(),
+            };
+            let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;
+            let answered = read_out(read)?;
+            if answered.answer.len() >= limit || found.len() < asked {
+                return Ok(answered);
+            }
+            asked = asked.saturating_mul(OVERFETCH);
+        }
+    }
+
+    /// The store's hits of `query` on its board `board`, at most `limit`.
+    async fn store_search(&self, query: &str, board: String, limit: usize) -> Result<Vec<Found>, StoreError> {
+        let (base, query) = (self.base().clone(), query.to_string());
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let searched = tokio::task::spawn_blocking(move || base.with_store(|store| store.search(&query, &[board], limit)));
+        let hits = match searched.await {
+            Ok(hits) => hits?,
+            Err(failed) => std::panic::resume_unwind(failed.into_panic()),
+        };
+        Ok(hits.into_iter().map(|hit| Found { uid: hit.uid, comment: hit.comment, snippet: hit.snippet }).collect())
+    }
+
+    /// What the page reads of the task `id` a person has open on the board
+    /// of `ws`.
+    pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
+        let read = self
+            .read(ws, false, |reading| {
+                let board = &reading.held.data;
+                read::visible(board, &Actor::User, id)
+                    .map(|task| match ask {
+                        PageRead::Details => PageAnswer::Details { task: TaskDetails::of(task) },
+                        PageRead::Links => PageAnswer::Links { links: Links::of(board, task) },
+                        PageRead::Candidates { pick } => PageAnswer::Candidates { candidates: read::candidates(board, task, pick) },
+                    })
+                    .map(|answer| Answered::of(&reading, answer))
+            })
+            .await;
+        read_out(read)
+    }
+}

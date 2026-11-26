@@ -212,6 +212,11 @@ impl Registry {
         }
     }
 
+    /// The base the boards are over.
+    pub(super) fn base(&self) -> &Base {
+        &self.0.base
+    }
+
     /// The board of `ws` past its loading, at whatever stage it is then.
     async fn board(&self, ws: &str) -> Result<Instance, Off> {
         let board = self.find(ws, Start::Open)?;

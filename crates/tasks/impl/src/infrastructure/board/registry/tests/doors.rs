@@ -1,0 +1,92 @@
+//! The app's doors to the boards (`board::doors`) on a real temporary base:
+//! an intent's answer in codes, and the reads answered with their life,
+//! state version and the store's revision — a search asking the store again
+//! while too few of its hits are the caller's.
+
+use super::*;
+use crate::domain::machine::{BoardRefusal, Op, Refusal};
+use crate::domain::read::{Filters, Mark, Pick};
+use crate::domain::refusal::TaskRefusal;
+use crate::domain::support::{impl1, stranger};
+use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
+
+/// The op to make a task titled `title` on `team`.
+fn make(team: &str, title: &str, uid: &str) -> Op {
+    Op::Create { task: NewTask { team_id: team.into(), title: title.into(), ..NewTask::default() }, uid: uid.into() }
+}
+
+async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
+    registry.intend("ws-1", Actor::User, closing, vec![], op, 5_000).await
+}
+
+async fn read(registry: &Registry, actor: &Actor, ask: AgentRead) -> Result<(u64, Option<i64>, AgentAnswer), NotRead> {
+    registry.agent_read("ws-1", false, actor, "team-1", &ask).await.map(|read| (read.life, read.rev, read.answer))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_intent_is_answered_in_codes_and_a_read_with_its_life_and_the_store_s_revision() {
+    let world = world();
+    assert_eq!(intend(&world.registry, false, make("team-1", "a", "uid-a")).await, Asked::Off);
+    on(&world).await;
+    let list = AgentRead::List { filters: Filters::default() };
+    assert_eq!(read(&world.registry, &impl1(), list.clone()).await, Ok((1, None, AgentAnswer::List { tasks: vec![] })), "no row of it yet: no revision");
+
+    let Asked::Applied { store_rev, tasks, unsaved: None, .. } = intend(&world.registry, false, make("team-1", "a", "uid-a")).await else { panic!("saved") };
+    assert_eq!((store_rev, tasks[0].task.id.as_str(), tasks[0].changed.as_slice()), (1, "task-1", [].as_slice()));
+    let Ok((1, Some(1), AgentAnswer::Get { task })) = read(&world.registry, &impl1(), AgentRead::Get { id: "task-1".into() }).await else { panic!("read") };
+    assert_eq!(task.title, "a");
+    let since = |rev| AgentRead::Since { mark: Mark::Rev(rev) };
+    let Ok((_, _, AgentAnswer::Since { tasks })) = read(&world.registry, &impl1(), since(1)).await else { panic!("since") };
+    assert!(tasks.is_empty(), "nothing after the revision the answer gave");
+    let Ok((_, _, AgentAnswer::Since { tasks })) = read(&world.registry, &impl1(), since(0)).await else { panic!("since") };
+    assert_eq!((tasks.len(), tasks[0].changed.new), (1, true));
+
+    let unknown = Op::Change { id: "task-9".into(), changes: vec![] };
+    assert_eq!(intend(&world.registry, false, unknown).await, Asked::Refused { refusal: Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }) });
+    let closing = intend(&world.registry, true, make("team-1", "b", "uid-b")).await;
+    assert_eq!(closing, Asked::Refused { refusal: Refusal::Board(BoardRefusal::Closing) });
+    assert_eq!(read(&world.registry, &stranger(), list).await, Err(NotRead::Read(TaskRefusal::NotOnTeam.into())));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_asks_the_store_again_for_more_while_too_few_of_its_hits_are_the_caller_s() {
+    let world = world();
+    on(&world).await;
+    // Another team's tasks match better, and more of them than a first ask
+    // takes.
+    for n in 0..9 {
+        let asked = intend(&world.registry, false, make("team-2", &format!("alpha alpha alpha {n}"), &format!("uid-b{n}"))).await;
+        assert!(matches!(asked, Asked::Applied { unsaved: None, .. }), "{asked:?}");
+    }
+    for n in 0..2 {
+        let asked = intend(&world.registry, false, make("team-1", &format!("alpha {n}"), &format!("uid-a{n}"))).await;
+        assert!(matches!(asked, Asked::Applied { unsaved: None, .. }), "{asked:?}");
+    }
+    let search = TaskSearch { query: "alpha".into(), filters: Filters::default(), limit: 2 };
+    let found = world.registry.search_tasks("ws-1", false, &impl1(), "team-1", &search).await.unwrap();
+    let ids: BTreeSet<String> = found.answer.iter().map(|hit| hit.row.id.clone()).collect();
+    assert_eq!(ids, BTreeSet::from(["task-10".to_string(), "task-11".to_string()]), "the caller's, however far down the store ranks them");
+    assert_eq!((found.life, found.rev), (1, Some(11)));
+    let none = world.registry.search_tasks("ws-1", false, &stranger(), "team-1", &search).await;
+    assert_eq!(none, Err(NotRead::Read(TaskRefusal::NotOnTeam.into())));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_reads_the_task_it_has_open_with_the_life_and_version_it_was_read_at() {
+    let world = world();
+    let page = |id: &str, ask| {
+        let (registry, id) = (world.registry.clone(), id.to_string());
+        async move { registry.page_read("ws-1", &id, ask).await }
+    };
+    assert_eq!(page("task-1", PageRead::Details).await, Err(NotRead::Board(Unread::Off)));
+    on(&world).await;
+    intend(&world.registry, false, make("team-1", "a", "uid-a")).await;
+    let details = page("task-1", PageRead::Details).await.unwrap();
+    let PageAnswer::Details { task } = &details.answer else { panic!("details") };
+    assert_eq!((details.life, task.uid.as_str()), (1, "uid-a"), "followed by its uid");
+    let Ok(PageAnswer::Links { links }) = page("task-1", PageRead::Links).await.map(|read| read.answer) else { panic!("links") };
+    assert!(!links.can_add_blocker, "no other task to wait on");
+    let candidates = page("task-1", PageRead::Candidates { pick: Pick::EpicTasks }).await.map(|read| read.answer);
+    assert_eq!(candidates, Ok(PageAnswer::Candidates { candidates: vec![] }));
+    assert_eq!(page("task-9", PageRead::Details).await, Err(NotRead::Read(crate::domain::read::ReadRefusal::UnknownTask { id: "task-9".into() })));
+}

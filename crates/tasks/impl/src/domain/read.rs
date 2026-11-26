@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
 use super::blockers::{blocker_candidates, has_blocker_candidate, BlockerSide};
@@ -157,7 +157,9 @@ pub struct Full {
 }
 
 /// Whom a list's tasks are held by.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
+#[ts(export, export_to = "tasks/")]
 pub enum Holder {
     /// Nobody: the pool.
     Pool,
@@ -165,14 +167,18 @@ pub enum Holder {
 }
 
 /// What epic a list's tasks stand under.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
+#[ts(export, export_to = "tasks/")]
 pub enum Under {
     NoEpic,
     Epic(String),
 }
 
 /// What every list-shaped answer is held to, besides the caller's team.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(default)]
+#[ts(export, export_to = "tasks/")]
 pub struct Filters {
     pub statuses: Option<Vec<TaskStatus>>,
     pub assignee: Option<Holder>,
@@ -322,7 +328,9 @@ pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefu
 }
 
 /// Which part of a task's past is asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
 pub enum Past {
     /// The change log, or only the changes of one field of it — named as
     /// the log spells it.
@@ -362,10 +370,12 @@ pub fn history(board: &Board, actor: &Actor, id: &str, past: Past) -> Result<Tas
 /// A mark changes are counted from: a revision of the store's board, exact,
 /// or a moment, in milliseconds since the epoch — a task changed at that
 /// moment changed since it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
+#[ts(export, export_to = "tasks/")]
 pub enum Mark {
-    Rev(i64),
-    At(i64),
+    Rev(#[ts(type = "number")] i64),
+    At(#[ts(type = "number")] i64),
 }
 
 /// What changed on a task after a mark.
@@ -549,7 +559,9 @@ impl Links {
 }
 
 /// Which list a picker of the open task offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
+#[ts(export, export_to = "tasks/")]
 pub enum Pick {
     /// The tasks it could be linked to on that side.
     Blockers(BlockerSide),

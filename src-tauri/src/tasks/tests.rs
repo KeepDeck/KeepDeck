@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+use keepdeck_tasks::domain::read::Filters;
 use keepdeck_tasks::infrastructure::board::publisher::BoardStage;
 
 use super::testing::{booted, new_board};
@@ -59,6 +60,39 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
 
     state.disable().await;
     assert_eq!(state.open("ws-a").await, Err(Unread::Off), "every board retired and let go, none starts");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s_revision() {
+    use keepdeck_tasks::domain::create::NewTask;
+    use keepdeck_tasks::domain::machine::{BoardRefusal, Refusal};
+    let forget = Forget::default();
+    let (_machine, states) = lifecycle();
+    let state = TasksState::start(forget.gate(), states);
+    let gate = forget.gate();
+    let make = |title: &str| Op::Create { task: NewTask { team_id: "team-1".into(), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}") };
+    let lead = Source { workspace: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
+    assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a")).await, Asked::Off);
+    state.enable().await.unwrap();
+    let store = state.store().unwrap();
+    store.base().import(&[], &[]).unwrap();
+    store.base().activate().unwrap();
+
+    let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a")).await else { panic!("saved") };
+    let list = AgentRead::List { filters: Filters::default() };
+    let read = state.agent_read(&gate, &lead, &Actor::User, "team-1", &list).await.unwrap();
+    assert_eq!((read.life, read.rev), (1, Some(store_rev)));
+    assert!(matches!(read.answer, AgentAnswer::List { tasks } if tasks.len() == 1));
+
+    // The pane is being closed: what it asks and reads is refused so.
+    forget.forget("pane-9");
+    let closed = Source { pane: Some("pane-9".into()), ..lead.clone() };
+    let closing = Refusal::Board(BoardRefusal::Closing);
+    assert_eq!(state.intend(&gate, &closed, Actor::User, vec![], make("b")).await, Asked::Refused { refusal: closing });
+    assert_eq!(state.agent_read(&gate, &closed, &Actor::User, "team-1", &list).await, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
+    let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 5 };
+    let found = state.search_tasks(&gate, &closed, &Actor::User, "team-1", &search).await;
+    assert_eq!(found, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
 }
 
 #[tokio::test(flavor = "multi_thread")]
