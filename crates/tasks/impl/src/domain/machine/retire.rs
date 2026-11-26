@@ -6,8 +6,9 @@
 
 use keepdeck_fsm::{stay, Next};
 
-use super::write::{NotSaved, Phase};
-use super::{settle, Condition, Effect, Ended, Facts, Held, Stage, State, Store, Writable};
+use super::facts::learned;
+use super::write::{Fault, NotSaved, Phase};
+use super::{settle, Condition, Effect, Ended, Facts, Held, Stage, State};
 
 /// Why a retiring board checks out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,29 +31,18 @@ pub struct Checkout {
 /// its lock once a recovery in progress had closed — so a board learns of a
 /// replaced file from this event itself, even while the fact is on its way.
 pub(super) fn retire(state: &State, generation: u64) -> Next<State, Effect> {
-    let mut facts = state.facts.clone();
-    let rose = generation > facts.generation;
-    if rose {
-        facts.generation = generation;
-        // Whether the new file takes writes is not known yet: wait to hear.
-        facts.store = Store::Ready { writable: Writable::Pending };
+    // A forget is not stopped by the turn-off: the delete goes to its end.
+    if matches!(state.stage, Stage::Forgetting(_) | Stage::Done { .. }) {
+        return stay();
     }
-    let stage = match &state.stage {
+    let mut next = state.clone();
+    learned(&mut next, generation);
+    let stage = match next.stage {
         Stage::Loading { .. } | Stage::Unreadable { .. } => Stage::Done { why: Ended::Off },
-        Stage::Ready(held) => Stage::Retiring { held: overlaid(held, rose, generation), checkout: None, checkouts: 0 },
-        Stage::Retiring { held, checkout, checkouts } => Stage::Retiring { held: overlaid(held, rose, generation), checkout: *checkout, checkouts: *checkouts },
-        // A forget is not stopped by the turn-off: the delete goes to its end.
-        Stage::Forgetting(_) | Stage::Done { .. } => return stay(),
+        Stage::Ready(held) => Stage::Retiring { held, checkout: None, checkouts: 0 },
+        retiring @ (Stage::Retiring { .. } | Stage::Forgetting(_) | Stage::Done { .. }) => retiring,
     };
-    settle(State { facts, stage, ..state.clone() }, Vec::new())
-}
-
-fn overlaid(held: &Held, rose: bool, generation: u64) -> Box<Held> {
-    let mut held = Held::clone(held);
-    if rose {
-        held.overlay = Some(generation);
-    }
-    Box::new(held)
+    settle(State { stage, ..next }, Vec::new())
 }
 
 /// Whether a retiring board is done writing, and how: with nothing in
@@ -72,7 +62,7 @@ pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
         };
     }
     if let Some(fault) = &held.fault {
-        return Some((Exit::GivingUp, fault.generation));
+        return (!waits_out(fault, facts)).then_some((Exit::GivingUp, fault.generation));
     }
     let owes = held.overlay.is_some() || held.rev > held.saved;
     match facts.store.read_only() {
@@ -81,6 +71,14 @@ pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
         _ if owes => None,
         _ => Some((Exit::AllWritten, held.confirmed.generation)),
     }
+}
+
+/// Whether a retiring board waits out a write refused by a store that takes
+/// none now: while its boards are moving in, or while its facts still say
+/// it takes them, the pause tries again; once they say it lastingly takes
+/// none, the board gives up.
+pub(super) fn waits_out(fault: &Fault, facts: &Facts) -> bool {
+    fault.code == NotSaved::ReadOnly && matches!(facts.store.read_only(), None | Some(Condition::Pending))
 }
 
 /// The store answered the last step `attempt`: its file is of `generation`.
@@ -103,12 +101,9 @@ pub(super) fn checked_out(state: &State, attempt: u32, generation: u64) -> Next<
     let mut held = Held::clone(held);
     held.fault = None;
     held.overlay = Some(generation.max(state.facts.generation));
-    let mut facts = state.facts.clone();
-    if generation > facts.generation {
-        facts.generation = generation;
-        facts.store = Store::Ready { writable: Writable::Pending };
-    }
-    settle(State { facts, stage: Stage::Retiring { held: Box::new(held), checkout: None, checkouts: *checkouts }, ..state.clone() }, Vec::new())
+    let mut next = State { stage: Stage::Retiring { held: Box::new(held), checkout: None, checkouts: *checkouts }, ..state.clone() };
+    learned(&mut next, generation);
+    settle(next, Vec::new())
 }
 
 /// The last step a retiring board owes now, if it is done writing: a new

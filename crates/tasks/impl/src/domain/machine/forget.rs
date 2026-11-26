@@ -33,6 +33,16 @@ pub enum Deleted {
     Cold,
 }
 
+/// Why the board's rows were not deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropFault {
+    /// Refused on entry: the delete was made for another file than the one
+    /// in place, which is of `generation`. Nothing was deleted.
+    Stale { generation: u64 },
+    /// The store could not delete them; the world's words as data.
+    Failed { detail: String },
+}
+
 /// A board being forgotten.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Forgetting {
@@ -97,16 +107,20 @@ pub(super) fn landed(state: &State, id: &str, attempt: u32) -> Next<State, Effec
 }
 
 /// The delete `attempt` under `generation` went `result`.
-pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Result<Deleted, String>) -> Next<State, Effect> {
+pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Result<Deleted, DropFault>) -> Next<State, Effect> {
     let Stage::Forgetting(forgetting) = &state.stage else { return stay() };
     if forgetting.attempt != attempt || forgetting.deleted.is_some() || forgetting.rejected {
         return stay();
     }
     let mut forgetting = Forgetting::clone(forgetting);
-    if generation < state.facts.generation {
-        // Deleted from a file since replaced: the new file may hold the rows.
+    // Deleted from a file since replaced, or refused for one: the file in
+    // place may hold the rows — they are deleted again.
+    let again = |mut forgetting: Forgetting| {
         forgetting.attempt += 1;
-        return to(State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() });
+        to(State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() })
+    };
+    if generation < state.facts.generation {
+        return again(forgetting);
     }
     match result {
         Ok(Deleted::Live) => {
@@ -114,7 +128,8 @@ pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Resu
             to(State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() })
         }
         Ok(Deleted::Cold) => gone(state, forgetting.commands),
-        Err(detail) => {
+        Err(DropFault::Stale { .. }) => again(forgetting),
+        Err(DropFault::Failed { detail }) => {
             let effects: Vec<Effect> =
                 forgetting.commands.drain(..).map(|command| Effect::AnswerCommand { command, outcome: Forgot::Rejected { detail: detail.clone() } }).collect();
             forgetting.rejected = true;
@@ -135,8 +150,9 @@ pub(super) fn released(state: &State, attempt: u32, generation: u64) -> Next<Sta
     // The store told of its file under its lock: the next delete goes there,
     // whether or not the fact about it has come yet.
     let forgetting = Forgetting { deleted: None, attempt: forgetting.attempt + 1, ..Forgetting::clone(forgetting) };
-    let facts = super::Facts { generation: generation.max(state.facts.generation), ..state.facts.clone() };
-    to(State { facts, stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() })
+    let mut next = State { stage: Stage::Forgetting(Box::new(forgetting)), ..state.clone() };
+    super::facts::learned(&mut next, generation);
+    to(next)
 }
 
 /// The board's rows are gone: its life ends, and every command hears so.

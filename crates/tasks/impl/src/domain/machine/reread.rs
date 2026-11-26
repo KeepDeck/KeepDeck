@@ -73,6 +73,9 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
         Read::Nothing => LoadedBoard::empty(),
         Read::Off => return stop(held, owed, NotSaved::Off, effects),
         Read::Unreadable(fault) => return stop(held, owed, NotSaved::Unreadable(fault), effects),
+        // Refused for a file since replaced, now learned: nothing was read,
+        // and what it was read for goes with the old file (`drop_stale`).
+        Read::Stale { .. } => return true,
     };
     let confirmed =
         super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };

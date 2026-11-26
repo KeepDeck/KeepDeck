@@ -15,16 +15,40 @@ use super::{settle, Effect, Facts, Held, Stage, State, Store, Writable};
 /// board, even one that held itself written, since memory is newer than a
 /// backup — and a board not read whole is read again.
 pub(super) fn store(state: &State, store: Store, generation: u64) -> Next<State, Effect> {
-    let rose = generation > state.facts.generation;
-    let mut next = State { facts: Facts { store, generation: generation.max(state.facts.generation), ..state.facts.clone() }, ..state.clone() };
-    if rose {
-        if let Stage::Unreadable { attempt, .. } = next.stage {
-            next.stage = Stage::Loading { attempt: attempt + 1 };
-        } else if let Some(held) = next.stage.held_mut() {
-            held.overlay = Some(next.facts.generation);
-        }
-    }
+    let mut next = state.clone();
+    replaced(&mut next, generation);
+    next.facts.store = store;
     settle(next, Vec::new())
+}
+
+/// The store said, under its lock, that its file is of `generation` — in
+/// the answer to a call, not in its facts: a newer file is learned from it
+/// at once, the fact about it maybe still on its way, and whether that file
+/// takes writes is not known until the fact says. Answers whether it was
+/// newer.
+pub(super) fn learned(state: &mut State, generation: u64) -> bool {
+    if !replaced(state, generation) {
+        return false;
+    }
+    state.facts.store = Store::Ready { writable: Writable::Pending };
+    true
+}
+
+/// A file newer than the one the board knows is in place: a held board owes
+/// it an overlay — every board, even one that held itself written, since
+/// memory is newer than a backup — and a board not read whole is read again.
+/// Answers whether it was newer.
+fn replaced(state: &mut State, generation: u64) -> bool {
+    if generation <= state.facts.generation {
+        return false;
+    }
+    state.facts.generation = generation;
+    if let Stage::Unreadable { attempt, .. } = state.stage {
+        state.stage = Stage::Loading { attempt: attempt + 1 };
+    } else if let Some(held) = state.stage.held_mut() {
+        held.overlay = Some(generation);
+    }
+    true
 }
 
 /// The lifecycle said which of the workspace's teams live, and whether it

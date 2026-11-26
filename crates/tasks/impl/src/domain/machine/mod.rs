@@ -20,7 +20,7 @@ use super::create::NotCarried;
 use super::diff::BoardDiff;
 use super::model::{Actor, Task};
 
-pub use forget::{CommandId, Deleted, Forgetting, Forgot};
+pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
 pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use retire::{Checkout, Exit};
@@ -291,6 +291,9 @@ pub enum Read {
     /// The boards are off: the store takes no call.
     Off,
     Unreadable(LoadFault),
+    /// Refused on entry: the read was made for another file than the one
+    /// in place, which is of `generation`. Nothing was read.
+    Stale { generation: u64 },
 }
 
 /// What a caller asks: who, of which team's roster, what, and when. The
@@ -332,7 +335,7 @@ pub enum Event {
     /// The lifecycle forgot the workspace and asks its board gone.
     Forget { command: CommandId },
     /// The delete `attempt` under `generation` went `result`.
-    Dropped { generation: u64, attempt: u32, result: Result<Deleted, String> },
+    Dropped { generation: u64, attempt: u32, result: Result<Deleted, DropFault> },
     /// The store answered the release `attempt`: its file is of `generation`.
     Released { attempt: u32, generation: u64 },
 }
@@ -370,7 +373,36 @@ pub enum Effect {
     AnswerCommand { command: CommandId, outcome: Forgot },
 }
 
+impl Event {
+    /// The file in place, when the event answers a call the store refused
+    /// on entry because it was made for another.
+    fn stale(&self) -> Option<u64> {
+        match self {
+            Event::Wrote { outcome: WriteOutcome::Stale { generation }, .. }
+            | Event::Loaded { read: Read::Stale { generation }, .. }
+            | Event::Reread { read: Read::Stale { generation }, .. }
+            | Event::Dropped { result: Err(DropFault::Stale { generation }), .. } => Some(*generation),
+            _ => None,
+        }
+    }
+}
+
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
+    // A call refused for another file tells which file is in place: that
+    // is learned first, and the answer is then one under an older file —
+    // passed over, let go or done again by the rules for those.
+    let mut learned = state.clone();
+    if !event.stale().is_some_and(|generation| facts::learned(&mut learned, generation)) {
+        return handle(state, event);
+    }
+    let next = handle(&learned, event);
+    match next.state {
+        Some(_) => next,
+        None => settle(learned, next.effects),
+    }
+}
+
+fn handle(state: &State, event: Event) -> Next<State, Effect> {
     match event {
         Event::Intent(intent) => on_intent(state, *intent),
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
@@ -399,7 +431,10 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
         Stage::Ready(held) => write::owed(held, true, Owed::nothing()),
         // A retiring board does not try a refused write again: it gives up.
         Stage::Retiring { held, checkout, .. } => {
-            let owed = write::owed(held, false, Owed::nothing());
+            // A retiring board tries a refused write again only to wait out
+            // a store that takes none now.
+            let retries = held.fault.as_ref().is_some_and(|fault| retire::waits_out(fault, &state.facts));
+            let owed = write::owed(held, retries, Owed::nothing());
             match checkout {
                 Some(checkout) => owed.run(Effect::CheckOut { attempt: checkout.attempt, generation: checkout.generation }),
                 None => owed,
@@ -525,6 +560,9 @@ fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<S
         Read::Nothing => Stage::Ready(Box::new(Held::read(None, generation, state.facts.teams.as_ref()))),
         Read::Off => Stage::Done { why: Ended::Off },
         Read::Unreadable(fault) => Stage::Unreadable { fault, attempt },
+        // Refused for another file: that file is learned before this (see
+        // `update`), and the load under it is owed.
+        Read::Stale { .. } => return stay(),
     };
     settle(State { stage, ..state.clone() }, Vec::new())
 }

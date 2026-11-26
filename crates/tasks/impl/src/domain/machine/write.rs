@@ -74,6 +74,12 @@ pub enum NotSaved {
     Off,
     /// The board read back does not hold together.
     Unreadable(LoadFault),
+    /// The store takes no write now: damaged, missing, written by a newer
+    /// build, or its boards not moved in yet. Its facts say which.
+    ReadOnly,
+    /// The store refused the write as malformed — a broken invariant; the
+    /// world's words as data.
+    Invalid { detail: String },
 }
 
 /// A write that did not land, and why.
@@ -89,7 +95,10 @@ impl Fault {
     /// Whether trying again may help: the store's condition may clear; a
     /// forgotten workspace and a broken invariant do not.
     pub(super) fn retries(&self) -> bool {
-        matches!(self.code, NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. } | NotSaved::Conflict | NotSaved::Unreadable(_))
+        matches!(
+            self.code,
+            NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. } | NotSaved::Conflict | NotSaved::Unreadable(_) | NotSaved::ReadOnly
+        )
     }
 }
 
@@ -100,6 +109,23 @@ pub enum WriteRefusal {
     DiskFull,
     Io { detail: String },
     Forgotten,
+    /// It takes no write now; its facts say why.
+    ReadOnly,
+    /// The boards are off.
+    Off,
+    /// The board's rows do not hold together.
+    Inconsistent { detail: String },
+    /// Malformed: a broken invariant, never tried again as it is.
+    Invalid { detail: String },
+}
+
+impl WriteRefusal {
+    /// Whether it says nothing of a send before this one: a refusal that
+    /// may pass. One that is final — the workspace forgotten, a malformed
+    /// write — is said of every send of the same bytes.
+    fn passing(&self) -> bool {
+        !matches!(self, WriteRefusal::Forgotten | WriteRefusal::Invalid { .. })
+    }
 }
 
 /// How a write went.
@@ -115,6 +141,9 @@ pub enum WriteOutcome {
     Conflict,
     /// The answer was lost, or the work failed: whether it landed is not known.
     Unknown,
+    /// Refused on entry: the write was made for another file than the one
+    /// in place, which is of `generation`. It did not land.
+    Stale { generation: u64 },
 }
 
 /// The work a held board owes for its write: the write in flight, the
@@ -238,19 +267,26 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
         // A send again after a lost outcome, refused for a reason that may
         // pass, says nothing of the first send: it may have landed. The
         // write stays unknown, and goes again under its id.
-        WriteOutcome::Refused(refusal) if flight.attempt > 0 && refusal != WriteRefusal::Forgotten => lost(held, flight, effects),
+        WriteOutcome::Refused(refusal) if flight.attempt > 0 && refusal.passing() => lost(held, flight, effects),
         WriteOutcome::Refused(refusal) => {
             let code = match refusal {
                 WriteRefusal::Busy => NotSaved::Busy,
                 WriteRefusal::DiskFull => NotSaved::DiskFull,
                 WriteRefusal::Io { detail } => NotSaved::Io { detail },
                 WriteRefusal::Forgotten => NotSaved::Forgotten,
+                WriteRefusal::ReadOnly => NotSaved::ReadOnly,
+                WriteRefusal::Off => NotSaved::Off,
+                WriteRefusal::Inconsistent { detail } => NotSaved::Unreadable(LoadFault::Inconsistent { detail }),
+                WriteRefusal::Invalid { detail } => NotSaved::Invalid { detail },
             };
             tell_not_saved(held, flight.to, &code, effects);
             held.unknowns = 0;
             held.fault = Some(Fault { write: flight.id.clone(), generation: flight.generation, code });
         }
         WriteOutcome::Unknown => lost(held, flight, effects),
+        // Refused for a file since replaced: it did not land, and the
+        // overlay owed to the file in place writes all the board holds.
+        WriteOutcome::Stale { .. } => held.unknowns = 0,
     }
     true
 }

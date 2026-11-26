@@ -844,7 +844,7 @@ fn rows_deleted_from_a_file_since_replaced_are_deleted_again() {
 #[test]
 fn a_delete_that_fails_is_told_and_another_forget_tries_again() {
     let (state, _) = forget(&opened(), 7);
-    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err("locked".into()) });
+    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err(DropFault::Failed { detail: "locked".into() }) });
     assert_eq!(commands(&effects), [(CommandId(7), Forgot::Rejected { detail: "locked".into() })]);
     assert!(work(&state).into_iter().next().is_none(), "trying again is the lifecycle's");
     let (state, _) = forget(&state, 8);
@@ -1088,4 +1088,82 @@ fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_on
     let (state, effects) = step(&state, late);
     assert!(effects.is_empty());
     assert_eq!(held(&state).reread, Some(owed));
+}
+
+const PENDING: Store = Store::Ready { writable: Writable::Pending };
+
+#[test]
+fn a_write_refused_for_a_file_since_replaced_learns_that_file_and_owes_it_an_overlay() {
+    let (state, effects) = wrote(&changed(), WriteOutcome::Stale { generation: 2 });
+    assert!(effects.is_empty(), "its caller waits for the write over the new file");
+    assert_eq!((state.facts.generation, state.facts.store), (2, PENDING), "whether the new file takes writes is not known yet");
+    let kept = held(&state);
+    assert_eq!((kept.flight.is_none(), kept.unknowns, kept.overlay), (true, 0, Some(2)), "let go, and not a lost outcome");
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    assert_eq!(held(&state).reread.map(|owed| (owed.why, owed.generation)), Some((Why::Overlay, 2)));
+}
+
+#[test]
+fn a_load_refused_for_a_file_since_replaced_is_made_again_under_the_file_in_place() {
+    let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Stale { generation: 2 } });
+    assert_eq!(state.facts.generation, 2);
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 2, attempt: 0 })]);
+}
+
+#[test]
+fn a_receipt_read_refused_for_a_file_since_replaced_leaves_the_write_to_the_overlay() {
+    let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
+    let owed = held(&state).reread.expect("the receipt's read");
+    let (state, effects) = step(&state, Event::Reread { generation: 1, attempt: owed.attempt, read: Read::Stale { generation: 2 } });
+    assert!(effects.is_empty());
+    let held = held(&state);
+    assert_eq!((held.flight.is_none(), held.reread, held.overlay), (true, None, Some(2)), "the old file's write goes; the overlay waits for the new file");
+    assert_eq!(held.data.find("task-1").expect("task-1").comments.len(), 1, "what the board holds is kept for it");
+}
+
+#[test]
+fn a_delete_refused_for_a_file_since_replaced_is_made_again_in_the_file_in_place() {
+    let (state, _) = forget(&opened(), 7);
+    let refused = Err(DropFault::Stale { generation: 2 });
+    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: refused });
+    assert!(effects.is_empty(), "the command waits for the rows to go");
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Drop { generation: 2, attempt: 1 })]);
+}
+
+#[test]
+fn each_refusal_of_a_write_is_told_by_its_code_and_tried_again_only_when_it_may_pass() {
+    let cases = [
+        (WriteRefusal::ReadOnly, NotSaved::ReadOnly, true),
+        (WriteRefusal::Inconsistent { detail: "rows".into() }, NotSaved::Unreadable(LoadFault::Inconsistent { detail: "rows".into() }), true),
+        (WriteRefusal::Off, NotSaved::Off, false),
+        (WriteRefusal::Invalid { detail: "bad".into() }, NotSaved::Invalid { detail: "bad".into() }, false),
+    ];
+    for (refusal, code, retried) in cases {
+        let (state, effects) = wrote(&changed(), WriteOutcome::Refused(refusal));
+        assert_eq!(answers(&effects), [(AskId(1), 1, Some(code.clone()))]);
+        let owed: Vec<_> = work(&state).into_iter().collect();
+        let again = [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })];
+        assert_eq!(owed == again, retried, "{code:?}");
+    }
+}
+
+#[test]
+fn a_send_again_refused_as_malformed_is_final_like_its_first_send_would_be() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Unknown);
+    let (state, _) = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: 0 });
+    let (state, effects) = wrote(&state, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() }));
+    assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Invalid { detail: "bad".into() }))]);
+    assert!(held(&state).flight.is_none(), "the same bytes are refused the same way every time");
+}
+
+#[test]
+fn a_retiring_board_waits_out_a_store_that_takes_no_write_until_its_facts_say_it_will_not() {
+    let (state, _) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::ReadOnly));
+    let (state, _) = retire(&state, 1);
+    assert_eq!(retiring(&state).1, None, "the facts still say the store takes writes");
+    assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })]);
+    let (state, _) = store_facts(&state, PENDING, 1);
+    assert_eq!(retiring(&state).1, None, "the boards are moving in");
+    let (state, _) = store_facts(&state, Store::Damaged, 1);
+    assert_eq!(retiring(&state).1.map(|checkout| checkout.exit), Some(Exit::GivingUp), "lastingly read-only");
 }
