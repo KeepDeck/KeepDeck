@@ -1183,6 +1183,10 @@ fn a_read_meets_the_board_as_an_intent_does_but_a_retiring_board_answers_it() {
     assert_eq!(ready.met(true, Asks::ToRead).err(), Some(BoardRefusal::Closing), "then the caller closing");
     let forgotten = State { facts: Facts { forgotten: true, ..ready.facts.clone() }, ..ready.clone() };
     assert_eq!(forgotten.met(false, Asks::ToRead).err(), Some(BoardRefusal::Forgotten));
+    assert_eq!(forgotten.met(true, Asks::ToRead).err(), Some(BoardRefusal::Closing), "the caller closing before the workspace forgotten");
+    let loading = opened();
+    let forgotten = State { facts: Facts { forgotten: true, ..loading.facts.clone() }, ..loading };
+    assert_eq!(forgotten.met(false, Asks::ToRead).err(), Some(BoardRefusal::Loading), "the stage before the workspace forgotten");
     assert_eq!(retire(&opened(), 1).0.met(false, Asks::ToRead).err(), Some(BoardRefusal::Closed), "a life over: a fresh one takes it");
 }
 

@@ -16,7 +16,7 @@ use keepdeck_tasks::domain::machine::*;
 use keepdeck_tasks::domain::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus};
 use keepdeck_tasks::infrastructure::board::handler::Handler;
 use keepdeck_tasks::infrastructure::board::hub::{Channel, Hub};
-use keepdeck_tasks::infrastructure::board::publisher::{publish, Published};
+use keepdeck_tasks::infrastructure::board::publisher::{publish, Published, Showing};
 use keepdeck_tasks::infrastructure::board::{PendingCommands, PendingReplies, Requester};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -351,7 +351,7 @@ async fn the_last_change_withdrawn_before_a_forget_reaches_the_page_though_only_
     let page = Arc::new(Page::default());
     let hub = Arc::new(Hub::default());
     hub.subscribe(page.clone());
-    publish(board.machine().state(), hub).await;
+    publish(board.machine().state(), hub, Arc::new(tokio::sync::watch::Sender::new(Showing::Nothing))).await;
     let ws = "ws-1".to_string();
     assert_eq!(*page.0.lock().unwrap(), [Published::Withdrawn { ws: ws.clone(), life: 1, notices }, Published::Gone { ws, life: 1 }]);
 }

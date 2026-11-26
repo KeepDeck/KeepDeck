@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use keepdeck_fsm_runtime::request::{self, Response};
@@ -17,7 +16,7 @@ use tokio::task::JoinHandle;
 use super::handler::Handler;
 use super::port::StorePort;
 use super::hub::Hub;
-use super::publisher::{publish, Published};
+use super::publisher::{publish, Published, Showing};
 use super::{PendingCommands, PendingReplies, Requester};
 use crate::domain::machine::{update, work, Answer, AskId, Asks, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Refusal, Stage, Start, State};
 use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence, Recovering};
@@ -83,8 +82,8 @@ struct Instance {
     commands: Commands,
     /// True once it is let go.
     released: watch::Receiver<bool>,
-    /// False once its publisher broke: the page is shown no more of it.
-    published: Arc<AtomicBool>,
+    /// How far it has been shown to the page; closed once it is let go.
+    showing: watch::Receiver<Showing>,
 }
 
 /// Why a board was not read, or not opened for the page.
@@ -104,7 +103,6 @@ pub struct Reading<'a> {
     pub life: u64,
     /// The machine's state version it is read at.
     pub version: u64,
-    pub state: &'a State,
     pub held: &'a Held,
 }
 
@@ -159,7 +157,7 @@ impl Registry {
                 match at.value.met(closing, Asks::ToRead) {
                     Ok(held) => {
                         let f = f.take().expect("a read is answered once");
-                        Ok(f(Reading { life: at.value.life, version: at.version, state: &at.value, held }))
+                        Ok(f(Reading { life: at.value.life, version: at.version, held }))
                     }
                     Err(refusal) => Err(refusal),
                 }
@@ -173,23 +171,37 @@ impl Registry {
     }
 
     /// The board of `ws` opened for the page to watch, past its loading:
-    /// the life the page is shown, its board coming on the channel — a
-    /// board that could not be read shown so too. A life whose publisher
-    /// broke shows the page nothing more, and is refused here.
+    /// the life the page is shown, once the page that subscribed last has
+    /// been handed the board as it was met — a board that could not be read
+    /// shown so too. A life whose publisher broke shows the page nothing
+    /// more, and is refused here; one let go before it showed the board
+    /// leaves it to the next.
     pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
         loop {
             let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
+            // The page asked for, taken before the board is met: a state met
+            // after it is shown to this page, or a later one, before its
+            // life ends — the publisher heeds a page subscribed first.
+            let page = *self.0.hub.epoch().borrow();
             let states = board.asks.machine().state();
             let met = {
                 let at = states.borrow();
                 match at.value.met(false, Asks::ToRead) {
-                    Ok(_) | Err(BoardRefusal::Unreadable { .. }) => Ok(at.value.life),
+                    Ok(_) | Err(BoardRefusal::Unreadable { .. }) => Ok((at.value.life, at.version)),
                     Err(refusal) => Err(refusal),
                 }
             };
             match met {
-                Ok(_) if !board.published.load(Ordering::SeqCst) => return Err(Unread::Unpublished),
-                Ok(life) => return Ok(life),
+                Ok((life, version)) => {
+                    let mut showing = board.showing.clone();
+                    match showing.wait_for(|showing| showing.settles(page, version)).await.map(|showing| *showing) {
+                        Ok(Showing::Broke) => return Err(Unread::Unpublished),
+                        Ok(_) => return Ok(life),
+                        // Let go unshown, which the publisher's order rules
+                        // out: the next life is opened.
+                        Err(_) => {}
+                    }
+                }
                 Err(BoardRefusal::Closed) => board.released().await,
                 Err(refusal) => return Err(Unread::Refused(refusal)),
             }
@@ -291,11 +303,11 @@ impl Registry {
             tokio::spawn(forward(workspace, shared.alive.subscribe(), machine.clone(), workspace_facts(&workspace_now), workspace_facts)),
         ];
         let (release, released) = watch::channel(false);
-        let published = Arc::new(AtomicBool::new(true));
-        let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release, published: Arc::clone(&published) };
+        let (shown, showing) = watch::channel(Showing::Nothing);
+        let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release, showing: Arc::new(shown) };
         tokio::spawn(ending.run(machine.state(), Arc::clone(&shared.hub)));
         let asks = Requester::new(machine.clone(), replies, AskId);
-        let board = Instance { asks, commands: Commands::new(machine, commands, CommandId), released, published };
+        let board = Instance { asks, commands: Commands::new(machine, commands, CommandId), released, showing };
         boards.live.insert(ws.to_string(), board.clone());
         Ok(board)
     }
@@ -350,7 +362,10 @@ struct Ending {
     /// They hold the machine; the streams they follow outlast it.
     links: [JoinHandle<()>; 2],
     release: watch::Sender<bool>,
-    published: Arc<AtomicBool>,
+    /// How far the life has been shown to the page: the publisher's to move
+    /// on, this one's to say it broke. Dropped with it, so whoever waits on
+    /// it hears the life let go.
+    showing: Arc<watch::Sender<Showing>>,
 }
 
 impl Ending {
@@ -360,8 +375,8 @@ impl Ending {
     /// a turn-off retires it — and only then is it let go, by the drop.
     async fn run(self, states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
         let mut end = states.clone();
-        if tokio::spawn(publish(states, Arc::clone(&hub))).await.is_err() {
-            self.published.store(false, Ordering::SeqCst);
+        if tokio::spawn(publish(states, Arc::clone(&hub), Arc::clone(&self.showing))).await.is_err() {
+            self.showing.send_replace(Showing::Broke);
             let gone = Published::Gone { ws: self.ws.clone(), life: self.life };
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| hub.send(gone)));
             let _ = end.wait_for(|at| matches!(at.value.stage, Stage::Done { .. })).await;

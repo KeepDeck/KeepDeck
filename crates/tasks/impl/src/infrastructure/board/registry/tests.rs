@@ -13,6 +13,7 @@ use crate::domain::machine::{Intent, Op, Store as Standing, Writable};
 use crate::domain::model::Actor;
 use crate::infrastructure::base::testing::{base, Claims, Open};
 use crate::infrastructure::board::hub::Channel;
+use crate::infrastructure::board::publisher::BoardStage;
 
 /// A life's `Gone` the page holds, and the word that lets it go.
 type Hold = ((String, u64), std::sync::mpsc::Receiver<()>);
@@ -197,14 +198,143 @@ async fn a_read_meeting_a_life_over_is_answered_by_the_next() {
     disabling.await.unwrap();
 }
 
+/// What opening `ws` answers, in good time.
+async fn opened(registry: &Registry, ws: &str) -> Result<u64, Unread> {
+    tokio::time::timeout(Duration::from_secs(5), registry.open(ws)).await.expect("answered")
+}
+
+/// A page that holds its first message until told, and then takes it — or
+/// breaks its sender on it.
+struct Gate {
+    go: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    breaks: bool,
+    heard: Mutex<Vec<Published>>,
+}
+
+impl Channel for Gate {
+    fn send(&self, message: Published) {
+        let first = lock(&self.go).take();
+        if let Some(go) = first {
+            let _ = tokio::task::block_in_place(|| go.recv());
+            if self.breaks {
+                panic!("the page broke its sender");
+            }
+        }
+        lock(&self.heard).push(message);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_board_is_opened_for_the_page_unless_its_life_shows_the_page_nothing_more() {
+async fn a_board_is_opened_once_the_page_was_handed_it_and_refused_once_its_publisher_broke() {
+    for breaks in [false, true] {
+        let (go, wait) = std::sync::mpsc::channel();
+        let gate = Arc::new(Gate { go: Mutex::new(Some(wait)), breaks, heard: Mutex::default() });
+        let (_dir, _base, _, registry) = over(gate.clone(), Arc::new(Deck::default())).await;
+        let opening = tokio::spawn({
+            let registry = registry.clone();
+            async move { registry.open("ws-1").await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!opening.is_finished(), "the page not yet handed the board, it is not said open");
+        go.send(()).unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(5), opening).await.expect("answered").unwrap();
+        if breaks {
+            assert_eq!(answer, Err(Unread::Unpublished), "broken on the way: nothing more of the life will come");
+            assert!(registry.read("ws-1", false, titles).await.is_ok(), "its board still answers reads");
+        } else {
+            assert_eq!(answer, Ok(1));
+            let heard = lock(&gate.heard).clone();
+            assert!(heard.iter().any(|message| matches!(message, Published::Board { life: 1, stage: BoardStage::Ready { .. }, .. })), "{heard:?}");
+        }
+    }
+}
+
+/// A board of `ws` the store holds but cannot read: a task in no status.
+fn unreadable(base: &Base, ws: &str) {
+    use crate::infrastructure::base::Writer;
+    use crate::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
+    let task = TaskWrite {
+        uid: "uid-a".into(),
+        board_pos: 0,
+        team_id: Some("team-1".into()),
+        title: "t".into(),
+        body: String::new(),
+        body_v: 1,
+        kind: "task".into(),
+        status: "bogus".into(),
+        priority: "normal".into(),
+        assignee: None,
+        author: "lead".into(),
+        created: 1,
+        updated: 1,
+        key: Some("task-1".into()),
+        labels: None,
+        artifacts: None,
+        comments: vec![],
+        log: vec![],
+        briefs: vec![],
+    };
+    let board = BoardChange {
+        board: format!("b-{ws}"),
+        workspace: Some(ws.into()),
+        expected_rev: 0,
+        next_id: 2,
+        tasks: vec![task],
+        removed: vec![],
+        relations_put: vec![],
+        relations_removed: vec![],
+    };
+    base.apply(&Open, &Writer::workspace(ws), &ChangeSet { request_id: "r1".into(), boards: vec![board] }).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_that_cannot_be_read_is_opened_and_a_forgotten_one_is_refused() {
     let world = world();
     on(&world).await;
-    assert_eq!(world.registry.open("ws-1").await, Ok(1));
-    let (_dir, _base, _, registry, _page) = breaking(false).await;
-    assert_eq!(registry.open("ws-1").await, Err(Unread::Unpublished), "its publisher broke: no snapshot will come");
-    assert!(registry.read("ws-1", false, titles).await.is_ok(), "its board still answers reads");
+    unreadable(&world.base, "ws-1");
+    assert_eq!(opened(&world.registry, "ws-1").await, Ok(1), "shown so to the page");
+    let read = world.registry.read("ws-1", false, titles).await;
+    assert!(matches!(read, Err(Unread::Refused(BoardRefusal::Unreadable { .. }))), "but not read");
+    world.deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
+    assert_eq!(opened(&world.registry, "ws-2").await, Err(Unread::Refused(BoardRefusal::Forgotten)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_meeting_a_life_over_opens_the_next_once_that_one_is_let_go() {
+    let world = world();
+    on(&world).await;
+    made(world.registry.ask("ws-1", create("a")).await);
+    let go = world.page.hold("ws-1", 1);
+    let old = instance(&world.registry, "ws-1");
+    let disabling = tokio::spawn({
+        let registry = world.registry.clone();
+        async move { registry.disable().await }
+    });
+    ended(&old).await;
+    world.base.enable().unwrap();
+    let opening = tokio::spawn({
+        let registry = world.registry.clone();
+        async move { registry.open("ws-1").await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!opening.is_finished(), "told the life closed, it waits for the next");
+    go.send(()).unwrap();
+    assert_eq!(opening.await.unwrap(), Ok(2));
+    disabling.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_life_whose_publisher_broke_is_refused_its_opening_only_where_it_would_open() {
+    let deck = Arc::new(Deck::default());
+    deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
+    let page = Arc::new(Breaking { always: true, ..Breaking::default() });
+    let (_dir, _base, _, registry) = over(page, deck).await;
+    assert_eq!(opened(&registry, "ws-1").await, Err(Unread::Unpublished));
+    // Started, and its publisher known broken, before it is opened.
+    assert_eq!(registry.read("ws-2", false, titles).await.err(), Some(Unread::Refused(BoardRefusal::Forgotten)));
+    let mut showing = instance(&registry, "ws-2").showing;
+    showing.wait_for(|showing| *showing == Showing::Broke).await.unwrap();
+    assert_eq!(opened(&registry, "ws-2").await, Err(Unread::Refused(BoardRefusal::Forgotten)), "the board's own refusal first");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -375,14 +505,20 @@ impl Channel for Breaking {
     }
 }
 
-/// The boards on and moved in, over a page that breaks.
-async fn breaking(always: bool) -> (tempfile::TempDir, Base, Arc<Claims>, Registry, Arc<Breaking>) {
+/// A registry over `page` and `deck`, the boards on and moved in.
+async fn over(page: Arc<dyn Channel>, deck: Arc<Deck>) -> (tempfile::TempDir, Base, Arc<Claims>, Registry) {
     let (dir, base, claims) = base();
-    let page = Arc::new(Breaking { always, ..Breaking::default() });
-    let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), hub_of(page.clone()), Arc::new(Deck::default()));
+    let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), hub_of(page), deck);
     registry.enable().await.unwrap();
     base.import(&[], &[]).unwrap();
     base.activate().unwrap();
+    (dir, base, claims, registry)
+}
+
+/// The boards on and moved in, over a page that breaks.
+async fn breaking(always: bool) -> (tempfile::TempDir, Base, Arc<Claims>, Registry, Arc<Breaking>) {
+    let page = Arc::new(Breaking { always, ..Breaking::default() });
+    let (dir, base, claims, registry) = over(page.clone(), Arc::new(Deck::default())).await;
     (dir, base, claims, registry, page)
 }
 
@@ -499,6 +635,34 @@ impl Fence for Holding {
         }
         true
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retiring_board_answers_reads() {
+    let (_dir, base, _) = base();
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let fence = Arc::new(Holding { inside, go: Mutex::new(Some(wait)) });
+    let registry = Registry::new(base.clone(), "run-1", fence, hub_of(Arc::new(Page::default())), Arc::new(Deck::default()));
+    registry.enable().await.unwrap();
+    base.import(&[], &[]).unwrap();
+    base.activate().unwrap();
+    let asking = tokio::spawn({
+        let registry = registry.clone();
+        async move { registry.ask("ws-1", create("a")).await }
+    });
+    // Its write held in the store while it retires.
+    tokio::task::block_in_place(|| entered.recv()).unwrap();
+    let board = instance(&registry, "ws-1");
+    // The store's lock is held: its generation is read off the board's facts.
+    let generation = board.asks.machine().state().borrow().value.facts.generation;
+    board.asks.send(Event::Retire { generation });
+    let mut states = board.asks.machine().state();
+    states.wait_for(|at| matches!(at.value.stage, Stage::Retiring { .. })).await.unwrap();
+    assert_eq!(registry.read("ws-1", false, titles).await, Ok((1, vec!["a".to_string()])), "it holds its board: it is read");
+    go.send(()).unwrap();
+    made(asking.await.unwrap());
+    ended(&board).await;
 }
 
 /// A board that took its lease while the turn-off waited for the store's

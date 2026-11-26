@@ -113,6 +113,93 @@ fn lines(messages: &[Published]) -> Vec<String> {
         .collect()
 }
 
+/// Where a publisher says how far it has shown its life.
+fn showing() -> Arc<watch::Sender<Showing>> {
+    Arc::new(watch::Sender::new(Showing::Nothing))
+}
+
+/// Waits until `showing` says `now`.
+async fn says(showing: &mut watch::Receiver<Showing>, now: Showing) {
+    let said = tokio::time::timeout(std::time::Duration::from_secs(5), showing.wait_for(|showing| *showing == now)).await.is_ok_and(|said| said.is_ok());
+    assert!(said, "never said {now:?}: {:?}", *showing.borrow());
+}
+
+/// A page that notes, as each message reaches it, how far the life was then
+/// said shown.
+struct Watching {
+    showing: watch::Receiver<Showing>,
+    heard: Mutex<Vec<(String, Showing)>>,
+}
+
+impl Channel for Watching {
+    fn send(&self, message: Published) {
+        let line = lines(&[message]).remove(0);
+        self.heard.lock().unwrap().push((line, *self.showing.borrow()));
+    }
+}
+
+impl Watching {
+    fn of(showing: &watch::Sender<Showing>) -> Arc<Watching> {
+        Arc::new(Watching { showing: showing.subscribe(), heard: Mutex::default() })
+    }
+
+    fn heard(&self) -> Vec<(String, Showing)> {
+        self.heard.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_life_is_said_shown_only_once_the_page_that_subscribed_was_handed_it() {
+    let (states, receiver) = watch::channel(at(1, ready()));
+    let shown = showing();
+    let first = Watching::of(&shown);
+    let hub = Arc::new(Hub::default());
+    hub.subscribe(first.clone());
+    let publishing = tokio::spawn(publish(receiver, Arc::clone(&hub), Arc::clone(&shown)));
+    let mut showing = shown.subscribe();
+    says(&mut showing, Showing::Upto { epoch: 1, version: 1 }).await;
+    states.send_replace(at(2, made(&ready(), "first")));
+    says(&mut showing, Showing::Upto { epoch: 1, version: 2 }).await;
+    let second = Watching::of(&shown);
+    hub.subscribe(second.clone());
+    says(&mut showing, Showing::Upto { epoch: 2, version: 2 }).await;
+    let shown_at = |epoch, version| Showing::Upto { epoch, version };
+    assert_eq!(first.heard(), [("board 1 ready".to_string(), Showing::Nothing), ("delta 1-2".to_string(), shown_at(1, 1))]);
+    assert_eq!(second.heard(), [("board 2 ready".to_string(), shown_at(1, 2))], "told the life over before it is said shown to it");
+    drop(states);
+    publishing.await.unwrap();
+}
+
+#[test]
+fn a_life_settles_for_a_page_once_shown_to_it_at_a_version_or_once_its_publisher_broke() {
+    let page = |epoch, version| Showing::Upto { epoch, version };
+    assert!(!Showing::Nothing.settles(1, 1));
+    assert!(page(1, 3).settles(1, 3) && page(1, 4).settles(1, 3) && page(2, 3).settles(1, 3));
+    assert!(!page(1, 2).settles(1, 3), "an earlier state");
+    assert!(!page(1, 3).settles(2, 3), "shown to a page before the one asking");
+    assert!(Showing::Broke.settles(9, 9), "it will be shown nothing more");
+}
+
+/// On one thread: a page subscribing and a state coming while the publisher
+/// waits are both there when it wakes.
+#[tokio::test]
+async fn a_page_subscribed_is_heeded_before_a_state_that_came_with_it() {
+    for _ in 0..32 {
+        let (states, receiver) = watch::channel(at(1, ready()));
+        let first = Arc::new(Heard::default());
+        let hub = first.hub();
+        let publishing = tokio::spawn(publish(receiver, Arc::clone(&hub), showing()));
+        heard_up_to(&first, 1).await;
+        let second = Arc::new(Heard::default());
+        states.send_replace(at(2, made(&ready(), "first")));
+        hub.subscribe(second.clone());
+        heard_up_to(&second, 1).await;
+        assert_eq!(lines(&second.all()), ["board 2 ready"], "told the life over, not a change from a view it never had");
+        drop(states);
+        publishing.await.unwrap();
+    }
+}
+
 /// Waits until `heard` holds `count` messages.
 async fn heard_up_to(heard: &Heard, count: usize) {
     let start = std::time::Instant::now();
@@ -127,7 +214,7 @@ async fn a_page_that_subscribes_is_told_the_life_all_over_and_carried_on_from_th
     let (states, receiver) = watch::channel(at(1, ready()));
     let first = Arc::new(Heard::default());
     let hub = first.hub();
-    let publishing = tokio::spawn(publish(receiver, Arc::clone(&hub)));
+    let publishing = tokio::spawn(publish(receiver, Arc::clone(&hub), showing()));
     heard_up_to(&first, 1).await;
     states.send_replace(at(2, made(&ready(), "first")));
     heard_up_to(&first, 2).await;
@@ -248,7 +335,7 @@ async fn a_life_seen_only_at_its_end_tells_its_changes_withdrawn_and_then_that_i
     let (states, receiver) = watch::channel(at(1, ready()));
     states.send_replace(at(4, with_notices(done(), &[1])));
     let heard = Arc::new(Heard::default());
-    publish(receiver, heard.hub()).await;
+    publish(receiver, heard.hub(), showing()).await;
     assert_eq!(heard.all(), [withdrawn(&[1]), GONE()], "no board to show, and the change withdrawn told all the same");
     drop(states);
 }
@@ -257,7 +344,7 @@ async fn a_life_seen_only_at_its_end_tells_its_changes_withdrawn_and_then_that_i
 async fn a_life_whose_machine_is_gone_without_its_end_is_gone_all_the_same() {
     let (states, receiver) = watch::channel(at(1, ready()));
     let heard = Arc::new(Heard::default());
-    let publishing = tokio::spawn(publish(receiver, heard.hub()));
+    let publishing = tokio::spawn(publish(receiver, heard.hub(), showing()));
     tokio::task::yield_now().await;
     states.send_replace(at(2, with_notices(ready(), &[1])));
     drop(states);
@@ -279,7 +366,7 @@ async fn a_running_board_is_published_until_its_life_ends_and_gone_is_the_last_w
     let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
     let machine = Runtime::start(State::start(Start::Open, "ws-1", 1, "run-1", facts), update, work, handler);
     let heard = Arc::new(Heard::default());
-    let publishing = tokio::spawn(publish(machine.state(), heard.hub()));
+    let publishing = tokio::spawn(publish(machine.state(), heard.hub(), showing()));
     let mut states = machine.state();
     states.wait_for(|at| matches!(at.value.stage, Stage::Ready(_))).await.unwrap();
     machine.send(Event::Retire { generation: base.generation() });

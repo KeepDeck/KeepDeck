@@ -111,16 +111,41 @@ pub struct Delta {
     pub changes: Changes,
 }
 
+/// How far a life has been shown to the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Showing {
+    /// Nothing of it yet.
+    Nothing,
+    /// Every state of it up to `version` handed to the hub once it had the
+    /// page that subscribed in `epoch`.
+    Upto { epoch: u64, version: u64 },
+    /// Its publisher broke: the page is shown nothing more of it.
+    Broke,
+}
+
+impl Showing {
+    /// Whether the page that subscribed in `epoch` has been handed the life
+    /// at `version`, or will be shown nothing more of it.
+    pub fn settles(self, epoch: u64, version: u64) -> bool {
+        match self {
+            Showing::Nothing => false,
+            Showing::Upto { epoch: shown, version: up } => shown >= epoch && up >= version,
+            Showing::Broke => true,
+        }
+    }
+}
+
 /// Publishes one board's life from its machine's `states`, until the life
-/// is over — the machine at `Done`, or gone — and then that it is gone.
-/// A page subscribing meanwhile is told the life all over, its board
-/// whole. Returns once `Gone` is handed to `hub`: only then may the instance
-/// be let go, so a message of the life never comes after it.
-pub async fn publish(mut states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
+/// is over — the machine at `Done`, or gone — and then that it is gone,
+/// telling `showing` how far it has shown it. A page subscribing meanwhile
+/// is told the life all over, its board whole. Returns once `Gone` is handed
+/// to `hub`: only then may the instance be let go, so a message of the life
+/// never comes after it.
+pub async fn publish(mut states: watch::Receiver<At<State>>, hub: Arc<Hub>, showing: Arc<watch::Sender<Showing>>) {
     // Taken before the first word: a page that subscribes after it is told
     // over again.
     let mut epoch = hub.epoch();
-    epoch.mark_unchanged();
+    let mut page = *epoch.borrow_and_update();
     let mut sent = {
         let at = states.borrow();
         Sent::of(&at.value)
@@ -132,23 +157,29 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
             let at = states.borrow_and_update();
             (Seen::of(&at, sent.notice), matches!(at.value.stage, Stage::Done { .. }))
         };
+        let version = seen.version;
         for message in sent.next(seen) {
             hub.send(message);
         }
+        showing.send_replace(Showing::Upto { epoch: page, version });
         if over {
             break;
         }
         tokio::select! {
+            // A page subscribed is heeded before a state: what is sent next
+            // goes to it, so it is told the life over first — and what is
+            // said shown is then said of it.
+            biased;
+            // The hub holds its sender as long as this holds the hub.
+            // The view started over with the state as it is now.
+            _ = epoch.changed() => {
+                page = *epoch.borrow_and_update();
+                sent.start_over();
+            }
             changed = states.changed() => {
                 if changed.is_err() {
                     break;
                 }
-            }
-            // The hub holds its sender as long as this holds the hub.
-            // The view started over with the state as it is now.
-            _ = epoch.changed() => {
-                epoch.mark_unchanged();
-                sent.start_over();
             }
         }
     }
