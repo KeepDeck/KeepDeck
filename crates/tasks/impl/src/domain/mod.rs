@@ -7,6 +7,7 @@ pub mod model;
 pub mod refusal;
 pub mod relations;
 pub mod text;
+pub mod view;
 
 #[cfg(test)]
 mod support;
