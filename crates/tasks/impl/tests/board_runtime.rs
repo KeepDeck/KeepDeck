@@ -40,13 +40,22 @@ struct Fake {
     /// `None` panics.
     writes: Mutex<VecDeque<Option<WriteOutcome>>>,
     deletes: Mutex<VecDeque<Result<Deleted, DropFault>>>,
+    /// When set, the next delete waits for its word before it answers.
+    delete_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     generations: Mutex<VecDeque<u64>>,
 }
 
 impl Fake {
     fn new() -> (Arc<Fake>, mpsc::UnboundedReceiver<Call>) {
         let (calls, heard) = mpsc::unbounded_channel();
-        let fake = Fake { calls, loads: Mutex::default(), writes: Mutex::default(), deletes: Mutex::default(), generations: Mutex::default() };
+        let fake = Fake {
+            calls,
+            loads: Mutex::default(),
+            writes: Mutex::default(),
+            deletes: Mutex::default(),
+            delete_gate: Mutex::default(),
+            generations: Mutex::default(),
+        };
         (Arc::new(fake), heard)
     }
 
@@ -83,6 +92,10 @@ impl BoardStore for Fake {
 
     fn delete(&self, _: &str, generation: u64) -> Result<Deleted, DropFault> {
         let _ = self.calls.send(Call::Delete(generation));
+        let gate = self.delete_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         self.deletes.lock().unwrap().pop_front().unwrap_or(Ok(Deleted::Live))
     }
 
@@ -269,6 +282,25 @@ async fn a_write_that_panics_is_an_answer_lost_and_goes_again_the_same_after_a_s
     assert_eq!(written(heard.recv().await), first, "it may have landed: the same id and bytes");
     assert_eq!(Instant::now() - start, SECOND);
     assert_eq!(saved(asked.await.unwrap()), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delete_however_slow_is_waited_for_and_never_told_refused_while_it_may_still_land() {
+    let (fake, mut heard) = Fake::new();
+    let (open, gate) = std::sync::mpsc::channel();
+    *fake.delete_gate.lock().unwrap() = Some(gate);
+    let (_, commands) = started(Arc::clone(&fake), Start::Open);
+    assert_eq!(heard.recv().await, Some(Call::Load(1)));
+    let forgot = tokio::spawn(async move { commands.request(|command| Event::Forget { command }).await });
+    assert_eq!(heard.recv().await, Some(Call::Delete(1)));
+    tokio::time::advance(60 * SECOND).await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!forgot.is_finished(), "no answer while the rows may still go");
+    open.send(()).unwrap();
+    assert_eq!(heard.recv().await, Some(Call::Generation));
+    assert!(matches!(forgot.await.unwrap(), Response::Replied(Forgot::Dropped)));
 }
 
 #[tokio::test(start_paused = true)]

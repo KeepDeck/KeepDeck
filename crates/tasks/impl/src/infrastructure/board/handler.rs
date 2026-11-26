@@ -12,10 +12,12 @@ use keepdeck_fsm_runtime::{supervised, Effects, Events};
 use super::{PendingCommands, PendingReplies};
 use crate::domain::machine::{BoardStore, BoardWrite, DropFault, Effect, Event, LoadFault, Read, WriteOutcome};
 
-/// How long a read, a write or a delete may take before its outcome is
-/// counted as not had. The work itself is not stopped — blocking work
-/// cannot be — and what it still does lands under the store's lock like any
-/// call, found by the next read.
+/// How long a read or a write may take before its outcome is counted as not
+/// had. The work itself is not stopped — blocking work cannot be — and what
+/// it still does lands under the store's lock like any call: a write so
+/// counted is not known, and is sent again or read back; a read is read
+/// again. A delete has no limit: its refusal tells the lifecycle the rows
+/// stay, which a delete still running could make untrue.
 const STEP_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct Handler {
@@ -30,24 +32,28 @@ impl Handler {
         Handler { ws: ws.into(), store, replies, commands }
     }
 
-    /// `call` on the store, off the machine's task: its event, made by
-    /// `event` from what it answered or why it has no answer.
+    /// `call` on the store, off the machine's task, within `limit` if it has
+    /// one: its event, made by `event` from what it answered or why it has
+    /// no answer.
     fn spawn<T: Send + 'static>(
         &self,
         events: &Events<Event>,
+        limit: Option<Duration>,
         call: impl FnOnce(&dyn BoardStore, &str) -> T + Send + 'static,
         event: impl FnOnce(Result<T, String>) -> Event + Send + 'static,
     ) {
         let (store, ws) = (Arc::clone(&self.store), self.ws.clone());
-        events.spawn(async move { Some(event(bounded(move || call(store.as_ref(), &ws)).await)) });
+        events.spawn(async move { Some(event(bounded(limit, move || call(store.as_ref(), &ws)).await)) });
     }
 }
 
-/// `work` under supervision, or why it has no answer: a panic, or the limit.
-async fn bounded<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tokio::time::timeout(STEP_LIMIT, supervised(move || Ok(work())))
-        .await
-        .unwrap_or_else(|_| Err(format!("not done within {} s", STEP_LIMIT.as_secs())))
+/// `work` under supervision, or why it has no answer: a panic, or `limit`.
+async fn bounded<T: Send + 'static>(limit: Option<Duration>, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let work = supervised(move || Ok(work()));
+    match limit {
+        None => work.await,
+        Some(limit) => tokio::time::timeout(limit, work).await.unwrap_or_else(|_| Err(format!("not done within {} s", limit.as_secs()))),
+    }
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -62,11 +68,13 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::Load { generation, attempt } => self.spawn(
                 events,
+                Some(STEP_LIMIT),
                 move |store, ws| store.load(ws, generation),
                 move |read| Event::Loaded { generation, attempt, read: read.unwrap_or_else(|detail| Read::Unreadable(LoadFault::Failed { detail })) },
             ),
             Effect::Reread { generation, attempt } => self.spawn(
                 events,
+                Some(STEP_LIMIT),
                 move |store, ws| store.load(ws, generation),
                 move |read| Event::Reread { generation, attempt, read: read.unwrap_or_else(|detail| Read::Unreadable(LoadFault::Failed { detail })) },
             ),
@@ -74,6 +82,7 @@ impl Effects<Effect, Event> for Handler {
                 let write = BoardWrite { id: id.clone(), generation, board, expected_rev, change };
                 self.spawn(
                     events,
+                    Some(STEP_LIMIT),
                     move |store, ws| store.write(ws, &write),
                     // No answer is not "not written": it may have landed.
                     move |outcome| {
@@ -87,6 +96,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::Drop { generation, attempt } => self.spawn(
                 events,
+                None,
                 move |store, ws| store.delete(ws, generation),
                 move |result| Event::Dropped { generation, attempt, result: result.unwrap_or_else(|detail| Err(DropFault::Failed { detail })) },
             ),
