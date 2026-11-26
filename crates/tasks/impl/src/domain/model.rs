@@ -104,6 +104,14 @@ pub enum TaskKind {
 impl TaskKind {
     pub const ALL: [TaskKind; 2] = [TaskKind::Task, TaskKind::Epic];
 
+    /// The kind as the wire spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskKind::Task => "task",
+            TaskKind::Epic => "epic",
+        }
+    }
+
     /// Whether a task of this kind may stand under an epic — what a
     /// `child-of` link's `from` end must be: work does, an epic does not.
     pub fn can_have_epic(self) -> bool {
@@ -164,6 +172,18 @@ pub enum LogLink {
     CopiedFrom,
     CopiedTo,
     Transferred,
+}
+
+impl From<TaskField> for LogField {
+    fn from(field: TaskField) -> LogField {
+        LogField::Field(field)
+    }
+}
+
+impl From<LogLink> for LogField {
+    fn from(link: LogLink) -> LogField {
+        LogField::Link(link)
+    }
 }
 
 /// One comment on a task's thread.
@@ -531,6 +551,9 @@ mod tests {
         }
         for priority in TaskPriority::ALL {
             assert_eq!(json!(priority.name()), to_value(priority).unwrap());
+        }
+        for kind in TaskKind::ALL {
+            assert_eq!(json!(kind.name()), to_value(kind).unwrap());
         }
     }
 

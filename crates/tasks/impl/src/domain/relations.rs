@@ -153,6 +153,13 @@ impl Board {
         })
     }
 
+    /// Adds `relation` — a copy's record of its source.
+    pub(super) fn link(&mut self, relation: TaskRelation) {
+        let mut relations = self.relations().to_vec();
+        relations.push(relation);
+        self.relink(relations);
+    }
+
     /// Drops the links `drop` picks. Answers whether it picked any.
     fn unlink(&mut self, drop: impl Fn(&Board, &TaskRelation) -> bool) -> bool {
         let kept: Vec<TaskRelation> = self.relations().iter().filter(|link| !drop(self, link)).cloned().collect();

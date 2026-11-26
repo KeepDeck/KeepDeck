@@ -92,8 +92,8 @@ pub(super) fn may_label(actor: &Actor, assignee: Option<&str>) -> bool {
 }
 
 /// One line of a task's log.
-pub(super) fn entry(at: i64, by: &str, field: TaskField, was: Option<String>, now: Option<String>) -> TaskLogEntry {
-    TaskLogEntry { at, from: by.into(), field: LogField::Field(field), was, now }
+pub(super) fn entry(at: i64, by: &str, field: impl Into<LogField>, was: Option<String>, now: Option<String>) -> TaskLogEntry {
+    TaskLogEntry { at, from: by.into(), field: field.into(), was, now }
 }
 
 /// `task` with `entries` added to its log, changed at `at` — the fields the

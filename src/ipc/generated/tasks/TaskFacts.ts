@@ -44,4 +44,8 @@ copiedFrom: CopySource | null,
 /**
  * Its copies on the board.
  */
-copies: Array<string>, };
+copies: Array<string>,
+/**
+ * Whether the person may hand it to another team now.
+ */
+transferable: boolean, };

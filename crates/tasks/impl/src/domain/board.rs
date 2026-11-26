@@ -154,6 +154,14 @@ impl Board {
         order[start..start + len].iter().map(move |&at| &self.relations[at]).filter(move |link| link.kind.known() == Some(kind))
     }
 
+    /// Puts a task just made at the end of the board, under the key the
+    /// counter gave it, and moves the counter on: no key is minted twice.
+    pub(super) fn add(&mut self, task: Arc<Task>) {
+        self.tasks.push(task);
+        self.next_id += 1;
+        self.index = OnceLock::new();
+    }
+
     /// Puts `task` in place of the task that shares its uid; a uid the board
     /// does not hold changes nothing. A task keeps its uid and its key on
     /// its board, so the index stands — unless the key is not the one it

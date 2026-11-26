@@ -16,6 +16,7 @@ use super::family::{epic_candidates, Joining};
 use super::ladder::reachable_statuses;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus};
 use super::relations::Source;
+use super::transfer::transfer_problem;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
 /// brief, earlier briefs, thread and log.
@@ -88,6 +89,8 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
+    /// Whether the person may hand it to another team now.
+    pub transferable: bool,
 }
 
 /// How an epic's tasks stand: how many in each status, and the progress that
@@ -161,6 +164,7 @@ impl Board {
                 Source::Gone => CopySource::Gone,
             }),
             copies: keys(self.copies_of(task)),
+            transferable: transfer_problem(self, task, &Actor::User).is_none(),
         }
     }
 
@@ -270,7 +274,7 @@ mod tests {
                     "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
                     "progress": { "done": 0, "open": 1, "cancelled": 0 }
                 },
-                "copiedFrom": null, "copies": []
+                "copiedFrom": null, "copies": [], "transferable": true
             })
         );
         let work = to_value(b.view(&b.tasks()[1])).unwrap();
@@ -312,6 +316,13 @@ mod tests {
         assert_eq!(b.facts(&b.tasks()[1]).moves, [Backlog, InProgress, Blocked, Review, Done, Cancelled]);
         assert_eq!(b.facts(&b.tasks()[0]).moves, [Backlog, InProgress, Blocked, Review], "an epic with open work does not close");
         assert_eq!(b.facts(&b.tasks()[2]).moves, [Backlog, Todo, InProgress, Blocked, Review, Cancelled]);
+    }
+
+    #[test]
+    fn a_task_is_transferable_while_it_is_open_and_nothing_live_ties_it_to_its_team() {
+        let b = board(vec![task("task-1"), task("task-2"), task("task-3"), Task { status: TaskStatus::Done, ..task("task-4") }], vec![blocks("task-1", "task-2")]);
+        let transferable = |n: usize| b.facts(&b.tasks()[n]).transferable;
+        assert_eq!([0, 1, 2, 3].map(transferable), [false, false, true, false]);
     }
 
     #[test]
