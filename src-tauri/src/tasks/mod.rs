@@ -30,9 +30,11 @@ impl TasksState {
         self.store.as_ref().map_err(Clone::clone)
     }
 
-    /// The store, its absence said as the database's refusal.
+    /// The store, for the database's calls. With no home to hold it, the
+    /// boards never went on: they are off, as they always answered — the
+    /// enable is what says why.
     fn db(&self) -> Result<&TasksStore, StoreError> {
-        self.store.as_ref().map_err(|detail| StoreError::Io { detail: detail.clone() })
+        self.store.as_ref().map_err(|_| StoreError::Off)
     }
 }
 

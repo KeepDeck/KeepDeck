@@ -16,13 +16,14 @@
 pub mod files;
 pub mod ports;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::watch;
 
-use crate::domain::machine::{Deleted, DropFault, Store as Standing, Writable};
+use crate::domain::machine::{Deleted, Store as Standing, Writable};
 use crate::infrastructure::store::{self as db, Applied, ChangeSet, LegacyBoard, MigrationSource, MigrationState, Store, StoreError, StoreStatus, StoredBoard};
 pub use ports::{Claim, ClaimRefusal, ClaimStep, Claimed, Fence, Writer};
 
@@ -47,6 +48,18 @@ pub struct BaseFacts {
     /// A restore or a start over put a file in place whose boards have not
     /// moved in yet: turning the boards off waits for it to close.
     pub recovering: bool,
+}
+
+/// Why a board's rows were not deleted: they stay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteFault {
+    /// Made for another file than the one in place, of `generation`:
+    /// nothing was done.
+    Stale { generation: u64 },
+    /// The root could not be claimed for a delete with no live database.
+    Claim(ClaimRefusal),
+    /// The files or the rows would not go; the world's words as data.
+    Failed { detail: String },
 }
 
 /// Why the boards could not be turned on.
@@ -193,7 +206,10 @@ impl Base {
     /// Turn the boards off: no new lease is had. The database closes with
     /// its last holder — at once, or once a write already in it lands.
     pub fn disable(&self) {
-        lock(&self.0.state).on = None;
+        // Let go outside the lock: closing the last holder's database must
+        // not keep a waiting enable from its patience.
+        let held = lock(&self.0.state).on.take();
+        drop(held);
     }
 
     /// The store held open, while the boards are on.
@@ -209,8 +225,11 @@ impl Base {
         Some(Lease { db, inner: Arc::clone(&self.0) })
     }
 
-    /// `op` on the open store, with no generation asked: the page's calls,
-    /// until the boards' machines take them over.
+    /// `op` on the open store, with no generation asked: the page's reads,
+    /// until the boards' machines take them over. A step that changes what a
+    /// board follows goes through its own method, which changes the base's
+    /// flags with it; whatever `op` does, a file it replaced or damage it met
+    /// is published all the same.
     pub fn with_store<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>) -> StoreResult<T> {
         self.lease()?.run(op)
     }
@@ -238,12 +257,19 @@ impl Base {
         })
     }
 
-    /// The move thrown away: it failed, and the files stay the source.
+    /// The move thrown away: it failed, and the files stay the source. The
+    /// move is over whatever the store answers — one with nothing to throw
+    /// away, or whose throwing away failed, stays pending for the next
+    /// enable to throw away — so the recovery it was for closes.
     pub fn discard(&self) -> StoreResult<()> {
-        self.keep(Store::discard_migration, |state, _| {
+        let lease = self.lease()?;
+        let mut store = lock(&lease.db.store);
+        let result = store.discard_migration();
+        publish(&self.0, &mut store, |state, _| {
             state.move_failed = true;
             state.recovering = false;
-        })
+        });
+        result
     }
 
     pub fn restore(&self, at: i64, now_ms: i64) -> StoreResult<()> {
@@ -285,14 +311,17 @@ impl Base {
         Ok(())
     }
 
-    /// Delete the workspace's board — its rows and its files — under
+    /// Delete the workspace's board — its files, then its rows — under
     /// `generation` when a board asks: through the live database, whatever
     /// the switch says; with none, under a claim taken for it and let go.
     /// Nothing stored is nothing to delete, and nothing is claimed for it.
-    /// The files go whatever the database answers, unless it refused the
-    /// call for another file: then nothing was done.
-    pub fn delete(&self, workspace: &str, generation: Option<u64>) -> Result<Deleted, DropFault> {
-        let failed = |detail: String| DropFault::Failed { detail };
+    ///
+    /// One order for every way: a call made for another file than the one
+    /// in place does nothing at all; the files go first, whatever the
+    /// database would answer; and the rows go last, so a delete refused has
+    /// left the rows — the board — where they were.
+    pub fn delete(&self, workspace: &str, generation: Option<u64>) -> Result<Deleted, DeleteFault> {
+        let failed = |detail: String| DeleteFault::Failed { detail };
         files::require_safe(workspace).map_err(failed)?;
         if let Some(lease) = self.live() {
             return self.delete_live(&lease, workspace, generation);
@@ -306,49 +335,48 @@ impl Base {
             let state = lock(&self.0.state);
             (state.closed.clone(), state.generation)
         };
+        if generation.is_some_and(|generation| generation != known) {
+            return Err(DeleteFault::Stale { generation: known });
+        }
         if closed.is_some_and(|closed| !closed.wait(CLOSING_PATIENCE)) {
             return Err(failed("the task database is still closing".into()));
         }
         let root = &self.0.root;
-        let database = root.join(db::db::DB_FILE).exists();
+        let database = fs::symlink_metadata(root.join(db::db::DB_FILE)).is_ok();
         if !database && !files::stand(root, workspace) {
             return Ok(Deleted::Cold);
         }
-        let _claimed = self.0.claim.claim(root).map_err(|refusal| failed(claim_words(&refusal)))?;
+        let _claimed = self.0.claim.claim(root).map_err(DeleteFault::Claim)?;
+        self.remove_files(workspace).map_err(failed)?;
         if database {
             // Opened as the next enable opens it: a schema this build moves
             // forward is moved forward here.
-            let mut store = Store::open_at(root, known).map_err(|e| failed(e.to_string()))?;
-            let at = match generation {
-                Some(generation) => store.at(generation),
-                None => Ok(&mut store),
-            };
-            if let Err(StoreError::Stale { generation }) = at {
-                return Err(DropFault::Stale { generation });
-            }
-            let rows = at.and_then(|store| store.drop_workspace(workspace));
+            let mut store = Store::open_at(root, known).map_err(|e| kept(workspace, e))?;
+            let rows = store.drop_workspace(workspace);
             store.close();
-            let files = self.remove_files(workspace);
-            rows.map_err(|e| failed(format!("the task database kept the board of {workspace}: {e}")))?;
-            files.map_err(failed)?;
-        } else {
-            self.remove_files(workspace).map_err(failed)?;
+            rows.map_err(|e| kept(workspace, e))?;
         }
         Ok(Deleted::Cold)
     }
 
-    fn delete_live(&self, lease: &Lease, workspace: &str, generation: Option<u64>) -> Result<Deleted, DropFault> {
-        let rows = lease.run(|store| match generation {
-            Some(generation) => store.at(generation)?.drop_workspace(workspace),
-            None => store.drop_workspace(workspace),
+    fn delete_live(&self, lease: &Lease, workspace: &str, generation: Option<u64>) -> Result<Deleted, DeleteFault> {
+        let deleted = lease.run(|store| {
+            let store = match generation {
+                Some(generation) => store.at(generation)?,
+                None => store,
+            };
+            // Under the store's lock, so no write lands between the two.
+            if let Err(detail) = self.remove_files(workspace) {
+                return Ok(Err(detail));
+            }
+            store.drop_workspace(workspace).map(|_| Ok(()))
         });
-        if let Err(StoreError::Stale { generation }) = rows {
-            return Err(DropFault::Stale { generation });
+        match deleted {
+            Ok(Ok(())) => Ok(Deleted::Live),
+            Ok(Err(detail)) => Err(DeleteFault::Failed { detail }),
+            Err(StoreError::Stale { generation }) => Err(DeleteFault::Stale { generation }),
+            Err(error) => Err(kept(workspace, error)),
         }
-        let files = self.remove_files(workspace);
-        rows.map_err(|e| DropFault::Failed { detail: format!("the task database kept the board of {workspace}: {e}") })?;
-        files.map_err(|detail| DropFault::Failed { detail })?;
-        Ok(Deleted::Live)
     }
 
     fn remove_files(&self, workspace: &str) -> Result<(), String> {
@@ -366,12 +394,13 @@ fn new_file(state: &mut State, active: bool) {
 }
 
 impl Lease {
-    /// `op` on the store under its lock; damage it met is published.
+    /// `op` on the store under its lock; a file it replaced, or damage it
+    /// met, is published.
     fn run<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>) -> StoreResult<T> {
         let mut store = lock(&self.db.store);
-        let was = store.unusable().is_some();
+        let was = (store.unusable().is_some(), store.generation());
         let result = op(&mut store);
-        if store.unusable().is_some() != was {
+        if (store.unusable().is_some(), store.generation()) != was {
             publish(&self.inner, &mut store, |_, _| {});
         }
         result
@@ -444,12 +473,9 @@ fn admitted(store: &mut Store, fence: &dyn Fence, writer: &Writer, change: &Chan
     Ok(())
 }
 
-/// A claim refused, as data for whoever is told.
-fn claim_words(refusal: &ClaimRefusal) -> String {
-    match refusal {
-        ClaimRefusal::Held => "the task board is owned by another KeepDeck process".into(),
-        ClaimRefusal::Failed { step, detail } => format!("claiming the task board failed ({step:?}): {detail}"),
-    }
+/// The database refused to delete the rows: they stay.
+fn kept(workspace: &str, error: StoreError) -> DeleteFault {
+    DeleteFault::Failed { detail: format!("the task database kept the board of {workspace}: {error}") }
 }
 
 /// One ticker per database, started when it opens: while the boards are on

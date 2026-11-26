@@ -178,17 +178,73 @@ fn nothing_stored_is_nothing_to_delete_and_nothing_is_claimed_for_it() {
     assert_eq!(base.delete("ws-1", None), Ok(Deleted::Cold));
     assert_eq!(claims.taken.load(Ordering::SeqCst), 0);
     assert!(!base.root().exists(), "no store is made to delete nothing from");
-    assert!(matches!(base.delete("../x", None), Err(DropFault::Failed { .. })), "an unsafe workspace id is refused");
+    assert!(matches!(base.delete("../x", None), Err(DeleteFault::Failed { .. })), "an unsafe workspace id is refused");
 }
 
 #[test]
-fn a_delete_made_for_another_file_does_nothing() {
+fn a_delete_made_for_another_file_does_nothing_live_or_cold() {
+    let (_dir, base, claims) = base();
+    written(&base);
+    let files = files_of(&base, "ws-1");
+    assert_eq!(base.delete("ws-1", Some(7)), Err(DeleteFault::Stale { generation: 1 }));
+    assert!(files.exists());
+    assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some());
+    base.disable();
+    assert_eq!(base.delete("ws-1", Some(7)), Err(DeleteFault::Stale { generation: 1 }), "checked before anything is claimed or opened");
+    assert!(files.exists());
+    assert_eq!(claims.taken.load(Ordering::SeqCst), 1);
+}
+
+/// The workspace's files made so they will not go.
+fn stuck(files: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(files, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+fn unstuck(files: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(files, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_delete_refused_has_left_the_rows_live_or_cold() {
     let (_dir, base, _) = base();
     written(&base);
     let files = files_of(&base, "ws-1");
-    assert_eq!(base.delete("ws-1", Some(7)), Err(DropFault::Stale { generation: 1 }));
-    assert!(files.exists());
-    assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some());
+    stuck(&files);
+    assert!(matches!(base.delete("ws-1", Some(1)), Err(DeleteFault::Failed { .. })));
+    assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some(), "live: the board is still there");
+    base.disable();
+    assert!(matches!(base.delete("ws-1", Some(1)), Err(DeleteFault::Failed { .. })));
+    unstuck(&files);
+    base.enable().unwrap();
+    assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some(), "cold: the board is still there");
+}
+
+#[test]
+fn a_cold_delete_takes_the_files_even_when_the_database_will_not_open() {
+    let (_dir, base, _) = base();
+    std::fs::create_dir_all(base.root().join("tasks.db")).unwrap();
+    let files = files_of(&base, "ws-1");
+    assert!(matches!(base.delete("ws-1", None), Err(DeleteFault::Failed { .. })));
+    assert!(!files.exists());
+}
+
+#[test]
+fn turning_the_boards_off_lets_the_database_close_outside_the_base_s_lock() {
+    let (_dir, base, claims) = base();
+    written(&base);
+    claims.letting_go.store(500, Ordering::SeqCst);
+    let base = Arc::new(base);
+    let off = std::thread::spawn({
+        let base = Arc::clone(&base);
+        move || base.disable()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let asked = std::time::Instant::now();
+    assert_eq!(base.lease().err(), Some(StoreError::Off));
+    assert!(asked.elapsed() < Duration::from_millis(300), "not held behind the closing database");
+    off.join().unwrap();
 }
 
 /// A root whose database is damaged: what a start over is made on.
@@ -244,6 +300,43 @@ fn a_start_over_opens_a_recovery_its_move_closes() {
 }
 
 #[test]
+fn a_recovery_whose_move_fails_closes_though_there_is_nothing_to_throw_away() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    base.start_empty(5).unwrap();
+    assert!(base.facts().borrow().recovering);
+    // The move failed before anything was imported: the store refuses the
+    // throwing away, and the recovery closes all the same.
+    assert!(base.discard().is_err());
+    let facts = base.facts().borrow().clone();
+    assert_eq!((facts.store, facts.recovering), (Standing::Ready { writable: Writable::Failed }, false));
+}
+
+#[test]
+fn a_file_replaced_through_the_open_store_is_published_too() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, base, _) = base();
+    written(&base);
+    let backup = base
+        .with_store(|store| {
+            let job = store.backup_due(1)?.expect("the first backup is due");
+            let taken = job.take()?;
+            store.backup_taken(&job);
+            Ok(taken)
+        })
+        .unwrap();
+    base.disable();
+    damaged(&base);
+    base.enable().unwrap();
+    // A backup that passes its check but does not open for writing: set in
+    // place, the store stays unusable — only its count changed.
+    std::fs::set_permissions(&backup.path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(base.with_store(|store| store.restore_backup(backup.at, 99)).is_err());
+    assert_eq!(base.facts().borrow().generation, 2, "the count never lags what is in place");
+}
+
+#[test]
 fn every_call_refuses_while_off_and_a_panic_under_the_lock_leaves_the_store_usable() {
     let (_dir, base, _) = base();
     assert_eq!(base.legacy_boards().unwrap_err(), StoreError::Off);
@@ -275,6 +368,13 @@ fn a_change_for_a_writer_workspace_or_team_fenced_off_is_refused_and_nothing_lan
     assert_eq!(base.apply(&Gone("team-1"), &lead, &board("r3", "ws-1")), Err(StoreError::Forgotten));
     assert_eq!(base.with_store(|store| store.load_all()).unwrap(), vec![], "nothing landed");
     assert!(base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r4", "ws-1"), 1).is_ok());
+    // A change that names its board only: the board's workspace is the
+    // store's word, and fenced all the same.
+    let mut later = board("r5", "ws-1");
+    later.boards[0].workspace = None;
+    later.boards[0].expected_rev = 1;
+    later.boards[0].tasks[0].key = None;
+    assert_eq!(base.apply(&Gone("ws-1"), &Writer::workspace("ws-2"), &later), Err(StoreError::Forgotten));
 }
 
 #[test]

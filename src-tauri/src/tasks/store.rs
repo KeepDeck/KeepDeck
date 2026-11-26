@@ -7,8 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use keepdeck_tasks::domain::machine::DropFault;
-use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, Enabling, Fence, Writer};
+use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, DeleteFault, Enabling, Fence, Writer};
 use keepdeck_tasks::infrastructure::store::{Applied, ChangeSet, LegacyBoard, Store, StoreError};
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
@@ -65,8 +64,9 @@ impl TasksStore {
     /// off. Idempotent.
     pub fn drop_workspace(&self, workspace_id: &str) -> Result<(), String> {
         self.base.delete(workspace_id, None).map(|_| ()).map_err(|fault| match fault {
-            DropFault::Failed { detail } => detail,
-            DropFault::Stale { generation } => format!("the task database was replaced meanwhile (now of generation {generation})"),
+            DeleteFault::Failed { detail } => detail,
+            DeleteFault::Claim(refusal) => claim_words(self.base.root(), &refusal),
+            DeleteFault::Stale { generation } => format!("the task database was replaced meanwhile (now of generation {generation})"),
         })
     }
 
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn the_lifecycle_gate_fences_a_forgotten_writer_workspace_or_team_and_nothing_lands() {
         let (_dir, store) = enabled_store();
-        store.with_db(|db| db.import(&[], &[]).and_then(|()| db.activate_migration())).unwrap();
+        store.base().import(&[], &[]).and_then(|()| store.base().activate()).unwrap();
         let forget = crate::forgotten::testing::Forget::default();
         let gate = forget.gate();
         let lead = Source { workspace: "ws-1".into(), team: Some("team-a".into()), pane: Some("pane-1".into()) };
@@ -242,7 +242,7 @@ mod tests {
         let (dir, other) = enabled_store();
         put(&dir, "ws-1", "{}");
         let off = TasksStore::new(dir.path().join("tasks"));
-        assert!(off.drop_workspace("ws-1").is_err());
+        assert_eq!(off.drop_workspace("ws-1").unwrap_err(), "task board is owned by another KeepDeck process", "the toggle's own words");
         assert!(dir.path().join("tasks/ws/ws-1").exists());
         drop(other);
     }

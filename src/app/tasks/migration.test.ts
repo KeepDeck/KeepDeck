@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeBoard, encodeBoard, type TaskBoard } from "../../domain/tasks";
 import { board, mintSequence, relation, task } from "../../domain/tasks/testSupport";
 import { countsLost, migrateBoards } from "./migration";
@@ -106,13 +106,24 @@ describe("migrateBoards — every board at once, nothing lost", () => {
     expect(db.boards()[0].workspace).toBeNull();
   });
 
-  it("moves nothing when any board does not read — naming the board and why", async () => {
+  it("moves nothing when any board does not read — naming the board and why, and telling the store the move failed", async () => {
     const db = testDatabase([file("ws-1", encodeBoard(current())), file("ws-2", '{"nextId":1,"tasks":[],"relations":[],"colour":1}')]);
+    const discard = vi.spyOn(db.port, "discard").mockRejectedValue({ code: "invalid", detail: "nothing to throw away" });
     const outcome = await migrateBoards(db.port, deps());
     expect(outcome).toEqual({ kind: "failed", reason: 'ws-2: board.json: a field this KeepDeck does not know — "colour"' });
+    expect(discard).toHaveBeenCalledOnce();
     expect(db.migration()).toBe("none");
     expect(db.boards()).toEqual([]);
     expect(db.legacy()).toHaveLength(2);
+  });
+
+  it("tells the store the move failed when the import is refused", async () => {
+    const db = testDatabase([file("ws-1", encodeBoard(current()))]);
+    vi.spyOn(db.port, "import").mockRejectedValue({ code: "diskFull" });
+    const discard = vi.spyOn(db.port, "discard");
+    const outcome = await migrateBoards(db.port, deps());
+    expect(outcome).toEqual({ kind: "failed", reason: `importing the boards: ${JSON.stringify({ code: "diskFull" })}` });
+    expect(discard).toHaveBeenCalledOnce();
   });
 
   it("throws the whole import away when a file changed while it was moved — the files stay the source", async () => {
