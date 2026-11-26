@@ -148,13 +148,14 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
 
 /// The read did not come back whole: its callers hear "not saved", and the
 /// board tries again after the pause. A write sent again after a lost
-/// outcome may have landed, so it is held and its receipt read again then;
+/// outcome may have landed, so it is held and its receipt read again then —
+/// and every caller behind it waits on that receipt, so all of them hear;
 /// a first send's conflict was its answer, and it goes. An overlay stays
 /// owed.
 fn stop(held: &mut Held, owed: Rereading, code: NotSaved, effects: &mut Vec<Effect>) -> bool {
     let (write, to) = match held.flight.take() {
         Some(flight) if flight.attempt > 0 => {
-            let kept = (flight.id.clone(), flight.to);
+            let kept = (flight.id.clone(), held.rev);
             held.flight = Some(flight);
             kept
         }

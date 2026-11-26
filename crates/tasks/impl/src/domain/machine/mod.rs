@@ -111,10 +111,10 @@ pub struct Unsaved {
     pub rev: u64,
     pub ask: AskId,
     pub op: Op,
-    /// The tasks it named, by the keys it named them by, as uids when it
-    /// was taken: deciding it again follows those tasks, under whatever keys
-    /// they stand then.
-    pub binding: BTreeMap<String, String>,
+    /// What each key it names stood for when it was taken — a task's uid,
+    /// or none — in the order the op names them: deciding it again follows
+    /// those tasks, under whatever keys they stand then.
+    pub binding: Vec<Option<String>>,
     pub actor: Actor,
     pub roster: Vec<String>,
     pub at: i64,

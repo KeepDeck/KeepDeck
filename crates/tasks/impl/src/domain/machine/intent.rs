@@ -1,7 +1,7 @@
 //! An intent: what a caller asks of the board, decided whole on the board as
 //! it stands — all of it, or none (`src/app/tasks/tasksService.ts`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -157,26 +157,36 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
     })
 }
 
-/// Every task `op` names, by the key it names it by, as a uid on `board`
-/// when it is taken: deciding it again follows those tasks, under whatever
-/// keys they stand then.
-pub(super) fn bind(board: &Board, op: &Op) -> BTreeMap<String, String> {
-    let mut binding = BTreeMap::new();
-    let _ = rewrite(op, &mut |key, _| {
-        if let Some(task) = board.find(trimmed(key)) {
-            binding.insert(key.to_string(), task.uid.clone());
-        }
+/// The task `key` names on `board` as the rules read a key naming a `role`:
+/// the task acted on and a blocker taken off by the key exactly as given, a
+/// blocker set and an epic by the key trimmed.
+fn named<'a>(board: &'a Board, key: &str, role: Role) -> Option<&'a Arc<Task>> {
+    match role {
+        Role::Task | Role::Unblocker => board.find(key),
+        Role::Blocker | Role::Epic => board.find(trimmed(key)),
+    }
+}
+
+/// What every key `op` names stood for on `board` when it was taken, in the
+/// order `rewrite` meets them: a task, by its uid, or none. Deciding it again
+/// follows those tasks under whatever keys they stand then.
+pub(super) fn bind(board: &Board, op: &Op) -> Vec<Option<String>> {
+    let mut binding = Vec::new();
+    let _ = rewrite(op, &mut |key, role| {
+        binding.push(named(board, key, role).map(|task| task.uid.clone()));
         Ok(key.to_string())
     });
     binding
 }
 
 /// `op` naming the tasks `binding` bound it to as `board` keys them now. A
-/// task gone is refused as the rules refuse a key that names nothing — but a
-/// blocker taken off that is gone is off already.
-pub(super) fn rebind(board: &Board, op: &Op, binding: &BTreeMap<String, String>) -> Result<Op, Refusal> {
+/// key that named no task when taken names none now either, whatever stands
+/// under it since. A task gone is refused as the rules refuse a key that
+/// names nothing — but a blocker taken off that is gone is off already.
+pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Result<Op, Refusal> {
+    let mut bound = binding.iter();
     rewrite(op, &mut |key, role| {
-        let Some(uid) = binding.get(key) else { return Ok(key.to_string()) };
+        let Some(uid) = bound.next().and_then(Option::as_deref) else { return Ok(String::new()) };
         match (board.by_uid(uid), role) {
             (Some(task), _) => Ok(task.id.clone()),
             (None, Role::Unblocker) => Ok(String::new()),

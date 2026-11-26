@@ -1016,6 +1016,41 @@ fn a_task_an_intent_named_that_is_gone_since_is_not_the_one_under_its_key_now() 
 }
 
 #[test]
+fn a_key_that_named_no_task_when_taken_names_none_when_decided_again() {
+    let state = ready(board(vec![task("task-1"), task("task-2")], vec![blocks("task-2", "task-1")]));
+    let (state, _) = step(&state, ask(1, lead(), change("task-2", vec![TaskChange::Priority { to: TaskPriority::High }])));
+    // Taking off a blocker matches its key exactly: neither names one, and
+    // both change nothing.
+    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::RemoveBlocker { id: " task-2 ".into() }])));
+    let (state, _) = step(&state, ask(3, lead(), change("task-1", vec![TaskChange::RemoveBlocker { id: "task-3".into() }])));
+    assert_eq!(held(&state).rev, 1);
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // Another write made task-3 meanwhile, blocking task-1.
+    let theirs = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-2", "task-1"), blocks("task-3", "task-1")]);
+    let (state, effects) = reread(&state, read_back(theirs, "elsewhere"));
+    assert!(effects.is_empty(), "taken, and waiting for the write");
+    let data = &held(&state).data;
+    let blocked = data.find("task-1").expect("task-1");
+    assert_eq!(data.blockers_of(blocked).iter().map(|blocker| blocker.id.as_str()).collect::<Vec<_>>(), ["task-2", "task-3"], "neither taken off");
+}
+
+#[test]
+fn every_caller_behind_a_held_write_hears_when_its_receipt_cannot_be_read() {
+    let mut state = changed();
+    for attempt in 0..UNKNOWNS_TOLD {
+        state = wrote(&state, WriteOutcome::Unknown).0;
+        state = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt }).0;
+    }
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    let (state, effects) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "behind it".into() }])));
+    assert!(effects.is_empty(), "waits for the receipt");
+    let fault = LoadFault::Failed { detail: "eio".into() };
+    let (state, effects) = reread(&state, Read::Unreadable(fault.clone()));
+    assert_eq!(answers(&effects), [(AskId(2), 2, Some(NotSaved::Unreadable(fault)))], "it waits on that receipt too");
+    assert_eq!((flight(&state).phase, held(&state).unsaved.len()), (Phase::Confirming, 2), "the write held, what was asked behind it kept");
+}
+
+#[test]
 fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_one() {
     let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
     let old = held(&state).reread.expect("the receipt's read");
