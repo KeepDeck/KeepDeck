@@ -19,7 +19,7 @@ import {
   type OpenRead,
 } from "./taskDetailView";
 import { taskByKey } from "./boardView";
-import { editedAt, heldAt, type TaskEdit } from "./published.test-support";
+import { LAST_LIFE, heldAt } from "./published.test-support";
 import { FIELD_WORDS, POOL_CHOICE } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -31,9 +31,8 @@ const TEAMS = [
 ];
 
 /** How a test opens a task: what was read of it beyond the board's own
- * details, tasks edited by hand, and the panel's own inputs. */
+ * details, and the panel's own inputs. */
 interface Opening extends Partial<OpenRead> {
-  edits?: Record<string, TaskEdit>;
   artifacts?: readonly ArtifactRef[];
   activityOpen?: boolean;
   teams?: readonly { id: string; name: string }[];
@@ -42,13 +41,16 @@ interface Opening extends Partial<OpenRead> {
 /** The task `key` at `(life, version)` opened: its details as the board
  * read them then, unless the opening reads others. */
 function opened(life: number, version: number, key: string, opening: Opening = {}) {
-  const { edits, artifacts = [], activityOpen = false, teams = TEAMS, ...read } = opening;
-  const { board } = edits === undefined ? heldAt(life, version) : editedAt(life, version, edits);
+  const { artifacts = [], activityOpen = false, teams = TEAMS, ...read } = opening;
+  const { board } = heldAt(life, version);
   const view = present(taskByKey(board, key), `${key} at ${life}@${version}`);
   const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
   const open: OpenRead = { details: task, links: null, candidates: {}, refused: null, ...read };
   return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, artifacts, activityOpen, teams) };
 }
+
+/** The task `key` opened at the last life's end (`LAST_LIFE`). */
+const lastOpened = (key: string, opening: Opening = {}) => opened(LAST_LIFE.life, LAST_LIFE.version, key, opening);
 
 /** Task-1 at 1@9 opened, with `fields` of its details in place of what the
  * board read: a log or a thread no published life holds. */
@@ -163,13 +165,14 @@ describe("task panel and form words and classes", () => {
   });
 
   it("the form and the panel share one pool line and one set of field names", () => {
-    const { panel } = opened(1, 9, "task-1", { edits: { "task-1": { head: { artifacts: ["kd-a"] } } }, artifacts: [{ id: "kd-a", title: "A" }] });
+    // The last life: task-5 carries the artifact kd-tasks.
+    const { panel } = lastOpened("task-5", { artifacts: [{ id: "kd-tasks", title: "KeepDeck Tasks" }] });
     expect(newTaskFormViewOf(["lead"], heldAt(1, 9).board, "team-1", null).assigneeOptions[0]).toBe(POOL_CHOICE);
     // The same words, with the pool's mark beside them.
     expect(panel.assigneeOptions[0]).toEqual(POOL_CHOICE);
     expect(FIELD_WORDS).toEqual({ title: "Title", brief: "Brief", status: "Status", priority: "Priority", assignee: "Assignee", kind: "Type", epic: "Epic" });
     // The detach tooltip and its accessible label say the same word.
-    expect(panel.artifacts[0].detachLabel).toBe(`${TASK_DETAIL_WORDS.detach} kd-a`);
+    expect(panel.artifacts[0].detachLabel).toBe(`${TASK_DETAIL_WORDS.detach} kd-tasks`);
     // Beside its word, the ring is a picture only — the word names it.
     expect(panel.statusOptions[0].ring).toEqual({ ...statusRing(panel.statusOptions[0].value), decorative: true });
   });
@@ -243,8 +246,9 @@ describe("the panel's status, its words and its people", () => {
   it("says a task with no brief has the title alone, and keeps an off-roster assignee choosable", () => {
     // Life 1 at 3: task-1, made with no brief.
     expect(opened(1, 3, "task-1").panel.bodyEmpty).toBe("No brief — the title is all there is");
-    const assigned = opened(1, 9, "task-1", { edits: { "task-1": { head: { assignee: "tester-1" } } } }).panel;
-    expect(assigned.assigneeOptions.map((o) => o.value)).toContain("tester-1");
+    // The last life: task-5 is held by tester-1, whom the roster does not name.
+    expect(ROSTER).not.toContain("tester-1");
+    expect(lastOpened("task-5").panel.assigneeOptions.map((o) => o.value)).toContain("tester-1");
   });
 });
 
@@ -258,6 +262,21 @@ describe("the panel of an epic and its tasks", () => {
     expect(panel.palette("epic-task").sections[0].items.map((item) => item.value)).toEqual(["task-4"]);
     // With no task the board would let in, no Add an existing task.
     expect(opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: false } }).panel.epic?.addExisting).toBeNull();
+    // The last life: under the epic task-1, the urgent task-9 first, then
+    // task-2, held by impl-1.
+    expect(lastOpened("task-1").panel.epic?.tasks.map((t) => [t.id, t.assignee])).toEqual([
+      ["task-9", "unassigned"],
+      ["task-2", "impl-1"],
+    ]);
+  });
+
+  it("a closed epic takes no new task, and its tasks are not reopened under it", () => {
+    // The last life: the epic task-7, done with task-8 under it.
+    expect(lastOpened("task-7").panel.epic?.addNew).toBeNull();
+    expect(lastOpened("task-1").panel.epic?.addNew).toBe("New task in the epic");
+    const under = lastOpened("task-8").panel;
+    expect(under.statusOptions.filter((o) => o.disabled).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
+    expect(under.statusNote).toBe("The epic task-7 is closed — reopen it first");
   });
 
   it("an epic with no tasks says so", () => {
@@ -317,8 +336,8 @@ describe("the panel's artifacts and labels", () => {
       { id: "kd-tasks", title: "KeepDeck Tasks" },
       { id: "kd-tasks-ui", title: "UI prototypes" },
     ];
-    const edits = { "task-1": { head: { artifacts: ["kd-tasks", "gone"] } } };
-    const { panel } = opened(1, 5, "task-1", { edits, artifacts: registry });
+    // The last life: task-5 carries kd-tasks and gone.
+    const { panel } = lastOpened("task-5", { artifacts: registry });
     expect(panel.artifacts).toEqual([
       { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, openTitle: "Open in the browser — kd-tasks", detachLabel: "Detach kd-tasks" },
       { slug: "gone", title: "gone", known: false, openTitle: "No longer published — gone", detachLabel: "Detach gone" },
@@ -328,7 +347,7 @@ describe("the panel's artifacts and labels", () => {
       { title: TASK_DETAIL_WORDS.artifactsSection, items: [{ value: "kd-tasks-ui", label: "UI prototypes", hint: "kd-tasks-ui" }] },
     ]);
     expect(panel.attachEmpty).toBeNull();
-    const none = opened(1, 5, "task-1", { edits, artifacts: [] }).panel;
+    const none = lastOpened("task-5", { artifacts: [] }).panel;
     expect(none.attachEmpty?.title).toContain("Nothing published");
     expect(none.attachEmpty?.text).toBe("none");
   });
@@ -340,9 +359,13 @@ describe("the panel's artifacts and labels", () => {
     expect(labelled.labelOptions).toEqual([]);
     expect(labelled.labelsFull).toBeNull();
     expect(opened(1, 11, "task-2").panel.labelOptions).toEqual(["docs"]);
-    const cap = heldAt(1, 11).board.facts.caps.labels;
-    const full = Array.from({ length: cap }, (_, i) => `l${i}`);
-    expect(opened(1, 11, "task-1", { edits: { "task-1": { head: { labels: full } } } }).panel.labelsFull).toBe(TASK_DETAIL_WORDS.labelsFull(cap));
+    // The last life: team-1 has docs and site; team-2's task-6 carries five
+    // labels — as many as a task may — none of them team-1's to offer.
+    expect(lastOpened("task-2").panel.labelOptions).toEqual(["site"]);
+    const cap = heldAt(LAST_LIFE.life, LAST_LIFE.version).board.facts.caps.labels;
+    const full = lastOpened("task-6").panel;
+    expect(full.labels).toHaveLength(cap);
+    expect(full.labelsFull).toBe(TASK_DETAIL_WORDS.labelsFull(cap));
   });
 });
 
@@ -424,10 +447,14 @@ describe("the open task's menu", () => {
   });
 
   it("warns, in the transfer's confirm, who is working on what stops — and nothing for work not under way", () => {
-    // Life 3 at 6: task-1 in progress, here with impl-1.
-    const working = opened(3, 6, "task-1", { edits: { "task-1": { head: { assignee: "impl-1" } } } }).panel;
-    expect(working.transfer.confirm("web")).toContain("It is in progress with impl-1 — that work stops here.");
+    // The last life: task-4 is blocked, held by impl-1.
+    expect(lastOpened("task-4").panel.transfer.confirm("web")).toContain("It is blocked with impl-1 — that work stops here.");
     expect(opened(1, 9, "task-1").panel.transfer.confirm("web")).not.toContain("stops");
+  });
+
+  it("says where a copy of a parked task lands: in the backlog", () => {
+    // The last life: task-5 is parked.
+    expect(lastOpened("task-5").panel.duplicate.message).toContain("in Backlog");
   });
 
   it("holds back what the board refuses, and a second copy while one is on its way — only that", () => {

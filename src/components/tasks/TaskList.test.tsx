@@ -6,7 +6,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { IDLE, NO_QUERY, listViewOf } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
-import { editedAt, heldAt } from "../../presentation/tasks/published.test-support";
+import { heldAt, teamAt } from "../../presentation/tasks/published.test-support";
 import { TaskList } from "./TaskList";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
@@ -27,8 +27,8 @@ afterEach(() => {
 });
 
 /** Life 1 at 11 — task-1 "Write the whole brief", labelled docs, and
- * task-2 "Review the brief", waiting on it — with task-2 blocked. */
-const waiting = () => editedAt(1, 11, { "task-2": { head: { status: "blocked" } } });
+ * task-2 "Review the brief", waiting on it, both to do. */
+const waiting = () => teamAt(1, 11);
 
 /** The list of team-1's `tasks`, drawn. */
 function drawn(
@@ -62,14 +62,14 @@ describe("TaskList", () => {
   it("draws a heading per status and a line per task, with its labels and what holds it", () => {
     drawn(waiting(), {}, "task-1");
     const rows = [...host.querySelectorAll<HTMLElement>(".tasks__row")];
-    expect(rows.map((r) => r.querySelector(".tasks__row-title")?.textContent)).toEqual(["Review the brief", "Write the whole brief"]);
+    expect(rows.map((r) => r.querySelector(".tasks__row-title")?.textContent)).toEqual(["Write the whole brief", "Review the brief"]);
     // With no epic about them, every row leads with its gutter, empty: no fold, no guide.
     expect(rows.map((r) => r.firstElementChild?.className)).toEqual(["tasks__row-lead", "tasks__row-lead"]);
     expect(rows.some((r) => r.querySelector(".tasks__row-fold, .tasks__row-lead--guide"))).toBe(false);
-    expect(rows[1].querySelector(".kd-tag")?.textContent).toBe("docs");
-    expect(rows[0].querySelector(".tasks__tag--blocking")?.textContent).toBe("task-1");
-    expect(rows[0].querySelector(".tasks__row-who")?.textContent).toBe("unassigned");
-    expect(rows[1].querySelector(".tasks__row-open")?.getAttribute("aria-pressed")).toBe("true");
+    expect(rows[0].querySelector(".kd-tag")?.textContent).toBe("docs");
+    expect(rows[1].querySelector(".tasks__tag--blocking")?.textContent).toBe("task-1");
+    expect(rows[1].querySelector(".tasks__row-who")?.textContent).toBe("unassigned");
+    expect(rows[0].querySelector(".tasks__row-open")?.getAttribute("aria-pressed")).toBe("true");
     // The pinned heading names the group of the first row in view.
     expect(host.querySelector(".tasks__list-pinned .tasks__group-label")?.textContent).toBe("Blocked");
   });
@@ -79,7 +79,7 @@ describe("TaskList", () => {
     const onFold = vi.fn();
     const onLabel = vi.fn();
     drawn(waiting(), { onSelect, onFold, onLabel });
-    act(() => present(host.querySelector<HTMLButtonElement>(".tasks__row-open"), "element \".tasks__row-open\"").click());
+    act(() => present(host.querySelectorAll<HTMLButtonElement>(".tasks__row-open")[1], "the second row's control").click());
     expect(onSelect).toHaveBeenCalledWith("task-2");
     // A label narrows the view; a blocker opens the task that holds it.
     act(() => present(host.querySelector<HTMLButtonElement>(".tasks__row .kd-tag:not(.kd-tag--outline)"), "element \".tasks__row .kd-tag:not(.kd-tag--outline)\"").click());

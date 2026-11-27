@@ -200,7 +200,7 @@ async fn a_page_subscribed_is_heeded_before_a_state_that_came_with_it() {
     }
 }
 
-/// The board's every state through three lives — each one the machine's own,
+/// The board's every state through four lives — each one the machine's own,
 /// stepped by its own events — and what the page is told of each, as one
 /// channel hears it: the page's feed is tested on these (task-1039).
 struct Lives {
@@ -394,7 +394,66 @@ impl Lives {
         third.push(state.clone());
         let saved = step(&state, wrote(&flight_of(&state), WriteOutcome::Applied { store_rev: 20 }));
         third.push(saved);
-        Lives { lives: vec![first, second, third] }
+
+        // A fourth life, on a board of its own making: the shapes the views
+        // lay out that the first three never reach — work parked, blocked
+        // and cancelled; a task waiting on two, one of them let go; work held
+        // by a role under an epic; a second epic, closed with its work; a
+        // second team's labels, as many as a task may carry; artifacts
+        // attached; a holder the page's roster does not name; and blocked
+        // work held by a role.
+        let fourth_opened = State::start(Start::Open, "ws-1", 4, "run-1", facts());
+        let fourth_ready = step(&fourth_opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Nothing });
+        let mut fourth = vec![fourth_opened, fourth_ready];
+        let asked = |n: u64, op: Op| {
+            let roster = vec!["lead".to_string(), "impl-1".to_string(), "tester-1".to_string()];
+            Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster, op, at: 2_000 + n as i64 * 10 }))
+        };
+        let on_team_1 = |title: &str| NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() };
+        let made = [
+            ("uid-plan", NewTask { kind: Some("epic".into()), ..on_team_1("Plan the release") }),
+            ("uid-notes", NewTask { parent: Some("task-1".into()), assignee: Some("impl-1".into()), labels: Some(vec!["docs".into()]), ..on_team_1("Draft the notes") }),
+            ("uid-links", on_team_1("Check the links")),
+            (
+                "uid-publish",
+                NewTask { blocked_by: Some(vec!["task-2".into(), "task-3".into()]), assignee: Some("impl-1".into()), ..on_team_1("Publish the notes") },
+            ),
+            (
+                "uid-next",
+                NewTask {
+                    status: Some("backlog".into()),
+                    assignee: Some("tester-1".into()),
+                    artifacts: Some(vec!["kd-tasks".into(), "gone".into()]),
+                    ..on_team_1("Sketch what comes next")
+                },
+            ),
+            (
+                "uid-translate",
+                NewTask {
+                    team_id: Some("team-2".into()),
+                    labels: Some(["i18n", "fr", "de", "es", "it"].map(String::from).to_vec()),
+                    ..on_team_1("Translate the docs")
+                },
+            ),
+            ("uid-retire", NewTask { kind: Some("epic".into()), labels: Some(vec!["site".into()]), ..on_team_1("Retire the old site") }),
+            ("uid-archive", NewTask { parent: Some("task-7".into()), assignee: Some("impl-1".into()), ..on_team_1("Archive the pages") }),
+            // Urgent work under the first epic, made last: first in the queue.
+            ("uid-date", NewTask { parent: Some("task-1".into()), priority: Some(TaskPriority::High), ..on_team_1("Fix the release date") }),
+        ];
+        let mut n = 0;
+        let mut rev = 20;
+        for (uid, task) in made {
+            (n, rev) = (n + 1, rev + 1);
+            taken_and_saved(&mut fourth, asked(n, Op::Create { task, uid: uid.into() }), rev);
+        }
+        // The second epic closed with its work; one of the tasks task-4 waits
+        // on let go; task-4 itself blocked, its work held by its role.
+        let moved = [("task-8", TaskStatus::Done), ("task-7", TaskStatus::Done), ("task-3", TaskStatus::Cancelled), ("task-4", TaskStatus::Blocked)];
+        for (id, to) in moved {
+            (n, rev) = (n + 1, rev + 1);
+            taken_and_saved(&mut fourth, asked(n, Op::Change { id: id.into(), changes: vec![TaskChange::Status { to }] }), rev);
+        }
+        Lives { lives: vec![first, second, third, fourth] }
     }
 
     /// What one channel hears of every life: each state as the publisher
@@ -449,25 +508,28 @@ impl Lives {
 fn the_feed_s_examples_are_written_beside_the_exported_types() {
     let lives = Lives::record();
     let heard = lives.heard();
-    assert!(matches!(heard.last(), Some(Published::Gone { life: 3, .. })), "each life ends with its Gone");
-    let typed = |name: &str, doc: &str, ty: &str, value: serde_json::Value| {
-        format!("/** {doc} */\nexport const {name}: {ty} = {};\n", serde_json::to_string_pretty(&value).expect("json"))
+    assert!(matches!(heard.last(), Some(Published::Gone { life: 4, .. })), "each life ends with its Gone");
+    // One entry a line: the file stays small, and a change to one state is
+    // a change to its own lines.
+    let typed = |name: &str, doc: &str, ty: &str, entries: Vec<serde_json::Value>| {
+        let lines: Vec<String> = entries.iter().map(|entry| format!("  {}", serde_json::to_string(entry).expect("json"))).collect();
+        format!("/** {doc} */\nexport const {name}: {ty} = [\n{}\n];\n", lines.join(",\n"))
     };
     let text = [
         "// Written by the tasks crate's test `the_feed_s_examples_are_written_beside_the_exported_types`. Do not edit.\n".to_string(),
         "import type { Published } from \"./Published\";\nimport type { TaskDetails } from \"./TaskDetails\";\n".to_string(),
-        typed("heard", "What one channel heard of three lives of one board: every state of each, as its publisher sent it.", "Published[]", serde_json::json!(heard)),
         typed(
-            "fresh",
-            "What a page subscribing at each state would be shown first: the board whole.",
-            "{ life: number; version: number; board: Published }[]",
-            serde_json::json!(lives.fresh()),
+            "heard",
+            "What one channel heard of four lives of one board: every state of each, as its publisher sent it.",
+            "Published[]",
+            heard.iter().map(|message| serde_json::json!(message)).collect(),
         ),
+        typed("fresh", "What a page subscribing at each state would be shown first: the board whole.", "{ life: number; version: number; board: Published }[]", lives.fresh()),
         typed(
             "details",
             "Each task's details as the page reads them at each state that holds the board.",
             "{ life: number; version: number; task: TaskDetails }[]",
-            serde_json::json!(lives.details()),
+            lives.details(),
         ),
     ]
     .join("\n");

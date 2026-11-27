@@ -3,7 +3,7 @@ import type { EpicProgress } from "../../ipc/generated/tasks/EpicProgress";
 import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
 import { epicMarkOf, statusRing, taskRowViewOf } from "./taskRowView";
 import { taskByKey, type HeldBoard } from "./boardView";
-import { editedAt, heldAt } from "./published.test-support";
+import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const NOW = 100_000;
@@ -50,14 +50,20 @@ describe("a row's own fields", () => {
       ring: { fill: 0, tone: "none", barred: false, label: "To do" },
     });
     expect(row(board, "task-4")).toMatchObject({ priority: null, labels: ["docs"] });
-    expect(row(editedAt(3, 13, { "task-7": { head: { assignee: "impl-1" } } }).board, "task-7").assignee).toBe("impl-1");
+    // The last life: task-4 is held by impl-1, blocked.
+    const { board: last } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    expect(row(last, "task-4")).toMatchObject({ assignee: "impl-1", tone: "failed", ring: { barred: true } });
+    expect(row(last, "task-3")).toMatchObject({ cancelled: true });
   });
 
-  it("strikes a blocker the board no longer calls open: it holds nothing", () => {
-    // Life 1 at 11: task-2 waits on task-1 — here, done.
-    const { board } = editedAt(1, 11, { "task-1": { head: { status: "done" } } });
-    expect(row(board, "task-2").blockerChips).toEqual([{ id: "task-1", text: "task-1 · done", resolved: true, className: "kd-tag kd-tag--outline tasks__tag--resolved" }]);
-    expect(row(board, "task-1").blockerChips).toEqual([]);
+  it("names every blocker, a standing one in the failed hue, one the board no longer calls open struck", () => {
+    // The last life: task-4 waits on task-2, to do, and task-3, cancelled.
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    expect(row(board, "task-4").blockerChips).toEqual([
+      { id: "task-2", text: "task-2 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking" },
+      { id: "task-3", text: "task-3 · cancelled", resolved: true, className: "kd-tag kd-tag--outline tasks__tag--resolved" },
+    ]);
+    expect(row(board, "task-2").blockerChips).toEqual([]);
   });
 });
 
