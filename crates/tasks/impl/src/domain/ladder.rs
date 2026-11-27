@@ -133,3 +133,38 @@ pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<Task
     }
     TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(board, task, to, actor).is_ok()).collect()
 }
+
+#[cfg(test)]
+mod written {
+    use super::WORKER_STEPS;
+    use crate::domain::model::TaskStatus;
+
+    /// The statuses and the assignee's own steps, written beside the exported
+    /// types for the agents' commands to word their arguments by. It is only
+    /// written when it changed, so the generated folder's drift check
+    /// covers it.
+    #[test]
+    fn the_ladder_is_written_beside_the_exported_types() {
+        let name = |status: TaskStatus| serde_json::to_string(&status).expect("a status");
+        let statuses = TaskStatus::ALL.map(name).join(", ");
+        let steps = WORKER_STEPS.map(|(from, to)| format!("[{}, {}]", name(from), name(to))).join(", ");
+        let text = [
+            "// Written by the tasks crate's test `the_ladder_is_written_beside_the_exported_types`. Do not edit.".to_string(),
+            "import type { TaskStatus } from \"./TaskStatus\";".to_string(),
+            String::new(),
+            "/** Every status, in ladder order. */".to_string(),
+            format!("export const TASK_STATUSES: readonly TaskStatus[] = [{statuses}];"),
+            String::new(),
+            "/** The assignee's own steps: the lead's and the person's too. */".to_string(),
+            format!("export const WORKER_STEPS: readonly (readonly [TaskStatus, TaskStatus])[] = [{steps}];"),
+            String::new(),
+        ]
+        .join("\n");
+        let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("tasks");
+        let file = dir.join("ladder.ts");
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            std::fs::create_dir_all(&dir).expect("the folder");
+            std::fs::write(&file, text).expect("written");
+        }
+    }
+}

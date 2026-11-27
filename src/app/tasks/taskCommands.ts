@@ -46,9 +46,6 @@ import {
   isTaskId,
   isTaskKind,
   isTaskPriority,
-  TASK_STATUSES,
-  WORKER_STEPS,
-  isTaskStatus,
   issuable,
   normalizeLabel,
   countByStatus,
@@ -63,6 +60,7 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from "../../domain/tasks";
+import { TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { agentCaller } from "./boardCaller";
 import { notCarriedText, refusalText } from "./refusalText";
 import type { TaskResult, TasksService } from "./tasksService";
@@ -139,6 +137,9 @@ function priorityArg(args: CommandArgs): TaskPriority | undefined {
   if (!isTaskPriority(value)) throw new Error(`priority must be high, normal or low, not "${value}"`);
   return value;
 }
+
+/** Whether an argument is a status word, as the ladder spells it. */
+const isTaskStatus = (value: string): value is TaskStatus => isOneOf(TASK_STATUSES, value);
 
 function statusArg(args: CommandArgs): TaskStatus | undefined {
   const value = str(args, "status");

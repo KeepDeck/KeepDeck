@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCommandRegistry, type CommandArgs, type CommandSource, type RawArgs } from "../../domain/commands";
 import type { WriteSource } from "../../domain/lifecycle";
-import { WORKER_STEPS } from "../../domain/tasks";
+import { WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { STATUS_ARG, registerTaskCommands } from "./taskCommands";
 import { createTasksService } from "./tasksService";
 import { NO_PANE, fakeStore, from, teamedWorkspaces } from "./testSupport";
