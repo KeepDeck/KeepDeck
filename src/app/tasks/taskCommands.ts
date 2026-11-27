@@ -61,6 +61,7 @@ import {
   type TaskStatus,
 } from "../../domain/tasks";
 import { TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { BEING_CLOSED_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
 import { agentCaller } from "./boardCaller";
 import { notCarriedText, refusalText } from "./refusalText";
 import type { TaskResult, TasksService } from "./tasksService";
@@ -80,7 +81,6 @@ const NOT_AN_AGENT =
 
 /** A call from a pane the lifecycle is closing: the board takes nothing
  * from it, so nothing it writes outlives the close. */
-const BEING_CLOSED = "this agent is being closed, so the board takes nothing from it";
 
 /** Who is calling, placed on the deck: its workspace, its team and the
  * actor the domain judges it as. */
@@ -96,7 +96,7 @@ function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   if (!sender) throw new Error(NOT_AN_AGENT);
   const placed = agentCaller(deps.workspaces(), sender.paneId);
   if (!placed) throw new Error(NOT_AN_AGENT);
-  if (deps.forgotten(placed.source)) throw new Error(BEING_CLOSED);
+  if (deps.forgotten(placed.source)) throw new Error(BEING_CLOSED_WORDS);
   return { workspace: placed.workspace, team: placed.team, role: placed.pane.team?.role, actor: placed.actor };
 }
 
@@ -256,7 +256,7 @@ async function boardOf(deps: TaskCommandDeps, workspaceId: string): Promise<Task
   if (state.kind === "unreadable") {
     throw new Error(refusalText({ kind: "board-unreadable", error: state.error }));
   }
-  if (state.kind !== "ready") throw new Error("the board is still loading — ask again");
+  if (state.kind !== "ready") throw new Error(boardRefusalWords({ kind: "loading" }));
   return state.board;
 }
 

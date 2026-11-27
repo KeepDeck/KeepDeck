@@ -4,6 +4,7 @@ import type { Workspace } from "../../domain/deck";
 import { leadRole } from "../../domain/mail";
 import type { DecodeFault, NotCarried } from "../../domain/tasks";
 import { blockerLinkWords, openWorkWords } from "../../presentation/tasks/words";
+import { TASKS_OFF_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
 import type { TaskProblem, UnsavedBoard } from "./tasksService";
 
 /** Why an Off was refused: the boards the store would have closed over
@@ -71,7 +72,7 @@ export function migrationRefusalText(outcome: Exclude<MigrationOutcome, { kind: 
 export function storeErrorText(error: StoreError): string {
   switch (error.code) {
     case "off":
-      return "the task board is off — turn Tasks on first";
+      return TASKS_OFF_WORDS;
     case "busy":
       return "another program has the task database open — try again once it lets go";
     case "diskFull":
@@ -185,9 +186,8 @@ export function refusalText(refusal: TaskProblem): string {
     case "board-unreadable":
       return `the board file could not be read and is not written to until fixed: ${refusal.error}`;
     case "unknown-task":
-      return `no such task: ${refusal.id}`;
     case "unknown-team":
-      return `no team "${refusal.team}" in this workspace to hand it to`;
+      return boardRefusalWords(refusal);
     case "transfer-closed":
       return `a ${refusal.status} task has nothing left to hand over — duplicate it to start the work again elsewhere`;
     case "transfer-same-team":
