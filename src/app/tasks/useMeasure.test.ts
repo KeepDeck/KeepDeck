@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { log } from "../../ipc/log";
 import { useMeasure } from "./useMeasure";
 
 let host: HTMLDivElement;
@@ -20,8 +21,8 @@ const asked: { text: string; answer: (kept: number) => void }[] = [];
 const measure = (text: string) => new Promise<number>((resolve) => asked.push({ text, answer: resolve }));
 
 let shown: number | null = null;
-function Probe({ text }: { text: string }) {
-  shown = useMeasure(text, measure);
+function Probe({ text, door = measure }: { text: string; door?: (text: string) => Promise<number> }) {
+  shown = useMeasure(text, door);
   return null;
 }
 const type = (text: string) => act(() => root.render(createElement(Probe, { text })));
@@ -59,5 +60,25 @@ describe("useMeasure", () => {
     asked[1].answer(2);
     await settle();
     expect(shown).toBe(2);
+  });
+
+  it("keeps the answer shown when a measure fails, and says so in the log", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    type("a");
+    asked[0].answer(1);
+    await settle();
+    act(() => root.render(createElement(Probe, { text: "ab", door: () => Promise.reject(new Error("the board is off")) })));
+    await settle();
+    expect(shown).toBe(1);
+    expect(warn).toHaveBeenCalledWith("web:tasks", "the text was not measured — the board is off");
+  });
+
+  it("asks through the door the latest render handed it", () => {
+    const other: string[] = [];
+    type("a");
+    act(() => root.render(createElement(Probe, { text: "ab", door: (text) => (other.push(text), new Promise<number>(() => {})) })));
+    expect(asked.map((ask) => ask.text)).toEqual(["a"]);
+    expect(other).toEqual(["ab"]);
   });
 });

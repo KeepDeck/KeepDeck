@@ -13,9 +13,13 @@ import { log } from "../../ipc/log";
 export function useMeasure<T>(text: string, measure: (text: string) => Promise<T>): T | null {
   const [measured, setMeasured] = useState<T | null>(null);
   // The board's door as the caller hands it, which may be a new function
-  // each render: the text alone says when to ask again.
+  // each render: the text alone says when to ask again. Taken once a render
+  // is committed, before the ask below runs, so a render never kept leaves
+  // no door behind.
   const door = useRef(measure);
-  door.current = measure;
+  useEffect(() => {
+    door.current = measure;
+  });
   useEffect(() => {
     let current = true;
     door.current(text).then(

@@ -8,6 +8,8 @@ describe("the changes a person's act asks the board for", () => {
     const task = { artifacts: ["art-1"] };
     expect(attachArtifact(task, "art-2")).toEqual({ kind: "artifacts", to: ["art-1", "art-2"] });
     expect(detachArtifact(task, "art-1")).toEqual({ kind: "artifacts", to: [] });
+    // Asked, not decided: the board says what a slug attached twice comes to.
+    expect(attachArtifact(task, "art-1")).toEqual({ kind: "artifacts", to: ["art-1", "art-1"] });
   });
 
   it("put a label on and take it off, and a blocker likewise, as asked", () => {
