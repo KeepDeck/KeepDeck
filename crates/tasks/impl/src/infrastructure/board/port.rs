@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::wire;
 use crate::domain::machine::{BoardStore, BoardWrite, Deleted, DropFault, LoadFault, Read, ReadFailure, WriteOutcome, WriteRefusal};
 use crate::infrastructure::base::{Base, DeleteFault, Fence, Lease};
-use crate::infrastructure::store::{Applied, BoardRev, StoreError};
+use crate::infrastructure::store::{Applied, StoreError};
 
 pub struct StorePort {
     base: Base,
@@ -44,7 +44,7 @@ impl BoardStore for StorePort {
     fn write(&self, ws: &str, write: &BoardWrite) -> WriteOutcome {
         let Some(lease) = &self.lease else { return WriteOutcome::Refused(WriteRefusal::Off) };
         match lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation) {
-            Ok(Applied::Applied { revs } | Applied::AlreadyApplied { revs }) => WriteOutcome::Applied { store_rev: rev_of(&revs, &write.board) },
+            Ok(Applied::Applied { rev } | Applied::AlreadyApplied { rev }) => WriteOutcome::Applied { store_rev: rev },
             Err(error) => write_refused(error),
         }
     }
@@ -63,11 +63,6 @@ impl BoardStore for StorePort {
     fn generation(&self) -> u64 {
         self.base.generation()
     }
-}
-
-/// The board's revision a write landed at.
-fn rev_of(revs: &[BoardRev], board: &str) -> i64 {
-    revs.iter().find(|rev| rev.board == board).or(revs.first()).map_or(0, |rev| rev.rev)
 }
 
 /// A read the store refused, as the machine reads it.

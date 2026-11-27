@@ -38,7 +38,7 @@ fn board(request: &str, workspace: &str) -> ChangeSet {
     };
     let change = BoardChange {
         board: format!("b-{workspace}"),
-        workspace: Some(workspace.into()),
+        workspace: workspace.into(),
         expected_rev: 0,
         next_id: 2,
         tasks: vec![task],
@@ -46,7 +46,7 @@ fn board(request: &str, workspace: &str) -> ChangeSet {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    ChangeSet { request_id: request.into(), boards: vec![change] }
+    ChangeSet { request_id: request.into(), board: change }
 }
 
 /// A board file of `workspace`, as a build before the database wrote it.
@@ -65,8 +65,8 @@ fn a_lease_held_when_the_boards_go_off_keeps_the_database_open_for_its_write() {
     base.retire();
     assert_eq!(base.lease().err(), Some(StoreError::Off), "no new lease");
     let mut later = board("r2", "ws-1");
-    later.boards[0].expected_rev = 1;
-    later.boards[0].tasks[0].key = None;
+    later.board.expected_rev = 1;
+    later.board.tasks[0].key = None;
     let landed = lease.write(&Open, &later, 1);
     assert!(landed.is_ok(), "the write already on its way lands: {landed:?}");
 }
@@ -455,18 +455,10 @@ fn a_change_for_a_workspace_or_team_fenced_off_is_refused_and_nothing_lands() {
     let write = |fence: &dyn Fence, change: &ChangeSet| base.lease().unwrap().write(fence, change, 1);
     // A board whose task is of no team: only the workspace is asked about.
     let mut teamless = board("r1", "ws-2");
-    teamless.boards[0].tasks[0].team_id = None;
+    teamless.board.tasks[0].team_id = None;
     assert_eq!(write(&Gone("ws-2"), &teamless), Err(StoreError::Forgotten), "the workspace of a board it writes");
     assert_eq!(write(&Gone("team-1"), &board("r2", "ws-1")), Err(StoreError::Forgotten), "the team of a task it writes");
     let landed = base.with_store(|store| Ok((store.load_workspace("ws-1")?, store.load_workspace("ws-2")?))).unwrap();
     assert_eq!(landed, (None, None), "nothing landed");
     assert!(write(&Gone("ws-2"), &board("r3", "ws-1")).is_ok(), "another workspace forgotten fences nothing here");
-    // A change that names its board only: the board's workspace is the
-    // store's word, and fenced all the same.
-    let mut later = board("r4", "ws-1");
-    later.boards[0].workspace = None;
-    later.boards[0].expected_rev = 1;
-    later.boards[0].tasks[0].key = None;
-    later.boards[0].tasks[0].team_id = None;
-    assert_eq!(write(&Gone("ws-1"), &later), Err(StoreError::Forgotten));
 }

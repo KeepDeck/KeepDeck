@@ -99,8 +99,7 @@ pub fn change_set(ws: &str, write: &BoardWrite) -> ChangeSet {
     let change = &write.change;
     let board = BoardChange {
         board: write.board.clone(),
-        // Said with every write: the store only checks it is the board's.
-        workspace: Some(ws.to_string()),
+        workspace: ws.to_string(),
         expected_rev: write.expected_rev,
         next_id: i64::try_from(change.next_id).unwrap_or(i64::MAX),
         tasks: change.tasks.iter().map(task_write).collect(),
@@ -112,7 +111,7 @@ pub fn change_set(ws: &str, write: &BoardWrite) -> ChangeSet {
             .map(|relation| RelationKey { kind: relation.kind.name().to_string(), from: relation.from.clone(), to: relation.to.clone() })
             .collect(),
     };
-    ChangeSet { request_id: write.id.clone(), boards: vec![board] }
+    ChangeSet { request_id: write.id.clone(), board }
 }
 
 fn task_write(diff: &TaskDiff) -> TaskWrite {

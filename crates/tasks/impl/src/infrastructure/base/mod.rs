@@ -362,7 +362,7 @@ impl Lease {
     pub fn write(&self, fence: &dyn Fence, change: &ChangeSet, generation: u64) -> StoreResult<Applied> {
         self.run(|store| {
             let store = store.at(generation)?;
-            admitted(store, fence, change)?;
+            admitted(fence, change)?;
             store.apply(change)
         })
     }
@@ -398,26 +398,13 @@ fn publish(inner: &Inner, store: &mut Store) {
     });
 }
 
-/// The fence's questions about one change: the workspace of each board it
-/// writes — the store's word once the board exists — and the team of each
-/// task on one.
-fn admitted(store: &mut Store, fence: &dyn Fence, change: &ChangeSet) -> StoreResult<()> {
-    for board in &change.boards {
-        let workspace = match &board.workspace {
-            Some(workspace) => Some(workspace.clone()),
-            None => store.workspace_of(&board.board)?,
-        };
-        let Some(workspace) = workspace else { continue };
-        if !fence.admits(&workspace, None) {
-            return Err(StoreError::Forgotten);
-        }
-        for team in board.tasks.iter().filter_map(|task| task.team_id.as_deref()) {
-            if !fence.admits(&workspace, Some(team)) {
-                return Err(StoreError::Forgotten);
-            }
-        }
-    }
-    Ok(())
+/// The fence's questions about one change: the workspace of the board it
+/// writes, and the team of each task on it.
+fn admitted(fence: &dyn Fence, change: &ChangeSet) -> StoreResult<()> {
+    let board = &change.board;
+    let mut teams = board.tasks.iter().filter_map(|task| task.team_id.as_deref());
+    let admitted = fence.admits(&board.workspace, None) && teams.all(|team| fence.admits(&board.workspace, Some(team)));
+    if admitted { Ok(()) } else { Err(StoreError::Forgotten) }
 }
 
 /// One ticker per database, started when it opens: while the boards are on

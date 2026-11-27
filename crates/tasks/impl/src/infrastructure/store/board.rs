@@ -6,7 +6,7 @@
 //! writes it so that a change lands whole or not at all, is never applied
 //! twice, never takes a number back, and never deletes a line of history.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use diesel::prelude::*;
 
@@ -180,8 +180,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
     })
 }
 
-/// Apply one change to the boards: every board it touches moves together,
-/// or none does.
+/// Apply one change to its board: all of it lands, or none of it does.
 pub fn apply(conn: &mut SqliteConnection, change: &ChangeSet) -> Result<Applied> {
     if change.request_id.is_empty() {
         return Err(StoreError::Invalid { detail: "a change needs a request id".into() });
@@ -190,27 +189,17 @@ pub fn apply(conn: &mut SqliteConnection, change: &ChangeSet) -> Result<Applied>
         // Sent again after its answer was lost: answered, never applied
         // twice. The same id with other content is no repeat.
         let digest = digest_of(change)?;
-        let before = applied_revs(conn, &change.request_id)?;
-        if let Some((_, stored)) = before.first() {
-            if *stored != digest {
+        if let Some((rev, stored)) = applied_before(conn, &change.request_id)? {
+            if stored != digest {
                 return Err(StoreError::Constraint {
                     detail: format!("request {} was applied with other content", change.request_id),
                 });
             }
-            return Ok(Applied::AlreadyApplied { revs: before.into_iter().map(|(rev, _)| rev).collect() });
+            return Ok(Applied::AlreadyApplied { rev });
         }
-        let mut in_change = HashSet::new();
-        for board_change in &change.boards {
-            if !in_change.insert(board_change.board.as_str()) {
-                return Err(StoreError::Invalid { detail: format!("board {} twice in one change", board_change.board) });
-            }
-        }
-        let mut revs = Vec::with_capacity(change.boards.len());
-        for board_change in &change.boards {
-            revs.push(apply_board(conn, &change.request_id, board_change, &in_change)?);
-        }
-        remember(conn, &change.request_id, &digest, &revs)?;
-        Ok(Applied::Applied { revs })
+        let rev = apply_board(conn, &change.request_id, &change.board)?;
+        remember(conn, &change.request_id, &digest, &change.board.board, rev)?;
+        Ok(Applied::Applied { rev })
     })
 }
 
@@ -221,35 +210,29 @@ fn digest_of(change: &ChangeSet) -> Result<String> {
     Ok(Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn applied_revs(conn: &mut SqliteConnection, request_id: &str) -> Result<Vec<(BoardRev, String)>> {
-    let rows: Vec<(String, i64, String)> = requests::table
+/// The rev request `request_id` landed at and its digest, when it was
+/// applied — the board it named is in the digest.
+fn applied_before(conn: &mut SqliteConnection, request_id: &str) -> Result<Option<(i64, String)>> {
+    Ok(requests::table
         .filter(requests::request_id.eq(request_id))
         .order(requests::board)
-        .select((requests::board, requests::rev, requests::digest))
-        .load(conn)?;
-    Ok(rows.into_iter().map(|(board, rev, digest)| (BoardRev { board, rev }, digest)).collect())
+        .select((requests::rev, requests::digest))
+        .first(conn)
+        .optional()?)
 }
 
-fn remember(conn: &mut SqliteConnection, request_id: &str, digest: &str, revs: &[BoardRev]) -> Result<()> {
+fn remember(conn: &mut SqliteConnection, request_id: &str, digest: &str, board: &str, rev: i64) -> Result<()> {
     let last: Option<i64> = requests::table.select(diesel::dsl::max(requests::seq)).first(conn)?;
     let seq = last.unwrap_or(0) + 1;
-    let rows: Vec<RequestRow> = revs
-        .iter()
-        .map(|rev| RequestRow {
-            request_id: request_id.to_string(),
-            board: rev.board.clone(),
-            rev: rev.rev,
-            seq,
-            digest: digest.to_string(),
-        })
-        .collect();
-    diesel::insert_into(requests::table).values(&rows).execute(conn)?;
+    let row = RequestRow { request_id: request_id.to_string(), board: board.to_string(), rev, seq, digest: digest.to_string() };
+    diesel::insert_into(requests::table).values(&row).execute(conn)?;
     diesel::delete(requests::table.filter(requests::seq.le(seq - REQUESTS_KEPT))).execute(conn)?;
     Ok(())
 }
 
-/// One board's part of request `request_id`, its receipt written with it.
-fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChange, in_change: &HashSet<&str>) -> Result<BoardRev> {
+/// Request `request_id`'s change to its board, its receipt written with it:
+/// the board's new rev.
+fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChange) -> Result<i64> {
     let stored: Option<BoardRow> =
         boards::table.find(&change.board).select(BoardRow::as_select()).first(conn).optional()?;
     let (next_id, rev) = match stored {
@@ -260,7 +243,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             diesel::insert_into(boards::table)
                 .values(&BoardRow {
                     board: change.board.clone(),
-                    workspace: change.workspace.clone(),
+                    workspace: Some(change.workspace.clone()),
                     next_id: change.next_id,
                     rev: 0,
                     receipt: None,
@@ -272,7 +255,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             if row.rev != change.expected_rev {
                 return Err(StoreError::Conflict { board: change.board.clone(), rev: row.rev });
             }
-            if change.workspace.is_some() && change.workspace != row.workspace {
+            if row.workspace.as_deref() != Some(change.workspace.as_str()) {
                 return Err(StoreError::Invalid { detail: format!("board {} belongs to another workspace", change.board) });
             }
             (row.next_id, row.rev)
@@ -294,7 +277,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
         search::forget_task(conn, uid)?;
     }
     for task in &change.tasks {
-        write_task(conn, &change.board, new_rev, task, in_change)?;
+        write_task(conn, &change.board, new_rev, task)?;
     }
     for key in &change.relations_removed {
         diesel::delete(relations::table.find((&key.kind, &key.from, &key.to))).execute(conn)?;
@@ -328,21 +311,18 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
     diesel::update(boards::table.find(&change.board))
         .set((boards::next_id.eq(change.next_id), boards::rev.eq(new_rev), boards::receipt.eq(request_id)))
         .execute(conn)?;
-    Ok(BoardRev { board: change.board.clone(), rev: new_rev })
+    Ok(new_rev)
 }
 
-fn write_task(conn: &mut SqliteConnection, board: &str, rev: i64, task: &TaskWrite, in_change: &HashSet<&str>) -> Result<()> {
+fn write_task(conn: &mut SqliteConnection, board: &str, rev: i64, task: &TaskWrite) -> Result<()> {
     let stored: Option<(String, i64)> =
         tasks::table.find(&task.uid).select((tasks::board, tasks::created_rev)).first(conn).optional()?;
-    let lives_on = stored.as_ref().map(|(board, _)| board.clone());
-    // A task leaves its board only in a change that names that board too:
-    // its rev is checked, and it moves on with the task gone from it.
-    if let Some(from) = lives_on.as_deref().filter(|from| *from != board && !in_change.contains(from)) {
-        return Err(StoreError::Constraint {
-            detail: format!("task {} lives on board {from} — a move to board {board} names both boards", task.uid),
-        });
+    // A task lives on one board, and a change is one board's: another
+    // board's task is not this change's to write.
+    if let Some((from, _)) = stored.as_ref().filter(|(from, _)| from != board) {
+        return Err(StoreError::Constraint { detail: format!("task {} lives on board {from}, not {board}", task.uid) });
     }
-    let existed = lives_on.is_some();
+    let existed = stored.is_some();
     let row = TaskRow {
         uid: task.uid.clone(),
         board: board.to_string(),
@@ -364,33 +344,18 @@ fn write_task(conn: &mut SqliteConnection, board: &str, rev: i64, task: &TaskWri
     };
     diesel::insert_into(tasks::table).values(&row).on_conflict(tasks::uid).do_update().set(&row).execute(conn)?;
 
-    match &task.key {
-        Some(id) => {
-            diesel::update(task_keys::table.filter(task_keys::uid.eq(&task.uid)).filter(task_keys::current.eq(true)))
-                .set(task_keys::current.eq(false))
-                .execute(conn)?;
+    // A new task brings its address; one already there keeps its own.
+    match (&task.key, existed) {
+        (Some(id), false) => {
             diesel::insert_into(task_keys::table)
                 .values(&KeyRow { board: board.to_string(), id: id.clone(), uid: task.uid.clone(), current: true })
                 .execute(conn)
                 .map_err(|e| key_taken(e, board, id))?;
         }
-        None if !existed => {
-            return Err(StoreError::Invalid { detail: format!("new task {} has no address", task.uid) });
-        }
-        None => {
-            // Staying where it is: its current address must be on this board.
-            let here = diesel::select(diesel::dsl::exists(
-                task_keys::table
-                    .filter(task_keys::uid.eq(&task.uid))
-                    .filter(task_keys::current.eq(true))
-                    .filter(task_keys::board.eq(board)),
-            ))
-            .get_result::<bool>(conn)?;
-            if !here {
-                return Err(StoreError::Invalid {
-                    detail: format!("task {} moved to board {board} without a new address", task.uid),
-                });
-            }
+        (None, true) => {}
+        (None, false) => return Err(StoreError::Invalid { detail: format!("new task {} has no address", task.uid) }),
+        (Some(id), true) => {
+            return Err(StoreError::Invalid { detail: format!("task {} is on board {board} already: it takes no address {id}", task.uid) });
         }
     }
     if let Some(labels) = &task.labels {
@@ -501,13 +466,6 @@ fn append_brief(conn: &mut SqliteConnection, uid: &str, brief: &StoredBrief) -> 
     }
 }
 
-/// The workspace a board belongs to: `None` when there is no such board or
-/// it belongs to none.
-pub fn workspace_of(conn: &mut SqliteConnection, board: &str) -> Result<Option<String>> {
-    let workspace: Option<Option<String>> = boards::table.find(board).select(boards::workspace).first(conn).optional()?;
-    Ok(workspace.flatten())
-}
-
 /// Drop a workspace's board and everything on it. Links leaving its tasks
 /// go with them; links from elsewhere INTO them stay, their far end gone —
 /// what becomes of those is the domain's rule.
@@ -524,4 +482,62 @@ pub fn drop_workspace(conn: &mut SqliteConnection, workspace: &str) -> Result<bo
         diesel::delete(boards::table.find(&board)).execute(conn)?;
         Ok(true)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The digest kept with a request is of the change's JSON, and a request
+    /// sent again is told apart by it: the form stays as it is, every part
+    /// of a change in it.
+    #[test]
+    fn a_change_is_digested_in_one_json_form() {
+        let task = TaskWrite {
+            uid: "u1".into(),
+            board_pos: 0,
+            team_id: Some("team-1".into()),
+            title: "T".into(),
+            body: "B".into(),
+            body_v: 1,
+            kind: "task".into(),
+            status: "todo".into(),
+            priority: "normal".into(),
+            assignee: None,
+            author: "lead".into(),
+            created: 1,
+            updated: 2,
+            key: Some("task-1".into()),
+            labels: Some(vec!["ui".into()]),
+            artifacts: Some(vec!["plan".into()]),
+            comments: vec![StoredComment { n: 1, at: 3, author: "lead".into(), body: "c".into() }],
+            log: vec![StoredLogEntry { seq: 0, at: 4, author: "lead".into(), field: "status".into(), was: None, now: Some("todo".into()) }],
+            briefs: vec![StoredBrief { v: 1, body: "b".into() }],
+        };
+        let change = ChangeSet {
+            request_id: "r1".into(),
+            board: BoardChange {
+                board: "b1".into(),
+                workspace: "ws-1".into(),
+                expected_rev: 0,
+                next_id: 2,
+                tasks: vec![task],
+                removed: vec!["u0".into()],
+                relations_put: vec![StoredRelation { kind: "blocks".into(), from: "u1".into(), to: "u2".into(), at: 5, by: None }],
+                relations_removed: vec![RelationKey { kind: "blocks".into(), from: "u2".into(), to: "u1".into() }],
+            },
+        };
+        let json = concat!(
+            r#"{"requestId":"r1","board":{"board":"b1","workspace":"ws-1","expectedRev":0,"nextId":2,"tasks":[{"#,
+            r#""uid":"u1","boardPos":0,"teamId":"team-1","title":"T","body":"B","bodyV":1,"kind":"task","status":"todo","#,
+            r#""priority":"normal","assignee":null,"author":"lead","created":1,"updated":2,"key":"task-1","labels":["ui"],"#,
+            r#""artifacts":["plan"],"comments":[{"n":1,"at":3,"author":"lead","body":"c"}],"#,
+            r#""log":[{"seq":0,"at":4,"author":"lead","field":"status","was":null,"now":"todo"}],"briefs":[{"v":1,"body":"b"}]}],"#,
+            r#""removed":["u0"],"relationsPut":[{"kind":"blocks","from":"u1","to":"u2","at":5,"by":null}],"#,
+            r#""relationsRemoved":[{"kind":"blocks","from":"u2","to":"u1"}]}}"#,
+        );
+        assert_eq!(serde_json::to_string(&change).unwrap(), json);
+        // The SHA-256 of exactly that text, in lowercase hex.
+        assert_eq!(digest_of(&change).unwrap(), "326d7d4cae98eea96229176a1f5d98b7f02894210f8d0b4a7496efb69bd83e65");
+    }
 }

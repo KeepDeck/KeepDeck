@@ -166,7 +166,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
     };
     let board = BoardChange {
         board: "b-1".into(),
-        workspace: Some("ws-1".into()),
+        workspace: "ws-1".into(),
         expected_rev: 0,
         next_id: 2,
         tasks: vec![task],
@@ -174,7 +174,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), boards: vec![board] }, 1).unwrap();
+    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), board }, 1).unwrap();
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.load("ws-1", 1), Read::Unreadable(LoadFault::Inconsistent { detail: "task-1: status \"bogus\"".into() }));
 }
@@ -232,7 +232,6 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
 
 #[test]
 fn a_write_lands_at_its_own_board_s_revision_sent_once_or_again() {
-    assert_eq!(rev_of(&[BoardRev { board: "a".into(), rev: 1 }, BoardRev { board: "b".into(), rev: 5 }], "b"), 5);
     let (_dir, base, _) = base();
     on(&base);
     let port = opened(&base, Arc::new(Open));

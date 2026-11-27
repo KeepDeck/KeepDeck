@@ -1,6 +1,6 @@
 //! The shapes that cross the store's boundary — what a board looks like
-//! when it is loaded, and what a change to the boards looks like when it
-//! is applied. Every word of a vocabulary (a status, a priority, a relation
+//! when it is loaded, and what a change to a board looks like when it is
+//! applied. Every word of a vocabulary (a status, a priority, a relation
 //! kind, a log field) is a plain string here: the board's machine reads
 //! them into its own types (`board::wire`) and refuses what it cannot read.
 //! A value a newer build wrote is carried, never refused by this store.
@@ -8,7 +8,7 @@
 //! A change is serialized only to be digested: the digest of its JSON tells
 //! a request sent again from another one under the same id (`digest_of` in
 //! `board.rs`), and is kept with the request — so its JSON form stays as it
-//! is.
+//! is, and a test there holds it.
 
 use serde::Serialize;
 
@@ -122,30 +122,31 @@ pub struct RelationKey {
     pub to: String,
 }
 
-/// One change to the boards, applied as ONE transaction: every board it
-/// touches moves together or not at all. `request_id` makes it safe to
-/// send again — a change already applied answers so, and is not applied
-/// twice.
+/// One change to one board, applied as ONE transaction: all of it lands or
+/// none of it does. `request_id` makes it safe to send again — a change
+/// already applied answers so, and is not applied twice.
+///
+/// The board is one: a board is a workspace's, and nothing moves a task
+/// between workspaces.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeSet {
     pub request_id: String,
-    pub boards: Vec<BoardChange>,
+    pub board: BoardChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardChange {
     pub board: String,
-    /// The workspace a board being created belongs to; must match an
-    /// existing board's.
-    pub workspace: Option<String>,
+    /// The workspace the board belongs to: a board being created takes it,
+    /// an existing one must have it.
+    pub workspace: String,
     /// The board's rev the change was computed against; 0 for a new board.
     pub expected_rev: i64,
     /// Never less than the stored counter.
     pub next_id: i64,
-    /// Tasks written in full: new ones, changed ones, and ones arriving
-    /// from another board.
+    /// Tasks written in full: new ones and changed ones.
     pub tasks: Vec<TaskWrite>,
     /// Tasks that left the boards altogether (a disbanded team's).
     pub removed: Vec<String>,
@@ -175,7 +176,8 @@ pub struct TaskWrite {
     pub author: String,
     pub created: i64,
     pub updated: i64,
-    /// A new current address on this board: a new task's, or a moved one's.
+    /// A new task's address on this board; a task already there keeps its
+    /// own, and brings none.
     pub key: Option<String>,
     pub labels: Option<Vec<String>>,
     pub artifacts: Option<Vec<String>>,
@@ -187,18 +189,12 @@ pub struct TaskWrite {
 /// How an applied change went.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Applied {
-    /// Applied now; the boards' new revs.
-    Applied { revs: Vec<BoardRev> },
-    /// This request was applied before (its answer was lost); its revs
+    /// Applied now; the board's new rev.
+    Applied { rev: i64 },
+    /// This request was applied before (its answer was lost); its rev
     /// THEN — a board written since has moved on, so whoever hears this
-    /// reads the board again before trusting them.
-    AlreadyApplied { revs: Vec<BoardRev> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardRev {
-    pub board: String,
-    pub rev: i64,
+    /// reads the board again before trusting it.
+    AlreadyApplied { rev: i64 },
 }
 
 /// One search hit, best first.

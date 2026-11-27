@@ -232,10 +232,6 @@ impl Store {
         self.write(|conn| board::drop_workspace(conn, workspace))
     }
 
-    pub fn workspace_of(&mut self, board: &str) -> Result<Option<String>> {
-        self.read(|conn| board::workspace_of(conn, board))
-    }
-
     /// Whether a backup is due (none yet, or the newest older than an hour
     /// while the boards changed) — decided under the store's lock, with the
     /// database checked first so damage is never copied into a good slot.

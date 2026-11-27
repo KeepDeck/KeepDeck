@@ -62,7 +62,7 @@ fn a_board_written_whole_reads_back_as_it_was_written() {
     ];
     let board = Board::new(3, vec![Arc::new(labelled), Arc::new(epic)], links);
     let first = write("run-1/ws-1/1/1", "run-1/ws-1/1/1", 0, &Board::new(1, Vec::new(), Vec::new()), &board);
-    assert_eq!(store.apply(&change_set("ws-1", &first)).unwrap(), Applied::Applied { revs: vec![keepdeck_tasks::infrastructure::store::BoardRev { board: "run-1/ws-1/1/1".into(), rev: 1 }] });
+    assert_eq!(store.apply(&change_set("ws-1", &first)).unwrap(), Applied::Applied { rev: 1 });
     let read = read_back(&mut store);
     assert_eq!(read.board, board);
     assert_eq!((read.id.as_deref(), read.store_rev, read.receipt.as_deref()), (Some("run-1/ws-1/1/1"), 1, Some("run-1/ws-1/1/1")));

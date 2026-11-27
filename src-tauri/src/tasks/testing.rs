@@ -54,15 +54,15 @@ pub fn new_board(request: &str, workspace: &str, team: Option<&str>) -> ChangeSe
     };
     ChangeSet {
         request_id: request.into(),
-        boards: vec![BoardChange {
+        board: BoardChange {
             board: format!("b-{workspace}"),
-            workspace: Some(workspace.into()),
+            workspace: workspace.into(),
             expected_rev: 0,
             next_id: 2,
             tasks: vec![task],
             removed: vec![],
             relations_put: vec![],
             relations_removed: vec![],
-        }],
+        },
     }
 }

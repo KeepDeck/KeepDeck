@@ -286,7 +286,7 @@ fn unreadable(base: &Base, ws: &str) {
     };
     let board = BoardChange {
         board: format!("b-{ws}"),
-        workspace: Some(ws.into()),
+        workspace: ws.into(),
         expected_rev: 0,
         next_id: 2,
         tasks: vec![task],
@@ -294,7 +294,7 @@ fn unreadable(base: &Base, ws: &str) {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), boards: vec![board] }, base.generation()).unwrap();
+    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), board }, base.generation()).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
