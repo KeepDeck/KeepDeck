@@ -19,7 +19,8 @@ pub enum StoreError {
     /// The disk refused (permissions, a vanished folder): try again.
     Io { detail: String },
     /// The change does not fit what is stored — a repeated number, a
-    /// counter that would go back. Not tried again as it is.
+    /// counter that would go back. Not tried again as it is. The detail is
+    /// the store's diagnostic, for a report.
     Constraint { detail: String },
     /// The change was computed against another state of a board.
     Conflict {
@@ -34,16 +35,26 @@ pub enum StoreError {
     /// The database is damaged. Nothing is written until the person
     /// restores it.
     Corrupt { detail: String },
-    /// The database file is gone though earlier data is still beside it
-    /// (backups, a copy set aside): nothing is created over it in silence —
-    /// the person restores a backup or starts empty.
-    Missing { detail: String },
+    /// The database file is gone though earlier data is still beside it,
+    /// `left`: nothing is created over it in silence — the person restores
+    /// a backup or starts empty.
+    Missing { left: LeftBehind },
     /// A newer build wrote this database (a migration this build does not
     /// know); this one neither reads nor writes it.
     SchemaTooNew { migration: String },
     /// The request breaks the store's own rules (an unsafe name, a board
-    /// that does not exist).
+    /// that does not exist): a bug, never the disk. The detail is the
+    /// store's diagnostic, for a report.
     Invalid { detail: String },
+    /// Only a database that cannot be used is replaced: this one can be, or
+    /// a newer build wrote it.
+    NotReplaceable,
+    /// No backup taken at `at` passes its check now: rotated out, or
+    /// damaged since it was listed.
+    NoSuchBackup {
+        #[ts(type = "number")]
+        at: i64,
+    },
     /// A step of the schema this build carries failed on this database:
     /// the step's own fault, not the disk's — not tried again as it is.
     /// The copy taken before it is beside the database.
@@ -59,6 +70,22 @@ pub enum StoreError {
         #[ts(type = "number")]
         generation: u64,
     },
+}
+
+/// What a missing database left beside it — what says it was there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum LeftBehind {
+    /// Its backups, `count` of them.
+    Backups {
+        #[ts(type = "number")]
+        count: usize,
+    },
+    /// A copy taken before a schema step.
+    CopyBeforeStep,
+    /// A copy of it set aside.
+    SetAside,
 }
 
 impl StoreError {

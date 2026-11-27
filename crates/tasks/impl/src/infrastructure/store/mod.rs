@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use diesel::SqliteConnection;
 
-pub use error::{Result, StoreError};
+pub use error::{LeftBehind, Result, StoreError};
 pub use model::*;
 
 /// Where the store stands, for the UI and the agents' refusals.
@@ -47,7 +47,7 @@ pub enum StoreStatus {
     /// The database is gone though earlier data is beside it: nothing is
     /// created until the person restores a backup or starts empty.
     Missing {
-        detail: String,
+        left: LeftBehind,
         #[ts(type = "number[]")]
         backups: Vec<i64>,
     },
@@ -106,8 +106,8 @@ impl Store {
             .map_err(|e| StoreError::Io { detail: format!("creating {}: {e}", root.display()) })?;
         let path = root.join(db::DB_FILE);
         if !path.exists() {
-            if let Some(detail) = earlier_data(root)? {
-                let error = StoreError::Missing { detail };
+            if let Some(left) = earlier_data(root)? {
+                let error = StoreError::Missing { left };
                 log_unusable(&error);
                 return Ok(Store { root: root.to_path_buf(), state: State::Unusable(error), generation });
             }
@@ -167,8 +167,8 @@ impl Store {
             State::Unusable(StoreError::SchemaTooNew { migration }) => {
                 Ok(StoreStatus::TooNew { migration: migration.clone() })
             }
-            State::Unusable(StoreError::Missing { detail }) => Ok(StoreStatus::Missing {
-                detail: detail.clone(),
+            State::Unusable(StoreError::Missing { left }) => Ok(StoreStatus::Missing {
+                left: left.clone(),
                 backups: backup::verified(&self.backup_dir())?.iter().map(|b| b.at).collect(),
             }),
             State::Unusable(error) => Ok(StoreStatus::Damaged {
@@ -268,7 +268,7 @@ impl Store {
         let chosen = backup::verified(&self.backup_dir())?
             .into_iter()
             .find(|backup| backup.at == at)
-            .ok_or_else(|| StoreError::Invalid { detail: format!("no verified backup taken at {at}") })?;
+            .ok_or(StoreError::NoSuchBackup { at })?;
         let staged = db::staged_path(&self.db_path());
         db::stage(&staged, |to| db::copy_durably(&chosen.path, to))?;
         self.replace_with(&staged, now_ms)
@@ -294,7 +294,7 @@ impl Store {
         match &self.state {
             State::Unusable(StoreError::Corrupt { .. } | StoreError::Missing { .. }) => Ok(()),
             State::Unusable(error @ StoreError::Off) => Err(error.clone()),
-            _ => Err(StoreError::Invalid { detail: "only a damaged or missing task database is replaced".into() }),
+            _ => Err(StoreError::NotReplaceable),
         }
     }
 
@@ -353,19 +353,19 @@ fn newer_than_backups(path: &Path, root: &Path) -> bool {
 
 /// What says this root held a database before — so a missing file is a
 /// loss to resolve, not a first launch: a backup, or a copy set aside.
-fn earlier_data(root: &Path) -> Result<Option<String>> {
+fn earlier_data(root: &Path) -> Result<Option<LeftBehind>> {
     let backups = backup::list(&root.join(backup::BACKUP_DIR))?;
     if !backups.is_empty() {
-        return Ok(Some(format!("{} of its backups are still there", backups.len())));
+        return Ok(Some(LeftBehind::Backups { count: backups.len() }));
     }
     if !backup::copies_before(&root.join(backup::BACKUP_DIR))?.is_empty() {
-        return Ok(Some("a copy taken before a schema step is still there".to_string()));
+        return Ok(Some(LeftBehind::CopyBeforeStep));
     }
     let entries = std::fs::read_dir(root).map_err(|e| StoreError::Io { detail: format!("reading {}: {e}", root.display()) })?;
     let aside = entries
         .filter_map(|entry| entry.ok())
         .any(|entry| entry.file_name().to_string_lossy().starts_with(db::ASIDE_PREFIX));
-    Ok(aside.then(|| "a copy of it set aside is still there".to_string()))
+    Ok(aside.then_some(LeftBehind::SetAside))
 }
 
 fn log_unusable(error: &StoreError) {

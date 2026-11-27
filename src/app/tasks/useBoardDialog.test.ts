@@ -364,7 +364,7 @@ describe("the board dialog over the feed", () => {
     let backups = [5_000, 1_000];
     let stands: "damaged" | "missing" = "damaged";
     const status = vi.fn(() =>
-      Promise.resolve<StoreStatus>(stands === "damaged" ? { kind: stands, error: { code: "corrupt", detail: "bad page" }, backups } : { kind: stands, detail: "bad page", backups }),
+      Promise.resolve<StoreStatus>(stands === "damaged" ? { kind: stands, error: { code: "corrupt", detail: "bad page" }, backups } : { kind: stands, left: { kind: "setAside" }, backups }),
     );
     const restoreBackup = vi.fn(() => Promise.resolve());
     const { feed, send } = mounted(undefined, { status, restoreBackup });
@@ -394,7 +394,7 @@ describe("the board dialog over the feed", () => {
 
   it("starts an empty database where there is no backup, and says a refused one in the store's words", async () => {
     const startEmpty = vi.fn(() => Promise.reject({ code: "busy" }));
-    const { feed, send } = mounted(undefined, { status: () => Promise.resolve({ kind: "missing", detail: "gone", backups: [] }), startEmpty });
+    const { feed, send } = mounted(undefined, { status: () => Promise.resolve({ kind: "missing", left: { kind: "setAside" }, backups: [] }), startEmpty });
     act(() => feed.switched(true));
     send({ kind: "store", store: { kind: "missing" } });
     await settle();

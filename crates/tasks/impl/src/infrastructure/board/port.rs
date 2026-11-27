@@ -83,7 +83,7 @@ fn read_refused(error: StoreError) -> Read {
             failed(ReadFailure::Unusable)
         }
         StoreError::Invalid { detail } | StoreError::Constraint { detail } => failed(ReadFailure::Invalid { detail }),
-        StoreError::Conflict { .. } | StoreError::Forgotten => failed(ReadFailure::Refused),
+        StoreError::Conflict { .. } | StoreError::Forgotten | StoreError::NotReplaceable | StoreError::NoSuchBackup { .. } => failed(ReadFailure::Refused),
     }
 }
 
@@ -110,6 +110,9 @@ fn write_refused(error: StoreError) -> WriteOutcome {
         }
         StoreError::Inconsistent { detail, .. } => refused(WriteRefusal::Inconsistent { detail }),
         StoreError::Invalid { detail } => refused(WriteRefusal::Invalid { detail }),
+        // A restore's refusals, which no write meets: malformed if one did,
+        // the code itself the diagnostic.
+        restore @ (StoreError::NotReplaceable | StoreError::NoSuchBackup { .. }) => refused(WriteRefusal::Invalid { detail: format!("{restore:?}") }),
     }
 }
 

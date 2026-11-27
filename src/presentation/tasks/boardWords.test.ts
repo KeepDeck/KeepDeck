@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { Enabling } from "../../ipc/generated/tasks/Enabling";
+import type { LeftBehind } from "../../ipc/generated/tasks/LeftBehind";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
+import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import {
   BEING_CLOSED_WORDS,
   TASKS_OFF_WORDS,
   boardRefusalWords,
   conditionWords,
   enablingWords,
+  leftBehindWords,
   loadFaultWords,
   notSavedWords,
   readFailureWords,
@@ -26,7 +29,8 @@ describe("the banner over how a board stands with its store", () => {
     expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: "damaged", retrying: true })).toBe(readOnlyBanner(conditionWords("damaged")));
     expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: null, retrying: true })).toBe(unsavedBanner(notSavedWords({ code: "busy" })));
     const invalid: NotSaved = { code: "invalid", detail: "a bad row" };
-    expect(savingBanner({ kind: "owed", fault: invalid, store: null, retrying: false })).toBe(stuckBanner("a bad row"));
+    expect(savingBanner({ kind: "owed", fault: invalid, store: null, retrying: false })).toBe(stuckBanner(notSavedWords(invalid)));
+    expect(notSavedWords(invalid)).toBe("the task database refused it as malformed (a bad row)");
   });
 });
 
@@ -72,7 +76,16 @@ describe("the words for the boards' codes", () => {
       { code: "no-answer" },
     ];
     expect(new Set(causes.map(readFailureWords)).size).toBe(causes.length);
-    expect(readFailureWords({ code: "invalid", detail: "a bad row" })).toBe("a bad row");
+    expect(readFailureWords({ code: "invalid", detail: "a bad row" })).toBe("the task database refused it as malformed (a bad row)");
+  });
+
+  it("say what a missing database left, a restore refused, and a malformed request, in words of their own", () => {
+    expect(storeErrorWords({ code: "missing", left: { kind: "backups", count: 3 } })).toBe("the task database is missing, though 3 of its backups are still there");
+    const left: LeftBehind[] = [{ kind: "backups", count: 1 }, { kind: "copyBeforeStep" }, { kind: "setAside" }];
+    expect(new Set(left.map(leftBehindWords)).size).toBe(left.length);
+    const refused: StoreError[] = [{ code: "notReplaceable" }, { code: "noSuchBackup", at: 5 }, { code: "invalid", detail: "a bad row" }];
+    expect(new Set(refused.map(storeErrorWords)).size).toBe(refused.length);
+    expect(storeErrorWords({ code: "invalid", detail: "a bad row" })).toBe("the task database refused it as malformed (a bad row)");
   });
 
   it("say why the store takes no write, each condition in words of its own", () => {

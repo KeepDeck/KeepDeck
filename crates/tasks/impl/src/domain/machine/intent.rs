@@ -116,8 +116,9 @@ pub enum ReadFailure {
     Unusable,
     /// The store refused the read as malformed; its words.
     Invalid { detail: String },
-    /// The store answered with a refusal only a write meets — a change
-    /// that conflicts, one for a closed workspace.
+    /// The store answered with a refusal only a write or a restore meets —
+    /// a change that conflicts, one for a closed workspace, a database that
+    /// is not to be replaced.
     Refused,
     /// The read gave no answer: it panicked, or ran past its limit.
     NoAnswer,

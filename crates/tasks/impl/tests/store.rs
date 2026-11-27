@@ -946,6 +946,8 @@ fn a_damaged_database_writes_nothing_and_is_restored_from_a_verified_backup() {
     assert_eq!(backups, vec![taken.at]);
     assert!(matches!(store.load("b1"), Err(StoreError::Corrupt { .. })));
     assert!(backup_if_due(&mut store, 10_000_000).unwrap().is_none());
+    // The backup that failed its check, asked for all the same, is none.
+    assert_eq!(store.restore_backup(2, 99), Err(StoreError::NoSuchBackup { at: 2 }));
     store.restore_backup(taken.at, 99).unwrap();
     assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
     // The damaged file is kept aside, not deleted.
@@ -1119,7 +1121,7 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     store.start_empty(6).unwrap();
     assert_eq!(store.status().unwrap(), StoreStatus::Ready);
     // A healthy one is not started over.
-    assert!(matches!(store.start_empty(7), Err(StoreError::Invalid { .. })));
+    assert_eq!(store.start_empty(7), Err(StoreError::NotReplaceable));
 }
 
 #[test]
@@ -1127,7 +1129,7 @@ fn a_healthy_database_is_never_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
     let taken = backup_if_due(&mut store, 1).unwrap().unwrap();
-    assert!(matches!(store.restore_backup(taken.at, 99), Err(StoreError::Invalid { .. })));
+    assert_eq!(store.restore_backup(taken.at, 99), Err(StoreError::NotReplaceable));
     assert!(!dir.path().join("tasks.db.damaged-99").exists());
     assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
 }

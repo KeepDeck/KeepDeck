@@ -7,6 +7,7 @@
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { Enabling } from "../../ipc/generated/tasks/Enabling";
+import type { LeftBehind } from "../../ipc/generated/tasks/LeftBehind";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
@@ -37,11 +38,15 @@ export function storeErrorWords(error: StoreError): string {
     case "corrupt":
       return `the task database is damaged: ${error.detail}`;
     case "missing":
-      return `the task database is missing, though ${error.detail}`;
+      return `the task database is missing, though ${leftBehindWords(error.left)}`;
     case "schemaTooNew":
       return `a newer KeepDeck wrote the task database (${error.migration}) — this one neither reads nor writes it`;
     case "invalid":
-      return error.detail;
+      return malformedWords(error.detail);
+    case "notReplaceable":
+      return "only a damaged or missing task database is replaced — this one is not";
+    case "noSuchBackup":
+      return "that backup no longer passes its check — choose another";
     case "migrationFailed":
       return `the task database could not be brought to this KeepDeck's schema (step ${error.migration}): ${error.detail} — it is as it was, and a copy taken before the step is beside it`;
     case "forgotten":
@@ -79,6 +84,24 @@ export function enablingWords(refused: Enabling): string {
   }
 }
 
+/** What a missing task database left beside it, which says it was there. */
+export function leftBehindWords(left: LeftBehind): string {
+  switch (left.kind) {
+    case "backups":
+      return `${left.count} of its backups are still there`;
+    case "copyBeforeStep":
+      return "a copy taken before a schema step is still there";
+    case "setAside":
+      return "a copy of it set aside is still there";
+  }
+}
+
+/** What the task database refused as malformed — a bug, never the disk —
+ * with its diagnostic, for a report. */
+function malformedWords(detail: string): string {
+  return `the task database refused it as malformed (${detail})`;
+}
+
 /** The caller is being closed: the board takes nothing from it. */
 export const BEING_CLOSED_WORDS = "this agent is being closed, so the board takes nothing from it";
 
@@ -105,7 +128,7 @@ export function readFailureWords(cause: ReadFailure): string {
     case "unusable":
       return "the task database cannot be read now";
     case "invalid":
-      return cause.detail;
+      return malformedWords(cause.detail);
     case "refused":
       return "the task database refused the read";
     case "no-answer":
@@ -176,7 +199,7 @@ export function notSavedWords(fault: NotSaved): string {
     case "read-only":
       return "the task database takes no write now";
     case "invalid":
-      return fault.detail;
+      return malformedWords(fault.detail);
   }
 }
 

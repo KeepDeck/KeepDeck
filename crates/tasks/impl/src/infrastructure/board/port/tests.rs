@@ -12,7 +12,7 @@ use crate::domain::model::Actor;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
 use crate::infrastructure::board::{PendingCommands, PendingReplies, Requester};
-use crate::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
+use crate::infrastructure::store::{BoardChange, ChangeSet, LeftBehind, TaskWrite};
 
 /// A board's port started now, as a starter makes it: holding the store
 /// while the boards are on, nothing while they are off.
@@ -192,11 +192,13 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::Forgotten, WriteOutcome::Refused(WriteRefusal::Forgotten)),
         (StoreError::Off, WriteOutcome::Refused(WriteRefusal::Off)),
         (StoreError::Corrupt { detail: "p".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
-        (StoreError::Missing { detail: "m".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
+        (StoreError::Missing { left: LeftBehind::SetAside }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::SchemaTooNew { migration: "9".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::Inconsistent { board: "b".into(), detail: "rows".into() }, WriteOutcome::Refused(WriteRefusal::Inconsistent { detail: "rows".into() })),
         (StoreError::Invalid { detail: "bad".into() }, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() })),
+        (StoreError::NotReplaceable, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "NotReplaceable".into() })),
+        (StoreError::NoSuchBackup { at: 5 }, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "NoSuchBackup { at: 5 }".into() })),
     ];
     for (error, outcome) in writes {
         assert_eq!(write_refused(error.clone()), outcome, "{error:?}");
@@ -215,11 +217,13 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::Constraint { detail: "c".into() }, ReadFailure::Invalid { detail: "c".into() }),
         (StoreError::Conflict { board: "b".into(), rev: 2 }, ReadFailure::Refused),
         (StoreError::Corrupt { detail: "p".into() }, ReadFailure::Unusable),
-        (StoreError::Missing { detail: "m".into() }, ReadFailure::Unusable),
+        (StoreError::Missing { left: LeftBehind::Backups { count: 2 } }, ReadFailure::Unusable),
         (StoreError::SchemaTooNew { migration: "9".into() }, ReadFailure::Unusable),
         (StoreError::Invalid { detail: "bad".into() }, ReadFailure::Invalid { detail: "bad".into() }),
         (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, ReadFailure::Unusable),
         (StoreError::Forgotten, ReadFailure::Refused),
+        (StoreError::NotReplaceable, ReadFailure::Refused),
+        (StoreError::NoSuchBackup { at: 5 }, ReadFailure::Refused),
     ];
     for (error, cause) in failing {
         assert_eq!(read_refused(error.clone()), Read::Unreadable(LoadFault::Failed { cause }), "{error:?}");
