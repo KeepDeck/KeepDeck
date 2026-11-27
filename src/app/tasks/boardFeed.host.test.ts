@@ -18,6 +18,12 @@ import { createBoardFeed, type BoardFeed } from "./boardFeed";
  * After each step, the feed holds what a page subscribing then is shown.
  * Nothing here goes through the page's own board owner, which still holds
  * the board until the switch.
+ *
+ * The feeds here are the test's own: before the switch nothing of the page
+ * subscribes, so the test's feed is the page's. A fresh subscription takes
+ * the one channel over, so it cannot stand beside a live page's feed. At
+ * the switch, the runtime's feed is the one carried through these steps,
+ * and each fresh page is a new page life.
  */
 describe("the boards' feed, on the host", () => {
   const host = useHost();
@@ -33,13 +39,13 @@ describe("the boards' feed, on the host", () => {
     warn: ReturnType<typeof vi.fn>;
   }
 
-  /** A page's feed subscribed now, shown `ws`, the boards on or not. */
-  async function subscribedTo(ws: string, on: boolean): Promise<Fed> {
+  /** A page's feed subscribed now, shown `ws`, with the boards on. */
+  async function subscribedTo(ws: string): Promise<Fed> {
     const warn = vi.fn();
     const feed = createBoardFeed({ subscribe: tasksSubscribe, open: tasksOpen, warn });
     await feed.start();
     feed.watch(ws);
-    feed.switched(on);
+    feed.switched(true);
     return { feed, warn };
   }
 
@@ -47,12 +53,12 @@ describe("the boards' feed, on the host", () => {
   const shown = (view: BoardView | null) => view && { ws: view.ws, life: view.life, stage: view.stage };
 
   /** The feed's view once `ok` holds of it, against what a page that
-   * subscribes then is shown, the boards `on` or not. The fresh page takes
-   * the channel over, so it is the feed from here. */
-  async function fresh(h: Host, ws: string, { feed, warn }: Fed, on: boolean, label: string, ok: (view: BoardView | null) => boolean): Promise<Fed> {
+   * subscribes then is shown. The fresh page takes the channel over, so it
+   * is the feed from here. */
+  async function fresh(h: Host, ws: string, { feed, warn }: Fed, label: string, ok: (view: BoardView | null) => boolean): Promise<Fed> {
     await h.until(label, () => ok(feed.view(ws)));
     const held = feed.view(ws);
-    const next = await subscribedTo(ws, on);
+    const next = await subscribedTo(ws);
     await h.until(`a fresh page is shown it: ${label}`, () => ok(next.feed.view(ws)));
     expect(shown(next.feed.view(ws)), label).toEqual(shown(held));
     expect(warn).not.toHaveBeenCalled();
@@ -72,8 +78,8 @@ describe("the boards' feed, on the host", () => {
     const { ws, paneId: lead } = await deck.agentUp();
     const teamId = deck.pane(lead).team?.teamId ?? "";
     await deck.tasksOn();
-    let fed = await subscribedTo(ws.id, true);
-    fed = await fresh(host(), ws.id, fed, true, "the board held, empty", (view) => heldBoard(view) !== null);
+    let fed = await subscribedTo(ws.id);
+    fed = await fresh(host(), ws.id, fed, "the board held, empty", (view) => heldBoard(view) !== null);
     expect(tasks(fed.feed.view(ws.id))).toEqual([]);
 
     // The person makes a task.
@@ -81,7 +87,7 @@ describe("the boards' feed, on the host", () => {
     const user: Actor = { kind: "user" };
     const make: Op = { kind: "create", task: { teamId, title: "Write the brief" }, uid: "uid-brief" };
     applied(await tasksIntent(person, user, [], make));
-    fed = await fresh(host(), ws.id, fed, true, "the person's task, saved", (view) => tasks(view).length === 1 && saved(view));
+    fed = await fresh(host(), ws.id, fed, "the person's task, saved", (view) => tasks(view).length === 1 && saved(view));
     const [made] = tasks(fed.feed.view(ws.id));
     expect(made.head).toMatchObject({ uid: "uid-brief", title: "Write the brief", teamId });
 
@@ -90,8 +96,9 @@ describe("the boards' feed, on the host", () => {
     const leads: Actor = { kind: "agent", pane: lead, role: "lead", standing: "leads", teamId };
     const comment: Op = { kind: "change", id: made.head.id, changes: [{ kind: "comment", body: "On it." }] };
     applied(await tasksIntent(agent, leads, ["lead"], comment));
-    fed = await fresh(host(), ws.id, fed, true, "the agent's comment, saved", (view) => tasks(view)[0]?.head.updated !== made.head.updated && saved(view));
+    fed = await fresh(host(), ws.id, fed, "the agent's comment, saved", (view) => tasks(view)[0]?.head.updated !== made.head.updated && saved(view));
     const life = fed.feed.view(ws.id)?.life;
+    if (life === undefined) throw new Error("the board held, in a life");
 
     // The boards turned off: the view retires, and its life is gone.
     const retiring: string[] = [];
@@ -103,15 +110,15 @@ describe("the boards' feed, on the host", () => {
     await host().until("the board's life gone", () => fed.feed.view(ws.id) === null);
     expect(retiring).toContain("retiring");
     fed.feed.switched(false);
-    expect(fed.feed.store()).toBeNull();
-    fed = await fresh(host(), ws.id, fed, false, "no board while the boards are off", (view) => view === null);
-    expect(fed.feed.refused(ws.id)).toBeNull();
+    // While they are off, no board is opened for a page: the door says so.
+    await expect(tasksOpen(ws.id)).rejects.toEqual({ kind: "off" });
+    expect(fed.feed.view(ws.id)).toBeNull();
 
     // On again: the board opens in a life of its own, holding what was written.
     await deck.tasksOn();
     fed.feed.switched(true);
-    fed = await fresh(host(), ws.id, fed, true, "the board held again", (view) => tasks(view).length === 1);
-    expect(fed.feed.view(ws.id)?.life).toBeGreaterThan(life ?? 0);
+    fed = await fresh(host(), ws.id, fed, "the board held again", (view) => tasks(view).length === 1);
+    expect(fed.feed.view(ws.id)?.life).toBeGreaterThan(life);
     expect(fed.feed.store()).toEqual({ kind: "ready", writable: "writable" });
 
     // The app launched again: a new page is shown the board as it was left.
@@ -120,8 +127,8 @@ describe("the boards' feed, on the host", () => {
     await host().relaunch("quit");
     deck = await startDeck(host());
     await deck.tasksOn();
-    fed = await subscribedTo(ws.id, true);
-    fed = await fresh(host(), ws.id, fed, true, "the board after the relaunch", (view) => tasks(view).length === 1);
+    fed = await subscribedTo(ws.id);
+    fed = await fresh(host(), ws.id, fed, "the board after the relaunch", (view) => tasks(view).length === 1);
     expect(tasks(fed.feed.view(ws.id))[0]?.head).toMatchObject({ uid: "uid-brief", title: "Write the brief" });
   });
 });
