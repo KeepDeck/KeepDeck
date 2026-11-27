@@ -98,3 +98,29 @@ async fn the_page_hears_its_machine_stop() {
     let fell = Arc::try_unwrap(heard).unwrap().into_inner().unwrap();
     assert!(matches!(&fell[..], [Heard::Snapshot { versioned: first }, Heard::Snapshot { versioned: second }, Heard::Stopped] if first.version == 0 && second.version == 1), "{fell:?}");
 }
+
+/// The owners the app carries in Rust, written beside the lifecycle's
+/// exported types: the page names the owners it carries by leaving these
+/// out, so an owner that moves fails the page's compile where it is still
+/// supplied. Written only when it changed, so the generated folder's drift
+/// check covers it.
+#[test]
+fn the_carried_owners_are_written_beside_the_lifecycle_types() {
+    let owners = super::CARRIED.iter().map(|owner| serde_json::to_string(owner).expect("an owner")).collect::<Vec<_>>().join(", ");
+    let text = [
+        "// Written by the app's test `the_carried_owners_are_written_beside_the_lifecycle_types`. Do not edit.".to_string(),
+        "import type { Owner } from \"./Owner\";".to_string(),
+        String::new(),
+        "/** The owners whose commands the app carries in Rust: the page carries".to_string(),
+        " * the rest, and is shown only those. */".to_string(),
+        format!("export const CARRIED = [{owners}] as const satisfies readonly Owner[];"),
+        String::new(),
+    ]
+    .join("\n");
+    let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("lifecycle");
+    let file = dir.join("carried.ts");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+        std::fs::create_dir_all(&dir).expect("the folder");
+        std::fs::write(&file, text).expect("written");
+    }
+}
