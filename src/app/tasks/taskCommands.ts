@@ -64,7 +64,18 @@ import { TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { BEING_CLOSED_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
 import { agentCaller } from "./boardCaller";
 import { refusalText } from "./refusalText";
-import { copiedNote, handedNote, placedNote, unsavedNote } from "../../presentation/tasks/agentWords";
+import { unsavedNote } from "../../presentation/tasks/agentWords";
+import {
+  answered,
+  changedAnswer,
+  commentedAnswer,
+  copiedAnswer,
+  createdAnswer,
+  handedAnswer,
+  moreOf,
+  rowAnswer,
+  type Saved,
+} from "../../presentation/tasks/agentAnswerView";
 import type { TaskResult, TasksService } from "./tasksService";
 import { isOneOf } from "../../domain/json";
 
@@ -172,35 +183,30 @@ function taskIdArg(args: CommandArgs): string {
   return value;
 }
 
-/** What an answer leaves for another call, counted: the agent sees it is
- * there. Comments, the change log and earlier briefs come by `task.history`
- * (a closed task's comments too); an open task's comments come in `task.get`. */
-function more(task: Task) {
-  return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
-}
-
 /** A task as a list shows it: identity and standing, never the body or
  * the thread — `task.get` and `task.history` carry those. What only some
  * tasks have is said only where it is: an epic's row says so, with its
- * progress; a task under an epic names it. */
+ * progress; a task under an epic names it. Laid out as every row is
+ * (`rowAnswer`), from the page's own copy of the board. */
 function row(task: Task, board: TaskBoard) {
   const epic = epicOf(task, board);
-  return {
+  return rowAnswer({
     id: task.id,
     title: task.title,
-    ...(task.kind === "epic" ? { kind: task.kind, progress: epicProgress(task, board) } : {}),
+    kind: task.kind,
+    ...(task.kind === "epic" ? { progress: epicProgress(task, board) } : {}),
     ...(epic !== null ? { parent: epic.id } : {}),
     status: task.status,
     priority: task.priority,
     assignee: task.assignee,
     author: task.author,
     blockedBy: blockerIdsOf(task, board),
-    labels: task.labels,
+    labels: [...task.labels],
     issuable: issuable(task, board),
     artifacts: task.artifacts.length,
     updated: task.updated,
-    more: more(task),
-  };
+    more: moreOf(task),
+  });
 }
 
 /** A task as it stands now, plus what the board knows around it: its
@@ -220,7 +226,7 @@ function full(task: Task, board: TaskBoard) {
     // (task.list parent=<epic>): its card says only how far it has come.
     ...(task.kind === "epic" ? { progress: epicProgress(task, board) } : {}),
     ...(isOpen(task.status) ? { comments } : {}),
-    more: more(task),
+    more: moreOf(task),
     blockedBy,
     issuable: issuable(task, board),
     blockers: blockedBy.map((id) => ({ id, status: findTask(board, id)?.status ?? null })),
@@ -310,19 +316,9 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
           who.actor,
         ),
       );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        teamId: task.teamId,
-        ...(task.kind === "epic" ? { kind: task.kind } : {}),
-        ...(parentArg(args) ? { parent: parentArg(args) } : {}),
-        status: task.status,
-        priority: task.priority,
-        assignee: task.assignee,
-        saved,
-        // The board delivers nothing. Said once, as an offer — the
-        // assignee learns of the task only if somebody tells them.
-        note: placedNote(task) + unsavedNote(saved, saveError, true),
-      }, task);
+      // The board delivers nothing. Said once, as an offer — the assignee
+      // learns of the task only if somebody tells them.
+      return createdAnswer(task, parentArg(args) ?? null, savedAs(saved, saveError), revOf(deps, who.workspace.id));
     },
   };
 }
@@ -342,14 +338,7 @@ function duplicateCommand(deps: TaskCommandDeps): CommandSpec {
       const { task, saved, saveError } = settled(result);
       // What the create's rules left out is the domain's answer, said here.
       const left = result.ok ? result.notCarried : [];
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        copiedFrom: original.id,
-        status: task.status,
-        priority: task.priority,
-        saved,
-        note: copiedNote(original.id, task.status === "backlog", left) + unsavedNote(saved, saveError, true),
-      }, task);
+      return copiedAnswer(task, original.id, left, savedAs(saved, saveError), revOf(deps, who.workspace.id));
     },
   };
 }
@@ -374,14 +363,9 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
       const { task: moved, saved, saveError } = settled(
         await deps.tasks.transfer(who.workspace.id, task.id, target.value.id, who.actor),
       );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        team: target.value.name,
-        saved,
-        // The board delivers nothing — the new team hears of it only if
-        // told, nor does whoever held it.
-        note: handedNote(target.value.name, task.id, task.assignee) + unsavedNote(saved, saveError, true),
-      }, moved);
+      // The board delivers nothing — the new team hears of it only if told,
+      // nor does whoever held it.
+      return handedAnswer(moved, target.value.name, task.assignee, savedAs(saved, saveError), revOf(deps, who.workspace.id));
     },
   };
 }
@@ -430,6 +414,12 @@ const FILTER_ARGS = [
   { name: "parent", type: "string", description: "Only the tasks under this epic (task-N); \"none\" for those under no epic" },
 ] as const;
 
+/** A write of the page's own board owner, as its answer says it: saved, or
+ * held with the store's reason — the owner always tries again. */
+function savedAs(saved: boolean, saveError: string | null): Saved {
+  return { saved, unsaved: unsavedNote(saved, saveError, true) };
+}
+
 /** The board's latest change number — what `task.since` takes next. */
 function revOf(deps: TaskCommandDeps, workspaceId: string): number | null {
   return deps.tasks.revisions(workspaceId)?.board ?? null;
@@ -439,7 +429,7 @@ function revOf(deps: TaskCommandDeps, workspaceId: string): number | null {
  * task, the counts of what that task left for another call (`more`); and
  * always the board's rev, for the next task.since. */
 function reply(deps: TaskCommandDeps, workspaceId: string, body: Record<string, unknown>, about?: Task) {
-  return { ...body, ...(about === undefined ? {} : { more: more(about) }), rev: revOf(deps, workspaceId) };
+  return answered(body, revOf(deps, workspaceId), about);
 }
 
 const MORE_NOTE = "`more` counts what is left for task.history: comments, the change log, earlier briefs";
@@ -656,15 +646,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       const changed = TASK_FIELDS.filter(
         (field) => JSON.stringify(fieldOf(before, board, field)) !== JSON.stringify(fieldOf(task, after, field)),
       );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        changed,
-        status: task.status,
-        assignee: task.assignee,
-        priority: task.priority,
-        saved,
-        ...(saved ? {} : { note: unsavedNote(saved, saveError, true).trim() }),
-      }, task);
+      return changedAnswer(task, changed, savedAs(saved, saveError), revOf(deps, who.workspace.id));
     },
   };
 }
@@ -687,12 +669,7 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
       const { task, saved, saveError } = settled(
         await deps.tasks.apply(who.workspace.id, id, [{ kind: "comment", body }], who.actor),
       );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        n: task.comments[task.comments.length - 1]?.n ?? 0,
-        saved,
-        ...(saved ? {} : { note: unsavedNote(saved, saveError, true).trim() }),
-      }, task);
+      return commentedAnswer(task, savedAs(saved, saveError), revOf(deps, who.workspace.id));
     },
   };
 }
