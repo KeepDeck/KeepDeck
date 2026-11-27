@@ -34,12 +34,29 @@ const NO_INTEGRATION = {
   message: "Nothing imports from integration/: it is tests, and only tests.",
 };
 const NO_PRESENTATION_OUTWARD = {
-  regex: "(^|/)(app|components|ipc)(/|$)",
+  regex: "(^|/)(app|components)(/|$)|(^|/)ipc(/(?!generated(/|$))|$)",
   message: "Presentation reads domain and its own ports, not app wiring, components or IPC.",
 };
 const NO_COMPONENTS_IPC = {
-  regex: "(^|/)ipc(/|$)",
+  regex: "(^|/)ipc(/(?!generated(/|$))|$)",
   message: "Components receive native capabilities through app ports, not IPC imports.",
+};
+/**
+ * The machines' wire as presentation and components may know it: the types
+ * Rust's machines publish, generated into src/ipc/generated, and only their
+ * types. A type import is erased at build, so it opens no transport. The
+ * door is for a code a view passes on or maps (a status, a priority), and
+ * for a published view handed through as it stands. A view branching on a
+ * machine's facts is still a rule in the wrong place, which no lint sees,
+ * and a same-shaped copy of a wire type "for the views" is the copy this
+ * door exists to make needless. The values written there (examples,
+ * constants) stay out of production views: a view reads a published fact.
+ * Its tests may take the examples, to be tested on what Rust publishes.
+ */
+const WIRE_TYPES_ONLY = {
+  regex: "(^|/)ipc/generated(/|$)",
+  allowTypeImports: true,
+  message: "Presentation and components take the generated wire's types only; a view reads a published fact, never a value written there.",
 };
 const COMPONENT_TESTS = [
   "**/*.test.{ts,tsx}",
@@ -270,6 +287,16 @@ export default [
       "no-restricted-imports": ["error", { patterns: [NO_PRESENTATION_OUTWARD, NO_PLUGIN, NO_INTEGRATION] }],
     },
   },
+  /** Production presentation takes the generated wire's types only. The
+   * TypeScript variant tells a type import apart; its own rule id adds to
+   * the block above instead of replacing it. */
+  {
+    files: ["src/presentation/**/*.{ts,tsx}"],
+    ignores: TEST_FILES,
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [WIRE_TYPES_ONLY] }],
+    },
+  },
 
   /** A component test may assemble the app and IPC doubles for the view it
    * exercises. Production components receive native capabilities as ports. */
@@ -326,7 +353,7 @@ export default [
     files: ["src/components/**/*.{ts,tsx}"],
     ignores: TEST_FILES,
     rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [COMPONENTS_APP_SURFACE] }],
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [COMPONENTS_APP_SURFACE, WIRE_TYPES_ONLY] }],
       "no-restricted-syntax": ["error", ...CAST_BANS, ...COMPONENT_RUNTIME_SURFACE],
     },
   },

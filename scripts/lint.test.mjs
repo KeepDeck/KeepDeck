@@ -159,6 +159,33 @@ describe("the linter", () => {
     expect(componentTest.messages).toEqual([]);
   });
 
+  it("opens presentation and components to the generated wire's types, and to nothing else of IPC", async () => {
+    const source = [
+      'import type { TaskView } from "../../ipc/generated/tasks/TaskView";',
+      'import { type TaskStatus } from "../../ipc/generated/tasks/TaskStatus";',
+      'export type { Saving } from "../../ipc/generated/tasks/Saving";',
+      'import { heard } from "../../ipc/generated/tasks/feedExamples";',
+      'import { type TaskStatus as Status, TASK_STATUSES } from "../../ipc/generated/tasks/ladder";',
+      'import "../../ipc/generated/tasks/Delta";',
+      'export * from "../../ipc/generated/tasks/Notice";',
+      'import type { Asked } from "../../ipc/tasks";',
+      'import type { Thing } from "../../ipc/generatedX/thing";',
+      'import type { BoardFeed } from "../../app/tasks/boardFeed";',
+      "",
+    ].join("\n");
+    const lines = (messages) => messages.map((message) => [message.line, message.ruleId]);
+    const [presentation] = await eslint.lintText(source, { filePath: join(REPO, "src/presentation/tasks/lint-probe.ts") });
+    const [presentationTest] = await eslint.lintText(source, { filePath: join(REPO, "src/presentation/tasks/lint-probe.test.ts") });
+    const [component] = await eslint.lintText(source, { filePath: join(REPO, "src/components/probe/LintProbe.tsx") });
+    const wire = [4, 5, 6, 7].map((line) => [line, "@typescript-eslint/no-restricted-imports"]);
+    expect(lines(presentation.messages)).toEqual([...wire, [8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]].sort((a, b) => a[0] - b[0]));
+    // A presentation test may take the values Rust writes there — to be
+    // tested on what it publishes — and still nothing else of IPC or app.
+    expect(lines(presentationTest.messages)).toEqual([[8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]]);
+    // A component takes app's types freely, as before.
+    expect(lines(component.messages)).toEqual([...wire, [8, "no-restricted-imports"], [9, "no-restricted-imports"]]);
+  });
+
   it("keeps the domain framework-free, depending on nothing outside it", async () => {
     const [domain] = await eslint.lintText(
       [
