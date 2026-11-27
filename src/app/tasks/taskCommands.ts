@@ -35,7 +35,6 @@ import {
 import { type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import { senderOf } from "../../domain/mail";
-import { isTaskId, isTaskKind, isTaskPriority, sinceMark } from "../../domain/tasks";
 import { isNotRead } from "../../ipc/tasks";
 import type { Actor } from "../../ipc/generated/tasks/Actor";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
@@ -52,7 +51,8 @@ import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { parseInstant } from "@keepdeck/plugin-api";
 import {
   answered,
   briefAnswer,
@@ -147,10 +147,13 @@ function ids(args: CommandArgs, name: string): string[] | undefined {
     .filter((id) => id !== "");
 }
 
+/** `words` as one choice among them: "high, normal or low". */
+const anyOf = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`);
+
 function priorityArg(args: CommandArgs): TaskPriority | undefined {
   const value = str(args, "priority");
   if (value === undefined) return undefined;
-  if (!isTaskPriority(value)) throw new Error(`priority must be high, normal or low, not "${value}"`);
+  if (!isOneOf(TASK_PRIORITIES, value)) throw new Error(`priority must be ${anyOf(TASK_PRIORITIES)}, not "${value}"`);
   return value;
 }
 
@@ -169,7 +172,7 @@ function statusArg(args: CommandArgs): TaskStatus | undefined {
 function kindArg(args: CommandArgs): TaskKind | undefined {
   const value = str(args, "kind");
   if (value === undefined) return undefined;
-  if (!isTaskKind(value)) throw new Error(`kind must be task or epic, not "${value}"`);
+  if (!isOneOf(TASK_KINDS, value)) throw new Error(`kind must be ${anyOf(TASK_KINDS)}, not "${value}"`);
   return value;
 }
 
@@ -181,9 +184,11 @@ function parentArg(args: CommandArgs): string | null | undefined {
   return value === "none" ? null : value;
 }
 
+/** A task's key as an argument spells it: `task-N`. Read as the call's
+ * argument, so a call that passed a role or prose is told what it did. */
 function taskIdArg(args: CommandArgs): string {
   const value = str(args, "id") ?? "";
-  if (!isTaskId(value)) throw new Error(`"${value}" is not a task id — ids look like task-N`);
+  if (!/^task-\d+$/.test(value)) throw new Error(`"${value}" is not a task id — ids look like task-N`);
   return value;
 }
 
@@ -457,9 +462,9 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
 
 /** A mark as the call gives it, as the board takes it. */
 function markOf(text: string): Mark | null {
-  const mark = sinceMark(text);
-  if (mark === null) return null;
-  return mark.kind === "rev" ? { kind: "rev", value: mark.rev } : { kind: "at", value: mark.at };
+  if (/^\d+$/.test(text)) return { kind: "rev", value: Number(text) };
+  const at = parseInstant(text);
+  return at === null ? null : { kind: "at", value: at };
 }
 
 function sinceCommand(deps: TaskCommandDeps): CommandSpec {

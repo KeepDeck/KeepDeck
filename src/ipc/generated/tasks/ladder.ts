@@ -1,5 +1,13 @@
 // Written by the tasks crate's test `the_ladder_is_written_beside_the_exported_types`. Do not edit.
+import type { TaskKind } from "./TaskKind";
+import type { TaskPriority } from "./TaskPriority";
 import type { TaskStatus } from "./TaskStatus";
+
+/** Every kind a task may be. */
+export const TASK_KINDS: readonly TaskKind[] = ["task", "epic"];
+
+/** Every priority a task may have, highest first. */
+export const TASK_PRIORITIES: readonly TaskPriority[] = ["high", "normal", "low"];
 
 /** Every status, in ladder order. */
 export const TASK_STATUSES: readonly TaskStatus[] = ["backlog", "todo", "in-progress", "blocked", "review", "done", "cancelled"];

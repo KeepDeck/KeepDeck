@@ -137,10 +137,11 @@ pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<Task
 #[cfg(test)]
 mod written {
     use super::WORKER_STEPS;
-    use crate::domain::model::TaskStatus;
+    use crate::domain::model::{TaskKind, TaskPriority, TaskStatus};
 
-    /// The statuses and the assignee's own steps, written beside the exported
-    /// types for the agents' commands to word their arguments by. It is only
+    /// The statuses and the assignee's own steps, and the kinds and the
+    /// priorities a task may have, written beside the exported types for the
+    /// agents' commands to read and word their arguments by. It is only
     /// written when it changed, so the generated folder's drift check
     /// covers it.
     #[test]
@@ -148,9 +149,19 @@ mod written {
         let name = |status: TaskStatus| serde_json::to_string(&status).expect("a status");
         let statuses = TaskStatus::ALL.map(name).join(", ");
         let steps = WORKER_STEPS.map(|(from, to)| format!("[{}, {}]", name(from), name(to))).join(", ");
+        let kinds = TaskKind::ALL.map(|kind| serde_json::to_string(&kind).expect("a kind")).join(", ");
+        let priorities = TaskPriority::ALL.map(|priority| serde_json::to_string(&priority).expect("a priority")).join(", ");
         let text = [
             "// Written by the tasks crate's test `the_ladder_is_written_beside_the_exported_types`. Do not edit.".to_string(),
+            "import type { TaskKind } from \"./TaskKind\";".to_string(),
+            "import type { TaskPriority } from \"./TaskPriority\";".to_string(),
             "import type { TaskStatus } from \"./TaskStatus\";".to_string(),
+            String::new(),
+            "/** Every kind a task may be. */".to_string(),
+            format!("export const TASK_KINDS: readonly TaskKind[] = [{kinds}];"),
+            String::new(),
+            "/** Every priority a task may have, highest first. */".to_string(),
+            format!("export const TASK_PRIORITIES: readonly TaskPriority[] = [{priorities}];"),
             String::new(),
             "/** Every status, in ladder order. */".to_string(),
             format!("export const TASK_STATUSES: readonly TaskStatus[] = [{statuses}];"),
