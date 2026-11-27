@@ -113,11 +113,12 @@ fn a_delete_goes_through_the_live_database_whatever_the_switch_says() {
 }
 
 #[test]
-fn a_live_delete_the_database_refuses_keeps_the_rows_and_says_so() {
+fn a_live_delete_the_database_refuses_says_the_store_s_own_code() {
     let (_dir, base, _) = base();
     damaged(&base);
     base.enable().unwrap();
-    assert!(matches!(base.delete("ws-1", 1), Err(DeleteFault::Failed { .. })));
+    let refused = base.delete("ws-1", 1);
+    assert!(matches!(refused, Err(DeleteFault::Store(StoreError::Corrupt { .. }))), "{refused:?}");
 }
 
 #[test]
@@ -158,10 +159,11 @@ fn a_delete_made_for_another_file_does_nothing_live_or_cold() {
 }
 
 #[test]
-fn a_cold_delete_whose_database_will_not_open_says_so() {
+fn a_cold_delete_whose_database_will_not_open_says_the_store_s_own_code() {
     let (_dir, base, _) = base();
     std::fs::create_dir_all(base.root().join("tasks.db")).unwrap();
-    assert!(matches!(base.delete("ws-1", 1), Err(DeleteFault::Failed { .. })));
+    let refused = base.delete("ws-1", 1);
+    assert!(matches!(refused, Err(DeleteFault::Store(StoreError::Io { .. }))), "{refused:?}");
 }
 
 #[test]

@@ -104,7 +104,13 @@ impl Effects<Effect, Event> for Handler {
                 events,
                 None,
                 move |store, ws| store.delete(ws, generation),
-                move |result| Event::Dropped { generation, attempt, result: result.unwrap_or_else(|detail| Err(DropFault::Failed { detail })) },
+                move |result| {
+                    let result = result.unwrap_or_else(|detail| {
+                        log::warn!("tasks: a board's delete gave no answer: {detail}");
+                        Err(DropFault::Failed)
+                    });
+                    Event::Dropped { generation, attempt, result }
+                },
             ),
             Effect::CheckOut { attempt, .. } => file(events, Arc::clone(&self.store), move |generation| Event::CheckedOut { attempt, generation }),
             Effect::Release { attempt, .. } => file(events, Arc::clone(&self.store), move |generation| Event::Released { attempt, generation }),

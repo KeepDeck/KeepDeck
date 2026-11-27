@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::wire;
 use crate::domain::machine::{BoardStore, BoardWrite, Deleted, DropFault, LoadFault, Read, ReadFailure, WriteOutcome, WriteRefusal};
-use crate::infrastructure::base::{Base, ClaimRefusal, DeleteFault, Fence, Lease};
+use crate::infrastructure::base::{Base, DeleteFault, Fence, Lease};
 use crate::infrastructure::store::{Applied, BoardRev, StoreError};
 
 pub struct StorePort {
@@ -52,9 +52,11 @@ impl BoardStore for StorePort {
     fn delete(&self, ws: &str, generation: u64) -> Result<Deleted, DropFault> {
         self.base.delete(ws, generation).map_err(|fault| match fault {
             DeleteFault::Stale { generation } => DropFault::Stale { generation },
-            DeleteFault::Claim(ClaimRefusal::Held) => DropFault::Failed { detail: "the store's root is held by another process".into() },
-            DeleteFault::Claim(ClaimRefusal::Failed { step, detail }) => DropFault::Failed { detail: format!("claiming the store's root ({step:?}): {detail}") },
-            DeleteFault::Failed { detail } => DropFault::Failed { detail },
+            // The machine tells no reason apart: the fault is the log's.
+            fault @ (DeleteFault::Claim(_) | DeleteFault::Closing | DeleteFault::Store(_)) => {
+                log::warn!("tasks: the rows of the board of {ws} were kept: {fault:?}");
+                DropFault::Failed
+            }
         })
     }
 

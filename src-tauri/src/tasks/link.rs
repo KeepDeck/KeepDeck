@@ -141,8 +141,8 @@ async fn outcome_of(cmd: Cmd, registry: Option<Registry>) -> Outcome {
 fn forgotten(workspace: &WorkspaceId, response: Response<Forgot>) -> Outcome {
     match response {
         Response::Replied(Forgot::Dropped) => Outcome::Applied { revision: None },
-        Response::Replied(Forgot::Rejected { detail }) => {
-            log::warn!("tasks: the boards of {} were not forgotten — {detail}", workspace.0);
+        Response::Replied(Forgot::Rejected) => {
+            log::warn!("tasks: the boards of {} were not forgotten — their rows stay", workspace.0);
             refused("failed", None)
         }
         Response::Replied(Forgot::Closed) | Response::NotSent | Response::Unanswered => refused("failed", None),

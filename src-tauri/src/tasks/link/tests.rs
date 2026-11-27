@@ -47,7 +47,7 @@ fn a_forget_is_applied_only_once_its_rows_are_gone() {
     let ws = workspace("ws-a");
     let failed = Outcome::Rejected { why: Why(json!({ "kind": "failed" })) };
     assert_eq!(forgotten(&ws, Response::Replied(Forgot::Dropped)), Outcome::Applied { revision: None });
-    for went in [Response::Replied(Forgot::Rejected { detail: "disk full".into() }), Response::Replied(Forgot::Closed), Response::NotSent, Response::Unanswered] {
+    for went in [Response::Replied(Forgot::Rejected), Response::Replied(Forgot::Closed), Response::NotSent, Response::Unanswered] {
         assert_eq!(forgotten(&ws, went.clone()), failed, "{went:?}");
     }
 }

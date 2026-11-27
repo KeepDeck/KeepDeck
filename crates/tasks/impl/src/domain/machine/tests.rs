@@ -945,8 +945,8 @@ fn rows_deleted_from_a_file_since_replaced_are_deleted_again() {
 fn a_delete_that_fails_is_told_and_ends_the_life_and_the_next_forget_goes_to_a_fresh_one() {
     let (state, _) = forget(&opened(), 7);
     let (state, _) = forget(&state, 8);
-    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err(DropFault::Failed { detail: "locked".into() }) });
-    let rejected = Forgot::Rejected { detail: "locked".into() };
+    let (state, effects) = step(&state, Event::Dropped { generation: 1, attempt: 0, result: Err(DropFault::Failed) });
+    let rejected = Forgot::Rejected;
     assert_eq!(commands(&effects), [(CommandId(7), rejected.clone()), (CommandId(8), rejected)], "every forget waiting hears it");
     assert_eq!(state.stage, Stage::Done { why: Ended::Forgotten }, "nothing left open for a turn-off to wait on");
     assert_eq!(commands(&forget(&state, 9).1), [(CommandId(9), Forgot::Closed)], "trying again is the lifecycle's, on a fresh instance");

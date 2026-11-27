@@ -19,7 +19,7 @@ pub enum Forgot {
     /// The board's rows are gone.
     Dropped,
     /// They could not be deleted; trying again is the lifecycle's.
-    Rejected { detail: String },
+    Rejected,
     /// This life of the board ended otherwise; a fresh one takes the command.
     Closed,
 }
@@ -39,8 +39,9 @@ pub enum DropFault {
     /// Refused on entry: the delete was made for another file than the one
     /// in place, which is of `generation`. Nothing was deleted.
     Stale { generation: u64 },
-    /// The store could not delete them; the world's words as data.
-    Failed { detail: String },
+    /// The store could not delete them. Nothing here tells one reason from
+    /// another; the store's side logs it.
+    Failed,
 }
 
 /// A board being forgotten.
@@ -128,8 +129,8 @@ pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Resu
         // lifecycle's: its next forget hears this life closed and goes to a
         // fresh one — so a board that cannot be deleted holds nothing open,
         // a turn-off included.
-        Err(DropFault::Failed { detail }) => {
-            let effects = forgetting.commands.into_iter().map(|command| Effect::AnswerCommand { command, outcome: Forgot::Rejected { detail: detail.clone() } });
+        Err(DropFault::Failed) => {
+            let effects = forgetting.commands.into_iter().map(|command| Effect::AnswerCommand { command, outcome: Forgot::Rejected });
             effects.fold(to(State { stage: Stage::Done { why: Ended::Forgotten }, ..state.clone() }), Next::run)
         }
     }

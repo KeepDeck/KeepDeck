@@ -52,8 +52,10 @@ pub enum DeleteFault {
     Stale { generation: u64 },
     /// The root could not be claimed for a delete with no live database.
     Claim(ClaimRefusal),
-    /// The rows would not go; the world's words as data.
-    Failed { detail: String },
+    /// The last database was still closing when the wait for it ran out.
+    Closing,
+    /// The database would not open, or would not let the rows go.
+    Store(StoreError),
 }
 
 /// Why the boards could not be turned on.
@@ -287,7 +289,6 @@ impl Base {
     /// No file is touched: the board files a workspace had before the
     /// database stay where they are, unread.
     pub fn delete(&self, workspace: &str, generation: u64) -> Result<Deleted, DeleteFault> {
-        let failed = |detail: String| DeleteFault::Failed { detail };
         if let Some(lease) = self.live() {
             return self.delete_live(&lease, workspace, generation);
         }
@@ -304,7 +305,7 @@ impl Base {
             return Err(DeleteFault::Stale { generation: known });
         }
         if closed.is_some_and(|closed| !closed.wait(CLOSING_PATIENCE)) {
-            return Err(failed("the task database is still closing".into()));
+            return Err(DeleteFault::Closing);
         }
         let root = &self.0.root;
         if fs::symlink_metadata(root.join(db::db::DB_FILE)).is_err() {
@@ -313,10 +314,10 @@ impl Base {
         let _claimed = self.0.claim.claim(root).map_err(DeleteFault::Claim)?;
         // Opened as the next enable opens it: a schema this build moves
         // forward is moved forward here.
-        let mut store = Store::open_at(root, known).map_err(|e| failed(e.to_string()))?;
+        let mut store = Store::open_at(root, known).map_err(DeleteFault::Store)?;
         let rows = store.drop_workspace(workspace);
         store.close();
-        rows.map_err(|e| kept(workspace, e))?;
+        rows.map_err(DeleteFault::Store)?;
         Ok(Deleted::Cold)
     }
 
@@ -325,7 +326,7 @@ impl Base {
         match deleted {
             Ok(_) => Ok(Deleted::Live),
             Err(StoreError::Stale { generation }) => Err(DeleteFault::Stale { generation }),
-            Err(error) => Err(kept(workspace, error)),
+            Err(error) => Err(DeleteFault::Store(error)),
         }
     }
 }
@@ -409,11 +410,6 @@ fn admitted(store: &mut Store, fence: &dyn Fence, change: &ChangeSet) -> StoreRe
         }
     }
     Ok(())
-}
-
-/// The database refused to delete the rows: they stay.
-fn kept(workspace: &str, error: StoreError) -> DeleteFault {
-    DeleteFault::Failed { detail: format!("the task database kept the board of {workspace}: {error}") }
 }
 
 /// One ticker per database, started when it opens: while the boards are on
