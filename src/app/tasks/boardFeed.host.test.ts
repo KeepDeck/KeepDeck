@@ -126,4 +126,25 @@ describe("the boards' feed, on the host", () => {
     await host().until("the board after the relaunch", () => tasks(relaunched.view(ws.id)).length === 1);
     expect(tasks(relaunched.view(ws.id))[0]?.head).toMatchObject({ uid: "uid-brief", title: "Write the brief" });
   });
+
+  it("closes a workspace with Tasks on: the lifecycle's forget of its board is carried in Rust, and the close settles", async () => {
+    deck = await startDeck(host());
+    const { ws, paneId } = await deck.agentUp();
+    const teamId = deck.pane(paneId).team?.teamId ?? "";
+    await deck.tasksOn();
+    const feed = shownTo(page(), ws.id);
+    const make: Op = { kind: "create", task: { teamId, title: "Left on the board" }, uid: "uid-left" };
+    applied(await tasksIntent({ workspace: ws.id }, { kind: "user" }, [], make));
+    await host().until("the task saved on the board", () => tasks(feed.view(ws.id)).length === 1 && saved(feed.view(ws.id)));
+
+    const consent = await page().consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    expect((await page().runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
+    // The close settles only once the board's rows are gone: the lifecycle
+    // has nothing left owed, and its journal holds no step of it.
+    await host().until("the workspace gone", () => page().runtime.deckStore.getSnapshot().workspaces.length === 0 && page().slot(paneId) === "none");
+    await host().until("the close settled", () => page().settled() && host().journalEmpty());
+    // Its board is gone with it: the page is shown none, and none opens.
+    await host().until("its board's life gone", () => feed.view(ws.id) === null);
+    await expect(tasksOpen(ws.id)).rejects.toMatchObject({ kind: "refused" });
+  });
 });
