@@ -66,6 +66,26 @@ describe("the open task over what the board publishes", () => {
     expect(under.parent).toMatchObject({ value: "task-6", fixed: "task-6 · Ship the docs", detach: { to: "" } });
   });
 
+  it("lists an epic's tasks in the team's queue, not in board order", () => {
+    // Life 3 at 13: the urgent task-7, made last, stands first in the queue.
+    expect(opened(3, 13, "task-6").panel.epic?.tasks.map((task) => task.id)).toEqual(["task-7", "task-1"]);
+  });
+
+  it("says a task can start now when the board says it is issuable", () => {
+    // Life 3 at 4: task-4 waits on nothing, to do.
+    expect(opened(3, 4, "task-4").panel.blockersEmpty).toBe("none — can start now");
+  });
+
+  it("says a copy's source is no longer on the board", () => {
+    // Life 3 at 19: task-8's source, task-5, was taken away by another's write.
+    expect(opened(3, 19, "task-8").panel.copies).toEqual([{ label: "Copied from", tasks: [], gone: "a task no longer on the board" }]);
+  });
+
+  it("warns, handing over work under way, that the work stops", () => {
+    // Life 3 at 6: task-1 is in progress.
+    expect(opened(3, 6, "task-1").panel.transfer.confirm("web")).toBe("Move it to web? It goes unassigned, back to To do. It is in progress — that stops here.");
+  });
+
   it("says where a copy came from and its copies, and refuses handing over closed work", () => {
     // Life 2 at 16: task-4 is task-1's copy.
     expect(opened(2, 16, "task-4").panel.copies).toEqual([{ label: "Copied from", tasks: [{ id: "task-1", title: "Write the whole brief" }], gone: null }]);

@@ -213,7 +213,7 @@ impl Lives {
         use crate::domain::change::TaskChange;
         use crate::domain::create::NewTask;
         use crate::domain::machine::{AskId, Intent, Op, WriteOutcome};
-        use crate::domain::model::{Actor, TaskStatus};
+        use crate::domain::model::{Actor, TaskPriority, TaskStatus};
         let ask = |n: u64, op: Op| Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster: vec![], op, at: 1_000 + n as i64 * 10 }));
         let change = |n: u64, id: &str, changes: Vec<TaskChange>| ask(n, Op::Change { id: id.into(), changes });
         let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
@@ -333,8 +333,10 @@ impl Lives {
         second.push(saved);
 
         // A third life, reading what the second wrote: an epic made, the
-        // first task put under it and walked to done, so the views over an
-        // epic and over closed work have real lives to be tested on.
+        // first task put under it and walked to done, urgent work made under
+        // it after, and a copy whose source another's write takes away — so
+        // the views over an epic, its queue, closed work and a copy of
+        // something gone have real lives to be tested on.
         let Stage::Ready(held) = &second.last().expect("a state").stage else { panic!("held at the second life's end") };
         let confirmed = &held.confirmed;
         let loaded = crate::domain::machine::LoadedBoard {
@@ -351,10 +353,47 @@ impl Lives {
         taken_and_saved(&mut third, ask(1, Op::Create { task: epic, uid: "uid-epic".into() }), 12);
         let Stage::Ready(held) = &third.last().expect("a state").stage else { panic!("held") };
         let epic_key = held.data.by_uid("uid-epic").expect("the epic made").id.clone();
-        taken_and_saved(&mut third, change(2, "task-1", vec![TaskChange::Parent { to: Some(epic_key) }]), 13);
+        taken_and_saved(&mut third, change(2, "task-1", vec![TaskChange::Parent { to: Some(epic_key.clone()) }]), 13);
         for (n, to) in [(3, TaskStatus::InProgress), (4, TaskStatus::Review), (5, TaskStatus::Done)] {
             taken_and_saved(&mut third, change(n, "task-1", vec![TaskChange::Status { to }]), 11 + n as i64);
         }
+
+        // Urgent work made under the epic: last on the board, first in the
+        // queue.
+        let urgent = NewTask {
+            team_id: "team-1".into(),
+            title: "Fix the index".into(),
+            priority: Some(TaskPriority::High),
+            parent: Some(epic_key),
+            ..NewTask::default()
+        };
+        taken_and_saved(&mut third, ask(6, Op::Create { task: urgent, uid: "uid-urgent".into() }), 17);
+
+        // A copy whose source leaves the board: commented on, its write
+        // refused with a conflict, the board read back without the source,
+        // another's write having taken it away.
+        taken_and_saved(&mut third, ask(7, Op::Duplicate { id: "task-5".into(), uid: "uid-copy-2".into() }), 18);
+        let Stage::Ready(held) = &third.last().expect("a state").stage else { panic!("held") };
+        let copy_key = held.data.by_uid("uid-copy-2").expect("the copy made").id.clone();
+        let mut state = step(third.last().expect("a state"), change(8, &copy_key, vec![TaskChange::Comment { body: "Its source went.".into() }]));
+        third.push(state.clone());
+        state = step(&state, wrote(&flight_of(&state), WriteOutcome::Conflict));
+        third.push(state.clone());
+        let Stage::Ready(held) = &state.stage else { panic!("held: {:?}", state.stage) };
+        let owed = held.reread.expect("the board read back");
+        let stored = &held.confirmed.board;
+        let without_source: Vec<_> = stored.tasks().iter().filter(|task| task.id != "task-5").cloned().collect();
+        let theirs = crate::domain::machine::LoadedBoard {
+            board: crate::domain::board::Board::new(stored.next_id(), without_source, stored.relations().to_vec()),
+            id: held.confirmed.id.clone(),
+            store_rev: 19,
+            landings: held.confirmed.landings.clone(),
+            receipt: Some("elsewhere".into()),
+        };
+        state = step(&state, Event::Reread { generation: owed.generation, attempt: owed.attempt, read: Read::Board(Box::new(theirs)) });
+        third.push(state.clone());
+        let saved = step(&state, wrote(&flight_of(&state), WriteOutcome::Applied { store_rev: 20 }));
+        third.push(saved);
         Lives { lives: vec![first, second, third] }
     }
 
