@@ -3,7 +3,7 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { GitChangedFile } from "@keepdeck/plugin-api";
 import { setRuntime } from "../runtime";
-import { cleanStatus, makeCtx, makeGit, mountGitHarness } from "./gitHarness";
+import { cleanStatus, makeCtx, makeGit, mountGitHarness } from "./gitHarness.test-support";
 import { elementOf, present } from "@keepdeck/plugin-api/testing";
 
 /**

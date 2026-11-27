@@ -10,7 +10,7 @@ import {
   makeGit,
   mountGitHarness,
   workspace,
-} from "./gitHarness";
+} from "./gitHarness.test-support";
 import { elementOf, present } from "@keepdeck/plugin-api/testing";
 
 /**

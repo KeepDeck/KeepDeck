@@ -2,7 +2,7 @@
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 import { setRuntime } from "../runtime";
-import { cleanStatus, makeCtx, makeGit, mountGitHarness } from "./gitHarness";
+import { cleanStatus, makeCtx, makeGit, mountGitHarness } from "./gitHarness.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /**
