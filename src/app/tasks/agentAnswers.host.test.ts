@@ -188,8 +188,8 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "Ship it", kind: "epic" });
     await call("lead", "task.create", { title: "Nowhere", parent: "task-99" });
     await call("lead", "task.create", { title: "An epic in an epic", kind: "epic", parent: "task-5" });
-    await call("their lead", "task.create", { title: "Their epic", kind: "epic" });
-    await call("lead", "task.create", { title: "Under theirs", parent: "task-7" });
+    const theirEpic = String((await call("their lead", "task.create", { title: "Their epic", kind: "epic" }))?.id);
+    await call("lead", "task.create", { title: "Under theirs", parent: theirEpic });
     await call("lead", "task.update", { id: "task-2", parent: "task-5" });
     await call("lead", "task.list", { status: "todo,in-progress", parent: "task-5" });
     await call("lead", "task.duplicate", { id: "task-5" });
@@ -200,7 +200,7 @@ describe("the board's answers to agents, on the host", () => {
     // Still linked by an open blocker to this team: it stays.
     await call("lead", "task.transfer", { id: "task-2", to: "two" });
 
-    // What a copy leaves behind: its source's closed blocker.
+    // A copy made once its source's blocker was cancelled.
     await call("lead", "task.update", { id: "task-1", status: "cancelled" });
     await call("lead", "task.duplicate", { id: "task-2" });
 
@@ -216,6 +216,14 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "Under the epic that goes", parent: "task-5" });
     await call("lead", "task.transfer", { id: "task-5", to: "two" });
     await call("their lead", "task.list", { status: "todo,in-progress" });
+
+    // A working role's own: what its copy leaves at its default, a move
+    // that is the lead's, and an epic of another team's board.
+    const hers = String((await call("lead", "task.create", { title: "Hers", assignee: "impl-1", labels: "docs" }))?.id);
+    await call("impl-1", "task.duplicate", { id: hers });
+    await call("impl-1", "task.update", { id: hers, status: "in-progress" });
+    await call("impl-1", "task.update", { id: hers, status: "cancelled" });
+    await call("lead", "task.update", { id: hers, parent: theirEpic });
 
     await expect(lines.join("\n")).toMatchFileSnapshot("./agentRefusals.golden.txt");
   });

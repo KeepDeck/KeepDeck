@@ -212,8 +212,8 @@ refused: an epic goes under no epic — epics are one level: an epic, and its ta
   "rev": 9
 }
 
-## lead: task.create {"title":"Under theirs","parent":"task-7"}
-refused: no task task-7 on this team's board — a task's epic is an epic of its own team (task.list kind=epic lists them)
+## lead: task.create {"title":"Under theirs","parent":"task-6"}
+refused: task-6 is on another team's board — a task's epic is on its own board
 
 ## lead: task.update {"id":"task-2","parent":"task-5"}
 {
@@ -900,3 +900,60 @@ refused: that task is already on that team's board
   ],
   "rev": 21
 }
+
+## lead: task.create {"title":"Hers","assignee":"impl-1","labels":"docs"}
+{
+  "id": "task-11",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": "impl-1",
+  "saved": true,
+  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-11",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 22
+}
+
+## impl-1: task.duplicate {"id":"task-11"}
+{
+  "id": "task-12",
+  "copiedFrom": "task-11",
+  "status": "todo",
+  "priority": "normal",
+  "saved": true,
+  "note": "copied from task-11, in the team's pool; not carried over: labels (docs) — a pool task's are the lead's to set",
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 23
+}
+
+## impl-1: task.update {"id":"task-11","status":"in-progress"}
+{
+  "id": "task-11",
+  "changed": [
+    "status"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 24
+}
+
+## impl-1: task.update {"id":"task-11","status":"cancelled"}
+refused: that move is lead's — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along and tell lead what you need
+
+## lead: task.update {"id":"task-11","parent":"task-6"}
+refused: task-6 is on another team's board — a task's epic is on its own board
