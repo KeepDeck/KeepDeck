@@ -158,12 +158,13 @@ function loadedAtRunTime(pattern) {
 /**
  * Test support as production code may never load it: a fixture, a legacy
  * shape a test builds, a value of the wire a test takes — none reaches a
- * production file through a test's own module. A module named `testing` is
- * test support too: app/testing, the app as a view test assembles it, and a
- * package's door for tests.
+ * production file through a test's own module. A module named `testing`,
+ * or under a folder of that name, is test support too: app/testing, the app
+ * as a view test assembles it; src/testing, the host harness; and a
+ * package's door for tests. So is the test runner itself.
  */
 const TEST_SUPPORT = {
-  regex: "(\\.test|\\.test-support|[tT]estSupport|\\.fake)(\\.tsx?)?$|(^|/)testing$",
+  regex: "(\\.test|\\.test-support|[tT]estSupport|\\.fake)(\\.tsx?)?$|(^|/)testing(/|$)|^vitest(/|$)",
   message: "Production code loads no test support: what a test builds stays in tests.",
 };
 const NO_TEST_SUPPORT = [
@@ -175,7 +176,7 @@ const NO_TEST_SUPPORT = [
 ];
 /** The files that are tests or test support, where a test's module may be
  * loaded: everything else under src/ is production. */
-const SRC_TEST_SUPPORT = [...TEST_FILES, "**/*.fake.{ts,tsx}", "src/app/testing.ts"];
+const SRC_TEST_SUPPORT = [...TEST_FILES, "**/*.fake.{ts,tsx}", "src/app/testing.ts", "src/testing/**"];
 
 /**
  * The run-time bans of a block under src/: the casts, the run-time loads of

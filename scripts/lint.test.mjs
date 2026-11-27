@@ -283,12 +283,16 @@ describe("the linter", () => {
       'import { task } from "../domain/tasks/testSupport";',
       'import { createUsageManager } from "./testing";',
       'import { present } from "@keepdeck/plugin-api/testing";',
-      "export const used = [task, createUsageManager, present];",
+      'import { startDeck } from "../testing/host/deck";',
+      'import { describe } from "vitest";',
+      "export const used = [task, createUsageManager, present, startDeck, describe];",
       "",
     ].join("\n");
-    expect(await refused(app, "src/app/lint-probe.ts")).toEqual([1, 2, 3]);
+    expect(await refused(app, "src/app/lint-probe.ts")).toEqual([1, 2, 3, 4, 5]);
     expect(await refused(app, "src/app/lint-probe.test.ts")).toEqual([]);
     expect(await refused(app, "src/app/testing.ts")).toEqual([]);
+    // The host harness is test support itself.
+    expect(await refused(app, "src/testing/host/lint-probe.ts")).toEqual([]);
   });
 
   it("holds a component test's run-time loads to its surface too", async () => {
