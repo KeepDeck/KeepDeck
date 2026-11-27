@@ -637,6 +637,13 @@ async fn breaking(always: bool) -> (tempfile::TempDir, Base, Arc<Claims>, Regist
 async fn a_life_whose_publisher_breaks_is_said_gone_and_goes_on_to_its_end() {
     let (_dir, _base, _, registry, page) = breaking(false).await;
     assert_eq!(made(registry.ask("ws-1", create("a")).await), ["task-1"], "its board still answers");
+    // Said once the broken publisher is seen gone, which the answer does
+    // not wait for.
+    let start = std::time::Instant::now();
+    while lock(&page.heard).is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(5), "the page is told the life is gone");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(*lock(&page.heard), [Published::Gone { ws: "ws-1".into(), life: 1 }], "said by its end, since the publisher could not");
     assert!(lock(&registry.0.boards).live.contains_key("ws-1"), "the life stands until it ends");
     registry.disable().await;
