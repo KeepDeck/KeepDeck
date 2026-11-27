@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { heldBoard, taskByKey, type BoardView } from "./boardView";
+import { heldBoard, taskByKey, viewsOfTeam, type BoardView } from "./boardView";
 import { heldAt as shown } from "./published.test-support";
 
 describe("a board as the page holds it", () => {
@@ -27,5 +27,13 @@ describe("a board as the page holds it", () => {
     expect(taskByKey(before, "task-4")?.head.uid).toBe("uid-copy");
     expect(taskByKey(after, "task-5")?.head.uid).toBe("uid-copy");
     expect(taskByKey(after, "task-4")?.head.uid).toBe("uid-another");
+  });
+
+  it("holds each team's tasks apart", () => {
+    const { snapshot, board } = shown(1, 9);
+    const mixed = { ...board, tasks: { ...board.tasks, "uid-web": { ...snapshot.tasks[0], head: { ...snapshot.tasks[0].head, uid: "uid-web", teamId: "team-2" } } } };
+    expect(viewsOfTeam(mixed, "team-1").map((task) => task.head.uid).sort()).toEqual(snapshot.tasks.map((task) => task.head.uid).sort());
+    expect(viewsOfTeam(mixed, "team-2").map((task) => task.head.uid)).toEqual(["uid-web"]);
+    expect(viewsOfTeam(mixed, "team-3")).toEqual([]);
   });
 });

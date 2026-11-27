@@ -56,6 +56,12 @@ export function heldBoard(view: BoardView | null): HeldBoard | null {
   return view && (view.stage.kind === "ready" || view.stage.kind === "retiring") ? view.stage.board : null;
 }
 
+/** The tasks of team `teamId` on `board`, in no order of their own: each
+ * view orders them as it shows them. */
+export function viewsOfTeam(board: HeldBoard, teamId: string): TaskView[] {
+  return Object.values(board.tasks).filter((task) => task.head.teamId === teamId);
+}
+
 /** Each held board's tasks by key, made once per board: a held board is
  * never changed, only replaced. */
 const byKey = new WeakMap<HeldBoard, ReadonlyMap<string, TaskView>>();
