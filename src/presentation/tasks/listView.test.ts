@@ -98,7 +98,9 @@ describe("the list over what the board publishes", () => {
 
 describe("the team's tasks as one list", () => {
   it("heads each status in the board's column order, rows in the team's queue", () => {
-    const items = listOf(spread());
+    // To do holds task-4, task-5 and task-6: the snapshot has them in that
+    // order, the queue as task-4, task-6, task-5 — only the queue gives the rows.
+    const items = listOf(spread({ "task-5": { head: { status: "todo" } } }));
     expect(keys(items)).toEqual([
       "head:blocked",
       "task-7",
@@ -106,9 +108,9 @@ describe("the team's tasks as one list", () => {
       "head:todo",
       "task-4",
       "task-6",
+      "task-5",
       "head:in-progress",
       "head:review",
-      "task-5",
       "head:done",
       "task-1",
       "head:cancelled",

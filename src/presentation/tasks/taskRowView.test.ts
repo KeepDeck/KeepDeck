@@ -67,7 +67,9 @@ describe("epicMarkOf — what says a row is an epic", () => {
   const mark = (over: Partial<StatusCounts>, progress: EpicProgress) =>
     epicMarkOf({ counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0, ...over }, progress });
 
-  it("counts done of the work it counts — cancelled work aside — as a count, a bar of status shares and words", () => {
+  // What the board counts — done and open, cancelled apart — is its own
+  // (`EpicProgress`); the mark neither paints nor names cancelled work.
+  it("says done of the work the board counts as a count, a bar of status shares and words — cancelled work neither painted nor named", () => {
     expect(mark({ done: 2, review: 1, "in-progress": 1, todo: 1, cancelled: 4 }, { done: 2, open: 3, cancelled: 4 })).toEqual({
       chip: "EPIC",
       count: "2/5",
