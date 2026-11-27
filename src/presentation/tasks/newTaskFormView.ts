@@ -30,6 +30,8 @@ export interface NewTaskFormView {
   /** None, then the team's epics new work may go under (the family rule's
    * own answer for a task made now). */
   epicOptions: ChoiceView[];
+  /** The kinds that go under an epic: the epic picker shows for those. */
+  underEpic: readonly TaskKind[];
   /** What the form holds as it opens. */
   draft: TaskDraft;
 }
@@ -60,6 +62,7 @@ export function newTaskFormView(
   return formView({
     roster,
     kinds: TASK_KINDS,
+    underEpic: TASK_KINDS.filter(canHaveEpic),
     epics,
     epic,
     priorities: TASK_PRIORITIES,
@@ -81,6 +84,7 @@ export function newTaskFormViewOf(roster: readonly string[], board: HeldBoard, t
   return formView({
     roster,
     kinds: facts.kinds,
+    underEpic: facts.underEpic,
     epics,
     epic,
     priorities: facts.priorities,
@@ -94,6 +98,7 @@ export function newTaskFormViewOf(roster: readonly string[], board: HeldBoard, t
 function formView(input: {
   roster: readonly string[];
   kinds: readonly TaskKind[];
+  underEpic: readonly TaskKind[];
   epics: readonly Pick<TaskHead, "id" | "title">[];
   /** The epic the form was opened in, or null. */
   epic: string | null;
@@ -107,6 +112,7 @@ function formView(input: {
   return {
     kindOptions: input.kinds.map((kind) => ({ value: kind, label: KIND_LABEL[kind] })),
     epicOptions: [NO_EPIC_CHOICE, ...epics.map(epicChoice)],
+    underEpic: input.underEpic,
     // Opened in an epic new work cannot go under (closed meanwhile): the
     // form starts under none rather than on a pick it would refuse.
     draft: draftUnder(epic !== null && epics.some((candidate) => candidate.id === epic) ? epic : null, input.defaultPriority),

@@ -5,9 +5,10 @@ export function showTasksSocketHint(tasks: boolean, socketUp: boolean): boolean 
   return tasks && !socketUp;
 }
 
-/** What the row says while an Off is refused over unsaved boards: the
- * reason, and that the Off completes on its own. Null when nothing is. */
-export function offWaitingHint(blockedBy: string | null): string | null {
-  if (blockedBy === null) return null;
-  return `Off is waiting: ${blockedBy}. The board keeps the changes and retries on its own; Off completes once they are saved.`;
+/** What the row says while the setting reads Off and the boards are still
+ * on — letting go of what they hold, each saving what it owes first: that
+ * the Off completes on its own. Null when nothing waits. */
+export function offWaitingHint(tasks: boolean, boardsOn: boolean): string | null {
+  if (tasks || !boardsOn) return null;
+  return "Off is waiting: the boards are still letting go — each saves what it holds first and retries on its own; Off completes once every board has.";
 }

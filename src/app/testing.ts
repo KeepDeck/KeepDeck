@@ -40,7 +40,7 @@ export { stagingTrims } from "./stagingTrims";
 
 // Doubles.
 export { sharedOf } from "./browserShared.test-support";
-export { fakeStore, teamedWorkspaces } from "./tasks/testSupport";
+export { appliedAs, boardRig, boardsOff, exampleDetails, fakeStore, teamedWorkspaces } from "./tasks/testSupport";
 
 /** Where a view test keeps the settings its view reads. */
 export interface SettingsStand {

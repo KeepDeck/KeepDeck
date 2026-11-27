@@ -24,6 +24,7 @@ import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import type { StoredBoard } from "../../ipc/generated/tasks/StoredBoard";
 import { BOARD_NOT_OPEN, BOARD_READ_STALE, decodeFaultText, storeErrorText, unusableStoreText } from "./refusalText";
 import { boardChange, HistoryRewritten } from "./storeDiff";
+import { recoveryOf } from "../../presentation/tasks/boardReadModels";
 import { boardFromStored } from "./storeWire";
 import { WriteForgotten, type Recovery, type TasksStorePort } from "./tasksService";
 
@@ -276,12 +277,6 @@ export function createDbBoardStore(deps: DbBoardStoreDeps): DbBoardStore {
       return place ? { board: place.rev, tasks: place.landings } : null;
     },
   };
-}
-
-/** What the person can recover an unusable database from, or null when
- * it is usable — or a newer build's, which is not this one's to replace. */
-function recoveryOf(status: StoreStatus): Recovery | null {
-  return status.kind === "damaged" || status.kind === "missing" ? { kind: status.kind, backups: status.backups } : null;
 }
 
 /** When each task's parts landed, as the database last said. */

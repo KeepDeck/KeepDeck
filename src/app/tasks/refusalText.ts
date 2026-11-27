@@ -1,21 +1,9 @@
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
-import type { Workspace } from "../../domain/deck";
 import type { DecodeFault } from "../../domain/tasks";
-import { TASKS_OFF_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
+import { boardRefusalWords, storeErrorWords } from "../../presentation/tasks/boardWords";
 import { taskRefusalWords } from "../../presentation/tasks/refusalWords";
-import type { TaskProblem, UnsavedBoard } from "./tasksService";
-
-/** Why an Off was refused: the boards the store would have closed over
- * unsaved, by the workspace's name where it has one. */
-export function unsavedBoardsText(unsaved: readonly UnsavedBoard[], workspaces: readonly Workspace[]): string {
-  return unsaved
-    .map((board) => {
-      const name = workspaces.find((workspace) => workspace.id === board.workspaceId)?.name ?? board.workspaceId;
-      return `${name}'s board — ${board.error}`;
-    })
-    .join("; ");
-}
+import type { TaskProblem } from "./tasksService";
 
 /** Why a board file was refused, for the log and the dialog — the codec
  * names the fault, this names it in words. */
@@ -67,36 +55,7 @@ export function unusableStoreText(status: Exclude<StoreStatus, { kind: "ready" }
 /** A coded refusal from the task database, in words for the person —
  * and for the log line an unsaved board shows. */
 export function storeErrorText(error: StoreError): string {
-  switch (error.code) {
-    case "off":
-      return TASKS_OFF_WORDS;
-    case "busy":
-      return "another program has the task database open — try again once it lets go";
-    case "diskFull":
-      return "the disk is full";
-    case "io":
-      return `the disk refused: ${error.detail}`;
-    case "constraint":
-      return `the change does not fit the stored board: ${error.detail}`;
-    case "conflict":
-      return "the board changed in the database meanwhile — it was read again";
-    case "inconsistent":
-      return `board ${error.board} does not hold together in the task database: ${error.detail}`;
-    case "corrupt":
-      return `the task database is damaged: ${error.detail}`;
-    case "missing":
-      return `the task database is missing, though ${error.detail}`;
-    case "schemaTooNew":
-      return `a newer KeepDeck wrote the task database (${error.migration}) — this one neither reads nor writes it`;
-    case "invalid":
-      return error.detail;
-    case "migrationFailed":
-      return `the task database could not be brought to this KeepDeck's schema (step ${error.migration}): ${error.detail} — it is as it was, and a copy taken before the step is beside it`;
-    case "forgotten":
-      return "what this change was for is closed — nothing more is written for it";
-    case "stale":
-      return "the task database was replaced meanwhile — the board is read from the new one";
-  }
+  return storeErrorWords(error);
 }
 
 /** A refusal of the page's own board owner, in words: the board's and its

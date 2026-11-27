@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { details, fresh } from "../../ipc/generated/tasks/feedExamples";
+import { details } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
@@ -10,13 +10,15 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import { emptyDraft } from "../../presentation/tasks/formDraft";
-import { heldAt } from "../../presentation/tasks/published.test-support";
-import { refusalWords } from "../../presentation/tasks/refusalWords";
-import { savingBanner } from "../../presentation/tasks/words";
+import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
+import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
+import { storeErrorWords } from "../../presentation/tasks/boardWords";
+import { notReadWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { restoreView, savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
-import { useBoardDialog, type BoardAccess, type BoardDialog } from "./useBoardDialog";
+import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } from "./useBoardDialog";
 
 // The dialog's hook over the feed, fed the board's real lives
 // (`feedExamples.ts`), its doors doubled at the IPC edge.
@@ -28,13 +30,6 @@ vi.mock("../artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => asyn
 const WS = "ws-1";
 const artifactReads: ArtifactsRegistryReadPort = { list: async () => [], versions: async () => [] };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-
-/** The Board a page subscribing at `(life, version)` is shown first. */
-function shownAt(life: number, version: number): Published {
-  const entry = fresh.find((one) => one.life === life && one.version === version);
-  if (!entry) throw new Error(`no board shown at ${life}@${version}`);
-  return entry.board;
-}
 
 /** Task-1's view at 1@9. */
 function taskOneAt9() {
@@ -79,7 +74,7 @@ afterEach(() => {
 
 /** The feed, its channel, the doors' asks, and the dialog's hook mounted on
  * ws-1 over them. */
-function mounted(answer: (op: Op) => Promise<Asked> = async () => applied()) {
+function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doors: Partial<BoardDoors> = {}) {
   const channel: { send: ((message: Published) => void) | null } = { send: null };
   const opens: string[] = [];
   const feed = createBoardFeed({
@@ -112,6 +107,11 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied()) {
         const task = details.find((one) => one.life === 1 && one.version === 9 && one.task.id === id)?.task;
         return task ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "details", task } }) : new Promise(() => {});
       },
+      measure: (_field, text) => Promise.resolve({ kept: text.length, cap: 120, problem: null }),
+      status: () => Promise.resolve({ kind: "ready" }),
+      restoreBackup: () => Promise.resolve(),
+      startEmpty: () => Promise.resolve(),
+      ...doors,
     },
     warn,
   };
@@ -356,6 +356,76 @@ describe("the board dialog over the feed", () => {
     expect(focus).toBeNull();
     act(() => dialog().escape());
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a database that cannot be used its newest backup, asks the store for it each time, and restores it once confirmed", async () => {
+    let backups = [5_000, 1_000];
+    let stands: "damaged" | "missing" = "damaged";
+    const status = vi.fn(() => Promise.resolve<StoreStatus>({ kind: stands, detail: "bad page", backups }));
+    const restoreBackup = vi.fn(() => Promise.resolve());
+    const { feed, send } = mounted(undefined, { status, restoreBackup });
+    // While the boards are off, the store is not read: nothing is offered.
+    send({ kind: "store", store: { kind: "damaged" } });
+    await settle();
+    expect(status).not.toHaveBeenCalled();
+    act(() => feed.switched(true));
+    await settle();
+    expect(dialog().restore).toEqual(restoreView({ kind: "damaged", backups }, 1_000));
+    expect(dialog().restoreConfirm).toBeNull();
+    act(() => dialog().askRestore());
+    expect(dialog().restoreConfirm).toEqual(dialog().restore);
+    act(() => dialog().confirmRestore());
+    await settle();
+    expect(restoreBackup).toHaveBeenCalledWith(5_000);
+    // Usable again, it offers nothing; found missing, it asks anew.
+    send({ kind: "store", store: { kind: "ready" } });
+    expect(dialog().restore).toBeNull();
+    backups = [];
+    stands = "missing";
+    send({ kind: "store", store: { kind: "missing" } });
+    await settle();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(dialog().restore).toEqual(restoreView({ kind: "missing", backups: [] }, 1_000));
+  });
+
+  it("starts an empty database where there is no backup, and says a refused one in the store's words", async () => {
+    const startEmpty = vi.fn(() => Promise.reject({ code: "busy" }));
+    const { feed, send } = mounted(undefined, { status: () => Promise.resolve({ kind: "missing", detail: "gone", backups: [] }), startEmpty });
+    act(() => feed.switched(true));
+    send({ kind: "store", store: { kind: "missing" } });
+    await settle();
+    act(() => dialog().askRestore());
+    act(() => dialog().confirmRestore());
+    await settle();
+    expect(startEmpty).toHaveBeenCalledTimes(1);
+    expect(dialog().error).toBe(storeErrorWords({ code: "busy" }));
+  });
+
+  it("offers nothing for a database a newer build wrote", async () => {
+    const status = vi.fn(() => Promise.resolve<StoreStatus>({ kind: "tooNew", migration: "9" }));
+    const { feed, send } = mounted(undefined, { status });
+    act(() => feed.switched(true));
+    send({ kind: "store", store: { kind: "too-new" } });
+    await settle();
+    expect(status).not.toHaveBeenCalled();
+    expect(dialog().restore).toBeNull();
+  });
+
+  it("says in the open task's panel why the board would not be read for it", async () => {
+    const refusal = { kind: "read", refusal: { kind: "unknown-task", id: "task-1" } } as const;
+    const { feed, send } = mounted(undefined, { task: () => Promise.reject(refusal) });
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    await settle();
+    expect(dialog().detail?.readRefusal).toBe(notReadWords(refusal));
+  });
+
+  it("hands the form the board's measure of what is typed", async () => {
+    const measure = vi.fn(() => Promise.resolve({ kept: 3, cap: 120, problem: null }));
+    mounted(undefined, { measure });
+    await dialog().measure("title", "abc");
+    expect(measure).toHaveBeenCalledWith("title", "abc");
   });
 
   it("says an intent whose door threw as one that may have been done, and logs why", async () => {

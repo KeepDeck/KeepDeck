@@ -64,28 +64,28 @@ import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle } from "./lifecycle/connection";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
 import { createDeckCommands } from "./lifecycle/deckCommands";
-import { createBoardsOwner } from "./lifecycle/boards";
 import { createMailOwner } from "./lifecycle/mail";
 import { createNoticesOwner } from "./lifecycle/notices";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
-import { announceTask } from "./tasks/producers";
+import { announceLanded } from "./tasks/producers";
 import {
-  isStoreError,
-  tasksApply,
   tasksDisable,
-  tasksDropWorkspace,
   tasksEnable,
-  tasksLoad,
+  tasksFind,
+  tasksIntent,
+  tasksMeasure,
+  tasksOpen,
+  tasksRead,
   tasksRestoreBackup,
-  tasksSearch,
   tasksStartEmpty,
   tasksStatus,
+  tasksSubscribe,
+  tasksTask,
 } from "../ipc/tasks";
-import { mintTaskUid } from "./ids";
-import { createDbBoardStore } from "./tasks/dbBoardStore";
+import type { BoardAccess } from "./tasks/useBoardDialog";
 import { createPaneAttribution } from "./paneAttribution";
 import { createPluginDeckBridge } from "./pluginDeckBridge";
 import { createPluginManager, type BuiltinPlugins } from "./pluginManager";
@@ -295,34 +295,34 @@ export function createAppRuntime(
     mcp.service.subscribe(reconcileArtifactCommands),
   ];
   reconcileArtifactCommands();
-  // Tasks: the whole feature — its enable policy, the board owner, the
-  // task_* commands, the human's notifications, what a closing workspace
-  // forgets — as one owner; only its ports are bound here.
+  // Tasks: the whole feature on the page — its enable policy, the feed of
+  // the boards, the task_* commands, the human's notifications — as one
+  // owner; only its ports are bound here. The boards are their machines'.
   const tasks = createTasksFeature({
     registry,
     workspaces: () => deckStore.getSnapshot().workspaces,
-    // The lifecycle's fence, read at each call: the snapshot is built below.
-    forgotten: (source) => lifecycleSnapshot.forgotten(source),
+    // The agents' commands ask the boards' machines; whether the caller is
+    // being closed is theirs to judge.
+    doors: { read: tasksRead, find: tasksFind, intent: tasksIntent },
+    channel: { subscribe: tasksSubscribe, open: tasksOpen, warn: (message) => log.warn("web:tasks", message) },
     settings: { tasks: () => getSettings()?.tasks ?? null, subscribe: subscribeSettings },
     socket: { up: () => mcp.service.status().socket !== null, subscribe: mcp.service.subscribe },
-    store: createDbBoardStore({
-      db: {
-        enable: tasksEnable,
-        disable: tasksDisable,
-        status: tasksStatus,
-        load: tasksLoad,
-        apply: tasksApply,
-        drop: tasksDropWorkspace,
-        search: tasksSearch,
-        restoreBackup: tasksRestoreBackup,
-        startEmpty: tasksStartEmpty,
-      },
-      mintUid: mintTaskUid,
-      isStoreError,
-    }),
-    announce: (event) => announceTask(event, { workspaces: () => deckStore.getSnapshot().workspaces }),
+    boards: { enable: tasksEnable, disable: tasksDisable },
+    announce: (landed, board) => announceLanded(landed, board, { workspaces: () => deckStore.getSnapshot().workspaces }),
     status: tasksEnableStatus,
   });
+  const boardAccess: BoardAccess = {
+    feed: tasks.feed,
+    doors: {
+      intent: tasksIntent,
+      task: tasksTask,
+      measure: tasksMeasure,
+      status: tasksStatus,
+      restoreBackup: tasksRestoreBackup,
+      startEmpty: tasksStartEmpty,
+    },
+    warn: (message) => log.warn("web:tasks", message),
+  };
   const journalPersistence = createJournalPersistence(
     deckStore,
     deckPersistence,
@@ -428,8 +428,8 @@ export function createAppRuntime(
       // hand every teamed pane an unsolicited briefing per launch.
       onRoleCatalogChanged: subscribeRoleCatalogChanges,
       board: {
-        on: () => tasks.access.current() !== null,
-        onChanged: tasks.access.subscribe,
+        on: tasks.boards.on,
+        onChanged: tasks.boards.subscribe,
       },
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
@@ -459,7 +459,6 @@ export function createAppRuntime(
       deck: createDeckCommands(deckStore, deckActions, {
         suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
       }),
-      boards: createBoardsOwner({ forgetWorkspace: tasks.forgetWorkspace, retainTeams: tasks.retainTeams }),
       mail: createMailOwner({
         forget: (paneIds) => mail.current()?.forget(paneIds),
         retain: (liveIds) => mail.current()?.retain(liveIds),
@@ -745,10 +744,10 @@ export function createAppRuntime(
       deckPersistence.dispose();
     },
     orchestrator,
-    /** The task board's owner while the feature is on — null otherwise —
-     * and the signal that it came or went. The dialog reads the live board
-     * through it; nothing else holds it. */
-    tasks: tasks.access,
+    /** The boards as the page holds them, and the doors a person's
+     * surfaces ask them through — one object for the page's life, so a
+     * surface's effects over it run once. */
+    tasks: boardAccess,
     // The "+ Team" and "Add member" doors as one owner: what a confirmed
     // dialog does, with the orchestrator's landings behind it.
     agentDoors: createAgentDoors({

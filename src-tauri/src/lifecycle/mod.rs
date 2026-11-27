@@ -32,9 +32,10 @@ use std::sync::Arc;
 
 /// The owners whose commands the app carries in Rust, each by a link to its
 /// own machine. The page carries the rest and is shown only those, so no
-/// command has two carriers. Empty until the page moves onto the boards'
-/// machines (task-1039).
-pub const CARRIED: &[Owner] = &[];
+/// command has two carriers. The boards' are their machines'
+/// (`tasks::link`): a forgotten workspace's board, and a board held to the
+/// teams its workspace has.
+pub const CARRIED: &[Owner] = &[Owner::Boards];
 
 /// The running machine, in the app's managed state, with the claim it runs
 /// on. Not `Clone`: the claim is held once. What needs the machine apart

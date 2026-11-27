@@ -1,7 +1,15 @@
 import { fresh } from "../../ipc/generated/tasks/feedExamples";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
+import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Snapshot } from "../../ipc/generated/tasks/Snapshot";
 import type { HeldBoard } from "./boardView";
+
+/** The Board a page subscribing at `(life, version)` is shown first. */
+export function shownAt(life: number, version: number): Published {
+  const entry = fresh.find((one) => one.life === life && one.version === version);
+  if (!entry) throw new Error(`no board shown at ${life}@${version}`);
+  return entry.board;
+}
 
 /** The board a page subscribing at `(life, version)` is shown, as the
  * snapshot published and as the page holds it. */

@@ -16,17 +16,17 @@ import { describe, expect, it } from "vitest";
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const STILL_READING = [
-  // The page's own board owner and its store glue, deleted at the switch.
+  // The page's own board owner and its store glue: nothing in production
+  // runs them since the switch, and they go at the deletions.
   "src/app/tasks/dbBoardStore.ts",
   "src/app/tasks/storeDiff.ts",
   "src/app/tasks/tasksService.ts",
-  "src/app/tasks/useBoardState.ts",
-  "src/app/tasks/useTasksBoard.ts",
   // The page's own owner's reading of the store, and its words for what
   // it could not read: deleted with the owner.
   "src/app/tasks/storeWire.ts",
   "src/app/tasks/refusalText.ts",
-  // The agents' commands, until they read the machines' answers.
+  // The agents' commands' reading of their arguments — a task's key, a
+  // kind, a priority, a since mark: settled at the deletions.
   "src/app/tasks/taskCommands.ts",
   // The domain's own readers of the statuses (the settings' saved column
   // order) and of a task uid's form (the deck's saved references), which
@@ -35,7 +35,6 @@ const STILL_READING = [
   "src/domain/settings/codecs.ts",
   "src/domain/settings/types.ts",
   // The views, until each reads the published views.
-  "src/components/tasks/NewTaskForm.tsx",
   "src/presentation/tasks/boardReadModels.ts",
   "src/presentation/tasks/boardSettings.ts",
   "src/presentation/tasks/composer.ts",

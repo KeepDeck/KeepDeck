@@ -71,6 +71,12 @@ export function measureCount(measure: Pick<Measure, "kept" | "cap">): { text: st
   };
 }
 
+/** A count under a field the board has measured; none before its first
+ * measure comes. */
+export function measuredCount(measure: Pick<Measure, "kept" | "cap"> | null): { text: string; className: string } | null {
+  return measure === null ? null : measureCount(measure);
+}
+
 /** The domain stores `user`; a person reading their own name reads "you". */
 export function personName(name: string): string {
   return shownName(name, USER_NAME);

@@ -19,7 +19,7 @@ function at(version: number, commands: Due[], forgotten = versioned.snapshot.for
 function owners(outcome: (due: Due) => Promise<Outcome> = () => Promise.resolve(APPLIED)) {
   const carried: Due[] = [];
   const owner = { carry: vi.fn((due: Due) => (carried.push(due), outcome(due))) };
-  const every: CommandOwners = { deck: owner, boards: owner, mail: owner, runState: owner, notices: owner, forkStep: owner };
+  const every: CommandOwners = { deck: owner, mail: owner, runState: owner, notices: owner, forkStep: owner };
   return { every, carried, owner };
 }
 
@@ -68,6 +68,17 @@ describe("the lifecycle snapshot", () => {
       ["removePane", "deck" satisfies Owner],
       ["forgetPaneMail", "mail" satisfies Owner],
     ]);
+  });
+
+  it("fails a command of an owner the page does not carry, and says so — the boards' are carried in Rust", async () => {
+    const forgetBoards = dues.find((due) => due.owner === "boards");
+    if (!forgetBoards) throw new Error("the examples carry a board's command");
+    const { store, carried, answers, warn } = rig();
+    store.receive(at(1, [forgetBoards]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(carried).toEqual([]);
+    expect(answers).toEqual([[forgetBoards.id, { kind: "rejected", why: { kind: "failed" } }]]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the page carries none of this owner's commands"));
   });
 
   it("sends an answer again on its own timer while its command stays, and stops once it is gone", async () => {

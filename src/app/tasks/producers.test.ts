@@ -1,70 +1,45 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { USER_ACTOR, agentActor, type TaskStatus } from "../../domain/tasks";
-import { task } from "../../domain/tasks/testSupport";
-import { announceTask } from "./producers";
+import { heard } from "../../ipc/generated/tasks/feedExamples";
+import type { Published } from "../../ipc/generated/tasks/Published";
+import { announcementsOf } from "../../presentation/tasks/announcements";
+import type { Landed } from "../../presentation/tasks/boardView";
+import { heldAt } from "../../presentation/tasks/published.test-support";
+import { announceLanded } from "./producers";
 import { teamedWorkspaces } from "./testSupport";
 
 vi.mock("../notificationCenter", () => ({ notify: vi.fn() }));
 import { notify } from "../notificationCenter";
 
+// What is said of what lands is presentation's, tested beside it
+// (announcements.test.ts); this pins how it reaches the center.
+
 const workspaces = teamedWorkspaces();
 const deps = { workspaces: () => workspaces };
-const lead = agentActor("lead", "team-1");
 
-describe("announceTask", () => {
+/** Life 3's move of task-1 to in progress, as the channel heard it. */
+const moved = heard.find((message): message is Extract<Published, { kind: "delta" }> => message.kind === "delta" && message.life === 3 && message.to === 6);
+if (!moved) throw new Error("the examples hold a move of life 3");
+const landed: Landed = { kind: "delta", ws: "ws-1", delta: moved };
+const board = heldAt(3, 6).board;
+
+describe("announceLanded", () => {
   beforeEach(() => vi.mocked(notify).mockReset());
 
-  it("an agent's creation notifies, naming the role, the team and the task; one slot per task", () => {
-    const t = task({ id: "task-3", title: "Write the skill", assignee: "impl-1" });
-    announceTask({ kind: "created", workspaceId: "ws-1", task: t, actor: lead }, deps);
-    expect(notify).toHaveBeenCalledWith({
-      title: "lead put a task on api's board",
-      body: "task-3 · Write the skill",
-      severity: "info",
-      source: { type: "tasks", workspace: { id: "ws-1", instance: workspaces[0].instance }, taskId: "task-3" },
-      tag: "tasks:ws-1:uid-task-3",
-    });
+  it("tells the center each announcement, on its workspace's lifetime, in its task's slot, the teams named as the deck names them", () => {
+    announceLanded(landed, board, deps);
+    const said = announcementsOf(landed, board, (teamId) => (teamId === "team-1" ? "api" : "web"));
+    expect(said.length).toBeGreaterThan(0);
+    expect(vi.mocked(notify).mock.calls.map(([notification]) => notification)).toEqual(
+      said.map((one) => ({
+        ...one.words,
+        source: { type: "tasks", workspace: { id: "ws-1", instance: workspaces[0].instance }, taskId: one.taskId },
+        tag: one.slot,
+      })),
+    );
   });
 
-  it("the user's own creation says nothing — the board is in front of them", () => {
-    announceTask({ kind: "created", workspaceId: "ws-1", task: task({ id: "task-1" }), actor: USER_ACTOR }, deps);
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  it("every move along the ladder notifies, named for where it went; only blocked warns", () => {
-    const moves: [TaskStatus, TaskStatus, string][] = [
-      ["todo", "in-progress", "task-1 started"],
-      ["in-progress", "blocked", "task-1 is blocked"],
-      ["blocked", "in-progress", "task-1 back in progress"],
-      ["in-progress", "review", "task-1 is ready for review"],
-      ["review", "in-progress", "task-1 back in progress"],
-      ["review", "done", "task-1 accepted"],
-      ["done", "todo", "task-1 reopened"],
-      ["todo", "cancelled", "task-1 cancelled"],
-    ];
-    for (const [from, to, title] of moves) {
-      const t = task({ id: "task-1", title: "Store", assignee: "impl-2", status: to });
-      announceTask({ kind: "moved", from, workspaceId: "ws-1", task: t, actor: agentActor("impl-2", "team-1") }, deps);
-      expect(notify).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          title,
-          body: "Store · impl-2 · api",
-          severity: to === "blocked" ? "warning" : "info",
-          tag: "tasks:ws-1:uid-task-1",
-        }),
-      );
-    }
-    expect(notify).toHaveBeenCalledTimes(moves.length);
-  });
-
-  it("the person's own move notifies too — the board changed, whoever moved it", () => {
-    const t = task({ id: "task-1", status: "done" });
-    announceTask({ kind: "moved", from: "todo", workspaceId: "ws-1", task: t, actor: USER_ACTOR }, deps);
-    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ title: "task-1 accepted", body: "Task task-1 · unassigned · api" }));
-  });
-
-  it("a workspace the deck no longer holds gets no notification — there is nothing to open", () => {
-    announceTask({ kind: "moved", from: "review", workspaceId: "ws-9", task: task({ id: "task-1" }), actor: lead }, deps);
+  it("says nothing of a workspace the deck no longer has: there is no board to open on a click", () => {
+    announceLanded({ ...landed, ws: "ws-gone" }, board, deps);
     expect(notify).not.toHaveBeenCalled();
   });
 });

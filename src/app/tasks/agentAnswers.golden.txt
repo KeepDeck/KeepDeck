@@ -648,16 +648,7 @@ refused: assignee is lead's to set on this team — you may create a task for yo
 refused: kind must be log, comments, briefs, not "bogus"
 
 ## lead: task.history {"id":"task-1","field":"bogus"}
-{
-  "id": "task-1",
-  "log": [],
-  "more": {
-    "comments": 1,
-    "history": 5,
-    "briefVersions": 0
-  },
-  "rev": 11
-}
+refused: "bogus" is not a field a task's log records — status, assignee, body, …
 
 ## lead: task.since {"since":"4"}
 {
@@ -785,11 +776,7 @@ refused: kind must be log, comments, briefs, not "bogus"
 refused: "yesterday" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time
 
 ## lead: task.since {"since":"999999"}
-{
-  "count": 0,
-  "tasks": [],
-  "rev": 11
-}
+refused: rev 999999 is past the board, which stands at 11 — read it again and take the rev its answer gives
 
 ## lead: task.search {"query":"brief"}
 {

@@ -5,6 +5,16 @@ import { decodeBoard, encodeBoard, type TaskLanding } from "../../domain/tasks";
 import { mintSequence } from "../../domain/tasks/testSupport";
 import { decodeFaultText } from "./refusalText";
 import { WriteForgotten, type TasksStorePort } from "./tasksService";
+import { details } from "../../ipc/generated/tasks/feedExamples";
+import type { Answered } from "../../ipc/generated/tasks/Answered";
+import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { Op } from "../../ipc/generated/tasks/Op";
+import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
+import type { Published } from "../../ipc/generated/tasks/Published";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { publishedFacts } from "../../presentation/tasks/published.test-support";
+import { createBoardFeed, type BoardFeed } from "./boardFeed";
+import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
 /** A store in memory, with the writes and drops it saw in order. It keeps
  * each board as the JSON a file would hold, read through the codec — so a
@@ -182,3 +192,91 @@ export function from(paneId: string, workspaceId = "ws-1"): CommandSource {
 
 /** A caller that is no pane's: the person's palette or a hotkey. */
 export const NO_PANE: CommandSource = { kind: "host" };
+
+/** An intent's answer: applied, the task it made or touched built from
+ * `like`'s view under the key `made`. */
+export function appliedAs(made: string | null, like: TaskView | null = null): Asked {
+  const head = like?.head;
+  return {
+    kind: "applied",
+    rev: 1,
+    storeRev: 1,
+    unsaved: null,
+    retrying: true,
+    tasks:
+      made === null || head === undefined
+        ? []
+        : [{ task: { ...head, id: made, body: "", briefs: [], comments: [], log: [] }, changed: [], heldBy: null }],
+    notCarried: [],
+  };
+}
+
+/** What the boards' examples hold of task `id` on the board `feed` shows of
+ * `ws`, as the task door answers it; never answered for a task they hold
+ * no read of. */
+export function exampleDetails(feed: BoardFeed, ws: string, id: string): Promise<Answered<PageAnswer>> {
+  const view = feed.view(ws);
+  const found = view && details.find((one) => one.life === view.life && one.version === view.version && one.task.id === id);
+  if (!view || !found) return new Promise(() => {});
+  return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "details", task: found.task } });
+}
+
+/** The boards as a surface reaches them, over a feed whose one channel the
+ * test speaks on: a board is shown by publishing what the boards' machines
+ * published (`feedExamples.ts`). The doors are doubled at the IPC edge and
+ * every intent is kept: unless told, an intent is applied, the task door
+ * answers the details the examples hold for the board on screen, and the
+ * board measures a field by its length. */
+export function boardRig(doors: Partial<BoardDoors> = {}) {
+  let send: ((message: Published) => void) | null = null;
+  const warned: string[] = [];
+  const intents: Op[] = [];
+  const feed = createBoardFeed({
+    subscribe: (onPublished) => {
+      send = onPublished;
+      return Promise.resolve();
+    },
+    open: () => Promise.resolve(1),
+    warn: (message) => warned.push(message),
+  });
+  void feed.start();
+  const caps = publishedFacts().caps;
+  const intent = doors.intent ?? (() => Promise.resolve(appliedAs(null)));
+  const access: BoardAccess = {
+    feed,
+    doors: {
+      task: (ws, id) => exampleDetails(feed, ws, id),
+      measure: (field, text) => Promise.resolve({ kept: [...text].length, cap: caps[field], problem: null }),
+      status: () => Promise.resolve({ kind: "ready" }),
+      restoreBackup: () => Promise.resolve(),
+      startEmpty: () => Promise.resolve(),
+      ...doors,
+      intent: (source, actor, roster, op) => {
+        intents.push(op);
+        return intent(source, actor, roster, op);
+      },
+    },
+    warn: (message) => warned.push(message),
+  };
+  return {
+    access,
+    feed,
+    intents,
+    warned,
+    /** What the boards' machines publish, heard on the page's channel. */
+    publish(message: Published) {
+      send?.(message);
+    },
+  };
+}
+
+/** The boards as a surface reaches them, with the boards off: a feed told
+ * nothing, and doors no surface may go through. */
+export function boardsOff(): BoardAccess {
+  const unasked = () => Promise.reject(new Error("the boards are off"));
+  return {
+    feed: createBoardFeed({ subscribe: () => Promise.resolve(), open: unasked, warn: () => {} }),
+    doors: { intent: unasked, task: unasked, measure: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
+    warn: () => {},
+  };
+}

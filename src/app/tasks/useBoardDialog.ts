@@ -35,6 +35,8 @@ import {
   newTaskFormViewOf,
   queryOn,
   queryToolbarView,
+  restoreConfirm,
+  restoreView,
   rowInFlightOf,
   taskDetailViewOf,
   tasksLadderOf,
@@ -43,6 +45,12 @@ import {
   wideView,
   type RowGrip,
 } from "../../presentation/tasks";
+import { recoveryOf, type Recovery } from "../../presentation/tasks/boardReadModels";
+import { storeErrorWords } from "../../presentation/tasks/boardWords";
+import { isStoreError } from "../../ipc/tasks";
+import type { CappedField } from "../../ipc/generated/tasks/CappedField";
+import type { Measure } from "../../ipc/generated/tasks/Measure";
+import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
 import { addLabel, attachArtifact, blockerLink, detachArtifact, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { assigneeOf, newTaskOf, pickedOrNone, type TaskDraft } from "../../presentation/tasks/formDraft";
@@ -71,6 +79,17 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
+  /** A capped field as it is typed, as the board measures it. */
+  measure(field: CappedField, text: string): Promise<Measure>;
+  /** How the task database stands, with its backups while it cannot be
+   * used. */
+  status(): Promise<StoreStatus>;
+  /** The backup taken at `at`, in place of a database that cannot be used;
+   * refused with a `StoreError`. */
+  restoreBackup(at: number): Promise<void>;
+  /** An empty database, in place of one that cannot be used; refused with
+   * a `StoreError`. */
+  startEmpty(): Promise<void>;
 }
 
 /** The boards as the dialog reaches them: the page's feed of what they
@@ -83,6 +102,31 @@ export interface BoardAccess {
 
 /** An intent applied, as its answer says. */
 type Applied = Extract<Asked, { kind: "applied" }>;
+
+/** What the person can recover the task database from while the store
+ * says it is damaged or missing: its backups, asked of the store each time
+ * it is found so. An answer about how it stood before is not kept. */
+function useStoreRecovery(access: BoardAccess): Recovery | null {
+  const { feed, warn } = access;
+  const status = access.doors.status;
+  const store = useSyncExternalStore(feed.subscribe, feed.store);
+  const unusable = store?.kind === "damaged" || store?.kind === "missing" ? store.kind : null;
+  const [asked, setAsked] = useState<{ unusable: string; recovery: Recovery | null } | null>(null);
+  useEffect(() => {
+    if (unusable === null) return;
+    let current = true;
+    status().then(
+      (answer) => {
+        if (current) setAsked({ unusable, recovery: recoveryOf(answer) });
+      },
+      (error: unknown) => warn(`tasks: the task database's state was not read — ${errorMessage(error)}`),
+    );
+    return () => {
+      current = false;
+    };
+  }, [status, warn, unusable]);
+  return asked !== null && asked.unusable === unusable ? asked.recovery : null;
+}
 
 /** The task open on the board of `ws`, followed by uid: opened when one is,
  * closed when another is or none, and read again at each change of it. */
@@ -140,6 +184,8 @@ export function useBoardDialog(
   // boards are on, now and at each turn-on.
   useEffect(() => (workspaceId === null ? undefined : feed.watch(workspaceId)), [feed, workspaceId]);
   const enableRefusal = refusalOf(useSyncExternalStore(tasksEnableStatus.subscribe, tasksEnableStatus.last, tasksEnableStatus.last));
+  /** The way out a database that cannot be used offers, or null. */
+  const offer = restoreView(useStoreRecovery(access), now);
 
   const teams = workspace ? teamsOf(workspace) : [];
   const { screen, run, onScreen } = useBoardScreen(stageTeam, onFocus, onClose);
@@ -218,7 +264,12 @@ export function useBoardDialog(
     open && held
       ? taskDetailViewOf(
           open,
-          { details: opened?.details() ?? null, links: opened?.links() ?? null, candidates: opened?.candidates() ?? {} },
+          {
+            details: opened?.details() ?? null,
+            links: opened?.links() ?? null,
+            candidates: opened?.candidates() ?? {},
+            refused: opened?.refused() ?? null,
+          },
           held,
           roster,
           now,
@@ -297,9 +348,27 @@ export function useBoardDialog(
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
+    /** A capped field of the form, measured by the board as it is typed. */
+    measure: doors.measure,
     error,
     /** How the board stands with its store, while it owes it anything. */
     unsaved: held ? savingBanner(held.saving) : null,
+    /** The way out a database that cannot be used offers, or null. */
+    restore: offer,
+    /** The offer, asked to be confirmed; null until it is. */
+    restoreConfirm: restoreConfirm(screen, offer),
+    askRestore: () => run({ type: "askRestore" }),
+    cancelRestore: () => run({ type: "cancelRestore" }),
+    /** Confirmed: the backup or an empty database takes the place of the
+     * one that cannot be used. The boards read it anew by themselves. */
+    confirmRestore: () => {
+      if (!run({ type: "confirmRestore" }).restore || !offer) return;
+      const done = offer.choice.kind === "backup" ? doors.restoreBackup(offer.choice.at) : doors.startEmpty();
+      done.then(
+        () => setError(null),
+        (refused: unknown) => setError(isStoreError(refused) ? storeErrorWords(refused) : errorMessage(refused)),
+      );
+    },
     move: (taskId: string, to: TaskStatus) => void change(taskId, [{ kind: "status", to }]),
     assign: (taskId: string, assignee: string) => void change(taskId, [{ kind: "assign", assignee: assigneeOf(assignee) }]),
     setPriority: (taskId: string, to: TaskPriority) => void change(taskId, [{ kind: "priority", to }]),

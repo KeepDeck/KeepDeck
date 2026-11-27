@@ -7,6 +7,7 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Workspace } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
+  boardsOff,
   createAgentStatusTracker,
   createUsageManager,
 } from "../app/testing";
@@ -25,8 +26,8 @@ const withRuntime = (el: ReactElement) =>
       runtime: {
         statusTracker,
         usageManager: createUsageManager(),
-        // The team cards read the board's owner; off here, so no board.
-        tasks: { current: () => null, subscribe: () => () => {} },
+        // The team cards read the boards' feed; off here, so no board.
+        tasks: boardsOff(),
       },
     },
     el,

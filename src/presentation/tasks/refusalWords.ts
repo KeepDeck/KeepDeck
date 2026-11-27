@@ -8,9 +8,11 @@
 import { leadRole } from "../../domain/mail";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
+import type { NotRead } from "../../ipc/generated/tasks/NotRead";
+import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
-import { TASKS_OFF_WORDS, boardRefusalWords, type ReadLists } from "./boardWords";
+import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords, type ReadLists } from "./boardWords";
 import { blockerLinkWords, openWorkWords } from "./words";
 
 /** The board's own refusals, as opposed to its rules': every kind, so a
@@ -30,6 +32,37 @@ const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
 /** Either refusal a board hands over: its own, or its rules'. */
 export function refusalWords(refusal: ReadLists<Refusal>): string {
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal);
+}
+
+/** A read the board refused, in the words its asker can act on. */
+export function readRefusalWords(refusal: ReadLists<ReadRefusal>): string {
+  switch (refusal.kind) {
+    case "unknown-task":
+      return `no such task: ${refusal.id}`;
+    case "task":
+      return taskRefusalWords(refusal.refusal);
+    case "not-a-label":
+      return `"${refusal.label}" is not a label`;
+    case "unknown-field":
+      return `"${refusal.field}" is not a field a task's log records — status, assignee, body, …`;
+    case "mark-ahead":
+      return `rev ${refusal.mark} is past the board, which stands at ${refusal.count} — read it again and take the rev its answer gives`;
+    case "hands-out-no-work":
+      return "task.brief is for whoever hands out work — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>";
+  }
+}
+
+/** A read not answered: the board's refusal, the read's own, or the
+ * store's for a search. */
+export function notReadWords(why: ReadLists<NotRead>): string {
+  switch (why.kind) {
+    case "board":
+      return unreadWords(why.refusal);
+    case "read":
+      return readRefusalWords(why.refusal);
+    case "store":
+      return storeErrorWords(why.refusal);
+  }
 }
 
 /** An intent that was not applied, as its asker hears it: refused, or

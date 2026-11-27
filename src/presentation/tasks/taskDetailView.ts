@@ -32,6 +32,7 @@ import {
   type TaskStatus,
 } from "../../domain/tasks";
 import type { Links } from "../../ipc/generated/tasks/Links";
+import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
@@ -41,6 +42,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import type { ReadLists } from "./boardWords";
+import { notReadWords } from "./refusalWords";
 import { blockerChip, blockerChipOf, epicMark, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
@@ -99,6 +101,9 @@ export interface EpicSectionView {
 
 export interface TaskDetailView {
   id: string;
+  /** Why the board would not be read for the task, said in the panel;
+   * null while nothing is refused. */
+  readRefusal: string | null;
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
@@ -358,6 +363,7 @@ export function taskDetailView(
   return detailView(
     {
       task,
+      readRefusal: null,
       body: task.body,
       comments: task.comments,
       log: task.log,
@@ -407,6 +413,8 @@ export function taskDetailView(
 export interface OpenRead {
   details: TaskDetails | null;
   links: Links | null;
+  /** Why the board would not be read for the task; null while it is. */
+  refused: NotRead | null;
   /** The keys the board answered each open picker with. */
   candidates: Partial<Record<BlockerSide | "epic-task", readonly string[]>>;
 }
@@ -438,6 +446,7 @@ export function taskDetailViewOf(
   return detailView(
     {
       task: head,
+      readRefusal: read.refused === null ? null : notReadWords(read.refused),
       body: read.details?.body ?? null,
       comments: read.details?.comments ?? null,
       log: read.details?.log ?? null,
@@ -493,6 +502,9 @@ interface DetailFacts {
     labels: readonly string[];
     artifacts: readonly string[];
   };
+  /** Why the board would not be read for the task, in words; null while
+   * nothing is refused. */
+  readRefusal: string | null;
   /** Its brief, thread and log — null while they are not read. */
   body: string | null;
   comments: readonly TaskComment[] | null;
@@ -558,6 +570,7 @@ function detailView(
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
   return {
     id: task.id,
+    readRefusal: facts.readRefusal,
     title: task.title,
     status: task.status,
     priority: task.priority,

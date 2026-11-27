@@ -8,6 +8,7 @@ import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
+import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 
 /** A wire type with its lists only read: the page's own copy of the
@@ -19,6 +20,41 @@ export type ReadLists<T> = T extends unknown
 
 /** The boards are off. */
 export const TASKS_OFF_WORDS = "the task board is off — turn Tasks on first";
+
+/** A coded refusal from the task database, in words for the person and the
+ * agents — and for the log line an unsaved board shows. */
+export function storeErrorWords(error: StoreError): string {
+  switch (error.code) {
+    case "off":
+      return TASKS_OFF_WORDS;
+    case "busy":
+      return "another program has the task database open — try again once it lets go";
+    case "diskFull":
+      return "the disk is full";
+    case "io":
+      return `the disk refused: ${error.detail}`;
+    case "constraint":
+      return `the change does not fit the stored board: ${error.detail}`;
+    case "conflict":
+      return "the board changed in the database meanwhile — it was read again";
+    case "inconsistent":
+      return `board ${error.board} does not hold together in the task database: ${error.detail}`;
+    case "corrupt":
+      return `the task database is damaged: ${error.detail}`;
+    case "missing":
+      return `the task database is missing, though ${error.detail}`;
+    case "schemaTooNew":
+      return `a newer KeepDeck wrote the task database (${error.migration}) — this one neither reads nor writes it`;
+    case "invalid":
+      return error.detail;
+    case "migrationFailed":
+      return `the task database could not be brought to this KeepDeck's schema (step ${error.migration}): ${error.detail} — it is as it was, and a copy taken before the step is beside it`;
+    case "forgotten":
+      return "what this change was for is closed — nothing more is written for it";
+    case "stale":
+      return "the task database was replaced meanwhile — the board is read from the new one";
+  }
+}
 
 /** The caller is being closed: the board takes nothing from it. */
 export const BEING_CLOSED_WORDS = "this agent is being closed, so the board takes nothing from it";

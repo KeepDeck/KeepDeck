@@ -21,7 +21,7 @@ describe("the open task over what the board publishes", () => {
     const view = taskByKey(board, key);
     if (!view) throw new Error(`${key} at ${life}@${version}`);
     const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
-    const open: OpenRead = { details: task, links: null, candidates: {}, ...read };
+    const open: OpenRead = { details: task, links: null, candidates: {}, refused: null, ...read };
     return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, [], false, [{ id: "team-1", name: "api" }, { id: "team-2", name: "web" }]) };
   }
 

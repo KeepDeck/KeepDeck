@@ -1,5 +1,5 @@
 import { useMcpStatus } from "../../app/mcp/useMcpStatus";
-import { useTasksOffBlockedBy } from "../../app/tasks/useTasksEnableStatus";
+import { useBoardsOn } from "../../app/tasks/useTasksEnableStatus";
 import { useSettings, useSettingsWrite } from "../../app/useSettings";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
 import { offWaitingHint, showTasksSocketHint } from "../../presentation/tasks";
@@ -24,9 +24,9 @@ export function TasksRows() {
   const updateSettings = useSettingsWrite();
   const tasks = settings?.tasks ?? DEFAULT_SETTINGS.tasks;
   const served = useMcpStatus().socket !== null;
-  // An Off the backend refused — a board it would have closed over
-  // unsaved — is the one state the toggle alone misstates.
-  const offWaiting = offWaitingHint(useTasksOffBlockedBy());
+  // An Off still under way — the boards letting go, each saving what it
+  // holds first — is the one state the toggle alone misstates.
+  const offWaiting = offWaitingHint(tasks, useBoardsOn());
 
   return (
     <>

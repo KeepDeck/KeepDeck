@@ -486,6 +486,11 @@ export function TaskDetail({
             {view.title}
           </h3>
         )}
+        {view.readRefusal !== null && (
+          <p className="tasks__error kd-selectable" role="alert">
+            {view.readRefusal}
+          </p>
+        )}
         {palette && current && (
           <CommandPalette
             label={current.label}

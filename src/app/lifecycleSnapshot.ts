@@ -27,7 +27,10 @@ export interface CommandOwner {
   carry(due: Due): Promise<Outcome>;
 }
 
-export type CommandOwners = Record<Owner, CommandOwner>;
+/** The owners the page carries the commands of: every owner but the
+ * boards, whose commands the app carries in Rust (`lifecycle::CARRIED`) —
+ * the page is not shown them. */
+export type CommandOwners = Record<Exclude<Owner, "boards">, CommandOwner>;
 
 /** An owner's refusal, as the machine carries it back: its kind and data,
  * never words. */
@@ -126,7 +129,11 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     carrying.add(name);
     let carried: Promise<Outcome>;
     try {
-      carried = deps.owners[command.owner].carry(command);
+      const reachable: Partial<Record<Owner, CommandOwner>> = deps.owners;
+      const owner = reachable[command.owner];
+      // Shown a command it does not carry, the page fails it and says so.
+      if (owner === undefined) throw new Error("the page carries none of this owner's commands");
+      carried = owner.carry(command);
     } catch (error) {
       carried = Promise.resolve(failed(command, error));
     }
