@@ -43,25 +43,14 @@ describe("the board's answers to agents, on the host", () => {
     return value;
   }
 
-  it("are what they were before the board's rules moved", async () => {
-    deck = await startDeck(host());
-    const d = deck;
-    const { paneId: leadPane } = await d.agentUp();
-    const teamId = d.pane(leadPane).team?.teamId ?? "";
-    const implPane = await d.memberUp(teamId, "impl-1");
-    const cwd = join(host().work, "two");
-    mkdirSync(cwd, { recursive: true });
-    const two = await d.teamUp("two", { kind: "existing", cwd });
-    await d.tasksOn();
-    const teams = new Map([
-      [teamId, "<team-1>"],
-      [two, "<team-2>"],
-    ]);
-
+  /** Calls made from `panes`, by name, each written down with what it
+   * answered: the transcript. */
+  function recorder(d: Deck, panes: Readonly<Record<string, string>>, teams: Map<string, string>) {
     const lines: string[] = [];
-    /** One call, as `who` makes it, written down with what it answered. */
-    async function call(who: "lead" | "impl-1", id: string, args: RawArgs = {}): Promise<Record<string, unknown> | null> {
-      const answer: Answer = await d.ask(who === "lead" ? leadPane : implPane, id, args);
+    async function call(who: string, id: string, args: RawArgs = {}): Promise<Record<string, unknown> | null> {
+      const pane = panes[who];
+      if (pane === undefined) throw new Error(`no pane for ${who}`);
+      const answer: Answer = await d.ask(pane, id, args);
       lines.push(`## ${who}: ${id} ${JSON.stringify(args)}`);
       if (!answer.ok) {
         lines.push(`refused: ${String(steady(answer.error.message, teams))}`, "");
@@ -70,6 +59,30 @@ describe("the board's answers to agents, on the host", () => {
       lines.push(JSON.stringify(steady(answer.value, teams), null, 2), "");
       return recordOf(answer.value, `${id}'s answer`);
     }
+    return { call, lines };
+  }
+
+  /** A team on the root with its lead and impl-1, and a second team, two. */
+  async function teams(d: Deck) {
+    const { paneId: leadPane } = await d.agentUp();
+    const teamId = d.pane(leadPane).team?.teamId ?? "";
+    const implPane = await d.memberUp(teamId, "impl-1");
+    const cwd = join(host().work, "two");
+    mkdirSync(cwd, { recursive: true });
+    const two = await d.teamUp("two", { kind: "existing", cwd });
+    const ids = new Map([
+      [teamId, "<team-1>"],
+      [two, "<team-2>"],
+    ]);
+    return { leadPane, implPane, teamId, two, ids };
+  }
+
+  it("are what they were before the board's rules moved", async () => {
+    deck = await startDeck(host());
+    const d = deck;
+    const { leadPane, implPane, ids } = await teams(d);
+    await d.tasksOn();
+    const { call, lines } = recorder(d, { lead: leadPane, "impl-1": implPane }, ids);
 
     // Made.
     await call("lead", "task.create", { title: "Write the brief", body: "Two pages.", labels: "Docs,Copy Edit", priority: "high" });
@@ -136,5 +149,74 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.list", { status: "todo", team: "two" });
 
     await expect(lines.join("\n")).toMatchFileSnapshot("./agentAnswers.golden.txt");
+  });
+
+  it("refuse and answer the rest of what an agent may ask as they did before the board's rules moved", async () => {
+    deck = await startDeck(host());
+    const d = deck;
+    const { leadPane, implPane, two, ids } = await teams(d);
+    const theirLead = await d.memberUp(two, "lead");
+    await d.tasksOn();
+    const { call, lines } = recorder(d, { lead: leadPane, "impl-1": implPane, "their lead": theirLead }, ids);
+
+    // Whose a task is.
+    await call("lead", "task.create", { title: "Blocker A" });
+    await call("lead", "task.create", { title: "Blocker B", blockedBy: "task-1" });
+    await call("lead", "task.create", { title: "The lead's own", assignee: "lead" });
+    await call("impl-1", "task.update", { id: "task-3", status: "in-progress" });
+    await call("impl-1", "task.update", { id: "task-1", status: "in-progress" });
+    await call("impl-1", "task.update", { id: "task-1", status: "done" });
+    await call("lead", "task.update", { id: "task-1", status: "in-progress" });
+    await call("lead", "task.update", { id: "task-2", assignee: "impl-9" });
+    await call("impl-1", "task.update", { id: "task-2", labels: "mine" });
+    await call("impl-1", "task.update", { id: "task-1", labels: "Mine, Copy Edit" });
+
+    // Blockers.
+    await call("lead", "task.update", { id: "task-1", blockedBy: "task-1" });
+    await call("lead", "task.update", { id: "task-1", blockedBy: "task-2" });
+    await call("lead", "task.update", { id: "task-1", blockedBy: "task-99" });
+    await call("their lead", "task.create", { title: "Theirs" });
+    await call("lead", "task.update", { id: "task-2", blockedBy: "task-4" });
+    await call("lead", "task.update", { id: "task-2", artifacts: "art-1,art-2" });
+
+    // Fields and their caps.
+    await call("lead", "task.create", { title: "x".repeat(121) });
+    await call("lead", "task.create", { title: "Too many", labels: "a,b,c,d,e,f" });
+    await call("lead", "task.create", { title: "Done at once", status: "done" });
+
+    // Epics.
+    await call("lead", "task.create", { title: "Ship it", kind: "epic" });
+    await call("lead", "task.create", { title: "Nowhere", parent: "task-99" });
+    await call("lead", "task.create", { title: "An epic in an epic", kind: "epic", parent: "task-5" });
+    await call("their lead", "task.create", { title: "Their epic", kind: "epic" });
+    await call("lead", "task.create", { title: "Under theirs", parent: "task-7" });
+    await call("lead", "task.update", { id: "task-2", parent: "task-5" });
+    await call("lead", "task.list", { status: "todo,in-progress", parent: "task-5" });
+    await call("lead", "task.duplicate", { id: "task-5" });
+    const closed = String((await call("lead", "task.create", { title: "Closed epic", kind: "epic" }))?.id);
+    for (const status of ["in-progress", "review", "done"]) await call("lead", "task.update", { id: closed, status });
+    await call("lead", "task.create", { title: "Too late", parent: closed });
+    await call("lead", "task.update", { id: "task-2", parent: "none" });
+    // Still linked by an open blocker to this team: it stays.
+    await call("lead", "task.transfer", { id: "task-2", to: "two" });
+
+    // What a copy leaves behind: its source's closed blocker.
+    await call("lead", "task.update", { id: "task-1", status: "cancelled" });
+    await call("lead", "task.duplicate", { id: "task-2" });
+
+    // Read back, by assignee and by time.
+    await call("lead", "task.list", { status: "todo,in-progress", assignee: "pool" });
+    await call("lead", "task.list", { status: "todo,in-progress,cancelled", assignee: "lead" });
+    await call("lead", "task.since", { since: "2020-01-01T00:00" });
+
+    // Handed over.
+    await call("lead", "task.transfer", { id: "task-1", to: "two" });
+    await call("lead", "task.transfer", { id: "task-3", to: "Team 1" });
+    await call("lead", "task.transfer", { id: "task-2", to: "two" });
+    await call("lead", "task.create", { title: "Under the epic that goes", parent: "task-5" });
+    await call("lead", "task.transfer", { id: "task-5", to: "two" });
+    await call("their lead", "task.list", { status: "todo,in-progress" });
+
+    await expect(lines.join("\n")).toMatchFileSnapshot("./agentRefusals.golden.txt");
   });
 });
