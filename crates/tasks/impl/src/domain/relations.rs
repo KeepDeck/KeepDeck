@@ -1,7 +1,6 @@
 //! Every question about how tasks are linked, answered in one place: a
 //! board's links are records ([`TaskRelation`]), and nothing else reads or
-//! rebuilds them — the rules, the views and the commands all ask here
-//! (`src/domain/tasks/relations.ts`).
+//! rebuilds them — the rules, the views and the commands all ask here.
 //!
 //! Reading is tolerant of an end that is not on the board — a copy's source
 //! on a disbanded team, tomorrow another workspace: such an end is absent,

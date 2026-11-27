@@ -1,5 +1,5 @@
 //! The status ladder: every move a task makes, whose it is, what it waits
-//! for, and who holds the task after (`src/domain/tasks/transition.ts`). The
+//! for, and who holds the task after. The
 //! person walks no ladder: any status from any status, blockers
 //! notwithstanding — the board is theirs to correct — but for the family's
 //! rule, which binds everyone ([`super::family::epic_move_problem`]).

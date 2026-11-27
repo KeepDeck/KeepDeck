@@ -258,8 +258,8 @@ describe("the linter", () => {
       'export { heldAt } from "./published.test-support";',
       'export * from "../../testing/values.test-support";',
       'export const later = async () => await import("./published.test-support");',
-      'import { board } from "../../domain/tasks/testSupport";',
-      "export const used = [publishedFacts, board];",
+      'import { teamActsIn } from "../../domain/deck/reducer.testSupport";',
+      "export const used = [publishedFacts, teamActsIn];",
       "",
     ].join("\n");
     expect(await refused(presentation, "src/presentation/tasks/lint-probe.ts")).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -268,8 +268,8 @@ describe("the linter", () => {
     const domain = [
       'export const loads = async () => [await import("react"), await import("../app/deckStore")];',
       'export const tauri = () => require("@tauri-apps/api/core");',
-      'import { task } from "./tasks/testSupport";',
-      "export const used = task;",
+      'import { teamActsIn } from "./deck/reducer.testSupport";',
+      "export const used = teamActsIn;",
       "",
     ].join("\n");
     expect(await refused(domain, "src/domain/lint-probe.ts")).toEqual([1, 1, 2, 3]);
@@ -280,12 +280,12 @@ describe("the linter", () => {
     // which assembles the app for tests, is test support itself, and so is
     // a package's door for tests.
     const app = [
-      'import { task } from "../domain/tasks/testSupport";',
+      'import { teamActsIn } from "../domain/deck/reducer.testSupport";',
       'import { createUsageManager } from "./testing";',
       'import { present } from "@keepdeck/plugin-api/testing";',
       'import { startDeck } from "../testing/host/deck";',
       'import { describe } from "vitest";',
-      "export const used = [task, createUsageManager, present, startDeck, describe];",
+      "export const used = [teamActsIn, createUsageManager, present, startDeck, describe];",
       "",
     ].join("\n");
     expect(await refused(app, "src/app/lint-probe.ts")).toEqual([1, 2, 3, 4, 5]);

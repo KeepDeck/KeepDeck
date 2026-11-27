@@ -1,5 +1,5 @@
-//! Putting a task on the board: made new, or copied from another
-//! (`src/domain/tasks/transition.ts`). A task made here takes the next key the
+//! Putting a task on the board: made new, or copied from another. A task
+//! made here takes the next key the
 //! board's counter gives, and the uid the app drew for it — the domain draws
 //! no random numbers.
 

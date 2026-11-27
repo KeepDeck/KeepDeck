@@ -1,5 +1,5 @@
 //! A board read back from where it is kept, checked whole before it is
-//! held (`src/domain/tasks/codec.ts`, the one validator): another build, a
+//! held — the one validator: another build, a
 //! restore or a damaged file may have written it, and a board that does not
 //! hold together would mint a twin key or link what cannot be linked. What
 //! is wrong is said for a person to find it — the world's words as data.

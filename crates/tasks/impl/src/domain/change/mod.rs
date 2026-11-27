@@ -1,5 +1,5 @@
 //! Every way a task changes, and who may change it — asked by the commands
-//! and the page alike (`src/domain/tasks/transition.ts`). A refusal is a code;
+//! and the page alike. A refusal is a code;
 //! nothing here writes words.
 //!
 //! Authority is the actor's standing: a role that leads (or a peer on a flat

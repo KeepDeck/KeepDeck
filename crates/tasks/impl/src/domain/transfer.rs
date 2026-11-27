@@ -1,5 +1,5 @@
 //! Handing a task to another team of the same workspace — an epic with every
-//! task under it (`src/domain/tasks/transition.ts`). The same tasks — keys,
+//! task under it. The same tasks — keys,
 //! briefs, labels, priorities, artifacts, comments and logs — on the other
 //! team, held by no one: a role belongs to its team.
 

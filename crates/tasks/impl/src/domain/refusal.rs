@@ -1,8 +1,8 @@
 //! Why the board did not do what was asked: a code and its data, never a
 //! sentence. The words for each are the page's, said by one function in
 //! presentation for every surface — a dialog, a notice, a command's answer to
-//! an agent. Spelled on the wire as the page reads them today
-//! (`TaskRefusal` in `src/domain/tasks/transition.ts`).
+//! an agent, from the types generated from these
+//! (`src/ipc/generated/tasks`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

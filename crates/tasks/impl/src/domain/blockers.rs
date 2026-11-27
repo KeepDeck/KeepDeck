@@ -1,7 +1,6 @@
 //! What a task may wait on: a task of its own team that exists, is not the
 //! task itself, and does not already wait on it however far down — one rule,
-//! asked by the change, the create and every picker alike
-//! (`src/domain/tasks/transition.ts`).
+//! asked by the change, the create and every picker alike.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

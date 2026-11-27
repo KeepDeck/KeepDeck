@@ -3,8 +3,9 @@
 //! the board is a record, and telling an agent of its work is a letter
 //! somebody chooses to send. So the model carries no delivery state.
 //!
-//! Every name is spelled on the wire as the page reads it today
-//! (`src/domain/tasks/model.ts`), so the two read one board the same way.
+//! Every name is spelled on the wire as the page reads it: the page's types
+//! are generated from these (`src/ipc/generated/tasks`), so the two read one
+//! board the same way.
 
 use std::collections::BTreeSet;
 

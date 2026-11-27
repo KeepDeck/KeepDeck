@@ -1,7 +1,7 @@
 //! A board as a value, and the questions asked of it whole: what can start,
 //! what waits on a decision, what a card's footer counts — one answer each,
-//! so the rules, the views and the commands cannot disagree
-//! (`src/domain/tasks/board.ts`). The questions about its links are
+//! so the rules, the views and the commands cannot disagree. The questions
+//! about its links are
 //! [`super::relations`]'.
 
 use std::borrow::Borrow;

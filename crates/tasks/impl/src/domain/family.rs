@@ -1,7 +1,7 @@
 //! An epic's family: the tasks under an epic, one level deep, and the rules
 //! that keep it whole — work stands under an epic of its own team, open work
-//! only under an open epic, and no loop runs through an epic's close
-//! (`src/domain/tasks/transition.ts`, `board.ts`). These rules bind the person
+//! only under an open epic, and no loop runs through an epic's close. These
+//! rules bind the person
 //! as they bind every agent.
 
 use std::sync::Arc;

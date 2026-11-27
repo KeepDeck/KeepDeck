@@ -1,5 +1,5 @@
-//! What the domain's tests build boards from (`src/domain/tasks/testSupport.ts`):
-//! a task with every field defaulted, so a test names only what it asserts,
+//! What the domain's tests build boards from: a task with every field
+//! defaulted, so a test names only what it asserts,
 //! and links named by the tasks' keys — a task's uid is `uid-<key>`.
 
 use std::sync::Arc;
