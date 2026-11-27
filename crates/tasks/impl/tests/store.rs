@@ -67,11 +67,28 @@ fn change(id: &str, board: BoardChange) -> ChangeSet {
     ChangeSet { request_id: id.into(), board }
 }
 
-/// A change to board `bN`, which in these tests is workspace `ws-N`'s.
+/// The workspace board `bN` is in these tests: `ws-N`.
+fn ws_of(board: &str) -> String {
+    format!("ws-{}", board.trim_start_matches('b'))
+}
+
+/// Board `bN` read the way every reader reads a board: by its workspace.
+fn read(store: &mut Store, board: &str) -> Result<Option<StoredBoard>> {
+    let read = store.load_workspace(&ws_of(board))?;
+    assert!(read.as_ref().is_none_or(|b| b.board == board), "{} holds {board}", ws_of(board));
+    Ok(read)
+}
+
+/// Board `bN`, which is there.
+fn held(store: &mut Store, board: &str) -> StoredBoard {
+    read(store, board).unwrap().expect("the board is there")
+}
+
+/// A change to board `bN`.
 fn board_change(board: &str, expected_rev: i64, next_id: i64, tasks: Vec<TaskWrite>) -> BoardChange {
     BoardChange {
         board: board.into(),
-        workspace: format!("ws-{}", board.trim_start_matches('b')),
+        workspace: ws_of(board),
         expected_rev,
         next_id,
         tasks,
@@ -124,7 +141,7 @@ fn backup_if_due(store: &mut Store, now_ms: i64) -> Result<Option<backup::Backup
 }
 
 fn rev_of(store: &mut Store, b: &str) -> i64 {
-    store.load(b).unwrap().rev
+    held(store, b).rev
 }
 
 #[test]
@@ -290,7 +307,7 @@ fn a_database_with_data_is_copied_then_moved_forward_its_tasks_work() {
     at_first_schema(dir.path());
     let mut store = Store::open(dir.path()).unwrap();
     // Every task the first schema held was work.
-    let b1 = store.load("b1").unwrap();
+    let b1 = held(&mut store, "b1");
     assert_eq!(b1.tasks.iter().map(|t| (t.key.as_str(), t.kind.as_str())).collect::<Vec<_>>(), [("task-1", "task")]);
     // The copy is the first schema's, verified — and outside the hourly
     // set: no rotation takes it, no restore offers it as one of the three.
@@ -413,7 +430,7 @@ fn a_task_keeps_what_it_is_and_has_one_epic_at_most() {
     epic.kind = "epic".into();
     epic.key = Some("task-3".into());
     store.apply(&change("r1", board_change("b1", 1, 4, vec![epic.clone()]))).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks[2].kind, "epic");
+    assert_eq!(held(&mut store, "b1").tasks[2].kind, "epic");
     // A second epic, and a link under it from the same task.
     let mut other = write_of(&task("u4", "task-4"), 3);
     other.kind = "epic".into();
@@ -426,13 +443,13 @@ fn a_task_keeps_what_it_is_and_has_one_epic_at_most() {
     c.relations_put = vec![under("u4")];
     let second = store.apply(&change("r3", c));
     assert!(matches!(second, Err(StoreError::Constraint { .. })), "{second:?}");
-    assert_eq!(store.load("b1").unwrap().relations, vec![under("u3")]);
+    assert_eq!(held(&mut store, "b1").relations, vec![under("u3")]);
     // Moved under the other epic in one change: the old link goes, the new lands.
     let mut c = board_change("b1", 3, 5, vec![]);
     c.relations_removed = vec![RelationKey { kind: "child-of".into(), from: "u1".into(), to: "u3".into() }];
     c.relations_put = vec![under("u4")];
     store.apply(&change("r4", c)).unwrap();
-    assert_eq!(store.load("b1").unwrap().relations, vec![under("u4")]);
+    assert_eq!(held(&mut store, "b1").relations, vec![under("u4")]);
 }
 
 #[test]
@@ -495,14 +512,14 @@ fn round_trips_every_part_of_a_board() {
     }
     expected.tasks[1].comment_revs = vec![1];
     expected.tasks[1].log_revs = vec![1];
-    assert_eq!(store.load("b1").unwrap(), expected);
+    assert_eq!(held(&mut store, "b1"), expected);
 }
 
 #[test]
 fn every_task_comment_and_log_entry_says_the_change_it_landed_in() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let t = store.load("b1").unwrap().tasks[0].clone();
+    let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), body: "one".into() }];
     store.apply(&change("r1", board_change("b1", 1, 3, vec![w.clone()]))).unwrap();
@@ -512,7 +529,7 @@ fn every_task_comment_and_log_entry_says_the_change_it_landed_in() {
     let mut fresh = write_of(&task("u3", "task-3"), 2);
     fresh.key = Some("task-3".into());
     store.apply(&change("r2", board_change("b1", 2, 4, vec![w, fresh]))).unwrap();
-    let b1 = store.load("b1").unwrap();
+    let b1 = held(&mut store, "b1");
     assert_eq!((b1.tasks[0].comment_revs.clone(), b1.tasks[0].log_revs.clone()), (vec![2, 3], vec![3]));
     // Each task says the change that made it, kept after.
     assert_eq!(b1.tasks[0].created_rev, 1);
@@ -520,20 +537,20 @@ fn every_task_comment_and_log_entry_says_the_change_it_landed_in() {
     let mut again = write_of(&b1.tasks[2], 2);
     again.title = "renamed".into();
     store.apply(&change("r3", board_change("b1", 3, 4, vec![again]))).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks[2].created_rev, 3);
+    assert_eq!(held(&mut store, "b1").tasks[2].created_rev, 3);
 }
 
 #[test]
 fn applies_a_change_and_bumps_the_rev() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let mut t = store.load("b1").unwrap().tasks[0].clone();
+    let mut t = held(&mut store, "b1").tasks[0].clone();
     t.status = "in-progress".into();
     let mut w = write_of(&t, 0);
     w.log = vec![StoredLogEntry { seq: 0, at: 9, author: "impl-1".into(), field: "status".into(), was: Some("todo".into()), now: Some("in-progress".into()) }];
     let applied = store.apply(&change("r1", board_change("b1", 1, 3, vec![w]))).unwrap();
     assert_eq!(applied, Applied::Applied { rev: 2 });
-    let loaded = store.load("b1").unwrap();
+    let loaded = held(&mut store, "b1");
     assert_eq!(loaded.rev, 2);
     assert_eq!(loaded.tasks[0].status, "in-progress");
     assert_eq!(loaded.tasks[0].rev, 2);
@@ -546,7 +563,7 @@ fn applies_a_change_and_bumps_the_rev() {
 fn a_request_sent_again_is_answered_not_applied_twice() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let t = store.load("b1").unwrap().tasks[0].clone();
+    let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.comments = vec![StoredComment { n: 1, at: 9, author: "impl-1".into(), body: "done".into() }];
     let first = change("r1", board_change("b1", 1, 3, vec![w]));
@@ -554,12 +571,12 @@ fn a_request_sent_again_is_answered_not_applied_twice() {
     let again = store.apply(&first).unwrap();
     assert_eq!(again, Applied::AlreadyApplied { rev: 2 });
     assert_eq!(rev_of(&mut store, "b1"), 2);
-    assert_eq!(store.load("b1").unwrap().tasks[0].comments.len(), 1);
+    assert_eq!(held(&mut store, "b1").tasks[0].comments.len(), 1);
     // The same id with other content is no repeat: refused, not answered.
     let mut other = first.clone();
     other.board.next_id = 4;
     assert!(matches!(store.apply(&other), Err(StoreError::Constraint { .. })));
-    assert_eq!(store.load("b1").unwrap().next_id, 3);
+    assert_eq!(held(&mut store, "b1").next_id, 3);
 }
 
 #[test]
@@ -579,7 +596,7 @@ fn a_change_against_another_rev_is_a_conflict() {
 fn a_board_keeps_the_id_of_the_last_request_applied_to_it_as_its_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let receipt = |store: &mut Store, b: &str| store.load(b).unwrap().receipt;
+    let receipt = |store: &mut Store, b: &str| held(store, b).receipt;
     assert_eq!(receipt(&mut store, "b1").as_deref(), Some("seed-0"), "the change that made it");
     store.apply(&change("r1", board_change("b1", 1, 3, vec![]))).unwrap();
     assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r1"));
@@ -608,7 +625,7 @@ fn a_board_written_before_the_store_kept_receipts_reads_with_none() {
     let dir = tempfile::tempdir().unwrap();
     at_first_schema(dir.path());
     let mut store = Store::open(dir.path()).unwrap();
-    assert_eq!(store.load("b1").unwrap().receipt, None);
+    assert_eq!(held(&mut store, "b1").receipt, None);
 }
 
 #[test]
@@ -623,7 +640,7 @@ fn the_counter_never_goes_back() {
 fn history_is_appended_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let t = store.load("b1").unwrap().tasks[0].clone();
+    let t = held(&mut store, "b1").tasks[0].clone();
     let c1 = StoredComment { n: 1, at: 9, author: "impl-1".into(), body: "done".into() };
     let mut w = write_of(&t, 0);
     w.comments = vec![c1.clone()];
@@ -632,7 +649,7 @@ fn history_is_appended_never_rewritten() {
     let c2 = StoredComment { n: 2, at: 10, author: "lead".into(), body: "ok".into() };
     w.comments = vec![c1.clone(), c2];
     store.apply(&change("r2", board_change("b1", 2, 3, vec![w.clone()]))).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks[0].comments.len(), 2);
+    assert_eq!(held(&mut store, "b1").tasks[0].comments.len(), 2);
     // Stored comment 1 sent with other words: refused, nothing of r3 lands.
     w.comments = vec![StoredComment { body: "rewritten".into(), ..c1 }];
     let rewrite = store.apply(&change("r3", board_change("b1", 3, 3, vec![w.clone()])));
@@ -663,11 +680,11 @@ fn a_number_is_never_handed_out_twice_and_a_task_keeps_its_address() {
         assert!(matches!(reuse, Err(StoreError::Constraint { .. })), "{taken}: {reuse:?}");
     }
     // A task already on the board brings no address: it keeps its own.
-    let mut readdressed = write_of(&store.load("b1").unwrap().tasks[1], 1);
+    let mut readdressed = write_of(&held(&mut store, "b1").tasks[1], 1);
     readdressed.key = Some("task-3".into());
     let moved = store.apply(&change("r1", board_change("b1", 1, 4, vec![readdressed])));
     assert!(matches!(moved, Err(StoreError::Invalid { .. })), "{moved:?}");
-    let b1 = store.load("b1").unwrap();
+    let b1 = held(&mut store, "b1");
     assert_eq!((b1.tasks[1].key.as_str(), b1.rev), ("task-2", 1));
 }
 
@@ -675,14 +692,14 @@ fn a_number_is_never_handed_out_twice_and_a_task_keeps_its_address() {
 fn a_task_of_another_board_is_not_a_change_s_to_write() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let t = store.load("b1").unwrap().tasks[0].clone();
+    let t = held(&mut store, "b1").tasks[0].clone();
     let mut moved = write_of(&t, 0);
     moved.key = Some("task-1".into());
     let silent = store.apply(&change("r1", board_change("b2", 0, 2, vec![moved])));
     assert!(matches!(silent, Err(StoreError::Constraint { .. })), "{silent:?}");
-    assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
+    assert_eq!(held(&mut store, "b1").tasks.len(), 2);
     assert_eq!(rev_of(&mut store, "b1"), 1);
-    assert!(store.load("b2").is_err(), "nothing of the change landed");
+    assert_eq!(read(&mut store, "b2").unwrap(), None, "nothing of the change landed");
 }
 
 #[test]
@@ -696,9 +713,9 @@ fn one_board_that_does_not_hold_together_leaves_the_others_and_the_backups_worki
     diesel::sql_query("DELETE FROM task_keys WHERE uid = 'u1'").execute(&mut conn).unwrap();
     drop(conn);
     let mut store = Store::open(dir.path()).unwrap();
-    assert!(matches!(store.load("b1"), Err(StoreError::Inconsistent { board, .. }) if board == "b1"));
+    assert!(matches!(read(&mut store, "b1"), Err(StoreError::Inconsistent { board, .. }) if board == "b1"));
     // The database is sound: the other board reads and writes, backups go on.
-    assert_eq!(store.load("b2").unwrap().tasks.len(), 1);
+    assert_eq!(held(&mut store, "b2").tasks.len(), 1);
     store.apply(&change("r1", board_change("b2", 1, 2, vec![]))).unwrap();
     assert_eq!(store.status().unwrap(), StoreStatus::Ready);
     assert!(backup_if_due(&mut store, 1).unwrap().is_some());
@@ -708,7 +725,7 @@ fn one_board_that_does_not_hold_together_leaves_the_others_and_the_backups_worki
 fn a_change_lands_whole_or_not_at_all() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let b1 = store.load("b1").unwrap();
+    let b1 = held(&mut store, "b1");
     // The rename is fine; the two new tasks take one place.
     let mut ok = write_of(&b1.tasks[0], 0);
     ok.title = "renamed".into();
@@ -718,7 +735,7 @@ fn a_change_lands_whole_or_not_at_all() {
     b.key = Some("task-4".into());
     let bad = store.apply(&change("r1", board_change("b1", 1, 5, vec![ok, a, b])));
     assert!(matches!(bad, Err(StoreError::Constraint { .. })), "{bad:?}");
-    let b1 = store.load("b1").unwrap();
+    let b1 = held(&mut store, "b1");
     assert_eq!((b1.tasks[0].title.as_str(), b1.tasks.len(), b1.rev), ("Task task-1", 2, 1));
 }
 
@@ -744,13 +761,13 @@ fn links_carry_their_metadata_and_a_dangling_one_stays_with_its_live_end() {
     let mut c = board_change("b1", 2, 3, vec![]);
     c.relations_put = vec![put(9, None)];
     store.apply(&change("r2", c)).unwrap();
-    assert_eq!(store.load("b1").unwrap().relations, vec![put(9, None)]);
+    assert_eq!(held(&mut store, "b1").relations, vec![put(9, None)]);
     // A link of an unknown kind whose `from` end left: still read with its `to` end's board.
     let mut c = board_change("b1", 3, 3, vec![]);
     c.relations_put = vec![StoredRelation { kind: "future-kind".into(), from: "gone".into(), to: "u1".into(), at: 1, by: None }];
     c.relations_removed = vec![RelationKey { kind: "blocks".into(), from: "u1".into(), to: "u2".into() }];
     store.apply(&change("r3", c)).unwrap();
-    let relations = store.load("b1").unwrap().relations;
+    let relations = held(&mut store, "b1").relations;
     assert_eq!(relations.len(), 1);
     assert_eq!(relations[0].kind, "future-kind");
 }
@@ -759,18 +776,18 @@ fn links_carry_their_metadata_and_a_dangling_one_stays_with_its_live_end() {
 fn labels_are_a_set_and_artifacts_keep_their_order() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let t = store.load("b1").unwrap().tasks[0].clone();
+    let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.labels = Some(vec!["b".into(), "a".into()]);
     w.artifacts = Some(vec!["second".into(), "first".into()]);
     store.apply(&change("r1", board_change("b1", 1, 3, vec![w.clone()]))).unwrap();
-    let loaded = store.load("b1").unwrap().tasks[0].clone();
+    let loaded = held(&mut store, "b1").tasks[0].clone();
     assert_eq!(loaded.labels, vec!["a".to_string(), "b".to_string()]);
     assert_eq!(loaded.artifacts, vec!["second".to_string(), "first".to_string()]);
     // A pure reorder is a change.
     w.artifacts = Some(vec!["first".into(), "second".into()]);
     store.apply(&change("r2", board_change("b1", 2, 3, vec![w]))).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks[0].artifacts, vec!["first".to_string(), "second".to_string()]);
+    assert_eq!(held(&mut store, "b1").tasks[0].artifacts, vec!["first".to_string(), "second".to_string()]);
 }
 
 #[test]
@@ -780,7 +797,7 @@ fn a_removed_task_takes_its_own_rows_and_its_search() {
     let mut c = board_change("b1", 1, 3, vec![]);
     c.removed = vec!["u1".into()];
     store.apply(&change("r1", c)).unwrap();
-    let b1 = store.load("b1").unwrap();
+    let b1 = held(&mut store, "b1");
     assert_eq!(b1.tasks.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(), vec!["task-2"]);
     assert!(store.search("task-1", &[], 10).unwrap().iter().all(|hit| hit.uid != "u1"));
 }
@@ -810,7 +827,7 @@ fn search_finds_tasks_and_comments_ranked_and_scoped() {
 fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let t = store.load("b1").unwrap().tasks[0].clone();
+    let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.title = "Quartz migration".into();
     w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), body: "granite notes".into() }];
@@ -853,7 +870,6 @@ fn dropping_a_workspace_takes_its_board() {
     let mut store = active_store(dir.path());
     assert!(store.drop_workspace("ws-1").unwrap());
     assert_eq!(store.load_workspace("ws-1").unwrap(), None);
-    assert!(store.load("b1").is_err(), "no board left under its own id either");
     assert!(!store.drop_workspace("ws-1").unwrap());
 }
 
@@ -880,7 +896,7 @@ fn backups_are_verified_kept_three_and_taken_when_due() {
     assert_eq!(kept[0].at, 10 + 5 * hour);
     // A copy is a whole database.
     let mut copy = Store::open(&tempdir_with(&kept[0].path)).unwrap();
-    assert_eq!(copy.load("b1").unwrap().rev, 5);
+    assert_eq!(held(&mut copy, "b1").rev, 5);
 }
 
 #[test]
@@ -955,12 +971,12 @@ fn a_damaged_database_writes_nothing_and_is_restored_from_a_verified_backup() {
     let mut store = Store::open(dir.path()).unwrap();
     let StoreStatus::Damaged { backups, .. } = store.status().unwrap() else { panic!("not damaged") };
     assert_eq!(backups, vec![taken.at]);
-    assert!(matches!(store.load("b1"), Err(StoreError::Corrupt { .. })));
+    assert!(matches!(read(&mut store, "b1"), Err(StoreError::Corrupt { .. })));
     assert!(backup_if_due(&mut store, 10_000_000).unwrap().is_none());
     // The backup that failed its check, asked for all the same, is none.
     assert_eq!(store.restore_backup(2, 99), Err(StoreError::NoSuchBackup { at: 2 }));
     store.restore_backup(taken.at, 99).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
+    assert_eq!(held(&mut store, "b1").tasks.len(), 2);
     // The damaged file is kept aside, not deleted.
     assert!(dir.path().join("tasks.db.damaged-99").exists());
 }
@@ -980,13 +996,13 @@ fn a_restore_that_fails_on_the_way_leaves_the_damaged_store_as_it_was() {
     assert!(matches!(store.restore_backup(taken.at, 99), Err(StoreError::Io { .. })));
     // Still damaged — not off — and the damaged file where it was.
     assert!(matches!(store.status().unwrap(), StoreStatus::Damaged { .. }));
-    assert!(matches!(store.load("b1"), Err(StoreError::Corrupt { .. })));
+    assert!(matches!(read(&mut store, "b1"), Err(StoreError::Corrupt { .. })));
     assert_eq!(std::fs::read(dir.path().join("tasks.db")).unwrap(), garbage);
     assert!(!dir.path().join("tasks.db.damaged-99").exists());
     // Once the way is clear, the same restore goes through.
     std::fs::remove_dir(dir.path().join("tasks.db.restoring")).unwrap();
     store.restore_backup(taken.at, 99).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
+    assert_eq!(held(&mut store, "b1").tasks.len(), 2);
     assert!(!dir.path().join("tasks.db.restoring").exists());
 }
 
@@ -1054,7 +1070,7 @@ fn a_call_made_for_a_file_since_replaced_is_refused_on_entry_and_nothing_lands()
     assert_eq!(store.at(1).and_then(|store| store.drop_workspace("ws-1")).unwrap_err(), stale);
     assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale);
     assert_eq!(store.at(3).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale, "nor a file not yet in place");
-    let kept = store.load("b1").unwrap();
+    let kept = held(&mut store, "b1");
     assert_eq!((kept.rev, kept.tasks.len()), (1, 2), "nothing written, nothing deleted");
     // Under the file in place, the same call goes through.
     store.at(2).unwrap().apply(&write).unwrap();
@@ -1107,7 +1123,7 @@ fn a_missing_database_beside_its_backups_is_never_created_empty_in_silence() {
     assert!(!dir.path().join("tasks.db").exists());
     // The person restores the backup: every board is back.
     store.restore_backup(taken.at, 99).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
+    assert_eq!(held(&mut store, "b1").tasks.len(), 2);
 }
 
 #[test]
@@ -1118,7 +1134,7 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     std::fs::write(dir.path().join("tasks.db"), garbage).unwrap();
     let _ = std::fs::remove_file(dir.path().join("tasks.db-wal"));
     let mut store = Store::open(dir.path()).unwrap();
-    assert_eq!(store.status().unwrap(), StoreStatus::Damaged { error: store.load("b1").unwrap_err(), backups: vec![] });
+    assert_eq!(store.status().unwrap(), StoreStatus::Damaged { error: read(&mut store, "b1").unwrap_err(), backups: vec![] });
     store.start_empty(5).unwrap();
     // A new database, the source at once, holding no board yet.
     assert_eq!(store.status().unwrap(), StoreStatus::Ready);
@@ -1142,7 +1158,7 @@ fn a_healthy_database_is_never_replaced() {
     let taken = backup_if_due(&mut store, 1).unwrap().unwrap();
     assert_eq!(store.restore_backup(taken.at, 99), Err(StoreError::NotReplaceable));
     assert!(!dir.path().join("tasks.db.damaged-99").exists());
-    assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
+    assert_eq!(held(&mut store, "b1").tasks.len(), 2);
 }
 
 fn store_backup_named(root: &Path, at: i64) -> std::path::PathBuf {

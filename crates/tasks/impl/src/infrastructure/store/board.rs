@@ -19,7 +19,10 @@ use super::search;
 /// How many applied requests are remembered for answering a repeat.
 const REQUESTS_KEPT: i64 = 500;
 
-/// The board of a workspace, or `None` when the workspace has none yet.
+/// The board of a workspace, or `None` when the workspace has none yet:
+/// whole — its tasks in board order, each with everything it holds, and its
+/// links — every part read in ONE read transaction (in WAL, one snapshot),
+/// so another opener's write between two of them cannot tear it.
 pub fn load_workspace(conn: &mut SqliteConnection, workspace: &str) -> Result<Option<StoredBoard>> {
     conn.transaction(|conn| {
         let board: Option<String> =
@@ -29,13 +32,6 @@ pub fn load_workspace(conn: &mut SqliteConnection, workspace: &str) -> Result<Op
             None => Ok(None),
         }
     })
-}
-
-/// One board whole: its tasks in board order, each with everything it holds,
-/// and its links — every part read in ONE read transaction (in WAL, one
-/// snapshot), so another opener's write between two of them cannot tear it.
-pub fn load(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
-    conn.transaction(|conn| read_board(conn, board))
 }
 
 fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
@@ -215,7 +211,6 @@ fn digest_of(change: &ChangeSet) -> Result<String> {
 fn applied_before(conn: &mut SqliteConnection, request_id: &str) -> Result<Option<(i64, String)>> {
     Ok(requests::table
         .filter(requests::request_id.eq(request_id))
-        .order(requests::board)
         .select((requests::rev, requests::digest))
         .first(conn)
         .optional()?)

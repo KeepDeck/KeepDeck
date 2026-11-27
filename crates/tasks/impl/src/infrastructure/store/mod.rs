@@ -216,10 +216,6 @@ impl Store {
         self.read(|conn| board::load_workspace(conn, workspace))
     }
 
-    pub fn load(&mut self, board_id: &str) -> Result<StoredBoard> {
-        self.read(|conn| board::load(conn, board_id))
-    }
-
     pub fn apply(&mut self, change: &ChangeSet) -> Result<Applied> {
         self.write(|conn| board::apply(conn, change))
     }
