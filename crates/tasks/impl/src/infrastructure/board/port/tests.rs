@@ -181,7 +181,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
 
 #[test]
 fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
-    let io = || StoreError::Io { detail: "eio".into() };
+    let io = || StoreError::Io { step: crate::infrastructure::store::DiskStep::Database, detail: "eio".into() };
     let writes = [
         (StoreError::Conflict { board: "b".into(), rev: 2 }, WriteOutcome::Conflict),
         (StoreError::Constraint { detail: "twice".into() }, WriteOutcome::Conflict),

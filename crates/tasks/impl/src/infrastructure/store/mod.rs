@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use diesel::SqliteConnection;
 
-pub use error::{LeftBehind, Result, StoreError};
+pub use error::{DiskStep, LeftBehind, Result, StoreError};
 pub use model::*;
 
 /// Where the store stands, for the UI and the agents' refusals.
@@ -102,8 +102,7 @@ impl Store {
     /// opened again in a process that knew a later count goes on from it, so
     /// no call ever meets a number that went back.
     pub fn open_at(root: &Path, generation: u64) -> Result<Store> {
-        std::fs::create_dir_all(root)
-            .map_err(|e| StoreError::Io { detail: format!("creating {}: {e}", root.display()) })?;
+        std::fs::create_dir_all(root).map_err(|e| error::refused(DiskStep::MakeFolder, root, &e))?;
         let path = root.join(db::DB_FILE);
         if !path.exists() {
             if let Some(left) = earlier_data(root)? {
@@ -361,7 +360,7 @@ fn earlier_data(root: &Path) -> Result<Option<LeftBehind>> {
     if !backup::copies_before(&root.join(backup::BACKUP_DIR))?.is_empty() {
         return Ok(Some(LeftBehind::CopyBeforeStep));
     }
-    let entries = std::fs::read_dir(root).map_err(|e| StoreError::Io { detail: format!("reading {}: {e}", root.display()) })?;
+    let entries = std::fs::read_dir(root).map_err(|e| error::refused(DiskStep::ReadFolder, root, &e))?;
     let aside = entries
         .filter_map(|entry| entry.ok())
         .any(|entry| entry.file_name().to_string_lossy().starts_with(db::ASIDE_PREFIX));

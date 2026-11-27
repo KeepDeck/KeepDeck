@@ -78,7 +78,8 @@ fn read_refused(error: StoreError) -> Read {
         StoreError::Inconsistent { detail, .. } => Read::Unreadable(LoadFault::Inconsistent { detail }),
         StoreError::Busy => failed(ReadFailure::Busy),
         StoreError::DiskFull => failed(ReadFailure::DiskFull),
-        StoreError::Io { detail } => failed(ReadFailure::Io { detail }),
+        // The step is the store's diagnostic; a board tells none apart.
+        StoreError::Io { detail, .. } => failed(ReadFailure::Io { detail }),
         StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::MigrationFailed { .. } => {
             failed(ReadFailure::Unusable)
         }
@@ -102,7 +103,7 @@ fn write_refused(error: StoreError) -> WriteOutcome {
         StoreError::Stale { generation } => WriteOutcome::Stale { generation },
         StoreError::Busy => refused(WriteRefusal::Busy),
         StoreError::DiskFull => refused(WriteRefusal::DiskFull),
-        StoreError::Io { detail } => refused(WriteRefusal::Io { detail }),
+        StoreError::Io { detail, .. } => refused(WriteRefusal::Io { detail }),
         StoreError::Forgotten => refused(WriteRefusal::Forgotten),
         StoreError::Off => refused(WriteRefusal::Off),
         StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::MigrationFailed { .. } => {

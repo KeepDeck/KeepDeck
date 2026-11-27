@@ -393,9 +393,9 @@ fn a_copy_that_cannot_be_taken_leaves_the_schema_as_it_was() {
     // The backups' place is taken by a file: no copy can go there.
     std::fs::write(dir.path().join(backup::BACKUP_DIR), b"not a folder").unwrap();
     match Store::open(dir.path()) {
-        // The disk's refusal, never damage to the database it copies: its
-        // words name the place the copy could not go.
-        Err(StoreError::Io { detail }) => assert!(detail.contains(backup::BACKUP_DIR), "{detail}"),
+        // The disk's refusal, never damage to the database it copies: at
+        // making the copies' folder, its words naming the place.
+        Err(StoreError::Io { step, detail }) => assert_eq!((step, detail.contains(backup::BACKUP_DIR)), (DiskStep::MakeFolder, true), "{detail}"),
         other => panic!("expected Io, got {:?}", other.map(|_| ())),
     }
     use diesel::prelude::*;

@@ -13,7 +13,7 @@ use diesel::prelude::*;
 use diesel::sql_types::Text;
 
 use super::db;
-use super::error::{Result, StoreError};
+use super::error::{refused, DiskStep, Result, StoreError};
 
 pub const BACKUP_DIR: &str = "backups";
 pub const BACKUPS_KEPT: usize = 3;
@@ -31,7 +31,7 @@ pub fn copies_before(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(StoreError::Io { detail: format!("reading {}: {e}", dir.display()) }),
+        Err(e) => return Err(refused(DiskStep::ReadFolder, dir, &e)),
     };
     Ok(entries
         .filter_map(|entry| entry.ok())
@@ -57,7 +57,7 @@ pub fn list(dir: &Path) -> Result<Vec<Backup>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(StoreError::Io { detail: format!("reading {}: {e}", dir.display()) }),
+        Err(e) => return Err(refused(DiskStep::ReadFolder, dir, &e)),
     };
     let mut backups: Vec<Backup> = entries
         .filter_map(|entry| entry.ok())
@@ -112,7 +112,7 @@ pub fn take_before(db_path: &Path, dir: &Path, migration: &str) -> Result<PathBu
     }
     let tmp = snapshot(db_path, dir, &format!("{PRE_STEP}{migration}{SUFFIX}"))?;
     verify(&tmp)?;
-    std::fs::rename(&tmp, &path).map_err(|e| StoreError::Io { detail: format!("placing the copy: {e}") })?;
+    std::fs::rename(&tmp, &path).map_err(|e| refused(DiskStep::PlaceCopy, &path, &e))?;
     Ok(path)
 }
 
@@ -121,7 +121,7 @@ pub fn take_before(db_path: &Path, dir: &Path, migration: &str) -> Result<PathBu
 /// writes are never held up. Not yet checked: what it becomes is the
 /// caller's, once it passes (`verify`).
 fn snapshot(db_path: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir).map_err(|e| StoreError::Io { detail: format!("creating {}: {e}", dir.display()) })?;
+    std::fs::create_dir_all(dir).map_err(|e| refused(DiskStep::MakeFolder, dir, &e))?;
     let tmp = dir.join(format!("{name}.tmp"));
     let _ = std::fs::remove_file(&tmp);
     let mut source = db::open_read_only(db_path)?;
@@ -153,7 +153,7 @@ fn verify(candidate: &Path) -> Result<()> {
 pub fn admit(candidate: &Path, dir: &Path, at: i64) -> Result<Backup> {
     verify(candidate)?;
     let path = dir.join(format!("{PREFIX}{at}{SUFFIX}"));
-    std::fs::rename(candidate, &path).map_err(|e| StoreError::Io { detail: format!("placing the backup: {e}") })?;
+    std::fs::rename(candidate, &path).map_err(|e| refused(DiskStep::PlaceBackup, &path, &e))?;
     rotate(dir, at)?;
     Ok(Backup { path, at })
 }
@@ -164,8 +164,7 @@ fn rotate(dir: &Path, now_ms: i64) -> Result<()> {
     let mut backups = list(dir)?;
     backups.sort_by_key(|backup| (backup.at > now_ms, std::cmp::Reverse(backup.at)));
     for old in backups.into_iter().skip(BACKUPS_KEPT) {
-        std::fs::remove_file(&old.path)
-            .map_err(|e| StoreError::Io { detail: format!("removing an old backup: {e}") })?;
+        std::fs::remove_file(&old.path).map_err(|e| refused(DiskStep::RemoveBackup, &old.path, &e))?;
     }
     Ok(())
 }

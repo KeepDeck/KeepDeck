@@ -6,6 +6,7 @@
  */
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
+import type { DiskStep } from "../../ipc/generated/tasks/DiskStep";
 import type { Enabling } from "../../ipc/generated/tasks/Enabling";
 import type { LeftBehind } from "../../ipc/generated/tasks/LeftBehind";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
@@ -28,7 +29,7 @@ export function storeErrorWords(error: StoreError): string {
     case "diskFull":
       return "the disk is full";
     case "io":
-      return `the disk refused: ${error.detail}`;
+      return `the disk refused while ${diskStepWords(error.step)}: ${error.detail}`;
     case "constraint":
       return `the change does not fit the stored board: ${error.detail}`;
     case "conflict":
@@ -81,6 +82,32 @@ export function enablingWords(refused: Enabling): string {
       return storeErrorWords(refused.error);
     case "no-root":
       return "there is no KeepDeck home folder to keep the task board in";
+  }
+}
+
+/** What the task database was doing on the disk when the disk refused. */
+export function diskStepWords(step: DiskStep): string {
+  switch (step) {
+    case "database":
+      return "using the task database";
+    case "makeFolder":
+      return "making a folder";
+    case "readFolder":
+      return "reading a folder";
+    case "openToRead":
+      return "opening a task database file to read it";
+    case "copyFile":
+      return "copying the task database";
+    case "moveAside":
+      return "moving the task database aside";
+    case "placeRestored":
+      return "putting the restored task database in place";
+    case "placeCopy":
+      return "putting the copy taken before a schema step in place";
+    case "placeBackup":
+      return "putting a backup in place";
+    case "removeBackup":
+      return "removing an old backup";
   }
 }
 

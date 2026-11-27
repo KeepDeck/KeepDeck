@@ -16,8 +16,10 @@ pub enum StoreError {
     Busy,
     /// No room on the disk: try again once there is.
     DiskFull,
-    /// The disk refused (permissions, a vanished folder): try again.
-    Io { detail: String },
+    /// The disk refused (permissions, a vanished folder) at `step`: try
+    /// again. The detail is the world's words — the path, the system's
+    /// error.
+    Io { step: DiskStep, detail: String },
     /// The change does not fit what is stored — a repeated number, a
     /// counter that would go back. Not tried again as it is. The detail is
     /// the store's diagnostic, for a report.
@@ -70,6 +72,34 @@ pub enum StoreError {
         #[ts(type = "number")]
         generation: u64,
     },
+}
+
+/// What the store was doing on the disk when the disk refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub enum DiskStep {
+    /// Reading or writing the database file itself.
+    Database,
+    /// Making a folder: the store's root, its backups'.
+    MakeFolder,
+    /// Reading a folder's entries.
+    ReadFolder,
+    /// Opening a database file only to read it: the one a backup is taken
+    /// of, a copy being checked.
+    OpenToRead,
+    /// Copying a database file: a backup taken, a restore staged.
+    CopyFile,
+    /// Moving the database aside before another takes its place.
+    MoveAside,
+    /// Putting a restored database in place.
+    PlaceRestored,
+    /// Putting the copy taken before a schema step in place.
+    PlaceCopy,
+    /// Putting a backup in place.
+    PlaceBackup,
+    /// Removing a backup past the count kept.
+    RemoveBackup,
 }
 
 /// What a missing database left beside it — what says it was there.
@@ -138,7 +168,7 @@ pub(crate) fn classify(message: &str) -> StoreError {
     } else if any(&["database or disk is full", "disk is full"]) {
         StoreError::DiskFull
     } else if any(&["disk i/o error", "unable to open database file", "attempt to write a readonly database", "readonly database"]) {
-        StoreError::Io { detail }
+        StoreError::Io { step: DiskStep::Database, detail }
     } else if any(&["constraint failed", "datatype mismatch"]) {
         StoreError::Constraint { detail }
     } else {
@@ -147,6 +177,12 @@ pub(crate) fn classify(message: &str) -> StoreError {
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// The disk's refusal at `step` on `path`: its words, the path's and the
+/// system's, as data.
+pub(crate) fn refused(step: DiskStep, path: &std::path::Path, error: &std::io::Error) -> StoreError {
+    StoreError::Io { step, detail: format!("{}: {error}", path.display()) }
+}
 
 #[cfg(test)]
 mod tests {
@@ -160,9 +196,9 @@ mod tests {
             ("database is locked", StoreError::Busy),
             ("database table is locked", StoreError::Busy),
             ("database or disk is full", StoreError::DiskFull),
-            ("disk I/O error", StoreError::Io { detail: "disk I/O error".into() }),
-            ("unable to open database file", StoreError::Io { detail: "unable to open database file".into() }),
-            ("attempt to write a readonly database", StoreError::Io { detail: "attempt to write a readonly database".into() }),
+            ("disk I/O error", StoreError::Io { step: DiskStep::Database, detail: "disk I/O error".into() }),
+            ("unable to open database file", StoreError::Io { step: DiskStep::Database, detail: "unable to open database file".into() }),
+            ("attempt to write a readonly database", StoreError::Io { step: DiskStep::Database, detail: "attempt to write a readonly database".into() }),
             ("datatype mismatch", StoreError::Constraint { detail: "datatype mismatch".into() }),
             ("ROWID constraint failed", StoreError::Constraint { detail: "ROWID constraint failed".into() }),
             // Permanent: tried again they fail the same way.

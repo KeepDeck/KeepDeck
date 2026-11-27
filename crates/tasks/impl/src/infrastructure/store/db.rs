@@ -10,7 +10,7 @@ use diesel::sql_types::Text;
 use diesel::migration::MigrationSource;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use super::error::{Result, StoreError};
+use super::error::{DiskStep, Result, StoreError};
 
 pub const DB_FILE: &str = "tasks.db";
 
@@ -139,7 +139,7 @@ fn step_failure(migration: &str, detail: &str) -> StoreError {
 }
 
 fn io(error: Box<dyn std::error::Error + Send + Sync>) -> StoreError {
-    StoreError::Io { detail: error.to_string() }
+    StoreError::Io { step: DiskStep::Database, detail: error.to_string() }
 }
 
 #[derive(QueryableByName)]
@@ -161,9 +161,9 @@ pub fn quick_check(conn: &mut SqliteConnection) -> Result<()> {
 
 /// Open a database only to read it — a backup being checked.
 pub fn open_read_only(path: &Path) -> Result<SqliteConnection> {
-    if !path.exists() {
-        return Err(StoreError::Io { detail: format!("{} does not exist", path.display()) });
-    }
+    // SQLite would make an empty file where none is: none is the disk's
+    // refusal, in its own words.
+    std::fs::metadata(path).map_err(|e| super::error::refused(DiskStep::OpenToRead, path, &e))?;
     let mut conn = SqliteConnection::establish(&format!("file:{}?mode=ro", path.to_string_lossy()))?;
     conn.batch_execute(&format!("PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};"))?;
     Ok(conn)
@@ -192,7 +192,7 @@ fn files_of(path: &Path) -> [PathBuf; 3] {
 /// nothing moved.
 pub fn set_aside(path: &Path, now_ms: i64) -> Result<PathBuf> {
     let aside = path.with_file_name(format!("{ASIDE_PREFIX}{now_ms}"));
-    move_files(path, &aside).map_err(|e| StoreError::Io { detail: format!("moving the database aside: {e}") })?;
+    move_files(path, &aside).map_err(|e| StoreError::Io { step: DiskStep::MoveAside, detail: e.to_string() })?;
     Ok(aside)
 }
 
@@ -216,7 +216,7 @@ pub fn stage(staged: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<(
 /// A copy of `from` at `to` that is on the disk when this returns.
 pub fn copy_durably(from: &Path, to: &Path) -> Result<()> {
     let copied = std::fs::copy(from, to).and_then(|_| std::fs::File::open(to)?.sync_all());
-    copied.map_err(|e| StoreError::Io { detail: format!("copying {}: {e}", from.display()) })
+    copied.map_err(|e| StoreError::Io { step: DiskStep::CopyFile, detail: format!("{}: {e}", from.display()) })
 }
 
 /// Put a checked candidate in the place of the database already set
@@ -228,7 +228,7 @@ pub fn place(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
             log::error!("tasks: the database stays at {} — moving it back failed: {back}", aside.display());
         }
         remove_files(staged);
-        return Err(StoreError::Io { detail: format!("placing the restored database: {e}") });
+        return Err(StoreError::Io { step: DiskStep::PlaceRestored, detail: e.to_string() });
     }
     if let Some(dir) = path.parent() {
         // The renames themselves are on the disk, not only the files.
@@ -288,6 +288,20 @@ mod tests {
             step_failure("2", "duplicate column name: kind"),
             StoreError::MigrationFailed { migration: "2".into(), detail: "duplicate column name: kind".into() }
         );
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_never_opened_to_read_and_never_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tasks-1.db");
+        match open_read_only(&path) {
+            Err(StoreError::Io { step, detail }) => {
+                assert_eq!(step, DiskStep::OpenToRead);
+                assert!(detail.starts_with(&path.display().to_string()), "{detail}");
+            }
+            other => panic!("expected Io, got {:?}", other.map(|_| ())),
+        }
+        assert!(!path.exists());
     }
 
     #[test]

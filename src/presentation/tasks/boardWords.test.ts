@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
+import type { DiskStep } from "../../ipc/generated/tasks/DiskStep";
 import type { Enabling } from "../../ipc/generated/tasks/Enabling";
 import type { LeftBehind } from "../../ipc/generated/tasks/LeftBehind";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
@@ -11,6 +12,7 @@ import {
   TASKS_OFF_WORDS,
   boardRefusalWords,
   conditionWords,
+  diskStepWords,
   enablingWords,
   leftBehindWords,
   loadFaultWords,
@@ -86,6 +88,14 @@ describe("the words for the boards' codes", () => {
     const refused: StoreError[] = [{ code: "notReplaceable" }, { code: "noSuchBackup", at: 5 }, { code: "invalid", detail: "a bad row" }];
     expect(new Set(refused.map(storeErrorWords)).size).toBe(refused.length);
     expect(storeErrorWords({ code: "invalid", detail: "a bad row" })).toBe("the task database refused it as malformed (a bad row)");
+  });
+
+  it("say where the disk refused, each step in words of its own, the disk's words after", () => {
+    const steps: DiskStep[] = ["database", "makeFolder", "readFolder", "openToRead", "copyFile", "moveAside", "placeRestored", "placeCopy", "placeBackup", "removeBackup"];
+    expect(new Set(steps.map(diskStepWords)).size).toBe(steps.length);
+    expect(storeErrorWords({ code: "io", step: "moveAside", detail: "/home/tasks/tasks.db: permission denied" })).toBe(
+      "the disk refused while moving the task database aside: /home/tasks/tasks.db: permission denied",
+    );
   });
 
   it("say why the store takes no write, each condition in words of its own", () => {
