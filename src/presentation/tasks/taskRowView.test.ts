@@ -1,9 +1,35 @@
 import { describe, expect, it } from "vitest";
 import type { StatusCounts } from "../../domain/tasks";
 import { board, relation, task } from "../../domain/tasks/testSupport";
-import { epicMark, statusRing, taskRowView } from "./taskRowView";
+import { epicMark, statusRing, taskRowView, taskRowViewOf } from "./taskRowView";
+import { taskByKey } from "./boardView";
+import { heldAt } from "./published.test-support";
 
 const NOW = 100_000;
+
+describe("a row over what the board publishes", () => {
+  it("names each blocker as a chip, standing while the board calls its status open", () => {
+    // Life 1 at 9: task-2 waits on task-1, still to do.
+    const { board } = heldAt(1, 9);
+    const waiting = taskByKey(board, "task-2");
+    if (!waiting) throw new Error("task-2 on the board");
+    const row = taskRowViewOf(waiting, board, NOW);
+    expect(row).toMatchObject({ id: "task-2", title: "Review the brief", assignee: "unassigned", epic: null });
+    expect(row.blockerChips).toEqual([{ id: "task-1", text: "task-1 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking" }]);
+  });
+
+  it("marks an epic by how its tasks stand, as the board counts them", () => {
+    // Life 3: the epic task-6 holds task-1, to do at 4 and done at 10.
+    const at = (version: number) => {
+      const { board } = heldAt(3, version);
+      const epic = taskByKey(board, "task-6");
+      if (!epic) throw new Error("the epic on the board");
+      return taskRowViewOf(epic, board, NOW).epic;
+    };
+    expect(at(4)).toMatchObject({ chip: "EPIC", count: "0/1", summary: "0 of 1 done", label: "0 of 1 tasks done — 1 to do" });
+    expect(at(10)).toMatchObject({ count: "1/1", summary: "1 of 1 done", label: "1 of 1 tasks done" });
+  });
+});
 
 describe("taskRowView", () => {
   it("says the priority, the assignee or the pool, the age, and every blocker as a chip", () => {

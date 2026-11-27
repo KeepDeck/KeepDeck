@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { board, relation, task } from "../../domain/tasks/testSupport";
+import { heldAt } from "./published.test-support";
 import {
   LIST_HEAD_ESTIMATE_PX,
   LIST_ROW_ESTIMATE_PX,
@@ -9,8 +10,11 @@ import {
   listItemEstimate,
   listItemKey,
   listView,
+  listViewOf,
   epicFoldsAfter,
+  epicFoldsAfterOn,
   rowInFlight,
+  rowInFlightOf,
   groupDropClassName,
   listHeadingDropClassName,
   listRowClassName,
@@ -25,6 +29,44 @@ import { IDLE, armRow, moveRow, rowGrip, type DragState } from "./rowDrag";
 import { BOARD_ORDER, EPIC_FOLD_WORDS } from "./words";
 import type { TaskStatus } from "../../domain/tasks";
 import { present } from "@keepdeck/plugin-api/testing";
+
+describe("the list over what the board publishes", () => {
+  const NOW = 100_000;
+  const NOTHING = new Set<never>();
+  const rows = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [`${item.status}:${item.key}:${item.lead}`] : []));
+  const heads = (items: readonly ListItem[]) => Object.fromEntries(items.flatMap((item) => (item.kind === "head" && item.count > 0 ? [[item.status, item.count]] : [])));
+
+  it("lays the team's tasks out in its queue, each epic with its tasks under it, closed ones too", () => {
+    // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10.
+    for (const version of [4, 10]) {
+      const { snapshot, board: held } = heldAt(3, version);
+      const items = listViewOf(snapshot.tasks, held, "team-1", NOW, NO_QUERY, NOTHING, null, NOTHING);
+      expect(rows(items), `at ${version}`).toEqual(["todo:task-4:none", "todo:task-6:fold", "todo:task-1:guide-end", "todo:task-5:none"]);
+      expect(heads(items)).toEqual({ todo: 4 });
+    }
+  });
+
+  it("hides a folded epic's tasks and counts them all the same", () => {
+    const { snapshot, board: held } = heldAt(3, 4);
+    const items = listViewOf(snapshot.tasks, held, "team-1", NOW, NO_QUERY, NOTHING, null, new Set(["uid-epic"]));
+    expect(rows(items)).toEqual(["todo:task-4:none", "todo:task-6:fold", "todo:task-5:none"]);
+    expect(heads(items)).toEqual({ todo: 4 });
+  });
+
+  it("draws the task in flight as its row, an epic with its fold", () => {
+    const { board: held } = heldAt(3, 4);
+    const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set<never>() };
+    expect(rowInFlightOf(drag, held, "team-1", NOW, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" } });
+    expect(rowInFlightOf(drag, held, "team-2", NOW, NOTHING)).toBeNull();
+    expect(rowInFlightOf({ kind: "idle" }, held, "team-1", NOW, NOTHING)).toBeNull();
+  });
+
+  it("keeps only the folds of epics still on the board", () => {
+    const { board: held } = heldAt(3, 4);
+    expect(epicFoldsAfterOn(["uid-gone"], "uid-epic", held)).toEqual(["uid-epic"]);
+    expect(epicFoldsAfterOn(["uid-epic"], "uid-epic", held)).toEqual([]);
+  });
+});
 
 const tasks = [
   task({ id: "task-1", status: "todo", priority: "normal", created: 1 }),

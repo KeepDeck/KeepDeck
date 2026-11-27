@@ -20,9 +20,12 @@
  */
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { epicOf, tasksOfEpic, type Task, type TaskBoard, type TaskStatus } from "../../domain/tasks";
-import { dropStateOf, taskOnScreen, type DragState } from "./rowDrag";
-import { compareInStatus, matchesQuery, type TaskQuery } from "./queryView";
-import { statusMark, taskRowView, type TaskRowView } from "./taskRowView";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { taskByKey, type HeldBoard } from "./boardView";
+import { dropStateOf, taskOnScreen, viewOnScreen, type DragState } from "./rowDrag";
+import { compareInStatus, compareViewsInStatus, matchesQuery, type TaskQuery } from "./queryView";
+import { statusMark, taskRowView, taskRowViewOf, type TaskRowView } from "./taskRowView";
 import { BOARD_ORDER, EPIC_FOLD_WORDS, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
@@ -89,22 +92,89 @@ export function listView(
   openId: string | null,
   foldedEpics: ReadonlySet<string> = NO_EPICS,
 ): ListItem[] {
-  const here = new Set(tasks.map((task) => task.uid));
-  const epicHere = (task: Task) => {
-    const epic = epicOf(task, board);
-    return epic !== null && here.has(epic.uid) ? epic : null;
+  return layOut(tasks, legacyReading(board, now), query, folded, openId, foldedEpics);
+}
+
+/** The list's items over the board as its machine publishes it: the tasks
+ * of team `teamId`, in the team's queue as the board publishes it. */
+export function listViewOf(
+  tasks: readonly TaskView[],
+  board: HeldBoard,
+  teamId: string,
+  now: number,
+  query: TaskQuery,
+  folded: ReadonlySet<TaskStatus>,
+  openId: string | null,
+  foldedEpics: ReadonlySet<string>,
+): ListItem[] {
+  return layOut(tasks, publishedReading(board, teamId, now), query, folded, openId, foldedEpics);
+}
+
+/** A task's own fields the list lays it out by. */
+type ListHead = Pick<TaskHead, "uid" | "id" | "status" | "kind"> & { labels: readonly string[] };
+
+/** How the list reads one family of tasks — the page's own copy of the
+ * board, or the views its machine publishes: the list's layout is one,
+ * whichever it reads. */
+interface ListReading<T> {
+  head(task: T): ListHead;
+  /** The epic it stands under on the board, if any. */
+  epicOf(task: T): T | null;
+  /** An epic's tasks on the board. */
+  tasksOf(epic: T): readonly T[];
+  /** The order within one status. */
+  compare(status: TaskStatus): (a: T, b: T) => number;
+  row(task: T): TaskRowView;
+}
+
+function legacyReading(board: TaskBoard, now: number): ListReading<Task> {
+  return {
+    head: (task) => task,
+    epicOf: (task) => epicOf(task, board),
+    tasksOf: (epic) => tasksOfEpic(epic, board),
+    compare: compareInStatus,
+    row: (task) => taskRowView(task, board, now),
+  };
+}
+
+function publishedReading(board: HeldBoard, teamId: string, now: number): ListReading<TaskView> {
+  const queue = board.teams[teamId]?.queue ?? [];
+  const views = Object.values(board.tasks);
+  return {
+    head: (task) => task.head,
+    epicOf: (task) => (task.facts.epic === null ? null : (taskByKey(board, task.facts.epic) ?? null)),
+    tasksOf: (epic) => views.filter((task) => task.facts.epic === epic.head.id),
+    compare: (status) => compareViewsInStatus(status, board.facts.open, queue),
+    row: (task) => taskRowViewOf(task, board, now),
+  };
+}
+
+function layOut<T>(
+  tasks: readonly T[],
+  reading: ListReading<T>,
+  query: TaskQuery,
+  folded: ReadonlySet<TaskStatus>,
+  openId: string | null,
+  foldedEpics: ReadonlySet<string>,
+): ListItem[] {
+  const { head } = reading;
+  const here = new Set(tasks.map((task) => head(task).uid));
+  const epicHere = (task: T) => {
+    const epic = reading.epicOf(task);
+    return epic !== null && here.has(head(epic).uid) ? epic : null;
   };
   // An epic's tasks, as the query shows them: by group, then queue order.
-  const under = (epic: Task) =>
-    tasksOfEpic(epic, board)
-      .filter((task) => here.has(task.uid) && matchesQuery(task, query))
-      .sort((a, b) => BOARD_ORDER.indexOf(a.status) - BOARD_ORDER.indexOf(b.status) || compareInStatus(a.status)(a, b));
+  const under = (epic: T) =>
+    reading
+      .tasksOf(epic)
+      .filter((task) => here.has(head(task).uid) && matchesQuery(head(task), query))
+      .sort((a, b) => BOARD_ORDER.indexOf(head(a).status) - BOARD_ORDER.indexOf(head(b).status) || reading.compare(head(a).status)(a, b));
   return BOARD_ORDER.flatMap((status): ListItem[] => {
     const tops = tasks
-      .filter((task) => task.status === status && epicHere(task) === null)
-      .map((task) => ({ task, kids: task.kind === "epic" ? under(task) : [] }))
-      .filter(({ task, kids }) => matchesQuery(task, query) || kids.length > 0)
-      .sort((a, b) => compareInStatus(status)(a.task, b.task));
+      .filter((task) => head(task).status === status && epicHere(task) === null)
+      .map((task) => ({ task, kids: head(task).kind === "epic" ? under(task) : [] }))
+      .filter(({ task, kids }) => matchesQuery(head(task), query) || kids.length > 0)
+      .sort((a, b) => reading.compare(status)(a.task, b.task));
     const count = tops.reduce((sum, top) => sum + 1 + top.kids.length, 0);
     const isFolded = folded.has(status);
     const heading: ListHeading = {
@@ -119,7 +189,7 @@ export function listView(
     };
     if (isFolded) return [heading];
     const placed = tops.flatMap(({ task, kids }) => {
-      const fold = epicFold(task, foldedEpics);
+      const fold = epicFold(head(task), foldedEpics);
       return [
         { task, lead: fold === null ? ("none" as const) : ("fold" as const), fold },
         ...(fold?.folded ? [] : kids.map((kid, at) => ({ task: kid, lead: at === kids.length - 1 ? ("guide-end" as const) : ("guide" as const), fold: null }))),
@@ -128,7 +198,7 @@ export function listView(
     return [
       heading,
       ...placed.map(({ task, lead, fold }, at) =>
-        listRow(taskRowView(task, board, now), status, task.id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
+        listRow(reading.row(task), status, head(task).id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
       ),
     ];
   });
@@ -137,7 +207,7 @@ export function listView(
 const NO_EPICS: ReadonlySet<string> = new Set();
 
 /** An epic's fold — kept by its uid — or null for a task that is no epic. */
-function epicFold(task: Task, foldedEpics: ReadonlySet<string>): ListRow["fold"] {
+function epicFold(task: Pick<ListHead, "kind" | "uid">, foldedEpics: ReadonlySet<string>): ListRow["fold"] {
   if (task.kind !== "epic") return null;
   const folded = foldedEpics.has(task.uid);
   return { folded, label: folded ? EPIC_FOLD_WORDS.unfold : EPIC_FOLD_WORDS.fold, uid: task.uid };
@@ -148,7 +218,17 @@ function epicFold(task: Task, foldedEpics: ReadonlySet<string>): ListRow["fold"]
  * more (deleted, gone to another workspace) leaves with the write, so the
  * list never outgrows the board's epics. */
 export function epicFoldsAfter(folded: readonly string[], uid: string, board: TaskBoard): readonly string[] {
-  const epics = new Set(board.tasks.filter((task) => task.kind === "epic").map((task) => task.uid));
+  return foldsAfter(folded, uid, board.tasks);
+}
+
+/** A workspace's folded epics after an epic's chevron, over the board as
+ * its machine publishes it. */
+export function epicFoldsAfterOn(folded: readonly string[], uid: string, board: HeldBoard): readonly string[] {
+  return foldsAfter(folded, uid, Object.values(board.tasks).map((task) => task.head));
+}
+
+function foldsAfter(folded: readonly string[], uid: string, tasks: readonly Pick<ListHead, "kind" | "uid">[]): readonly string[] {
+  const epics = new Set(tasks.filter((task) => task.kind === "epic").map((task) => task.uid));
   const kept = folded.filter((other) => other !== uid && epics.has(other));
   return folded.includes(uid) ? kept : [...kept, uid];
 }
@@ -181,9 +261,28 @@ export function rowInFlight(
   // A task on screen is on a board: none, and there is no task.
   const task = taskOnScreen(board, drag.id, teamId);
   if (!task || board === null) return null;
+  return inFlight(task, taskRowView(task, board, now), foldedEpics);
+}
+
+/** The task in flight, drawn as its row, over the board as its machine
+ * publishes it. */
+export function rowInFlightOf(
+  drag: DragState,
+  board: HeldBoard | null,
+  teamId: string | null,
+  now: number,
+  foldedEpics: ReadonlySet<string>,
+): RowInFlight | null {
+  if (drag.kind !== "dragging") return null;
+  const task = viewOnScreen(board, drag.id, teamId);
+  if (!task || board === null) return null;
+  return inFlight(task.head, taskRowViewOf(task, board, now), foldedEpics);
+}
+
+function inFlight(task: Pick<ListHead, "kind" | "uid">, line: TaskRowView, foldedEpics: ReadonlySet<string>): RowInFlight {
   const fold = epicFold(task, foldedEpics);
   const lead: RowLead = fold === null ? "none" : "fold";
-  return { line: taskRowView(task, board, now), fold, lead, leadClassName: leadClassName(lead) };
+  return { line, fold, lead, leadClassName: leadClassName(lead) };
 }
 
 /** An item's identity in the windowed list — a task's id, a heading's
