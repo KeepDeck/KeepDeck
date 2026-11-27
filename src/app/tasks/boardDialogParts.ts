@@ -2,9 +2,8 @@
  * The task board dialog's wiring that reads no board: the screen and its
  * one machine, the row drag's pointer facts, the J / K walk, the open
  * task's attachments, the list's folds, and the dialog's one line of error.
- * Whichever board the dialog shows — the page's own copy or what the
- * boards' machines publish — it wires these the same way, so they live
- * once, here; the board's readers are the caller's.
+ * None of it asks what the board says; reading the board is the caller's
+ * (`useBoardDialog`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { artifactChanges } from "../artifacts/changes";

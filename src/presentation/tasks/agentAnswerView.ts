@@ -29,8 +29,7 @@ interface Histories {
   briefs: readonly unknown[];
 }
 
-/** A task a write's answer is about: the board's, or the page's own copy's
- * until it goes. */
+/** A task a write's answer is about, as the board answered it. */
 type Written = Pick<Task, "id" | "teamId" | "kind" | "status" | "priority" | "assignee"> & Histories;
 
 /** What a task leaves for another call, counted: its comments, its change

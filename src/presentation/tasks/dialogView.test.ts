@@ -7,6 +7,7 @@ import { IDLE, armRow, moveRow } from "./rowDrag";
 import { tasksDialogView } from "./dialogView";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import { taskByKey } from "./boardView";
+import { loadFaultWords } from "./boardWords";
 import { heldAt } from "./published.test-support";
 
 /** Life 1 at 9: task-1 and task-2, both to do on team-1's board. */
@@ -53,9 +54,10 @@ describe("tasksDialogView", () => {
     expect(loading.toolbar).toBe(false);
     // "Loading…" has no hint line: an empty hint is none.
     expect(loading.body).toMatchObject({ kind: "placeholder", title: "Loading…", hint: null, titleRole: undefined });
-    expect(view({ ladder: { kind: "refusal", message: "board.json is not JSON" } }).body).toEqual({
+    const unreadable = loadFaultWords({ kind: "inconsistent", detail: "task-3 twice" });
+    expect(view({ ladder: { kind: "refusal", message: unreadable } }).body).toEqual({
       kind: "placeholder",
-      title: "board.json is not JSON",
+      title: unreadable,
       hint: null,
       titleClassName: "tasks__placeholder-title kd-selectable",
       titleRole: "alert",
