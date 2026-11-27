@@ -6,6 +6,13 @@
  * are left out: they made them in front of the board. A Board announces
  * nothing, since it is the board as it stands, shown again.
  *
+ * The person is told apart by the name the board signs them with
+ * (`facts.person`): the board's records hold names, not kinds, so a role
+ * spelled the same would be taken for them.
+ *
+ * One handover is one line: an epic handed over takes its tasks along, and
+ * they are said with it, as the named task alone was before.
+ *
  * Lost by design: what a Delta the feed let go would have said, and what a
  * resync shows without saying. A history tail written over says its lines
  * again, so a move may be announced once more after a conflict.
@@ -13,7 +20,7 @@
 import type { Delta } from "../../ipc/generated/tasks/Delta";
 import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import type { HeldBoard, Landed } from "./boardView";
+import { taskByKey, type HeldBoard, type Landed } from "./boardView";
 import { createdWords, movedWordsIn, transferredWords, withdrawnWords, type TaskNotificationWords } from "./notificationWords";
 
 /** One notification: the slot it takes — one per task, whatever it is
@@ -25,15 +32,22 @@ export interface Announcement {
   words: TaskNotificationWords;
 }
 
+/** The slot of what is said about task `uid` of workspace `workspaceId`'s
+ * board: one per task whatever it is called, apart from every other
+ * board's, since the notification center is the app's. */
+export function taskSlot(workspaceId: string, uid: string): string {
+  return `tasks:${workspaceId}:${uid}`;
+}
+
 /** What `landed` announces, on the board as it stands once it landed,
  * each team named as the deck names it. */
 export function announcementsOf(landed: Landed, board: HeldBoard | null, teamName: (teamId: string) => string): Announcement[] {
   switch (landed.kind) {
     case "delta":
-      return board === null ? [] : deltaAnnouncements(landed.delta, board, teamName);
+      return board === null ? [] : deltaAnnouncements(landed.ws, landed.delta, board, teamName);
     case "withdrawn":
       return landed.notices.map((notice) => ({
-        slot: `withdrawn:${landed.life}:${notice.id}`,
+        slot: `tasks:${landed.ws}:withdrawn:${landed.life}:${notice.id}`,
         taskId: notice.tasks[0] ?? null,
         words: withdrawnWords(notice),
       }));
@@ -43,10 +57,11 @@ export function announcementsOf(landed: Landed, board: HeldBoard | null, teamNam
   }
 }
 
-function deltaAnnouncements(delta: Delta, board: HeldBoard, teamName: (teamId: string) => string): Announcement[] {
+function deltaAnnouncements(ws: string, delta: Delta, board: HeldBoard, teamName: (teamId: string) => string): Announcement[] {
   const { person, open } = board.facts;
-  const about = (task: TaskView, words: TaskNotificationWords): Announcement => ({ slot: task.head.uid, taskId: task.head.id, words });
+  const about = (task: TaskView, words: TaskNotificationWords): Announcement => ({ slot: taskSlot(ws, task.head.uid), taskId: task.head.id, words });
   const born = new Set(delta.born.map((task) => task.head.uid));
+  const handedOver = new Set(delta.log.filter((tail) => lastOf(tail.entries, "transferred")).map((tail) => tail.task));
   const made = delta.born
     .filter((task) => task.head.author !== person)
     .map((task) => {
@@ -58,8 +73,10 @@ function deltaAnnouncements(delta: Delta, board: HeldBoard, teamName: (teamId: s
     if (!task || born.has(tail.task)) return [];
     const team = teamName(task.head.teamId);
     const handed = lastOf(tail.entries, "transferred");
-    if (handed && handed.from !== person) {
-      return [about(task, transferredWords(task.head, handed.from, handed.was ?? "—", handed.now ?? team))];
+    if (handed) {
+      const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
+      const carried = epic !== undefined && handedOver.has(epic.head.uid);
+      return handed.from === person || carried ? [] : [about(task, transferredWords(task.head, handed.from, handed.was ?? "—", handed.now ?? team))];
     }
     const step = lastOf(tail.entries, "status");
     // The status it left, as the board names its statuses.
