@@ -1,47 +1,20 @@
 import { formatAge } from "../../domain/usage";
-import {
-  TASK_CAPS,
-  TASK_PRIORITIES,
-  USER_ACTOR,
-  USER_NAME,
-  blockerCandidates,
-  hasBlockerCandidate,
-  type BlockerSide,
-  blockersOf,
-  copiedFromOf,
-  copiesOf,
-  canHaveEpic,
-  admitsOpenWork,
-  epicCandidates,
-  epicMoveProblem,
-  epicOf,
-  epicCounts,
-  issuable,
-  labelsOf,
-  parentProblem,
-  reachableStatuses,
-  tasksOfEpic,
-  tasksOfTeam,
-  transferProblem,
-  unblocks,
-  type Task,
-  type TaskBoard,
-  type TaskPriority,
-  type TaskStatus,
-} from "../../domain/tasks";
+import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import type { ReadLists } from "./boardWords";
 import { notReadWords } from "./refusalWords";
-import { blockerChip, blockerChipOf, epicMark, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
+import { blockerChipOf, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
   POOL_CHOICE,
@@ -87,7 +60,7 @@ export interface ParentPickerView {
  * two ways to add one. */
 export interface EpicSectionView {
   heading: string;
-  /** `2 of 5 done`, and the bar's parts (`epicMark`, the one owner). */
+  /** `2 of 5 done`, and the bar's parts (`epicMarkOf`, the one owner). */
   progress: EpicMarkView;
   tasks: { id: string; title: string; ring: StatusRingProps; assignee: string; className: string }[];
   empty: string | null;
@@ -186,11 +159,11 @@ export interface TaskDetailView {
     cancel: string;
   };
   /** What was said, oldest first — the task's substance, always shown,
-   * the composer under it (`commentsOf`). */
+   * the composer under it (`commentItems`). */
   comments: CommentItem[];
   commentsEmpty: string | null;
   /** What was changed — the agents' stream of status, label and assignee
-   * moves — under its heading, shut until opened (`changesOf`). */
+   * moves — under its heading, shut until opened (`changeLines`). */
   activity: { label: string; open: boolean };
   changes: FeedChange[];
   changesEmpty: string | null;
@@ -350,67 +323,6 @@ export interface ArtifactRef {
   title: string;
 }
 
-export function taskDetailView(
-  task: Task,
-  board: TaskBoard,
-  roster: readonly string[],
-  now: number,
-  /** The workspace's artifacts, as the registry lists them; empty when the
-   * feature is off or nothing is published. */
-  artifacts: readonly ArtifactRef[] = [],
-  /** The activity (`changesOf`) opened under its heading. */
-  activityOpen = false,
-  /** The workspace's live teams — where a transfer may go (the deck's). */
-  teams: readonly { id: string; name: string }[] = [],
-): TaskDetailView {
-  const copiedFrom = copiedFromOf(task, board);
-  return detailView(
-    {
-      task,
-      readRefusal: null,
-      body: task.body,
-      comments: task.comments,
-      log: task.log,
-      person: USER_NAME,
-      moves: new Set(reachableStatuses(task, USER_ACTOR, { board, roster, at: now })),
-      refused: new Map(
-        BOARD_ORDER.flatMap((to) => {
-          const problem = to === task.status ? null : epicMoveProblem(task, to, board);
-          return problem === null ? [] : [[to, problem] as const];
-        }),
-      ),
-      priorities: TASK_PRIORITIES,
-      epicPicker: canHaveEpic(task.kind) ? { current: epicOf(task, board), candidates: epicCandidates(task, board) } : null,
-      epic:
-        task.kind === "epic"
-          ? {
-              tasks: tasksOfEpic(task, board),
-              mark: epicMark(epicCounts(task, board)),
-              admitsWork: admitsOpenWork(task),
-              admitsTask: epicTaskCandidates(task, board).length > 0,
-            }
-          : null,
-      blockers: blockersOf(task, board).map(blockerChip),
-      issuable: issuable(task, board),
-      unblocks: unblocks(task, board),
-      canAddBlocker: hasBlockerCandidate(task, board, "blocked-by"),
-      canAddDependant: hasBlockerCandidate(task, board, "blocks"),
-      copiedFrom: copiedFrom === "absent" ? "gone" : copiedFrom,
-      copies: copiesOf(task, board),
-      labelOptions: labelsOf({ tasks: tasksOfTeam(board, task.teamId) }),
-      labelsMax: TASK_CAPS.labelsMax,
-      transferProblem: transferProblem(task, USER_ACTOR, board),
-      transferStops: task.status === "in-progress" || task.status === "blocked" || task.status === "review",
-      candidates: (kind) => (kind === "epic-task" ? epicTaskCandidates(task, board) : blockerCandidates(task, board, kind)),
-    },
-    roster,
-    now,
-    artifacts,
-    activityOpen,
-    teams,
-  );
-}
-
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not
  * read — and the tasks the board offered a picker. */
@@ -431,8 +343,12 @@ export function taskDetailViewOf(
   board: HeldBoard,
   roster: readonly string[],
   now: number,
+  /** The workspace's artifacts, as the registry lists them; empty when the
+   * feature is off or nothing is published. */
   artifacts: readonly ArtifactRef[],
+  /** The activity opened under its heading. */
   activityOpen: boolean,
+  /** The workspace's live teams — where a transfer may go (the deck's). */
   teams: readonly { id: string; name: string }[],
 ): TaskDetailView {
   const { head, facts } = task;
@@ -498,9 +414,9 @@ type Named = Pick<TaskHead, "id" | "title">;
 /** The board's refusal as the panel reads it. */
 type PanelRefusal = ReadLists<TaskRefusal>;
 
-/** What the panel says of a task, read off whichever board holds it: the
- * task's own fields and what the board knows around it. The panel is laid
- * out from these the one way (`detailView`). */
+/** What the panel says of a task, read off what the board publishes and
+ * what was read of the task: its own fields and what the board knows
+ * around it. The panel is laid out from these (`detailView`). */
 interface DetailFacts {
   task: Pick<TaskHead, "id" | "title" | "status" | "priority" | "assignee" | "author" | "updated" | "kind" | "teamId"> & {
     labels: readonly string[];
@@ -731,12 +647,6 @@ function parentPicker(picker: NonNullable<DetailFacts["epicPicker"]>): ParentPic
   };
 }
 
-/** The tasks of `epic`'s team that could be put under it now: work under
- * no epic that the family rule lets in. */
-function epicTaskCandidates(epic: Task, board: TaskBoard): Task[] {
-  return tasksOfTeam(board, epic.teamId).filter((task) => epicOf(task, board) === null && parentProblem(task, epic.id, board) === null);
-}
-
 function epicSection(epic: NonNullable<DetailFacts["epic"]>, person: string): EpicSectionView {
   const { tasks } = epic;
   return {
@@ -837,10 +747,6 @@ function copyRows(source: Named | "gone" | null, copies: readonly Named[]): Copy
 }
 
 /** What was said, oldest first (the order the board keeps). */
-export function commentsOf(task: Pick<Task, "comments">, now: number): CommentItem[] {
-  return commentItems(task.comments, now, USER_NAME);
-}
-
 function commentItems(comments: readonly TaskComment[], now: number, person: string): CommentItem[] {
   return comments.map((comment) => ({
     key: `comment-${comment.n}`,
@@ -854,10 +760,6 @@ function commentItems(comments: readonly TaskComment[], now: number, person: str
  * What was changed, oldest first, every entry — nothing folds: a fold hid
  * the very lines a reader opened the activity for.
  */
-export function changesOf(task: Pick<Task, "log">, now: number): FeedChange[] {
-  return changeLines(task.log, now, USER_NAME);
-}
-
 function changeLines(log: readonly TaskLogEntry[], now: number, person: string): FeedChange[] {
   // A change's key is what it is — its moment and field, counted among
   // its twins — never its place, so a line keeps its key whatever comes

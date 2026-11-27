@@ -1,7 +1,7 @@
 import { formatAge } from "../../domain/usage";
-import { blockerResolved, progressOf, type StatusCounts, type Task, type TaskStatus } from "../../domain/tasks";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
@@ -48,14 +48,9 @@ export interface EpicMarkView {
  * board's own, read from its finished end. Cancelled work is not counted. */
 const EPIC_ORDER: readonly TaskStatus[] = [...BOARD_ORDER].reverse().filter((status) => status !== "cancelled");
 
-/** An epic's mark from its tasks' counts (`epicCounts`). The bar paints
- * the statuses that wear a hue; the rest of the counted work (to do,
- * backlog) is the bare track, and is named only in the words. */
-export function epicMark(counts: StatusCounts): EpicMarkView {
-  return epicMarkOf({ counts, progress: progressOf(counts) });
-}
-
-/** An epic's mark from how its tasks stand, as the board publishes it. */
+/** An epic's mark from how its tasks stand, as the board publishes it. The
+ * bar paints the statuses that wear a hue; the rest of the counted work
+ * (to do, backlog) is the bare track, and is named only in the words. */
 export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicMarkView {
   const { counts } = tasks;
   const { done, open } = tasks.progress;
@@ -85,20 +80,12 @@ export interface BlockerChip {
   className: string;
 }
 
-/** THE blocker chip — a row's, the open task's — for a blocker
- * on this board (one that is not has no key here to show; task-224). A
- * resolved one (done, cancelled) holds nothing and is struck through. */
-export function blockerChip(blocker: Task): BlockerChip {
-  return blockerChipIn(blocker, blockerResolved(blocker.status));
-}
-
-/** THE blocker chip over what the board publishes: resolved once its
- * status is none of the board's `open` ones. */
+/** THE blocker chip — a row's, the open task's — for a blocker on this
+ * board (one that is not has no key here to show; task-224). Resolved once
+ * its status is none of the board's `open` ones: it holds nothing and is
+ * struck through. */
 export function blockerChipOf(blocker: Pick<TaskHead, "id" | "status">, open: readonly TaskStatus[]): BlockerChip {
-  return blockerChipIn(blocker, !open.includes(blocker.status));
-}
-
-function blockerChipIn(blocker: Pick<TaskHead, "id" | "status">, resolved: boolean): BlockerChip {
+  const resolved = !open.includes(blocker.status);
   return {
     id: blocker.id,
     text: `${blocker.id} · ${STATUS_LABEL[blocker.status].toLowerCase()}`,

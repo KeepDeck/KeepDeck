@@ -15,11 +15,8 @@ import { describe, expect, it } from "vitest";
  */
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-const STILL_READING = [
-  // The views, until each reads the published views.
-  "src/presentation/tasks/taskDetailView.ts",
-  "src/presentation/tasks/taskRowView.ts",
-];
+/** @type {string[]} */
+const STILL_READING = [];
 
 /** A test or its support: free to build the legacy shapes it tests. */
 const TEST_FILE = /\.test\.|\.test-support\.|[tT]estSupport\./;
