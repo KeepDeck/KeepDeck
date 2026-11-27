@@ -200,7 +200,7 @@ async fn a_page_subscribed_is_heeded_before_a_state_that_came_with_it() {
     }
 }
 
-/// The board's every state through two lives — each one the machine's own,
+/// The board's every state through three lives — each one the machine's own,
 /// stepped by its own events — and what the page is told of each, as one
 /// channel hears it: the page's feed is tested on these (task-1039).
 struct Lives {
@@ -213,7 +213,7 @@ impl Lives {
         use crate::domain::change::TaskChange;
         use crate::domain::create::NewTask;
         use crate::domain::machine::{AskId, Intent, Op, WriteOutcome};
-        use crate::domain::model::Actor;
+        use crate::domain::model::{Actor, TaskStatus};
         let ask = |n: u64, op: Op| Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster: vec![], op, at: 1_000 + n as i64 * 10 }));
         let change = |n: u64, id: &str, changes: Vec<TaskChange>| ask(n, Op::Change { id: id.into(), changes });
         let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
@@ -331,7 +331,31 @@ impl Lives {
         second.push(state.clone());
         let saved = step(&state, wrote(&flight_of(&state), WriteOutcome::Applied { store_rev: 11 }));
         second.push(saved);
-        Lives { lives: vec![first, second] }
+
+        // A third life, reading what the second wrote: an epic made, the
+        // first task put under it and walked to done, so the views over an
+        // epic and over closed work have real lives to be tested on.
+        let Stage::Ready(held) = &second.last().expect("a state").stage else { panic!("held at the second life's end") };
+        let confirmed = &held.confirmed;
+        let loaded = crate::domain::machine::LoadedBoard {
+            board: confirmed.board.clone(),
+            id: confirmed.id.clone(),
+            store_rev: confirmed.store_rev,
+            landings: confirmed.landings.clone(),
+            receipt: confirmed.receipt.clone(),
+        };
+        let third_opened = State::start(Start::Open, "ws-1", 3, "run-1", facts());
+        let third_ready = step(&third_opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Board(Box::new(loaded)) });
+        let mut third = vec![third_opened, third_ready];
+        let epic = NewTask { team_id: "team-1".into(), title: "Ship the docs".into(), kind: Some("epic".into()), ..NewTask::default() };
+        taken_and_saved(&mut third, ask(1, Op::Create { task: epic, uid: "uid-epic".into() }), 12);
+        let Stage::Ready(held) = &third.last().expect("a state").stage else { panic!("held") };
+        let epic_key = held.data.by_uid("uid-epic").expect("the epic made").id.clone();
+        taken_and_saved(&mut third, change(2, "task-1", vec![TaskChange::Parent { to: Some(epic_key) }]), 13);
+        for (n, to) in [(3, TaskStatus::InProgress), (4, TaskStatus::Review), (5, TaskStatus::Done)] {
+            taken_and_saved(&mut third, change(n, "task-1", vec![TaskChange::Status { to }]), 11 + n as i64);
+        }
+        Lives { lives: vec![first, second, third] }
     }
 
     /// What one channel hears of every life: each state as the publisher
@@ -386,14 +410,14 @@ impl Lives {
 fn the_feed_s_examples_are_written_beside_the_exported_types() {
     let lives = Lives::record();
     let heard = lives.heard();
-    assert!(matches!(heard.last(), Some(Published::Gone { life: 2, .. })), "each life ends with its Gone");
+    assert!(matches!(heard.last(), Some(Published::Gone { life: 3, .. })), "each life ends with its Gone");
     let typed = |name: &str, doc: &str, ty: &str, value: serde_json::Value| {
         format!("/** {doc} */\nexport const {name}: {ty} = {};\n", serde_json::to_string_pretty(&value).expect("json"))
     };
     let text = [
         "// Written by the tasks crate's test `the_feed_s_examples_are_written_beside_the_exported_types`. Do not edit.\n".to_string(),
         "import type { Published } from \"./Published\";\nimport type { TaskDetails } from \"./TaskDetails\";\n".to_string(),
-        typed("heard", "What one channel heard of two lives of one board: every state of each, as its publisher sent it.", "Published[]", serde_json::json!(heard)),
+        typed("heard", "What one channel heard of three lives of one board: every state of each, as its publisher sent it.", "Published[]", serde_json::json!(heard)),
         typed(
             "fresh",
             "What a page subscribing at each state would be shown first: the board whole.",
