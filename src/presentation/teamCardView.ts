@@ -37,9 +37,8 @@ import {
   type Workspace,
 } from "../domain/deck";
 import { foldFrame, type PaneActivity } from "../domain/status";
-import { tasksOfTeam, type TaskBoard } from "../domain/tasks";
 import type { HeldBoard } from "./tasks/boardView";
-import { countsLine, teamCardTasksLine } from "./tasks/teamCardTasksLine";
+import { countsLine } from "./tasks/teamCardTasksLine";
 import { teamMenuView, type TeamMenuItem } from "./teamMenuView";
 
 export type TeamCardDot =
@@ -137,37 +136,18 @@ export function teamHead(
   return heads.get(teamHeldPath(team) ?? ws.cwd);
 }
 
-/** Every card of a workspace, in deck order. */
-export function teamCardsView(
+/** Every card of a workspace, in deck order, over the board as its machine
+ * publishes it. */
+export function teamCardsViewOn(
   ws: Workspace,
   /** Live activity by pane — the tracker's snapshot. */
   activities: ReadonlyMap<string, PaneActivity>,
   heads: ReadonlyMap<string, GitPosition>,
-  /** The workspace's task board, or null while it is not read. */
-  board: TaskBoard | null,
+  /** The workspace's board as the page holds it, or null while it holds
+   * none. */
+  board: HeldBoard | null,
   /** Whom each team's Suspend and Resume would take — the orchestrator's
    * answer, the one its doors act on. */
-  actsOf: (teamId: string) => TeamActs | null,
-): TeamCardView[] {
-  return teamsOf(ws).map((team) =>
-    teamCardView(
-      ws,
-      team,
-      membersOf(ws, team.id).map((pane) => activities.get(pane.id)),
-      actsOf(team.id),
-      teamHead(ws, team, heads),
-      board ? teamCardTasksLine(tasksOfTeam(board, team.id)) : null,
-    ),
-  );
-}
-
-/** Every card of a workspace, in deck order, over the board as its machine
- * publishes it (null while it is not held). */
-export function teamCardsViewOn(
-  ws: Workspace,
-  activities: ReadonlyMap<string, PaneActivity>,
-  heads: ReadonlyMap<string, GitPosition>,
-  board: HeldBoard | null,
   actsOf: (teamId: string) => TeamActs | null,
 ): TeamCardView[] {
   return teamsOf(ws).map((team) =>

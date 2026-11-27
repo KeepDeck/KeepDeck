@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { board, task } from "../../domain/tasks/testSupport";
+import { present } from "@keepdeck/plugin-api/testing";
 import { QUERY_WORDS } from "./queryView";
-import { taskRowView } from "./taskRowView";
-import { rowInFlight, type RowInFlight } from "./listView";
+import { taskRowViewOf } from "./taskRowView";
+import { rowInFlightOf, type RowInFlight } from "./listView";
 import { IDLE, armRow, moveRow } from "./rowDrag";
 import { tasksDialogView } from "./dialogView";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
+import { taskByKey } from "./boardView";
+import { heldAt } from "./published.test-support";
 
-const b = board([task({ id: "task-1" })]);
+/** Life 1 at 9: task-1 and task-2, both to do on team-1's board. */
+const { board: b } = heldAt(1, 9);
 const TEAMS = [
   { id: "team-1", name: "api" },
   { id: "team-2", name: "web" },
@@ -79,15 +82,15 @@ describe("tasksDialogView", () => {
     const armed = armRow("task-1", 0, 0, grip);
     expect(view({ drag: armed })).toMatchObject({ className: "form tasks", ghost: null });
     const dragging = moveRow(armed, 50, 50, () => new Set(["done" as const]));
-    const flying = view({ drag: dragging, inFlight: rowInFlight(dragging, b, "team-1", 0) });
+    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
       box: { left: 30, top: 40, width: 200 },
-      row: { line: taskRowView(b.tasks[0], b, 0), fold: null, lead: "none", leadClassName: "tasks__row-lead" },
+      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0), fold: null, lead: "none", leadClassName: "tasks__row-lead" },
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
-    expect(view({ drag: armed, inFlight: rowInFlight(dragging, b, "team-1", 0) }).ghost).toBeNull();
-    expect(rowInFlight(dragging, null, "team-1", 0)).toBeNull();
+    expect(view({ drag: armed, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) }).ghost).toBeNull();
+    expect(rowInFlightOf(dragging, null, "team-1", 0, new Set())).toBeNull();
   });
 });

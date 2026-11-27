@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PANES, TEAM_FULL_MESSAGE, teamHeldPath, type GitPosition, type Team, type Workspace } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
-import { board as taskBoard, task } from "../domain/tasks/testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
-import { teamCardsView, teamCardsViewOn, teamHead, TEAM_CARD_WORDS } from "./teamCardView";
+import { teamCardsViewOn, teamHead, TEAM_CARD_WORDS } from "./teamCardView";
 import { heldAt } from "./tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -68,7 +67,7 @@ function card(
     if (activity) live.set(pane.id, activity);
   });
   const heads = new Map(head ? [[teamHeldPath(team) ?? deck.cwd, head]] : []);
-  return present(teamCardsView(deck, live, heads, null, acts(deck)).find((c) => c.id === team.id), `the ${team.id} card`);
+  return present(teamCardsViewOn(deck, live, heads, null, acts(deck)).find((c) => c.id === team.id), `the ${team.id} card`);
 }
 
 /** The orchestrator's answer for `deck`, as a card is handed it. */
@@ -165,31 +164,16 @@ describe("TEAM_CARD_WORDS", () => {
   });
 });
 
-describe("teamCardsView and teamHead", () => {
-  it("builds every card in deck order, each with its own head and its tasks line", () => {
+describe("teamCardsViewOn and teamHead", () => {
+  it("builds every card in deck order, each with its own head, its dot and its tasks line from the counts the board publishes", () => {
     const deck = ws([attached, creating], { "team-1": 2, "team-2": 0 });
     const heads = new Map([["/repo/.wt/api", { branch: "kd/api-live", head: "abc" }]]);
-    const board = taskBoard([
-      task({ id: "task-1", teamId: "team-1", status: "todo" }),
-      task({ id: "task-2", teamId: "team-1", status: "review" }),
-    ]);
-    const cards = teamCardsView(deck, new Map([["team-1-p1", working]]), heads, board, acts(deck));
-    expect(cards.map((c) => [c.id, c.branch, c.dot, c.tasksLine])).toEqual([
-      ["team-1", "kd/api-live", "working", "1 open · 1 in review"],
-      ["team-2", "kd/web", "creating", null],
-    ]);
-    // With no board read, no card says anything about tasks.
-    expect(teamCardsView(deck, new Map(), heads, null, acts(deck)).map((c) => c.tasksLine)).toEqual([null, null]);
-  });
-
-  it("says each team's tasks line from the counts the board publishes for it", () => {
-    const deck = ws([attached, creating], { "team-1": 2, "team-2": 0 });
     // Life 2 at 13: one task to do on each of the two teams' boards.
     const { board } = heldAt(2, 13);
-    const cards = teamCardsViewOn(deck, new Map([["team-1-p1", working]]), new Map(), board, acts(deck));
-    expect(cards.map((c) => [c.id, c.tasksLine])).toEqual([
-      ["team-1", "1 open"],
-      ["team-2", "1 open"],
+    const cards = teamCardsViewOn(deck, new Map([["team-1-p1", working]]), heads, board, acts(deck));
+    expect(cards.map((c) => [c.id, c.branch, c.dot, c.tasksLine])).toEqual([
+      ["team-1", "kd/api-live", "working", "1 open"],
+      ["team-2", "kd/web", "creating", "1 open"],
     ]);
     // A team the board holds no task of says nothing; nor does a board not held.
     const { board: alone } = heldAt(1, 9);
@@ -221,6 +205,6 @@ describe("a card's menu", () => {
 
   it("is empty for a team the orchestrator no longer holds", () => {
     const deck = ws([attached], { "team-1": 1 });
-    expect(teamCardsView(deck, new Map(), new Map(), null, () => null)[0].menu).toEqual([]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), null, () => null)[0].menu).toEqual([]);
   });
 });

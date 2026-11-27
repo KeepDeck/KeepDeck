@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { task } from "../../domain/tasks/testSupport";
 import { heldAt } from "./published.test-support";
 import {
   NO_QUERY,
-  compareInStatus,
   compareViewsInStatus,
   findsNothing,
   matchesQuery,
@@ -42,18 +40,6 @@ describe("the tracker's one set", () => {
     const shown = (q: typeof NO_QUERY) => all.filter((t) => matchesQuery(t, q)).map((t) => t.id);
     expect(shown(NO_QUERY)).toEqual(["task-1", "task-2", "task-3"]);
     expect(shown({ label: "ui" })).toEqual(["task-1", "task-2"]);
-  });
-
-  it("orders open work as the queue (priority, then oldest) and closed work newest first", () => {
-    const tasks = [
-      task({ id: "task-1", priority: "normal", created: 1 }),
-      task({ id: "task-2", priority: "high", created: 5 }),
-      task({ id: "task-3", status: "done", updated: 10 }),
-      task({ id: "task-4", status: "done", updated: 30 }),
-    ];
-    const inOrder = (status: "todo" | "done") => tasks.filter((t) => t.status === status).sort(compareInStatus(status)).map((t) => t.id);
-    expect(inOrder("todo")).toEqual(["task-2", "task-1"]);
-    expect(inOrder("done")).toEqual(["task-4", "task-3"]);
   });
 });
 

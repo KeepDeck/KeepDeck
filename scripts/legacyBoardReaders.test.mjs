@@ -17,13 +17,8 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const STILL_READING = [
   // The views, until each reads the published views.
-  "src/presentation/tasks/listView.ts",
-  "src/presentation/tasks/queryView.ts",
-  "src/presentation/tasks/rowDrag.ts",
   "src/presentation/tasks/taskDetailView.ts",
   "src/presentation/tasks/taskRowView.ts",
-  "src/presentation/tasks/teamCardTasksLine.ts",
-  "src/presentation/teamCardView.ts",
 ];
 
 /** A test or its support: free to build the legacy shapes it tests. */

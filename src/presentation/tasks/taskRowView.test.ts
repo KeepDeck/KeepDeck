@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { StatusCounts } from "../../domain/tasks";
-import { board, relation, task } from "../../domain/tasks/testSupport";
-import { epicMark, statusRing, taskRowView, taskRowViewOf } from "./taskRowView";
-import { taskByKey } from "./boardView";
-import { heldAt } from "./published.test-support";
+import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
+import { epicMark, statusRing, taskRowViewOf } from "./taskRowView";
+import { taskByKey, type HeldBoard } from "./boardView";
+import { editedAt, heldAt } from "./published.test-support";
+import { present } from "@keepdeck/plugin-api/testing";
 
 const NOW = 100_000;
 
@@ -31,16 +31,15 @@ describe("a row over what the board publishes", () => {
   });
 });
 
-describe("taskRowView", () => {
-  it("says the priority, the assignee or the pool, the age, and every blocker as a chip", () => {
-    const b = board([
-      task({ id: "task-1", status: "in-progress", assignee: "impl-1" }),
-      task({ id: "task-2", status: "done" }),
-      task({ id: "task-3", blockedBy: ["task-1", "task-2"], priority: "high", updated: NOW - 120_000 }),
-    ]);
-    expect(taskRowView(b.tasks[2], b, NOW)).toMatchObject({
-      id: "task-3",
-      title: "Task task-3",
+describe("a row's own fields", () => {
+  /** The row of `key` on `board`, two minutes after task-7 last moved. */
+  const row = (board: HeldBoard, key: string) => taskRowViewOf(present(taskByKey(board, key), key), board, 1060 + 120_000);
+
+  it("says the priority, the assignee or the pool, the age and the labels", () => {
+    // Life 3 at 13: task-7, the one high task, last moved at 1060; task-4 labelled docs.
+    const { board } = heldAt(3, 13);
+    expect(row(board, "task-7")).toMatchObject({
+      id: "task-7",
       priority: "HIGH",
       tone: "none",
       cancelled: false,
@@ -49,13 +48,15 @@ describe("taskRowView", () => {
       age: "2m ago",
       ring: { fill: 0, tone: "none", barred: false, label: "To do" },
     });
-    // Every blocker as a chip, a resolved one struck.
-    expect(taskRowView(b.tasks[2], b, NOW).blockerChips.map((c) => [c.id, c.resolved])).toEqual([
-      ["task-1", false],
-      ["task-2", true],
-    ]);
-    expect(taskRowView(b.tasks[0], b, NOW).blockerChips).toEqual([]);
-    expect(taskRowView({ ...b.tasks[0], labels: ["ui"] }, b, NOW).labels).toEqual(["ui"]);
+    expect(row(board, "task-4")).toMatchObject({ priority: null, labels: ["docs"] });
+    expect(row(editedAt(3, 13, { "task-7": { head: { assignee: "impl-1" } } }).board, "task-7").assignee).toBe("impl-1");
+  });
+
+  it("strikes a blocker the board no longer calls open: it holds nothing", () => {
+    // Life 1 at 11: task-2 waits on task-1 — here, done.
+    const { board } = editedAt(1, 11, { "task-1": { head: { status: "done" } } });
+    expect(row(board, "task-2").blockerChips).toEqual([{ id: "task-1", text: "task-1 · done", resolved: true, className: "kd-tag kd-tag--outline tasks__tag--resolved" }]);
+    expect(row(board, "task-1").blockerChips).toEqual([]);
   });
 });
 
@@ -106,12 +107,6 @@ describe("epicMark — what says a row is an epic", () => {
       expect(epicMark(nothing)).toEqual({ chip: "EPIC", count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done" });
     }
     expect(epicMark(counts({ done: 3, cancelled: 1 }))).toMatchObject({ parts: [{ tone: "done", share: 100 }], label: "3 of 3 tasks done" });
-  });
-
-  it("is a row's for an epic only", () => {
-    const b = board([task({ id: "task-1", kind: "epic" }), task({ id: "task-2", status: "done" })], 3, [relation("child-of", "task-2", "task-1")]);
-    expect(taskRowView(b.tasks[0], b, NOW).epic).toMatchObject({ count: "1/1", parts: [{ tone: "done", share: 100 }] });
-    expect(taskRowView(b.tasks[1], b, NOW).epic).toBeNull();
   });
 });
 

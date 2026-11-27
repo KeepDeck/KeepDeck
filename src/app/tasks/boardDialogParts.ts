@@ -38,7 +38,7 @@ import {
 } from "../../presentation/tasks";
 
 /** The workspace's folded epics, as the deck keeps them — the workspace's
- * view — and the write of a new list (`epicFoldsAfter`'s). */
+ * view — and the write of a new list (`epicFoldsAfterOn`'s). */
 export interface EpicFolds {
   folded: readonly string[];
   onChange(uids: readonly string[]): void;

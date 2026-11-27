@@ -3,7 +3,6 @@
  * and ONE order for the list. A filter is a reading posture: held for the
  * dialog's life, never stored.
  */
-import { compareQueue, isOpen, type Task } from "../../domain/tasks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 
@@ -16,15 +15,6 @@ export const NO_QUERY: TaskQuery = { label: null };
 
 export function matchesQuery(task: { labels: readonly string[] }, query: TaskQuery): boolean {
   return query.label === null || task.labels.includes(query.label);
-}
-
-/**
- * The order within one status. Open work keeps queue order (priority, then
- * age), so the first is what would be handed out next; closed work reads
- * newest first, the way a history does.
- */
-export function compareInStatus(status: TaskStatus): (a: Task, b: Task) => number {
-  return isOpen(status) ? compareQueue : newestFirst;
 }
 
 /**

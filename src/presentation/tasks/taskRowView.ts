@@ -1,5 +1,5 @@
 import { formatAge } from "../../domain/usage";
-import { blockerResolved, blockersOf, epicCounts, progressOf, type StatusCounts, type Task, type TaskBoard, type TaskStatus } from "../../domain/tasks";
+import { blockerResolved, progressOf, type StatusCounts, type Task, type TaskStatus } from "../../domain/tasks";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -137,30 +137,16 @@ export function statusMark(status: TaskStatus): StatusRingProps {
   return { ...statusRing(status), decorative: true };
 }
 
-export function taskRowView(task: Task, board: TaskBoard, now: number): TaskRowView {
-  return rowOf(task, now, blockersOf(task, board).map(blockerChip), task.kind === "epic" ? epicMark(epicCounts(task, board)) : null);
-}
-
 /** One task as a list row says it, over what the board publishes: its
  * blockers named by its facts, each found on `board`, and an epic's mark
  * from how its tasks stand. */
-export function taskRowViewOf(task: TaskView, board: HeldBoard, now: number): TaskRowView {
-  const chips = task.facts.blockedBy.flatMap((key) => {
+export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): TaskRowView {
+  const task = view.head;
+  const blockerChips = view.facts.blockedBy.flatMap((key) => {
     const blocker = taskByKey(board, key);
     return blocker ? [blockerChipOf(blocker.head, board.facts.open)] : [];
   });
-  const epic = task.head.kind === "epic" && task.facts.epicTasks !== null ? epicMarkOf(task.facts.epicTasks) : null;
-  return rowOf(task.head, now, chips, epic);
-}
-
-/** A row from a task's own fields, with its blockers' chips and its epic's
- * mark. */
-function rowOf(
-  task: Pick<TaskHead, "id" | "title" | "priority" | "status" | "assignee" | "updated"> & { labels: readonly string[] },
-  now: number,
-  blockerChips: BlockerChip[],
-  epic: EpicMarkView | null,
-): TaskRowView {
+  const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   return {
     id: task.id,
     title: task.title,

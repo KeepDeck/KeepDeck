@@ -6,7 +6,7 @@
  * Every threshold and every rule about a drag lives here and is tested
  * without a browser.
  */
-import { findTask, type Task, type TaskBoard, type TaskStatus } from "../../domain/tasks";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 
@@ -40,18 +40,10 @@ export type DragState =
 
 export const IDLE: DragState = { kind: "idle" };
 
-/** A task as the board on screen holds it: on the board, and on the team
- * shown — deleted, or moved to another team, it is not there. The one rule
- * for the task open (its panel) and the task in flight (a drag carries a
- * task only while it is still there, and ends when it is not). */
-export function taskOnScreen(board: TaskBoard | null, id: string | null, teamId: string | null): Task | null {
-  if (id === null) return null;
-  const task = board ? findTask(board, id) : undefined;
-  return task && task.teamId === teamId ? task : null;
-}
-
-/** A task as the board held on screen has it: the one rule above, over
- * what the board publishes. */
+/** A task as the board held on screen has it: on the board, and on the
+ * team shown — deleted, or moved to another team, it is not there. The one
+ * rule for the task open (its panel) and the task in flight (a drag
+ * carries a task only while it is still there, and ends when it is not). */
 export function viewOnScreen(board: HeldBoard | null, id: string | null, teamId: string | null): TaskView | null {
   if (id === null) return null;
   const task = board ? taskByKey(board, id) : undefined;

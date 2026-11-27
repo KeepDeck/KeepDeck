@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { board, relation, task } from "../../domain/tasks/testSupport";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
-import { listView } from "./listView";
+import { listViewOf } from "./listView";
 import { NO_QUERY } from "./queryView";
-import { statusMark, statusRing, taskRowView } from "./taskRowView";
+import { statusMark, statusRing, taskRowViewOf } from "./taskRowView";
 import { TASK_DETAIL_WORDS, changesOf, pickedPriority, commentsOf, menuActionDisabled, renamedTitle, pickedStatus, taskDetailClassName, taskDetailView, taskDetailViewOf, type OpenRead } from "./taskDetailView";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import { taskByKey } from "./boardView";
@@ -35,6 +35,21 @@ describe("the open task over what the board publishes", () => {
     // What waits on it, and the board's word on a handover.
     expect(panel.unblocks).toEqual([{ id: "task-2", title: "Review the brief" }]);
     expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("Linked by blockers — task-2 waits on it; unlink first");
+  });
+
+  it("an epic's card and its row say the same progress — after a move, and with the list filtered or the epic folded", () => {
+    // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10 — and task-7 from 12.
+    for (const version of [4, 10, 13]) {
+      const { board, panel } = opened(3, version, "task-6");
+      const card = panel.epic?.progress;
+      const epic = present(taskByKey(board, "task-6"), "the epic");
+      expect(taskRowViewOf(epic, board, NOW).epic, `at ${version}`).toEqual(card);
+      // The list shows the epic over none of its tasks, and folded: it still counts all of them.
+      const shown = listViewOf([epic], board, "team-1", NOW, NO_QUERY, new Set(), null, new Set(["uid-epic"]));
+      const row = shown.find((item) => item.kind === "row" && item.line.id === "task-6");
+      expect(row?.kind === "row" && row.line.epic, `at ${version}`).toEqual(card);
+    }
+    expect(opened(3, 13, "task-6").panel.epic?.progress).toMatchObject({ count: "1/2", label: "1 of 2 tasks done — 1 to do" });
   });
 
   it("says nothing of a brief, thread or log not read yet", () => {
@@ -215,31 +230,6 @@ describe("taskDetailView — an epic and its tasks", () => {
       6,
       [relation("child-of", "task-2", "task-1"), relation("child-of", "task-3", "task-1")],
     );
-
-  it("an epic's card and its row say the same progress — after a move, and with the list filtered or the epic folded", () => {
-    const tasks = [
-      task({ id: "task-1", kind: "epic" }),
-      task({ id: "task-2", status: "done" }),
-      task({ id: "task-3", status: "review" }),
-      task({ id: "task-4", status: "blocked" }),
-    ];
-    const links = ["task-2", "task-3", "task-4"].map((id) => relation("child-of", id, "task-1"));
-    const before = board(tasks, 5, links);
-    const after = board(tasks.map((t) => (t.id === "task-3" ? { ...t, status: "done" as const } : t)), 5, links);
-    for (const b of [before, after]) {
-      const card = taskDetailView(b.tasks[0], b, ROSTER, NOW).epic?.progress;
-      expect(taskRowView(b.tasks[0], b, NOW).epic).toEqual(card);
-      // The list shows the epic over only some of its tasks, or folded: it still counts all of them.
-      const shown = listView([b.tasks[0], b.tasks[1]], b, NOW, NO_QUERY, new Set(), null, new Set(["uid-task-1"]));
-      const row = shown.find((item) => item.kind === "row" && item.line.id === "task-1");
-      expect(row?.kind === "row" && row.line.epic).toEqual(card);
-    }
-    expect(taskDetailView(after.tasks[0], after, ROSTER, NOW).epic?.progress).toMatchObject({
-      count: "2/3",
-      parts: [{ tone: "done", share: 200 / 3 }, { tone: "failed", share: 100 / 3 }],
-      label: "2 of 3 tasks done — 1 blocked",
-    });
-  });
 
   it("an epic's card: its chip, its tasks and progress, the adds — and no epic of its own", () => {
     const b = family();
