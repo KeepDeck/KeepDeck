@@ -131,14 +131,16 @@ impl TasksState {
         }
     }
 
-    /// What `actor`, from `source`, reads of `team`'s tasks.
-    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, team: &str, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+    /// What `actor`, from `source`, reads of `team`'s tasks — its own
+    /// team's when it names none.
+    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
         tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, team, ask).await
     }
 
-    /// `search` of `team`'s tasks, for `actor` from `source`.
-    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, team: &str, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+    /// `search` of `team`'s tasks — its own team's when it names none — for
+    /// `actor` from `source`.
+    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
         tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, team, search).await
     }
@@ -232,30 +234,30 @@ pub async fn tasks_intent(
     Ok(state.intend(&gate, &source, actor, roster, op).await)
 }
 
-/// What an agent reads of its team's tasks.
+/// What an agent reads of a team's tasks — its own when it names none.
 #[tauri::command]
 pub async fn tasks_read(
     state: State<'_, TasksState>,
     gate: State<'_, Gate>,
     source: Source,
     actor: Actor,
-    team: String,
+    team: Option<String>,
     read: AgentRead,
 ) -> Result<Answered<AgentAnswer>, NotRead> {
-    state.agent_read(&gate, &source, &actor, &team, &read).await
+    state.agent_read(&gate, &source, &actor, team.as_deref(), &read).await
 }
 
-/// An agent's search of its team's tasks.
+/// An agent's search of a team's tasks — its own when it names none.
 #[tauri::command]
 pub async fn tasks_find(
     state: State<'_, TasksState>,
     gate: State<'_, Gate>,
     source: Source,
     actor: Actor,
-    team: String,
+    team: Option<String>,
     search: TaskSearch,
 ) -> Result<Answered<Vec<Hit>>, NotRead> {
-    state.search_tasks(&gate, &source, &actor, &team, &search).await
+    state.search_tasks(&gate, &source, &actor, team.as_deref(), &search).await
 }
 
 /// What the page reads of the task a person has open.

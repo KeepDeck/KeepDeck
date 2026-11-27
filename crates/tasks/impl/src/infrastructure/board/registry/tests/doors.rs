@@ -7,7 +7,7 @@ use super::*;
 use crate::domain::machine::{BoardRefusal, Op, Refusal};
 use crate::domain::read::{Filters, Mark, Pick};
 use crate::domain::refusal::TaskRefusal;
-use crate::domain::support::{impl1, stranger};
+use crate::domain::support::{impl1, no_team, stranger};
 use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 
 /// The op to make a task titled `title` on `team`.
@@ -20,7 +20,25 @@ async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
 }
 
 async fn read(registry: &Registry, actor: &Actor, ask: AgentRead) -> Result<(u64, Option<i64>, AgentAnswer), NotRead> {
-    registry.agent_read("ws-1", false, actor, "team-1", &ask).await.map(|read| (read.life, read.rev, read.answer))
+    registry.agent_read("ws-1", false, actor, Some("team-1"), &ask).await.map(|read| (read.life, read.rev, read.answer))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_that_names_no_team_reads_the_caller_s_own_and_another_team_s_is_refused() {
+    let world = world();
+    on(&world).await;
+    let Asked::Applied { .. } = intend(&world.registry, false, make("team-1", "a", "uid-a")).await else { panic!("made") };
+    let list = AgentRead::List { filters: Filters::default() };
+    let own = world.registry.agent_read("ws-1", false, &impl1(), None, &list).await.map(|read| read.answer);
+    assert!(matches!(&own, Ok(AgentAnswer::List { tasks }) if tasks.len() == 1), "its own team's: {own:?}");
+    let other = world.registry.agent_read("ws-1", false, &impl1(), Some("team-2"), &list).await;
+    assert_eq!(other.map(|read| read.answer), Err(NotRead::Read(TaskRefusal::NotOnTeam.into())));
+    // An agent on no team has no board to read, whichever it names.
+    let none = world.registry.agent_read("ws-1", false, &no_team(), None, &list).await;
+    assert_eq!(none.map(|read| read.answer), Err(NotRead::Read(TaskRefusal::NotAnAgentOnATeam.into())));
+    let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 5 };
+    let found = world.registry.search_tasks("ws-1", false, &impl1(), None, &search).await;
+    assert!(found.is_ok(), "its own team's: {found:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -73,7 +91,7 @@ async fn an_intent_is_asked_as_whom_it_names_and_a_read_gives_its_state_version_
     assert_eq!(tasks[0].changed, [TaskField::Priority], "what it changed of the task");
     let version = || instance(&world.registry, "ws-1").asks.machine().state().borrow().version;
     let before = version();
-    let read = world.registry.agent_read("ws-1", false, &impl1(), "team-1", &AgentRead::List { filters: Filters::default() }).await.unwrap();
+    let read = world.registry.agent_read("ws-1", false, &impl1(), Some("team-1"), &AgentRead::List { filters: Filters::default() }).await.unwrap();
     assert!(read.version > 0 && before <= read.version && read.version <= version(), "the state version it was read at: {}", read.version);
 }
 
@@ -100,11 +118,11 @@ async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() 
     for asked in [first, second, third] {
         assert!(matches!(asked.await.unwrap(), Asked::Applied { unsaved: None, .. }));
     }
-    let read = registry.agent_read("ws-1", false, &impl1(), "team-1", &AgentRead::List { filters: Filters::default() }).await.unwrap();
+    let read = registry.agent_read("ws-1", false, &impl1(), Some("team-1"), &AgentRead::List { filters: Filters::default() }).await.unwrap();
     let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false, crate::domain::machine::Asks::ToRead).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
     assert_eq!(held, (3, 2), "three changes, two writes");
     assert_eq!(read.rev, Some(2), "what `since` counts in");
-    let since = registry.agent_read("ws-1", false, &impl1(), "team-1", &AgentRead::Since { mark: Mark::Rev(3) }).await;
+    let since = registry.agent_read("ws-1", false, &impl1(), Some("team-1"), &AgentRead::Since { mark: Mark::Rev(3) }).await;
     assert_eq!(since, Err(NotRead::Read(crate::domain::read::ReadRefusal::MarkAhead { mark: 3, count: 2 })), "a mark is measured against the store's count");
 }
 
@@ -118,10 +136,10 @@ async fn a_search_ends_once_the_store_has_no_more_and_keeps_at_most_its_limit() 
     }
     // Fewer hits than asked for, none of them the caller's.
     let beta = TaskSearch { query: "beta".into(), filters: Filters::default(), limit: 5 };
-    let found = tokio::time::timeout(Duration::from_secs(5), world.registry.search_tasks("ws-1", false, &impl1(), "team-1", &beta)).await.expect("answered");
+    let found = tokio::time::timeout(Duration::from_secs(5), world.registry.search_tasks("ws-1", false, &impl1(), Some("team-1"), &beta)).await.expect("answered");
     assert!(found.unwrap().answer.is_empty());
     let gamma = TaskSearch { query: "gamma".into(), filters: Filters::default(), limit: 2 };
-    assert_eq!(world.registry.search_tasks("ws-1", false, &impl1(), "team-1", &gamma).await.unwrap().answer.len(), 2, "at most its limit");
+    assert_eq!(world.registry.search_tasks("ws-1", false, &impl1(), Some("team-1"), &gamma).await.unwrap().answer.len(), 2, "at most its limit");
 }
 
 #[test]
@@ -147,12 +165,12 @@ async fn a_search_asks_the_store_again_for_more_while_too_few_of_its_hits_are_th
     }
     let search = TaskSearch { query: "alpha".into(), filters: Filters::default(), limit: 2 };
     let agent = impl1();
-    let searching = world.registry.search_tasks("ws-1", false, &agent, "team-1", &search);
+    let searching = world.registry.search_tasks("ws-1", false, &agent, Some("team-1"), &search);
     let found = tokio::time::timeout(Duration::from_secs(5), searching).await.expect("answered").unwrap();
     let ids: BTreeSet<String> = found.answer.iter().map(|hit| hit.row.id.clone()).collect();
     assert_eq!(ids, BTreeSet::from(["task-10".to_string(), "task-11".to_string()]), "the caller's, however far down the store ranks them");
     assert_eq!((found.life, found.rev), (1, Some(11)));
-    let none = world.registry.search_tasks("ws-1", false, &stranger(), "team-1", &search).await;
+    let none = world.registry.search_tasks("ws-1", false, &stranger(), Some("team-1"), &search).await;
     assert_eq!(none, Err(NotRead::Read(TaskRefusal::NotOnTeam.into())));
 }
 

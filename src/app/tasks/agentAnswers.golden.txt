@@ -899,7 +899,7 @@ refused: handing a task to another team is lead's — ask them
 refused: no team "nobody" in workspace "ws"
 
 ## lead: task.get {"id":"task-4"}
-refused: that task is on another team's board — you read and write only your own team's
+refused: that is another team's board — you read and write only your own team's
 
 ## lead: task.list {"status":"todo","team":"two"}
-refused: a board is read and written by its own team — you stand on "Team 1", not "two"
+refused: that is another team's board — you read and write only your own team's

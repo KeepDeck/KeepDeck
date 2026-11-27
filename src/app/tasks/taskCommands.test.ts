@@ -13,7 +13,7 @@ import { WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
-import { notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, refusalWords, taskRefusalWords } from "../../presentation/tasks/refusalWords";
 import { STATUS_ARG, registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
 import { recordOf } from "../../testing/values.test-support";
@@ -70,22 +70,24 @@ const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "
 });
 
 interface Calls {
-  reads: { source: WriteSource; actor: Actor; team: string; read: AgentRead }[];
+  reads: { source: WriteSource; actor: Actor; team: string | null; read: AgentRead }[];
   finds: TaskSearch[];
+  findTeams: (string | null)[];
   intents: { source: WriteSource; actor: Actor; roster: string[]; op: Op }[];
 }
 
 function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<never>; intent?: (op: Op) => Asked } = {}) {
   const workspaces = teamedWorkspaces();
-  const calls: Calls = { reads: [], finds: [], intents: [] };
+  const calls: Calls = { reads: [], finds: [], findTeams: [], intents: [] };
   const doors: AgentDoors = {
     read: async (source, actor, team, read) => {
       calls.reads.push({ source, actor, team, read });
       const answer = await (answers.read ?? (() => ({ kind: "list", tasks: [row] }) as AgentAnswer))(read);
       return { life: 1, version: 4, rev: 7, answer };
     },
-    find: async (_source, _actor, _team, search) => {
+    find: async (_source, _actor, team, search) => {
       calls.finds.push(search);
+      calls.findTeams.push(team);
       return { life: 1, version: 4, rev: 7, answer: [{ ...row, matched: { kind: "comment", n: 2 }, snippet: "…" }] };
     },
     intent: async (source, actor, roster, op) => {
@@ -139,16 +141,27 @@ describe("task commands", () => {
     expect(registry.list()).toEqual([]);
   });
 
-  it("asks nothing for a caller it cannot place, nor for another team's board", async () => {
+  it("asks nothing for a caller it cannot place, nor for a call it cannot read", async () => {
     const { refused, calls } = setup();
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
-    expect(await refused("task.list", { status: "todo" }, LONER)).toContain("on no team");
-    expect(await refused("task.list", { status: "todo", team: "web" }, LEAD)).toBe('a board is read and written by its own team — you stand on "api", not "web"');
+    // A write names its team: one on no team that names none has none.
+    expect(await refused("task.create", { title: "x" }, LONER)).toBe(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
+    expect(await refused("task.list", { status: "todo", team: "nowhere" }, LEAD)).toContain('no team "nowhere"');
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("neither a rev nor a time");
     expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
     expect(await refused("task.transfer", { id: "task-1", to: "nobody" }, LEAD)).toContain('no team "nobody"');
-    expect(calls).toEqual({ reads: [], finds: [], intents: [] });
+    expect(calls).toEqual({ reads: [], finds: [], findTeams: [], intents: [] });
+  });
+
+  it("asks the board of the team a read names — the caller's own when it names none — and leaves whose it may read to the board", async () => {
+    const { run, calls } = setup();
+    await run("task.list", { status: "todo" }, LEAD);
+    await run("task.list", { status: "todo", team: "web" }, LEAD);
+    await run("task.search", { query: "x", team: "web" }, LEAD);
+    await run("task.list", { status: "todo" }, LONER);
+    expect(calls.reads.map((one) => one.team)).toEqual([null, "team-2", null]);
+    expect(calls.findTeams).toEqual(["team-2"]);
   });
 
   it("asks as the caller its pane is: its workspace, team and pane, its role, and its team's roster", async () => {

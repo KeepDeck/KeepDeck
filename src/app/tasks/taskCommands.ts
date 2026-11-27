@@ -75,10 +75,12 @@ import { isOneOf } from "../../domain/json";
 
 /** The boards' doors an agent's call goes through. */
 export interface AgentDoors {
-  /** A read of `team`'s board; refused with a `NotRead`. */
-  read(source: WriteSource, actor: Actor, team: string, read: AgentRead): Promise<Answered<AgentAnswer>>;
-  /** A search of `team`'s tasks; refused with a `NotRead`. */
-  find(source: WriteSource, actor: Actor, team: string, search: TaskSearch): Promise<Answered<Hit[]>>;
+  /** A read of `team`'s board — the caller's own for null; refused with a
+   * `NotRead`. */
+  read(source: WriteSource, actor: Actor, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
+  /** A search of `team`'s tasks — the caller's own for null; refused with
+   * a `NotRead`. */
+  find(source: WriteSource, actor: Actor, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
   /** An intent, decided by the board of `source`'s workspace. */
   intent(source: WriteSource, actor: Actor, roster: string[], op: Op): Promise<Asked>;
 }
@@ -110,20 +112,24 @@ function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   return { workspace: placed.workspace, team: placed.team, source: placed.source, actor: placed.actor, roster: placed.roster };
 }
 
-/** The team a call is about: the caller's own, or the one it named — which
- * must be its own. A board is read and written by its team only. */
-function teamFor(args: CommandArgs, who: Caller): Team {
+/** The team a call names — by its name or id, in the caller's workspace —
+ * or null when it names none. Whose board the caller may read and write is
+ * the board's to judge (it refuses another team's), not this reading's. */
+function namedTeam(args: CommandArgs, who: Caller): Team | null {
   const named = str(args, "team");
-  if (!who.team) throw new Error(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
-  if (named === undefined) return who.team;
+  if (named === undefined) return null;
   const resolved = resolveTeamRef(who.workspace, named);
   if (!resolved.ok) throw new Error(resolved.message);
-  if (resolved.value.id !== who.team.id) {
-    throw new Error(
-      `a board is read and written by its own team — you stand on "${who.team.name}", not "${resolved.value.name}"`,
-    );
-  }
-  return who.team;
+  return resolved.value;
+}
+
+/** The team a write names in its op: the one the call names, else the
+ * caller's own. A caller on no team that names none has no team to name,
+ * and nothing to ask: the board's own refusal of it is said. */
+function teamOf(args: CommandArgs, who: Caller): Team {
+  const team = namedTeam(args, who) ?? who.team;
+  if (!team) throw new Error(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
+  return team;
 }
 
 function str(args: CommandArgs, name: string): string | undefined {
@@ -181,11 +187,11 @@ function taskIdArg(args: CommandArgs): string {
   return value;
 }
 
-/** A read of the caller's team's board; what the board would not read,
- * said in its words. */
-async function read(deps: TaskCommandDeps, who: Caller, team: Team, query: AgentRead): Promise<Answered<AgentAnswer>> {
+/** A read of the board of the team the call names — the caller's own when
+ * it names none; what the board would not read, said in its words. */
+async function read(deps: TaskCommandDeps, who: Caller, args: CommandArgs, query: AgentRead): Promise<Answered<AgentAnswer>> {
   try {
-    return await deps.doors.read(who.source, who.actor, team.id, query);
+    return await deps.doors.read(who.source, who.actor, namedTeam(args, who)?.id ?? null, query);
   } catch (refused: unknown) {
     if (isNotRead(refused)) throw new Error(notReadWords(refused));
     throw refused;
@@ -247,7 +253,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
+      const team = teamOf(args, who);
       const parent = parentArg(args);
       // Where it may start is the board's to judge.
       const applied = await intend(deps, who, {
@@ -279,10 +285,11 @@ function duplicateCommand(deps: TaskCommandDeps): CommandSpec {
     id: "task.duplicate",
     title:
       "Copy a task as a fresh one under the SAME title: its brief, priority, labels, artifacts and the blockers still open, in todo (the backlog if it is parked), held by no one — not its comments, log or assignee. A copy of work stays under its epic while the epic is open; a copy of an epic is an epic with no tasks. The copy is linked to its source (task.get: copiedFrom on the copy, copies on the source), and both logs say so",
-    args: [{ name: "id", type: "string", required: true, description: "The task to copy (task-N)" }, TEAM_ARG],
+    // No team to name: a copy is made on its source's board, and whose that
+    // board may be copied from is the board's to judge.
+    args: [{ name: "id", type: "string", required: true, description: "The task to copy (task-N)" }],
     run: async (args, source) => {
       const who = caller(source, deps);
-      teamFor(args, who);
       const id = taskIdArg(args);
       const applied = await intend(deps, who, { kind: "duplicate", id, uid: mintTaskUid() });
       // What the create's rules left out is the board's answer, said here.
@@ -303,7 +310,7 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
+      const team = teamOf(args, who);
       const id = taskIdArg(args);
       const target = resolveTeamRef(who.workspace, str(args, "to") ?? "");
       if (!target.ok) throw new Error(target.message);
@@ -371,9 +378,8 @@ function listCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const filters = filtersOf(args, statusesArg(args, true));
-      const done = await read(deps, who, team, { kind: "list", filters });
+      const done = await read(deps, who, args, { kind: "list", filters });
       return answered(listAnswer(answerOf(done, "list").tasks), done.rev);
     },
   };
@@ -395,14 +401,14 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
+      const team = namedTeam(args, who);
       const query = str(args, "query");
       if (query === undefined) throw new Error("say what to find");
       const filters = filtersOf(args, statusesArg(args, false));
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : SEARCH_LIMIT;
       let found: Answered<Hit[]>;
       try {
-        found = await deps.doors.find(who.source, who.actor, team.id, { query, filters, limit });
+        found = await deps.doors.find(who.source, who.actor, team?.id ?? null, { query, filters, limit });
       } catch (refused: unknown) {
         if (isNotRead(refused)) throw new Error(notReadWords(refused));
         throw refused;
@@ -419,8 +425,7 @@ function getCommand(deps: TaskCommandDeps): CommandSpec {
     args: [{ name: "id", type: "string", required: true, description: "The task id (task-N)" }],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      const done = await read(deps, who, team, { kind: "get", id: taskIdArg(args) });
+      const done = await read(deps, who, args, { kind: "get", id: taskIdArg(args) });
       return answered({ task: fullAnswer(answerOf(done, "get").task) }, done.rev);
     },
   };
@@ -439,12 +444,11 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const kind = str(args, "kind") ?? "log";
       if (!isOneOf(HISTORY_KINDS, kind)) throw new Error(`kind must be ${HISTORY_KINDS.join(", ")}, not "${kind}"`);
       const id = taskIdArg(args);
       const past = kind === "log" ? { kind, field: str(args, "field") ?? null } : { kind };
-      const done = await read(deps, who, team, { kind: "history", id, past });
+      const done = await read(deps, who, args, { kind: "history", id, past });
       return answered(pastAnswer(answerOf(done, "history").past), done.rev);
     },
   };
@@ -467,11 +471,10 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const text = str(args, "since") ?? "";
       const mark = markOf(text);
       if (mark === null) throw new Error(`"${text}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`);
-      const done = await read(deps, who, team, { kind: "since", mark });
+      const done = await read(deps, who, args, { kind: "since", mark });
       return answered(sinceAnswer(answerOf(done, "since").tasks), done.rev);
     },
   };
@@ -484,8 +487,7 @@ function briefCommand(deps: TaskCommandDeps): CommandSpec {
     args: [TEAM_ARG],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      const done = await read(deps, who, team, { kind: "brief" });
+      const done = await read(deps, who, args, { kind: "brief" });
       return answered(briefAnswer(answerOf(done, "brief").brief), done.rev);
     },
   };
@@ -514,7 +516,6 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      teamFor(args, who);
       const id = taskIdArg(args);
       // In this order: the epic before the status, as the board applies it.
       const changes: TaskChange[] = [];
@@ -554,7 +555,6 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      teamFor(args, who);
       const id = taskIdArg(args);
       const body = typeof args.body === "string" ? args.body : "";
       const applied = await intend(deps, who, { kind: "change", id, changes: [{ kind: "comment", body }] });

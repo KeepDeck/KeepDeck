@@ -512,6 +512,15 @@ impl Actor {
             Actor::Agent { role, .. } => role.as_deref(),
         }
     }
+
+    /// The team the actor stands on: none for the person, who stands on
+    /// every board, nor for an agent on no team.
+    pub fn team(&self) -> Option<&str> {
+        match self {
+            Actor::User => None,
+            Actor::Agent { team_id, .. } => team_id.as_deref(),
+        }
+    }
 }
 
 /// Whether `value` has the shape of a task's key, `task-N`: asserted, so a

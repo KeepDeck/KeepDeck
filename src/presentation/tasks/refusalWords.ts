@@ -92,7 +92,7 @@ export function taskRefusalWords(refusal: ReadLists<TaskRefusal>): string {
     case "not-an-agent-on-a-team":
       return "you are on no team — a task lives on a team's board";
     case "not-on-team":
-      return "that task is on another team's board — you read and write only your own team's";
+      return "that is another team's board — you read and write only your own team's";
     case "not-your-task":
       return refusal.assignee === null
         ? "that task is in the pool but not waiting in todo — it cannot be taken now"

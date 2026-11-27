@@ -77,13 +77,15 @@ export function tasksIntent(source: WriteSource, actor: Actor, roster: string[],
   return invoke<Asked>("tasks_intent", { source: sourceWire(source), actor, roster, op });
 }
 
-/** What an agent reads of its team's tasks. Refused with a `NotRead`. */
-export function tasksRead(source: WriteSource, actor: Actor, team: string, read: AgentRead): Promise<Answered<AgentAnswer>> {
+/** What an agent reads of `team`'s tasks — its own team's for null.
+ * Refused with a `NotRead`. */
+export function tasksRead(source: WriteSource, actor: Actor, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>> {
   return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), actor, team, read });
 }
 
-/** An agent's search of its team's tasks. Refused with a `NotRead`. */
-export function tasksFind(source: WriteSource, actor: Actor, team: string, search: TaskSearch): Promise<Answered<Hit[]>> {
+/** An agent's search of `team`'s tasks — its own team's for null. Refused
+ * with a `NotRead`. */
+export function tasksFind(source: WriteSource, actor: Actor, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>> {
   return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), actor, team, search });
 }
 

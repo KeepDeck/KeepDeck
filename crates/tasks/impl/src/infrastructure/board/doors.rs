@@ -123,6 +123,13 @@ impl From<StoreError> for NotRead {
     }
 }
 
+/// The team a read is of: the one it names, else the caller's own. An agent
+/// on no team has none to read — the read's rules refuse it before they
+/// look at any team (`on_team`), so it is read as of no team.
+fn team_read<'a>(actor: &'a Actor, team: Option<&'a str>) -> &'a str {
+    team.or_else(|| actor.team()).unwrap_or_default()
+}
+
 fn read_out<T>(read: Result<Result<T, ReadRefusal>, Unread>) -> Result<T, NotRead> {
     read.map_err(NotRead::Board)?.map_err(NotRead::Read)
 }
@@ -189,9 +196,11 @@ impl Registry {
         Asked::from(self.ask(ws, make).await)
     }
 
-    /// What `actor` reads of `team`'s tasks on the board of `ws`: the board
-    /// as it holds it, taken and not yet saved included.
-    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, team: &str, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+    /// What `actor` reads of `team`'s tasks on the board of `ws` — its own
+    /// team's when it names none: the board as it holds it, taken and not
+    /// yet saved included.
+    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+        let team = team_read(actor, team);
         let read = self
             .read(ws, closing, |reading| {
                 let board = &reading.held.data;
@@ -216,7 +225,8 @@ impl Registry {
     /// whole board and sees what was saved: it is asked for more than is
     /// kept, and again for more while too few of what it found were the
     /// caller's and it had more to give.
-    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, team: &str, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+        let team = team_read(actor, team);
         let TaskSearch { query, filters, limit } = search;
         let limit = *limit;
         let mut asked = limit.saturating_mul(OVERFETCH);
