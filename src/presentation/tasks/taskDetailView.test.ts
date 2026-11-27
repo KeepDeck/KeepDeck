@@ -275,6 +275,8 @@ describe("the panel of an epic and its tasks", () => {
     expect(lastOpened("task-7").panel.epic?.addNew).toBeNull();
     expect(lastOpened("task-1").panel.epic?.addNew).toBe("New task in the epic");
     const under = lastOpened("task-8").panel;
+    // Every status is offered, in the picker's order; the open ones refused.
+    expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(under.statusOptions.filter((o) => o.disabled).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
     expect(under.statusNote).toBe("The epic task-7 is closed — reopen it first");
   });
