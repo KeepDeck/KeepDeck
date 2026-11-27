@@ -6,9 +6,9 @@
  * from presentation. The components render what this hands them and decide
  * nothing.
  *
- * It stands beside `useTasksBoard`, the dialog over the page's own copy of
- * the board, until the switch puts the dialog on this one. The recovery of
- * an unusable store is not here: it is the store's, and the switch wires it.
+ * A store that cannot be used is offered its way out here: what it can be
+ * recovered from is the store's own answer, asked while its facts say it is
+ * not ready; restoring is the person's act, confirmed.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
@@ -45,7 +45,8 @@ import {
   wideView,
   type RowGrip,
 } from "../../presentation/tasks";
-import { recoveryOf, type Recovery } from "../../presentation/tasks/boardReadModels";
+import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
+import type { Store } from "../../ipc/generated/tasks/Store";
 import { storeErrorWords } from "../../presentation/tasks/boardWords";
 import { isStoreError } from "../../ipc/tasks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -103,21 +104,23 @@ export interface BoardAccess {
 /** An intent applied, as its answer says. */
 type Applied = Extract<Asked, { kind: "applied" }>;
 
-/** What the person can recover the task database from while the store
- * says it is damaged or missing: its backups, asked of the store each time
- * it is found so. An answer about how it stood before is not kept. */
+/** What the person can recover the task database from while the store's
+ * facts say it cannot be used (`storeUnusable`): the store's own answer,
+ * asked at each fact it publishes so — whether a restore is taken is the
+ * answer's to say (`recoveryOf`). An answer is kept for the fact it was
+ * asked at, and offered under no other. */
 function useStoreRecovery(access: BoardAccess): Recovery | null {
   const { feed, warn } = access;
   const status = access.doors.status;
   const store = useSyncExternalStore(feed.subscribe, feed.store);
-  const unusable = store?.kind === "damaged" || store?.kind === "missing" ? store.kind : null;
-  const [asked, setAsked] = useState<{ unusable: string; recovery: Recovery | null } | null>(null);
+  const unusable = storeUnusable(store) ? store : null;
+  const [asked, setAsked] = useState<{ at: Store; recovery: Recovery | null } | null>(null);
   useEffect(() => {
     if (unusable === null) return;
     let current = true;
     status().then(
       (answer) => {
-        if (current) setAsked({ unusable, recovery: recoveryOf(answer) });
+        if (current) setAsked({ at: unusable, recovery: recoveryOf(answer) });
       },
       (error: unknown) => warn(`tasks: the task database's state was not read — ${errorMessage(error)}`),
     );
@@ -125,7 +128,7 @@ function useStoreRecovery(access: BoardAccess): Recovery | null {
       current = false;
     };
   }, [status, warn, unusable]);
-  return asked !== null && asked.unusable === unusable ? asked.recovery : null;
+  return asked !== null && asked.at === unusable ? asked.recovery : null;
 }
 
 /** The task open on the board of `ws`, followed by uid: opened when one is,

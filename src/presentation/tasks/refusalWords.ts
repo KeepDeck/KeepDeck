@@ -38,7 +38,7 @@ export function refusalWords(refusal: ReadLists<Refusal>): string {
 export function readRefusalWords(refusal: ReadLists<ReadRefusal>): string {
   switch (refusal.kind) {
     case "unknown-task":
-      return `no such task: ${refusal.id}`;
+      return boardRefusalWords(refusal);
     case "task":
       return taskRefusalWords(refusal.refusal);
     case "not-a-label":

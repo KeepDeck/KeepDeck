@@ -1,4 +1,5 @@
 import type { TaskBoard } from "../../domain/tasks";
+import type { Store } from "../../ipc/generated/tasks/Store";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 
 /** A board as the surface reads it while the application loads and saves. */
@@ -21,6 +22,13 @@ export type BoardState =
 export interface Recovery {
   kind: "damaged" | "missing";
   backups: readonly number[];
+}
+
+/** Whether the store's facts say it cannot be used, so that what it may
+ * be recovered from is worth asking it: damaged, missing, or a newer
+ * build's. Not while it has not said yet, nor while the boards are off. */
+export function storeUnusable(store: Store | null): boolean {
+  return store !== null && (store.kind === "damaged" || store.kind === "missing" || store.kind === "too-new");
 }
 
 /** What the person can recover a database from, as the store stands: its

@@ -401,14 +401,36 @@ describe("the board dialog over the feed", () => {
     expect(dialog().error).toBe(storeErrorWords({ code: "busy" }));
   });
 
-  it("offers nothing for a database a newer build wrote", async () => {
+  it("offers nothing for a database a newer build wrote: the store's answer says no restore is taken", async () => {
     const status = vi.fn(() => Promise.resolve<StoreStatus>({ kind: "tooNew", migration: "9" }));
     const { feed, send } = mounted(undefined, { status });
     act(() => feed.switched(true));
+    send({ kind: "store", store: { kind: "pending" } });
+    await settle();
+    // Not said yet: nothing to ask.
+    expect(status).not.toHaveBeenCalled();
     send({ kind: "store", store: { kind: "too-new" } });
     await settle();
-    expect(status).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledTimes(1);
     expect(dialog().restore).toBeNull();
+  });
+
+  it("offers a second damage nothing of the first's answer until the store answers again", async () => {
+    const answers: ((status: StoreStatus) => void)[] = [];
+    const status = vi.fn(() => new Promise<StoreStatus>((resolve) => answers.push(resolve)));
+    const { feed, send } = mounted(undefined, { status });
+    act(() => feed.switched(true));
+    send({ kind: "store", store: { kind: "damaged" } });
+    await settle();
+    await act(async () => answers[0]?.({ kind: "damaged", detail: "bad page", backups: [111] }));
+    expect(dialog().restore).toEqual(restoreView({ kind: "damaged", backups: [111] }, 1_000));
+    send({ kind: "store", store: { kind: "ready" } });
+    send({ kind: "store", store: { kind: "damaged" } });
+    await settle();
+    // Damaged again: the first damage's backup is not offered for this one.
+    expect(dialog().restore).toBeNull();
+    await act(async () => answers[1]?.({ kind: "damaged", detail: "bad page", backups: [222] }));
+    expect(dialog().restore).toEqual(restoreView({ kind: "damaged", backups: [222] }, 1_000));
   });
 
   it("says in the open task's panel why the board would not be read for it", async () => {
