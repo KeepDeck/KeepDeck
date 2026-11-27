@@ -4,12 +4,77 @@ import { newTaskFormView, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listView } from "./listView";
 import { NO_QUERY } from "./queryView";
 import { statusMark, statusRing, taskRowView } from "./taskRowView";
-import { TASK_DETAIL_WORDS, changesOf, pickedPriority, commentsOf, menuActionDisabled, renamedTitle, pickedStatus, taskDetailClassName, taskDetailView } from "./taskDetailView";
+import { TASK_DETAIL_WORDS, changesOf, pickedPriority, commentsOf, menuActionDisabled, renamedTitle, pickedStatus, taskDetailClassName, taskDetailView, taskDetailViewOf, type OpenRead } from "./taskDetailView";
+import { details } from "../../ipc/generated/tasks/feedExamples";
+import { taskByKey } from "./boardView";
+import { heldAt } from "./published.test-support";
 import { FIELD_WORDS, POOL_CHOICE } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const NOW = 100_000;
 const ROSTER = ["lead", "impl-1", "impl-2"];
+
+describe("the open task over what the board publishes", () => {
+  /** The task `key` at `(life, version)`, its details as the board read them then. */
+  function opened(life: number, version: number, key: string, read: Partial<OpenRead> = {}) {
+    const { board } = heldAt(life, version);
+    const view = taskByKey(board, key);
+    if (!view) throw new Error(`${key} at ${life}@${version}`);
+    const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
+    const open: OpenRead = { details: task, links: null, candidates: {}, ...read };
+    return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, [], false, [{ id: "team-1", name: "api" }, { id: "team-2", name: "web" }]) };
+  }
+
+  it("says the task's own fields, its brief, thread and log as read, and the person as you", () => {
+    // Life 1 at 9: task-1, renamed and re-briefed, with one comment.
+    const { panel } = opened(1, 9, "task-1");
+    expect(panel.meta.startsWith("task-1 · To do · by you · updated")).toBe(true);
+    expect(panel.body).toBe("Two pages.");
+    expect(panel.comments.map((comment) => [comment.who, comment.body])).toEqual([["you", "On it."]]);
+    expect(panel.changes.map((change) => change.text)).toEqual(["title: Write the brief → Write the whole brief", "edited the brief (v1 → v2)"]);
+    // What waits on it, and the board's word on a handover.
+    expect(panel.unblocks).toEqual([{ id: "task-2", title: "Review the brief" }]);
+    expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("Linked by blockers — task-2 waits on it; unlink first");
+  });
+
+  it("says nothing of a brief, thread or log not read yet", () => {
+    const { panel } = opened(1, 9, "task-1", { details: null });
+    expect([panel.body, panel.bodyEmpty, panel.comments, panel.commentsEmpty, panel.changes, panel.changesEmpty]).toEqual(["", null, [], null, [], null]);
+  });
+
+  it("names its blockers from its facts, and offers the moves and pickers the board answered", () => {
+    const links = { canAddBlocker: true, canAddDependant: false, epics: [] };
+    const { panel } = opened(1, 9, "task-2", { links, candidates: { "blocked-by": ["task-1"] } });
+    expect(panel.blockers.map((blocker) => [blocker.text, blocker.resolved, blocker.removeLabel])).toEqual([["task-1 · to do", false, "Stop waiting on task-1"]]);
+    expect(panel.blockersEmpty).toBeNull();
+    expect(panel.statusOptions.map((option) => option.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
+    expect([panel.canAddBlocker, panel.canAddDependant, panel.unblocksShown]).toEqual([true, false, false]);
+    expect(panel.palette("blocked-by").sections[0]?.items.map((item) => item.value)).toEqual(["task-1"]);
+    expect(panel.palette("blocks").sections[0]?.items).toEqual([]);
+  });
+
+  it("shows an epic's tasks and progress, greys the closes its open work refuses, and offers its own pickers", () => {
+    // Life 3 at 4: the epic task-6 holds task-1, to do.
+    const { panel } = opened(3, 4, "task-6", { links: { canAddBlocker: false, canAddDependant: false, epics: [], admitsTask: true } });
+    expect(panel.kindChip).toBe("EPIC");
+    expect(panel.epic).toMatchObject({ progress: { count: "0/1" }, tasks: [{ id: "task-1" }], addNew: "New task in the epic", addExisting: "Add an existing task" });
+    expect(panel.statusOptions.filter((option) => option.disabled).map((option) => option.value)).toEqual(["done", "cancelled"]);
+    expect(panel.statusNote).toBe("Done and Cancelled wait for the epic's tasks: task-1 (to do)");
+    expect(panel.parent).toBeNull();
+    // Its task, under it, with the epics the board says it could go under.
+    const under = opened(3, 4, "task-1", { links: { canAddBlocker: false, canAddDependant: false, epics: [] } }).panel;
+    expect(under.parent).toMatchObject({ value: "task-6", fixed: "task-6 · Ship the docs", detach: { to: "" } });
+  });
+
+  it("says where a copy came from and its copies, and refuses handing over closed work", () => {
+    // Life 2 at 16: task-4 is task-1's copy.
+    expect(opened(2, 16, "task-4").panel.copies).toEqual([{ label: "Copied from", tasks: [{ id: "task-1", title: "Write the whole brief" }], gone: null }]);
+    expect(opened(2, 16, "task-1").panel.copies).toEqual([{ label: "Copies", tasks: [{ id: "task-4", title: "Write the whole brief" }], gone: null }]);
+    // Life 3 at 10: task-1 is done.
+    const done = opened(3, 10, "task-1").panel;
+    expect(done.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A done task stays where it is — duplicate it instead");
+  });
+});
 
 describe("task panel and form words and classes", () => {
   it("names the panel after its task and widens only when it fills the stage", () => {
