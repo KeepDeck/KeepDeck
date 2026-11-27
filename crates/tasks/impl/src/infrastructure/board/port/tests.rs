@@ -20,7 +20,7 @@ fn opened(base: &Base, fence: Arc<dyn Fence>) -> StorePort {
     StorePort::new(base, base.lease().ok(), fence)
 }
 
-/// The boards on, moved in.
+/// The boards on.
 fn on(base: &Base) {
     base.enable().unwrap();
 }

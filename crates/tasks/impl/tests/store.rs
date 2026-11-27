@@ -477,8 +477,15 @@ fn round_trips_every_part_of_a_board() {
     let mut b = board("b1", Some("ws-1"), vec![task("u2", "task-2"), t]);
     b.relations = vec![StoredRelation { kind: "blocks".into(), from: "u2".into(), to: "u1".into(), at: 7, by: None }];
     seed(&mut store, std::slice::from_ref(&b));
+    // An address the task had on another board before, as the rows hold it.
+    {
+        use diesel::prelude::*;
+        let mut conn = diesel::SqliteConnection::establish(&dir.path().join("tasks.db").to_string_lossy()).unwrap();
+        diesel::sql_query("INSERT INTO task_keys VALUES ('b0', 'task-9', 'u1', 0)").execute(&mut conn).unwrap();
+    }
     // Read back with the change each row landed in: the one that made it.
     let mut expected = b;
+    expected.tasks[1].old_keys = vec![StoredKey { board: "b0".into(), id: "task-9".into() }];
     expected.rev = 1;
     expected.receipt = Some("seed-0".into());
     for task in &mut expected.tasks {

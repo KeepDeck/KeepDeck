@@ -105,7 +105,7 @@ export function tasksMeasureLabel(text: string): Promise<LabelMeasure> {
   return invoke<LabelMeasure>("tasks_measure_label", { text });
 }
 
-/** Drop a closing workspace's board — its rows and its old files.
+/** Drop a closing workspace's board — its rows; no file is touched.
  * Idempotent; called from workspace deletion, the one place that knows the
  * live workspace set. */
 export async function tasksDropWorkspace(wsId: string): Promise<void> {

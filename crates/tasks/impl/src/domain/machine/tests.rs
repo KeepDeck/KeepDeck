@@ -690,7 +690,7 @@ const WRITABLE: Store = Store::Ready;
 #[test]
 fn a_replaced_file_has_every_held_board_write_all_it_holds_over_it_once_the_store_takes_writes() {
     let clean = ready(board(vec![task("task-1")], vec![]));
-    // Recovered: the new file's boards are still being moved in.
+    // Recovered: the store has not said yet whether the new file takes writes.
     let (pending, _) = store_facts(&clean, Store::Pending, 2);
     assert_eq!(held(&pending).overlay, Some(2), "a clean board owes it too");
     assert!(work(&pending).into_iter().next().is_none(), "nothing until the store takes writes");
@@ -1340,7 +1340,7 @@ fn a_write_refused_for_a_file_since_replaced_learns_that_file_and_owes_it_an_ove
 fn a_load_refused_for_a_file_since_replaced_is_made_again_under_the_file_in_place() {
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Stale { generation: 2 } });
     assert_eq!(state.facts.generation, 2);
-    assert!(work(&state).into_iter().next().is_none(), "whether the new file's boards have moved in is not known yet");
+    assert!(work(&state).into_iter().next().is_none(), "whether the new file takes writes is not known yet");
     let (state, _) = store_facts(&state, Store::Ready, 2);
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 2, attempt: 0 })]);
 }
@@ -1460,7 +1460,7 @@ fn a_retiring_board_waits_out_a_store_that_takes_no_write_until_its_facts_say_it
     assert_eq!(retiring(&state).1, None, "the facts still say the store takes writes");
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })]);
     let (state, _) = store_facts(&state, PENDING, 1);
-    assert_eq!(retiring(&state).1, None, "the boards are moving in");
+    assert_eq!(retiring(&state).1, None, "the store has not said");
     let (state, _) = store_facts(&state, Store::Damaged, 1);
     assert_eq!(retiring(&state).1.map(|checkout| checkout.exit), Some(Exit::GivingUp), "lastingly read-only");
 }

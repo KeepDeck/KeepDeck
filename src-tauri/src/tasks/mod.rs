@@ -90,8 +90,7 @@ impl TasksState {
         Ok(())
     }
 
-    /// Turns the boards off, whole: once no recovery is open, every board
-    /// retired and let go.
+    /// Turns the boards off, whole: every board retired and let go.
     pub async fn disable(&self) {
         if let Ok(tasks) = self.tasks() {
             tasks.registry.disable().await;
@@ -281,9 +280,8 @@ pub fn tasks_measure_label(text: String) -> LabelMeasure {
     measure_label(&text)
 }
 
-/// Drop a closing workspace's board — its rows in the database and its
-/// files (the board's old JSON and every copy of it), the board on or off.
-/// Idempotent.
+/// Drop a closing workspace's board — its rows in the database, the board
+/// on or off. No file is touched. Idempotent.
 #[tauri::command(async)]
 pub fn tasks_drop_workspace(state: State<TasksState>, ws_id: String) -> Result<(), String> {
     state.store()?.drop_workspace(&ws_id)

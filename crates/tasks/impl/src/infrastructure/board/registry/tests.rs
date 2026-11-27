@@ -99,7 +99,7 @@ fn world() -> World {
     World { _dir: dir, base, claims, registry, page, deck }
 }
 
-/// The boards on through the registry, moved in.
+/// The boards on through the registry.
 async fn on(world: &World) {
     world.registry.enable().await.unwrap();
 }
@@ -565,7 +565,7 @@ impl Channel for Breaking {
     }
 }
 
-/// A registry over `page` and `deck`, the boards on and moved in.
+/// A registry over `page` and `deck`, the boards on.
 async fn over(page: Arc<dyn Channel>, deck: Arc<Deck>) -> (tempfile::TempDir, Base, Arc<Claims>, Registry) {
     let (dir, base, claims) = base();
     let registry = Registry::new(base.clone(), "run-1", Arc::new(Open), hub_of(page), deck);
@@ -573,7 +573,7 @@ async fn over(page: Arc<dyn Channel>, deck: Arc<Deck>) -> (tempfile::TempDir, Ba
     (dir, base, claims, registry)
 }
 
-/// The boards on and moved in, over a page that breaks.
+/// The boards on, over a page that breaks.
 async fn breaking(always: bool) -> (tempfile::TempDir, Base, Arc<Claims>, Registry, Arc<Breaking>) {
     let page = Arc::new(Breaking { always, ..Breaking::default() });
     let (dir, base, claims, registry) = over(page.clone(), Arc::new(Deck::default())).await;

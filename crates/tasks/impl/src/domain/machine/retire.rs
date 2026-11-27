@@ -28,8 +28,8 @@ pub struct Checkout {
 }
 
 /// The boards are being turned off; `generation` is the store's, read under
-/// its lock once a recovery in progress had closed — so a board learns of a
-/// replaced file from this event itself, even while the fact is on its way.
+/// its lock — the one a replacement takes — so a board learns of a replaced
+/// file from this event itself, even while the fact is on its way.
 pub(super) fn retire(state: &State, generation: u64) -> Next<State, Effect> {
     // A forget is not stopped by the turn-off: the delete goes to its end.
     if matches!(state.stage, Stage::Forgetting(_) | Stage::Done { .. }) {
@@ -76,7 +76,7 @@ pub(super) fn exit(held: &Held, facts: &Facts) -> Option<(Exit, u64)> {
 }
 
 /// Whether the facts say the store lastingly takes no write: damaged,
-/// missing, too new, or its boards' move failed — not while they are moving.
+/// missing or too new — not while it has not said.
 fn lastingly_read_only(facts: &Facts) -> bool {
     facts.store.read_only().is_some_and(|condition| condition != Condition::Pending)
 }

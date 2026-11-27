@@ -323,8 +323,7 @@ fn workspace_facts(facts: &WorkspaceFacts) -> Event {
 }
 
 /// Tells `machine` of each change of `facts`, as the event `event` makes of
-/// it — only one it has not been told, `told` the first; the base's facts say
-/// whether a recovery is open too, which is no board's. It ends with the
+/// it — only one it has not been told, `told` the first. It ends with the
 /// registry, which `alive` follows: what holds a board's machine does not
 /// outlive what holds the board.
 async fn forward<T: Send + Sync + 'static>(

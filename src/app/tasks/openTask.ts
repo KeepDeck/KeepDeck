@@ -67,7 +67,8 @@ export interface OpenTask {
    * A refusal under a key the task has since left is asked again under the
    * key it has now, not said. */
   refused(): NotRead | null;
-  /** Called when the details, the links or the refusal change. */
+  /** Called when the details, the links, the pickers' candidates or the
+   * refusal change. */
   subscribe(listener: () => void): () => void;
   /** The person closed the task: nothing is asked or followed any more. */
   close(): void;
