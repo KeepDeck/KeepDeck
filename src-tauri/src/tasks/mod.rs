@@ -28,7 +28,7 @@ use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
 use keepdeck_tasks::domain::refusal::CappedField;
 use keepdeck_tasks::domain::text::{measure, measure_label, prepare_label_pattern, LabelMeasure, Measure};
-use keepdeck_tasks::infrastructure::base::now_ms;
+use keepdeck_tasks::infrastructure::base::{now_ms, Enabling};
 use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
@@ -38,10 +38,9 @@ use tokio::sync::watch;
 
 use crate::forgotten::{Gate, Source};
 
-/// The tasks of this run, or why there are none: no KeepDeck home to hold
-/// them.
+/// The tasks of this run — none with no KeepDeck home to hold them.
 pub struct TasksState {
-    tasks: Result<Tasks, String>,
+    tasks: Option<Tasks>,
 }
 
 /// The store, the boards over it, and the page's channel to them.
@@ -61,29 +60,29 @@ impl TasksState {
         TasksState { tasks: store_root().map(|root| Tasks::start(root, gate, lifecycle)) }
     }
 
-    fn tasks(&self) -> Result<&Tasks, String> {
-        self.tasks.as_ref().map_err(Clone::clone)
+    fn tasks(&self) -> Option<&Tasks> {
+        self.tasks.as_ref()
     }
 
     /// The store, for the database's calls. With no home to hold it, the
     /// boards never went on: they are off, as they always answered — the
     /// enable is what says why.
     fn db(&self) -> Result<&TasksStore, StoreError> {
-        self.tasks.as_ref().map(|tasks| &tasks.store).map_err(|_| StoreError::Off)
+        self.tasks().map(|tasks| &tasks.store).ok_or(StoreError::Off)
     }
 
     /// Turns the boards on, through their registry: after a turn-off under
-    /// way. A refusal says why in the toggle's words.
-    pub async fn enable(&self) -> Result<(), String> {
-        let tasks = self.tasks()?;
-        tasks.registry.enable().await.map_err(|refused| tasks.store.enabling_words(refused))?;
+    /// way. A refusal is a code the page words.
+    pub async fn enable(&self) -> Result<(), Enabling> {
+        let tasks = self.tasks().ok_or(Enabling::NoRoot)?;
+        tasks.registry.enable().await?;
         log::info!("tasks: board store claimed at {}", tasks.store.base().root().display());
         Ok(())
     }
 
     /// Turns the boards off, whole: every board retired and let go.
     pub async fn disable(&self) {
-        if let Ok(tasks) = self.tasks() {
+        if let Some(tasks) = self.tasks() {
             tasks.registry.disable().await;
         }
         log::info!("tasks: board store released");
@@ -92,7 +91,7 @@ impl TasksState {
     /// `channel` is the page's from now: every board, and the store, tell
     /// it their state all over.
     pub fn subscribe(&self, channel: Arc<dyn hub::Channel>) {
-        if let Ok(tasks) = self.tasks() {
+        if let Some(tasks) = self.tasks() {
             tasks.hub.subscribe(channel);
         }
     }
@@ -102,14 +101,14 @@ impl TasksState {
     /// boards to carry them to, and each is answered done at once — a close
     /// waits on no row that is not there.
     pub fn carry_lifecycle(&self, states: watch::Receiver<At<Lifecycle>>, answer: link::Answer) {
-        link::carry_boards(states, self.tasks().ok().map(|tasks| tasks.registry.clone()), answer);
+        link::carry_boards(states, self.tasks().map(|tasks| tasks.registry.clone()), answer);
     }
 
     /// The board of `ws` opened for the page: the life it is shown.
     pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
         match self.tasks() {
-            Ok(tasks) => tasks.registry.open(ws).await,
-            Err(_) => Err(Unread::Off),
+            Some(tasks) => tasks.registry.open(ws).await,
+            None => Err(Unread::Off),
         }
     }
 
@@ -118,29 +117,29 @@ impl TasksState {
     /// source.
     pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op) -> Asked {
         match self.tasks() {
-            Ok(tasks) => tasks.registry.intend(&source.workspace, actor, closing(gate, source), roster, op, now_ms()).await,
-            Err(_) => Asked::Off,
+            Some(tasks) => tasks.registry.intend(&source.workspace, actor, closing(gate, source), roster, op, now_ms()).await,
+            None => Asked::Off,
         }
     }
 
     /// What `actor`, from `source`, reads of `team`'s tasks — its own
     /// team's when it names none.
     pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
-        let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
         tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, team, ask).await
     }
 
     /// `search` of `team`'s tasks — its own team's when it names none — for
     /// `actor` from `source`.
     pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
-        let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
         tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, team, search).await
     }
 
     /// What the page reads of the task `id` a person has open on the board
     /// of `ws`.
     pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
-        let tasks = self.tasks().map_err(|_| NotRead::Board(Unread::Off))?;
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
         tasks.registry.page_read(ws, id, ask).await
     }
 }
@@ -181,14 +180,13 @@ impl hub::Channel for PageChannel {
 /// The store root: `<keepdeck home>/tasks` — the app's OWN home, like the
 /// artifacts store and for the same reason: Tauri's data dir is shared by
 /// a debug and an installed build while the claim is exclusive.
-fn store_root() -> Result<std::path::PathBuf, String> {
-    crate::paths::keepdeck_home()
-        .map(|home| home.join("tasks"))
-        .ok_or_else(|| "no KeepDeck home to hold the task board".to_string())
+fn store_root() -> Option<std::path::PathBuf> {
+    crate::paths::keepdeck_home().map(|home| home.join("tasks"))
 }
 
+/// Refused with a code the page words (`Enabling`).
 #[tauri::command]
-pub async fn tasks_enable(state: State<'_, TasksState>) -> Result<(), String> {
+pub async fn tasks_enable(state: State<'_, TasksState>) -> Result<(), Enabling> {
     state.enable().await
 }
 

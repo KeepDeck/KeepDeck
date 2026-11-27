@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
+import type { Enabling } from "../../ipc/generated/tasks/Enabling";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
-import { BEING_CLOSED_WORDS, TASKS_OFF_WORDS, boardRefusalWords, conditionWords, loadFaultWords, notSavedWords, readFailureWords, unreadWords } from "./boardWords";
+import {
+  BEING_CLOSED_WORDS,
+  TASKS_OFF_WORDS,
+  boardRefusalWords,
+  conditionWords,
+  enablingWords,
+  loadFaultWords,
+  notSavedWords,
+  readFailureWords,
+  storeErrorWords,
+  unreadWords,
+} from "./boardWords";
 import { notAppliedWords, refusalWords } from "./refusalWords";
 import { readOnlyBanner, savingBanner, stuckBanner, unsavedBanner } from "./words";
 
@@ -31,6 +43,22 @@ describe("the words for the boards' codes", () => {
   it("say why a board cannot be read, the world's words carried through", () => {
     expect(loadFaultWords({ kind: "failed", cause: { code: "io", detail: "eio" } })).toBe("the board could not be read: the disk refused: eio");
     expect(loadFaultWords({ kind: "inconsistent", detail: "task-3 twice" })).toBe("the board does not hold together in the task database: task-3 twice");
+  });
+
+  it("say why the boards did not go on, each code in words of its own, the store's in its own", () => {
+    const refusals: Enabling[] = [
+      { kind: "claim", refusal: { kind: "held" } },
+      { kind: "claim", refusal: { kind: "failed", step: "make-root", detail: "eacces" } },
+      { kind: "claim", refusal: { kind: "failed", step: "open-lock", detail: "eacces" } },
+      { kind: "claim", refusal: { kind: "failed", step: "lock", detail: "eacces" } },
+      { kind: "closing" },
+      { kind: "store", error: { code: "busy" } },
+      { kind: "no-root" },
+    ];
+    expect(new Set(refusals.map(enablingWords)).size).toBe(refusals.length);
+    expect(enablingWords({ kind: "claim", refusal: { kind: "held" } })).toBe("the task board is owned by another KeepDeck process");
+    expect(enablingWords({ kind: "claim", refusal: { kind: "failed", step: "lock", detail: "eacces" } })).toContain("eacces");
+    expect(enablingWords({ kind: "store", error: { code: "busy" } })).toBe(storeErrorWords({ code: "busy" }));
   });
 
   it("say why the store could not read a board, each code in words of its own", () => {

@@ -20,7 +20,9 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { CommandRegistry } from "../../domain/commands";
 import type { Workspace } from "../../domain/deck";
+import { isEnabling } from "../../ipc/tasks";
 import { heldBoard, type HeldBoard, type Landed } from "../../presentation/tasks/boardView";
+import { enablingWords } from "../../presentation/tasks/boardWords";
 import { createEnablePolicy } from "../enablePolicy";
 import type { EnableStatus } from "../enableStatus";
 import { createBoardFeed, type BoardFeed, type BoardFeedDeps } from "./boardFeed";
@@ -106,7 +108,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
       boardsOn = transition.ok && transition.desired;
       reconcile();
     },
-    { target: "web:tasks", feature: "tasks" },
+    { target: "web:tasks", feature: "tasks", failureDetail: (error) => (isEnabling(error) ? enablingWords(error) : null) },
   );
 
   // Subscribed after the policy: a change of value has queued its call by

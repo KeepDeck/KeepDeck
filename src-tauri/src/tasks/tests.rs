@@ -134,12 +134,13 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_on_refused_says_why_in_the_toggle_s_words() {
+async fn a_turn_on_refused_says_why_by_its_code() {
+    use keepdeck_tasks::infrastructure::base::{ClaimRefusal, Enabling};
     let (_machine, states) = lifecycle();
     let first = TasksState::start(Forget::default().gate(), states.clone());
     first.enable().await.unwrap();
     let second = TasksState::start(Forget::default().gate(), states);
-    assert_eq!(second.enable().await, Err("task board is owned by another KeepDeck process".to_string()));
+    assert_eq!(second.enable().await, Err(Enabling::Claim { refusal: ClaimRefusal::Held }));
     first.disable().await;
     second.enable().await.expect("the first let its claim go");
 }

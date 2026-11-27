@@ -4,6 +4,9 @@
 
 use std::path::Path;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 /// The exclusive claim on the store's root, held as long as what `claim`
 /// answers lives.
 pub trait Claim: Send + Sync + 'static {
@@ -14,7 +17,9 @@ pub trait Claim: Send + Sync + 'static {
 pub type Claimed = Box<dyn Send + Sync>;
 
 /// Which step of a claim failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
 pub enum ClaimStep {
     MakeRoot,
     OpenLock,
@@ -23,7 +28,9 @@ pub enum ClaimStep {
 
 /// Why the root was not claimed: another process holds it — a refusal the
 /// person can act on — or a step failed, the world's words as data.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
 pub enum ClaimRefusal {
     Held,
     Failed { step: ClaimStep, detail: String },

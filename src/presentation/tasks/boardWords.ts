@@ -6,6 +6,7 @@
  */
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
+import type { Enabling } from "../../ipc/generated/tasks/Enabling";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
@@ -47,6 +48,34 @@ export function storeErrorWords(error: StoreError): string {
       return "what this change was for is closed — nothing more is written for it";
     case "stale":
       return "the task database was replaced meanwhile — the board is read from the new one";
+  }
+}
+
+/** Why the boards did not go on, as the Tasks toggle and the dialog say
+ * it. */
+export function enablingWords(refused: Enabling): string {
+  switch (refused.kind) {
+    case "claim":
+      switch (refused.refusal.kind) {
+        case "held":
+          return "the task board is owned by another KeepDeck process";
+        case "failed":
+          switch (refused.refusal.step) {
+            case "make-root":
+              return `creating the task board's folder failed: ${refused.refusal.detail}`;
+            case "open-lock":
+              return `opening the task board's lock failed: ${refused.refusal.detail}`;
+            case "lock":
+              return `claiming the task board failed: ${refused.refusal.detail}`;
+          }
+      }
+      break;
+    case "closing":
+      return "the task database is still closing — try again";
+    case "store":
+      return storeErrorWords(refused.error);
+    case "no-root":
+      return "there is no KeepDeck home folder to keep the task board in";
   }
 }
 

@@ -55,6 +55,10 @@ export interface EnablePolicyOptions {
   /** What a successful ENABLE's return value means, when it means
    * anything — the artifacts server's port clause. Absent = no detail. */
   successDetail?(value: unknown): string | null;
+  /** What a failed call's refusal says, when the feature words its own
+   * codes — the tasks' coded refusal. Absent, or null for a value it does
+   * not know: the thrown value's own message. */
+  failureDetail?(error: unknown): string | null;
 }
 
 export function createEnablePolicy(
@@ -97,7 +101,7 @@ export function createEnablePolicy(
         });
       } catch (e) {
         settled = call;
-        const detail = errorMessage(e);
+        const detail = options.failureDetail?.(e) ?? errorMessage(e);
         log.warn(
           options.target,
           `${options.feature} ${desired ? "enable" : "disable"} failed: ${detail}`,

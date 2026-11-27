@@ -7,6 +7,7 @@ import type { AgentRead } from "./generated/tasks/AgentRead";
 import type { Answered } from "./generated/tasks/Answered";
 import type { Asked } from "./generated/tasks/Asked";
 import type { CappedField } from "./generated/tasks/CappedField";
+import type { Enabling } from "./generated/tasks/Enabling";
 import type { Hit } from "./generated/tasks/Hit";
 import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
 import type { Measure } from "./generated/tasks/Measure";
@@ -27,8 +28,15 @@ import type { StoreStatus } from "./generated/tasks/StoreStatus";
  * from the Rust structs (./generated/tasks).
  */
 
+/** The boards on. Refused with an `Enabling`. */
 export async function tasksEnable(): Promise<void> {
   await invoke("tasks_enable");
+}
+
+/** Whether a thrown value is the boards' coded refusal to go on. */
+export function isEnabling(value: unknown): value is Enabling {
+  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
+  return kind === "claim" || kind === "closing" || kind === "store" || kind === "no-root";
 }
 
 export async function tasksDisable(): Promise<void> {

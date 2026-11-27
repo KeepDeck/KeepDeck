@@ -1,20 +1,17 @@
 //! The task board store's door in the app: the feature's base
 //! (`keepdeck_tasks::infrastructure::base`) — the ONE task database, its
-//! life and its backups — given the app's claim
-//! on its root and the lifecycle's fence at a write, and the sentences the
-//! store's toggle shows. Nothing of the store's life is decided here.
+//! life and its backups — given the app's claim on its root and the
+//! lifecycle's fence at a write. Nothing of the store's life is decided
+//! here, and nothing is worded: the page words the base's codes.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, Enabling, Fence};
+use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, Fence};
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
 use crate::forgotten::{Gate, Source};
 use crate::fs_claim::{self, Refusal, Step};
-
-/// What the store is called in the claim's sentences.
-const WHAT: &str = "task board";
 
 pub struct TasksStore {
     base: Base,
@@ -28,30 +25,6 @@ impl TasksStore {
 
     pub fn base(&self) -> &Base {
         &self.base
-    }
-
-    /// Why the boards did not go on, in the toggle's words.
-    pub fn enabling_words(&self, refused: Enabling) -> String {
-        match refused {
-            Enabling::Claim(refusal) => claim_words(self.base.root(), &refusal),
-            Enabling::Closing => "the task database is still closing — try again".into(),
-            Enabling::Store(error) => error.to_string(),
-        }
-    }
-}
-
-/// The claim's refusal in the sentences every store's toggle shows.
-fn claim_words(root: &Path, refusal: &ClaimRefusal) -> String {
-    match refusal {
-        ClaimRefusal::Held => fs_claim::held_words(WHAT),
-        ClaimRefusal::Failed { step, detail } => {
-            let step = match step {
-                ClaimStep::MakeRoot => Step::MakeRoot,
-                ClaimStep::OpenLock => Step::OpenLock,
-                ClaimStep::Lock => Step::Lock,
-            };
-            fs_claim::fault_words(root, WHAT, step, detail)
-        }
     }
 }
 
@@ -89,19 +62,21 @@ impl Fence for GateFence {
 #[cfg(test)]
 mod tests {
     //! The base's own life is tested in its crate against a claim like this
-    //! one; here, what needs the real lock, the lifecycle's gate and the
-    //! app's words.
+    //! one; here, what needs the real lock and the lifecycle's gate.
 
     use super::super::testing::new_board;
     use super::*;
     use keepdeck_tasks::domain::machine::Deleted;
-    use keepdeck_tasks::infrastructure::base::DeleteFault;
+    use keepdeck_tasks::infrastructure::base::{DeleteFault, Enabling};
     use keepdeck_tasks::infrastructure::store::{self as tasks_db, ChangeSet, StoreError};
 
-    /// The boards on, a refusal in the toggle's words.
-    fn enable(store: &TasksStore) -> Result<(), String> {
-        store.base().enable().map_err(|refused| store.enabling_words(refused))
+    /// The boards on, or why not.
+    fn enable(store: &TasksStore) -> Result<(), Enabling> {
+        store.base().enable()
     }
+
+    /// The refusal of a root another copy holds.
+    const HELD: Enabling = Enabling::Claim { refusal: ClaimRefusal::Held };
 
     /// The boards off, as the registry turns them off.
     fn retire(store: &TasksStore) {
@@ -188,7 +163,7 @@ mod tests {
         let held = first.base().lease().unwrap();
         retire(&first);
         let second = TasksStore::new(&root);
-        assert_eq!(enable(&second).unwrap_err(), "task board is owned by another KeepDeck process");
+        assert_eq!(enable(&second), Err(HELD));
         drop(held);
         enable(&second).expect("claim after the last holder let go");
     }
@@ -200,7 +175,7 @@ mod tests {
         let first = TasksStore::new(&root);
         enable(&first).unwrap();
         let second = TasksStore::new(&root);
-        assert_eq!(enable(&second).unwrap_err(), "task board is owned by another KeepDeck process");
+        assert_eq!(enable(&second), Err(HELD));
         retire(&first);
         enable(&second).expect("claim after release");
     }

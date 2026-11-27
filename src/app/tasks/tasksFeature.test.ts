@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCommandRegistry } from "../../domain/commands";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
+import type { Enabling } from "../../ipc/generated/tasks/Enabling";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { HeldBoard, Landed } from "../../presentation/tasks/boardView";
+import { enablingWords } from "../../presentation/tasks/boardWords";
 import { heldAt } from "../../presentation/tasks/published.test-support";
 import { createEnableStatus } from "../enableStatus";
 import { createTasksFeature } from "./tasksFeature";
@@ -15,9 +17,9 @@ import { teamedWorkspaces } from "./testSupport";
 
 /** A promise handed out to be settled by the test — a backend call that
  * takes as long as the test says, and goes through or fails. */
-function gate(): { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } {
+function gate(): { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void } {
   let resolve!: () => void;
-  let reject!: (error: Error) => void;
+  let reject!: (error: unknown) => void;
   const promise = new Promise<void>((res, rej) => {
     resolve = () => res();
     reject = rej;
@@ -79,12 +81,12 @@ function setup() {
     announce: (landed, board) => announced.push({ landed, board }),
     status,
   });
-  const settle = async (outcome: "through" | "failed") => {
+  const settle = async (outcome: "through" | { refused: unknown }) => {
     const call = calls.find((c) => !c.settled);
     if (!call) throw new Error("no backend call waiting");
     call.settled = true;
     if (outcome === "through") call.gate.resolve();
-    else call.gate.reject(new Error("the boards refused"));
+    else call.gate.reject(outcome.refused);
     await flush();
     await flush();
   };
@@ -113,7 +115,9 @@ function setup() {
     /** Settle the oldest unsettled backend call: it goes through. */
     settleNext: () => settle("through"),
     /** The oldest unsettled backend call fails. */
-    failNext: () => settle("failed"),
+    failNext: () => settle({ refused: new Error("the boards refused") }),
+    /** The oldest unsettled backend call is refused with `thrown`. */
+    refuseNext: (thrown: unknown) => settle({ refused: thrown }),
   };
 }
 
@@ -161,6 +165,17 @@ describe("createTasksFeature", () => {
     await h.failNext();
     expect(h.feature.access.feed.on()).toBe(true);
     expect(h.registry.has("task.create")).toBe(false);
+  });
+
+  it("says a coded refusal to go on in presentation's words, and anything else in its own message", async () => {
+    const h = setup();
+    const held: Enabling = { kind: "claim", refusal: { kind: "held" } };
+    await h.setTasks(true);
+    await h.refuseNext(held);
+    expect(h.status.last()).toEqual({ desired: true, ok: false, detail: enablingWords(held) });
+    await h.setTasks(true);
+    await h.failNext();
+    expect(h.status.last()?.detail).toBe("the boards refused");
   });
 
   it("a fast Off→On registers nothing on the previous On's answer, though the feed follows every call that went through", async () => {

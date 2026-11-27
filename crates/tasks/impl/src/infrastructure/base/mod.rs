@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use serde::Serialize;
 use tokio::sync::watch;
+use ts_rs::TS;
 
 use crate::domain::machine::{Deleted, Store as Standing};
 use crate::infrastructure::store::{self as db, Applied, ChangeSet, Store, StoreError, StoreStatus, StoredBoard};
@@ -58,13 +60,19 @@ pub enum DeleteFault {
     Store(StoreError),
 }
 
-/// Why the boards could not be turned on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Why the boards could not be turned on: a code the page words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
 pub enum Enabling {
-    Claim(ClaimRefusal),
+    /// The store's root could not be claimed.
+    Claim { refusal: ClaimRefusal },
     /// The last database was still closing when the wait for it ran out.
     Closing,
-    Store(StoreError),
+    /// The database would not open.
+    Store { error: StoreError },
+    /// There is no place to keep the store: the app has no home for it.
+    NoRoot,
 }
 
 /// The base, held by the app and by every board's store port alike: a
@@ -180,11 +188,11 @@ impl Base {
         if closed.is_some_and(|closed| !closed.wait(CLOSING_PATIENCE)) {
             return Err(Enabling::Closing);
         }
-        let claimed = inner.claim.claim(&inner.root).map_err(Enabling::Claim)?;
+        let claimed = inner.claim.claim(&inner.root).map_err(|refusal| Enabling::Claim { refusal })?;
         // Damage or a newer schema is no failure to enable: the store opens
         // in the state that says so. A schema this build moves forward is
         // copied first; a copy that cannot be taken fails the enable.
-        let store = Store::open_at(&inner.root, generation).map_err(Enabling::Store)?;
+        let store = Store::open_at(&inner.root, generation).map_err(|error| Enabling::Store { error })?;
         let closed = Arc::new(Closed::default());
         let db = Arc::new(Database { store: Mutex::new(store), _claimed: claimed, _closing: Closing(Arc::clone(&closed)) });
         ticker(Arc::downgrade(inner), Arc::downgrade(&db));

@@ -16,7 +16,18 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, Channel: tauri.Ch
 
 import type { Op } from "./generated/tasks/Op";
 import type { Published } from "./generated/tasks/Published";
-import { tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+import { isEnabling, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+
+describe("the boards' refusal to go on", () => {
+  it("is told by its kind, and nothing else is taken for it", () => {
+    for (const refused of [{ kind: "claim", refusal: { kind: "held" } }, { kind: "closing" }, { kind: "store", error: { code: "busy" } }, { kind: "no-root" }]) {
+      expect([refused, isEnabling(refused)]).toEqual([refused, true]);
+    }
+    for (const other of [new Error("transport down"), "refused", null, { kind: "off" }, { code: "busy" }]) {
+      expect([other, isEnabling(other)]).toEqual([other, false]);
+    }
+  });
+});
 
 /**
  * The boards' machines' doors: each crosses under the name its Rust command
