@@ -126,7 +126,8 @@ tauri = { version = "2", features = ["test"] }
 [features]
 # The host harness: the app on Tauri's test runtime, serving the page's tests
 # over a pipe (src/harness.rs, the kd-host binary). Never part of a release.
-host-harness = ["tauri/test"]
+# `raw_value`: the pipe hands a body on as the app wrote it, key order and all.
+host-harness = ["tauri/test", "serde_json/raw_value"]
 
 [[bin]]
 name = "kd-host"
