@@ -29,24 +29,11 @@ pub enum ClaimRefusal {
     Failed { step: ClaimStep, detail: String },
 }
 
-/// What the fence is asked about a write: a workspace and, for a task on
-/// its board, the task's team.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Writer {
-    pub workspace: String,
-    pub team: Option<String>,
-}
-
-impl Writer {
-    /// A write on behalf of a workspace as a whole: what a board writes.
-    pub fn workspace(workspace: &str) -> Writer {
-        Writer { workspace: workspace.to_string(), team: None }
-    }
-}
-
 /// The lifecycle's word at a write's commit: whether what it is for is
-/// still there. Asked under the store's lock, the one a workspace's delete
-/// takes — a write already in lands before the delete and goes with it.
+/// still there — the workspace of the board it writes, and `team`, when
+/// asked about a task of that team on it. Asked under the store's lock, the
+/// one a workspace's delete takes — a write already in lands before the
+/// delete and goes with it.
 pub trait Fence: Send + Sync + 'static {
-    fn admits(&self, writer: &Writer) -> bool;
+    fn admits(&self, workspace: &str, team: Option<&str>) -> bool;
 }

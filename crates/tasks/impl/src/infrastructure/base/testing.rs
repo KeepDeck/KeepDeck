@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{lock, Base, Claim, ClaimRefusal, Claimed, Fence, Writer};
+use super::{lock, Base, Claim, ClaimRefusal, Claimed, Fence};
 
 /// One claim at a time on the root, like the kernel's lock: a second is
 /// refused while the first is held.
@@ -53,7 +53,7 @@ impl Claim for Claiming {
 pub(crate) struct Open;
 
 impl Fence for Open {
-    fn admits(&self, _: &Writer) -> bool {
+    fn admits(&self, _: &str, _: Option<&str>) -> bool {
         true
     }
 }

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, Enabling, Fence, Writer};
+use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, Enabling, Fence};
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
 use crate::forgotten::{Gate, Source};
@@ -80,8 +80,8 @@ impl Claim for RootClaim {
 pub(super) struct GateFence(pub(super) Gate);
 
 impl Fence for GateFence {
-    fn admits(&self, writer: &Writer) -> bool {
-        let source = Source { workspace: writer.workspace.clone(), team: writer.team.clone(), pane: None };
+    fn admits(&self, workspace: &str, team: Option<&str>) -> bool {
+        let source = Source { workspace: workspace.to_string(), team: team.map(str::to_string), pane: None };
         self.0.admit(&source).is_ok()
     }
 }
@@ -132,7 +132,7 @@ mod tests {
         forget.forget("team-gone");
         forget.forget("ws-gone");
         let lease = store.base().lease().unwrap();
-        let write = |change: &ChangeSet| lease.write(&fence, &Writer::workspace("ws-1"), change, 1);
+        let write = |change: &ChangeSet| lease.write(&fence, change, 1);
         assert_eq!(write(&new_board("r1", "ws-gone", None)), Err(StoreError::Forgotten), "a workspace");
         assert_eq!(write(&new_board("r2", "ws-1", Some("team-gone"))), Err(StoreError::Forgotten), "a team");
         assert_eq!((board_of(&store, "ws-1"), board_of(&store, "ws-gone")), (None, None), "nothing landed");

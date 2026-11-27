@@ -4,9 +4,9 @@
 //! while a person types, for the counter and the refusal it would get. How
 //! much a board holds is not bounded; what one field holds is.
 //!
-//! Each rule keeps what the page's own copy of the rules said, down to what
-//! JavaScript counts as a space and how it sorts: a board an earlier build's
-//! page wrote reads back here unchanged.
+//! Each rule counts a space and sorts as JavaScript does, as the boards an
+//! earlier build stored were written: such a board reads back here
+//! unchanged.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;

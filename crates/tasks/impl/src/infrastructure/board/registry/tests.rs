@@ -262,7 +262,6 @@ async fn a_board_is_opened_once_the_page_was_handed_it_and_refused_once_its_publ
 
 /// A board of `ws` the store holds but cannot read: a task in no status.
 fn unreadable(base: &Base, ws: &str) {
-    use crate::infrastructure::base::Writer;
     use crate::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
     let task = TaskWrite {
         uid: "uid-a".into(),
@@ -295,7 +294,7 @@ fn unreadable(base: &Base, ws: &str) {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.lease().unwrap().write(&Open, &Writer::workspace(ws), &ChangeSet { request_id: "r1".into(), boards: vec![board] }, base.generation()).unwrap();
+    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), boards: vec![board] }, base.generation()).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -341,15 +340,19 @@ async fn a_life_whose_publisher_broke_is_refused_its_opening_only_where_it_would
     assert_eq!(opened(&registry, "ws-1").await, Err(Unread::Unpublished));
     let board = instance(&registry, "ws-1");
     board.showing.clone().wait_for(|showing| *showing == Showing::Broke).await.unwrap();
-    // Its forget held behind a write in the store: the life stands,
+    // Its forget held behind the store's lock: the life stands,
     // forgetting, its publisher broken.
     let (inside, entered) = std::sync::mpsc::channel();
-    let (go, wait) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
     let writing = std::thread::spawn({
         let base = base.clone();
-        let holding = Holding { inside, go: Mutex::new(Some(wait)) };
-        let hold = crate::infrastructure::store::ChangeSet { request_id: "hold".into(), boards: vec![] };
-        move || base.lease()?.write(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold, base.generation())
+        move || {
+            base.with_store(|_| {
+                inside.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            })
+        }
     });
     tokio::task::block_in_place(|| entered.recv()).unwrap();
     let forgetting = tokio::spawn({
@@ -691,7 +694,7 @@ struct Holding {
 }
 
 impl Fence for Holding {
-    fn admits(&self, _: &crate::infrastructure::base::Writer) -> bool {
+    fn admits(&self, _: &str, _: Option<&str>) -> bool {
         if let Some(go) = lock(&self.go).take() {
             self.inside.send(()).unwrap();
             go.recv().unwrap();
@@ -735,12 +738,16 @@ async fn a_board_started_while_the_turn_off_waited_for_the_store_is_retired_too(
     on(&world).await;
     made(world.registry.ask("ws-1", create("a")).await);
     let (inside, entered) = std::sync::mpsc::channel();
-    let (go, wait) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
     let writing = std::thread::spawn({
         let base = world.base.clone();
-        let holding = Holding { inside, go: Mutex::new(Some(wait)) };
-        let hold = crate::infrastructure::store::ChangeSet { request_id: "hold".into(), boards: vec![] };
-        move || base.lease()?.write(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold, base.generation())
+        move || {
+            base.with_store(|_| {
+                inside.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            })
+        }
     });
     entered.recv().unwrap();
     let disabling = tokio::spawn({

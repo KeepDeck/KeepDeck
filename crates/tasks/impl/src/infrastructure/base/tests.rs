@@ -11,7 +11,7 @@ use crate::infrastructure::store::{BoardChange, TaskWrite};
 /// The boards on, with `ws-1`'s board written.
 fn written(base: &Base) {
     base.enable().unwrap();
-    base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r1", "ws-1"), 1).unwrap();
+    base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 1).unwrap();
 }
 
 fn board(request: &str, workspace: &str) -> ChangeSet {
@@ -67,7 +67,7 @@ fn a_lease_held_when_the_boards_go_off_keeps_the_database_open_for_its_write() {
     let mut later = board("r2", "ws-1");
     later.boards[0].expected_rev = 1;
     later.boards[0].tasks[0].key = None;
-    let landed = lease.write(&Open, &Writer::workspace("ws-1"), &later, 1);
+    let landed = lease.write(&Open, &later, 1);
     assert!(landed.is_ok(), "the write already on its way lands: {landed:?}");
 }
 
@@ -232,7 +232,7 @@ fn a_start_over_is_the_source_at_once_under_its_own_generation() {
     base.start_empty(5).unwrap();
     let facts = base.facts().borrow().clone();
     assert_eq!((facts.store, facts.generation), (Standing::Ready, 2));
-    assert!(base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r1", "ws-1"), 2).is_ok(), "written at once");
+    assert!(base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 2).is_ok(), "written at once");
 }
 
 /// A replacement that fails once the old file went aside has raised the
@@ -280,7 +280,7 @@ struct Holding {
 }
 
 impl Fence for Holding {
-    fn admits(&self, _: &Writer) -> bool {
+    fn admits(&self, _: &str, _: Option<&str>) -> bool {
         if let Some(go) = lock(&self.go).take() {
             self.inside.send(()).unwrap();
             go.recv().unwrap();
@@ -372,7 +372,7 @@ fn the_boards_retire_only_once_the_store_s_lock_is_free() {
     let base = Arc::new(base);
     let writing = std::thread::spawn({
         let base = Arc::clone(&base);
-        move || base.lease()?.write(&Holding { inside, go: Mutex::new(Some(wait)) }, &Writer::workspace("ws-1"), &board("r2", "ws-1"), 1)
+        move || base.lease()?.write(&Holding { inside, go: Mutex::new(Some(wait)) }, &board("r2", "ws-1"), 1)
     });
     entered.recv().unwrap();
     let retiring = std::thread::spawn({
@@ -440,27 +440,31 @@ fn every_call_refuses_while_off_and_a_panic_under_the_lock_leaves_the_store_usab
 }
 
 #[test]
-fn a_change_for_a_writer_workspace_or_team_fenced_off_is_refused_and_nothing_lands() {
+fn a_change_for_a_workspace_or_team_fenced_off_is_refused_and_nothing_lands() {
+    /// Forgets `0`: a workspace, with every team in it, or one team.
     struct Gone(&'static str);
     impl Fence for Gone {
-        fn admits(&self, writer: &Writer) -> bool {
-            ![Some(writer.workspace.as_str()), writer.team.as_deref()].contains(&Some(self.0))
+        fn admits(&self, workspace: &str, team: Option<&str>) -> bool {
+            ![Some(workspace), team].contains(&Some(self.0))
         }
     }
     let (_dir, base, _) = base();
     base.enable().unwrap();
-    let write = |fence: &dyn Fence, writer: &str, change: &ChangeSet| base.lease().unwrap().write(fence, &Writer::workspace(writer), change, 1);
-    assert_eq!(write(&Gone("ws-9"), "ws-9", &board("r1", "ws-1")), Err(StoreError::Forgotten), "the writer's own workspace");
-    assert_eq!(write(&Gone("ws-2"), "ws-1", &board("r2", "ws-2")), Err(StoreError::Forgotten), "the workspace of a board it writes");
-    assert_eq!(write(&Gone("team-1"), "ws-1", &board("r3", "ws-1")), Err(StoreError::Forgotten), "the team of a task it writes");
+    let write = |fence: &dyn Fence, change: &ChangeSet| base.lease().unwrap().write(fence, change, 1);
+    // A board whose task is of no team: only the workspace is asked about.
+    let mut teamless = board("r1", "ws-2");
+    teamless.boards[0].tasks[0].team_id = None;
+    assert_eq!(write(&Gone("ws-2"), &teamless), Err(StoreError::Forgotten), "the workspace of a board it writes");
+    assert_eq!(write(&Gone("team-1"), &board("r2", "ws-1")), Err(StoreError::Forgotten), "the team of a task it writes");
     let landed = base.with_store(|store| Ok((store.load_workspace("ws-1")?, store.load_workspace("ws-2")?))).unwrap();
     assert_eq!(landed, (None, None), "nothing landed");
-    assert!(write(&Open, "ws-1", &board("r4", "ws-1")).is_ok());
+    assert!(write(&Gone("ws-2"), &board("r3", "ws-1")).is_ok(), "another workspace forgotten fences nothing here");
     // A change that names its board only: the board's workspace is the
     // store's word, and fenced all the same.
-    let mut later = board("r5", "ws-1");
+    let mut later = board("r4", "ws-1");
     later.boards[0].workspace = None;
     later.boards[0].expected_rev = 1;
     later.boards[0].tasks[0].key = None;
-    assert_eq!(write(&Gone("ws-1"), "ws-2", &later), Err(StoreError::Forgotten));
+    later.boards[0].tasks[0].team_id = None;
+    assert_eq!(write(&Gone("ws-1"), &later), Err(StoreError::Forgotten));
 }

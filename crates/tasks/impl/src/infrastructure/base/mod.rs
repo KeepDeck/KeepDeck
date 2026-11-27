@@ -22,7 +22,7 @@ use tokio::sync::watch;
 
 use crate::domain::machine::{Deleted, Store as Standing};
 use crate::infrastructure::store::{self as db, Applied, ChangeSet, Store, StoreError, StoreStatus, StoredBoard};
-pub use ports::{Claim, ClaimRefusal, ClaimStep, Claimed, Fence, Writer};
+pub use ports::{Claim, ClaimRefusal, ClaimStep, Claimed, Fence};
 
 type StoreResult<T> = Result<T, StoreError>;
 
@@ -350,10 +350,10 @@ impl Lease {
 
     /// `change` written under `generation`, unless what it is for is fenced
     /// off.
-    pub fn write(&self, fence: &dyn Fence, writer: &Writer, change: &ChangeSet, generation: u64) -> StoreResult<Applied> {
+    pub fn write(&self, fence: &dyn Fence, change: &ChangeSet, generation: u64) -> StoreResult<Applied> {
         self.run(|store| {
             let store = store.at(generation)?;
-            admitted(store, fence, writer, change)?;
+            admitted(store, fence, change)?;
             store.apply(change)
         })
     }
@@ -389,24 +389,21 @@ fn publish(inner: &Inner, store: &mut Store) {
     });
 }
 
-/// The fence's questions about one change: the writer, the workspace of
-/// each board it writes — the store's word once the board exists — and the
-/// team of each task on one.
-fn admitted(store: &mut Store, fence: &dyn Fence, writer: &Writer, change: &ChangeSet) -> StoreResult<()> {
-    if !fence.admits(writer) {
-        return Err(StoreError::Forgotten);
-    }
+/// The fence's questions about one change: the workspace of each board it
+/// writes — the store's word once the board exists — and the team of each
+/// task on one.
+fn admitted(store: &mut Store, fence: &dyn Fence, change: &ChangeSet) -> StoreResult<()> {
     for board in &change.boards {
         let workspace = match &board.workspace {
             Some(workspace) => Some(workspace.clone()),
             None => store.workspace_of(&board.board)?,
         };
         let Some(workspace) = workspace else { continue };
-        if !fence.admits(&Writer::workspace(&workspace)) {
+        if !fence.admits(&workspace, None) {
             return Err(StoreError::Forgotten);
         }
-        for team in board.tasks.iter().filter_map(|task| task.team_id.clone()) {
-            if !fence.admits(&Writer { workspace: workspace.clone(), team: Some(team) }) {
+        for team in board.tasks.iter().filter_map(|task| task.team_id.as_deref()) {
+            if !fence.admits(&workspace, Some(team)) {
                 return Err(StoreError::Forgotten);
             }
         }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::wire;
 use crate::domain::machine::{BoardStore, BoardWrite, Deleted, DropFault, LoadFault, Read, WriteOutcome, WriteRefusal};
-use crate::infrastructure::base::{Base, ClaimRefusal, DeleteFault, Fence, Lease, Writer};
+use crate::infrastructure::base::{Base, ClaimRefusal, DeleteFault, Fence, Lease};
 use crate::infrastructure::store::{Applied, BoardRev, StoreError};
 
 pub struct StorePort {
@@ -43,7 +43,7 @@ impl BoardStore for StorePort {
 
     fn write(&self, ws: &str, write: &BoardWrite) -> WriteOutcome {
         let Some(lease) = &self.lease else { return WriteOutcome::Refused(WriteRefusal::Off) };
-        match lease.write(self.fence.as_ref(), &Writer::workspace(ws), &wire::change_set(ws, write), write.generation) {
+        match lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation) {
             Ok(Applied::Applied { revs } | Applied::AlreadyApplied { revs }) => WriteOutcome::Applied { store_rev: rev_of(&revs, &write.board) },
             Err(error) => write_refused(error),
         }
