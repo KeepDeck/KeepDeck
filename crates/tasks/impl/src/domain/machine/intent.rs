@@ -225,7 +225,11 @@ pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Resu
 /// `op` decided on `board` as `actor` asks, at `at`, the task's team's role
 /// addresses being `roster` and the workspace's live teams `teams` — or why
 /// not. A batch of changes is decided on a copy, each change on the board
-/// the one before it left, and the board is taken only when every one passed.
+/// the one before it left, and the board is taken only when every one
+/// passed. A move of the status comes after every other change of the
+/// batch, whatever order it was asked in: the task goes under its epic, or
+/// gets its blockers, before it is moved — so a task is closed first, in a
+/// call of its own, to go under a closed epic.
 pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, actor: &Actor, roster: &[String], at: i64) -> Result<Decided, Refusal> {
     let ctx = Context { roster, at };
     let mut next = board.clone();
@@ -233,7 +237,8 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
     match op {
         Op::Change { id, changes } => {
             let mut task = found(id)?;
-            for change in changes {
+            let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
+            for change in rest.into_iter().chain(moves) {
                 task = transition(&mut next, &task, change, actor, ctx)?;
             }
             Ok(decided(board, next, vec![task], Vec::new()))

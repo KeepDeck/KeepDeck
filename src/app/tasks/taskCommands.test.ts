@@ -206,7 +206,7 @@ describe("the writes", () => {
     expect(handed).toMatchObject({ team: "web", note: handedNote("web", "task-1", "impl-1") });
   });
 
-  it("change a task in the order the board applies it — its epic before its status — and name what the board says changed", async () => {
+  it("change a task as the call names each field, and name what the board says changed", async () => {
     const { run, calls } = setup();
     const answer = await run(
       "task.update",

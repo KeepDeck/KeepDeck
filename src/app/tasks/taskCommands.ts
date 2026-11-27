@@ -523,7 +523,8 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
-      // In this order: the epic before the status, as the board applies it.
+      // The board applies a status move after the rest of the batch,
+      // whatever order the changes come in.
       const changes: TaskChange[] = [];
       const assignee = str(args, "assignee");
       if (assignee !== undefined) changes.push({ kind: "assign", assignee: assignee === "pool" ? null : assignee });

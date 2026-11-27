@@ -1464,3 +1464,19 @@ fn a_retiring_board_waits_out_a_store_that_takes_no_write_until_its_facts_say_it
     let (state, _) = store_facts(&state, Store::Damaged, 1);
     assert_eq!(retiring(&state).1.map(|checkout| checkout.exit), Some(Exit::GivingUp), "lastingly read-only");
 }
+
+#[test]
+fn a_move_of_the_status_comes_after_every_other_change_of_its_batch_whatever_order_it_was_asked_in() {
+    // An open task, and an epic already closed.
+    let b = board(vec![task("task-1"), Task { status: TaskStatus::Done, ..epic("task-2") }], vec![]);
+    let batch = |changes: Vec<TaskChange>| Op::Change { id: "task-1".into(), changes };
+    let close = TaskChange::Status { to: TaskStatus::Cancelled };
+    let under = TaskChange::Parent { to: Some("task-2".into()) };
+    // Asked as close-then-put-under, it is put under first: open work enters
+    // no closed epic.
+    let asked = intent::decide(&b, None, &batch(vec![close.clone(), under.clone()]), &lead(), &roster(), 1_000);
+    assert_eq!(asked.err(), Some(Refusal::Task(TaskRefusal::ClosedEpic { id: "task-2".into() })));
+    // Closed in a call of its own first, it goes under the closed epic.
+    let closed = intent::decide(&b, None, &batch(vec![close]), &lead(), &roster(), 1_000).expect("closed");
+    assert!(intent::decide(&closed.board, None, &batch(vec![under]), &lead(), &roster(), 2_000).is_ok());
+}
