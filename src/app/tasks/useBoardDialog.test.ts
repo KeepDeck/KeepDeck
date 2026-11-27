@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import { emptyDraft } from "../../presentation/tasks/formDraft";
 import { heldAt } from "../../presentation/tasks/published.test-support";
 import { refusalWords } from "../../presentation/tasks/refusalWords";
+import { savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
@@ -61,6 +62,8 @@ let host: HTMLDivElement;
 let root: Root;
 let shown: BoardDialog | null;
 let focus: string | null;
+/** Every frame the hook rendered: its open task and that task's brief. */
+let frames: { id: string | null; body: string | null }[];
 
 beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
@@ -68,6 +71,7 @@ beforeEach(() => {
   root = createRoot(host);
   shown = null;
   focus = null;
+  frames = [];
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -102,6 +106,8 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied()) {
       },
       task: (_ws, id, read) => {
         reads.push({ id, read });
+        // Every picker is offered task-2, whatever it is.
+        if (read.kind === "candidates") return Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "candidates", candidates: ["task-2"] } });
         if (read.kind !== "details") return new Promise(() => {});
         const task = details.find((one) => one.life === 1 && one.version === 9 && one.task.id === id)?.task;
         return task ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "details", task } }) : new Promise(() => {});
@@ -110,6 +116,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied()) {
     warn,
   };
   const workspace = teamedWorkspaces()[0];
+  const onClose = vi.fn();
   function Probe() {
     shown = useBoardDialog(
       access,
@@ -120,17 +127,26 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied()) {
         focus = id;
         render();
       },
-      vi.fn(),
+      onClose,
       1_000,
       artifactReads,
       { folded: [], onChange: vi.fn() },
     );
+    frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null });
     return null;
   }
   const render = () => act(() => root.render(createElement(Probe)));
   const send = (message: Published) => act(() => channel.send?.(message));
   render();
-  return { feed, send, opens, intents, reads, warn, render };
+  return { feed, send, opens, intents, reads, warn, render, onClose };
+}
+
+/** The Board shown at 1@9, its saving owed for the store being busy. */
+function owedAt9(): Published {
+  const message = shownAt(1, 9);
+  if (message.kind !== "board" || message.stage.kind !== "ready") throw new Error("a ready board at 1@9");
+  const saving = { kind: "owed" as const, fault: { code: "busy" as const }, store: null, retrying: true };
+  return { ...message, stage: { ...message.stage, board: { ...message.stage.board, saving } } };
 }
 
 const dialog = (): BoardDialog => {
@@ -236,6 +252,110 @@ describe("the board dialog over the feed", () => {
     const body = details.find((one) => one.life === 1 && one.version === 9 && one.task.id === "task-1")?.task.body;
     expect(dialog().detail?.id).toBe("task-1");
     expect(JSON.stringify(dialog().detail)).toContain(JSON.stringify(body).slice(1, -1));
+  });
+
+  it("never shows one task's details on another's panel, not for a frame", async () => {
+    focus = "task-1";
+    const { feed, send, render } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    render();
+    await settle();
+    expect(dialog().detail?.body).toBe("Two pages.");
+    focus = "task-2";
+    render();
+    await settle();
+    expect(frames.filter((frame) => frame.id === "task-2" && frame.body === "Two pages.")).toEqual([]);
+    expect(dialog().detail?.id).toBe("task-2");
+  });
+
+  it("offers each picker what the board answered it", async () => {
+    focus = "task-1";
+    const { feed, send, render } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    render();
+    await settle();
+    const offered = dialog().detail?.palette("blocked-by").sections.flatMap((section) => section.items.map((item) => item.value));
+    expect(offered).toEqual(["task-2"]);
+  });
+
+  it("says the boards are off over a board the feed still holds, and climbs to it once they are on", () => {
+    const { feed, send } = mounted();
+    send(shownAt(1, 9));
+    expect(dialog().ladder).toEqual({ kind: "loading" });
+    act(() => feed.switched(true));
+    expect(dialog().ladder).toEqual({ kind: "board" });
+  });
+
+  it("says what the board owes its store, from the board it holds", () => {
+    const { feed, send } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    expect(dialog().unsaved).toBeNull();
+    send(owedAt9());
+    const board = owedAt9();
+    expect(dialog().unsaved).toBe(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : "");
+    expect(dialog().unsaved).not.toBeNull();
+  });
+
+  it("sends each act's change as the board takes it", async () => {
+    const { feed, send, intents } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    await act(async () => {
+      dialog().link("task-1", "task-2", "blocked-by");
+      dialog().link("task-1", "task-2", "blocks");
+      dialog().assign("task-1", "");
+      dialog().setParent("task-1", "");
+      await dialog().addLabel("task-1", "docs");
+    });
+    expect(intents.map((one) => one.op)).toEqual([
+      { kind: "change", id: "task-1", changes: [{ kind: "addBlocker", id: "task-2" }] },
+      { kind: "change", id: "task-2", changes: [{ kind: "addBlocker", id: "task-1" }] },
+      { kind: "change", id: "task-1", changes: [{ kind: "assign", assignee: null }] },
+      { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
+      { kind: "change", id: "task-1", changes: [{ kind: "addLabel", label: "docs" }] },
+    ]);
+  });
+
+  it("folds a status group in the person's settings", () => {
+    const { feed, send } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    expect(settingsStore.current?.tasksBoard.list.folded).not.toContain("todo");
+    act(() => dialog().fold("todo"));
+    expect(settingsStore.current?.tasksBoard.list.folded).toContain("todo");
+  });
+
+  it("shows the team of the task it is on, and offers that team's people", () => {
+    focus = "task-3";
+    const { feed, send, render } = mounted();
+    act(() => feed.switched(true));
+    // Life 2 at 14: task-3 was handed to web.
+    send(shownAt(2, 14));
+    render();
+    expect(dialog().teamId).toBe("team-2");
+    focus = null;
+    render();
+    expect(dialog().teamId).toBe("team-1");
+    expect(JSON.stringify(dialog().form)).toContain("impl-2");
+  });
+
+  it("opens a row clicked and puts it away clicked again; Escape peels the panel, then closes the dialog", () => {
+    const { feed, send, onClose } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    expect(focus).toBe("task-1");
+    act(() => dialog().select("task-1"));
+    expect(focus).toBeNull();
+    act(() => dialog().select("task-1"));
+    act(() => dialog().escape());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(focus).toBeNull();
+    act(() => dialog().escape());
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("says an intent whose door threw as one that may have been done, and logs why", async () => {

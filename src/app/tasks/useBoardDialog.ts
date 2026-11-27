@@ -10,7 +10,7 @@
  * the board, until the switch puts the dialog on this one. The recovery of
  * an unusable store is not here: it is the store's, and the switch wires it.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
@@ -87,7 +87,7 @@ type Applied = Extract<Asked, { kind: "applied" }>;
 /** The task open on the board of `ws`, followed by uid: opened when one is,
  * closed when another is or none, and read again at each change of it. */
 function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string; id: string } | null): OpenTask | null {
-  const [open, setOpen] = useState<OpenTask | null>(null);
+  const [open, setOpen] = useState<{ ws: string; uid: string; task: OpenTask } | null>(null);
   const [, setRead] = useState(0);
   // Followed by uid: a key the task is given later is the open task's to
   // follow, not a reason to open it again — the key it is opened under is
@@ -97,18 +97,22 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
     key.current = task?.id ?? null;
   });
   const uid = task?.uid ?? null;
+  const { feed, warn } = access;
+  const read = access.doors.task;
   useEffect(() => {
     if (ws === null || uid === null || key.current === null) return;
-    const opened = openTask({ feed: access.feed, task: access.doors.task, warn: access.warn }, ws, key.current);
-    setOpen(opened);
-    const unsubscribe = opened.subscribe(() => setRead((read) => read + 1));
+    const opened = openTask({ feed, task: read, warn }, ws, key.current);
+    setOpen({ ws, uid, task: opened });
+    const unsubscribe = opened.subscribe(() => setRead((n) => n + 1));
     return () => {
       unsubscribe();
       opened.close();
-      setOpen((now) => (now === opened ? null : now));
+      setOpen((now) => (now?.task === opened ? null : now));
     };
-  }, [access, ws, uid]);
-  return open;
+  }, [feed, read, warn, ws, uid]);
+  // Until its effect opens the task asked for now, the one opened before
+  // is another task's: nothing of it is handed out.
+  return open !== null && open.ws === ws && open.uid === uid ? open.task : null;
 }
 
 export function useBoardDialog(
@@ -154,7 +158,8 @@ export function useBoardDialog(
     chosenTeam,
     focused?.head.teamId ?? null,
   );
-  useEffect(() => {
+  // Taken before anything the page shows can be acted on.
+  useLayoutEffect(() => {
     onScreen.current = teamId;
   });
   const caller = useMemo(() => (workspace && teamId !== null ? personCaller(workspace, teamId) : null), [workspace, teamId]);
@@ -262,6 +267,8 @@ export function useBoardDialog(
     /** Released over a status group. */
     dropOn: (status: TaskStatus | null) => rowDrag.drop(status),
     listItems,
+    /** A status group folded or unfolded; with no board held there is no
+     * list, and nothing to fold. */
     fold: (status: TaskStatus) => {
       if (held) keepPosture((stored) => boardWithFoldIn(stored, status, held.facts.statuses));
     },

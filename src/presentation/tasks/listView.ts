@@ -95,8 +95,9 @@ export function listView(
   return layOut(tasks, legacyReading(board, now), query, folded, openId, foldedEpics);
 }
 
-/** The list's items over the board as its machine publishes it: the tasks
- * of team `teamId`, in the team's queue as the board publishes it. */
+/** The list's items over the board as its machine publishes it: `tasks`,
+ * team `teamId`'s in any order, laid out by status and, within one, by the
+ * team's queue as the board publishes it. */
 export function listViewOf(
   tasks: readonly TaskView[],
   board: HeldBoard,

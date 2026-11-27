@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { TasksAccess } from "./tasksFeature";
 import { useTasksBoardFeed } from "./useBoardState";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
@@ -113,7 +113,8 @@ export function useTasksBoard(
     chosenTeam,
     focusedTask?.teamId ?? null,
   );
-  useEffect(() => {
+  // Taken before anything the page shows can be acted on.
+  useLayoutEffect(() => {
     onScreen.current = teamId;
   });
   const query = queryOn(screen, teamId);
