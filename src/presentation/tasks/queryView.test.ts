@@ -22,7 +22,7 @@ describe("the order within a status, as the board publishes it", () => {
     expect(closed.sort(compareViewsInStatus("done", open, queue)).map((view) => view.head.id)).toEqual(["task-4", "task-5", "task-1"]);
   });
 
-  it("filters a published task by its labels as it does the page's own", () => {
+  it("filters a published task by its labels", () => {
     const { snapshot } = heldAt(1, 12 - 1);
     const labelled = snapshot.tasks.find((view) => view.head.labels.includes("docs"));
     expect(labelled && matchesQuery(labelled.head, { label: "docs" })).toBe(true);

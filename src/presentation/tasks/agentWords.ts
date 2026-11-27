@@ -1,8 +1,8 @@
 /**
  * The words the board's commands say to an agent beside a write's answer:
  * where a task landed and who is told — the board tells nobody — what a
- * copy left at its default, and a write not saved yet. One home, so the
- * commands over either board say the same.
+ * copy left at its default, and a write not saved yet. One home, so every
+ * command says them the same.
  */
 import type { NotCarried } from "../../ipc/generated/tasks/NotCarried";
 
