@@ -85,7 +85,6 @@ import {
   tasksSubscribe,
   tasksTask,
 } from "../ipc/tasks";
-import type { BoardAccess } from "./tasks/useBoardDialog";
 import { createPaneAttribution } from "./paneAttribution";
 import { createPluginDeckBridge } from "./pluginDeckBridge";
 import { createPluginManager, type BuiltinPlugins } from "./pluginManager";
@@ -296,24 +295,15 @@ export function createAppRuntime(
   ];
   reconcileArtifactCommands();
   // Tasks: the whole feature on the page — its enable policy, the feed of
-  // the boards, the task_* commands, the human's notifications — as one
-  // owner; only its ports are bound here. The boards are their machines'.
+  // the boards and the doors to them, the task_* commands, the human's
+  // notifications — as one owner; only its ports are bound here, each once.
+  // The boards are their machines', and so is whether a caller is closing.
   const tasks = createTasksFeature({
     registry,
     workspaces: () => deckStore.getSnapshot().workspaces,
-    // The agents' commands ask the boards' machines; whether the caller is
-    // being closed is theirs to judge.
-    doors: { read: tasksRead, find: tasksFind, intent: tasksIntent },
-    channel: { subscribe: tasksSubscribe, open: tasksOpen, warn: (message) => log.warn("web:tasks", message) },
-    settings: { tasks: () => getSettings()?.tasks ?? null, subscribe: subscribeSettings },
-    socket: { up: () => mcp.service.status().socket !== null, subscribe: mcp.service.subscribe },
-    boards: { enable: tasksEnable, disable: tasksDisable },
-    announce: (landed, board) => announceLanded(landed, board, { workspaces: () => deckStore.getSnapshot().workspaces }),
-    status: tasksEnableStatus,
-  });
-  const boardAccess: BoardAccess = {
-    feed: tasks.feed,
     doors: {
+      read: tasksRead,
+      find: tasksFind,
       intent: tasksIntent,
       task: tasksTask,
       measure: tasksMeasure,
@@ -321,8 +311,13 @@ export function createAppRuntime(
       restoreBackup: tasksRestoreBackup,
       startEmpty: tasksStartEmpty,
     },
-    warn: (message) => log.warn("web:tasks", message),
-  };
+    channel: { subscribe: tasksSubscribe, open: tasksOpen, warn: (message) => log.warn("web:tasks", message) },
+    settings: { tasks: () => getSettings()?.tasks ?? null, subscribe: subscribeSettings },
+    socket: { up: () => mcp.service.status().socket !== null, subscribe: mcp.service.subscribe },
+    boards: { enable: tasksEnable, disable: tasksDisable },
+    announce: (landed, board) => announceLanded(landed, board, { workspaces: () => deckStore.getSnapshot().workspaces }),
+    status: tasksEnableStatus,
+  });
   const journalPersistence = createJournalPersistence(
     deckStore,
     deckPersistence,
@@ -747,7 +742,7 @@ export function createAppRuntime(
     /** The boards as the page holds them, and the doors a person's
      * surfaces ask them through — one object for the page's life, so a
      * surface's effects over it run once. */
-    tasks: boardAccess,
+    tasks: tasks.access,
     // The "+ Team" and "Add member" doors as one owner: what a confirmed
     // dialog does, with the orchestrator's landings behind it.
     agentDoors: createAgentDoors({

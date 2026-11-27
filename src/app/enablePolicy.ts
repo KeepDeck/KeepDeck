@@ -40,10 +40,10 @@ export interface EnableTransition {
 }
 
 export interface EnablePolicy {
-  /** Reconcile again now — for a feature whose failed transition has a
-   * signal of its own to retry on (a board that has since been saved),
-   * not only the next settings event. A no-op while nothing failed. */
-  retry(): void;
+  /** Whether a call is queued or under way. Read in a report: false only
+   * when no later call was queued behind the one reported — its answer
+   * stands for the setting's value now. */
+  pending(): boolean;
   dispose(): void;
 }
 
@@ -65,6 +65,8 @@ export function createEnablePolicy(
 ): EnablePolicy {
   let applied: boolean | null = null;
   let epoch = 0;
+  /** The last call that has answered. */
+  let settled = 0;
   let disposed = false;
   let chain: Promise<void> = Promise.resolve();
 
@@ -87,12 +89,14 @@ export function createEnablePolicy(
     chain = chain.then(async () => {
       try {
         const value = await (desired ? transport.enable() : transport.disable());
+        settled = call;
         deliver({
           desired,
           ok: true,
           detail: desired ? (options.successDetail?.(value) ?? null) : null,
         });
       } catch (e) {
+        settled = call;
         const detail = errorMessage(e);
         log.warn(
           options.target,
@@ -108,7 +112,7 @@ export function createEnablePolicy(
   reconcile();
 
   return {
-    retry: reconcile,
+    pending: () => settled !== epoch,
     dispose() {
       disposed = true;
       unsubscribe();

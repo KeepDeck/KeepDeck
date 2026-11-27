@@ -51,7 +51,7 @@ function setup() {
     registry,
     workspaces: teamedWorkspaces,
     // What the commands ask is not this owner's to test: only when they exist.
-    doors: { read: unasked, find: unasked, intent: unasked },
+    doors: { read: unasked, find: unasked, intent: unasked, task: unasked, measure: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     channel: {
       subscribe: (onPublished) => {
         channel.subscribed += 1;
@@ -123,26 +123,26 @@ describe("createTasksFeature", () => {
   it("subscribes once for the page's life, turns the feed on once the boards answered, and the commands only with the socket", async () => {
     const h = setup();
     expect(h.channel.subscribed).toBe(1);
-    expect(h.feature.feed.on()).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     await h.setTasks(true);
     expect(kinds(h)).toEqual(["enable"]);
-    expect(h.feature.feed.on()).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     expect(h.registry.has("task.create")).toBe(false);
     await h.settleNext();
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     expect(h.registry.has("task.create")).toBe(true);
     h.setSocket(false);
     expect(h.registry.has("task.create")).toBe(false);
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     h.setSocket(true);
     expect(h.registry.has("task.create")).toBe(true);
     // Off takes the commands down at once; the feed goes off once the
     // boards have let go.
     await h.setTasks(false);
     expect(h.registry.has("task.create")).toBe(false);
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     await h.settleNext();
-    expect(h.feature.feed.on()).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     expect(h.channel.subscribed).toBe(1);
   });
 
@@ -150,16 +150,16 @@ describe("createTasksFeature", () => {
     const h = setup();
     await h.setTasks(true);
     await h.failNext();
-    expect(h.feature.feed.on()).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     expect(h.registry.has("task.create")).toBe(false);
     expect(h.status.last()).toMatchObject({ desired: true, ok: false });
     // The next settings event tries again.
     await h.setTasks(true);
     await h.settleNext();
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     await h.setTasks(false);
     await h.failNext();
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     expect(h.registry.has("task.create")).toBe(false);
   });
 
@@ -172,11 +172,11 @@ describe("createTasksFeature", () => {
     expect(kinds(h)).toEqual(["enable", "disable"]);
     expect(h.registry.has("task.create")).toBe(false);
     await h.settleNext(); // the disable lands — for the old value
-    expect(h.feature.feed.on()).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     expect(h.registry.has("task.create")).toBe(false);
     expect(kinds(h)).toEqual(["enable", "disable", "enable"]);
     await h.settleNext(); // the enable for THIS value lands
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     expect(h.registry.has("task.create")).toBe(true);
   });
 
@@ -199,13 +199,13 @@ describe("createTasksFeature", () => {
     expect(kinds(h)).toEqual(["enable"]);
     await h.settleNext(); // enable #1 lands — for generation 1, not this one
     expect(h.registry.has("task.create")).toBe(false);
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
     await h.settleNext(); // the disable lands — generation 2
     expect(h.registry.has("task.create")).toBe(false);
-    expect(h.feature.feed.on()).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     await h.settleNext(); // enable #3 — this generation's
     expect(h.registry.has("task.create")).toBe(true);
-    expect(h.feature.feed.on()).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
   });
 
   it("On, Off, On in one turn: the first enable carries the first generation and its answer registers nothing", async () => {
