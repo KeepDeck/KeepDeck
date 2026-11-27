@@ -1,15 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { TasksAccess } from "./tasksFeature";
 import { useTasksBoardFeed } from "./useBoardState";
-import { artifactChanges } from "../artifacts/changes";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
-
-import { isTypingTarget } from "../../ui/typingTarget";
 import { refusalOf, tasksEnableStatus } from "./enableStatus";
 import { readyBoard, type TaskProblem } from "./tasksService";
-import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
-import { DEFAULT_SETTINGS, type TasksBoardSettings } from "../../domain/settings";
 import { refusalText } from "./refusalText";
 import { teamsOf, type Workspace } from "../../domain/deck";
 import {
@@ -30,26 +25,14 @@ import {
   type TaskStatus,
 } from "../../domain/tasks";
 import {
-  IDLE,
-  armRow,
   assigneeOf,
   pickedOrNone,
-  boardFolded,
   boardWithFold,
   epicFoldsAfter,
   rowInFlight,
-  dragOutlived,
   taskOnScreen,
-  escapeDrag,
   listView,
-  rowStepOf,
-  stepRow,
-  clickDisbelieved,
-  initialScreen,
-  moveRow,
   newTaskFormView,
-  releaseRow,
-  screenReducer,
   taskDetailView,
   tasksLadder,
   teamOnScreen,
@@ -59,20 +42,24 @@ import {
   queryToolbarView,
   findsNothing,
   queryOn,
-  walksRows,
   wideView,
-  type ArtifactRef,
   type RowGrip,
-  type DragState,
-  type ScreenAction,
 } from "../../presentation/tasks";
 import { errorMessage } from "@keepdeck/plugin-api";
+import {
+  useBoardError,
+  useBoardPosture,
+  useBoardScreen,
+  useOneCopy,
+  useRowDrag,
+  useRowWalk,
+  useTaskArtifacts,
+  type EpicFolds,
+} from "./boardDialogParts";
 
 export type { TasksAccess } from "./tasksFeature";
-
 export type { RowGrip } from "../../presentation/tasks";
-
-
+export type { EpicFolds } from "./boardDialogParts";
 
 /**
  * The dialog's machine: which team, what is selected, the form,
@@ -82,13 +69,6 @@ export type { RowGrip } from "../../presentation/tasks";
  * `focus`/`onFocus` are the modal router's: a notification opens the
  * dialog on a task through the same seam a click selects one.
  */
-/** The epics folded on the workspace's board — the workspace's view, kept
- * by the deck — and the write of a new list (`epicFoldsAfter`'s). */
-export interface EpicFolds {
-  folded: readonly string[];
-  onChange(uids: readonly string[]): void;
-}
-
 export function useTasksBoard(
   access: TasksAccess,
   workspace: Workspace | null,
@@ -111,90 +91,15 @@ export function useTasksBoard(
     useSyncExternalStore(tasksEnableStatus.subscribe, tasksEnableStatus.last, tasksEnableStatus.last),
   );
   const teams = workspace ? teamsOf(workspace) : [];
-  // The screen's state is ONE value and every transition is the
-  // presentation machine's; this hook applies what it answers. A ref
-  // mirrors it so a sequence of actions within one event sees its own
-  // effects, and no decision runs inside a React updater.
-  const [screen, setScreen] = useState(() => initialScreen(stageTeam));
-  const screenRef = useRef(screen);
-  // The team the board resolved on the last render — what the person was
-  // looking at when they acted, and what the machine pins as their choice.
-  const teamIdRef = useRef<string | null>(null);
-  const run = useCallback(
-    (action: ScreenAction) => {
-      const outcome = screenReducer(screenRef.current, action, teamIdRef.current);
-      screenRef.current = outcome.state;
-      setScreen(outcome.state);
-      if (outcome.focus !== undefined) onFocus(outcome.focus);
-      if (outcome.closeDialog) onClose();
-      return outcome;
-    },
-    [onFocus, onClose],
-  );
+  const { screen, run, onScreen } = useBoardScreen(stageTeam, onFocus, onClose);
   const { chosenTeam, composing, hover } = screen;
   /** The way out an unusable database offers, or null. */
   const offer = restoreView(service?.recovery() ?? null, now);
-  /** The workspace's artifacts, for the open task's attachments. Read
-   * when a task is open and re-read when the registry changes; empty
-   * (never an error) when the artifacts feature is off. */
-  const [artifacts, setArtifacts] = useState<{ ws: string; list: ArtifactRef[] } | null>(null);
-  const artifactRevision = useSyncExternalStore(
-    artifactChanges.subscribe,
-    artifactChanges.revision,
-    artifactChanges.revision,
-  );
-  useEffect(() => {
-    if (workspaceId === null || focus === null) return;
-    let live = true;
-    void artifactReads
-      .list({ workspaceId })
-      .then((rows) => {
-        if (live) setArtifacts({ ws: workspaceId, list: rows.map((row) => ({ id: row.id, title: row.title })) });
-      })
-      .catch(() => {
-        if (live) setArtifacts({ ws: workspaceId, list: [] });
-      });
-    return () => {
-      live = false;
-    };
-  }, [artifactReads, workspaceId, focus, artifactRevision]);
-  const knownArtifacts = artifacts !== null && artifacts.ws === workspaceId ? artifacts.list : [];
-  // Pointer events, not HTML5 drag: the webview hands the deck no native
-  // drags (the OS drop router owns them), so a row is dragged the way a
-  // pane is. What a press, a move and a release DO is the presentation
-  // machine's (`rowDrag`); this hook feeds it pointer facts. The ref is
-  // the state read by handlers — never a React updater, which StrictMode
-  // runs twice and which must not perform IO.
-  const [drag, setDrag] = useState<DragState>(IDLE);
-  const dragRef = useRef<DragState>(IDLE);
-  const updateDrag = useCallback((next: DragState) => {
-    dragRef.current = next;
-    setDrag(next);
-  }, []);
-  const dragEndedAt = useRef<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // A copy on its way: the ref answers a second press at once, the state
-  // shows the Duplicate control as busy.
-  const duplicating = useRef(false);
-  const [copying, setCopying] = useState(false);
-  // The board's posture — the list's folded groups — is a setting, kept across
-  // openings and launches (user); every change reads the latest stored
-  // posture, so a change that lands later never writes back a stale one.
-  const posture = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
-  const settingsNow = useSettingsNow();
-  const updateSettings = useSettingsWrite();
+  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus);
+  const { error, setError, write: say } = useBoardError();
+  const { copying, copy } = useOneCopy();
+  const { folded, foldedEpics, folds, keepPosture } = useBoardPosture(epicFolds);
   const openArtifactAt = useArtifactOpener();
-  const folded = useMemo(() => boardFolded(posture), [posture]);
-  // The folded epics are the workspace's view — they come and go with its
-  // board, which app-wide settings cannot follow.
-  const foldedEpics = useMemo(() => new Set(epicFolds.folded), [epicFolds.folded]);
-  // The person's folds, of groups and of epics, as ONE token: the list
-  // eases a change of it, and only that (VirtualList easeKey).
-  const folds = useMemo(() => ({ groups: folded, epics: foldedEpics }), [folded, foldedEpics]);
-  const keepPosture = (change: (stored: TasksBoardSettings) => TasksBoardSettings | null) => {
-    const next = change((settingsNow() ?? DEFAULT_SETTINGS).tasksBoard);
-    if (next !== null) updateSettings({ tasksBoard: next });
-  };
 
   const board = readyBoard(state);
   const unsaved = boardBanner({
@@ -208,7 +113,9 @@ export function useTasksBoard(
     chosenTeam,
     focusedTask?.teamId ?? null,
   );
-  teamIdRef.current = teamId;
+  useEffect(() => {
+    onScreen.current = teamId;
+  });
   const query = queryOn(screen, teamId);
   const teamTasks = useMemo(
     () => (board && teamId !== null ? tasksOfTeam(board, teamId) : []),
@@ -244,30 +151,35 @@ export function useTasksBoard(
   }
   const roster = rosterCache.current.roster;
 
-  // The release itself is defined below (it needs the write helpers); the
-  // window listener reads the latest one through a ref.
-  const releaseRef = useRef<(over: TaskStatus | null) => void>(() => {});
-  // The drag's window listeners live only while a row is pressed or in
-  // flight; they read the board and the roster, so they come after both.
-  useEffect(() => {
-    if (drag.kind === "idle") return;
-    const targetsOf = (id: string) => {
-      const task = taskOnScreen(board, id, teamId);
-      return board && task ? new Set(reachableStatuses(task, USER_ACTOR, { board, roster, at: now })) : null;
-    };
-    const onMove = (event: PointerEvent) => updateDrag(moveRow(dragRef.current, event.clientX, event.clientY, targetsOf));
-    // A release anywhere ends the drag; a group's own release handler
-    // (the drop) runs first, in the bubble phase before the window's.
-    const onUp = () => releaseRef.current(null);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, [drag.kind, board, roster, now, teamId, updateDrag]);
+  const write = useCallback(
+    (work: () => Promise<{ ok: true } | { ok: false; refusal: TaskProblem }>) =>
+      say(async () => {
+        const result = await work();
+        return result.ok ? result : { ok: false, words: refusalText(result.refusal) };
+      }),
+    [say],
+  );
+
+  /** A change through the owner as the user; whether it was accepted. */
+  const apply = useCallback(
+    (taskId: string, changes: TaskChange[]): Promise<boolean> => {
+      if (!service || workspaceId === null) return Promise.resolve(false);
+      return write(() => service.apply(workspaceId, taskId, changes, USER_ACTOR));
+    },
+    [service, workspaceId, write],
+  );
+
+  const rowDrag = useRowDrag(
+    {
+      targetsOf: (id) => {
+        const task = taskOnScreen(board, id, teamId);
+        return board && task ? new Set(reachableStatuses(task, USER_ACTOR, { board, roster, at: now })) : null;
+      },
+      inFlightOf: (drag) => rowInFlight(drag, board, teamId, now, foldedEpics),
+      move: (id, to) => void apply(id, [{ kind: "status", to }]),
+    },
+    run,
+  );
 
   const ladder = tasksLadder({
     workspaceId,
@@ -290,76 +202,8 @@ export function useTasksBoard(
   );
   const filters = queryToolbarView(query);
   const nothingFound = findsNothing(teamTasks, query);
-  const inFlight = rowInFlight(drag, board, teamId, now, foldedEpics);
-  // The task in flight left the board on screen: the drag has nothing to drop.
-  useEffect(() => {
-    const ended = dragOutlived(dragRef.current, inFlight);
-    if (ended === null) return;
-    updateDrag(ended);
-    run({ type: "hover", status: null, dragging: false });
-  }, [inFlight, updateDrag, run]);
-
-  // J / K walk the list's rows, the open task following — never while a
-  // field has the keys (a comment, a label being typed).
-  const walks = walksRows(screen);
-  useEffect(() => {
-    if (!walks) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const step = rowStepOf({
-        key: event.key,
-        metaKey: event.metaKey,
-        ctrlKey: event.ctrlKey,
-        altKey: event.altKey,
-        inField: isTypingTarget(event.target),
-      });
-      if (step === null) return;
-      const next = stepRow(listItems, openId, step);
-      if (next === null) return;
-      event.preventDefault();
-      run({ type: "row", id: next, open: null });
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [walks, listItems, openId, run]);
+  useRowWalk(screen, listItems, openId, run);
   const form = newTaskFormView(roster, board, teamId, screen.composeEpic);
-
-  /** The pointer was released over `over` (a status group, or nothing). One
-   * release is one outcome: decided from the ref, applied once, here. */
-  const release = (over: TaskStatus | null) => {
-    const outcome = releaseRow(dragRef.current, over);
-    updateDrag(outcome.state);
-    if (outcome.dragged) dragEndedAt.current = Date.now();
-    const move = outcome.move;
-    if (move) {
-      // The group it goes into keeps its fold: the person's own act, never
-      // a drop's (user) — a folded one counts the task in its heading.
-      void apply(move.id, [{ kind: "status", to: move.to }]);
-    }
-    run({ type: "hover", status: null, dragging: false });
-  };
-  releaseRef.current = release;
-
-  const write = useCallback(
-    async (work: () => Promise<{ ok: true } | { ok: false; refusal: TaskProblem }>) => {
-      const result = await work();
-      if (result.ok) {
-        setError(null);
-        return true;
-      }
-      setError(refusalText(result.refusal));
-      return false;
-    },
-    [],
-  );
-
-  /** A change through the owner as the user; whether it was accepted. */
-  const apply = useCallback(
-    (taskId: string, changes: TaskChange[]): Promise<boolean> => {
-      if (!service || workspaceId === null) return Promise.resolve(false);
-      return write(() => service.apply(workspaceId, taskId, changes, USER_ACTOR));
-    },
-    [service, workspaceId, write],
-  );
 
   return {
     ladder,
@@ -370,27 +214,22 @@ export function useTasksBoard(
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => {
       // The click that follows a drop is the same press that dragged.
-      if (clickDisbelieved(dragEndedAt.current, Date.now())) return;
+      if (rowDrag.clickAfterDrag()) return;
       run({ type: "row", id: taskId, open: focus });
     },
     close: () => run({ type: "close" }),
     escape: () => {
-      const putBack = escapeDrag(dragRef.current);
-      if (putBack === null) return run({ type: "escape", detailOpen: detail !== null });
-      updateDrag(putBack);
-      // The release that follows is the same press: its click opens nothing.
-      dragEndedAt.current = Date.now();
-      run({ type: "hover", status: null, dragging: false });
+      if (!rowDrag.putBack()) run({ type: "escape", detailOpen: detail !== null });
     },
-    drag,
-    inFlight,
+    drag: rowDrag.drag,
+    inFlight: rowDrag.inFlight,
     hover,
     /** A row was pressed: it becomes a drag once the pointer travels. */
-    armDrag: (taskId: string, x: number, y: number, grip: RowGrip) => updateDrag(armRow(taskId, x, y, grip)),
+    armDrag: (taskId: string, x: number, y: number, grip: RowGrip) => rowDrag.arm(taskId, x, y, grip),
     /** The pointer is over a status group, or over none. */
-    hoverGroup: (status: TaskStatus | null) => run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" }),
+    hoverGroup: (status: TaskStatus | null) => rowDrag.hover(status),
     /** Released over a status group. */
-    dropOn: release,
+    dropOn: (status: TaskStatus | null) => rowDrag.drop(status),
     listItems,
     fold: (status: TaskStatus) => keepPosture((stored) => boardWithFold(stored, status)),
     foldEpic: (uid: string) => {
@@ -465,20 +304,16 @@ export function useTasksBoard(
         .catch((e: unknown) => setError(errorMessage(e)));
     },
     /** Copy a task as a fresh one and open the copy — in the panel as it
-     * stands (wide stays wide). One copy per press: a second press while
-     * one is on its way does nothing, since a copy cannot be taken back. */
+     * stands (wide stays wide). One copy per press (`useOneCopy`). */
     duplicate: (taskId: string) => {
-      if (!service || workspaceId === null || duplicating.current) return;
-      duplicating.current = true;
-      setCopying(true);
-      void write(async () => {
-        const result = await service.duplicate(workspaceId, taskId, USER_ACTOR);
-        if (result.ok) run({ type: "row", id: result.task.id, open: null });
-        return result;
-      }).finally(() => {
-        duplicating.current = false;
-        setCopying(false);
-      });
+      if (!service || workspaceId === null) return;
+      copy(() =>
+        write(async () => {
+          const result = await service.duplicate(workspaceId, taskId, USER_ACTOR);
+          if (result.ok) run({ type: "row", id: result.task.id, open: null });
+          return result;
+        }),
+      );
     },
     copying,
     /** Hand a task to another team; on success it has left this board, so
