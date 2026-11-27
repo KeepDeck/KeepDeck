@@ -1,16 +1,14 @@
 /**
- * The task database in memory, for the migration's and the store port's
- * tests: the Rust store's contract as its own tests pin it (keepdeck-tasks
- * tests/store.rs) — a rev per board checked on every change, a request
- * answered "already applied" when sent again, history appended only, a
- * migration pending until activated. Plus the faults those tests need: a
- * coded refusal, and an answer lost on the way after the change landed.
+ * The task database in memory, for the store port's tests: the Rust
+ * store's contract as its own tests pin it (keepdeck-tasks tests/store.rs)
+ * — a rev per board checked on every change, a request answered "already
+ * applied" when sent again, history appended only. Plus the faults those
+ * tests need: a coded refusal, and an answer lost on the way after the
+ * change landed.
  */
 import type { WriteSource } from "../../domain/lifecycle";
 import type { Applied } from "../../ipc/generated/tasks/Applied";
 import type { ChangeSet } from "../../ipc/generated/tasks/ChangeSet";
-import type { LegacyBoard } from "../../ipc/generated/tasks/LegacyBoard";
-import type { MigrationSource } from "../../ipc/generated/tasks/MigrationSource";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import type { StoredBoard } from "../../ipc/generated/tasks/StoredBoard";
@@ -26,28 +24,17 @@ export function isTestStoreError(value: unknown): value is StoreError {
   );
 }
 
-export function testDatabase(files: LegacyBoard[] = []) {
-  let legacy = [...files];
+export function testDatabase() {
   let boards: StoredBoard[] = [];
-  let migration: "none" | "pending" | "active" = "none";
-  let sources: MigrationSource[] = [];
   let status: StoreStatus | null = null;
   const applied = new Map<string, Applied>();
   /** The faults the next applies meet, one each, in order. */
   const faults: ({ kind: "refuse"; error: StoreError } | { kind: "lose" })[] = [];
-  /** Called between the import and the read-back — a file changing mid-move. */
-  let duringImport: (() => void) | null = null;
   const requests: ChangeSet[] = [];
   /** Who each request was written for, in order. */
   const writers: WriteSource[] = [];
   /** Copies of the boards, by when they were taken. */
   const backups = new Map<number, StoredBoard[]>();
-  /** What the import stores, in place of what it was given — a database that loses a row. */
-  let tamper = (incoming: StoredBoard[]) => incoming;
-  /** What the next retire of the files refuses with. */
-  let retireFault: StoreError | null = null;
-  /** What the next activation refuses with. */
-  let activateFault: StoreError | null = null;
   /** What the next load refuses with. */
   let loadFault: StoreError | null = null;
   /** The next load reads now and answers on release. */
@@ -120,42 +107,12 @@ export function testDatabase(files: LegacyBoard[] = []) {
     enable: async () => {},
     disable: async () => {},
     status: async () => {
-      const answer = status ?? { kind: "ready" as const, migration };
+      const answer = status ?? { kind: "ready" as const };
       const held = statusHeld;
       statusHeld = null;
       if (held !== null) await held;
       return answer;
     },
-    legacyBoards: async () => clone(legacy),
-    import: async (incoming, src) => {
-      if (migration !== "none" || boards.length > 0) throw { code: "invalid", detail: "already imported" } satisfies StoreError;
-      boards = tamper(clone(incoming));
-      sources = clone(src);
-      migration = "pending";
-      duringImport?.();
-    },
-    loadAll: async () => clone(boards),
-    activate: async () => {
-      const fault = activateFault;
-      activateFault = null;
-      if (fault !== null) throw fault;
-      migration = "active";
-      sources = [];
-    },
-    retireLegacy: async () => {
-      if (migration !== "active") throw { code: "notMoved" } satisfies StoreError;
-      const fault = retireFault;
-      retireFault = null;
-      if (fault !== null) throw fault;
-      legacy = [];
-    },
-    discard: async () => {
-      boards = [];
-      sources = [];
-      migration = "none";
-    },
-    // The store hears the move failed; nothing it holds changes.
-    failed: async () => {},
     load: async (workspace) => {
       // What it answers is decided now; when, on release.
       const fault = loadFault;
@@ -215,7 +172,6 @@ export function testDatabase(files: LegacyBoard[] = []) {
     },
     startEmpty: async () => {
       boards = [];
-      migration = "none";
       status = null;
     },
   };
@@ -223,14 +179,8 @@ export function testDatabase(files: LegacyBoard[] = []) {
   return {
     port,
     boards: () => boards,
-    migration: () => migration,
-    sources: () => sources,
-    legacy: () => legacy,
     requests,
     writers,
-    setLegacy(next: LegacyBoard[]) {
-      legacy = next;
-    },
     setStatus(next: StoreStatus | null) {
       status = next;
     },
@@ -262,18 +212,6 @@ export function testDatabase(files: LegacyBoard[] = []) {
         release = resolve;
       });
       return release;
-    },
-    refuseNextActivate(error: StoreError) {
-      activateFault = error;
-    },
-    refuseNextRetire(error: StoreError) {
-      retireFault = error;
-    },
-    onImport(fn: () => void) {
-      duringImport = fn;
-    },
-    tamperImport(fn: (incoming: StoredBoard[]) => StoredBoard[]) {
-      tamper = fn;
     },
   };
 }

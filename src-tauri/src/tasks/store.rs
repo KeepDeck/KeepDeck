@@ -1,6 +1,6 @@
 //! The task board store's door in the app: the feature's base
 //! (`keepdeck_tasks::infrastructure::base`) — the ONE task database, its
-//! life, its backups and the board files it replaced — given the app's claim
+//! life and its backups — given the app's claim
 //! on its root and the lifecycle's fence at a write, and the sentences the
 //! store's toggle shows. Nothing of the store's life is decided here.
 
@@ -8,15 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, DeleteFault, Enabling, Fence, Writer};
-use keepdeck_tasks::infrastructure::store::{Applied, ChangeSet, LegacyBoard, Store, StoreError};
+use keepdeck_tasks::infrastructure::store::{Applied, ChangeSet, Store, StoreError};
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
 use crate::forgotten::{Gate, Source};
 use crate::fs_claim::{self, Refusal, Step};
-
-/// The refusal every operation gives while the store is off. Mirrors the
-/// artifacts store's sentence: the word names the switch to flip.
-pub const OFF_MESSAGE: &str = "task board is off — turn Tasks on first";
 
 /// What the store is called in the claim's sentences.
 const WHAT: &str = "task board";
@@ -55,27 +51,14 @@ impl TasksStore {
         self.base.apply(&GateFence(gate.clone()), &writer, change)
     }
 
-    /// Drop a workspace's board — its rows and its files — the board on or
-    /// off. Idempotent.
+    /// Drop a workspace's board — its rows — the board on or off.
+    /// Idempotent.
     pub fn drop_workspace(&self, workspace_id: &str) -> Result<(), String> {
         self.base.delete(workspace_id, None).map(|_| ()).map_err(|fault| match fault {
             DeleteFault::Failed { detail } => detail,
             DeleteFault::Claim(refusal) => claim_words(self.base.root(), &refusal),
             DeleteFault::Stale { generation } => format!("the task database was replaced meanwhile (now of generation {generation})"),
         })
-    }
-
-    pub fn legacy_boards(&self) -> Result<Vec<LegacyBoard>, String> {
-        self.base.legacy_boards().map_err(off_words)
-    }
-}
-
-/// A store refusal as the toggle says it: off names the switch.
-fn off_words(error: StoreError) -> String {
-    match error {
-        StoreError::Off => OFF_MESSAGE.to_string(),
-        StoreError::Io { detail } => detail,
-        other => other.to_string(),
     }
 }
 
@@ -141,7 +124,16 @@ mod tests {
 
     /// The boards off, as the registry turns them off.
     fn retire(store: &TasksStore) {
-        store.base().retire().expect("no recovery open");
+        store.base().retire();
+    }
+
+    /// Workspace `workspace`'s board, made by a change the way any is.
+    fn stored(store: &TasksStore, workspace: &str) {
+        store.with_db(|db| db.apply(&new_board(&format!("make-{workspace}"), workspace, None))).unwrap();
+    }
+
+    fn board_of(store: &TasksStore, workspace: &str) -> Option<tasks_db::StoredBoard> {
+        store.with_db(|db| db.load_workspace(workspace)).unwrap()
     }
 
     fn enabled_store() -> (tempfile::TempDir, TasksStore) {
@@ -151,18 +143,17 @@ mod tests {
         (dir, store)
     }
 
-    /// A board file as an earlier build wrote it.
-    fn put(dir: &tempfile::TempDir, workspace: &str, json: &str) {
+    /// A board file as a build before the database wrote it.
+    fn put(dir: &tempfile::TempDir, workspace: &str, json: &str) -> PathBuf {
         let path = dir.path().join("tasks/ws").join(workspace);
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("board.json"), json).unwrap();
+        path.join("board.json")
     }
-
 
     #[test]
     fn the_lifecycle_gate_fences_a_forgotten_writer_workspace_or_team_and_nothing_lands() {
         let (_dir, store) = enabled_store();
-        store.base().import(&[], &[]).and_then(|()| store.base().activate()).unwrap();
         let forget = crate::forgotten::testing::Forget::default();
         let gate = forget.gate();
         let lead = Source { workspace: "ws-1".into(), team: Some("team-a".into()), pane: Some("pane-1".into()) };
@@ -182,9 +173,8 @@ mod tests {
     fn every_operation_refuses_while_off_with_the_switch_named() {
         let dir = tempfile::tempdir().unwrap();
         let store = TasksStore::new(dir.path().join("tasks"));
-        assert_eq!(store.legacy_boards().unwrap_err(), OFF_MESSAGE);
-        assert_eq!(store.base().retire_legacy().unwrap_err(), StoreError::Off);
         assert_eq!(store.with_db(|db| db.status()).unwrap_err(), StoreError::Off);
+        assert_eq!(store.with_db(|db| db.load_workspace("ws-1")).unwrap_err(), StoreError::Off);
     }
 
     /// Off is no reason to keep a closed workspace's board: nothing stored
@@ -199,12 +189,12 @@ mod tests {
         store.drop_workspace("ws-1").unwrap();
         assert!(!root.exists(), "no store is made to drop nothing from");
         enable(&store).unwrap();
-        put(&dir, "ws-1", "{}");
+        stored(&store, "ws-1");
         retire(&store);
         assert!(root.join(tasks_db::db::DB_FILE).is_file());
         store.drop_workspace("ws-1").unwrap();
-        assert!(!root.join("ws/ws-1").exists());
         enable(&store).expect("the drop let its claim go");
+        assert_eq!(board_of(&store, "ws-1"), None);
     }
 
     /// Another copy holding the board: the drop is not raced but said, and
@@ -212,50 +202,51 @@ mod tests {
     #[test]
     fn a_store_that_is_off_does_not_drop_under_another_copys_claim() {
         let (dir, other) = enabled_store();
-        put(&dir, "ws-1", "{}");
+        stored(&other, "ws-1");
         let off = TasksStore::new(dir.path().join("tasks"));
         assert_eq!(off.drop_workspace("ws-1").unwrap_err(), "task board is owned by another KeepDeck process", "the toggle's own words");
-        assert!(dir.path().join("tasks/ws/ws-1").exists());
-        drop(other);
+        assert!(board_of(&other, "ws-1").is_some());
     }
 
     #[test]
     fn enabling_opens_the_database_beside_the_files_and_is_idempotent() {
         let (dir, store) = enabled_store();
         enable(&store).expect("second enable");
-        assert!(matches!(store.with_db(|db| db.status()).unwrap(), tasks_db::StoreStatus::Ready { .. }));
+        assert_eq!(store.with_db(|db| db.status()).unwrap(), tasks_db::StoreStatus::Ready);
         assert!(dir.path().join("tasks/tasks.db").is_file());
     }
 
     #[test]
-    fn an_unsafe_workspace_id_is_refused_and_never_read() {
-        let (_dir, store) = enabled_store();
-        for bad in ["../x", "a/b", "", "."] {
-            assert!(store.drop_workspace(bad).unwrap_err().contains("unsafe workspace id"), "drop {bad:?}");
-        }
-    }
-
-    #[test]
-    fn a_workspace_dropped_while_the_database_is_damaged_loses_its_files_all_the_same() {
+    fn a_workspace_dropped_while_the_database_is_damaged_keeps_its_board_and_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tasks");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("tasks.db"), b"garbage that is not sqlite at all, for sure").unwrap();
-        put(&dir, "ws-1", "{}");
         let store = TasksStore::new(&root);
         enable(&store).unwrap();
         let said = store.drop_workspace("ws-1").unwrap_err();
         assert!(said.contains("kept the board of ws-1"), "{said}");
-        assert!(!dir.path().join("tasks/ws/ws-1").exists());
     }
 
     #[test]
-    fn dropping_a_workspace_removes_its_files_and_is_idempotent() {
-        let (dir, store) = enabled_store();
-        put(&dir, "ws-1", "{}");
+    fn dropping_a_workspace_removes_its_board_and_is_idempotent() {
+        let (_dir, store) = enabled_store();
+        stored(&store, "ws-1");
         store.drop_workspace("ws-1").expect("drop");
-        assert!(!dir.path().join("tasks/ws/ws-1").exists());
+        assert_eq!(board_of(&store, "ws-1"), None);
         store.drop_workspace("ws-1").expect("drop again");
+    }
+
+    /// The board files a build before the database wrote are never read and
+    /// never removed: not by a drop, on or off.
+    #[test]
+    fn dropping_a_workspace_leaves_its_old_board_files_where_they_are() {
+        let (dir, store) = enabled_store();
+        let file = put(&dir, "ws-1", "{}");
+        store.drop_workspace("ws-1").expect("drop on");
+        retire(&store);
+        store.drop_workspace("ws-1").expect("drop off");
+        assert_eq!(std::fs::read(&file).unwrap(), b"{}");
     }
 
     /// The claim goes with the database's last holder: a lease held past the

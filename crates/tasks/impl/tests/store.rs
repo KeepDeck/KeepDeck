@@ -1,7 +1,7 @@
 //! The store's guarantees, one test each: a change lands whole or not at
 //! all, is never applied twice, never takes a number back, never rewrites
 //! history; a damaged database writes nothing; a backup is verified before
-//! it counts; a migration is one step for every board.
+//! it counts; a schema step is one step for every board.
 
 use std::path::Path;
 
@@ -85,8 +85,6 @@ fn board_change(board: &str, expected_rev: i64, next_id: i64, tasks: Vec<TaskWri
 /// board stands at rev 1.
 fn active_store(root: &Path) -> Store {
     let mut store = Store::open(root).unwrap();
-    store.import(&[], &[]).unwrap();
-    store.activate_migration().unwrap();
     seed(&mut store, &[board("b1", Some("ws-1"), vec![task("u1", "task-1"), task("u2", "task-2")])]);
     store
 }
@@ -132,7 +130,7 @@ fn rev_of(store: &mut Store, b: &str) -> i64 {
 fn opens_durable_wal_with_foreign_keys() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    assert_eq!(store.status().unwrap(), StoreStatus::Ready { migration: MigrationState::None });
+    assert_eq!(store.status().unwrap(), StoreStatus::Ready);
     drop(store);
     // The WAL is a property of the file: it is still on after a reopen.
     let conn = rusqlite_free_check(dir.path());
@@ -170,6 +168,114 @@ fn at_first_schema(root: &Path) {
          INSERT INTO task_keys VALUES ('b1', 'task-1', 'u1', 1);",
     )
     .unwrap();
+}
+
+/// Every table a board's rows live in, the search index's own included.
+const BOARD_TABLES: [&str; 12] = [
+    "boards", "tasks", "task_keys", "task_briefs", "task_labels", "task_artifacts", "task_comments", "task_log", "relations", "requests", "fts_docs", "search",
+];
+
+/// A database as the third schema left it, with a row in every table a
+/// board's rows live in, and the move from the board files recorded as
+/// `moved` says: never begun (None), cut short ("pending"), or done.
+fn at_third_schema(root: &Path, moved: Option<&str>) {
+    use diesel::connection::SimpleConnection;
+    use diesel::prelude::*;
+    use diesel_migrations::MigrationHarness;
+    let mut conn = diesel::SqliteConnection::establish(&root.join("tasks.db").to_string_lossy()).unwrap();
+    for _ in 0..3 {
+        conn.run_next_migration(db::MIGRATIONS).unwrap();
+    }
+    conn.batch_execute(
+        "INSERT INTO boards (board, workspace, next_id, rev) VALUES ('b1', 'ws-1', 3, 0);
+         INSERT INTO tasks (uid, board, board_pos, team_id, title, body, body_v, status, priority, assignee, author, created, updated, rev, created_rev)
+             VALUES ('u1', 'b1', 0, 'team-1', 'Staged quartz', 'Brief', 1, 'todo', 'normal', NULL, 'lead', 1000, 1000, 0, 0),
+                    ('u2', 'b1', 1, 'team-1', 'Another', 'Brief', 1, 'todo', 'normal', NULL, 'lead', 1000, 1000, 0, 0);
+         INSERT INTO task_keys VALUES ('b1', 'task-1', 'u1', 1), ('b1', 'task-2', 'u2', 1);
+         INSERT INTO task_briefs VALUES ('u1', 1, 'An older brief');
+         INSERT INTO task_labels VALUES ('u1', 'docs');
+         INSERT INTO task_artifacts VALUES ('u1', 0, 'notes');
+         INSERT INTO task_comments VALUES ('u1', 1, 1000, 'lead', 'quartz notes', 0);
+         INSERT INTO task_log VALUES ('u1', 0, 1000, 'lead', 'status', 'backlog', 'todo', 0);
+         INSERT INTO relations VALUES ('blocks', 'u2', 'u1', 1000, NULL);
+         INSERT INTO requests VALUES ('r0', 'b1', 0, 1, 'digest');
+         INSERT INTO fts_docs VALUES (1, 'u1', NULL);
+         INSERT INTO search (rowid, text) VALUES (1, 'Staged quartz Brief');",
+    )
+    .unwrap();
+    if let Some(moved) = moved {
+        conn.batch_execute(&format!("INSERT INTO meta VALUES ('migration', '{moved}'); INSERT INTO meta VALUES ('migration_source:ws-1', 'abc');"))
+            .unwrap();
+    }
+}
+
+/// How many rows each table a board's rows live in holds, in
+/// `BOARD_TABLES` order.
+fn rows_in_board_tables(root: &Path) -> Vec<i64> {
+    use diesel::prelude::*;
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    let mut conn = diesel::SqliteConnection::establish(&root.join("tasks.db").to_string_lossy()).unwrap();
+    BOARD_TABLES
+        .iter()
+        .map(|table| diesel::sql_query(format!("SELECT COUNT(*) AS n FROM {table}")).get_result::<Count>(&mut conn).unwrap().n)
+        .collect()
+}
+
+/// Whether the database still has the move's own table.
+fn has_the_move_s_table(root: &Path) -> bool {
+    use diesel::prelude::*;
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    let mut conn = diesel::SqliteConnection::establish(&root.join("tasks.db").to_string_lossy()).unwrap();
+    diesel::sql_query("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'meta'").get_result::<Count>(&mut conn).unwrap().n > 0
+}
+
+#[test]
+fn a_move_cut_short_leaves_nothing_of_what_it_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    at_third_schema(dir.path(), Some("pending"));
+    let mut store = Store::open(dir.path()).unwrap();
+    assert!(store.search("quartz", &[], 10).unwrap().is_empty());
+    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
+    drop(store);
+    assert_eq!(rows_in_board_tables(dir.path()), vec![0; 12], "every table, the search's own included");
+    assert!(!has_the_move_s_table(dir.path()));
+}
+
+#[test]
+fn a_database_whose_move_was_done_or_never_begun_keeps_every_board() {
+    for moved in [Some("active"), None] {
+        let dir = tempfile::tempdir().unwrap();
+        at_third_schema(dir.path(), moved);
+        let mut store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.load_workspace("ws-1").unwrap().map(|b| b.tasks.len()), Some(2), "{moved:?}");
+        assert_eq!(store.search("quartz", &[], 10).unwrap().len(), 1, "{moved:?}");
+        drop(store);
+        assert_eq!(rows_in_board_tables(dir.path()), vec![1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1], "{moved:?}");
+        assert!(!has_the_move_s_table(dir.path()), "{moved:?}");
+    }
+}
+
+#[test]
+fn a_backup_of_a_move_cut_short_restored_later_leaves_nothing_of_what_it_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, at) = damaged_with_backup(dir.path());
+    // The backup is one taken while a move was cut short.
+    let staged = tempfile::tempdir().unwrap();
+    at_third_schema(staged.path(), Some("pending"));
+    let kept = backup::list(&store.backup_dir()).unwrap();
+    let backup = kept.iter().find(|one| one.at == at).expect("the backup taken");
+    std::fs::copy(staged.path().join("tasks.db"), &backup.path).unwrap();
+    store.restore_backup(at, 99).unwrap();
+    assert!(store.search("quartz", &[], 10).unwrap().is_empty());
+    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
 }
 
 /// The copy taken before the epics step, where the store keeps it.
@@ -260,18 +366,6 @@ fn a_copy_before_a_step_that_cannot_be_checked_now_is_kept_and_the_open_waits() 
 }
 
 #[test]
-fn an_epic_moved_in_from_the_files_stays_an_epic() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path()).unwrap();
-    let mut epic = task("u1", "task-1");
-    epic.kind = "epic".into();
-    store.import(&[board("b1", Some("ws-1"), vec![epic, task("u2", "task-2")])], &[]).unwrap();
-    store.activate_migration().unwrap();
-    let kinds: Vec<String> = store.load("b1").unwrap().tasks.into_iter().map(|t| t.kind).collect();
-    assert_eq!(kinds, ["epic", "task"]);
-}
-
-#[test]
 fn a_step_that_fails_is_named_not_retried_as_the_disk_and_copied_once() {
     use diesel::connection::SimpleConnection;
     use diesel::prelude::*;
@@ -356,49 +450,17 @@ fn refuses_a_database_a_newer_build_migrated() {
     assert!(backup::list(&dir.path().join(backup::BACKUP_DIR)).unwrap().is_empty());
 }
 
+/// A database just made takes a write at once: it is the source of every
+/// board from the moment it is.
 #[test]
-fn a_migration_is_pending_until_activated_and_no_write_lands_before() {
+fn a_new_database_takes_a_write_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    let imported = board("b1", Some("ws-1"), vec![task("u1", "task-1")]);
-    store.import(std::slice::from_ref(&imported), &[MigrationSource { workspace: "ws-1".into(), checksum: "abc".into() }]).unwrap();
-    assert_eq!(store.migration_state().unwrap(), MigrationState::Pending);
-    assert_eq!(store.migration_sources().unwrap(), vec![MigrationSource { workspace: "ws-1".into(), checksum: "abc".into() }]);
-    // Read back exactly as imported.
-    assert_eq!(store.load_all().unwrap(), vec![imported]);
-    // Nothing is written while the files are still the source.
-    let refused = store.apply(&change("r1", vec![board_change("b1", 0, 2, vec![])]));
-    assert_eq!(refused, Err(StoreError::NotMoved), "its own code: a board told from a broken request");
-    store.activate_migration().unwrap();
-    assert_eq!(store.migration_state().unwrap(), MigrationState::Active);
-    assert!(store.migration_sources().unwrap().is_empty());
-    // A second migration never lands on top of data.
-    assert!(store.import(&[board("b2", Some("ws-2"), vec![])], &[]).is_err());
-}
-
-#[test]
-fn a_discarded_migration_leaves_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path()).unwrap();
-    store.import(&[board("b1", Some("ws-1"), vec![task("u1", "task-1")])], &[]).unwrap();
-    store.discard_migration().unwrap();
-    assert_eq!(store.migration_state().unwrap(), MigrationState::None);
-    assert!(store.load_all().unwrap().is_empty());
-    assert!(store.search("Task", &[], 10).unwrap().is_empty());
-}
-
-#[test]
-fn the_import_names_what_it_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path()).unwrap();
-    let mut t = task("u1", "task-1");
-    let c = StoredComment { n: 1, at: 1, author: "lead".into(), body: "x".into() };
-    t.comments = vec![c.clone(), c];
-    let error = store.import(&[board("b1", Some("ws-1"), vec![t])], &[]).unwrap_err();
-    let StoreError::Constraint { detail } = error else { panic!("{error:?}") };
-    assert!(detail.contains("task task-1 on board b1: comment 1"), "{detail}");
-    // And nothing of it stays.
-    assert_eq!(store.migration_state().unwrap(), MigrationState::None);
+    let mut made = board_change("b1", 0, 2, vec![write_of(&task("u1", "task-1"), 0)]);
+    made.workspace = Some("ws-1".into());
+    made.tasks[0].key = Some("task-1".into());
+    store.apply(&change("r1", vec![made])).unwrap();
+    assert_eq!(store.load_workspace("ws-1").unwrap().map(|b| b.rev), Some(1));
 }
 
 #[test]
@@ -414,8 +476,6 @@ fn round_trips_every_part_of_a_board() {
     t.body_v = 2;
     let mut b = board("b1", Some("ws-1"), vec![task("u2", "task-2"), t]);
     b.relations = vec![StoredRelation { kind: "blocks".into(), from: "u2".into(), to: "u1".into(), at: 7, by: None }];
-    store.import(&[], &[]).unwrap();
-    store.activate_migration().unwrap();
     seed(&mut store, std::slice::from_ref(&b));
     // Read back with the change each row landed in: the one that made it.
     let mut expected = b;
@@ -620,8 +680,6 @@ fn one_board_that_does_not_hold_together_leaves_the_others_and_the_backups_worki
     use diesel::prelude::*;
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    store.import(&[], &[]).unwrap();
-    store.activate_migration().unwrap();
     seed(&mut store, &[board("b1", Some("ws-1"), vec![task("u1", "task-1")]), board("b2", Some("ws-2"), vec![task("u2", "task-1")])]);
     drop(store);
     let mut conn = diesel::SqliteConnection::establish(&dir.path().join("tasks.db").to_string_lossy()).unwrap();
@@ -632,7 +690,7 @@ fn one_board_that_does_not_hold_together_leaves_the_others_and_the_backups_worki
     // The database is sound: the other board reads and writes, backups go on.
     assert_eq!(store.load("b2").unwrap().tasks.len(), 1);
     store.apply(&change("r1", vec![board_change("b2", 1, 2, vec![])])).unwrap();
-    assert!(matches!(store.status().unwrap(), StoreStatus::Ready { .. }));
+    assert_eq!(store.status().unwrap(), StoreStatus::Ready);
     assert!(backup_if_due(&mut store, 1).unwrap().is_some());
 }
 
@@ -716,8 +774,6 @@ fn search_finds_tasks_and_comments_ranked_and_scoped() {
     let mut b = task("u2", "task-2");
     b.comments = vec![StoredComment { n: 1, at: 1, author: "lead".into(), body: "we discussed sqlite backups here".into() }];
     let other = task("u3", "task-1");
-    store.import(&[], &[]).unwrap();
-    store.activate_migration().unwrap();
     seed(&mut store, &[board("b1", Some("ws-1"), vec![a, b]), board("b2", Some("ws-2"), vec![other])]);
     let hits = store.search("sqlite", &[], 10).unwrap();
     assert_eq!(hits.len(), 2);
@@ -754,8 +810,6 @@ fn a_board_of_any_size_is_dropped_whole() {
     // More tasks than SQLite takes variables in one statement.
     let tasks: Vec<StoredTask> = (1..=33_000).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
     let started = std::time::Instant::now();
-    store.import(&[], &[]).unwrap();
-    store.activate_migration().unwrap();
     seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![task("v1", "task-1")])]);
     assert!(store.drop_workspace("ws-1").unwrap());
     // Linear, not one index scan per task: seconds, not minutes.
@@ -1045,8 +1099,8 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     let mut store = Store::open(dir.path()).unwrap();
     assert_eq!(store.status().unwrap(), StoreStatus::Damaged { detail: store.load("b1").unwrap_err().to_string(), backups: vec![] });
     store.start_empty(5).unwrap();
-    // A new database, no move yet: what is still in files moves next.
-    assert_eq!(store.status().unwrap(), StoreStatus::Ready { migration: MigrationState::None });
+    // A new database, the source at once, holding no board yet.
+    assert_eq!(store.status().unwrap(), StoreStatus::Ready);
     assert_eq!(store.load_workspace("ws-1").unwrap(), None);
     assert_eq!(std::fs::read(dir.path().join("tasks.db.damaged-5")).unwrap(), garbage);
     drop(store);
@@ -1055,7 +1109,7 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     let mut store = Store::open(dir.path()).unwrap();
     assert!(matches!(store.status().unwrap(), StoreStatus::Missing { backups, .. } if backups.is_empty()));
     store.start_empty(6).unwrap();
-    assert_eq!(store.status().unwrap(), StoreStatus::Ready { migration: MigrationState::None });
+    assert_eq!(store.status().unwrap(), StoreStatus::Ready);
     // A healthy one is not started over.
     assert!(matches!(store.start_empty(7), Err(StoreError::Invalid { .. })));
 }
@@ -1091,20 +1145,4 @@ fn a_backup_that_fails_its_check_never_enters_the_set() {
     assert!(backup::admit(&candidate, &store.backup_dir(), 9 * backup::BACKUP_EVERY_MS).is_err());
     assert_eq!(backup::list(&store.backup_dir()).unwrap(), before);
     assert!(!candidate.exists());
-}
-
-#[test]
-fn a_migration_never_lands_on_boards_already_there() {
-    use diesel::prelude::*;
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path()).unwrap();
-    store.import(&[board("b1", Some("ws-1"), vec![task("u1", "task-1")])], &[]).unwrap();
-    drop(store);
-    // Boards present, the migration's mark gone.
-    let mut conn = diesel::SqliteConnection::establish(&dir.path().join("tasks.db").to_string_lossy()).unwrap();
-    diesel::sql_query("DELETE FROM meta WHERE key = 'migration'").execute(&mut conn).unwrap();
-    drop(conn);
-    let mut store = Store::open(dir.path()).unwrap();
-    assert!(store.import(&[board("b2", Some("ws-2"), vec![])], &[]).is_err());
-    assert_eq!(store.load_all().unwrap().len(), 1);
 }

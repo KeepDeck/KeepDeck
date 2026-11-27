@@ -516,15 +516,15 @@ async fn a_page_that_subscribes_is_told_the_life_all_over_and_carried_on_from_th
 /// it — what it did not send, it will not.
 #[tokio::test(start_paused = true)]
 async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_page() {
-    let (facts, receiver) = watch::channel(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1, recovering: false });
+    let (facts, receiver) = watch::channel(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1 });
     let first = Arc::new(Heard::default());
     let hub = first.hub();
     let publishing = tokio::spawn(publish_store(receiver, Arc::clone(&hub)));
     heard_up_to(&first, 1).await;
-    facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 1, recovering: true });
+    facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Pending }, generation: 2 });
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert_eq!(first.all().len(), 1, "a recovery opening is no change of the store's code");
-    facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Writable }, generation: 1, recovering: false });
+    assert_eq!(first.all().len(), 1, "a new file is no change of the store's code");
+    facts.send_replace(BaseFacts { store: Store::Ready { writable: Writable::Writable }, generation: 2 });
     heard_up_to(&first, 2).await;
     assert_eq!(lines(&first.all()), ["store Ready { writable: Pending }", "store Ready { writable: Writable }"], "what is no store's code is not told");
     let second = Arc::new(Heard::default());
@@ -637,8 +637,6 @@ async fn a_life_whose_machine_is_gone_without_its_end_is_gone_all_the_same() {
 async fn a_running_board_is_published_until_its_life_ends_and_gone_is_the_last_word() {
     let (_dir, base, _) = base();
     base.enable().unwrap();
-    base.import(&[], &[]).unwrap();
-    base.activate().unwrap();
     let facts = Facts { generation: base.generation(), ..facts() };
     let replies = PendingReplies::default();
     let port = Arc::new(StorePort::new(&base, base.lease().ok(), Arc::new(Open)));

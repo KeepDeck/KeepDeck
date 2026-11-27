@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeFaultText, migrationRefusalText, refusalText, storeErrorText } from "./refusalText";
+import { decodeFaultText, refusalText, storeErrorText, unusableStoreText } from "./refusalText";
 
 describe("decodeFaultText", () => {
   it("names a field the build does not know, quoted, so it can be found", () => {
@@ -16,13 +16,12 @@ describe("decodeFaultText", () => {
 });
 
 describe("the task database's refusals", () => {
-  it("say why a move did not happen, or why the database cannot be used", () => {
-    expect(migrationRefusalText({ kind: "failed", reason: "ws-2: not JSON" })).toBe("the boards could not move into the task database — ws-2: not JSON");
-    expect(migrationRefusalText({ kind: "unusable", status: { kind: "damaged", detail: "page 3", backups: [] } })).toBe("the task database is damaged: page 3");
-    expect(migrationRefusalText({ kind: "unusable", status: { kind: "missing", detail: "2 of its backups are still there", backups: [] } })).toBe(
+  it("say why the database cannot be used", () => {
+    expect(unusableStoreText({ kind: "damaged", detail: "page 3", backups: [] })).toBe("the task database is damaged: page 3");
+    expect(unusableStoreText({ kind: "missing", detail: "2 of its backups are still there", backups: [] })).toBe(
       "the task database is missing, though 2 of its backups are still there",
     );
-    expect(migrationRefusalText({ kind: "unusable", status: { kind: "tooNew", migration: "2099" } })).toContain("newer KeepDeck");
+    expect(unusableStoreText({ kind: "tooNew", migration: "2099" })).toContain("newer KeepDeck");
   });
 
   it("word every code — the retryable ones as what to wait for", () => {
@@ -39,7 +38,6 @@ describe("the task database's refusals", () => {
     );
     expect(storeErrorText({ code: "conflict", board: "b", rev: 3 })).toContain("read again");
     expect(storeErrorText({ code: "forgotten" })).toBe("what this change was for is closed — nothing more is written for it");
-    expect(storeErrorText({ code: "notMoved" })).toBe("the boards have not moved to the task database yet");
     expect(storeErrorText({ code: "stale", generation: 2 })).toBe("the task database was replaced meanwhile — the board is read from the new one");
     expect(storeErrorText({ code: "schemaTooNew", migration: "2099" })).toBe(
       "a newer KeepDeck wrote the task database (2099) — this one neither reads nor writes it",

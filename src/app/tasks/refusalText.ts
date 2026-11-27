@@ -1,5 +1,5 @@
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
-import type { MigrationOutcome } from "./migration";
+import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import type { Workspace } from "../../domain/deck";
 import type { DecodeFault } from "../../domain/tasks";
 import { TASKS_OFF_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
@@ -52,17 +52,15 @@ export const BOARD_NOT_OPEN = "the task board is not open";
 /** A read that set out under a database since replaced (a restore). */
 export const BOARD_READ_STALE = "the task database was replaced while the board was read — read it again";
 
-/** Why nothing can be written after a move that did not make the database
- * the source. */
-export function migrationRefusalText(outcome: Exclude<MigrationOutcome, { kind: "active" }>): string {
-  if (outcome.kind === "failed") return `the boards could not move into the task database — ${outcome.reason}`;
-  switch (outcome.status.kind) {
+/** Why nothing can be written to a task database that cannot be used. */
+export function unusableStoreText(status: Exclude<StoreStatus, { kind: "ready" }>): string {
+  switch (status.kind) {
     case "damaged":
-      return `the task database is damaged: ${outcome.status.detail}`;
+      return `the task database is damaged: ${status.detail}`;
     case "missing":
-      return `the task database is missing, though ${outcome.status.detail}`;
+      return `the task database is missing, though ${status.detail}`;
     case "tooNew":
-      return `a newer KeepDeck wrote the task database (${outcome.status.migration})`;
+      return `a newer KeepDeck wrote the task database (${status.migration})`;
   }
 }
 
@@ -96,8 +94,6 @@ export function storeErrorText(error: StoreError): string {
       return `the task database could not be brought to this KeepDeck's schema (step ${error.migration}): ${error.detail} — it is as it was, and a copy taken before the step is beside it`;
     case "forgotten":
       return "what this change was for is closed — nothing more is written for it";
-    case "notMoved":
-      return "the boards have not moved to the task database yet";
     case "stale":
       return "the task database was replaced meanwhile — the board is read from the new one";
   }

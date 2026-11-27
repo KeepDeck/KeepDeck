@@ -19,8 +19,6 @@ import type { TaskSearch } from "./generated/tasks/TaskSearch";
 import type { Unread } from "./generated/tasks/Unread";
 import type { Applied } from "./generated/tasks/Applied";
 import type { ChangeSet } from "./generated/tasks/ChangeSet";
-import type { LegacyBoard } from "./generated/tasks/LegacyBoard";
-import type { MigrationSource } from "./generated/tasks/MigrationSource";
 import type { SearchHit } from "./generated/tasks/SearchHit";
 import type { StoreError } from "./generated/tasks/StoreError";
 import type { StoreStatus } from "./generated/tasks/StoreStatus";
@@ -30,8 +28,7 @@ import type { StoredBoard } from "./generated/tasks/StoredBoard";
  * The task board's Rust surface: the enable pair (claim and release the
  * store root, opening the task database in it) and the database itself —
  * every board in one store (keepdeck-tasks). Its wire types are generated
- * from the Rust structs (./generated/tasks); the board files are read only
- * by the move into the database.
+ * from the Rust structs (./generated/tasks).
  */
 
 export async function tasksEnable(): Promise<void> {
@@ -134,10 +131,6 @@ export async function tasksLoad(workspace: string): Promise<StoredBoard | null> 
   return await invoke<StoredBoard | null>("tasks_load", { workspace });
 }
 
-export async function tasksLoadAll(): Promise<StoredBoard[]> {
-  return await invoke<StoredBoard[]>("tasks_load_all");
-}
-
 /** Apply a change for `source` — who made it, as the app knows the writer.
  * The store refuses, under its own lock, a writer the lifecycle has
  * forgotten. It crosses as the Rust `Source` spells it. */
@@ -147,38 +140,6 @@ export async function tasksApply(source: WriteSource, change: ChangeSet): Promis
 
 export async function tasksSearch(query: string, boards: string[], limit: number): Promise<SearchHit[]> {
   return await invoke<SearchHit[]>("tasks_search", { query, boards, limit });
-}
-
-/** Every board file on disk, read at once — the migration's source. */
-export async function tasksLegacyBoards(): Promise<LegacyBoard[]> {
-  return await invoke<LegacyBoard[]>("tasks_legacy_boards");
-}
-
-export async function tasksImport(boards: StoredBoard[], sources: MigrationSource[]): Promise<void> {
-  await invoke("tasks_import", { boards, sources });
-}
-
-export async function tasksMigrationSources(): Promise<MigrationSource[]> {
-  return await invoke<MigrationSource[]>("tasks_migration_sources");
-}
-
-/** The database becomes the source. */
-export async function tasksActivateMigration(): Promise<void> {
-  await invoke("tasks_activate_migration");
-}
-
-/** Every board.json left becomes its board.pre-db.json copy — once the database is the source. */
-export async function tasksRetireLegacy(): Promise<void> {
-  await invoke("tasks_retire_legacy");
-}
-
-export async function tasksDiscardMigration(): Promise<void> {
-  await invoke("tasks_discard_migration");
-}
-
-/** The move ended without the boards moving in: a recovery waiting on it closes. */
-export async function tasksFailMigration(): Promise<void> {
-  await invoke("tasks_fail_migration");
 }
 
 export async function tasksRestoreBackup(at: number): Promise<void> {

@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { encodeBoard, transition, type TaskBoard } from "../../domain/tasks";
+import { transition, type TaskBoard } from "../../domain/tasks";
 import { board, lead, mintSequence, task } from "../../domain/tasks/testSupport";
 import { createDbBoardStore } from "./dbBoardStore";
 import { WriteForgotten } from "./tasksService";
 import { testDatabase, isTestStoreError } from "./testDatabase";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const file = (workspace: string, json: string) => ({ workspace, json, checksum: `sum-${workspace}-${json.length}` });
-
-async function open(files = [file("ws-1", encodeBoard(board([task({ id: "task-1", assignee: "lead" })], 2)))]) {
-  const db = testDatabase(files);
-  const store = createDbBoardStore({ db: db.port, workspaces: () => ["ws-1", "ws-2"], mintUid: mintSequence("uid-s-"), isStoreError: isTestStoreError });
+/** The store over a database that holds `first` as ws-1's board, written
+ * by the change that made it — the database stands at rev 1. The requests
+ * and writers seen are the tests' own from there. */
+async function open(first: TaskBoard | null = board([task({ id: "task-1", assignee: "lead" })], 2)) {
+  const db = testDatabase();
+  const store = createDbBoardStore({ db: db.port, mintUid: mintSequence("uid-s-"), isStoreError: isTestStoreError });
   await store.enable();
+  if (first !== null) {
+    await store.write({ workspaceId: "ws-1", board: first });
+    db.requests.length = 0;
+    db.writers.length = 0;
+  }
   return { db, store };
 }
 
@@ -29,13 +35,13 @@ const comment = (b: TaskBoard, body: string, id = "task-1"): TaskBoard => {
 };
 
 describe("createDbBoardStore — the board reaches the database", () => {
-  it("moves the files in at enable, then reads and writes the database", async () => {
+  it("reads and writes the database, the source from the moment it opens", async () => {
     const { db, store } = await open();
     expect(store.writeRefusal()).toBeNull();
     const b = await readBoard(store);
     await store.write({ workspaceId: "ws-1", board: comment(b, "hello") });
     expect(db.boards()[0].tasks[0].comments.map((c) => c.body)).toEqual(["hello"]);
-    expect(db.boards()[0].rev).toBe(1);
+    expect(db.boards()[0].rev).toBe(2);
   });
 
   it("sends only the change, against what the database confirmed", async () => {
@@ -45,7 +51,7 @@ describe("createDbBoardStore — the board reaches the database", () => {
     await store.write({ workspaceId: "ws-1", board: once });
     await store.write({ workspaceId: "ws-1", board: comment(once, "two") });
     expect(db.requests.map((r) => r.boards[0].tasks[0].comments.map((c) => c.body))).toEqual([["one"], ["two"]]);
-    expect(db.requests[1].boards[0].expectedRev).toBe(1);
+    expect(db.requests[1].boards[0].expectedRev).toBe(2);
     // Written for the board's workspace: a forgotten one is refused under
     // the store's lock.
     expect(db.writers).toEqual([{ workspace: "ws-1" }, { workspace: "ws-1" }]);
@@ -55,16 +61,16 @@ describe("createDbBoardStore — the board reaches the database", () => {
     const { store } = await open();
     const b = await readBoard(store);
     const uid = b.tasks[0].uid;
-    // Moved in from the files: before every change.
-    expect(store.revisions("ws-1")?.tasks.get(uid)).toEqual({ created: 0, rev: 0, comments: [], log: [] });
+    // Made by the change that wrote the board first.
+    expect(store.revisions("ws-1")?.tasks.get(uid)).toEqual({ created: 1, rev: 1, comments: [], log: [] });
     const once = comment(b, "one");
     await store.write({ workspaceId: "ws-1", board: once });
     const twice = comment(once, "two");
     await store.write({ workspaceId: "ws-1", board: twice });
-    expect(store.revisions("ws-1")?.tasks.get(uid)).toEqual({ created: 0, rev: 2, comments: [1, 2], log: [] });
+    expect(store.revisions("ws-1")?.tasks.get(uid)).toEqual({ created: 1, rev: 3, comments: [2, 3], log: [] });
     const made = { ...twice, tasks: [...twice.tasks, { ...b.tasks[0], uid: "uid-new", id: "task-9", comments: [] }], nextId: 10 };
     await store.write({ workspaceId: "ws-1", board: made });
-    expect(store.revisions("ws-1")?.tasks.get("uid-new")?.created).toBe(3);
+    expect(store.revisions("ws-1")?.tasks.get("uid-new")?.created).toBe(4);
   });
 
   it("carries a refused write's change in the next one", async () => {
@@ -94,7 +100,7 @@ describe("createDbBoardStore — the board reaches the database", () => {
     await store.write({ workspaceId: "ws-1", board: comment(afterB, "C") });
     expect(db.requests[1].requestId).toBe(db.requests[0].requestId);
     expect(db.boards()[0].tasks[0].comments.map((c) => c.body)).toEqual(["B", "C"]);
-    expect(db.boards()[0].rev).toBe(2);
+    expect(db.boards()[0].rev).toBe(3);
   });
 
   it("reads the board again after a conflict, so the next write is computed against what is there", async () => {
@@ -255,29 +261,17 @@ describe("createDbBoardStore — the board reaches the database", () => {
   it("a missing database is the person's to recover: nothing written until they start it empty", async () => {
     const db = testDatabase();
     db.setStatus({ kind: "missing", detail: "a copy of it set aside is still there", backups: [] });
-    const store = createDbBoardStore({ db: db.port, workspaces: () => ["ws-1"], mintUid: mintSequence("uid-s-"), isStoreError: isTestStoreError });
+    const store = createDbBoardStore({ db: db.port, mintUid: mintSequence("uid-s-"), isStoreError: isTestStoreError });
     await store.enable();
     expect(store.writeRefusal()).toBe("the task database is missing, though a copy of it set aside is still there");
     expect(store.recovery()).toEqual({ kind: "missing", backups: [] });
-    // Nothing moved in its place: no import, no activation.
-    expect(db.migration()).toBe("none");
+    expect(db.requests).toEqual([]);
+    // Started empty: the source at once.
     await store.restore({ kind: "empty" });
     expect(store.recovery()).toBeNull();
+    expect(store.writeRefusal()).toBeNull();
     await store.write({ workspaceId: "ws-1", board: board([task({ id: "task-1" })], 2) });
     expect(db.boards().map((b) => b.workspace)).toEqual(["ws-1"]);
-  });
-
-  it("a new database started in a missing one's place takes in the boards still in their files", async () => {
-    const files = [file("ws-1", encodeBoard(board([task({ id: "task-1" })], 2)))];
-    const db = testDatabase(files);
-    db.setStatus({ kind: "missing", detail: "a copy of it set aside is still there", backups: [] });
-    const store = createDbBoardStore({ db: db.port, workspaces: () => ["ws-1"], mintUid: mintSequence("uid-s-"), isStoreError: isTestStoreError });
-    await store.enable();
-    expect(db.legacy().length).toBe(1);
-    await store.restore({ kind: "empty" });
-    expect(db.migration()).toBe("active");
-    expect((await readBoard(store)).tasks.map((t) => t.id)).toEqual(["task-1"]);
-    expect(db.legacy()).toEqual([]);
   });
 
   it("learns a database gone missing from a refusal, as it learns damage", async () => {
@@ -288,16 +282,5 @@ describe("createDbBoardStore — the board reaches the database", () => {
     await expect(store.write({ workspaceId: "ws-1", board: comment(b, "x") })).rejects.toThrow("missing");
     expect(store.recovery()).toEqual({ kind: "missing", backups: [7, 3] });
     expect(store.writeRefusal()).toContain("missing");
-  });
-
-  it("keeps the boards readable from their files, and refuses writes, when they could not move", async () => {
-    const good = file("ws-1", encodeBoard(board([task({ id: "task-1" })], 2)));
-    const bad = file("ws-2", "not json");
-    const { db, store } = await open([good, bad]);
-    expect(db.migration()).toBe("none");
-    expect(store.writeRefusal()).toContain("the boards could not move into the task database — ws-2");
-    expect((await readBoard(store)).tasks.map((t) => t.id)).toEqual(["task-1"]);
-    expect(await store.read({ workspaceId: "ws-2" })).toMatchObject({ kind: "unreadable" });
-    await expect(store.write({ workspaceId: "ws-1", board: board([], 2) })).rejects.toThrow("could not move");
   });
 });

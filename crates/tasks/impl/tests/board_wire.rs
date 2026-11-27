@@ -35,12 +35,9 @@ fn task(id: &str) -> Task {
     }
 }
 
-/// A store whose boards have moved in, with none yet.
+/// A store holding no board yet.
 fn store(root: &std::path::Path) -> Store {
-    let mut store = Store::open(root).unwrap();
-    store.import(&[], &[]).unwrap();
-    store.activate_migration().unwrap();
-    store
+    Store::open(root).unwrap()
 }
 
 /// The write from `confirmed` to `next`, as the machine freezes it.

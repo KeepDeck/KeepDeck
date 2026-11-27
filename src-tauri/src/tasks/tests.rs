@@ -44,8 +44,6 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
 
     state.enable().await.unwrap();
     let store = state.store().unwrap();
-    store.base().import(&[], &[]).unwrap();
-    store.base().activate().unwrap();
     // Written before its board starts: a task of a team the lifecycle says
     // `ws-a` no longer holds.
     store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-gone"))).unwrap();
@@ -74,9 +72,6 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let lead = Source { workspace: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
     assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a")).await, Asked::Off);
     state.enable().await.unwrap();
-    let store = state.store().unwrap();
-    store.base().import(&[], &[]).unwrap();
-    store.base().activate().unwrap();
 
     let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a")).await else { panic!("saved") };
     let list = AgentRead::List { filters: Filters::default() };
@@ -112,8 +107,6 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry_while_the_
     let state = TasksState::start(gate.clone(), states.clone());
     state.enable().await.unwrap();
     let store = state.store().unwrap();
-    store.base().import(&[], &[]).unwrap();
-    store.base().activate().unwrap();
     let make = Op::Create { task: NewTask { team_id: "team-r".into(), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into() };
     let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
     assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make).await, Asked::Applied { unsaved: None, .. }));

@@ -19,13 +19,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    meta (key) {
-        key -> Text,
-        value -> Text,
-    }
-}
-
-diesel::table! {
     relations (kind, from_uid, to_uid) {
         kind -> Text,
         from_uid -> Text,
@@ -133,7 +126,6 @@ diesel::joinable!(tasks -> boards (board));
 diesel::allow_tables_to_appear_in_same_query!(
     boards,
     fts_docs,
-    meta,
     relations,
     requests,
     task_artifacts,

@@ -85,8 +85,6 @@ async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() 
     let fence = Arc::new(Holding { inside, go: Mutex::new(Some(wait)) });
     let registry = Registry::new(base.clone(), "run-1", fence, hub_of(Arc::new(Page::default())), Arc::new(Deck::default()));
     registry.enable().await.unwrap();
-    base.import(&[], &[]).unwrap();
-    base.activate().unwrap();
     let spawn = |title: &'static str| {
         let registry = registry.clone();
         tokio::spawn(async move { intend(&registry, false, make("team-1", title, &format!("uid-{title}"))).await })

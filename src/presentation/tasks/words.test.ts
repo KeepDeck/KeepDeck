@@ -113,7 +113,8 @@ describe("restoreView — the way out of an unusable database", () => {
     expect(view.choice).toEqual({ kind: "empty" });
     expect(view.label).toBe("Start a new task database");
     expect(view.confirm).toBe("Start new");
-    expect(view.message).toContain("Boards still in their files move into it");
+    expect(view.message).toContain("Every board open in this session is written into it");
+    expect(view.message).not.toContain("files");
     expect(view.message).toContain("any other board is not in it");
     expect(present(restoreView({ kind: "missing", backups: [] }, 0), "the restore view").message).toMatch(/^The task database is missing\. There is no backup/);
   });

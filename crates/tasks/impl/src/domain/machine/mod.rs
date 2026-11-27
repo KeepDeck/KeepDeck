@@ -33,13 +33,16 @@ pub use write::{Fault, Flight, NotSaved, Phase, Saving, WriteOutcome, WriteRefus
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AskId(pub u64);
 
-/// Whether the store takes writes for the generation it is in: a recovered
-/// file is not written to until its boards have moved in.
+/// Whether the store takes writes for the generation it is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "tasks/")]
 pub enum Writable {
-    /// Its boards are still being moved in.
+    /// The store has not said yet: before its first fact, or for a newer
+    /// file a board learned of from an answer before that file's fact came.
+    /// Short — the fact is sent in the same step that changes the file —
+    /// so a load waits for it, a write already taken is held, and a new
+    /// intent is refused read-only, as while a board loads.
     Pending,
     Writable,
     /// Moving them in failed.
@@ -70,9 +73,8 @@ impl Store {
         }
     }
 
-    /// What a board not yet read may do with the store: a load goes only to
-    /// a store whose boards have moved in — one born empty before its move
-    /// would keep nothing of it.
+    /// What a board not yet read may do with the store: a load goes to a
+    /// store that said it takes writes, and waits while it has not said.
     fn readable(self) -> Readable {
         match self {
             Store::Ready { writable: Writable::Writable } => Readable::Read,
@@ -86,13 +88,12 @@ impl Store {
 /// How a board not yet read meets the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Readable {
-    /// Its boards have moved in: read, and read again after a read it could
-    /// not make.
+    /// It takes writes: read, and read again after a read it could not make.
     Read,
     /// Not ready: read once — the store refuses, saying why — and not again
     /// until a new file.
     Once,
-    /// Its boards are moving in: nothing is read until they have.
+    /// It has not said yet: nothing is read until it has.
     Wait,
     /// Moving them in failed: nothing is read — the board is unreadable for
     /// it, every ask refused at once.

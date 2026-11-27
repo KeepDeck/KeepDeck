@@ -22,9 +22,8 @@ const STILL_READING = [
   "src/app/tasks/tasksService.ts",
   "src/app/tasks/useBoardState.ts",
   "src/app/tasks/useTasksBoard.ts",
-  // The move from the old board files, which never shipped: removed before
-  // the switch.
-  "src/app/tasks/migration.ts",
+  // The page's own owner's reading of the store, and its words for what
+  // it could not read: deleted with the owner.
   "src/app/tasks/storeWire.ts",
   "src/app/tasks/refusalText.ts",
   // The agents' commands, until they read the machines' answers.

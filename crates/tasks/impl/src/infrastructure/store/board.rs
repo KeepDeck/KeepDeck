@@ -38,14 +38,6 @@ pub fn load(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
     conn.transaction(|conn| read_board(conn, board))
 }
 
-/// Every board, attached or not, in one snapshot.
-pub fn load_all(conn: &mut SqliteConnection) -> Result<Vec<StoredBoard>> {
-    conn.transaction(|conn| {
-        let ids: Vec<String> = boards::table.select(boards::board).order(boards::board).load(conn)?;
-        ids.iter().map(|id| read_board(conn, id)).collect()
-    })
-}
-
 fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
     let stored: BoardRow = boards::table
         .find(board)

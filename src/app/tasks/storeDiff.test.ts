@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createTask, keepTeams, transition, withTasks, type Task, type TaskBoard } from "../../domain/tasks";
 import { board, lead, mintSequence, relation, task } from "../../domain/tasks/testSupport";
 import { boardChange, HistoryRewritten } from "./storeDiff";
-import { boardFromStored, storedFromBoard } from "./storeWire";
+import { boardFromStored } from "./storeWire";
+import { storedFromBoard } from "./storeWire.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const PLACE = { board: "b-1", workspace: "ws-1", rev: 4 };

@@ -37,7 +37,7 @@ use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
 use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
 use keepdeck_tasks::infrastructure::store::{
-    Applied, ChangeSet, LegacyBoard, MigrationSource, MigrationState, SearchHit, StoreError, StoreStatus, StoredBoard,
+    Applied, ChangeSet, SearchHit, StoreError, StoreStatus, StoredBoard,
 };
 use tokio::sync::watch;
 
@@ -304,12 +304,6 @@ pub fn tasks_load(state: State<TasksState>, workspace: String) -> Result<Option<
     state.db()?.with_db(|db| db.load_workspace(&workspace))
 }
 
-/// Every board, attached or not — what a migration is read back as.
-#[tauri::command(async)]
-pub fn tasks_load_all(state: State<TasksState>) -> Result<Vec<StoredBoard>, StoreError> {
-    state.db()?.with_db(|db| db.load_all())
-}
-
 /// A change from `source` — the writer, set by the app: its workspace, and
 /// its team and pane when it has them.
 #[tauri::command(async)]
@@ -330,60 +324,6 @@ pub fn tasks_search(
     limit: i64,
 ) -> Result<Vec<SearchHit>, StoreError> {
     state.db()?.with_db(|db| db.search(&query, &boards, limit))
-}
-
-// ── The migration from the JSON files: every board at once ───────────────
-
-/// Every board file on disk, read at once.
-#[tauri::command(async)]
-pub fn tasks_legacy_boards(state: State<TasksState>) -> Result<Vec<LegacyBoard>, String> {
-    state.store()?.legacy_boards()
-}
-
-#[tauri::command(async)]
-pub fn tasks_import(
-    state: State<TasksState>,
-    boards: Vec<StoredBoard>,
-    sources: Vec<MigrationSource>,
-) -> Result<(), StoreError> {
-    state.db()?.base().import(&boards, &sources)
-}
-
-#[tauri::command(async)]
-pub fn tasks_migration_sources(state: State<TasksState>) -> Result<Vec<MigrationSource>, StoreError> {
-    state.db()?.with_db(|db| db.migration_sources())
-}
-
-/// The import read back equal: the database becomes the source.
-#[tauri::command(async)]
-pub fn tasks_activate_migration(state: State<TasksState>) -> Result<(), StoreError> {
-    state.db()?.base().activate()
-}
-
-/// The database is the source: every board file left becomes its
-/// `board.pre-db.json` copy. Asked after the activation and at every
-/// enable while active, so a retire cut short (a crash, a refused rename)
-/// is finished by the next.
-#[tauri::command(async)]
-pub fn tasks_retire_legacy(state: State<TasksState>) -> Result<(), StoreError> {
-    let store = state.db()?;
-    if store.with_db(|db| db.migration_state())? != MigrationState::Active {
-        return Err(StoreError::NotMoved);
-    }
-    store.base().retire_legacy()
-}
-
-/// An import not activated thrown away: the files stay the source.
-#[tauri::command(async)]
-pub fn tasks_discard_migration(state: State<TasksState>) -> Result<(), StoreError> {
-    state.db()?.base().discard()
-}
-
-/// The move ended without the boards moving in: a recovery waiting on it
-/// closes, and the boards are not written to until a move succeeds.
-#[tauri::command(async)]
-pub fn tasks_fail_migration(state: State<TasksState>) -> Result<(), StoreError> {
-    state.db()?.base().move_failed()
 }
 
 // ── Restoring a damaged database: only ever the person's act ─────────────

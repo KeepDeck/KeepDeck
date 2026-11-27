@@ -37,7 +37,9 @@ describe("the words for the boards' codes", () => {
     const conditions: Condition[] = ["damaged", "missing", "too-new", "pending", "failed"];
     const words = conditions.map(conditionWords);
     expect(new Set(words).size).toBe(conditions.length);
-    expect(boardRefusalWords({ kind: "read-only", condition: "pending" })).toBe("the board is read-only: the boards are still moving into the task database");
+    expect(boardRefusalWords({ kind: "read-only", condition: "pending" })).toBe(
+      "the board is read-only: the task database has not said yet whether it takes writes — try again in a moment",
+    );
   });
 
   it("say every board refusal, those an agent meets today as it meets them", () => {

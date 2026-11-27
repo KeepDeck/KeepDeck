@@ -84,8 +84,7 @@ fn read_refused(error: StoreError) -> Read {
         | StoreError::SchemaTooNew { .. }
         | StoreError::Invalid { .. }
         | StoreError::MigrationFailed { .. }
-        | StoreError::Forgotten
-        | StoreError::NotMoved) => Read::Unreadable(LoadFault::Failed { detail: other.to_string() }),
+        | StoreError::Forgotten) => Read::Unreadable(LoadFault::Failed { detail: other.to_string() }),
     }
 }
 
@@ -102,7 +101,7 @@ fn write_refused(error: StoreError) -> WriteOutcome {
         StoreError::Io { detail } => refused(WriteRefusal::Io { detail }),
         StoreError::Forgotten => refused(WriteRefusal::Forgotten),
         StoreError::Off => refused(WriteRefusal::Off),
-        StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::NotMoved | StoreError::MigrationFailed { .. } => {
+        StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::MigrationFailed { .. } => {
             refused(WriteRefusal::ReadOnly)
         }
         StoreError::Inconsistent { detail, .. } => refused(WriteRefusal::Inconsistent { detail }),

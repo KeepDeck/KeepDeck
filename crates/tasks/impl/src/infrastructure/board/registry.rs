@@ -21,7 +21,7 @@ use super::hub::Hub;
 use super::publisher::{publish, Published, Showing};
 use super::{PendingCommands, PendingReplies, Requester};
 use crate::domain::machine::{update, work, Answer, AskId, Asks, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Refusal, Stage, Start, State};
-use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence, Recovering};
+use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence};
 
 /// What the lifecycle says of a workspace, for its board.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,21 +252,13 @@ impl Registry {
         blocking(&self.0.base, Base::enable).await
     }
 
-    /// Turns the boards off, whole: once no recovery is open the switch goes
-    /// off, every board is told to retire under the file then in place, and
-    /// this returns once every one of them is let go.
+    /// Turns the boards off, whole: the switch goes off, every board is told
+    /// to retire under the file then in place, and this returns once every
+    /// one of them is let go.
     pub async fn disable(&self) {
         let shared = &self.0;
         let _switching = shared.switching.lock().await;
-        let generation = loop {
-            match blocking(&shared.base, Base::retire).await {
-                Ok(generation) => break generation,
-                Err(Recovering) => {
-                    let mut facts = shared.base.facts();
-                    let _ = facts.wait_for(|facts| !facts.recovering).await;
-                }
-            }
-        };
+        let generation = blocking(&shared.base, Base::retire).await;
         // Collected once the switch is off: none starts for an ask from here,
         // the base giving no lease, and one started while the turn-off waited
         // for the store took its lease before — it is retired too.

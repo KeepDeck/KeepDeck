@@ -45,7 +45,7 @@ export function conditionWords(condition: Condition): string {
     case "too-new":
       return "a newer KeepDeck wrote the task database";
     case "pending":
-      return "the boards are still moving into the task database";
+      return "the task database has not said yet whether it takes writes — try again in a moment";
     case "failed":
       return "the boards could not move into the task database";
   }

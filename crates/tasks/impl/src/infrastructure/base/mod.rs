@@ -1,6 +1,5 @@
 //! The board store's base (§7 "Жизнь базы"): the claimed root, the ONE
-//! database in it and its life, the backup ticker, and the board files the
-//! database replaced.
+//! database in it and its life, and the backup ticker.
 //!
 //! A board instance holds the database open by a lease for as long as it
 //! lives, and a call in flight holds its own: turning the boards off only
@@ -9,11 +8,9 @@
 //! Turning the boards on attaches to a database still held open, or waits
 //! for one closing to be closed before it claims the root again, so one
 //! process never claims its own root twice. What a board follows of its
-//! store — its state, the generation of its file, whether a recovery is
-//! open — is published under the store's lock by every step that changes
-//! it.
+//! store — its state and the generation of its file — is published under
+//! the store's lock by every step that changes it.
 
-pub mod files;
 pub mod ports;
 
 use std::fs;
@@ -24,7 +21,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::domain::machine::{Deleted, Store as Standing, Writable};
-use crate::infrastructure::store::{self as db, Applied, ChangeSet, LegacyBoard, MigrationSource, MigrationState, Store, StoreError, StoreStatus, StoredBoard};
+use crate::infrastructure::store::{self as db, Applied, ChangeSet, Store, StoreError, StoreStatus, StoredBoard};
 pub use ports::{Claim, ClaimRefusal, ClaimStep, Claimed, Fence, Writer};
 
 type StoreResult<T> = Result<T, StoreError>;
@@ -45,9 +42,6 @@ const CLOSING_PATIENCE: Duration = Duration::from_secs(10);
 pub struct BaseFacts {
     pub store: Standing,
     pub generation: u64,
-    /// A restore or a start over put a file in place whose boards have not
-    /// moved in yet: turning the boards off waits for it to close.
-    pub recovering: bool,
 }
 
 /// Why a board's rows were not deleted: they stay.
@@ -58,14 +52,9 @@ pub enum DeleteFault {
     Stale { generation: u64 },
     /// The root could not be claimed for a delete with no live database.
     Claim(ClaimRefusal),
-    /// The files or the rows would not go; the world's words as data.
+    /// The rows would not go; the world's words as data.
     Failed { detail: String },
 }
-
-/// Why the boards were not turned off for their boards to retire: a
-/// recovery is open, and its move needs them on to close it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Recovering;
 
 /// Why the boards could not be turned on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,8 +77,6 @@ struct Inner {
     /// Held from a claim to its release by turning the boards on and by a
     /// delete with no live database: the two never claim at once.
     claiming: Mutex<()>,
-    /// Every read and write of the board files.
-    files: Mutex<()>,
     facts: watch::Sender<BaseFacts>,
 }
 
@@ -102,10 +89,6 @@ struct State {
     closed: Option<Arc<Closed>>,
     /// The generation of the store's file, as last published.
     generation: u64,
-    recovering: bool,
-    /// The last move of the boards into the database was thrown away: it
-    /// failed. Cleared by the next import, an activation, or a new file.
-    move_failed: bool,
 }
 
 /// The database and the claim on its root, held together. Fields drop in
@@ -156,9 +139,11 @@ pub struct Lease {
 
 impl Base {
     pub fn new(root: impl Into<PathBuf>, claim: Arc<dyn Claim>) -> Base {
-        let state = State { on: None, last: Weak::new(), closed: None, generation: 1, recovering: false, move_failed: false };
-        let facts = watch::Sender::new(BaseFacts { store: Standing::Ready { writable: Writable::Pending }, generation: 1, recovering: false });
-        Base(Arc::new(Inner { root: root.into(), claim, state: Mutex::new(state), claiming: Mutex::new(()), files: Mutex::new(()), facts }))
+        let state = State { on: None, last: Weak::new(), closed: None, generation: 1 };
+        // Until the first publish the store has not said whether its file
+        // takes writes.
+        let facts = watch::Sender::new(BaseFacts { store: Standing::Ready { writable: Writable::Pending }, generation: 1 });
+        Base(Arc::new(Inner { root: root.into(), claim, state: Mutex::new(state), claiming: Mutex::new(()), facts }))
     }
 
     pub fn root(&self) -> &Path {
@@ -185,7 +170,7 @@ impl Base {
             if let Some(db) = state.last.upgrade() {
                 state.on = Some(Arc::clone(&db));
                 drop(state);
-                publish(inner, &mut lock(&db.store), |_, _| {});
+                publish(inner, &mut lock(&db.store));
                 return Ok(());
             }
             (state.closed.clone(), state.generation)
@@ -207,30 +192,23 @@ impl Base {
             state.last = Arc::downgrade(&db);
             state.closed = Some(closed);
         }
-        publish(inner, &mut lock(&db.store), |_, _| {});
+        publish(inner, &mut lock(&db.store));
         Ok(())
     }
 
-    /// Turn the boards off for their boards to retire, unless a recovery is
-    /// open: under the store's lock — the one a replacement takes — and then
-    /// the state's, so no recovery opens once the switch is off, and the
+    /// Turn the boards off for their boards to retire: under the store's
+    /// lock — the one a replacement takes — and then the state's, so the
     /// generation the boards retire under is the file's at that moment. With
     /// no database alive no file can be replaced: the generation is the last
     /// the base knew. The database closes with its last holder, outside both.
-    pub fn retire(&self) -> Result<u64, Recovering> {
-        let Some(lease) = self.live() else { return Ok(lock(&self.0.state).generation) };
+    pub fn retire(&self) -> u64 {
+        let Some(lease) = self.live() else { return lock(&self.0.state).generation };
         let store = lock(&lease.db.store);
-        let held = {
-            let mut state = lock(&self.0.state);
-            if state.recovering {
-                return Err(Recovering);
-            }
-            state.on.take()
-        };
+        let held = lock(&self.0.state).on.take();
         let generation = store.generation();
         drop(store);
         drop((lease, held));
-        Ok(generation)
+        generation
     }
 
     /// The store held open, while the boards are on.
@@ -275,39 +253,7 @@ impl Base {
     }
 
     pub fn status(&self) -> StoreResult<StoreStatus> {
-        self.keep(Store::status, |_, _| {})
-    }
-
-    pub fn import(&self, boards: &[StoredBoard], sources: &[MigrationSource]) -> StoreResult<()> {
-        self.keep(|store| store.import(boards, sources), |state, _| state.move_failed = false)
-    }
-
-    pub fn activate(&self) -> StoreResult<()> {
-        self.keep(Store::activate_migration, |state, _| {
-            state.move_failed = false;
-            state.recovering = false;
-        })
-    }
-
-    /// An import not activated thrown away: the files stay the source. The
-    /// move it was part of may go on — one cut short starts over — so it
-    /// says nothing of how the move ends.
-    pub fn discard(&self) -> StoreResult<()> {
-        self.keep(Store::discard_migration, |_, _| {})
-    }
-
-    /// The move of the boards into the database ended without them moving
-    /// in — failed, thrown, or met a store it cannot use: the recovery it
-    /// was for closes, and the store takes no board's write until a move
-    /// succeeds. What it left behind is the store's own to throw away.
-    pub fn move_failed(&self) -> StoreResult<()> {
-        let lease = self.lease()?;
-        let mut store = lock(&lease.db.store);
-        publish(&self.0, &mut store, |state, _| {
-            state.move_failed = true;
-            state.recovering = false;
-        });
-        Ok(())
+        self.keep(Store::status)
     }
 
     pub fn restore(&self, at: i64, now_ms: i64) -> StoreResult<()> {
@@ -318,64 +264,38 @@ impl Base {
         self.replace(|store| store.start_empty(now_ms))
     }
 
-    /// The store's file replaced by `op`, opening a recovery — unless the
-    /// boards were turned off while it waited for the store's lock: a
-    /// recovery opened then would have no move to close it.
+    /// The store's file replaced by `op` — unless the boards were turned off
+    /// while it waited for the store's lock. The new file is published in
+    /// the same step, whether the replacement went through or not: a
+    /// generation raised on the way is never left unsaid.
     fn replace(&self, op: impl FnOnce(&mut Store) -> StoreResult<()>) -> StoreResult<()> {
-        self.keep(
-            |store| {
-                if lock(&self.0.state).on.is_none() {
-                    return Err(StoreError::Off);
-                }
-                op(store)
-            },
-            new_file,
-        )
+        self.keep(|store| {
+            if lock(&self.0.state).on.is_none() {
+                return Err(StoreError::Off);
+            }
+            op(store)
+        })
     }
 
-    /// A housekeeping step under the store's lock: `then` changes the
-    /// base's flags when it went through, and what a board follows is
+    /// A housekeeping step under the store's lock; what a board follows is
     /// published, whatever it did.
-    fn keep<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>, then: impl FnOnce(&mut State, bool)) -> StoreResult<T> {
+    fn keep<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>) -> StoreResult<T> {
         let lease = self.lease()?;
         let mut store = lock(&lease.db.store);
         let result = op(&mut store);
-        match &result {
-            Ok(_) => publish(&self.0, &mut store, then),
-            Err(_) => publish(&self.0, &mut store, |_, _| {}),
-        }
+        publish(&self.0, &mut store);
         result
     }
 
-    /// Every board file, read at once for the move.
-    pub fn legacy_boards(&self) -> StoreResult<Vec<LegacyBoard>> {
-        let _lease = self.lease()?;
-        let _files = lock(&self.0.files);
-        files::legacy_boards(&self.0.root).map_err(|detail| StoreError::Io { detail })
-    }
-
-    /// The database is the source: every board file left becomes its copy.
-    pub fn retire_legacy(&self) -> StoreResult<()> {
-        let _lease = self.lease()?;
-        let _files = lock(&self.0.files);
-        for board in files::legacy_boards(&self.0.root).map_err(|detail| StoreError::Io { detail })? {
-            files::retire(&self.0.root, &board).map_err(|detail| StoreError::Io { detail })?;
-        }
-        Ok(())
-    }
-
-    /// Delete the workspace's board — its files, then its rows — under
-    /// `generation` when a board asks: through the live database, whatever
-    /// the switch says; with none, under a claim taken for it and let go.
-    /// Nothing stored is nothing to delete, and nothing is claimed for it.
-    ///
-    /// One order for every way: a call made for another file than the one
-    /// in place does nothing at all; the files go first, whatever the
-    /// database would answer; and the rows go last, so a delete refused has
-    /// left the rows — the board — where they were.
+    /// Delete the workspace's board — its rows — under `generation` when a
+    /// board asks: through the live database, whatever the switch says;
+    /// with none, under a claim taken for it and let go. Nothing stored is
+    /// nothing to delete, and nothing is claimed for it. A call made for
+    /// another file than the one in place does nothing at all. No file is
+    /// touched: the board files a workspace had before the database stay
+    /// where they are, unread.
     pub fn delete(&self, workspace: &str, generation: Option<u64>) -> Result<Deleted, DeleteFault> {
         let failed = |detail: String| DeleteFault::Failed { detail };
-        files::require_safe(workspace).map_err(failed)?;
         if let Some(lease) = self.live() {
             return self.delete_live(&lease, workspace, generation);
         }
@@ -395,20 +315,16 @@ impl Base {
             return Err(failed("the task database is still closing".into()));
         }
         let root = &self.0.root;
-        let database = fs::symlink_metadata(root.join(db::db::DB_FILE)).is_ok();
-        if !database && !files::stand(root, workspace) {
+        if fs::symlink_metadata(root.join(db::db::DB_FILE)).is_err() {
             return Ok(Deleted::Cold);
         }
         let _claimed = self.0.claim.claim(root).map_err(DeleteFault::Claim)?;
-        self.remove_files(workspace).map_err(failed)?;
-        if database {
-            // Opened as the next enable opens it: a schema this build moves
-            // forward is moved forward here.
-            let mut store = Store::open_at(root, known).map_err(|e| failed(e.to_string()))?;
-            let rows = store.drop_workspace(workspace);
-            store.close();
-            rows.map_err(|e| kept(workspace, e))?;
-        }
+        // Opened as the next enable opens it: a schema this build moves
+        // forward is moved forward here.
+        let mut store = Store::open_at(root, known).map_err(|e| failed(e.to_string()))?;
+        let rows = store.drop_workspace(workspace);
+        store.close();
+        rows.map_err(|e| kept(workspace, e))?;
         Ok(Deleted::Cold)
     }
 
@@ -418,32 +334,14 @@ impl Base {
                 Some(generation) => store.at(generation)?,
                 None => store,
             };
-            // Under the store's lock, so no write lands between the two.
-            if let Err(detail) = self.remove_files(workspace) {
-                return Ok(Err(detail));
-            }
-            store.drop_workspace(workspace).map(|_| Ok(()))
+            store.drop_workspace(workspace)
         });
         match deleted {
-            Ok(Ok(())) => Ok(Deleted::Live),
-            Ok(Err(detail)) => Err(DeleteFault::Failed { detail }),
+            Ok(_) => Ok(Deleted::Live),
             Err(StoreError::Stale { generation }) => Err(DeleteFault::Stale { generation }),
             Err(error) => Err(kept(workspace, error)),
         }
     }
-
-    fn remove_files(&self, workspace: &str) -> Result<(), String> {
-        let _files = lock(&self.0.files);
-        files::remove(&self.0.root, workspace)
-    }
-}
-
-/// The two new files a restore and a start over put in place: a failed
-/// move was the old file's, and a file whose boards have not moved in is a
-/// recovery still open.
-fn new_file(state: &mut State, active: bool) {
-    state.move_failed = false;
-    state.recovering = !active;
 }
 
 impl Lease {
@@ -454,7 +352,7 @@ impl Lease {
         let was = (store.unusable().is_some(), store.generation());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&mut store)));
         if (store.unusable().is_some(), store.generation()) != was {
-            publish(&self.inner, &mut store, |_, _| {});
+            publish(&self.inner, &mut store);
         }
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
@@ -481,27 +379,23 @@ impl Lease {
     }
 }
 
-/// What a board follows, read under the store's lock and published: the
-/// base's flags changed by `change` first, and its copy of the generation
-/// refreshed in the same step. Its followers are told only of a change: a
-/// step that leaves the facts as they were — a status read among them —
-/// wakes nobody, so nothing that follows them and reads the store wakes
-/// itself.
-fn publish(inner: &Inner, store: &mut Store, change: impl FnOnce(&mut State, bool)) {
-    let migration = store.unusable().is_none().then(|| store.migration_state());
-    let active = matches!(migration, Some(Ok(MigrationState::Active)));
+/// What a board follows, read under the store's lock and published, the
+/// base's copy of the generation refreshed in the same step. Every step that
+/// changes the generation publishes it before it lets the lock go, so a
+/// board that learns a generation from an answer has its fact on the way.
+/// Its followers are told only of a change: a step that leaves the facts as
+/// they were — a status read among them — wakes nobody, so nothing that
+/// follows them and reads the store wakes itself.
+fn publish(inner: &Inner, store: &mut Store) {
     let mut state = lock(&inner.state);
-    change(&mut state, active);
     state.generation = store.generation();
     let standing = match store.unusable() {
         Some(StoreError::Missing { .. }) => Standing::Missing,
         Some(StoreError::SchemaTooNew { .. }) => Standing::TooNew,
         Some(_) => Standing::Damaged,
-        None if active => Standing::Ready { writable: Writable::Writable },
-        None if state.move_failed => Standing::Ready { writable: Writable::Failed },
-        None => Standing::Ready { writable: Writable::Pending },
+        None => Standing::Ready { writable: Writable::Writable },
     };
-    let now = BaseFacts { store: standing, generation: state.generation, recovering: state.recovering };
+    let now = BaseFacts { store: standing, generation: state.generation };
     inner.facts.send_if_modified(|facts| {
         let changed = *facts != now;
         *facts = now;

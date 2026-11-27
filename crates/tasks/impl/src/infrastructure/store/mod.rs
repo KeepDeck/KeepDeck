@@ -18,8 +18,6 @@ pub mod backup;
 pub mod board;
 pub mod db;
 pub mod error;
-pub mod import;
-mod meta;
 pub mod model;
 mod rows;
 mod schema;
@@ -30,7 +28,6 @@ use std::path::{Path, PathBuf};
 use diesel::SqliteConnection;
 
 pub use error::{Result, StoreError};
-pub use import::{LegacyBoard, MigrationSource, MigrationState};
 pub use model::*;
 
 /// Where the store stands, for the UI and the agents' refusals.
@@ -38,7 +35,8 @@ pub use model::*;
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum StoreStatus {
-    Ready { migration: MigrationState },
+    /// Open: every board it holds is read and written.
+    Ready,
     /// Damaged: nothing is read or written. The backups that pass the check now,
     /// newest first, ms since the epoch.
     Damaged {
@@ -168,7 +166,7 @@ impl Store {
 
     pub fn status(&mut self) -> Result<StoreStatus> {
         match &mut self.state {
-            State::Open { conn, .. } => Ok(StoreStatus::Ready { migration: import::migration_state(conn)? }),
+            State::Open { .. } => Ok(StoreStatus::Ready),
             State::Unusable(StoreError::Off) => Err(StoreError::Off),
             State::Unusable(StoreError::SchemaTooNew { migration }) => {
                 Ok(StoreStatus::TooNew { migration: migration.clone() })
@@ -227,13 +225,7 @@ impl Store {
         self.read(|conn| board::load(conn, board_id))
     }
 
-    /// Every board, attached or not — what a migration is read back as.
-    pub fn load_all(&mut self) -> Result<Vec<StoredBoard>> {
-        self.read(board::load_all)
-    }
-
     pub fn apply(&mut self, change: &ChangeSet) -> Result<Applied> {
-        self.require_active()?;
         self.write(|conn| board::apply(conn, change))
     }
 
@@ -247,33 +239,6 @@ impl Store {
 
     pub fn workspace_of(&mut self, board: &str) -> Result<Option<String>> {
         self.read(|conn| board::workspace_of(conn, board))
-    }
-
-    fn require_active(&mut self) -> Result<()> {
-        match self.read(import::migration_state)? {
-            MigrationState::Active => Ok(()),
-            _ => Err(StoreError::NotMoved),
-        }
-    }
-
-    pub fn migration_state(&mut self) -> Result<MigrationState> {
-        self.read(import::migration_state)
-    }
-
-    pub fn migration_sources(&mut self) -> Result<Vec<MigrationSource>> {
-        self.read(import::migration_sources)
-    }
-
-    pub fn import(&mut self, boards: &[StoredBoard], sources: &[MigrationSource]) -> Result<()> {
-        self.write(|conn| import::import(conn, boards, sources))
-    }
-
-    pub fn activate_migration(&mut self) -> Result<()> {
-        self.write(import::activate)
-    }
-
-    pub fn discard_migration(&mut self) -> Result<()> {
-        self.write(import::discard)
     }
 
     /// Whether a backup is due (none yet, or the newest older than an hour

@@ -23,8 +23,6 @@ fn opened(base: &Base, fence: Arc<dyn Fence>) -> StorePort {
 /// The boards on, moved in.
 fn on(base: &Base) {
     base.enable().unwrap();
-    base.import(&[], &[]).unwrap();
-    base.activate().unwrap();
 }
 
 /// A board of `ws-1` in its `life`, through a port over `base`.
@@ -196,7 +194,6 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::Corrupt { detail: "p".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::Missing { detail: "m".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::SchemaTooNew { migration: "9".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
-        (StoreError::NotMoved, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::Inconsistent { board: "b".into(), detail: "rows".into() }, WriteOutcome::Refused(WriteRefusal::Inconsistent { detail: "rows".into() })),
         (StoreError::Invalid { detail: "bad".into() }, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() })),
@@ -222,7 +219,6 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         StoreError::Invalid { detail: "bad".into() },
         StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() },
         StoreError::Forgotten,
-        StoreError::NotMoved,
     ];
     for error in failing {
         assert_eq!(read_refused(error.clone()), Read::Unreadable(LoadFault::Failed { detail: error.to_string() }), "{error:?}");
@@ -250,7 +246,7 @@ fn a_board_started_off_deletes_cold() {
     let writer = opened(&base, Arc::new(Open));
     assert_eq!(writer.write("ws-1", &first_write()), WriteOutcome::Applied { store_rev: 1 });
     drop(writer);
-    base.retire().unwrap();
+    base.retire();
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Cold), "no board holds the store any more");
     base.enable().unwrap();

@@ -79,8 +79,6 @@ async fn a_forget_held_up_holds_up_no_other_command() {
     let state = TasksState::start(forget.gate(), states);
     state.enable().await.unwrap();
     let store = state.store().unwrap();
-    store.base().import(&[], &[]).unwrap();
-    store.base().activate().unwrap();
     store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-1"))).unwrap();
     // The store's lock held: the forget waits on it.
     let (inside, entered) = std::sync::mpsc::channel();
@@ -125,8 +123,6 @@ async fn a_forget_goes_to_the_registry_and_a_team_s_tasks_are_done_at_once() {
     let state = TasksState::start(forget.gate(), states);
     state.enable().await.unwrap();
     let store = state.store().unwrap();
-    store.base().import(&[], &[]).unwrap();
-    store.base().activate().unwrap();
     store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-1"))).unwrap();
     let registry = state.tasks().unwrap().registry.clone();
     let applied = Outcome::Applied { revision: None };

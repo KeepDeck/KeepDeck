@@ -15,8 +15,6 @@ keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 # The registry runs each board's publisher and fact links as tasks, and the
 # base's blocking turn-on and turn-off off the async threads.
 tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
-# The base's own files: the path-segment wall and the durable write.
-keepdeck-fs = { path = "../../keepdeck-fs" }
 # The TS side of the types that cross IPC, written into the webview's source
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml).
 ts-rs = "12"

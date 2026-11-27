@@ -10,13 +10,11 @@
  * anything else: the database answers "already applied" instead of
  * applying it twice (review task-262/263).
  *
- * At enable the boards move from their files into the database, all at
- * once (`migrateBoards`). If that cannot happen, the boards are read from their
- * files and nothing is written; if the database cannot be used at all,
- * nothing is read or written. The reason is the port's `writeRefusal`,
- * and the service refuses every change with it.
+ * The database is the source of every board from the moment it is made.
+ * If it cannot be used at all, nothing is read or written. The reason is
+ * the port's `writeRefusal`, and the service refuses every change with it.
  */
-import { EMPTY_BOARD, decodeBoard, type TaskBoard, type TaskLanding } from "../../domain/tasks";
+import { EMPTY_BOARD, type TaskBoard, type TaskLanding } from "../../domain/tasks";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { Applied } from "../../ipc/generated/tasks/Applied";
 import type { ChangeSet } from "../../ipc/generated/tasks/ChangeSet";
@@ -24,16 +22,17 @@ import type { SearchHit } from "../../ipc/generated/tasks/SearchHit";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import type { StoredBoard } from "../../ipc/generated/tasks/StoredBoard";
-import { migrateBoards, type MigrationOutcome, type MigrationPort } from "./migration";
-import { BOARD_NOT_OPEN, BOARD_READ_STALE, decodeFaultText, migrationRefusalText, storeErrorText } from "./refusalText";
+import { BOARD_NOT_OPEN, BOARD_READ_STALE, decodeFaultText, storeErrorText, unusableStoreText } from "./refusalText";
 import { boardChange, HistoryRewritten } from "./storeDiff";
 import { boardFromStored } from "./storeWire";
-import { WriteForgotten, type BoardRead, type Recovery, type TasksStorePort } from "./tasksService";
+import { WriteForgotten, type Recovery, type TasksStorePort } from "./tasksService";
 
 /** What this owner needs from the Rust store. */
-export interface TaskDatabasePort extends MigrationPort {
+export interface TaskDatabasePort {
   enable(): Promise<void>;
   disable(): Promise<void>;
+  /** How the database stands: open, or unusable and why. */
+  status(): Promise<StoreStatus>;
   load(workspace: string): Promise<StoredBoard | null>;
   /** Apply a change for `source`; a writer the lifecycle forgot is refused
    * under the store's lock. */
@@ -46,12 +45,8 @@ export interface TaskDatabasePort extends MigrationPort {
 
 export interface DbBoardStoreDeps {
   db: TaskDatabasePort;
-  /** The workspaces the deck has now — which boards the move attaches. */
-  workspaces(): readonly string[];
   mintUid(): string;
   isStoreError(value: unknown): value is StoreError;
-  /** Hears how the move went, once per enable. */
-  onMigration?(outcome: MigrationOutcome): void;
 }
 
 /** A board as the database last confirmed it. */
@@ -71,8 +66,6 @@ export function createDbBoardStore(deps: DbBoardStoreDeps): DbBoardStore {
   const confirmed = new Map<string, Confirmed>();
   /** Why nothing can be written; null when writes go to the database. */
   let readOnly: string | null = BOARD_NOT_OPEN;
-  /** The boards read from their files, when they could not move. */
-  let fallback: Map<string, BoardRead> | null = null;
   /** The database cannot be used and is the person's to recover. */
   let recovery: Recovery | null = null;
   /** Which database this is: bumped whenever another may stand in its
@@ -203,32 +196,15 @@ export function createDbBoardStore(deps: DbBoardStoreDeps): DbBoardStore {
     throw new Error(storeErrorText(refused));
   };
 
-  /** Where the database stands, settled: the boards moved into it (or
-   * moved earlier), or the reason nothing can be written. Every board is
-   * read from it afresh after. */
+  /** Where the database stands, settled: open, or the reason nothing can be
+   * written and the way to recover it. Every board is read from it afresh
+   * after. */
   const settle = async () => {
     generation += 1;
     confirmed.clear();
-    fallback = null;
-    const outcome = await migrateBoards(deps.db, { workspaces: deps.workspaces(), mintUid: deps.mintUid });
-    deps.onMigration?.(outcome);
-    recovery = outcome.kind === "unusable" ? recoveryOf(outcome.status) : null;
-    if (outcome.kind === "active") {
-      readOnly = null;
-      return;
-    }
-    readOnly = migrationRefusalText(outcome);
-    if (outcome.kind === "failed") {
-      // Still the source: read, never written.
-      fallback = new Map();
-      for (const file of await deps.db.legacyBoards()) {
-        const decoded = decodeBoard(file.json, deps.mintUid);
-        fallback.set(
-          file.workspace,
-          decoded.ok ? { kind: "board", board: decoded.board } : { kind: "unreadable", error: decodeFaultText(decoded.fault) },
-        );
-      }
-    }
+    const status = await deps.db.status();
+    recovery = recoveryOf(status);
+    readOnly = status.kind === "ready" ? null : unusableStoreText(status);
   };
 
   return {
@@ -239,12 +215,10 @@ export function createDbBoardStore(deps: DbBoardStoreDeps): DbBoardStore {
     async disable() {
       generation += 1;
       confirmed.clear();
-      fallback = null;
       readOnly = BOARD_NOT_OPEN;
       await deps.db.disable();
     },
     async read({ workspaceId }) {
-      if (fallback !== null) return fallback.get(workspaceId) ?? { kind: "none" };
       if (readOnly !== null) return { kind: "unreadable", error: readOnly };
       const stored = await loadCurrent(workspaceId);
       if (stored === null) {
@@ -285,7 +259,7 @@ export function createDbBoardStore(deps: DbBoardStoreDeps): DbBoardStore {
     async search({ workspaceId, query, limit }) {
       // A board not in the database yet has nothing to find.
       const place = confirmed.get(workspaceId);
-      if (fallback !== null || readOnly !== null || !place) return [];
+      if (readOnly !== null || !place) return [];
       const hits = await call(() => deps.db.search(query, [place.board], limit));
       return hits.map((hit) => ({ uid: hit.uid, comment: hit.comment, snippet: hit.snippet }));
     },
@@ -294,7 +268,7 @@ export function createDbBoardStore(deps: DbBoardStoreDeps): DbBoardStore {
       if (choice.kind === "backup") await deps.db.restoreBackup(choice.at);
       else await deps.db.startEmpty();
       // The database is whole again — the backup's boards, or a new one
-      // that boards still in their files move into, as at enable.
+      // holding none — and the source at once, as at enable.
       await settle();
     },
     revisions(workspaceId) {
