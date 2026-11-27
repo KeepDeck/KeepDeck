@@ -5,7 +5,7 @@ import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
-import type { TaskStatus } from "../../domain/tasks";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   headingOf,
   isListHeading,

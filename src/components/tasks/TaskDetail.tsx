@@ -1,6 +1,8 @@
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { Combobox, DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
-import type { BlockerSide, TaskPriority, TaskStatus } from "../../domain/tasks";
+import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   DIALOG_WORDS,
   EMPTY_COMPOSER,
