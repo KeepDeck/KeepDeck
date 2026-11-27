@@ -303,10 +303,11 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
     id: "task.transfer",
     title:
       "Hand a task to another team of this workspace: the same task (id, brief, labels, comments and log kept) on their board, unassigned, back in todo (the backlog if it is parked). An epic goes with every task under it (closed ones stay closed); a task handed over alone leaves its epic. Yours to do if you hand out work; refused for a closed task, or one still linked by blockers to your team",
+    // No team to name: a task is handed over from its own team's board, the
+    // caller's, which the board holds it to.
     args: [
       { name: "id", type: "string", required: true, description: "The task to hand over (task-N)" },
       { name: "to", type: "string", required: true, description: "The team to hand it to — its name or id, in this workspace" },
-      TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);

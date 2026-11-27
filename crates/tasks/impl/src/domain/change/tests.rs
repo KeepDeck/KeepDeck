@@ -66,6 +66,14 @@ fn an_agent_of_another_team_or_of_none_is_refused_and_the_person_passes() {
 }
 
 #[test]
+fn a_call_is_of_the_team_it_names_else_the_caller_s_own_and_an_agent_on_none_has_none() {
+    assert_eq!(team_of(&impl1(), Some("team-2")), Ok("team-2"));
+    assert_eq!(team_of(&impl1(), None), Ok("team-1"));
+    assert_eq!(team_of(&no_team(), Some("team-1")), Ok("team-1"), "named: whose it is is on_team's to say");
+    assert_eq!(team_of(&no_team(), None), Err(TaskRefusal::NotAnAgentOnATeam));
+}
+
+#[test]
 fn the_assignee_walks_todo_in_progress_blocked_in_progress_review() {
     let mut b = board(vec![held("task-1", Todo, "impl-1")], vec![]);
     for to in [InProgress, Blocked, InProgress, Review] {

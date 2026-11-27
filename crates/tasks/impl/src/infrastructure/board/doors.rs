@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::registry::{Off, Reading, Registry, Unread};
+use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
 use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
 use crate::domain::model::{Actor, Task, TaskField};
@@ -123,13 +124,6 @@ impl From<StoreError> for NotRead {
     }
 }
 
-/// The team a read is of: the one it names, else the caller's own. An agent
-/// on no team has none to read — the read's rules refuse it before they
-/// look at any team (`on_team`), so it is read as of no team.
-fn team_read<'a>(actor: &'a Actor, team: Option<&'a str>) -> &'a str {
-    team.or_else(|| actor.team()).unwrap_or_default()
-}
-
 fn read_out<T>(read: Result<Result<T, ReadRefusal>, Unread>) -> Result<T, NotRead> {
     read.map_err(NotRead::Board)?.map_err(NotRead::Read)
 }
@@ -200,7 +194,7 @@ impl Registry {
     /// team's when it names none: the board as it holds it, taken and not
     /// yet saved included.
     pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
-        let team = team_read(actor, team);
+        let team = team_of(actor, team).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let read = self
             .read(ws, closing, |reading| {
                 let board = &reading.held.data;
@@ -226,7 +220,7 @@ impl Registry {
     /// kept, and again for more while too few of what it found were the
     /// caller's and it had more to give.
     pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
-        let team = team_read(actor, team);
+        let team = team_of(actor, team).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let TaskSearch { query, filters, limit } = search;
         let limit = *limit;
         let mut asked = limit.saturating_mul(OVERFETCH);

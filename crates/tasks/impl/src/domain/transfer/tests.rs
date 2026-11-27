@@ -110,6 +110,16 @@ fn a_closed_task_its_own_team_and_an_actor_who_does_not_hand_out_work_are_refuse
 }
 
 #[test]
+fn a_transfer_that_names_another_team_than_the_task_s_own_is_refused_and_writes_nothing() {
+    let mut b = board(vec![task("task-1")], vec![]);
+    let before = b.clone();
+    let elsewhere = TransferTeams { from: TeamName { id: "team-3".into(), name: "ops".into() }, ..teams() };
+    let t = Arc::clone(b.find("task-1").unwrap());
+    assert_eq!(transfer_task(&mut b, &t, &elsewhere, &Actor::User, AT), Err(TaskRefusal::NotOnTeam));
+    assert_eq!(b, before, "no line of a move that never was");
+}
+
+#[test]
 fn live_blocker_links_tie_it_to_its_team_and_the_ones_that_hold_nothing_go() {
     let mut b = board(vec![task("task-1"), in_status("task-2", TaskStatus::InProgress)], vec![blocks("task-2", "task-1")]);
     let before = b.clone();

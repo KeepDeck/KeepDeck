@@ -91,6 +91,11 @@ pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<Tas
 /// its epic; a copy's link is a fact and stays. Each log says
 /// `transferred: A → B` and, before it, every field the move reset.
 pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams, actor: &Actor, at: i64) -> Result<Arc<Task>, TaskRefusal> {
+    // The team it leaves is named into its log: a call that names another
+    // than the task's own would write a move that never was.
+    if teams.from.id != task.team_id {
+        return Err(TaskRefusal::NotOnTeam);
+    }
     if teams.to.id == task.team_id {
         return Err(TaskRefusal::TransferSameTeam);
     }

@@ -89,6 +89,12 @@ pub fn may_assign(actor: &Actor) -> bool {
     }
 }
 
+/// The team a call is of: the one it names, else the caller's own. An agent
+/// on no team that names none has none: it stands on no team.
+pub fn team_of<'a>(actor: &'a Actor, named: Option<&'a str>) -> Result<&'a str, TaskRefusal> {
+    named.or_else(|| actor.team()).ok_or(TaskRefusal::NotAnAgentOnATeam)
+}
+
 /// The person passes; an agent must stand on `team_id` under a role.
 pub(super) fn on_team(actor: &Actor, team_id: &str) -> Result<(), TaskRefusal> {
     match actor {

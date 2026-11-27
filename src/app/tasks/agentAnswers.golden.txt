@@ -898,6 +898,12 @@ refused: handing a task to another team is lead's — ask them
 ## lead: task.transfer {"id":"task-5","to":"nobody"}
 refused: no team "nobody" in workspace "ws"
 
+## lead: task.transfer {"id":"task-5","to":"two","team":"two"}
+refused: unknown argument "team"
+
+## lead: task.duplicate {"id":"task-5","team":"two"}
+refused: unknown argument "team"
+
 ## lead: task.get {"id":"task-4"}
 refused: that is another team's board — you read and write only your own team's
 

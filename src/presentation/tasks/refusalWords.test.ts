@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { TASKS_OFF_WORDS } from "./boardWords";
+import { notReadWords, readRefusalWords } from "./refusalWords";
+
+// The words a read's refusal is said in, pinned by the sentence: each code
+// reaches its family's words, and a read the board refused for its rules
+// says the rule's own.
+
+describe("a read's refusal, in words", () => {
+  it("says each of a read's own refusals in words the asker can act on", () => {
+    expect(readRefusalWords({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
+    expect(readRefusalWords({ kind: "not-a-label", label: "a/b" })).toBe('"a/b" is not a label');
+    expect(readRefusalWords({ kind: "unknown-field", field: "bogus" })).toBe('"bogus" is not a field a task\'s log records — status, assignee, body, …');
+    expect(readRefusalWords({ kind: "mark-ahead", mark: 99, count: 11 })).toBe("rev 99 is past the board, which stands at 11 — read it again and take the rev its answer gives");
+    expect(readRefusalWords({ kind: "hands-out-no-work" })).toContain("task.brief is for whoever hands out work");
+  });
+
+  it("says a read the board's rules refused in the rule's words, and the board's and the store's in theirs", () => {
+    expect(notReadWords({ kind: "read", refusal: { kind: "task", refusal: { kind: "not-an-agent-on-a-team" } } })).toBe(
+      "you are on no team — a task lives on a team's board",
+    );
+    expect(notReadWords({ kind: "read", refusal: { kind: "task", refusal: { kind: "not-on-team" } } })).toBe(
+      "that is another team's board — you read and write only your own team's",
+    );
+    expect(notReadWords({ kind: "board", refusal: { kind: "off" } })).toBe(TASKS_OFF_WORDS);
+    expect(notReadWords({ kind: "store", refusal: { code: "diskFull" } })).toBe("the disk is full");
+  });
+});

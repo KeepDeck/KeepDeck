@@ -145,6 +145,10 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.transfer", { id: "task-2", to: "two" });
     await call("lead", "task.transfer", { id: "task-4", to: "two" });
     await call("lead", "task.transfer", { id: "task-5", to: "nobody" });
+    // New when the rules move: a hand-over and a copy name no team — each
+    // leaves the task's own team's board, which the board holds it to.
+    await call("lead", "task.transfer", { id: "task-5", to: "two", team: "two" });
+    await call("lead", "task.duplicate", { id: "task-5", team: "two" });
     await call("lead", "task.get", { id: "task-4" });
     await call("lead", "task.list", { status: "todo", team: "two" });
 
