@@ -1,6 +1,10 @@
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { Combobox, DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
+import { useMeasure } from "../../app/tasks/useMeasure";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
+import type { CappedField } from "../../ipc/generated/tasks/CappedField";
+import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
+import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
@@ -8,12 +12,12 @@ import {
   EMPTY_COMPOSER,
   FIELD_WORDS,
   TASK_DETAIL_WORDS,
-  beginSend,
-  composerCanSend,
-  fieldCount,
+  beginSendAs,
+  composerSendable,
   labelDraftAfter,
-  labelSendable,
+  labelSendableAs,
   finishSend,
+  measuredCount,
   pickedPriority,
   pickedStatus,
   taskDetailClassName,
@@ -43,6 +47,10 @@ import { useGrowingField } from "../../ui/useGrowingField";
 
 interface TaskDetailProps {
   view: TaskDetailView;
+  /** A capped field as it is typed, as the board measures it. */
+  measure(field: CappedField, text: string): Promise<Measure>;
+  /** A label as it is typed, as the board would keep it. */
+  measureLabel(text: string): Promise<LabelMeasure>;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -84,6 +92,8 @@ interface TaskDetailProps {
  * control emits an intent. */
 export function TaskDetail({
   view,
+  measure,
+  measureLabel,
   wide,
   onToggleWide,
   onDuplicate,
@@ -145,15 +155,17 @@ export function TaskDetail({
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
   const [labelDraft, setLabelDraft] = useState("");
+  const label = useMeasure(labelDraft, measureLabel);
   const submitLabel = () => {
     const typed = labelDraft;
-    if (!labelSendable(typed)) return;
+    if (!labelSendableAs(label)) return;
     void onLabel(view.id, typed).then((landed) => setLabelDraft((current) => labelDraftAfter(current, typed, landed)));
   };
-  const sendable = composerCanSend(composer);
-  const commentCount = fieldCount("comment", composer.draft);
+  const comment = useMeasure(composer.draft, (text) => measure("comment", text));
+  const sendable = composerSendable(composer, comment);
+  const commentCount = measuredCount(comment);
   const send = () => {
-    const begun = beginSend(composer);
+    const begun = beginSendAs(composer, sendable);
     if (!begun) return;
     setComposer(begun.state);
     void onComment(view.id, begun.body).then((accepted) => {
@@ -192,7 +204,7 @@ export function TaskDetail({
                   note={view.statusNote}
                   value={view.status}
                   onChange={(value) => {
-                    const to = pickedStatus(view.status, value);
+                    const to = pickedStatus(view.status, value, view.statusOptions);
                     if (to !== null) onMove(view.id, to);
                   }}
                   variant="inline"
@@ -215,7 +227,7 @@ export function TaskDetail({
                   options={view.priorityOptions}
                   value={view.priority}
                   onChange={(value) => {
-                    const to = pickedPriority(view.priority, value);
+                    const to = pickedPriority(view.priority, value, view.priorityOptions);
                     if (to !== null) onPriority(view.id, to);
                   }}
                   variant="inline"
@@ -577,8 +589,8 @@ export function TaskDetail({
               value={composer.draft}
               onChange={(e) => setComposer((current) => typeDraft(current, e.target.value))}
             />
-            <span id={`${activityId}-count`} className={commentCount.className}>
-              {commentCount.text}
+            <span id={`${activityId}-count`} className={commentCount?.className}>
+              {commentCount?.text}
             </span>
           </div>
           <Button onClick={send} disabled={!sendable}>

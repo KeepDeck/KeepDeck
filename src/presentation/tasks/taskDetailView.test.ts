@@ -116,15 +116,17 @@ describe("task panel and form words and classes", () => {
     expect(detail.statusOptions[0].ring).toEqual({ ...statusRing(detail.statusOptions[0].value), decorative: true });
   });
 
-  it("a pick asks for nothing when it changes nothing", () => {
-    expect(pickedStatus("todo", "todo")).toBeNull();
-    expect(pickedStatus("todo", "in-progress")).toBe("in-progress");
-    // A pick that names no status asks for no move.
-    expect(pickedStatus("todo", "someday")).toBeNull();
-    expect(pickedPriority("normal", "normal")).toBeNull();
-    expect(pickedPriority("normal", "high")).toBe("high");
-    // No priority at all asks for nothing either.
-    expect(pickedPriority("normal", "urgent")).toBeNull();
+  it("a pick asks for nothing when it changes nothing, nor for what the picker does not offer", () => {
+    const statuses = [{ value: "todo" as const }, { value: "in-progress" as const }];
+    expect(pickedStatus("todo", "todo", statuses)).toBeNull();
+    expect(pickedStatus("todo", "in-progress", statuses)).toBe("in-progress");
+    // A status the board offers no move to, or no status at all.
+    expect(pickedStatus("todo", "done", statuses)).toBeNull();
+    expect(pickedStatus("todo", "someday", statuses)).toBeNull();
+    const priorities = [{ value: "normal" as const }, { value: "high" as const }];
+    expect(pickedPriority("normal", "normal", priorities)).toBeNull();
+    expect(pickedPriority("normal", "high", priorities)).toBe("high");
+    expect(pickedPriority("normal", "urgent", priorities)).toBeNull();
   });
 
   it("names the form's own buttons", () => {

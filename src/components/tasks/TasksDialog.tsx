@@ -100,6 +100,8 @@ function WorkspaceBoard({
       // not survive a switch to another task and be sent under its id.
       key={board.detail.id}
       view={board.detail}
+      measure={board.measure}
+      measureLabel={board.measureLabel}
       wide={board.wide}
       onToggleWide={board.toggleWide}
       onDuplicate={board.duplicate}

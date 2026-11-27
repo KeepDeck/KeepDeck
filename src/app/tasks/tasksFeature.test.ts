@@ -51,7 +51,7 @@ function setup() {
     registry,
     workspaces: teamedWorkspaces,
     // What the commands ask is not this owner's to test: only when they exist.
-    doors: { read: unasked, find: unasked, intent: unasked, task: unasked, measure: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
+    doors: { read: unasked, find: unasked, intent: unasked, task: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     channel: {
       subscribe: (onPublished) => {
         channel.subscribed += 1;

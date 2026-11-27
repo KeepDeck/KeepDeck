@@ -50,6 +50,7 @@ import type { Store } from "../../ipc/generated/tasks/Store";
 import { storeErrorWords } from "../../presentation/tasks/boardWords";
 import { isStoreError } from "../../ipc/tasks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
+import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
@@ -82,6 +83,8 @@ export interface BoardDoors {
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
+  /** A label as it is typed, as the board would keep it. */
+  measureLabel(text: string): Promise<LabelMeasure>;
   /** How the task database stands, with its backups while it cannot be
    * used. */
   status(): Promise<StoreStatus>;
@@ -351,8 +354,10 @@ export function useBoardDialog(
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
-    /** A capped field of the form, measured by the board as it is typed. */
+    /** A capped field, measured by the board as it is typed. */
     measure: doors.measure,
+    /** A label, as the board would keep it, as it is typed. */
+    measureLabel: doors.measureLabel,
     error,
     /** How the board stands with its store, while it owes it anything. */
     unsaved: held ? savingBanner(held.saving) : null,

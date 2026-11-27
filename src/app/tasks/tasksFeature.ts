@@ -121,6 +121,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
         intent: doors.intent,
         task: doors.task,
         measure: doors.measure,
+        measureLabel: doors.measureLabel,
         status: doors.status,
         restoreBackup: doors.restoreBackup,
         startEmpty: doors.startEmpty,

@@ -1,6 +1,5 @@
 import { formatAge } from "../../domain/usage";
 import {
-  isTaskStatus,
   TASK_CAPS,
   TASK_PRIORITIES,
   USER_ACTOR,
@@ -18,7 +17,6 @@ import {
   epicOf,
   epicCounts,
   issuable,
-  isTaskPriority,
   labelsOf,
   parentProblem,
   reachableStatuses,
@@ -118,7 +116,7 @@ export interface TaskDetailView {
    * the roster, so the control can show what the task says. */
   assignee: string;
   assigneeOptions: ChoiceView[];
-  priorityOptions: ChoiceView[];
+  priorityOptions: (ChoiceView & { value: TaskPriority })[];
   /** What the status picker offers: where the task stands, then where the
    * PERSON may move it — the transition table's answer, in ladder order,
    * never a list spelled in markup. */
@@ -322,17 +320,23 @@ export const TASK_DETAIL_WORDS = {
   takenOut: (id: string) => `taken out of the epic ${id}`,
 } as const;
 
-/** What a pick in the status picker asks for: a move, or nothing when the
- * person picked where the task already stands — or picked something that
- * is no status at all. */
-export function pickedStatus(current: TaskStatus, picked: string): TaskStatus | null {
-  return picked === current || !isTaskStatus(picked) ? null : picked;
+/** What a pick asks for among `options`: the one picked, or nothing when
+ * it is where the task already stands — or is none the picker offers. */
+function picked<T extends string>(current: T, value: string, options: readonly { value: T }[]): T | null {
+  const option = options.find((one) => one.value === value);
+  return option === undefined || option.value === current ? null : option.value;
 }
 
-/** What a pick in the priority picker asks for: a priority, or nothing
- * when it is the one the task has — or no priority at all. */
-export function pickedPriority(current: TaskPriority, picked: string): TaskPriority | null {
-  return picked === current || !isTaskPriority(picked) ? null : picked;
+/** What a pick in the status picker asks for: a move to a status it
+ * offers, or nothing when the person picked where the task already stands. */
+export function pickedStatus(current: TaskStatus, value: string, options: readonly { value: TaskStatus }[]): TaskStatus | null {
+  return picked(current, value, options);
+}
+
+/** What a pick in the priority picker asks for: a priority it offers, or
+ * nothing when it is the one the task has. */
+export function pickedPriority(current: TaskPriority, value: string, options: readonly { value: TaskPriority }[]): TaskPriority | null {
+  return picked(current, value, options);
 }
 
 /** The panel's classes: wide while the task fills the stage. */

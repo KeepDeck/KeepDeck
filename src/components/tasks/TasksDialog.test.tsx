@@ -10,7 +10,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
 import { CLICK_AFTER_DRAG_MS } from "../../presentation/tasks/rowDrag";
-import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
+import { heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { FIELD_WORDS, LADDER_WORDS, POOL_LABEL } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
@@ -305,6 +305,8 @@ describe("TasksDialog", () => {
     };
 
     typeInto(field(), "Docs");
+    // Sent once the board has measured it.
+    await flush();
     await submit();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [addLabel("Docs")] });
     expect(field().value).toBe("");
@@ -313,6 +315,7 @@ describe("TasksDialog", () => {
     expect(document.querySelector('button[aria-label="Remove docs"]')).not.toBeNull();
 
     typeInto(field(), "a/b");
+    await flush();
     await submit();
     expect(field().value).toBe("a/b");
     expect(text()).toContain("is not a label");
@@ -943,20 +946,25 @@ describe("TasksDialog", () => {
 
   it("keeps a refused comment in the composer, and a draft does not follow the person to another task", async () => {
     let refuse = true;
+    const long = "x".repeat(4001);
+    const cap = publishedFacts().caps.comment;
     const rig = boardRig({
       intent: () => Promise.resolve(refuse ? { kind: "refused", refusal: { kind: "not-on-team" } } : appliedAs(null)),
+      // The board's measure of the long draft: past its cap, and why.
+      measure: (field, text) =>
+        Promise.resolve({ kept: text.length, cap, problem: text === long ? { kind: "field-cap", field, length: text.length, max: cap } : null }),
     });
     const { publish } = await shown(shownAt(2, 1), rig);
     act(() => rowOpen("Write the whole brief").click());
     await flush();
     const composer = () => present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
-    // Over the cap: Comment is off, and the draft stays. (The composer still
-    // counts by the page's own copy of the cap; it moves onto the board's
-    // measure with the copy's deletion.)
-    typeInto(composer(), "x".repeat(4001));
+    // Over the cap, as the board measured it: Comment is off, the count is
+    // marked, and the draft stays.
+    typeInto(composer(), long);
     await flush();
     expect(button("Comment").disabled).toBe(true);
     expect(composer().value).toHaveLength(4001);
+    expect(document.querySelector(".tasks__detail-composer .tasks__count--over")?.textContent).toBe(`4001/${cap}`);
 
     // A refusal the composer could not foresee comes back from the board:
     // the draft stays, the refusal shows.
