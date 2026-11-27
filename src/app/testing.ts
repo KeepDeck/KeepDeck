@@ -26,7 +26,6 @@ export {
   type SessionIndexManager,
   type SessionIndexSnapshot,
 } from "./sessionIndexManager";
-export { createTasksService, type TasksService } from "./tasks";
 /** The artifacts change signal a registry view re-reads on. */
 export { artifactChanges } from "./artifacts/changes";
 
@@ -40,7 +39,7 @@ export { stagingTrims } from "./stagingTrims";
 
 // Doubles.
 export { sharedOf } from "./browserShared.test-support";
-export { appliedAs, boardRig, boardsOff, exampleDetails, fakeStore, teamedWorkspaces } from "./tasks/testSupport";
+export { appliedAs, boardRig, boardsOff, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
 
 /** Where a view test keeps the settings its view reads. */
 export interface SettingsStand {

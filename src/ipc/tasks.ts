@@ -17,12 +17,8 @@ import type { PageRead } from "./generated/tasks/PageRead";
 import type { Published } from "./generated/tasks/Published";
 import type { TaskSearch } from "./generated/tasks/TaskSearch";
 import type { Unread } from "./generated/tasks/Unread";
-import type { Applied } from "./generated/tasks/Applied";
-import type { ChangeSet } from "./generated/tasks/ChangeSet";
-import type { SearchHit } from "./generated/tasks/SearchHit";
 import type { StoreError } from "./generated/tasks/StoreError";
 import type { StoreStatus } from "./generated/tasks/StoreStatus";
-import type { StoredBoard } from "./generated/tasks/StoredBoard";
 
 /**
  * The task board's Rust surface: the enable pair (claim and release the
@@ -107,13 +103,6 @@ export function tasksMeasureLabel(text: string): Promise<LabelMeasure> {
   return invoke<LabelMeasure>("tasks_measure_label", { text });
 }
 
-/** Drop a closing workspace's board — its rows; no file is touched.
- * Idempotent; called from workspace deletion, the one place that knows the
- * live workspace set. */
-export async function tasksDropWorkspace(wsId: string): Promise<void> {
-  await invoke("tasks_drop_workspace", { wsId });
-}
-
 // ── The task database (keepdeck-tasks): every board in one store ─────────
 // A refusal arrives as a StoreError — a code the caller acts on (whether
 // to try again, whether the database is in doubt), never a sentence.
@@ -126,22 +115,6 @@ export function isStoreError(value: unknown): value is StoreError {
 
 export async function tasksStatus(): Promise<StoreStatus> {
   return await invoke<StoreStatus>("tasks_status");
-}
-
-/** A workspace's board, or null when it has none yet. */
-export async function tasksLoad(workspace: string): Promise<StoredBoard | null> {
-  return await invoke<StoredBoard | null>("tasks_load", { workspace });
-}
-
-/** Apply a change for `source` — who made it, as the app knows the writer.
- * The store refuses, under its own lock, a writer the lifecycle has
- * forgotten. It crosses as the Rust `Source` spells it. */
-export async function tasksApply(source: WriteSource, change: ChangeSet): Promise<Applied> {
-  return await invoke<Applied>("tasks_apply", { source: sourceWire(source), change });
-}
-
-export async function tasksSearch(query: string, boards: string[], limit: number): Promise<SearchHit[]> {
-  return await invoke<SearchHit[]>("tasks_search", { query, boards, limit });
 }
 
 export async function tasksRestoreBackup(at: number): Promise<void> {

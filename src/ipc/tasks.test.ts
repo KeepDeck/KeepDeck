@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The board write's wire (integration rows B12 and B26): `tasks_apply`
- * takes who made the change beside the change, and the store refuses a
- * writer the lifecycle has forgotten under its own lock. The writer crosses
- * as the Rust `Source` spells it — `workspaceId`, `team`, `pane`.
+ * The boards' wire: each door takes who asks beside what is asked, and the
+ * writer crosses as the Rust `Source` spells it — `workspaceId`, `team`,
+ * `pane`.
  */
 const tauri = vi.hoisted(() => ({
   invoke: vi.fn(async (_command: string, _args?: Record<string, unknown>): Promise<unknown> => ({})),
@@ -17,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, Channel: tauri.Ch
 
 import type { Op } from "./generated/tasks/Op";
 import type { Published } from "./generated/tasks/Published";
-import { tasksApply, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+import { tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
 
 /**
  * The boards' machines' doors: each crosses under the name its Rust command
@@ -49,6 +48,14 @@ describe("the boards' doors", () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_measure_label", { text: "Copy Edit" });
   });
 
+  it("names the person's writes by the workspace alone, and a read of the caller's own team by none", async () => {
+    const op: Op = { kind: "change", id: "task-1", changes: [] };
+    await tasksIntent({ workspace: "ws-1" }, actor, [], op);
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_intent", { source: { workspaceId: "ws-1", team: null, pane: null }, actor, roster: [], op });
+    await tasksRead(source, actor, null, { kind: "brief" });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_read", { source: wire, actor, team: null, read: { kind: "brief" } });
+  });
+
   it("subscribes a channel whose messages reach the page", async () => {
     const heard: Published[] = [];
     await tasksSubscribe((message) => heard.push(message));
@@ -60,27 +67,5 @@ describe("the boards' doors", () => {
     const gone: Published = { kind: "gone", ws: "ws-1", life: 1 };
     channel.onmessage(gone);
     expect(heard).toEqual([gone]);
-  });
-});
-
-describe("tasks_apply", () => {
-  beforeEach(() => tauri.invoke.mockClear());
-
-  it("sends the writer beside the change, as the store's door reads it", async () => {
-    const change = { requestId: "r-1", boards: [] };
-    await tasksApply({ workspace: "ws-1", team: "team-1", pane: "pane-1" }, change);
-    expect(tauri.invoke).toHaveBeenCalledWith("tasks_apply", {
-      source: { workspaceId: "ws-1", team: "team-1", pane: "pane-1" },
-      change,
-    });
-  });
-
-  it("a person's write names the workspace alone", async () => {
-    const change = { requestId: "r-2", boards: [] };
-    await tasksApply({ workspace: "ws-1" }, change);
-    expect(tauri.invoke).toHaveBeenCalledWith("tasks_apply", {
-      source: { workspaceId: "ws-1", team: null, pane: null },
-      change,
-    });
   });
 });

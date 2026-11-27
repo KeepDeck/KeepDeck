@@ -16,15 +16,6 @@ import { describe, expect, it } from "vitest";
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const STILL_READING = [
-  // The page's own board owner and its store glue: nothing in production
-  // runs them since the switch, and they go at the deletions.
-  "src/app/tasks/dbBoardStore.ts",
-  "src/app/tasks/storeDiff.ts",
-  "src/app/tasks/tasksService.ts",
-  // The page's own owner's reading of the store, and its words for what
-  // it could not read: deleted with the owner.
-  "src/app/tasks/storeWire.ts",
-  "src/app/tasks/refusalText.ts",
   // The views, until each reads the published views.
   "src/presentation/tasks/boardReadModels.ts",
   "src/presentation/tasks/composer.ts",
