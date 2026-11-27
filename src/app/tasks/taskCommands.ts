@@ -63,7 +63,8 @@ import {
 import { TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { BEING_CLOSED_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
 import { agentCaller } from "./boardCaller";
-import { notCarriedText, refusalText } from "./refusalText";
+import { refusalText } from "./refusalText";
+import { copiedNote, handedNote, placedNote, unsavedNote } from "../../presentation/tasks/agentWords";
 import type { TaskResult, TasksService } from "./tasksService";
 import { isOneOf } from "../../domain/json";
 
@@ -239,12 +240,6 @@ function fieldOf(task: Task, board: TaskBoard, field: TaskField): unknown {
   return task[field];
 }
 
-/** The one sentence a caller hears when its change is held but not yet
- * on disk. Empty when it landed. */
-function unsavedNote(saved: boolean, saveError: string | null): string {
-  return saved ? "" : ` — NOT saved to disk yet (${saveError ?? "unknown"}); the board keeps it in memory and retries`;
-}
-
 function settled(result: TaskResult): Extract<TaskResult, { ok: true }> {
   if (!result.ok) throw new Error(refusalText(result.refusal));
   return result;
@@ -326,11 +321,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
         saved,
         // The board delivers nothing. Said once, as an offer — the
         // assignee learns of the task only if somebody tells them.
-        note:
-          (task.assignee === null
-            ? "in the team's pool — anyone on the team may take it; nobody is told by the board"
-            : `assigned to ${task.assignee} — the board tells nobody; you can tell them with mail.send, naming ${task.id}`) +
-          unsavedNote(saved, saveError),
+        note: placedNote(task) + unsavedNote(saved, saveError, true),
       }, task);
     },
   };
@@ -350,15 +341,14 @@ function duplicateCommand(deps: TaskCommandDeps): CommandSpec {
       const result = await deps.tasks.duplicate(who.workspace.id, original.id, who.actor);
       const { task, saved, saveError } = settled(result);
       // What the create's rules left out is the domain's answer, said here.
-      const left = result.ok ? notCarriedText(result.notCarried) : null;
-      const where = task.status === "backlog" ? "parked in the team's backlog" : "in the team's pool";
+      const left = result.ok ? result.notCarried : [];
       return reply(deps, who.workspace.id, {
         id: task.id,
         copiedFrom: original.id,
         status: task.status,
         priority: task.priority,
         saved,
-        note: `copied from ${original.id}, ${where}` + (left ? `; ${left}` : "") + unsavedNote(saved, saveError),
+        note: copiedNote(original.id, task.status === "backlog", left) + unsavedNote(saved, saveError, true),
       }, task);
     },
   };
@@ -388,12 +378,9 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
         id: task.id,
         team: target.value.name,
         saved,
-        // The board delivers nothing — the new team hears of it only if told.
-        note:
-          `on ${target.value.name}'s board now, unassigned — the board tells nobody; tell its lead with mail.send, naming ${task.id}` +
-          // Who held it loses it without a word from the board, too.
-          (task.assignee !== null ? `, and ${task.assignee}, who held it` : "") +
-          unsavedNote(saved, saveError),
+        // The board delivers nothing — the new team hears of it only if
+        // told, nor does whoever held it.
+        note: handedNote(target.value.name, task.id, task.assignee) + unsavedNote(saved, saveError, true),
       }, moved);
     },
   };
@@ -676,7 +663,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
         assignee: task.assignee,
         priority: task.priority,
         saved,
-        ...(saved ? {} : { note: unsavedNote(saved, saveError).trim() }),
+        ...(saved ? {} : { note: unsavedNote(saved, saveError, true).trim() }),
       }, task);
     },
   };
@@ -704,7 +691,7 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
         id: task.id,
         n: task.comments[task.comments.length - 1]?.n ?? 0,
         saved,
-        ...(saved ? {} : { note: unsavedNote(saved, saveError).trim() }),
+        ...(saved ? {} : { note: unsavedNote(saved, saveError, true).trim() }),
       }, task);
     },
   };

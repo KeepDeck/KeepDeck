@@ -1,7 +1,7 @@
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { MigrationOutcome } from "./migration";
 import type { Workspace } from "../../domain/deck";
-import type { DecodeFault, NotCarried } from "../../domain/tasks";
+import type { DecodeFault } from "../../domain/tasks";
 import { TASKS_OFF_WORDS, boardRefusalWords } from "../../presentation/tasks/boardWords";
 import { taskRefusalWords } from "../../presentation/tasks/refusalWords";
 import type { TaskProblem, UnsavedBoard } from "./tasksService";
@@ -101,29 +101,6 @@ export function storeErrorText(error: StoreError): string {
     case "stale":
       return "the task database was replaced meanwhile — the board is read from the new one";
   }
-}
-
-/**
- * A refusal, in the words the calling agent can act on. Facts about the
- * board and the one honest next step — never an instruction about what the
- * agent should have wanted. The ONE switch over the kinds; the domain
- * writes no English and the dialog renders the same kinds its own way.
- */
-/** What a copy left at its default, said to the agent that asked for it
- * (task.duplicate), or null when it carried everything. */
-export function notCarriedText(left: readonly NotCarried[]): string | null {
-  if (left.length === 0) return null;
-  const said = left.map((item) => {
-    switch (item.field) {
-      case "priority":
-        return `priority (${item.was}) — yours to set at creation is normal`;
-      case "labels":
-        return `labels (${item.was}) — a pool task's are the lead's to set`;
-      case "parent":
-        return `the epic ${item.was} — it is closed, and open work enters no closed epic`;
-    }
-  });
-  return `not carried over: ${said.join("; ")}`;
 }
 
 /** A refusal of the page's own board owner, in words: the board's and its
