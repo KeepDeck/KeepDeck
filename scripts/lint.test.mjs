@@ -173,12 +173,13 @@ describe("the linter", () => {
       'import type { BoardFeed } from "../../app/tasks/boardFeed";',
       "",
     ].join("\n");
+    /** @param {import("eslint").Linter.LintMessage[]} messages */
     const lines = (messages) => messages.map((message) => [message.line, message.ruleId]);
     const [presentation] = await eslint.lintText(source, { filePath: join(REPO, "src/presentation/tasks/lint-probe.ts") });
     const [presentationTest] = await eslint.lintText(source, { filePath: join(REPO, "src/presentation/tasks/lint-probe.test.ts") });
     const [component] = await eslint.lintText(source, { filePath: join(REPO, "src/components/probe/LintProbe.tsx") });
     const wire = [4, 5, 6, 7].map((line) => [line, "@typescript-eslint/no-restricted-imports"]);
-    expect(lines(presentation.messages)).toEqual([...wire, [8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]].sort((a, b) => a[0] - b[0]));
+    expect(lines(presentation.messages)).toEqual([...wire, [8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]]);
     // A presentation test may take the values Rust writes there — to be
     // tested on what it publishes — and still nothing else of IPC or app.
     expect(lines(presentationTest.messages)).toEqual([[8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]]);

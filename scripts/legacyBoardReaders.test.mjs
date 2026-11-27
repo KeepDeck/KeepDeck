@@ -54,7 +54,11 @@ const STILL_READING = [
 /** A test or its support: free to build the legacy shapes it tests. */
 const TEST_FILE = /\.test\.|\.test-support\.|[tT]estSupport\./;
 
-/** Every production TypeScript file under `dir`, outside the copy itself. */
+/**
+ * Every production TypeScript file under `dir`, outside the copy itself.
+ * @param {string} dir
+ * @returns {Generator<string>}
+ */
 function* sources(dir) {
   for (const entry of readdirSync(join(REPO, dir), { withFileTypes: true })) {
     const path = `${dir}/${entry.name}`;
@@ -66,7 +70,10 @@ function* sources(dir) {
   }
 }
 
-/** Whether `path` imports or re-exports anything of `src/domain/tasks`. */
+/**
+ * Whether `path` imports or re-exports anything of `src/domain/tasks`.
+ * @param {string} path
+ */
 function readsTheCopy(path) {
   const text = readFileSync(join(REPO, path), "utf8");
   for (const [, specifier] of text.matchAll(/\bfrom\s+"([^"]+)"|\bimport\s+"([^"]+)"/g)) {
