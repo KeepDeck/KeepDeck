@@ -1313,14 +1313,28 @@ fn a_board_is_saved_until_it_owes_and_says_what_holds_up_what_it_owes() {
     let ready = ready(board(vec![task("task-1")], vec![]));
     assert_eq!(Saving::of(held(&ready), &ready.facts), Saving::Saved);
     let flying = changed();
-    assert_eq!(Saving::of(held(&flying), &flying.facts), Saving::Owed { fault: None, store: None }, "written, not yet landed");
+    assert_eq!(Saving::of(held(&flying), &flying.facts), Saving::Owed { fault: None, store: None, retrying: true }, "written, not yet landed");
     let (refused, _) = wrote(&flying, WriteOutcome::Refused(WriteRefusal::Busy));
-    assert_eq!(Saving::of(held(&refused), &refused.facts), Saving::Owed { fault: Some(NotSaved::Busy), store: None }, "the last write refused, and why");
+    assert_eq!(
+        Saving::of(held(&refused), &refused.facts),
+        Saving::Owed { fault: Some(NotSaved::Busy), store: None, retrying: true },
+        "the last write refused, and why: tried again"
+    );
+    // A refusal no retry helps: what it owes stays unwritten, and it says so.
+    let (stuck, _) = wrote(&flying, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "bad".into() }));
+    assert_eq!(
+        Saving::of(held(&stuck), &stuck.facts),
+        Saving::Owed { fault: Some(NotSaved::Invalid { detail: "bad".into() }), store: None, retrying: false }
+    );
     // Asked while the store took writes, caught by a move into a recovered file.
     let (state, _) = step(&flying, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "next".into() }])));
     let (state, _) = store_facts(&state, PENDING, 1);
     let (state, _) = wrote(&state, WriteOutcome::Applied { store_rev: 8 });
-    assert_eq!(Saving::of(held(&state), &state.facts), Saving::Owed { fault: None, store: Some(Condition::Pending) }, "this board's store takes no write now");
+    assert_eq!(
+        Saving::of(held(&state), &state.facts),
+        Saving::Owed { fault: None, store: Some(Condition::Pending), retrying: true },
+        "this board's store takes no write now"
+    );
     let (landed, _) = wrote(&flying, WriteOutcome::Applied { store_rev: 8 });
     assert_eq!(Saving::of(held(&landed), &landed.facts), Saving::Saved);
 }

@@ -21,9 +21,10 @@ use super::{Answer, Condition, Effect, Facts, Held, Landing, LoadFault, Waiter};
 pub enum Saving {
     Saved,
     /// Something asked of it is not written yet: the last write refused,
-    /// and why, if it was; and the reason this board's store takes no write
-    /// now, as its machine knows it.
-    Owed { fault: Option<NotSaved>, store: Option<Condition> },
+    /// and why, if it was; the reason this board's store takes no write now,
+    /// as its machine knows it; and whether the board goes on trying on its
+    /// own — not after a refusal no retry can help.
+    Owed { fault: Option<NotSaved>, store: Option<Condition>, retrying: bool },
 }
 
 impl Saving {
@@ -33,7 +34,11 @@ impl Saving {
         if !held.owes() {
             return Saving::Saved;
         }
-        Saving::Owed { fault: held.fault.as_ref().map(|fault| fault.code.clone()), store: facts.store.read_only() }
+        Saving::Owed {
+            fault: held.fault.as_ref().map(|fault| fault.code.clone()),
+            store: facts.store.read_only(),
+            retrying: held.fault.as_ref().is_none_or(Fault::retries),
+        }
     }
 }
 

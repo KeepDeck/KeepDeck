@@ -128,6 +128,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -244,6 +245,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {},
@@ -361,6 +363,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {},
@@ -499,6 +502,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -622,6 +626,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -962,6 +967,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {},
@@ -1066,6 +1072,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {},
@@ -1228,6 +1235,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -1430,6 +1438,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -1962,6 +1971,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -2163,6 +2173,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {},
@@ -2343,6 +2354,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -2548,6 +2560,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -2731,6 +2744,7 @@ export const heard: Published[] = [
     "saving": {
       "fault": null,
       "kind": "owed",
+      "retrying": true,
       "store": null
     },
     "teams": {
@@ -2921,6 +2935,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -3167,6 +3182,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -3413,6 +3429,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -3659,6 +3676,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -4021,6 +4039,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -4772,6 +4791,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -5142,6 +5162,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -5328,6 +5349,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -5514,6 +5536,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -5700,6 +5723,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -5886,6 +5910,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -6072,6 +6097,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -6258,6 +6284,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -6444,6 +6471,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -6756,6 +6784,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -7248,6 +7277,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -7423,6 +7453,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -7598,6 +7629,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -8258,6 +8290,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -8806,6 +8839,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -9400,6 +9434,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -10002,6 +10037,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [
@@ -10608,6 +10644,7 @@ export const fresh: { life: number; version: number; board: Published }[] = [
           "saving": {
             "fault": null,
             "kind": "owed",
+            "retrying": true,
             "store": null
           },
           "tasks": [

@@ -207,7 +207,7 @@ fn a_task_born_brings_its_history_and_one_that_leaves_takes_its_team_if_it_was_t
 #[test]
 fn how_the_board_stands_with_its_store_is_told_when_it_changes() {
     let was = Shown::of(board(vec![task("task-1")], vec![]), 1, Saving::Saved, None);
-    let owed = Saving::Owed { fault: Some(NotSaved::Busy), store: Some(Condition::Pending) };
+    let owed = Saving::Owed { fault: Some(NotSaved::Busy), store: Some(Condition::Pending), retrying: true };
     let next = Shown::of(board(vec![task("task-1")], vec![]), 1, owed.clone(), Some(&was));
     assert_eq!(was.changes(&next).saving, Some(owed));
     assert!(next.changes(&Shown::of(board(vec![task("task-1")], vec![]), 1, next.saving.clone(), Some(&next))).is_empty(), "nothing new, nothing to say");
@@ -222,6 +222,9 @@ fn a_snapshot_is_the_board_whole_in_its_order_with_this_build_s_facts() {
     assert_eq!(snapshot.teams.keys().collect::<Vec<_>>(), ["team-1"]);
     let json = serde_json::to_value(&snapshot).unwrap();
     assert_eq!(json["saving"], serde_json::json!({ "kind": "saved" }));
-    let owed = Saving::Owed { fault: Some(NotSaved::Io { detail: "eio".into() }), store: None };
-    assert_eq!(serde_json::to_value(owed).unwrap(), serde_json::json!({ "kind": "owed", "fault": { "code": "io", "detail": "eio" }, "store": null }));
+    let owed = Saving::Owed { fault: Some(NotSaved::Io { detail: "eio".into() }), store: None, retrying: true };
+    assert_eq!(
+        serde_json::to_value(owed).unwrap(),
+        serde_json::json!({ "kind": "owed", "fault": { "code": "io", "detail": "eio" }, "store": null, "retrying": true })
+    );
 }

@@ -5,4 +5,4 @@ import type { NotSaved } from "./NotSaved";
 /**
  * Whether what a board holds is saved, as the page shows it.
  */
-export type Saving = { "kind": "saved" } | { "kind": "owed", fault: NotSaved | null, store: Condition | null, };
+export type Saving = { "kind": "saved" } | { "kind": "owed", fault: NotSaved | null, store: Condition | null, retrying: boolean, };
