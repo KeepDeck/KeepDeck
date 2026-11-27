@@ -48,6 +48,9 @@ pub enum Asked {
         #[ts(type = "number")]
         store_rev: i64,
         unsaved: Option<NotSaved>,
+        /// Whether the board goes on trying what is not saved yet
+        /// (`NotSaved::retries`); true once it is saved.
+        retrying: bool,
         tasks: Vec<TouchedTask>,
         not_carried: Vec<NotCarried>,
     },
@@ -69,7 +72,8 @@ impl From<Result<Response<Answer>, Off>> for Asked {
             Ok(Response::Replied(Answer::Refused { refusal })) => Asked::Refused { refusal },
             Ok(Response::Replied(Answer::Applied { rev, store_rev, unsaved, tasks, not_carried })) => {
                 let tasks = tasks.into_iter().map(|touched| TouchedTask { task: (*touched.task).clone(), changed: touched.changed, held_by: touched.held_by }).collect();
-                Asked::Applied { rev, store_rev, unsaved, tasks, not_carried }
+                let retrying = unsaved.as_ref().is_none_or(NotSaved::retries);
+                Asked::Applied { rev, store_rev, unsaved, retrying, tasks, not_carried }
             }
         }
     }
@@ -260,5 +264,26 @@ impl Registry {
             })
             .await;
         read_out(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An intent's answer, taken with `unsaved`, as its command hears it.
+    fn asked(unsaved: Option<NotSaved>) -> Asked {
+        Asked::from(Ok(Response::Replied(Answer::Applied { rev: 1, store_rev: 1, unsaved, tasks: vec![], not_carried: vec![] })))
+    }
+
+    #[test]
+    fn an_intent_s_answer_says_whether_what_is_not_saved_is_tried_again() {
+        let retrying = |asked: Asked| matches!(asked, Asked::Applied { retrying: true, .. });
+        assert!(retrying(asked(None)), "saved");
+        assert!(retrying(asked(Some(NotSaved::Unknown))), "a lost outcome is sent again");
+        assert!(retrying(asked(Some(NotSaved::Busy))));
+        assert!(!retrying(asked(Some(NotSaved::Forgotten))), "nothing more is written for a forgotten workspace");
+        assert!(!retrying(asked(Some(NotSaved::Invalid { detail: "bad".into() }))), "a broken invariant is not tried again");
+        assert!(!retrying(asked(Some(NotSaved::Off))));
     }
 }

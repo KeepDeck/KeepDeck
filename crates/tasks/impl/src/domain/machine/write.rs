@@ -124,14 +124,29 @@ pub struct Fault {
     pub code: NotSaved,
 }
 
-impl Fault {
-    /// Whether trying again may help: the store's condition may clear; a
-    /// forgotten workspace and a broken invariant do not.
-    pub(super) fn retries(&self) -> bool {
+impl NotSaved {
+    /// Whether the board tries again what was not saved for this: the
+    /// store's condition may clear, and a write whose outcome was lost is
+    /// sent again; a forgotten workspace, the boards off and a broken
+    /// invariant are not tried again.
+    pub fn retries(&self) -> bool {
         matches!(
-            self.code,
-            NotSaved::Busy | NotSaved::DiskFull | NotSaved::Io { .. } | NotSaved::Conflict | NotSaved::Unreadable(_) | NotSaved::ReadOnly
+            self,
+            NotSaved::Busy
+                | NotSaved::DiskFull
+                | NotSaved::Io { .. }
+                | NotSaved::Unknown
+                | NotSaved::Conflict
+                | NotSaved::Unreadable(_)
+                | NotSaved::ReadOnly
         )
+    }
+}
+
+impl Fault {
+    /// Whether trying again may help (`NotSaved::retries`).
+    pub(super) fn retries(&self) -> bool {
+        self.code.retries()
     }
 }
 

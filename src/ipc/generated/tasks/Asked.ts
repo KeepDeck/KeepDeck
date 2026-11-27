@@ -15,4 +15,9 @@ rev: number,
 /**
  * The store's revision of the board: what `task.since` takes next.
  */
-storeRev: number, unsaved: NotSaved | null, tasks: Array<TouchedTask>, notCarried: Array<NotCarried>, } | { "kind": "refused", refusal: Refusal, } | { "kind": "off" } | { "kind": "not-sent" } | { "kind": "unanswered" };
+storeRev: number, unsaved: NotSaved | null,
+/**
+ * Whether the board goes on trying what is not saved yet
+ * (`NotSaved::retries`); true once it is saved.
+ */
+retrying: boolean, tasks: Array<TouchedTask>, notCarried: Array<NotCarried>, } | { "kind": "refused", refusal: Refusal, } | { "kind": "off" } | { "kind": "not-sent" } | { "kind": "unanswered" };
