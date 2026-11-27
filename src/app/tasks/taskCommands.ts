@@ -123,13 +123,13 @@ function namedTeam(args: CommandArgs, who: Caller): Team | null {
   return resolved.value;
 }
 
-/** The team a write names in its op: the one the call names, else the
- * caller's own. A caller on no team that names none has no team to name,
- * and nothing to ask: the board's own refusal of it is said. */
-function teamOf(args: CommandArgs, who: Caller): Team {
-  const team = namedTeam(args, who) ?? who.team;
-  if (!team) throw new Error(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
-  return team;
+/** The team a hand-over leaves, by its name as the deck has it: the
+ * caller's own, whose board the task is on. A caller on no team has no
+ * team to name, and nothing to ask: the board's own refusal of it is said
+ * — the one ask whose op needs a name only the deck holds. */
+function ownTeam(who: Caller): Team {
+  if (!who.team) throw new Error(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
+  return who.team;
 }
 
 function str(args: CommandArgs, name: string): string | undefined {
@@ -258,13 +258,13 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamOf(args, who);
       const parent = parentArg(args);
-      // Where it may start is the board's to judge.
+      // Where it may start, and on which team — the caller's own when it
+      // names none — is the board's to judge.
       const applied = await intend(deps, who, {
         kind: "create",
         task: {
-          teamId: team.id,
+          teamId: namedTeam(args, who)?.id,
           title: str(args, "title") ?? "",
           body: typeof args.body === "string" ? args.body : undefined,
           assignee: str(args, "assignee") ?? null,
@@ -316,7 +316,7 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamOf(args, who);
+      const team = ownTeam(who);
       const id = taskIdArg(args);
       const target = resolveTeamRef(who.workspace, str(args, "to") ?? "");
       if (!target.ok) throw new Error(target.message);

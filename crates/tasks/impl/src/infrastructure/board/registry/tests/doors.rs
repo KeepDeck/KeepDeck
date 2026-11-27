@@ -12,7 +12,7 @@ use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead
 
 /// The op to make a task titled `title` on `team`.
 fn make(team: &str, title: &str, uid: &str) -> Op {
-    Op::Create { task: NewTask { team_id: team.into(), title: title.into(), ..NewTask::default() }, uid: uid.into() }
+    Op::Create { task: NewTask { team_id: Some(team.into()), title: title.into(), ..NewTask::default() }, uid: uid.into() }
 }
 
 async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {

@@ -81,7 +81,7 @@ fn a_failed_write_s_change_rides_in_the_next_one_the_diff_is_from_the_confirmed_
 fn a_new_task_is_written_whole_with_its_key() {
     let mut next = confirmed();
     let roster = roster();
-    let input = NewTask { team_id: "team-1".into(), title: "new".into(), labels: Some(vec!["ui".into()]), ..NewTask::default() };
+    let input = NewTask { team_id: Some("team-1".into()), title: "new".into(), labels: Some(vec!["ui".into()]), ..NewTask::default() };
     create_task(&mut next, &input, &lead(), Context { roster: &roster, at: AT }, "uid-n-1").unwrap();
     let diff = board_diff(&confirmed(), &next).unwrap().unwrap();
     assert_eq!(diff.next_id, 4);

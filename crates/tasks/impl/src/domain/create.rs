@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::change::{entry, joined, logged, may_assign, may_label, normalize_ids, on_team, validate_assignee, Context};
+use super::change::{entry, joined, logged, may_assign, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
 use super::refusal::TaskRefusal;
@@ -27,7 +27,10 @@ pub const CREATE_STATUSES: [TaskStatus; 2] = [TaskStatus::Todo, TaskStatus::Back
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct NewTask {
-    pub team_id: String,
+    /// The team it is made on — the caller's own when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team_id: Option<String>,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -67,7 +70,8 @@ pub struct NewTask {
 /// or for the pool, at the default priority: what to do next is its to say,
 /// whom it goes to and how urgently is whoever hands out work's.
 pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Arc<Task>, TaskRefusal> {
-    on_team(actor, &input.team_id)?;
+    let team_id = team_of(actor, input.team_id.as_deref())?;
+    on_team(actor, team_id)?;
     if board.next_id() >= COUNTER_MAX {
         return Err(TaskRefusal::CounterExhausted);
     }
@@ -91,7 +95,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     }
     validate_assignee(assignee.as_ref(), ctx.roster)?;
     let blocked_by = normalize_ids(input.blocked_by.as_deref().unwrap_or_default());
-    validate_blockers(board, None, &input.team_id, &blocked_by)?;
+    validate_blockers(board, None, team_id, &blocked_by)?;
     let status_word = input.status.as_deref().unwrap_or(TaskStatus::Todo.name());
     let Some(status) = CREATE_STATUSES.into_iter().find(|status| status.name() == status_word) else {
         return Err(TaskRefusal::BadCreateStatus { status: status_word.into(), allowed: CREATE_STATUSES.to_vec() });
@@ -113,7 +117,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     let epic = match parent {
         None => None,
         Some(parent) => {
-            let joining = Joining { kind, team_id: &input.team_id, status, uid: None };
+            let joining = Joining { kind, team_id, status, uid: None };
             if let Some(problem) = parent_problem(board, joining, parent, &blocker_uids) {
                 return Err(problem);
             }
@@ -123,7 +127,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     let task = Arc::new(Task {
         uid: uid.into(),
         id: format!("task-{}", board.next_id()),
-        team_id: input.team_id.clone(),
+        team_id: team_id.to_owned(),
         kind,
         title: kept_title(&input.title),
         body,
@@ -194,7 +198,7 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
     let joining = Joining { kind: source.kind, team_id: &source.team_id, status, uid: None };
     let parent = epic.clone().filter(|epic| parent_problem(board, joining, epic, &[]).is_none());
     let input = NewTask {
-        team_id: source.team_id.clone(),
+        team_id: Some(source.team_id.clone()),
         title: source.title.clone(),
         body: Some(source.body.clone()),
         assignee: None,

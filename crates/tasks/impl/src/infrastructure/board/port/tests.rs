@@ -47,7 +47,7 @@ async fn held(board: &Requester) -> crate::domain::machine::Held {
 async fn made(base: &Base) -> Requester {
     let first = board(base, 1);
     held(&first).await;
-    let task = NewTask { team_id: "team-1".into(), title: "written".into(), ..NewTask::default() };
+    let task = NewTask { team_id: Some("team-1".into()), title: "written".into(), ..NewTask::default() };
     let op = Op::Create { task, uid: "uid-a".into() };
     let answer = first.request(|ask| Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))).await;
     assert!(matches!(answer, Response::Replied(Answer::Applied { unsaved: None, .. })), "saved: {answer:?}");

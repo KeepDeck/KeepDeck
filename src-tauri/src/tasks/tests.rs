@@ -69,7 +69,7 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let (_machine, states) = lifecycle();
     let state = TasksState::start(forget.gate(), states);
     let gate = forget.gate();
-    let make = |title: &str| Op::Create { task: NewTask { team_id: "team-1".into(), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}") };
+    let make = |title: &str| Op::Create { task: NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}") };
     let lead = Source { workspace: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
     assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a")).await, Asked::Off);
     state.enable().await.unwrap();
@@ -107,7 +107,7 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     let state = TasksState::start(gate.clone(), states.clone());
     state.enable().await.unwrap();
     let store = state.store().unwrap();
-    let make = Op::Create { task: NewTask { team_id: "team-r".into(), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into() };
+    let make = Op::Create { task: NewTask { team_id: Some("team-r".into()), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into() };
     let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
     assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make).await, Asked::Applied { unsaved: None, .. }));
 

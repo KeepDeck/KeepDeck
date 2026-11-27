@@ -144,8 +144,8 @@ describe("task commands", () => {
   it("asks nothing for a caller it cannot place, nor for a call it cannot read", async () => {
     const { refused, calls } = setup();
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
-    // A write names its team: one on no team that names none has none.
-    expect(await refused("task.create", { title: "x" }, LONER)).toBe(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
+    // A hand-over names the team it leaves: one on no team has none.
+    expect(await refused("task.transfer", { id: "task-1", to: "web" }, LONER)).toBe(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
     expect(await refused("task.list", { status: "todo", team: "nowhere" }, LEAD)).toContain('no team "nowhere"');
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("neither a rev nor a time");
@@ -184,13 +184,18 @@ describe("the writes", () => {
       { title: " Ship it ", assignee: "impl-1", priority: "high", blockedBy: "task-2, task-3", labels: "docs", status: "backlog", kind: "epic", parent: "none" },
       LEAD,
     );
+    // No team named: the board makes it on the caller's own.
     expect(calls.intents[0]?.op).toEqual({
       kind: "create",
-      task: { teamId: "team-1", title: "Ship it", assignee: "impl-1", priority: "high", blockedBy: ["task-2", "task-3"], labels: ["docs"], status: "backlog", kind: "epic" },
+      task: { title: "Ship it", assignee: "impl-1", priority: "high", blockedBy: ["task-2", "task-3"], labels: ["docs"], status: "backlog", kind: "epic" },
       uid: expect.any(String),
     });
     expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) });
-    await run("task.create", { title: "Again" }, LEAD);
+    await run("task.create", { title: "Again", team: "web" }, LEAD);
+    expect(calls.intents[1]?.op).toMatchObject({ task: { teamId: "team-2" } });
+    // One on no team asks as well: whether it may is the board's to say.
+    await run("task.create", { title: "Mine" }, LONER);
+    expect(calls.intents[2]?.op).toMatchObject({ kind: "create", task: { title: "Mine" } });
     const [first, again] = calls.intents.map(({ op }) => (op.kind === "create" ? op.uid : null));
     expect(again).not.toBe(first);
   });

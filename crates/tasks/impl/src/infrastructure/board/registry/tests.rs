@@ -114,7 +114,7 @@ fn damaged(base: &Base) {
 fn create(title: &str) -> impl Fn(AskId) -> Event {
     let title = title.to_string();
     move |ask| {
-        let task = NewTask { team_id: "team-1".into(), title: title.clone(), ..NewTask::default() };
+        let task = NewTask { team_id: Some("team-1".into()), title: title.clone(), ..NewTask::default() };
         let op = Op::Create { task, uid: format!("uid-{title}") };
         Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))
     }
