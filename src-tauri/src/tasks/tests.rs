@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+use keepdeck_lifecycle::domain::command::Owner;
 use keepdeck_tasks::domain::read::Filters;
 use keepdeck_tasks::infrastructure::board::publisher::BoardStage;
 
@@ -91,10 +92,9 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
 }
 
 /// Both machines running: a workspace closed by the lifecycle has its board
-/// forgotten through the registry, and the lifecycle hears it and finishes
-/// — while the app carries the boards' commands, and only then.
+/// forgotten through the registry, and the lifecycle hears it and finishes.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_closed_workspace_s_board_is_forgotten_through_the_registry_while_the_app_carries_the_boards() {
+async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     use crate::lifecycle::testing::{booted as lifecycle_booted, owners_until_idle_but, FakeDoors};
     use keepdeck_lifecycle::domain::command::Outcome;
     use keepdeck_lifecycle::domain::machine::Event;
@@ -114,16 +114,12 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry_while_the_
     let carried = Arc::new(Mutex::new(Vec::new()));
     let (into, requester) = (Arc::clone(&carried), lifecycle.requester());
     state.carry_lifecycle(
-        states.clone(),
-        &[Owner::Boards],
+        states,
         Arc::new(move |id, outcome: Outcome| {
             into.lock().unwrap().push(outcome.clone());
             requester.send(Event::Answered { id, outcome });
         }),
     );
-    let idle = Arc::new(Mutex::new(Vec::new()));
-    let into = Arc::clone(&idle);
-    state.carry_lifecycle(states, &[], Arc::new(move |_, outcome| into.lock().unwrap().push(outcome)));
 
     // Closed as its dialog would: the agents it stops agreed to.
     let asked = Intent::CloseWorkspace { workspace: crate::lifecycle::testing::ws(), consent: Consent::default() };
@@ -135,7 +131,6 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry_while_the_
     owners_until_idle_but(&lifecycle, &[Owner::Boards]).await;
     assert!(store.with_db(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its board's rows gone");
     assert!(carried.lock().unwrap().contains(&Outcome::Applied { revision: None }), "the forget answered applied");
-    assert!(idle.lock().unwrap().is_empty(), "nothing carried while the boards are not named");
 }
 
 #[tokio::test(flavor = "multi_thread")]

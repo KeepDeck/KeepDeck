@@ -54,10 +54,13 @@ fn say(line: impl Serialize) {
 
 /// A response's body as the page would read it: the text the app wrote,
 /// handed on whole. Parsed into a `Value`, its objects' keys would come out
-/// sorted — and the page reads them in the order the app wrote them. No
-/// command answers with raw bytes; one that does is said, not lost.
+/// sorted — and the page reads them in the order the app wrote them. The
+/// pipe is one line per message, so a body written over several lines is
+/// said, not split. No command answers with raw bytes; one that does is
+/// said, not lost.
 fn body(body: &InvokeResponseBody) -> Result<Box<RawValue>, String> {
     match body {
+        InvokeResponseBody::Json(text) if text.contains('\n') => Err("a response written over several lines: the pipe carries one line each".to_owned()),
         InvokeResponseBody::Json(text) => RawValue::from_string(text.clone()).map_err(|e| format!("a response that is not JSON: {e}")),
         InvokeResponseBody::Raw(bytes) => Err(format!("a raw response of {} bytes: the pipe carries JSON", bytes.len())),
     }

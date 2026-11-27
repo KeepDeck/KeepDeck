@@ -286,8 +286,8 @@ fn compose<R: tauri::Runtime>(
             });
             let tasks = tauri::async_runtime::block_on(async move {
                 let tasks = tasks::TasksState::start(tasks_gate, states.clone());
-                // Its commands to the boards, while the app carries them.
-                tasks.carry_lifecycle(states, lifecycle::CARRIED, answer);
+                // Its commands to the boards (`lifecycle::CARRIED`).
+                tasks.carry_lifecycle(states, answer);
                 tasks
             });
             app.manage(lifecycle);

@@ -3,7 +3,7 @@
 //! lifecycle's own question answers it (`queries::board_facts`), and each
 //! change of the answer goes to the one board it is about. And the
 //! lifecycle's commands to the boards, carried to the registry and answered
-//! back — while the app carries them in Rust at all (`lifecycle::CARRIED`).
+//! back — the app carries them in Rust (`lifecycle::CARRIED`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -71,14 +71,12 @@ impl Workspaces for LifecycleWorkspaces {
 /// Where a command's answer goes: the lifecycle machine.
 pub type Answer = Arc<dyn Fn(CommandId, Outcome) + Send + Sync>;
 
-/// Carries the lifecycle's commands to the boards, from its `states`, while
-/// `carried` names the boards: each one due carried once in this run, in a
-/// task of its own — a forget waits on its board and on no other command.
-/// Ends with the machine.
-pub fn carry_boards(mut states: watch::Receiver<At<State>>, carried: &'static [Owner], registry: Registry, answer: Answer) {
-    if !carried.contains(&Owner::Boards) {
-        return;
-    }
+/// Carries the lifecycle's commands to the boards, from its `states`: each
+/// one due carried once in this run, in a task of its own — a forget waits
+/// on its board and on no other command. With no store (no home to keep it
+/// in) there is no board to carry them to, and nothing to forget: each is
+/// done at once. Ends with the machine.
+pub fn carry_boards(mut states: watch::Receiver<At<State>>, registry: Option<Registry>, answer: Answer) {
     tokio::spawn(async move {
         let mut carrying = Carrying::default();
         loop {
@@ -109,7 +107,7 @@ impl Carrying {
 
 /// `due` carried in a task of its own, and answered: a command held up holds
 /// up no other.
-fn dispatch(due: Due, registry: Registry, answer: Answer) {
+fn dispatch(due: Due, registry: Option<Registry>, answer: Answer) {
     tokio::spawn(answered(due.id, outcome_of(due.cmd, registry), answer));
 }
 
@@ -121,13 +119,17 @@ async fn answered(id: CommandId, work: impl Future<Output = Outcome> + Send + 's
 }
 
 /// What the boards answer `cmd`. A workspace's boards are forgotten through
-/// the registry. A team's tasks, and the teams kept, go by the board's own
-/// rule: each board holds itself to its workspace's teams as the lifecycle
-/// says them, so they are done at once.
-async fn outcome_of(cmd: Cmd, registry: Registry) -> Outcome {
+/// the registry — with no store, there are no rows of them to forget. A
+/// team's tasks, and the teams kept, go by the board's own rule: each board
+/// holds itself to its workspace's teams as the lifecycle says them, so
+/// they are done at once.
+async fn outcome_of(cmd: Cmd, registry: Option<Registry>) -> Outcome {
     let applied = Outcome::Applied { revision: None };
     match cmd {
-        Cmd::ForgetBoards { workspace } => forgotten(&workspace, registry.forget(&workspace.0).await),
+        Cmd::ForgetBoards { workspace } => match registry {
+            Some(registry) => forgotten(&workspace, registry.forget(&workspace.0).await),
+            None => applied,
+        },
         Cmd::DeleteTeamTasks { .. } | Cmd::RetainTeams { .. } => applied,
         other => refused("wrongOwner", Some(serde_json::to_value(&other).map(|cmd| cmd["kind"].clone()).unwrap_or_default())),
     }

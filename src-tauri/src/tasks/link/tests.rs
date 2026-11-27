@@ -102,7 +102,7 @@ async fn a_forget_held_up_holds_up_no_other_command() {
         std::thread::sleep(Duration::from_secs(2));
         let _ = safety.send(());
     });
-    let registry = state.tasks().unwrap().registry.clone();
+    let registry = Some(state.tasks().unwrap().registry.clone());
     let (heard, answer) = heard();
     let forgetting = due(1, Cmd::ForgetBoards { workspace: workspace("ws-a") });
     let retaining = due(2, Cmd::RetainTeams { teams: vec![] });
@@ -124,7 +124,7 @@ async fn a_forget_goes_to_the_registry_and_a_team_s_tasks_are_done_at_once() {
     state.enable().await.unwrap();
     let store = state.store().unwrap();
     store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-1"))).unwrap();
-    let registry = state.tasks().unwrap().registry.clone();
+    let registry = Some(state.tasks().unwrap().registry.clone());
     let applied = Outcome::Applied { revision: None };
     assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, registry.clone()).await, applied);
     assert!(store.with_db(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its rows gone");
@@ -132,6 +132,17 @@ async fn a_forget_goes_to_the_registry_and_a_team_s_tasks_are_done_at_once() {
     assert_eq!(outcome_of(Cmd::DeleteTeamTasks { workspace: workspace("ws-a"), team: team.clone() }, registry.clone()).await, applied);
     assert_eq!(outcome_of(Cmd::RetainTeams { teams: vec![team] }, registry.clone()).await, applied);
     let wrong = outcome_of(Cmd::RetainPanes { panes: vec![] }, registry).await;
+    assert_eq!(wrong, Outcome::Rejected { why: Why(json!({ "kind": "wrongOwner", "command": "retainPanes" })) });
+}
+
+/// With no store — no home to keep one in — there is no board and no row to
+/// forget: a workspace's close waits on nothing of the boards'.
+#[tokio::test]
+async fn with_no_store_the_boards_commands_are_done_at_once() {
+    let applied = Outcome::Applied { revision: None };
+    assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, None).await, applied);
+    assert_eq!(outcome_of(Cmd::RetainTeams { teams: vec![] }, None).await, applied);
+    let wrong = outcome_of(Cmd::RetainPanes { panes: vec![] }, None).await;
     assert_eq!(wrong, Outcome::Rejected { why: Why(json!({ "kind": "wrongOwner", "command": "retainPanes" })) });
 }
 
