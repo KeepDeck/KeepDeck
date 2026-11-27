@@ -1,8 +1,6 @@
 import type { AgentType } from "../agents";
-import { inLadderOrder, isTaskStatus } from "../tasks";
 import {
   DOCK_MODES,
-  TASKS_FOLDED_DEFAULT,
   NOTIFICATION_MODES,
   SCROLLBACK_MAX,
   SCROLLBACK_MIN,
@@ -47,9 +45,8 @@ const DEFAULT_NOTIFICATIONS = freezeBag<Settings["notifications"]>({
   mutedPlugins: [],
 });
 
-const DEFAULT_TASKS_BOARD: Settings["tasksBoard"] = Object.freeze({
-  list: Object.freeze({ folded: Object.freeze([...TASKS_FOLDED_DEFAULT]) }),
-});
+/** No posture chosen: the views fold what they fold by default. */
+const DEFAULT_TASKS_BOARD: Settings["tasksBoard"] = Object.freeze({ list: Object.freeze({}) });
 
 /** Where a discarded stored value is reported, so a load can say what it
  * dropped: a key (`"dockMode"`) or a path inside one (`"plugins.enabled.foo"`).
@@ -179,11 +176,12 @@ function readNotifications(
 }
 
 /**
- * The tasks board's posture. A status this build does not know is dropped
- * from the folds (and said), and the folds come back in ladder order, each
- * once — a hand edit's order or repeat is no posture. A stored `view` (the
- * columns were a view until v25) is consumed: read for nothing, never
- * written back.
+ * The tasks board's posture. The folds are kept as the codes stored, each
+ * once — which of them a board has, and in what order they stand, is the
+ * views' to read against what the board publishes; a status a newer build
+ * folded survives this one's save. What is no code at all is dropped (and
+ * said). A stored `view` (the columns were a view until v25) is consumed:
+ * read for nothing, never written back.
  */
 function readTasksBoard(value: unknown, discard: Discard): Settings["tasksBoard"] | undefined {
   if (!isJsonRecord(value)) return undefined;
@@ -197,16 +195,20 @@ function readTasksBoard(value: unknown, discard: Discard): Settings["tasksBoard"
  * here at v26) is consumed: read for nothing, never written back — they
  * are a workspace's view now (deck.json). */
 function readTasksList(value: Record<string, unknown>, discard: Discard): Settings["tasksBoard"]["list"] {
-  return { folded: readFoldedGroups(value.folded, discard) };
+  const folded = readFoldedGroups(value.folded, discard);
+  return folded === undefined ? {} : { folded };
 }
 
-function readFoldedGroups(stored: unknown, discard: Discard): Settings["tasksBoard"]["list"]["folded"] {
+/** The folds as stored: the non-empty codes, each once — absent when none
+ * were chosen, or none could be read. */
+function readFoldedGroups(stored: unknown, discard: Discard): readonly string[] | undefined {
   if (!Array.isArray(stored)) {
     if (stored !== undefined) discard("tasksBoard.list.folded");
-    return [...DEFAULT_TASKS_BOARD.list.folded];
+    return undefined;
   }
-  if (stored.some((status) => !isTaskStatus(status))) discard("tasksBoard.list.folded");
-  return inLadderOrder(stored);
+  const codes = stored.filter((code): code is string => typeof code === "string" && code !== "");
+  if (codes.length !== stored.length) discard("tasksBoard.list.folded");
+  return codes.filter((code, at) => codes.indexOf(code) === at);
 }
 
 /**

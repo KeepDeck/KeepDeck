@@ -222,14 +222,17 @@ describe("hydrateSettings — the plugins bag", () => {
     expect(doc.chosen.plugins).toEqual({ enabled: {}, values: {}, consented: {} });
   });
 
-  it("reads the tasks board's posture — a bad status degrades only itself, folds in ladder order", () => {
-    const stored = JSON.stringify({ tasksBoard: { list: { folded: ["done", "nope", "backlog", "done"] } } });
-    expect(restore(stored).settings.tasksBoard).toEqual({ list: { folded: ["backlog", "done"] } });
-    expect(report(stored).degraded).toEqual(["tasksBoard.list.folded"]);
-    // A posture that says nothing of the list keeps the list's defaults.
-    expect(restore(JSON.stringify({ tasksBoard: {} })).settings.tasksBoard).toEqual({
-      list: { folded: ["backlog", "done", "cancelled"] },
-    });
+  it("reads the tasks board's posture — the codes as stored, each once; what is no code degrades only itself", () => {
+    // Which codes a board has, and their order, are the views'.
+    const stored = JSON.stringify({ tasksBoard: { list: { folded: ["done", "parked", "backlog", "done"] } } });
+    expect(restore(stored).settings.tasksBoard).toEqual({ list: { folded: ["done", "parked", "backlog"] } });
+    expect(report(stored).degraded).toEqual([]);
+    const junk = JSON.stringify({ tasksBoard: { list: { folded: ["done", 7, ""] } } });
+    expect(restore(junk).settings.tasksBoard).toEqual({ list: { folded: ["done"] } });
+    expect(report(junk).degraded).toEqual(["tasksBoard.list.folded"]);
+    // A posture that says nothing of the list holds no folds of its own: the
+    // views fold by their default.
+    expect(restore(JSON.stringify({ tasksBoard: {} })).settings.tasksBoard).toEqual({ list: {} });
     // An empty fold list is a choice: every group open.
     expect(restore(JSON.stringify({ tasksBoard: { list: { folded: [] } } })).settings.tasksBoard.list.folded).toEqual([]);
   });

@@ -24,7 +24,6 @@ import {
 import { collectExtras } from "../json";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { MAX_PANES } from "./layout";
-import { isTaskUid } from "../tasks";
 
 /**
  * Deck persistence — schema, serialization and hydration ([F7]).
@@ -352,11 +351,13 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "archived",
 ]);
 
-/** The folded epics as a hand edit may have left them: what has the shape
- * of a task uid (`isTaskUid`), each once (its latest place). */
+/** The folded epics as a hand edit may have left them: the non-empty
+ * strings, each once (its latest place). Whether one names an epic is the
+ * board's: a list asks only the epics it lays out, and a fold writes only
+ * those. */
 function readFoldedEpics(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  const uids = value.filter((uid): uid is string => typeof uid === "string" && isTaskUid(uid));
+  const uids = value.filter((uid): uid is string => typeof uid === "string" && uid !== "");
   return uids.filter((uid, at) => uids.indexOf(uid, at + 1) < 0);
 }
 

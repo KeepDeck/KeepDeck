@@ -324,9 +324,10 @@ describe("the board dialog over the feed", () => {
     const { feed, send } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    expect(settingsStore.current?.tasksBoard.list.folded).not.toContain("todo");
+    // Nothing chosen yet: the settings hold no folds of their own.
+    expect(settingsStore.current?.tasksBoard.list.folded).toBeUndefined();
     act(() => dialog().fold("todo"));
-    expect(settingsStore.current?.tasksBoard.list.folded).toContain("todo");
+    expect(settingsStore.current?.tasksBoard.list.folded).toEqual(["backlog", "todo", "done", "cancelled"]);
   });
 
   it("shows the team of the task it is on, and offers that team's people", () => {

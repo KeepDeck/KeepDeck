@@ -88,7 +88,7 @@ export function listView(
   board: TaskBoard,
   now: number,
   query: TaskQuery,
-  folded: ReadonlySet<TaskStatus>,
+  folded: ReadonlySet<string>,
   openId: string | null,
   foldedEpics: ReadonlySet<string> = NO_EPICS,
 ): ListItem[] {
@@ -104,7 +104,7 @@ export function listViewOf(
   teamId: string,
   now: number,
   query: TaskQuery,
-  folded: ReadonlySet<TaskStatus>,
+  folded: ReadonlySet<string>,
   openId: string | null,
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
@@ -154,7 +154,7 @@ function layOut<T>(
   tasks: readonly T[],
   reading: ListReading<T>,
   query: TaskQuery,
-  folded: ReadonlySet<TaskStatus>,
+  folded: ReadonlySet<string>,
   openId: string | null,
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {

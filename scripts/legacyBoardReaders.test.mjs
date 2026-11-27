@@ -25,15 +25,8 @@ const STILL_READING = [
   // it could not read: deleted with the owner.
   "src/app/tasks/storeWire.ts",
   "src/app/tasks/refusalText.ts",
-  // The domain's own readers of the statuses (the settings' saved column
-  // order) and of a task uid's form (the deck's saved references), which
-  // may not read the wire: settled at the deletions.
-  "src/domain/deck/persist.ts",
-  "src/domain/settings/codecs.ts",
-  "src/domain/settings/types.ts",
   // The views, until each reads the published views.
   "src/presentation/tasks/boardReadModels.ts",
-  "src/presentation/tasks/boardSettings.ts",
   "src/presentation/tasks/composer.ts",
   "src/presentation/tasks/composerView.ts",
   "src/presentation/tasks/formDraft.ts",
