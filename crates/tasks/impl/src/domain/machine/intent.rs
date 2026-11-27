@@ -119,12 +119,24 @@ pub(super) struct Decided {
 pub struct Touched {
     pub task: Arc<Task>,
     pub changed: Vec<TaskField>,
+    /// Who held it on the board the intent was decided on: its assignee
+    /// then, none for a task the intent made or one nobody held. A task
+    /// handed to another team is held by nobody after; its caller tells
+    /// whoever held it.
+    pub held_by: Option<String>,
 }
 
 /// `board` decided from `before`, touching `tasks`: each with the fields it
-/// changed.
+/// changed, and who held it before.
 fn decided(before: &Board, board: Board, tasks: Vec<Arc<Task>>, not_carried: Vec<NotCarried>) -> Decided {
-    let tasks = tasks.into_iter().map(|task| Touched { changed: changed_fields(before, &board, &task), task }).collect();
+    let tasks = tasks
+        .into_iter()
+        .map(|task| Touched {
+            changed: changed_fields(before, &board, &task),
+            held_by: before.by_uid(&task.uid).and_then(|was| was.assignee.clone()),
+            task,
+        })
+        .collect();
     Decided { board, tasks, not_carried }
 }
 

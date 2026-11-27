@@ -3,6 +3,12 @@ import type { Task } from "./Task";
 import type { TaskField } from "./TaskField";
 
 /**
- * A task an intent touched, as it then stood, and what it changed of it.
+ * A task an intent touched, as it then stood, what it changed of it, and
+ * who held it before.
  */
-export type TouchedTask = { task: Task, changed: Array<TaskField>, };
+export type TouchedTask = { task: Task, changed: Array<TaskField>, 
+/**
+ * Its assignee on the board the intent was decided on; none for a task
+ * the intent made, or one nobody held.
+ */
+heldBy: string | null, };

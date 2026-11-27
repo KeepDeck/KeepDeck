@@ -320,6 +320,25 @@ fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
 }
 
 #[test]
+fn each_task_an_intent_touched_says_who_held_it_before() {
+    let held_task = Task { assignee: Some("impl-1".into()), ..task("task-1") };
+    let state = ready(board(vec![held_task], vec![]));
+    let holders = |state: &State, at: usize| held(state).waiting[at].tasks.iter().map(|touched| touched.held_by.clone()).collect::<Vec<_>>();
+    // Handed to another team, it is held by nobody after: who held it is
+    // what its caller tells.
+    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
+    let (moved, _) = step(&state, ask(1, lead(), Op::Transfer { id: "task-1".into(), teams }));
+    assert_eq!(held(&moved).waiting[0].tasks[0].task.assignee, None);
+    assert_eq!(holders(&moved, 0), [Some("impl-1".to_string())]);
+    // A task made, and its copy, were held by nobody; the source still is.
+    let create = Op::Create { task: NewTask { team_id: "team-1".into(), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into() };
+    let (made, _) = step(&state, ask(2, lead(), create));
+    assert_eq!(holders(&made, 0), [None]);
+    let (copied, _) = step(&state, ask(3, lead(), Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
+    assert_eq!(holders(&copied, 0), [None, Some("impl-1".to_string())], "the copy, then its source");
+}
+
+#[test]
 fn a_refusal_is_spelled_as_the_page_reads_a_problem() {
     use serde_json::{json, to_value};
     assert_eq!(to_value(Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() })).unwrap(), json!({ "kind": "unknown-task", "id": "task-9" }));

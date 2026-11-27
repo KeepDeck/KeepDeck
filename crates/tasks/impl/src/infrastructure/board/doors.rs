@@ -20,12 +20,17 @@ use crate::infrastructure::store::StoreError;
 /// again, as many times more, while too few of them were the caller's.
 pub const OVERFETCH: usize = 4;
 
-/// A task an intent touched, as it then stood, and what it changed of it.
+/// A task an intent touched, as it then stood, what it changed of it, and
+/// who held it before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct TouchedTask {
     pub task: Task,
     pub changed: Vec<TaskField>,
+    /// Its assignee on the board the intent was decided on; none for a task
+    /// the intent made, or one nobody held.
+    pub held_by: Option<String>,
 }
 
 /// An intent's answer, as a command hands it on.
@@ -63,7 +68,7 @@ impl From<Result<Response<Answer>, Off>> for Asked {
             Ok(Response::Unanswered) => Asked::Unanswered,
             Ok(Response::Replied(Answer::Refused { refusal })) => Asked::Refused { refusal },
             Ok(Response::Replied(Answer::Applied { rev, store_rev, unsaved, tasks, not_carried })) => {
-                let tasks = tasks.into_iter().map(|touched| TouchedTask { task: (*touched.task).clone(), changed: touched.changed }).collect();
+                let tasks = tasks.into_iter().map(|touched| TouchedTask { task: (*touched.task).clone(), changed: touched.changed, held_by: touched.held_by }).collect();
                 Asked::Applied { rev, store_rev, unsaved, tasks, not_carried }
             }
         }
