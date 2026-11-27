@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { task } from "../../domain/tasks/testSupport";
-import { createdWords, movedWords, transferredWords } from "./notificationWords";
+import { createdWords, movedWords, movedWordsIn, transferredWords } from "./notificationWords";
+import { publishedFacts } from "./published.test-support";
+
+describe("a move's words on a board that publishes its open statuses", () => {
+  it("say reopened only of a task that was closed, by the board's own open statuses", () => {
+    const { open } = publishedFacts();
+    const moved = (from: "done" | "review" | "backlog", status: "todo" | "backlog") => movedWordsIn(task({ id: "task-1", status }), from, "web", open).title;
+    expect(moved("done", "todo")).toBe("task-1 reopened");
+    expect(moved("review", "todo")).toBe("task-1 is back in the queue");
+    expect(moved("backlog", "todo")).toBe("task-1 is ready to start");
+    expect(moved("done", "backlog")).toBe("task-1 reopened into the backlog");
+    expect(moved("review", "backlog")).toBe("task-1 moved to the backlog");
+    // Whatever the board calls open decides it.
+    expect(movedWordsIn(task({ id: "task-1", status: "todo" }), "review", "web", []).title).toBe("task-1 reopened");
+  });
+});
 
 describe("the board's notification words", () => {
   it("says a task put on the board, or parked in the backlog — not one to take", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_TASK_DRAFT, assigneeOf, draftIn, pickedOrNone, takesAnEpic, taskInputOf } from "./formDraft";
+import { EMPTY_TASK_DRAFT, assigneeOf, draftIn, draftUnder, emptyDraft, newTaskOf, pickedOrNone, takesAnEpic, takesAnEpicOn, taskInputOf } from "./formDraft";
+import { publishedFacts } from "./published.test-support";
 
 describe("formDraft", () => {
   it("an empty form is the domain's defaults; an empty assignee pick is the pool", () => {
@@ -28,5 +29,23 @@ describe("formDraft", () => {
     expect(taskInputOf({ ...draftIn("task-3"), title: "Plan", kind: "epic" })).not.toHaveProperty("parent");
     expect(taskInputOf({ ...EMPTY_TASK_DRAFT, title: "Plan", kind: "epic" }).kind).toBe("epic");
     expect([takesAnEpic({ kind: "task" }), takesAnEpic({ kind: "epic" })]).toEqual([true, false]);
+  });
+});
+
+describe("a draft on a board that publishes its defaults", () => {
+  it("opens at the board's default priority, in the epic it was opened in", () => {
+    const { defaultPriority } = publishedFacts();
+    expect(draftUnder(null, defaultPriority)).toEqual({ ...emptyDraft(defaultPriority) });
+    expect(draftUnder(null, "low").priority).toBe("low");
+    expect(draftUnder("task-3", defaultPriority).parent).toBe("task-3");
+  });
+
+  it("goes under an epic only as a kind the board puts under one, and hands the board its new task", () => {
+    const { underEpic } = publishedFacts();
+    expect([takesAnEpicOn({ kind: "task" }, underEpic), takesAnEpicOn({ kind: "epic" }, underEpic)]).toEqual([true, false]);
+    const draft = { ...emptyDraft("normal"), title: "Plan", assignee: "", parent: "task-3" };
+    expect(newTaskOf(draft, underEpic)).toEqual({ title: "Plan", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", parent: "task-3" });
+    expect(newTaskOf({ ...draft, kind: "epic" }, underEpic)).not.toHaveProperty("parent");
+    expect(newTaskOf(draft, [])).not.toHaveProperty("parent");
   });
 });

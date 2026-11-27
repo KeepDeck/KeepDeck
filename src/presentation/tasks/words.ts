@@ -4,6 +4,7 @@
  * detail and the team card cannot disagree.
  */
 import { formatAge } from "../../domain/usage";
+import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 import {
   TASK_PRIORITIES,
@@ -55,17 +56,28 @@ export function statusTone(status: TaskStatus): StatusTone {
  * itself takes any text: the count says it is too long, and sending it is
  * refused, rather than the field silently cutting what was typed. */
 export function fieldCount(field: CappedField, text: string): { text: string; className: string } {
-  const length = keptLength(field, text);
-  const max = capOf(field);
+  return measureCount({ kept: keptLength(field, text), cap: capOf(field) });
+}
+
+/** A capped field's count under it, as the board measured what was typed:
+ * what is kept of how much there may be (`37/120`), marked once past the
+ * cap. */
+export function measureCount(measure: Pick<Measure, "kept" | "cap">): { text: string; className: string } {
   return {
-    text: `${length}/${max}`,
-    className: length > max ? "tasks__count tasks__count--over" : "tasks__count",
+    text: `${measure.kept}/${measure.cap}`,
+    className: measure.kept > measure.cap ? "tasks__count tasks__count--over" : "tasks__count",
   };
 }
 
 /** The domain stores `user`; a person reading their own name reads "you". */
 export function personName(name: string): string {
-  return name === USER_NAME ? "you" : name;
+  return shownName(name, USER_NAME);
+}
+
+/** A name as the person reads it: their own, the board's `person`, as
+ * "you". */
+export function shownName(name: string, person: string): string {
+  return name === person ? "you" : name;
 }
 
 /** Normal is the silent default; only the ends of the scale are marked. */
@@ -87,7 +99,12 @@ export interface ChoiceView {
 
 /** The priority picker's options — the ONE list both forms offer. */
 export function priorityChoices(): (ChoiceView & { value: TaskPriority })[] {
-  return TASK_PRIORITIES.map((value) => ({ value, label: PRIORITY_LABEL[value] }));
+  return priorityOptions(TASK_PRIORITIES);
+}
+
+/** The priority picker's options, from the priorities the board has. */
+export function priorityOptions(priorities: readonly TaskPriority[]): (ChoiceView & { value: TaskPriority })[] {
+  return priorities.map((value) => ({ value, label: PRIORITY_LABEL[value] }));
 }
 
 /** What the dialog says over a board whose disk lags its memory. */

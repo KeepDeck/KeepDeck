@@ -5,7 +5,7 @@
  * place; the producer (app/tasks/producers) only delivers them.
  */
 import type { NotificationSeverity } from "../../domain/notifications";
-import { isOpen, type Task, type TaskStatus } from "../../domain/tasks";
+import { TASK_STATUSES, isOpen, type Task, type TaskStatus } from "../../domain/tasks";
 
 export interface TaskNotificationWords {
   title: string;
@@ -53,20 +53,32 @@ export function movedWords(
   from: TaskStatus,
   team: string,
 ): TaskNotificationWords {
+  return movedWordsIn(task, from, team, TASK_STATUSES.filter(isOpen));
+}
+
+/** A task's move, from `from` to where it stands now, on a board whose
+ * open statuses are `open`. */
+export function movedWordsIn(
+  task: Pick<Task, "id" | "title" | "status" | "assignee">,
+  from: TaskStatus,
+  team: string,
+  open: readonly TaskStatus[],
+): TaskNotificationWords {
   return {
-    title: moveTitle(task.id, from, task.status),
+    title: moveTitle(task.id, from, task.status, open.includes(from)),
     body: `${task.title} · ${task.assignee ?? "unassigned"} · ${team}`,
     severity: task.status === "blocked" ? "warning" : "info",
   };
 }
 
-function moveTitle(id: string, from: TaskStatus, to: TaskStatus): string {
+/** The title of a move to `to` from `from`, which was `wasOpen` or not. */
+function moveTitle(id: string, from: TaskStatus, to: TaskStatus, wasOpen: boolean): string {
   switch (to) {
     case "backlog":
-      return isOpen(from) ? `${id} moved to the backlog` : `${id} reopened into the backlog`;
+      return wasOpen ? `${id} moved to the backlog` : `${id} reopened into the backlog`;
     case "todo":
       // Reopened only what was closed; work sent back is back in the queue.
-      if (!isOpen(from)) return `${id} reopened`;
+      if (!wasOpen) return `${id} reopened`;
       return from === "backlog" ? `${id} is ready to start` : `${id} is back in the queue`;
     case "in-progress":
       // From the ladder's start — waiting, or parked — it started; from

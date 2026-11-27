@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_COMPOSER, beginSend, composerCanSend, finishSend, labelDraftAfter, labelSendable, typeDraft } from "./composer";
+import {
+  EMPTY_COMPOSER,
+  beginSend,
+  beginSendAs,
+  composerCanSend,
+  composerSendable,
+  finishSend,
+  labelDraftAfter,
+  labelSendable,
+  labelSendableAs,
+  typeDraft,
+} from "./composer";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("composer", () => {
@@ -29,5 +40,19 @@ describe("composer", () => {
     expect(labelDraftAfter("ui", "ui", true)).toBe("");
     expect(labelDraftAfter("ui", "ui", false)).toBe("ui");
     expect(labelDraftAfter("ui-kit", "ui", true)).toBe("ui-kit");
+  });
+
+  it("sends a draft the board measured as sendable, and a label it would keep as a word", () => {
+    const typed = typeDraft(EMPTY_COMPOSER, "first");
+    const measured = { kept: 5, cap: 4000, problem: null };
+    expect(composerSendable(typed, measured)).toBe(true);
+    expect(composerSendable(typed, null)).toBe(false);
+    expect(beginSendAs(typed, false)).toBeNull();
+    const sent = present(beginSendAs(typed, true), "a send begun");
+    expect(sent.body).toBe("first");
+    expect(composerSendable(sent.state, measured)).toBe(false);
+    expect(labelSendableAs({ kept: "copy-edit", problem: null })).toBe(true);
+    expect(labelSendableAs({ kept: "", problem: null })).toBe(false);
+    expect(labelSendableAs(null)).toBe(false);
   });
 });

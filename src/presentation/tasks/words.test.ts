@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../domain/tasks";
-import { blockerLinkWords, openWorkWords, boardBanner, fieldCount, readOnlyBanner, restoreView, unsavedBanner, personName, priorityMark, statusTone } from "./words";
+import { publishedFacts } from "./published.test-support";
+import {
+  blockerLinkWords,
+  openWorkWords,
+  boardBanner,
+  fieldCount,
+  measureCount,
+  readOnlyBanner,
+  restoreView,
+  unsavedBanner,
+  personName,
+  priorityMark,
+  priorityOptions,
+  shownName,
+  statusTone,
+} from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("words", () => {
@@ -30,6 +45,29 @@ describe("fieldCount — a capped field's count", () => {
     // Characters, not UTF-16 units: an emoji is one.
     expect(fieldCount("comment", "👍👍").text).toBe("2/4000");
     expect(fieldCount("title", "x".repeat(121))).toEqual({ text: "121/120", className: "tasks__count tasks__count--over" });
+  });
+});
+
+describe("the words over what the board publishes", () => {
+  it("count a field as the board measured it, marked past its cap", () => {
+    expect(measureCount({ kept: 15, cap: 120 })).toEqual({ text: "15/120", className: "tasks__count" });
+    expect(measureCount({ kept: 120, cap: 120 })).toEqual({ text: "120/120", className: "tasks__count" });
+    expect(measureCount({ kept: 121, cap: 120 })).toEqual({ text: "121/120", className: "tasks__count tasks__count--over" });
+  });
+
+  it("name the board's person `you`, and anyone else as they are", () => {
+    const { person } = publishedFacts();
+    expect(shownName(person, person)).toBe("you");
+    expect(shownName("impl-1", person)).toBe("impl-1");
+  });
+
+  it("offer the priorities the board has, in its order", () => {
+    const { priorities } = publishedFacts();
+    expect(priorityOptions(priorities)).toEqual([
+      { value: "high", label: "High" },
+      { value: "normal", label: "Normal" },
+      { value: "low", label: "Low" },
+    ]);
   });
 });
 
