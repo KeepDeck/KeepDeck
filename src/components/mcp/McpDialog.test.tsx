@@ -8,7 +8,7 @@ import type { BundledMcpDescription } from "../../app/mcp";
 import { sameMcpRef, type McpScope, type McpServerDraft } from "../../domain/mcp";
 import { McpDialog } from "./McpDialog";
 import { bundledMcpStateText } from "../../presentation/mcpWords";
-import { button, buttonByTitle, confirmButton, input, row, textarea, type } from "../library/libraryTestDom";
+import { button, buttonByTitle, confirmButton, input, row, textarea, type } from "../library/libraryDom.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 // The placeholder names the agents the catalog says take MCP servers; its

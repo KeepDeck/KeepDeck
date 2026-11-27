@@ -115,6 +115,80 @@ const CAST_BANS = [
   },
 ];
 
+/** The domain's doors, as its block and its run-time loads both refuse them. */
+const DOMAIN_DOORS = [
+  {
+    regex: "^(react|react-dom)(/|$)|^@tauri-apps/",
+    message: "The domain is framework-free: no React, no Tauri.",
+  },
+  {
+    regex: "(^|/)(app|ipc|components|presentation)(/|$)",
+    message: "The domain depends on nothing outside it: no app wiring, IPC, components or presentation.",
+  },
+  NO_PLUGIN,
+  NO_INTEGRATION,
+];
+
+/** @typedef {{ regex: string, message: string }} ImportDoor */
+/** @typedef {{ selector: string, message: string }} SyntaxBan */
+
+/**
+ * An import pattern's regex as a selector writes it.
+ * @param {ImportDoor} pattern
+ */
+const asSelector = (pattern) => `/${pattern.regex.replaceAll("/", "\\/")}/`;
+
+/**
+ * What a file loads at run time — `import()`, `require()` — held to the door
+ * `pattern` is for its static imports: the import rules read only `import`
+ * and `export … from`.
+ * @param {ImportDoor} pattern
+ * @returns {SyntaxBan[]}
+ */
+function loadedAtRunTime(pattern) {
+  return [
+    { selector: `ImportExpression > Literal.source[value=${asSelector(pattern)}]`, message: pattern.message },
+    {
+      selector: `CallExpression[callee.name="require"] > Literal.arguments:first-child[value=${asSelector(pattern)}]`,
+      message: pattern.message,
+    },
+  ];
+}
+
+/**
+ * Test support as production code may never load it: a fixture, a legacy
+ * shape a test builds, a value of the wire a test takes — none reaches a
+ * production file through a test's own module. A module named `testing` is
+ * test support too: app/testing, the app as a view test assembles it, and a
+ * package's door for tests.
+ */
+const TEST_SUPPORT = {
+  regex: "(\\.test|\\.test-support|[tT]estSupport|\\.fake)(\\.tsx?)?$|(^|/)testing$",
+  message: "Production code loads no test support: what a test builds stays in tests.",
+};
+const NO_TEST_SUPPORT = [
+  ...["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].map((node) => ({
+    selector: `${node} > Literal.source[value=${asSelector(TEST_SUPPORT)}]`,
+    message: TEST_SUPPORT.message,
+  })),
+  ...loadedAtRunTime(TEST_SUPPORT),
+];
+/** The files that are tests or test support, where a test's module may be
+ * loaded: everything else under src/ is production. */
+const SRC_TEST_SUPPORT = [...TEST_FILES, "**/*.fake.{ts,tsx}", "src/app/testing.ts"];
+
+/**
+ * The run-time bans of a block under src/: the casts, the run-time loads of
+ * each of the block's import `doors`, and — for `production` files — test
+ * support. A later block's `no-restricted-syntax` replaces an earlier one's
+ * for the files both match, so every block that sets it builds its list here.
+ * @param {{ doors: ImportDoor[], production: boolean, extra?: SyntaxBan[] }} block
+ * @returns {["error", ...SyntaxBan[]]}
+ */
+function syntaxBans({ doors, production, extra = [] }) {
+  return ["error", ...CAST_BANS, ...extra, ...doors.flatMap(loadedAtRunTime), ...(production ? NO_TEST_SUPPORT : [])];
+}
+
 /** What a component test may load at run time — a dynamic import, a module
  * it mocks — held to the same surface as its static imports. The import
  * rule reads only static imports; vi.mock factories load through import(). */
@@ -261,6 +335,18 @@ export default [
       "no-restricted-imports": ["error", { patterns: [NO_PLUGIN, NO_INTEGRATION] }],
     },
   },
+  /** The same doors at run time; and production code loads no test
+   * support. The blocks below that set `no-restricted-syntax` for their
+   * own files carry both along (`syntaxBans`). */
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    rules: { "no-restricted-syntax": syntaxBans({ doors: [NO_PLUGIN, NO_INTEGRATION], production: false }) },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: SRC_TEST_SUPPORT,
+    rules: { "no-restricted-syntax": syntaxBans({ doors: [NO_PLUGIN, NO_INTEGRATION], production: true }) },
+  },
 
   /**
    * The core names no CLI (task-514): not the host, not the plugin contract,
@@ -297,6 +383,24 @@ export default [
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: [WIRE_TYPES_ONLY] }],
     },
   },
+  /** Presentation's doors at run time too: a value of the wire is no more
+   * a production view's through `import()` than through `import`. */
+  {
+    files: ["src/presentation/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": syntaxBans({ doors: [NO_PRESENTATION_OUTWARD, NO_PLUGIN, NO_INTEGRATION], production: false }),
+    },
+  },
+  {
+    files: ["src/presentation/**/*.{ts,tsx}"],
+    ignores: SRC_TEST_SUPPORT,
+    rules: {
+      "no-restricted-syntax": syntaxBans({
+        doors: [NO_PRESENTATION_OUTWARD, WIRE_TYPES_ONLY, NO_PLUGIN, NO_INTEGRATION],
+        production: true,
+      }),
+    },
+  },
 
   /** A component test may assemble the app and IPC doubles for the view it
    * exercises. Production components receive native capabilities as ports. */
@@ -321,21 +425,20 @@ export default [
       "no-restricted-imports": [
         "error",
         {
-          patterns: [
-            {
-              regex: "^(react|react-dom)(/|$)|^@tauri-apps/",
-              message: "The domain is framework-free: no React, no Tauri.",
-            },
-            {
-              regex: "(^|/)(app|ipc|components|presentation)(/|$)",
-              message: "The domain depends on nothing outside it: no app wiring, IPC, components or presentation.",
-            },
-            NO_PLUGIN,
-            NO_INTEGRATION,
-          ],
+          patterns: DOMAIN_DOORS,
         },
       ],
     },
+  },
+  /** The domain's doors at run time too. */
+  {
+    files: ["src/domain/**/*.{ts,tsx}"],
+    rules: { "no-restricted-syntax": syntaxBans({ doors: DOMAIN_DOORS, production: false }) },
+  },
+  {
+    files: ["src/domain/**/*.{ts,tsx}"],
+    ignores: SRC_TEST_SUPPORT,
+    rules: { "no-restricted-syntax": syntaxBans({ doors: DOMAIN_DOORS, production: true }) },
   },
 
   /**
@@ -354,14 +457,18 @@ export default [
     ignores: TEST_FILES,
     rules: {
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: [COMPONENTS_APP_SURFACE, WIRE_TYPES_ONLY] }],
-      "no-restricted-syntax": ["error", ...CAST_BANS, ...COMPONENT_RUNTIME_SURFACE],
+      "no-restricted-syntax": syntaxBans({
+        doors: [NO_COMPONENTS_IPC, WIRE_TYPES_ONLY, NO_PLUGIN, NO_INTEGRATION],
+        production: true,
+        extra: COMPONENT_RUNTIME_SURFACE,
+      }),
     },
   },
   {
     files: TEST_FILES.map((pattern) => `src/components/${pattern}`),
     rules: {
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: [COMPONENT_TESTS_APP_SURFACE] }],
-      "no-restricted-syntax": ["error", ...CAST_BANS, ...COMPONENT_TEST_RUNTIME_SURFACE],
+      "no-restricted-syntax": syntaxBans({ doors: [NO_PLUGIN, NO_INTEGRATION], production: false, extra: COMPONENT_TEST_RUNTIME_SURFACE }),
     },
   },
 ];
