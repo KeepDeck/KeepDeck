@@ -29,19 +29,18 @@ pub enum ClaimRefusal {
     Failed { step: ClaimStep, detail: String },
 }
 
-/// Who a write comes from: its workspace and, when it has them, its team
-/// and pane — set by the app, never taken from the writer's own words.
+/// What the fence is asked about a write: a workspace and, for a task on
+/// its board, the task's team.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Writer {
     pub workspace: String,
     pub team: Option<String>,
-    pub pane: Option<String>,
 }
 
 impl Writer {
     /// A write on behalf of a workspace as a whole: what a board writes.
     pub fn workspace(workspace: &str) -> Writer {
-        Writer { workspace: workspace.to_string(), team: None, pane: None }
+        Writer { workspace: workspace.to_string(), team: None }
     }
 }
 

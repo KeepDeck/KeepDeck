@@ -1,4 +1,4 @@
-//! The page's `storeDiff.test.ts`: what to write, against the confirmed board.
+//! What to write, against the confirmed board.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

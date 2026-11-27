@@ -1,7 +1,6 @@
-//! The store's shapes and the board machine's (`src/app/tasks/storeWire.ts`,
-//! `storeDiff.ts`): a board read back, its words put in the domain's
-//! vocabularies and the whole checked by the domain; and a frozen write as
-//! the store's change. Every word a vocabulary holds is spelled where the
+//! The store's shapes and the board machine's: a board read back, its words
+//! put in the domain's vocabularies and the whole checked by the domain;
+//! and a frozen write as the store's change. Every word a vocabulary holds is spelled where the
 //! vocabulary is; nothing here spells one again.
 
 use std::collections::BTreeMap;

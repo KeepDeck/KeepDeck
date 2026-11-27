@@ -1,5 +1,5 @@
 //! An intent: what a caller asks of the board, decided whole on the board as
-//! it stands — all of it, or none (`src/app/tasks/tasksService.ts`).
+//! it stands — all of it, or none.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

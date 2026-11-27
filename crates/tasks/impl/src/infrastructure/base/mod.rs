@@ -235,21 +235,13 @@ impl Base {
         Some(Lease { db, inner: Arc::clone(&self.0) })
     }
 
-    /// `op` on the open store, with no generation asked: the page's reads,
-    /// until the boards' machines take them over. A step that changes what a
-    /// board follows goes through its own method, which changes the base's
-    /// flags with it; whatever `op` does, a file it replaced or damage it met
-    /// is published all the same — a panic on the way included.
+    /// `op` on the open store, with no generation asked: the agents' search,
+    /// which reads the store's index rather than a board. A step that changes
+    /// what a board follows goes through its own method, which changes the
+    /// base's flags with it; whatever `op` does, a file it replaced or damage
+    /// it met is published all the same — a panic on the way included.
     pub fn with_store<T>(&self, op: impl FnOnce(&mut Store) -> StoreResult<T>) -> StoreResult<T> {
         self.lease()?.run(op)
-    }
-
-    /// A change the page writes, unless what it is for is fenced off.
-    pub fn apply(&self, fence: &dyn Fence, writer: &Writer, change: &ChangeSet) -> StoreResult<Applied> {
-        self.lease()?.run(|store| {
-            admitted(store, fence, writer, change)?;
-            store.apply(change)
-        })
     }
 
     pub fn status(&self) -> StoreResult<StoreStatus> {
@@ -287,14 +279,14 @@ impl Base {
         result
     }
 
-    /// Delete the workspace's board — its rows — under `generation` when a
-    /// board asks: through the live database, whatever the switch says;
-    /// with none, under a claim taken for it and let go. Nothing stored is
-    /// nothing to delete, and nothing is claimed for it. A call made for
-    /// another file than the one in place does nothing at all. No file is
-    /// touched: the board files a workspace had before the database stay
-    /// where they are, unread.
-    pub fn delete(&self, workspace: &str, generation: Option<u64>) -> Result<Deleted, DeleteFault> {
+    /// Delete the workspace's board — its rows — under `generation`, the
+    /// file the asking board follows: through the live database, whatever
+    /// the switch says; with none, under a claim taken for it and let go.
+    /// Nothing stored is nothing to delete, and nothing is claimed for it. A
+    /// call made for another file than the one in place does nothing at all.
+    /// No file is touched: the board files a workspace had before the
+    /// database stay where they are, unread.
+    pub fn delete(&self, workspace: &str, generation: u64) -> Result<Deleted, DeleteFault> {
         let failed = |detail: String| DeleteFault::Failed { detail };
         if let Some(lease) = self.live() {
             return self.delete_live(&lease, workspace, generation);
@@ -308,7 +300,7 @@ impl Base {
             let state = lock(&self.0.state);
             (state.closed.clone(), state.generation)
         };
-        if generation.is_some_and(|generation| generation != known) {
+        if generation != known {
             return Err(DeleteFault::Stale { generation: known });
         }
         if closed.is_some_and(|closed| !closed.wait(CLOSING_PATIENCE)) {
@@ -328,14 +320,8 @@ impl Base {
         Ok(Deleted::Cold)
     }
 
-    fn delete_live(&self, lease: &Lease, workspace: &str, generation: Option<u64>) -> Result<Deleted, DeleteFault> {
-        let deleted = lease.run(|store| {
-            let store = match generation {
-                Some(generation) => store.at(generation)?,
-                None => store,
-            };
-            store.drop_workspace(workspace)
-        });
+    fn delete_live(&self, lease: &Lease, workspace: &str, generation: u64) -> Result<Deleted, DeleteFault> {
+        let deleted = lease.run(|store| store.at(generation)?.drop_workspace(workspace));
         match deleted {
             Ok(_) => Ok(Deleted::Live),
             Err(StoreError::Stale { generation }) => Err(DeleteFault::Stale { generation }),
@@ -420,7 +406,7 @@ fn admitted(store: &mut Store, fence: &dyn Fence, writer: &Writer, change: &Chan
             return Err(StoreError::Forgotten);
         }
         for team in board.tasks.iter().filter_map(|task| task.team_id.clone()) {
-            if !fence.admits(&Writer { workspace: workspace.clone(), team: Some(team), pane: None }) {
+            if !fence.admits(&Writer { workspace: workspace.clone(), team: Some(team) }) {
                 return Err(StoreError::Forgotten);
             }
         }

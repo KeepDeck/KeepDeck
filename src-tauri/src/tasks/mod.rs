@@ -2,9 +2,7 @@
 //! database (keepdeck-tasks). The store owns the disk. Each board's rules
 //! are its machine's, run by the boards' registry, which follows the
 //! lifecycle's facts and asks its gate at every write; the hub carries
-//! what the boards publish to the page. Until the page moves onto them
-//! (task-1039) the TS owner still keeps the live board and hands the store
-//! the change from what the database confirmed.
+//! what the boards publish to the page.
 //! No display server and no delivery: a task never reaches an agent on
 //! its own — the board is a record (the user's decision, 2026-09-19).
 
@@ -35,9 +33,7 @@ use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answe
 use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
 use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
-use keepdeck_tasks::infrastructure::store::{
-    Applied, ChangeSet, SearchHit, StoreError, StoreStatus, StoredBoard,
-};
+use keepdeck_tasks::infrastructure::store::{StoreError, StoreStatus};
 use tokio::sync::watch;
 
 use crate::forgotten::{Gate, Source};
@@ -67,10 +63,6 @@ impl TasksState {
 
     fn tasks(&self) -> Result<&Tasks, String> {
         self.tasks.as_ref().map_err(Clone::clone)
-    }
-
-    fn store(&self) -> Result<&TasksStore, String> {
-        self.tasks().map(|tasks| &tasks.store)
     }
 
     /// The store, for the database's calls. With no home to hold it, the
@@ -280,48 +272,12 @@ pub fn tasks_measure_label(text: String) -> LabelMeasure {
     measure_label(&text)
 }
 
-/// Drop a closing workspace's board — its rows in the database, the board
-/// on or off. No file is touched. Idempotent.
-#[tauri::command(async)]
-pub fn tasks_drop_workspace(state: State<TasksState>, ws_id: String) -> Result<(), String> {
-    state.store()?.drop_workspace(&ws_id)
-}
-
 // ── The database (keepdeck-tasks): every board in one store ──────────────
-// Errors are CODES (`StoreError`), never sentences: the TS owner decides
-// from them whether a write is tried again and whether the store is in doubt.
+// Errors are CODES (`StoreError`), never sentences: the page words them.
 
 #[tauri::command(async)]
 pub fn tasks_status(state: State<TasksState>) -> Result<StoreStatus, StoreError> {
     state.db()?.base().status()
-}
-
-/// A workspace's board, or null when it has none yet.
-#[tauri::command(async)]
-pub fn tasks_load(state: State<TasksState>, workspace: String) -> Result<Option<StoredBoard>, StoreError> {
-    state.db()?.with_db(|db| db.load_workspace(&workspace))
-}
-
-/// A change from `source` — the writer, set by the app: its workspace, and
-/// its team and pane when it has them.
-#[tauri::command(async)]
-pub fn tasks_apply(
-    state: State<TasksState>,
-    gate: State<crate::forgotten::Gate>,
-    source: crate::forgotten::Source,
-    change: ChangeSet,
-) -> Result<Applied, StoreError> {
-    state.db()?.apply(&gate, &source, &change)
-}
-
-#[tauri::command(async)]
-pub fn tasks_search(
-    state: State<TasksState>,
-    query: String,
-    boards: Vec<String>,
-    limit: i64,
-) -> Result<Vec<SearchHit>, StoreError> {
-    state.db()?.with_db(|db| db.search(&query, &boards, limit))
 }
 
 // ── Restoring a damaged database: only ever the person's act ─────────────

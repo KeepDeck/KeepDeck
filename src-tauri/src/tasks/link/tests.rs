@@ -11,7 +11,6 @@ use super::super::testing::{booted, new_board};
 use super::super::TasksState;
 use super::*;
 use crate::forgotten::testing::Forget;
-use crate::forgotten::Source;
 
 fn due(op: u64, cmd: Cmd) -> Due {
     Due { id: CommandId { op: OpId(op), index: 0 }, owner: cmd.owner(), cmd }
@@ -78,8 +77,8 @@ async fn a_forget_held_up_holds_up_no_other_command() {
     let (_machine, states) = watch::channel(At { version: 1, value: booted() });
     let state = TasksState::start(forget.gate(), states);
     state.enable().await.unwrap();
-    let store = state.store().unwrap();
-    store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-1"))).unwrap();
+    let store = state.db().unwrap();
+    store.base().with_store(|db| db.apply(&new_board("r1", "ws-a", Some("team-1")))).unwrap();
     // The store's lock held: the forget waits on it.
     let (inside, entered) = std::sync::mpsc::channel();
     let (go, wait) = std::sync::mpsc::channel::<()>();
@@ -122,12 +121,12 @@ async fn a_forget_goes_to_the_registry_and_a_team_s_tasks_are_done_at_once() {
     let (_machine, states) = watch::channel(At { version: 1, value: booted() });
     let state = TasksState::start(forget.gate(), states);
     state.enable().await.unwrap();
-    let store = state.store().unwrap();
-    store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-1"))).unwrap();
+    let store = state.db().unwrap();
+    store.base().with_store(|db| db.apply(&new_board("r1", "ws-a", Some("team-1")))).unwrap();
     let registry = Some(state.tasks().unwrap().registry.clone());
     let applied = Outcome::Applied { revision: None };
     assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, registry.clone()).await, applied);
-    assert!(store.with_db(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its rows gone");
+    assert!(store.base().with_store(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its rows gone");
     let team = TeamId("team-1".into());
     assert_eq!(outcome_of(Cmd::DeleteTeamTasks { workspace: workspace("ws-a"), team: team.clone() }, registry.clone()).await, applied);
     assert_eq!(outcome_of(Cmd::RetainTeams { teams: vec![team] }, registry.clone()).await, applied);

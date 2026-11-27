@@ -11,7 +11,7 @@ use crate::infrastructure::store::{BoardChange, TaskWrite};
 /// The boards on, with `ws-1`'s board written.
 fn written(base: &Base) {
     base.enable().unwrap();
-    base.apply(&Open, &Writer::workspace("ws-1"), &board("r1", "ws-1")).unwrap();
+    base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r1", "ws-1"), 1).unwrap();
 }
 
 fn board(request: &str, workspace: &str) -> ChangeSet {
@@ -105,10 +105,19 @@ fn a_delete_goes_through_the_live_database_whatever_the_switch_says() {
     let files = files_of(&base, "ws-1");
     let lease = base.lease().unwrap();
     base.retire();
-    assert_eq!(base.delete("ws-1", Some(1)), Ok(Deleted::Live));
+    assert_eq!(base.delete("ws-1", 1), Ok(Deleted::Live));
     assert_eq!(lease.load("ws-1", 1).unwrap(), None, "its rows gone");
+    assert_eq!(base.delete("ws-1", 1), Ok(Deleted::Live), "deleted again: nothing there is nothing to delete");
     assert!(files.exists(), "an old board file is never touched");
     assert_eq!(claims.taken.load(Ordering::SeqCst), 1, "no claim of its own");
+}
+
+#[test]
+fn a_live_delete_the_database_refuses_keeps_the_rows_and_says_so() {
+    let (_dir, base, _) = base();
+    damaged(&base);
+    base.enable().unwrap();
+    assert!(matches!(base.delete("ws-1", 1), Err(DeleteFault::Failed { .. })));
 }
 
 #[test]
@@ -117,7 +126,7 @@ fn a_delete_with_no_live_database_goes_cold_under_a_claim_it_lets_go() {
     written(&base);
     base.retire();
     let files = files_of(&base, "ws-1");
-    assert_eq!(base.delete("ws-1", Some(1)), Ok(Deleted::Cold));
+    assert_eq!(base.delete("ws-1", 1), Ok(Deleted::Cold));
     assert!(files.exists(), "an old board file is never touched");
     assert_eq!(claims.taken.load(Ordering::SeqCst), 2);
     base.enable().expect("the delete let its claim go");
@@ -127,12 +136,12 @@ fn a_delete_with_no_live_database_goes_cold_under_a_claim_it_lets_go() {
 #[test]
 fn nothing_stored_is_nothing_to_delete_and_nothing_is_claimed_for_it() {
     let (_dir, base, claims) = base();
-    assert_eq!(base.delete("ws-1", None), Ok(Deleted::Cold));
+    assert_eq!(base.delete("ws-1", 1), Ok(Deleted::Cold));
     assert_eq!(claims.taken.load(Ordering::SeqCst), 0);
     assert!(!base.root().exists(), "no store is made to delete nothing from");
     // Old board files alone are nothing stored: they stay, unclaimed.
     let files = files_of(&base, "ws-1");
-    assert_eq!(base.delete("ws-1", None), Ok(Deleted::Cold));
+    assert_eq!(base.delete("ws-1", 1), Ok(Deleted::Cold));
     assert!(files.exists());
     assert_eq!(claims.taken.load(Ordering::SeqCst), 0);
 }
@@ -141,10 +150,10 @@ fn nothing_stored_is_nothing_to_delete_and_nothing_is_claimed_for_it() {
 fn a_delete_made_for_another_file_does_nothing_live_or_cold() {
     let (_dir, base, claims) = base();
     written(&base);
-    assert_eq!(base.delete("ws-1", Some(7)), Err(DeleteFault::Stale { generation: 1 }));
+    assert_eq!(base.delete("ws-1", 7), Err(DeleteFault::Stale { generation: 1 }));
     assert!(base.lease().unwrap().load("ws-1", 1).unwrap().is_some());
     base.retire();
-    assert_eq!(base.delete("ws-1", Some(7)), Err(DeleteFault::Stale { generation: 1 }), "checked before anything is claimed or opened");
+    assert_eq!(base.delete("ws-1", 7), Err(DeleteFault::Stale { generation: 1 }), "checked before anything is claimed or opened");
     assert_eq!(claims.taken.load(Ordering::SeqCst), 1);
 }
 
@@ -152,7 +161,7 @@ fn a_delete_made_for_another_file_does_nothing_live_or_cold() {
 fn a_cold_delete_whose_database_will_not_open_says_so() {
     let (_dir, base, _) = base();
     std::fs::create_dir_all(base.root().join("tasks.db")).unwrap();
-    assert!(matches!(base.delete("ws-1", None), Err(DeleteFault::Failed { .. })));
+    assert!(matches!(base.delete("ws-1", 1), Err(DeleteFault::Failed { .. })));
 }
 
 #[test]
@@ -363,7 +372,7 @@ fn the_boards_retire_only_once_the_store_s_lock_is_free() {
     let base = Arc::new(base);
     let writing = std::thread::spawn({
         let base = Arc::clone(&base);
-        move || base.apply(&Holding { inside, go: Mutex::new(Some(wait)) }, &Writer::workspace("ws-1"), &board("r2", "ws-1"))
+        move || base.lease()?.write(&Holding { inside, go: Mutex::new(Some(wait)) }, &Writer::workspace("ws-1"), &board("r2", "ws-1"), 1)
     });
     entered.recv().unwrap();
     let retiring = std::thread::spawn({
@@ -435,23 +444,23 @@ fn a_change_for_a_writer_workspace_or_team_fenced_off_is_refused_and_nothing_lan
     struct Gone(&'static str);
     impl Fence for Gone {
         fn admits(&self, writer: &Writer) -> bool {
-            ![Some(writer.workspace.as_str()), writer.team.as_deref(), writer.pane.as_deref()].contains(&Some(self.0))
+            ![Some(writer.workspace.as_str()), writer.team.as_deref()].contains(&Some(self.0))
         }
     }
     let (_dir, base, _) = base();
     base.enable().unwrap();
-    let lead = Writer { workspace: "ws-1".into(), team: Some("team-a".into()), pane: Some("pane-1".into()) };
-    assert_eq!(base.apply(&Gone("pane-1"), &lead, &board("r1", "ws-1")), Err(StoreError::Forgotten));
-    assert_eq!(base.apply(&Gone("ws-2"), &lead, &board("r2", "ws-2")), Err(StoreError::Forgotten));
-    assert_eq!(base.apply(&Gone("team-1"), &lead, &board("r3", "ws-1")), Err(StoreError::Forgotten));
+    let write = |fence: &dyn Fence, writer: &str, change: &ChangeSet| base.lease().unwrap().write(fence, &Writer::workspace(writer), change, 1);
+    assert_eq!(write(&Gone("ws-9"), "ws-9", &board("r1", "ws-1")), Err(StoreError::Forgotten), "the writer's own workspace");
+    assert_eq!(write(&Gone("ws-2"), "ws-1", &board("r2", "ws-2")), Err(StoreError::Forgotten), "the workspace of a board it writes");
+    assert_eq!(write(&Gone("team-1"), "ws-1", &board("r3", "ws-1")), Err(StoreError::Forgotten), "the team of a task it writes");
     let landed = base.with_store(|store| Ok((store.load_workspace("ws-1")?, store.load_workspace("ws-2")?))).unwrap();
     assert_eq!(landed, (None, None), "nothing landed");
-    assert!(base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r4", "ws-1"), 1).is_ok());
+    assert!(write(&Open, "ws-1", &board("r4", "ws-1")).is_ok());
     // A change that names its board only: the board's workspace is the
     // store's word, and fenced all the same.
     let mut later = board("r5", "ws-1");
     later.boards[0].workspace = None;
     later.boards[0].expected_rev = 1;
     later.boards[0].tasks[0].key = None;
-    assert_eq!(base.apply(&Gone("ws-1"), &Writer::workspace("ws-2"), &later), Err(StoreError::Forgotten));
+    assert_eq!(write(&Gone("ws-1"), "ws-2", &later), Err(StoreError::Forgotten));
 }

@@ -174,7 +174,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.apply(&Open, &Writer::workspace("ws-1"), &ChangeSet { request_id: "r1".into(), boards: vec![board] }).unwrap();
+    base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &ChangeSet { request_id: "r1".into(), boards: vec![board] }, 1).unwrap();
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.load("ws-1", 1), Read::Unreadable(LoadFault::Inconsistent { detail: "task-1: status \"bogus\"".into() }));
 }

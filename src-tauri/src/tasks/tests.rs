@@ -44,10 +44,10 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     assert_eq!(state.open("ws-a").await, Err(Unread::Off), "off: no board is started");
 
     state.enable().await.unwrap();
-    let store = state.store().unwrap();
+    let store = state.db().unwrap();
     // Written before its board starts: a task of a team the lifecycle says
     // `ws-a` no longer holds.
-    store.apply(&forget.gate(), &Source::from("ws-a"), &new_board("r1", "ws-a", Some("team-gone"))).unwrap();
+    store.base().with_store(|db| db.apply(&new_board("r1", "ws-a", Some("team-gone")))).unwrap();
     assert_eq!(state.open("ws-a").await, Ok(1));
     let registry = &state.tasks().unwrap().registry;
     let tasks = registry.read("ws-a", false, |reading| reading.held.data.tasks().len()).await;
@@ -106,7 +106,7 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     let states = lifecycle.requester().machine().state();
     let state = TasksState::start(gate.clone(), states.clone());
     state.enable().await.unwrap();
-    let store = state.store().unwrap();
+    let store = state.db().unwrap();
     let make = Op::Create { task: NewTask { team_id: Some("team-r".into()), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into() };
     let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
     assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make).await, Asked::Applied { unsaved: None, .. }));
@@ -129,7 +129,7 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     assert!(matches!(response, keepdeck_fsm_runtime::request::Response::Replied(Reply::Accepted { .. })), "{response:?}");
     // Every other owner answers; the boards' commands are the link's.
     owners_until_idle_but(&lifecycle, &[Owner::Boards]).await;
-    assert!(store.with_db(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its board's rows gone");
+    assert!(store.base().with_store(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its board's rows gone");
     assert!(carried.lock().unwrap().contains(&Outcome::Applied { revision: None }), "the forget answered applied");
 }
 

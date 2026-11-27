@@ -1,5 +1,5 @@
 //! What to write: the change from the board the store confirmed to the board
-//! held now (`src/app/tasks/storeDiff.ts`).
+//! held now.
 //!
 //! Always against the confirmed board, never the previous one in memory: a
 //! write that failed moved nothing, so the next carries its changes too. A

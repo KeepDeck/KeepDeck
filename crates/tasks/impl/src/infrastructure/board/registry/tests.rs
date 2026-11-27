@@ -295,7 +295,7 @@ fn unreadable(base: &Base, ws: &str) {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.apply(&Open, &Writer::workspace(ws), &ChangeSet { request_id: "r1".into(), boards: vec![board] }).unwrap();
+    base.lease().unwrap().write(&Open, &Writer::workspace(ws), &ChangeSet { request_id: "r1".into(), boards: vec![board] }, base.generation()).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -349,7 +349,7 @@ async fn a_life_whose_publisher_broke_is_refused_its_opening_only_where_it_would
         let base = base.clone();
         let holding = Holding { inside, go: Mutex::new(Some(wait)) };
         let hold = crate::infrastructure::store::ChangeSet { request_id: "hold".into(), boards: vec![] };
-        move || base.apply(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold)
+        move || base.lease()?.write(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold, base.generation())
     });
     tokio::task::block_in_place(|| entered.recv()).unwrap();
     let forgetting = tokio::spawn({
@@ -740,7 +740,7 @@ async fn a_board_started_while_the_turn_off_waited_for_the_store_is_retired_too(
         let base = world.base.clone();
         let holding = Holding { inside, go: Mutex::new(Some(wait)) };
         let hold = crate::infrastructure::store::ChangeSet { request_id: "hold".into(), boards: vec![] };
-        move || base.apply(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold)
+        move || base.lease()?.write(&holding, &crate::infrastructure::base::Writer::workspace("ws-x"), &hold, base.generation())
     });
     entered.recv().unwrap();
     let disabling = tokio::spawn({

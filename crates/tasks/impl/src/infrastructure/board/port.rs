@@ -50,7 +50,7 @@ impl BoardStore for StorePort {
     }
 
     fn delete(&self, ws: &str, generation: u64) -> Result<Deleted, DropFault> {
-        self.base.delete(ws, Some(generation)).map_err(|fault| match fault {
+        self.base.delete(ws, generation).map_err(|fault| match fault {
             DeleteFault::Stale { generation } => DropFault::Stale { generation },
             DeleteFault::Claim(ClaimRefusal::Held) => DropFault::Failed { detail: "the store's root is held by another process".into() },
             DeleteFault::Claim(ClaimRefusal::Failed { step, detail }) => DropFault::Failed { detail: format!("claiming the store's root ({step:?}): {detail}") },

@@ -7,8 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, DeleteFault, Enabling, Fence, Writer};
-use keepdeck_tasks::infrastructure::store::{Applied, ChangeSet, Store, StoreError};
+use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep, Claimed, Enabling, Fence, Writer};
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
 use crate::forgotten::{Gate, Source};
@@ -38,27 +37,6 @@ impl TasksStore {
             Enabling::Closing => "the task database is still closing — try again".into(),
             Enabling::Store(error) => error.to_string(),
         }
-    }
-
-    /// `op` on the open database.
-    pub fn with_db<T>(&self, op: impl FnOnce(&mut Store) -> Result<T, StoreError>) -> Result<T, StoreError> {
-        self.base.with_store(op)
-    }
-
-    /// A change the page writes, unless what it is for is forgotten.
-    pub fn apply(&self, gate: &Gate, source: &Source, change: &ChangeSet) -> Result<Applied, StoreError> {
-        let writer = Writer { workspace: source.workspace.clone(), team: source.team.clone(), pane: source.pane.clone() };
-        self.base.apply(&GateFence(gate.clone()), &writer, change)
-    }
-
-    /// Drop a workspace's board — its rows — the board on or off.
-    /// Idempotent.
-    pub fn drop_workspace(&self, workspace_id: &str) -> Result<(), String> {
-        self.base.delete(workspace_id, None).map(|_| ()).map_err(|fault| match fault {
-            DeleteFault::Failed { detail } => detail,
-            DeleteFault::Claim(refusal) => claim_words(self.base.root(), &refusal),
-            DeleteFault::Stale { generation } => format!("the task database was replaced meanwhile (now of generation {generation})"),
-        })
     }
 }
 
@@ -97,13 +75,13 @@ impl Claim for RootClaim {
     }
 }
 
-/// The lifecycle's commit gate, asked at a write under the store's lock —
-/// the page's writes and the boards' own alike.
+/// The lifecycle's commit gate, asked at a board's write under the store's
+/// lock.
 pub(super) struct GateFence(pub(super) Gate);
 
 impl Fence for GateFence {
     fn admits(&self, writer: &Writer) -> bool {
-        let source = Source { workspace: writer.workspace.clone(), team: writer.team.clone(), pane: writer.pane.clone() };
+        let source = Source { workspace: writer.workspace.clone(), team: writer.team.clone(), pane: None };
         self.0.admit(&source).is_ok()
     }
 }
@@ -111,11 +89,14 @@ impl Fence for GateFence {
 #[cfg(test)]
 mod tests {
     //! The base's own life is tested in its crate against a claim like this
-    //! one; here, what needs the real lock and the app's words.
+    //! one; here, what needs the real lock, the lifecycle's gate and the
+    //! app's words.
 
     use super::super::testing::new_board;
     use super::*;
-    use keepdeck_tasks::infrastructure::store as tasks_db;
+    use keepdeck_tasks::domain::machine::Deleted;
+    use keepdeck_tasks::infrastructure::base::DeleteFault;
+    use keepdeck_tasks::infrastructure::store::{self as tasks_db, ChangeSet, StoreError};
 
     /// The boards on, a refusal in the toggle's words.
     fn enable(store: &TasksStore) -> Result<(), String> {
@@ -129,11 +110,11 @@ mod tests {
 
     /// Workspace `workspace`'s board, made by a change the way any is.
     fn stored(store: &TasksStore, workspace: &str) {
-        store.with_db(|db| db.apply(&new_board(&format!("make-{workspace}"), workspace, None))).unwrap();
+        store.base().with_store(|db| db.apply(&new_board(&format!("make-{workspace}"), workspace, None))).unwrap();
     }
 
     fn board_of(store: &TasksStore, workspace: &str) -> Option<tasks_db::StoredBoard> {
-        store.with_db(|db| db.load_workspace(workspace)).unwrap()
+        store.base().with_store(|db| db.load_workspace(workspace)).unwrap()
     }
 
     fn enabled_store() -> (tempfile::TempDir, TasksStore) {
@@ -143,68 +124,48 @@ mod tests {
         (dir, store)
     }
 
-    /// A board file as a build before the database wrote it.
-    fn put(dir: &tempfile::TempDir, workspace: &str, json: &str) -> PathBuf {
-        let path = dir.path().join("tasks/ws").join(workspace);
-        std::fs::create_dir_all(&path).unwrap();
-        std::fs::write(path.join("board.json"), json).unwrap();
-        path.join("board.json")
-    }
-
     #[test]
-    fn the_lifecycle_gate_fences_a_forgotten_writer_workspace_or_team_and_nothing_lands() {
+    fn the_lifecycle_gate_fences_a_board_s_write_for_a_forgotten_workspace_or_team_and_nothing_lands() {
         let (_dir, store) = enabled_store();
         let forget = crate::forgotten::testing::Forget::default();
-        let gate = forget.gate();
-        let lead = Source { workspace: "ws-1".into(), team: Some("team-a".into()), pane: Some("pane-1".into()) };
-        forget.forget("pane-9");
+        let fence = GateFence(forget.gate());
         forget.forget("team-gone");
         forget.forget("ws-gone");
-        let gone_writer = Source { pane: Some("pane-9".into()), ..lead.clone() };
-        assert_eq!(store.apply(&gate, &gone_writer, &new_board("r1", "ws-1", None)), Err(StoreError::Forgotten));
-        assert_eq!(store.apply(&gate, &lead, &new_board("r2", "ws-gone", None)), Err(StoreError::Forgotten));
-        assert_eq!(store.apply(&gate, &lead, &new_board("r3", "ws-1", Some("team-gone"))), Err(StoreError::Forgotten));
-        let landed = store.with_db(|db| Ok((db.load_workspace("ws-1")?, db.load_workspace("ws-gone")?))).unwrap();
-        assert_eq!(landed, (None, None), "nothing landed");
-        assert!(store.apply(&gate, &lead, &new_board("r4", "ws-1", Some("team-a"))).is_ok());
-    }
-
-    #[test]
-    fn every_operation_refuses_while_off_with_the_switch_named() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = TasksStore::new(dir.path().join("tasks"));
-        assert_eq!(store.with_db(|db| db.status()).unwrap_err(), StoreError::Off);
-        assert_eq!(store.with_db(|db| db.load_workspace("ws-1")).unwrap_err(), StoreError::Off);
+        let lease = store.base().lease().unwrap();
+        let write = |change: &ChangeSet| lease.write(&fence, &Writer::workspace("ws-1"), change, 1);
+        assert_eq!(write(&new_board("r1", "ws-gone", None)), Err(StoreError::Forgotten), "a workspace");
+        assert_eq!(write(&new_board("r2", "ws-1", Some("team-gone"))), Err(StoreError::Forgotten), "a team");
+        assert_eq!((board_of(&store, "ws-1"), board_of(&store, "ws-gone")), (None, None), "nothing landed");
+        assert!(write(&new_board("r3", "ws-1", Some("team-a"))).is_ok());
     }
 
     /// Off is no reason to keep a closed workspace's board: nothing stored
-    /// is nothing to drop, and no store is made for it; a board stored goes
-    /// under the claim, taken for the drop and let go, so turning the board
-    /// on right after works.
+    /// is nothing to delete, and no store is made for it; a board stored
+    /// goes under the real lock, taken for the delete and let go, so turning
+    /// the boards on right after works.
     #[test]
-    fn a_store_that_is_off_drops_a_workspace_all_the_same() {
+    fn a_store_that_is_off_deletes_a_workspace_s_board_all_the_same() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tasks");
         let store = TasksStore::new(&root);
-        store.drop_workspace("ws-1").unwrap();
-        assert!(!root.exists(), "no store is made to drop nothing from");
+        assert_eq!(store.base().delete("ws-1", 1), Ok(Deleted::Cold));
+        assert!(!root.exists(), "no store is made to delete nothing from");
         enable(&store).unwrap();
         stored(&store, "ws-1");
         retire(&store);
         assert!(root.join(tasks_db::db::DB_FILE).is_file());
-        store.drop_workspace("ws-1").unwrap();
-        enable(&store).expect("the drop let its claim go");
+        assert_eq!(store.base().delete("ws-1", 1), Ok(Deleted::Cold));
+        enable(&store).expect("the delete let its claim go");
         assert_eq!(board_of(&store, "ws-1"), None);
     }
 
-    /// Another copy holding the board: the drop is not raced but said, and
-    /// asked again.
+    /// Another copy holding the board: the delete is not raced but refused.
     #[test]
-    fn a_store_that_is_off_does_not_drop_under_another_copys_claim() {
+    fn a_store_that_is_off_does_not_delete_under_another_copys_claim() {
         let (dir, other) = enabled_store();
         stored(&other, "ws-1");
         let off = TasksStore::new(dir.path().join("tasks"));
-        assert_eq!(off.drop_workspace("ws-1").unwrap_err(), "task board is owned by another KeepDeck process", "the toggle's own words");
+        assert_eq!(off.base().delete("ws-1", 1), Err(DeleteFault::Claim(ClaimRefusal::Held)));
         assert!(board_of(&other, "ws-1").is_some());
     }
 
@@ -212,41 +173,8 @@ mod tests {
     fn enabling_opens_the_database_beside_the_files_and_is_idempotent() {
         let (dir, store) = enabled_store();
         enable(&store).expect("second enable");
-        assert_eq!(store.with_db(|db| db.status()).unwrap(), tasks_db::StoreStatus::Ready);
+        assert_eq!(store.base().status().unwrap(), tasks_db::StoreStatus::Ready);
         assert!(dir.path().join("tasks/tasks.db").is_file());
-    }
-
-    #[test]
-    fn a_workspace_dropped_while_the_database_is_damaged_keeps_its_board_and_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("tasks");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("tasks.db"), b"garbage that is not sqlite at all, for sure").unwrap();
-        let store = TasksStore::new(&root);
-        enable(&store).unwrap();
-        let said = store.drop_workspace("ws-1").unwrap_err();
-        assert!(said.contains("kept the board of ws-1"), "{said}");
-    }
-
-    #[test]
-    fn dropping_a_workspace_removes_its_board_and_is_idempotent() {
-        let (_dir, store) = enabled_store();
-        stored(&store, "ws-1");
-        store.drop_workspace("ws-1").expect("drop");
-        assert_eq!(board_of(&store, "ws-1"), None);
-        store.drop_workspace("ws-1").expect("drop again");
-    }
-
-    /// The board files a build before the database wrote are never read and
-    /// never removed: not by a drop, on or off.
-    #[test]
-    fn dropping_a_workspace_leaves_its_old_board_files_where_they_are() {
-        let (dir, store) = enabled_store();
-        let file = put(&dir, "ws-1", "{}");
-        store.drop_workspace("ws-1").expect("drop on");
-        retire(&store);
-        store.drop_workspace("ws-1").expect("drop off");
-        assert_eq!(std::fs::read(&file).unwrap(), b"{}");
     }
 
     /// The claim goes with the database's last holder: a lease held past the

@@ -1,6 +1,6 @@
-//! What can go wrong, as CODES the TS owner acts on — never a sentence it
-//! would have to parse. The split that matters: whether a write may be
-//! tried again, and whether the database itself is in doubt.
+//! What can go wrong, as CODES the boards and the page act on — never a
+//! sentence they would have to parse. The split that matters: whether a
+//! write may be tried again, and whether the database itself is in doubt.
 
 use serde::Serialize;
 use ts_rs::TS;

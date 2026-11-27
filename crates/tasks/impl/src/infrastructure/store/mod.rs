@@ -1,8 +1,8 @@
 //! The task board's store: ONE SQLite database holding every board — the
 //! sole truth of the tracker (board-db-design, task-221).
 //!
-//! Who owns what: the TS domain owns every rule about what a task is and
-//! what a change means; this crate owns the disk — the schema and its
+//! Who owns what: the board's machine owns every rule about what a task is
+//! and what a change means; the store owns the disk — the schema and its
 //! migrations, every line of SQL, and the guarantees only the disk can
 //! give: a change lands whole or not at all, is never applied twice, never
 //! takes a number back, never deletes history, and what was answered
