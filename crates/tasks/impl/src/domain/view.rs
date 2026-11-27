@@ -423,7 +423,7 @@ mod tests {
                     "progress": { "done": 0, "open": 1, "cancelled": 0 },
                     "admitsWork": true
                 },
-                "copiedFrom": null, "copies": [], "transferRefusal": null, "transferStops": []
+                "copiedFrom": null, "copies": [], "copyLands": "todo", "transferRefusal": null, "transferStops": []
             })
         );
         let work = to_value(b.view(&b.tasks()[1])).unwrap();
