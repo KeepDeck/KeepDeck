@@ -290,6 +290,50 @@ describe("an open task's links", () => {
   });
 });
 
+describe("an open task's pickers", () => {
+  /** What each ask of `asks` asks a picker for. */
+  const picks = (asks: Ask[]) => asks.map((ask) => (ask.read.kind === "candidates" ? ask.read.pick : null));
+  const offer = (life: number, version: number, keys: string[]): Answered<PageAnswer> => ({
+    life,
+    version,
+    rev: null,
+    answer: { kind: "candidates", candidates: keys },
+  });
+
+  it("are asked their candidates with the links, an epic's tasks only for an epic", async () => {
+    const task = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    expect(picks(task.of("candidates"))).toEqual([
+      { kind: "blockers", value: "blocked-by" },
+      { kind: "blockers", value: "blocks" },
+    ]);
+    // Life 3 at 13: task-6 is an epic.
+    const epic = opened(heard.slice(0, heardAt(3, 13) + 1), "task-6");
+    expect(picks(epic.of("candidates"))).toEqual([
+      { kind: "blockers", value: "blocked-by" },
+      { kind: "blockers", value: "blocks" },
+      { kind: "epic-tasks" },
+    ]);
+    // Asked again with the links.
+    task.send(heard[heardAt(1, 4)]);
+    await settle();
+    expect(task.of("candidates")).toHaveLength(4);
+  });
+
+  it("keep the newest answer for each picker, and only what was answered", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    send(heard[heardAt(1, 4)]);
+    const [blockedBy, blocks, laterBlockedBy] = of("candidates");
+    laterBlockedBy.answer(offer(1, 4, ["task-2"]));
+    blockedBy.answer(offer(1, 3, ["task-3"]));
+    await settle();
+    expect(open.candidates()).toEqual({ "blocked-by": ["task-2"] });
+    const before = open.candidates();
+    blocks.refuse({ kind: "board", refusal: { kind: "off" } });
+    await settle();
+    expect(open.candidates()).toBe(before);
+  });
+});
+
 describe("an open task closed", () => {
   it("asks nothing more, and takes no answer", async () => {
     const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");

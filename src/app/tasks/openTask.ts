@@ -15,7 +15,9 @@
  * - A Board that does not stand where the details do voids them too.
  *
  * The links have no history: they are asked again on every Delta that
- * changes tasks and on every held Board, and the newest answer wins.
+ * changes tasks and on every held Board, and the newest answer wins. So
+ * have the pickers' candidates, asked with them: a picker opened shows what
+ * the board offered at the newest state it answered for.
  */
 import { errorMessage } from "@keepdeck/plugin-api";
 import { isNotRead } from "../../ipc/tasks";
@@ -25,10 +27,20 @@ import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
+import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
+import type { OpenRead } from "../../presentation/tasks/taskDetailView";
 import type { BoardFeed } from "./boardFeed";
+
+/** Each picker of the open task, by the name its panel gives it, and what
+ * the board is asked for it. */
+const PICKERS: readonly { name: keyof OpenRead["candidates"]; pick: PickerAsk }[] = [
+  { name: "blocked-by", pick: { kind: "blockers", value: "blocked-by" } },
+  { name: "blocks", pick: { kind: "blockers", value: "blocks" } },
+  { name: "epic-task", pick: { kind: "epic-tasks" } },
+];
 
 export interface OpenTaskDeps {
   feed: Pick<BoardFeed, "view" | "listen">;
@@ -46,6 +58,10 @@ export interface OpenTask {
   /** What the task could be linked to, as the newest answer says; null
    * before the first. */
   links(): Links | null;
+  /** The keys each of the task's pickers is offered, as the newest answer
+   * for it says: asked with the links, an epic's tasks only of an epic.
+   * The same object until an answer changes it. */
+  candidates(): OpenRead["candidates"];
   /** Why the board would not be read for the task: the details' last
    * refusal until they are read, else the links' until newer links are.
    * A refusal under a key the task has since left is asked again under the
@@ -82,6 +98,9 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
    * clear it, and it never stands over them. */
   let linksRefused: { why: NotRead; ask: number } | null = null;
   let linkAsks = 0;
+  /** The keys each picker was offered last, and the state they were read at. */
+  const offered = new Map<keyof OpenRead["candidates"], { life: number; version: number }>();
+  let candidates: OpenRead["candidates"] = {};
   /** A details ask is out: one at a time, its answer weighed against the
    * view as it stands when it comes. */
   let asking = false;
@@ -141,9 +160,32 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
     );
   }
 
+  /** Each picker's candidates, asked under `asked`. A refusal says nothing
+   * of its own: the links', asked with them, says why. */
+  function askCandidates(asked: string): void {
+    const kind = uid === null ? undefined : heldBoard(deps.feed.view(ws))?.tasks[uid]?.head.kind;
+    for (const { name, pick } of PICKERS) {
+      if (name === "epic-task" && kind !== "epic") continue;
+      deps.task(ws, asked, { kind: "candidates", pick }).then(
+        (answered) => {
+          if (closed || answered.answer.kind !== "candidates") return;
+          const was = offered.get(name);
+          if (was && !before(was.life, was.version, answered.life, answered.version)) return;
+          offered.set(name, { life: answered.life, version: answered.version });
+          candidates = { ...candidates, [name]: answered.answer.candidates };
+          changed();
+        },
+        (error: unknown) => {
+          if (!closed && !isNotRead(error)) warned(error, "candidates");
+        },
+      );
+    }
+  }
+
   function askLinks(): void {
     const ask = ++linkAsks;
     const asked = keyNow();
+    askCandidates(asked);
     deps.task(ws, asked, { kind: "links" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "links") return;
@@ -227,6 +269,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
   return {
     details: () => details?.task ?? null,
     links: () => links?.links ?? null,
+    candidates: () => candidates,
     refused: () => detailsRefused ?? linksRefused?.why ?? null,
     subscribe(listener) {
       listeners.add(listener);
