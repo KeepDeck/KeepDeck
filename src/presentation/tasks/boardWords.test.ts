@@ -3,7 +3,7 @@ import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import { BEING_CLOSED_WORDS, TASKS_OFF_WORDS, boardRefusalWords, conditionWords, loadFaultWords, notSavedWords, unreadWords } from "./boardWords";
-import { refusalWords } from "./refusalWords";
+import { notAppliedWords, refusalWords } from "./refusalWords";
 import { readOnlyBanner, savingBanner, stuckBanner, unsavedBanner } from "./words";
 
 describe("the banner over how a board stands with its store", () => {
@@ -84,5 +84,12 @@ describe("the words for the boards' codes", () => {
     expect(unreadWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
     expect(unreadWords({ kind: "refused", refusal: { kind: "forgotten" } })).toBe(boardRefusalWords({ kind: "forgotten" }));
     expect(unreadWords({ kind: "unpublished" })).toContain("turned off and on");
+  });
+
+  it("say an intent not applied: its refusal, the boards off, and whether what was never answered may be done", () => {
+    expect(notAppliedWords({ kind: "refused", refusal: { kind: "blank", field: "title" } })).toBe(refusalWords({ kind: "blank", field: "title" }));
+    expect(notAppliedWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
+    expect(notAppliedWords({ kind: "not-sent" })).toContain("nothing was done");
+    expect(notAppliedWords({ kind: "unanswered" })).toContain("it may have been done");
   });
 });

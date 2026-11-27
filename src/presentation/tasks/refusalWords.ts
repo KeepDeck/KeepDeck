@@ -6,10 +6,11 @@
  * them through it.
  */
 import { leadRole } from "../../domain/mail";
+import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
-import { boardRefusalWords, type ReadLists } from "./boardWords";
+import { TASKS_OFF_WORDS, boardRefusalWords, type ReadLists } from "./boardWords";
 import { blockerLinkWords, openWorkWords } from "./words";
 
 /** The board's own refusals, as opposed to its rules': every kind, so a
@@ -29,6 +30,22 @@ const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
 /** Either refusal a board hands over: its own, or its rules'. */
 export function refusalWords(refusal: ReadLists<Refusal>): string {
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal);
+}
+
+/** An intent that was not applied, as its asker hears it: refused, or
+ * never decided — the boards off, the ask never sent, or sent and never
+ * answered. Only the last may have been done, and the words say so. */
+export function notAppliedWords(asked: ReadLists<Exclude<Asked, { kind: "applied" }>>): string {
+  switch (asked.kind) {
+    case "refused":
+      return refusalWords(asked.refusal);
+    case "off":
+      return TASKS_OFF_WORDS;
+    case "not-sent":
+      return "the board did not get this — nothing was done; try again";
+    case "unanswered":
+      return "the board did not answer — it may have been done; look at the task before trying again";
+  }
 }
 
 function isBoardRefusal(refusal: ReadLists<Refusal>): refusal is ReadLists<BoardRefusal> {
