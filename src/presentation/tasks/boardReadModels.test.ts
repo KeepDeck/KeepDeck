@@ -13,7 +13,7 @@ describe("the store's recovery, as the page reads it", () => {
   });
 
   it("offers a damaged or missing store's backups, and a newer build's or a usable one nothing", () => {
-    expect(recoveryOf({ kind: "damaged", detail: "bad page", backups: [2, 1] })).toEqual({ kind: "damaged", backups: [2, 1] });
+    expect(recoveryOf({ kind: "damaged", error: { code: "corrupt", detail: "bad page" }, backups: [2, 1] })).toEqual({ kind: "damaged", backups: [2, 1] });
     expect(recoveryOf({ kind: "missing", detail: "gone", backups: [] })).toEqual({ kind: "missing", backups: [] });
     expect(recoveryOf({ kind: "tooNew", migration: "9" })).toBeNull();
     expect(recoveryOf({ kind: "ready" })).toBeNull();

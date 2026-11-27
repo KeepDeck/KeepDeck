@@ -447,14 +447,14 @@ fn backup_once(base: &Arc<Inner>, db: &Arc<Database>) {
     let job = match lease.run(|store| store.backup_due(now_ms())) {
         Ok(Some(job)) => job,
         Ok(None) => return,
-        Err(error) => return log::warn!("tasks: backup not taken: {error}"),
+        Err(error) => return log::warn!("tasks: backup not taken: {error:?}"),
     };
     match job.take() {
         Ok(taken) => {
             lock(&db.store).backup_taken(&job);
             log::info!("tasks: backup taken at {}", taken.path.display());
         }
-        Err(error) => log::warn!("tasks: backup failed: {error}"),
+        Err(error) => log::warn!("tasks: backup failed: {error:?}"),
     }
 }
 

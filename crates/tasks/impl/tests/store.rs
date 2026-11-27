@@ -393,8 +393,9 @@ fn a_copy_that_cannot_be_taken_leaves_the_schema_as_it_was() {
     // The backups' place is taken by a file: no copy can go there.
     std::fs::write(dir.path().join(backup::BACKUP_DIR), b"not a folder").unwrap();
     match Store::open(dir.path()) {
-        // The disk's refusal, never damage to the database it copies.
-        Err(StoreError::Io { detail }) => assert!(detail.contains("the copy before schema step 20261007000002"), "{detail}"),
+        // The disk's refusal, never damage to the database it copies: its
+        // words name the place the copy could not go.
+        Err(StoreError::Io { detail }) => assert!(detail.contains(backup::BACKUP_DIR), "{detail}"),
         other => panic!("expected Io, got {:?}", other.map(|_| ())),
     }
     use diesel::prelude::*;
@@ -1104,7 +1105,7 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     std::fs::write(dir.path().join("tasks.db"), garbage).unwrap();
     let _ = std::fs::remove_file(dir.path().join("tasks.db-wal"));
     let mut store = Store::open(dir.path()).unwrap();
-    assert_eq!(store.status().unwrap(), StoreStatus::Damaged { detail: store.load("b1").unwrap_err().to_string(), backups: vec![] });
+    assert_eq!(store.status().unwrap(), StoreStatus::Damaged { error: store.load("b1").unwrap_err(), backups: vec![] });
     store.start_empty(5).unwrap();
     // A new database, the source at once, holding no board yet.
     assert_eq!(store.status().unwrap(), StoreStatus::Ready);

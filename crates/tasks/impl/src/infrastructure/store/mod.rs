@@ -37,10 +37,10 @@ pub use model::*;
 pub enum StoreStatus {
     /// Open: every board it holds is read and written.
     Ready,
-    /// Damaged: nothing is read or written. The backups that pass the check now,
-    /// newest first, ms since the epoch.
+    /// Damaged: nothing is read or written, for `error`. The backups that
+    /// pass the check now, newest first, ms since the epoch.
     Damaged {
-        detail: String,
+        error: StoreError,
         #[ts(type = "number[]")]
         backups: Vec<i64>,
     },
@@ -113,11 +113,7 @@ impl Store {
             }
         }
         let backups = root.join(backup::BACKUP_DIR);
-        let opened = db::open_guarded(&path, |next| {
-            backup::take_before(&path, &backups, next)
-                .map(|_| ())
-                .map_err(|error| StoreError::Io { detail: format!("the copy before schema step {next} could not be taken: {error}") })
-        });
+        let opened = db::open_guarded(&path, |next| backup::take_before(&path, &backups, next).map(|_| ()));
         let state = match opened {
             // Changed since the newest backup in an earlier session — the
             // data a crash before the next hourly copy would lose.
@@ -176,7 +172,7 @@ impl Store {
                 backups: backup::verified(&self.backup_dir())?.iter().map(|b| b.at).collect(),
             }),
             State::Unusable(error) => Ok(StoreStatus::Damaged {
-                detail: error.to_string(),
+                error: error.clone(),
                 backups: backup::verified(&self.backup_dir())?.iter().map(|b| b.at).collect(),
             }),
         }
@@ -329,7 +325,7 @@ impl Store {
     pub fn close(&mut self) {
         if let State::Open { conn, .. } = &mut self.state {
             if let Err(error) = db::checkpoint(conn) {
-                log::warn!("tasks: checkpoint on close failed: {error}");
+                log::warn!("tasks: checkpoint on close failed: {error:?}");
             }
         }
         self.state = State::Unusable(StoreError::Off);
@@ -373,7 +369,7 @@ fn earlier_data(root: &Path) -> Result<Option<String>> {
 }
 
 fn log_unusable(error: &StoreError) {
-    log::error!("tasks: the database is not usable — {error}");
+    log::error!("tasks: the database is not usable — {error:?}");
 }
 
 #[cfg(test)]

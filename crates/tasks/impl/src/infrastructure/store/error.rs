@@ -69,32 +69,6 @@ impl StoreError {
     }
 }
 
-impl std::fmt::Display for StoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            StoreError::Off => write!(f, "task board is off — turn Tasks on first"),
-            StoreError::Busy => write!(f, "the task database is busy — another program has it open"),
-            StoreError::DiskFull => write!(f, "the disk is full"),
-            StoreError::Io { detail } => write!(f, "the disk refused: {detail}"),
-            StoreError::Constraint { detail } => write!(f, "the change does not fit the stored board: {detail}"),
-            StoreError::Conflict { board, rev } => write!(f, "board {board} changed meanwhile (now at {rev})"),
-            StoreError::Inconsistent { board, detail } => write!(f, "board {board} does not hold together: {detail}"),
-            StoreError::Corrupt { detail } => write!(f, "the task database is damaged: {detail}"),
-            StoreError::Missing { detail } => write!(f, "the task database is missing, though {detail}"),
-            StoreError::SchemaTooNew { migration } => {
-                write!(f, "the task database was written by a newer KeepDeck (migration {migration})")
-            }
-            StoreError::Invalid { detail } => write!(f, "{detail}"),
-            StoreError::MigrationFailed { migration, detail } => {
-                write!(f, "the task database could not be brought to this KeepDeck's schema (step {migration}): {detail}")
-            }
-            StoreError::Forgotten => write!(f, "what this change is for is closed; nothing more is written for it"),
-            StoreError::Stale { generation } => write!(f, "the task database was replaced meanwhile (now of generation {generation})"),
-        }
-    }
-}
-
-impl std::error::Error for StoreError {}
 
 impl From<diesel::result::Error> for StoreError {
     fn from(error: diesel::result::Error) -> Self {

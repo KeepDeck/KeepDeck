@@ -197,7 +197,7 @@ describe("TasksDialog", () => {
   it("offers a damaged database's restore, and restores only once the person confirms", async () => {
     const takenAt = Date.now();
     const restoreBackup = vi.fn(() => Promise.resolve());
-    const rig = boardRig({ status: () => Promise.resolve({ kind: "damaged", detail: "bad page", backups: [takenAt] }), restoreBackup });
+    const rig = boardRig({ status: () => Promise.resolve({ kind: "damaged", error: { code: "corrupt", detail: "bad page" }, backups: [takenAt] }), restoreBackup });
     await shown({ kind: "store", store: { kind: "damaged" } }, rig);
     const offer = Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__restore button"))[0];
     expect(offer.textContent).toBe("Restore the backup from now");

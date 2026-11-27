@@ -363,7 +363,9 @@ describe("the board dialog over the feed", () => {
   it("offers a database that cannot be used its newest backup, asks the store for it each time, and restores it once confirmed", async () => {
     let backups = [5_000, 1_000];
     let stands: "damaged" | "missing" = "damaged";
-    const status = vi.fn(() => Promise.resolve<StoreStatus>({ kind: stands, detail: "bad page", backups }));
+    const status = vi.fn(() =>
+      Promise.resolve<StoreStatus>(stands === "damaged" ? { kind: stands, error: { code: "corrupt", detail: "bad page" }, backups } : { kind: stands, detail: "bad page", backups }),
+    );
     const restoreBackup = vi.fn(() => Promise.resolve());
     const { feed, send } = mounted(undefined, { status, restoreBackup });
     // While the boards are off, the store is not read: nothing is offered.
@@ -424,14 +426,14 @@ describe("the board dialog over the feed", () => {
     act(() => feed.switched(true));
     send({ kind: "store", store: { kind: "damaged" } });
     await settle();
-    await act(async () => answers[0]?.({ kind: "damaged", detail: "bad page", backups: [111] }));
+    await act(async () => answers[0]?.({ kind: "damaged", error: { code: "corrupt", detail: "bad page" }, backups: [111] }));
     expect(dialog().restore).toEqual(restoreView({ kind: "damaged", backups: [111] }, 1_000));
     send({ kind: "store", store: { kind: "ready" } });
     send({ kind: "store", store: { kind: "damaged" } });
     await settle();
     // Damaged again: the first damage's backup is not offered for this one.
     expect(dialog().restore).toBeNull();
-    await act(async () => answers[1]?.({ kind: "damaged", detail: "bad page", backups: [222] }));
+    await act(async () => answers[1]?.({ kind: "damaged", error: { code: "corrupt", detail: "bad page" }, backups: [222] }));
     expect(dialog().restore).toEqual(restoreView({ kind: "damaged", backups: [222] }, 1_000));
   });
 
