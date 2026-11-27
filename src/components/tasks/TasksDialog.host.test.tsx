@@ -42,6 +42,9 @@ describe("the Tasks dialog, on the host", () => {
   const pointerAt = (type: string, target: EventTarget, x: number, y: number) =>
     target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
   const flush = () => act(async () => {});
+  /** Waits until `ok` holds of what the dialog shows. What the boards
+   * publish meanwhile re-renders it inside the wait, as an act. */
+  const shownOnce = (label: string, ok: () => boolean) => act(() => host().until(label, ok));
 
   /** A deck with the lead's team up and the boards on; `ask` asks the board
    * as the person does. */
@@ -95,7 +98,7 @@ describe("the Tasks dialog, on the host", () => {
     const dropped = await make("Dropped");
     await ask({ kind: "change", id: dropped.id, changes: [{ kind: "status", to: "cancelled" }] });
     await dialogOver(d, wsId);
-    await host().until("the board shown", () => rowTitles().length > 0);
+    await shownOnce("the board shown", () => rowTitles().length > 0);
     expect(headings().map((h) => h.textContent)).toEqual(["Blocked1", "Backlog1", "To do1", "In progress0", "Review0", "Done0", "Cancelled1"]);
     expect(rowTitles()).toEqual(["Stuck on review", "Ready to go"]);
     act(() => groupHeading("Cancelled").click());
@@ -107,7 +110,7 @@ describe("the Tasks dialog, on the host", () => {
     const { d, wsId, make } = await board();
     for (let i = 0; i < 60; i += 1) await make(`Task ${i}`);
     await dialogOver(d, wsId);
-    await host().until("the long list shown", () => countOf("To do") === "60");
+    await shownOnce("the long list shown", () => countOf("To do") === "60");
     act(() => void pointerAt("pointerdown", rowOpen("Task 0"), 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
@@ -125,7 +128,7 @@ describe("the Tasks dialog, on the host", () => {
     expect(document.querySelector(".tasks__ghost .tasks__row-title")?.textContent).toBe("Task 0");
     act(() => void pointerAt("pointerover", groupHeading("Done"), 40, 300));
     act(() => void pointerAt("pointerup", groupHeading("Done"), 40, 300));
-    await host().until("the dropped task done", () => countOf("Done") === "1");
+    await shownOnce("the dropped task done", () => countOf("Done") === "1");
     // Back at the top, To do counts one fewer, and Done, unfolded, holds the
     // task that was let go.
     act(() => {
@@ -146,7 +149,7 @@ describe("the Tasks dialog, on the host", () => {
     await make("Draft the skill", { assignee: "lead" });
     await make("Pooled work");
     await dialogOver(d, wsId);
-    await host().until("the board shown", () => rowTitles().length === 2);
+    await shownOnce("the board shown", () => rowTitles().length === 2);
     act(() => void pointerAt("pointerdown", rowOpen("Draft the skill"), 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
@@ -162,7 +165,7 @@ describe("the Tasks dialog, on the host", () => {
     const before = folds();
     // Done is folded — its heading still takes the drop.
     act(() => void pointerAt("pointerup", groupHeading("Done"), 40, 300));
-    await host().until("the task in Done", () => countOf("Done") === "1");
+    await shownOnce("the task in Done", () => countOf("Done") === "1");
     expect(document.querySelector(".tasks__ghost")).toBeNull();
     // The group it went into stays folded — a fold is the person's own act
     // — and no other group's fold moves either: a drop writes no fold.
