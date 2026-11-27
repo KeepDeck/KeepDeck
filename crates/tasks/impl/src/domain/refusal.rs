@@ -125,8 +125,8 @@ mod tests {
     use super::*;
     use serde_json::{from_value, json, to_value};
 
-    /// The kind every refusal goes by on the wire, one of each, and the
-    /// page's own list of them (`TaskRefusal` in transition.ts).
+    /// The kind every refusal goes by on the wire, one of each, as the page
+    /// reads them.
     #[test]
     fn every_refusal_goes_by_the_kind_the_page_reads() {
         let all = [

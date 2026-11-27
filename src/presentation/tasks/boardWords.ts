@@ -11,13 +11,6 @@ import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 
-/** A wire type with its lists only read: the page's own copy of the
- * board's rules hands the same codes over with read-only lists, and the
- * words take either. */
-export type ReadLists<T> = T extends unknown
-  ? { [K in keyof T]: NonNullable<T[K]> extends readonly (infer U)[] ? readonly U[] | Exclude<T[K], NonNullable<T[K]>> : T[K] }
-  : never;
-
 /** The boards are off. */
 export const TASKS_OFF_WORDS = "the task board is off — turn Tasks on first";
 

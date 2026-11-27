@@ -72,12 +72,6 @@ pub fn forget_board(conn: &mut SqliteConnection, board: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn forget_all(conn: &mut SqliteConnection) -> Result<()> {
-    diesel::sql_query("DELETE FROM search").execute(conn)?;
-    diesel::delete(fts_docs::table).execute(conn)?;
-    Ok(())
-}
-
 #[derive(QueryableByName)]
 struct Hit {
     #[diesel(sql_type = Text)]

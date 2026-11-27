@@ -12,7 +12,7 @@ import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
-import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords, type ReadLists } from "./boardWords";
+import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
 import { blockerLinkWords, openWorkWords } from "./words";
 
 /** The board's own refusals, as opposed to its rules': every kind, so a
@@ -30,12 +30,12 @@ const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
 };
 
 /** Either refusal a board hands over: its own, or its rules'. */
-export function refusalWords(refusal: ReadLists<Refusal>): string {
+export function refusalWords(refusal: Refusal): string {
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal);
 }
 
 /** A read the board refused, in the words its asker can act on. */
-export function readRefusalWords(refusal: ReadLists<ReadRefusal>): string {
+export function readRefusalWords(refusal: ReadRefusal): string {
   switch (refusal.kind) {
     case "unknown-task":
       return boardRefusalWords(refusal);
@@ -54,7 +54,7 @@ export function readRefusalWords(refusal: ReadLists<ReadRefusal>): string {
 
 /** A read not answered: the board's refusal, the read's own, or the
  * store's for a search. */
-export function notReadWords(why: ReadLists<NotRead>): string {
+export function notReadWords(why: NotRead): string {
   switch (why.kind) {
     case "board":
       return unreadWords(why.refusal);
@@ -68,7 +68,7 @@ export function notReadWords(why: ReadLists<NotRead>): string {
 /** An intent that was not applied, as its asker hears it: refused, or
  * never decided — the boards off, the ask never sent, or sent and never
  * answered. Only the last may have been done, and the words say so. */
-export function notAppliedWords(asked: ReadLists<Exclude<Asked, { kind: "applied" }>>): string {
+export function notAppliedWords(asked: Exclude<Asked, { kind: "applied" }>): string {
   switch (asked.kind) {
     case "refused":
       return refusalWords(asked.refusal);
@@ -81,12 +81,12 @@ export function notAppliedWords(asked: ReadLists<Exclude<Asked, { kind: "applied
   }
 }
 
-function isBoardRefusal(refusal: ReadLists<Refusal>): refusal is ReadLists<BoardRefusal> {
+function isBoardRefusal(refusal: Refusal): refusal is BoardRefusal {
   return refusal.kind in BOARD_KINDS;
 }
 
 /** A refusal of the board's rules. */
-export function taskRefusalWords(refusal: ReadLists<TaskRefusal>): string {
+export function taskRefusalWords(refusal: TaskRefusal): string {
   const lead = leadRole().id;
   switch (refusal.kind) {
     case "not-an-agent-on-a-team":

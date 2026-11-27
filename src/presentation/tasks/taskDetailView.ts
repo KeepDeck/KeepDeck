@@ -13,7 +13,6 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { taskByKey, type HeldBoard } from "./boardView";
-import type { ReadLists } from "./boardWords";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -492,9 +491,6 @@ export function taskDetailViewOf(
 /** A task as the panel names it: its key and title. */
 type Named = Pick<TaskHead, "id" | "title">;
 
-/** The board's refusal as the panel reads it. */
-type PanelRefusal = ReadLists<TaskRefusal>;
-
 /** The heads of the tasks `keys` name, each found on `board`; a key it
  * does not hold names none. */
 function headsOf(board: HeldBoard, keys: readonly string[]): TaskHead[] {
@@ -551,7 +547,7 @@ function taskPalette(task: Pick<TaskHead, "id">, candidates: readonly Pick<TaskH
 }
 
 /** The words for a move the family rule refused. */
-function familyNote(problem: PanelRefusal): string | null {
+function familyNote(problem: TaskRefusal): string | null {
   if (problem.kind === "epic-has-open-work") return TASK_DETAIL_WORDS.epicWaits(openWorkWords(problem.open));
   if (problem.kind === "closed-epic") return TASK_DETAIL_WORDS.epicClosed(problem.id);
   return null;
@@ -634,7 +630,7 @@ function artifactPalette(attachable: readonly ArtifactRef[]): PaletteView {
 /** Why the person may not hand this task to another team now, in words —
  * the board's answer for the person, plus the one thing only the deck
  * knows: that there is another team to hand it to. */
-function transferRefusal(problem: PanelRefusal | null, otherTeams: number): string | null {
+function transferRefusal(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
   if (problem === null) return null;
   if (problem.kind === "transfer-closed") return TASK_DETAIL_WORDS.transferClosed(STATUS_LABEL[problem.status].toLowerCase());

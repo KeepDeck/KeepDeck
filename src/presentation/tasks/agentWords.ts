@@ -5,7 +5,6 @@
  * commands over either board say the same.
  */
 import type { NotCarried } from "../../ipc/generated/tasks/NotCarried";
-import type { ReadLists } from "./boardWords";
 
 /** A task made, or handed over, as its answer says where it went. */
 export function placedNote(task: { id: string; assignee: string | null }): string {
@@ -16,7 +15,7 @@ export function placedNote(task: { id: string; assignee: string | null }): strin
 
 /** A copy made: what it was copied from, where it waits, and what it left
  * at its default. */
-export function copiedNote(source: string, parked: boolean, left: readonly ReadLists<NotCarried>[]): string {
+export function copiedNote(source: string, parked: boolean, left: readonly NotCarried[]): string {
   const where = parked ? "parked in the team's backlog" : "in the team's pool";
   const notCarried = notCarriedText(left);
   return `copied from ${source}, ${where}` + (notCarried ? `; ${notCarried}` : "");
@@ -41,7 +40,7 @@ export function unsavedNote(saved: boolean, reason: string | null, retrying: boo
 
 /** What a copy left at its default, said to the agent that asked for it
  * (task.duplicate), or null when it carried everything. */
-export function notCarriedText(left: readonly ReadLists<NotCarried>[]): string | null {
+export function notCarriedText(left: readonly NotCarried[]): string | null {
   if (left.length === 0) return null;
   const said = left.map((item) => {
     switch (item.field) {
