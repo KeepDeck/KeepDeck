@@ -126,13 +126,19 @@ describe("the Tasks dialog, on the host", () => {
     act(() => void pointerAt("pointerover", groupHeading("Done"), 40, 300));
     act(() => void pointerAt("pointerup", groupHeading("Done"), 40, 300));
     await host().until("the dropped task done", () => countOf("Done") === "1");
-    // Back at the top, To do counts one fewer.
+    // Back at the top, To do counts one fewer, and Done, unfolded, holds the
+    // task that was let go.
     act(() => {
       list.scrollTop = 0;
       list.dispatchEvent(new Event("scroll"));
     });
     await flush();
     expect(countOf("To do")).toBe("59");
+    act(() => groupHeading("To do").click());
+    await flush();
+    act(() => groupHeading("Done").click());
+    await flush();
+    expect(rowTitles()).toEqual(["Task 0"]);
   });
 
   it("a row dragged onto a folded group lands there: the ghost is the row, and no group's fold moves", async () => {

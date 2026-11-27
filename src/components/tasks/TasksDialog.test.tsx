@@ -12,6 +12,7 @@ import { TasksDialog } from "./TasksDialog";
 import { CLICK_AFTER_DRAG_MS } from "../../presentation/tasks/rowDrag";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
+import { FIELD_WORDS, LADDER_WORDS, POOL_LABEL } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -223,20 +224,28 @@ describe("TasksDialog", () => {
     expect(focus).toBe("task-1");
     expect(text()).toContain("by you");
 
-    // The status picker offers the moves the board published for the task.
+    // The board in a later life, where task-1 is moved: a newer life takes
+    // the view's place, and the move is asked and lands on that board.
+    publish(shownAt(3, 5));
+    await flush();
+    // The status picker offers the person every status, in board order —
+    // the moves the board published for the task, and where it stands.
     const statusPicker = () => present(document.querySelector<HTMLButtonElement>('button[aria-label="Status"]'), "the status picker");
     const options = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    const EVERY = ["Blocked", "Backlog", "To do", "In progress", "Review", "Done", "Cancelled"];
     act(() => statusPicker().click());
     await flush();
-    expect(options().map((o) => o.textContent)).toContain("In progress");
+    expect(options().map((o) => o.textContent)).toEqual(EVERY);
     act(() => present(options().find((o) => o.textContent === "In progress"), "option \"In progress\"").click());
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
-    // The board the move lands on: its picker stands on the new status.
-    publish(shownAt(3, 5));
     publish(heardDelta(34, 3, 5));
     await flush();
+    // Landed: the picker stands on the new status, and offers every one still.
     expect(statusPicker().textContent).toContain("In progress");
+    act(() => statusPicker().click());
+    await flush();
+    expect(options().map((o) => o.textContent)).toEqual(EVERY);
   });
 
   it("narrows to a label clicked on a row — its chip clears it; there is no Blocked filter", async () => {
@@ -359,8 +368,11 @@ describe("TasksDialog", () => {
     expect(focus).toBe("task-4");
     publish(heardDelta(24, 2, 15));
     await flush();
-    expect(document.querySelector('aside[aria-label="Task task-4"]')).not.toBeNull();
+    const copyCard = present(document.querySelector('aside[aria-label="Task task-4"]'), "the copy's card");
     expect(text()).toContain("Copied from");
+    // Its source's title, and held by no one.
+    expect(copyCard.querySelector(".tasks__detail-title")?.textContent).toBe("Write the whole brief");
+    expect(copyCard.querySelector(`button[aria-label="${FIELD_WORDS.assignee}"] .dropdown__label`)?.textContent).toBe(POOL_LABEL);
   });
 
   it("transfers the open task to another team from its menu: confirmed in a dialog, then the panel closes", async () => {
@@ -933,13 +945,14 @@ describe("TasksDialog", () => {
     let refuse = true;
     const rig = boardRig({
       intent: () => Promise.resolve(refuse ? { kind: "refused", refusal: { kind: "not-on-team" } } : appliedAs(null)),
-      measure: (field, value) => Promise.resolve({ kept: value.length, cap: 4000, problem: value.length > 4000 ? { kind: "field-cap", field, length: value.length, max: 4000 } : null }),
     });
     const { publish } = await shown(shownAt(2, 1), rig);
     act(() => rowOpen("Write the whole brief").click());
     await flush();
     const composer = () => present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
-    // Over the cap: Comment is off, and the draft stays.
+    // Over the cap: Comment is off, and the draft stays. (The composer still
+    // counts by the page's own copy of the cap; it moves onto the board's
+    // measure with the copy's deletion.)
     typeInto(composer(), "x".repeat(4001));
     await flush();
     expect(button("Comment").disabled).toBe(true);
@@ -1023,6 +1036,7 @@ describe("TasksDialog", () => {
     // The boards off: the feed never told they are on.
     mount(boardRig())();
     await flush();
+    expect(text()).toContain(LADDER_WORDS.loading.title);
     expect(text()).not.toContain("Nothing on the board yet");
     act(() => root.unmount());
     root = createRoot(host);
