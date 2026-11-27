@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::wire;
-use crate::domain::machine::{BoardStore, BoardWrite, Deleted, DropFault, LoadFault, Read, WriteOutcome, WriteRefusal};
+use crate::domain::machine::{BoardStore, BoardWrite, Deleted, DropFault, LoadFault, Read, ReadFailure, WriteOutcome, WriteRefusal};
 use crate::infrastructure::base::{Base, ClaimRefusal, DeleteFault, Fence, Lease};
 use crate::infrastructure::store::{Applied, BoardRev, StoreError};
 
@@ -74,18 +74,20 @@ fn read_refused(error: StoreError) -> Read {
         StoreError::Stale { generation } => Read::Stale { generation },
         StoreError::Off => Read::Off,
         StoreError::Inconsistent { detail, .. } => Read::Unreadable(LoadFault::Inconsistent { detail }),
-        other @ (StoreError::Busy
-        | StoreError::DiskFull
-        | StoreError::Io { .. }
-        | StoreError::Constraint { .. }
-        | StoreError::Conflict { .. }
-        | StoreError::Corrupt { .. }
-        | StoreError::Missing { .. }
-        | StoreError::SchemaTooNew { .. }
-        | StoreError::Invalid { .. }
-        | StoreError::MigrationFailed { .. }
-        | StoreError::Forgotten) => Read::Unreadable(LoadFault::Failed { detail: other.to_string() }),
+        StoreError::Busy => failed(ReadFailure::Busy),
+        StoreError::DiskFull => failed(ReadFailure::DiskFull),
+        StoreError::Io { detail } => failed(ReadFailure::Io { detail }),
+        StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::MigrationFailed { .. } => {
+            failed(ReadFailure::Unusable)
+        }
+        StoreError::Invalid { detail } | StoreError::Constraint { detail } => failed(ReadFailure::Invalid { detail }),
+        StoreError::Conflict { .. } | StoreError::Forgotten => failed(ReadFailure::Refused),
     }
+}
+
+/// A read the store could not make now, for `cause`.
+fn failed(cause: ReadFailure) -> Read {
+    Read::Unreadable(LoadFault::Failed { cause })
 }
 
 /// A write the store refused, as the machine reads it (D2): whose write

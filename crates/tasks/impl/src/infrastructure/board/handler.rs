@@ -10,7 +10,7 @@ use std::time::Duration;
 use keepdeck_fsm_runtime::{supervised, Effects, Events};
 
 use super::{PendingCommands, PendingReplies};
-use crate::domain::machine::{BoardStore, BoardWrite, DropFault, Effect, Event, LoadFault, Read, WriteOutcome};
+use crate::domain::machine::{BoardStore, BoardWrite, DropFault, Effect, Event, LoadFault, Read, ReadFailure, WriteOutcome};
 
 /// How long a read or a write may take before its outcome is counted as not
 /// had. The work itself is not stopped — blocking work cannot be — and what
@@ -56,6 +56,12 @@ async fn bounded<T: Send + 'static>(limit: Option<Duration>, work: impl FnOnce()
     }
 }
 
+/// A read that gave no answer, as the machine reads it; why, for the log.
+fn no_answer(detail: String) -> Read {
+    log::warn!("tasks: a board's read gave no answer: {detail}");
+    Read::Unreadable(LoadFault::Failed { cause: ReadFailure::NoAnswer })
+}
+
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
@@ -70,13 +76,13 @@ impl Effects<Effect, Event> for Handler {
                 events,
                 Some(STEP_LIMIT),
                 move |store, ws| store.load(ws, generation),
-                move |read| Event::Loaded { generation, attempt, read: read.unwrap_or_else(|detail| Read::Unreadable(LoadFault::Failed { detail })) },
+                move |read| Event::Loaded { generation, attempt, read: read.unwrap_or_else(no_answer) },
             ),
             Effect::Reread { generation, attempt } => self.spawn(
                 events,
                 Some(STEP_LIMIT),
                 move |store, ws| store.load(ws, generation),
-                move |read| Event::Reread { generation, attempt, read: read.unwrap_or_else(|detail| Read::Unreadable(LoadFault::Failed { detail })) },
+                move |read| Event::Reread { generation, attempt, read: read.unwrap_or_else(no_answer) },
             ),
             Effect::Write { id, attempt, generation, board, expected_rev, change } => {
                 let write = BoardWrite { id: id.clone(), generation, board, expected_rev, change };

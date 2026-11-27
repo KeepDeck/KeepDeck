@@ -95,8 +95,32 @@ pub enum Condition {
 pub enum LoadFault {
     /// Its rows do not hold together as one board.
     Inconsistent { detail: String },
-    /// The store could not read it.
-    Failed { detail: String },
+    /// The store could not read it now; it is read again after a pause.
+    Failed { cause: ReadFailure },
+}
+
+/// Why the store could not read a board now: a code, the world's words only
+/// as data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "code")]
+#[ts(export, export_to = "tasks/")]
+pub enum ReadFailure {
+    /// Another program holds the task database.
+    Busy,
+    /// No room on the disk.
+    DiskFull,
+    /// The disk refused; its words.
+    Io { detail: String },
+    /// The database cannot be read — damaged, missing, or a newer build's;
+    /// the store's facts say which.
+    Unusable,
+    /// The store refused the read as malformed; its words.
+    Invalid { detail: String },
+    /// The store answered with a refusal only a write meets — a change
+    /// that conflicts, one for a closed workspace.
+    Refused,
+    /// The read gave no answer: it panicked, or ran past its limit.
+    NoAnswer,
 }
 
 /// An intent decided: the board it leaves, the tasks it touched as they now

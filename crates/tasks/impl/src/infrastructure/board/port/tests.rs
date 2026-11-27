@@ -205,23 +205,24 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
     assert_eq!(read_refused(StoreError::Off), Read::Off);
     let rows = StoreError::Inconsistent { board: "b".into(), detail: "rows".into() };
     assert_eq!(read_refused(rows), Read::Unreadable(LoadFault::Inconsistent { detail: "rows".into() }));
-    // Every other refusal of a read is the store's failing to read: read
-    // again after the pause.
+    // Every other refusal of a read is the store's failing to read — read
+    // again after the pause — said by its code, the world's words only as
+    // data.
     let failing = [
-        StoreError::Busy,
-        StoreError::DiskFull,
-        io(),
-        StoreError::Constraint { detail: "c".into() },
-        StoreError::Conflict { board: "b".into(), rev: 2 },
-        StoreError::Corrupt { detail: "p".into() },
-        StoreError::Missing { detail: "m".into() },
-        StoreError::SchemaTooNew { migration: "9".into() },
-        StoreError::Invalid { detail: "bad".into() },
-        StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() },
-        StoreError::Forgotten,
+        (StoreError::Busy, ReadFailure::Busy),
+        (StoreError::DiskFull, ReadFailure::DiskFull),
+        (io(), ReadFailure::Io { detail: "eio".into() }),
+        (StoreError::Constraint { detail: "c".into() }, ReadFailure::Invalid { detail: "c".into() }),
+        (StoreError::Conflict { board: "b".into(), rev: 2 }, ReadFailure::Refused),
+        (StoreError::Corrupt { detail: "p".into() }, ReadFailure::Unusable),
+        (StoreError::Missing { detail: "m".into() }, ReadFailure::Unusable),
+        (StoreError::SchemaTooNew { migration: "9".into() }, ReadFailure::Unusable),
+        (StoreError::Invalid { detail: "bad".into() }, ReadFailure::Invalid { detail: "bad".into() }),
+        (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, ReadFailure::Unusable),
+        (StoreError::Forgotten, ReadFailure::Refused),
     ];
-    for error in failing {
-        assert_eq!(read_refused(error.clone()), Read::Unreadable(LoadFault::Failed { detail: error.to_string() }), "{error:?}");
+    for (error, cause) in failing {
+        assert_eq!(read_refused(error.clone()), Read::Unreadable(LoadFault::Failed { cause }), "{error:?}");
     }
 }
 

@@ -8,6 +8,7 @@ import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
+import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 
@@ -58,7 +59,28 @@ export function loadFaultWords(fault: LoadFault): string {
     case "inconsistent":
       return `the board does not hold together in the task database: ${fault.detail}`;
     case "failed":
-      return `the board could not be read: ${fault.detail}`;
+      return `the board could not be read: ${readFailureWords(fault.cause)}`;
+  }
+}
+
+/** Why the store could not read a board now; it is read again after a
+ * pause. */
+export function readFailureWords(cause: ReadFailure): string {
+  switch (cause.code) {
+    case "busy":
+      return "another program has the task database open — it is read again once it lets go";
+    case "disk-full":
+      return "the disk is full";
+    case "io":
+      return `the disk refused: ${cause.detail}`;
+    case "unusable":
+      return "the task database cannot be read now";
+    case "invalid":
+      return cause.detail;
+    case "refused":
+      return "the task database refused the read";
+    case "no-answer":
+      return "the read did not finish — it is tried again";
   }
 }
 

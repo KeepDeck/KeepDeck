@@ -120,7 +120,7 @@ fn a_store_turned_off_ends_the_board_and_a_board_that_does_not_hold_together_is_
 
 #[test]
 fn a_board_its_store_could_not_read_is_read_again_after_the_pause_under_the_same_stage() {
-    let failed = LoadFault::Failed { detail: "busy".into() };
+    let failed = LoadFault::Failed { cause: ReadFailure::Busy };
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed.clone()) });
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::LoadDue { attempt: 0 })]);
     let (state, _) = step(&state, Event::LoadDue { attempt: 0 });
@@ -137,7 +137,7 @@ fn a_board_its_store_could_not_read_is_read_again_after_the_pause_under_the_same
 
 #[test]
 fn a_board_whose_store_is_not_ready_is_not_read_again_until_it_is() {
-    let failed = LoadFault::Failed { detail: "damaged".into() };
+    let failed = LoadFault::Failed { cause: ReadFailure::Unusable };
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed) });
     let (state, _) = store_facts(&state, Store::Damaged, 1);
     assert!(work(&state).into_iter().next().is_none(), "a call that cannot succeed is not repeated");
@@ -169,7 +169,7 @@ fn a_board_under_a_store_not_ready_is_read_once_and_refused_never_left_waiting()
     for store in [Store::Damaged, Store::Missing, Store::TooNew] {
         let opened = opened_under(store);
         assert_eq!(work(&opened).into_iter().collect::<Vec<_>>(), [Work::Run(Effect::Load { generation: 1, attempt: 0 })], "{store:?}: read, to be told why");
-        let refused = LoadFault::Failed { detail: "not ready".into() };
+        let refused = LoadFault::Failed { cause: ReadFailure::Unusable };
         let (state, _) = step(&opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(refused) });
         assert!(work(&state).into_iter().next().is_none(), "{store:?}: and not again until a new file");
     }
@@ -184,7 +184,7 @@ fn a_board_waiting_for_its_store_to_say_retires_at_once_and_is_forgotten() {
 
 #[test]
 fn a_board_unreadable_on_a_new_file_the_store_has_not_said_of_waits_for_it() {
-    let failed = LoadFault::Failed { detail: "eio".into() };
+    let failed = LoadFault::Failed { cause: ReadFailure::Io { detail: "eio".into() } };
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed) });
     let (state, _) = store_facts(&state, PENDING, 2);
     assert_eq!(state.stage, Stage::Loading { attempt: 1 });
@@ -661,7 +661,7 @@ fn a_write_sent_again_whose_receipt_cannot_be_read_is_held_and_read_again_after_
     let (state, _) = wrote(&claimed(), WriteOutcome::Unknown);
     let (state, _) = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt: 0 });
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
-    let fault = LoadFault::Failed { detail: "eio".into() };
+    let fault = LoadFault::Failed { cause: ReadFailure::Io { detail: "eio".into() } };
     let (state, effects) = reread(&state, Read::Unreadable(fault.clone()));
     assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Unreadable(fault)))]);
     assert_eq!(flight(&state).phase, Phase::Confirming, "held");
@@ -674,7 +674,7 @@ fn a_write_sent_again_whose_receipt_cannot_be_read_is_held_and_read_again_after_
 fn a_read_of_another_attempt_is_passed_over_and_one_that_fails_leaves_the_write_unknown() {
     let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
     assert!(update(&state, Event::Reread { generation: 1, attempt: 9, read: Read::Nothing }).state.is_none());
-    let fault = LoadFault::Failed { detail: "eio".into() };
+    let fault = LoadFault::Failed { cause: ReadFailure::Io { detail: "eio".into() } };
     let (failed, effects) = reread(&state, Read::Unreadable(fault.clone()));
     assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Unreadable(fault)))]);
     assert!(held(&failed).flight.is_none());
@@ -784,7 +784,7 @@ fn retire(state: &State, generation: u64) -> (State, Vec<Effect>) {
 #[test]
 fn a_board_not_read_yet_or_not_whole_ends_at_once_when_the_boards_are_turned_off() {
     assert_eq!(retire(&opened(), 1).0.stage, Stage::Done { why: Ended::Off });
-    let (unreadable, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(LoadFault::Failed { detail: "x".into() }) });
+    let (unreadable, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(LoadFault::Failed { cause: ReadFailure::NoAnswer }) });
     assert_eq!(retire(&unreadable, 1).0.stage, Stage::Done { why: Ended::Off });
     let done = retire(&opened(), 1).0;
     assert!(update(&done, Event::Retire { generation: 1 }).state.is_none());
@@ -1004,7 +1004,7 @@ fn a_send_again_refused_for_a_passing_reason_stays_unknown_and_nothing_is_writte
 #[test]
 fn a_file_replaced_while_a_write_waits_for_its_receipt_keeps_what_the_board_holds_for_the_overlay() {
     let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
-    let (state, _) = reread(&state, Read::Unreadable(LoadFault::Failed { detail: "eio".into() }));
+    let (state, _) = reread(&state, Read::Unreadable(LoadFault::Failed { cause: ReadFailure::Io { detail: "eio".into() } }));
     let (state, _) = store_facts(&state, WRITABLE, 2);
     assert!(held(&state).flight.is_none() && held(&state).fault.is_none(), "the old file's write and refusal go");
     assert_eq!(held(&state).reread.map(|owed| owed.why), Some(Why::Overlay));
@@ -1017,7 +1017,7 @@ fn a_file_replaced_while_a_write_waits_for_its_receipt_keeps_what_the_board_hold
 #[test]
 fn a_retiring_board_still_reads_a_held_write_s_receipt_again() {
     let (state, _) = wrote(&commented_and_resent(), WriteOutcome::Conflict);
-    let (state, _) = reread(&state, Read::Unreadable(LoadFault::Failed { detail: "eio".into() }));
+    let (state, _) = reread(&state, Read::Unreadable(LoadFault::Failed { cause: ReadFailure::Io { detail: "eio".into() } }));
     let (state, _) = retire(&state, 1);
     assert_eq!(work(&state).into_iter().collect::<Vec<_>>(), [Work::After(RETRY_AFTER, Event::RetryDue { id: "run-1/ws-1/1/1".into() })]);
     let (state, _) = step(&state, Event::RetryDue { id: "run-1/ws-1/1/1".into() });
@@ -1213,7 +1213,7 @@ fn every_caller_behind_a_held_write_hears_when_its_receipt_cannot_be_read() {
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
     let (state, effects) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "behind it".into() }])));
     assert!(effects.is_empty(), "waits for the receipt");
-    let fault = LoadFault::Failed { detail: "eio".into() };
+    let fault = LoadFault::Failed { cause: ReadFailure::Io { detail: "eio".into() } };
     let (state, effects) = reread(&state, Read::Unreadable(fault.clone()));
     assert_eq!(answers(&effects), [(AskId(2), 2, Some(NotSaved::Unreadable(fault)))], "it waits on that receipt too");
     assert_eq!((flight(&state).phase, held(&state).unsaved.len()), (Phase::Confirming, 2), "the write held, what was asked behind it kept");
@@ -1435,7 +1435,7 @@ fn a_caller_behind_a_refusal_nothing_tries_again_hears_it_at_once_and_one_behind
 
 #[test]
 fn a_read_begun_again_goes_to_its_end_whatever_the_store_says_meanwhile() {
-    let failed = LoadFault::Failed { detail: "busy".into() };
+    let failed = LoadFault::Failed { cause: ReadFailure::Busy };
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Unreadable(failed) });
     let (state, _) = step(&state, Event::LoadDue { attempt: 0 });
     let (state, _) = store_facts(&state, Store::Damaged, 1);

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
-import { BEING_CLOSED_WORDS, TASKS_OFF_WORDS, boardRefusalWords, conditionWords, loadFaultWords, notSavedWords, unreadWords } from "./boardWords";
+import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
+import { BEING_CLOSED_WORDS, TASKS_OFF_WORDS, boardRefusalWords, conditionWords, loadFaultWords, notSavedWords, readFailureWords, unreadWords } from "./boardWords";
 import { notAppliedWords, refusalWords } from "./refusalWords";
 import { readOnlyBanner, savingBanner, stuckBanner, unsavedBanner } from "./words";
 
@@ -28,8 +29,22 @@ describe("a refusal the board hands over", () => {
 
 describe("the words for the boards' codes", () => {
   it("say why a board cannot be read, the world's words carried through", () => {
-    expect(loadFaultWords({ kind: "failed", detail: "file is not a database" })).toBe("the board could not be read: file is not a database");
+    expect(loadFaultWords({ kind: "failed", cause: { code: "io", detail: "eio" } })).toBe("the board could not be read: the disk refused: eio");
     expect(loadFaultWords({ kind: "inconsistent", detail: "task-3 twice" })).toBe("the board does not hold together in the task database: task-3 twice");
+  });
+
+  it("say why the store could not read a board, each code in words of its own", () => {
+    const causes: ReadFailure[] = [
+      { code: "busy" },
+      { code: "disk-full" },
+      { code: "io", detail: "eio" },
+      { code: "unusable" },
+      { code: "invalid", detail: "a bad row" },
+      { code: "refused" },
+      { code: "no-answer" },
+    ];
+    expect(new Set(causes.map(readFailureWords)).size).toBe(causes.length);
+    expect(readFailureWords({ code: "invalid", detail: "a bad row" })).toBe("a bad row");
   });
 
   it("say why the store takes no write, each condition in words of its own", () => {
@@ -46,7 +61,7 @@ describe("the words for the boards' codes", () => {
       { kind: "unknown-task", id: "task-9" },
       { kind: "unknown-team", team: "web" },
       { kind: "read-only", condition: "damaged" },
-      { kind: "unreadable", fault: { kind: "failed", detail: "eio" } },
+      { kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } },
       { kind: "loading" },
       { kind: "off" },
       { kind: "closing" },
@@ -59,7 +74,7 @@ describe("the words for the boards' codes", () => {
     expect(boardRefusalWords({ kind: "loading" })).toBe("the board is still loading — ask again");
     expect(boardRefusalWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
     expect(boardRefusalWords({ kind: "closing" })).toBe(BEING_CLOSED_WORDS);
-    expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "failed", detail: "eio" } })).toContain(loadFaultWords({ kind: "failed", detail: "eio" }));
+    expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } })).toContain(loadFaultWords({ kind: "failed", cause: { code: "busy" } }));
   });
 
   it("say why what a board holds is not saved, each code in words of its own", () => {
@@ -72,13 +87,13 @@ describe("the words for the boards' codes", () => {
       { code: "rewritten", task: "task-1", part: "log" },
       { code: "conflict" },
       { code: "off" },
-      { code: "unreadable", kind: "failed", detail: "gone" },
+      { code: "unreadable", kind: "failed", cause: { code: "unusable" } },
       { code: "read-only" },
       { code: "invalid", detail: "a bad row" },
     ];
     expect(new Set(faults.map(notSavedWords)).size).toBe(faults.length);
     expect(notSavedWords({ code: "rewritten", task: "task-1", part: "log" })).toBe("it would rewrite the log of task-1 the task database holds");
-    expect(notSavedWords({ code: "unreadable", kind: "failed", detail: "gone" })).toBe(loadFaultWords({ kind: "failed", detail: "gone" }));
+    expect(notSavedWords({ code: "unreadable", kind: "failed", cause: { code: "unusable" } })).toBe(loadFaultWords({ kind: "failed", cause: { code: "unusable" } }));
   });
 
   it("say why a board was not opened for the page", () => {

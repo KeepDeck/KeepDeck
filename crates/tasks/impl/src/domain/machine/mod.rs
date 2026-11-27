@@ -23,7 +23,7 @@ use super::diff::BoardDiff;
 use super::model::Actor;
 
 pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
-pub use intent::{BoardRefusal, Condition, LoadFault, Op, Refusal, Touched};
+pub use intent::{BoardRefusal, Condition, LoadFault, Op, ReadFailure, Refusal, Touched};
 pub use port::{BoardStore, BoardWrite};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use retire::{Checkout, Exit};

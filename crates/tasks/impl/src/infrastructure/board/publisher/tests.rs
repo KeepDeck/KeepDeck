@@ -549,8 +549,8 @@ fn made(state: &State, title: &str) -> State {
 fn a_board_is_shown_anew_each_time_the_page_would_show_another_stage_and_only_then() {
     let mut sent = Sent::of(&opened());
     assert_eq!(lines(&next(&mut sent, 0, opened())), ["board 0 loading"]);
-    let failed = |detail: &str| Read::Unreadable(LoadFault::Failed { detail: detail.into() });
-    let unreadable = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: failed("eio") });
+    let failed = Read::Unreadable(LoadFault::Failed { cause: crate::domain::machine::ReadFailure::Busy });
+    let unreadable = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: failed });
     assert_eq!(lines(&next(&mut sent, 1, unreadable.clone())), ["board 1 unreadable"]);
     let reading = step(&unreadable, Event::LoadDue { attempt: 0 });
     assert_ne!(reading.stage, unreadable.stage);

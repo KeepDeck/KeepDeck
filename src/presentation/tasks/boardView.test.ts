@@ -10,7 +10,7 @@ describe("a board as the page holds it", () => {
     expect(heldBoard(at({ kind: "retiring", board }))).toBe(board);
     expect(heldBoard(at({ kind: "loading" }))).toBeNull();
     expect(heldBoard(at({ kind: "forgetting" }))).toBeNull();
-    expect(heldBoard(at({ kind: "unreadable", fault: { kind: "failed", detail: "eio" } }))).toBeNull();
+    expect(heldBoard(at({ kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } }))).toBeNull();
     expect(heldBoard(null)).toBeNull();
   });
 
