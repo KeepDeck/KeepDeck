@@ -52,6 +52,8 @@ export interface BoardFeed {
   /** The store as its facts last said, while the boards are on (f); null
    * while they are off. */
   store(): Store | null;
+  /** Whether the boards are on, as the feed was last told (`switched`). */
+  on(): boolean;
   /** A surface shows `ws`. The feed opens its board while the boards are
    * on: now, and at each turn-on. Returns the release. */
   watch(ws: string): () => void;
@@ -202,6 +204,7 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
     view: (ws) => views.get(ws) ?? null,
     refused: (ws) => refusals.get(ws) ?? null,
     store: () => (on ? store : null),
+    on: () => on,
     watch(ws) {
       const surfaces = watched.get(ws) ?? 0;
       watched.set(ws, surfaces + 1);

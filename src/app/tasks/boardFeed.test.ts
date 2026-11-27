@@ -186,6 +186,18 @@ describe("the store (f)", () => {
   });
 });
 
+describe("the boards' switch", () => {
+  it("says whether the boards are on — off until first turned on, whatever the store says", () => {
+    const { feed, send } = subscribed();
+    send({ kind: "store", store: { kind: "ready", writable: "writable" } });
+    expect(feed.on()).toBe(false);
+    feed.switched(true);
+    expect(feed.on()).toBe(true);
+    feed.switched(false);
+    expect(feed.on()).toBe(false);
+  });
+});
+
 describe("opening the boards shown", () => {
   it("opens each workspace shown once, while the boards are on and at each turn-on", () => {
     const { feed, opened } = subscribed();
