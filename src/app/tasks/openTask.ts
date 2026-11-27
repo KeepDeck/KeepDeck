@@ -27,7 +27,8 @@ import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
-import { heldBoard, type BoardFeed, type Landed } from "./boardFeed";
+import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
+import type { BoardFeed } from "./boardFeed";
 
 export interface OpenTaskDeps {
   feed: Pick<BoardFeed, "view" | "listen">;

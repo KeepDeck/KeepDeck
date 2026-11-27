@@ -1,0 +1,72 @@
+/**
+ * A board as the page holds it, folded from what its machine publishes
+ * (`src/app/tasks/boardFeed.ts` keeps it): the shape every view of a board
+ * reads. Here, in presentation, so a view model takes it without reaching
+ * into the app's wiring.
+ */
+import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
+import type { Delta } from "../../ipc/generated/tasks/Delta";
+import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
+import type { Saving } from "../../ipc/generated/tasks/Saving";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import type { TeamFacts } from "../../ipc/generated/tasks/TeamFacts";
+
+/** A board held, as the page holds it. */
+export interface HeldBoard {
+  /** The board's revision: the one an intent's answer names. */
+  rev: number;
+  /** Every task, by uid. A Delta carries no order, and every list sorts by
+   * its own: the queue, or the history. */
+  tasks: Readonly<Record<string, TaskView>>;
+  /** Each team with tasks on the board. */
+  teams: Readonly<Record<string, TeamFacts>>;
+  facts: BoardFacts;
+  saving: Saving;
+}
+
+/** Where a board's life stands, as the page holds it. */
+export type ViewStage =
+  | { kind: "loading" }
+  | { kind: "unreadable"; fault: LoadFault }
+  | { kind: "ready"; board: HeldBoard }
+  | { kind: "retiring"; board: HeldBoard }
+  | { kind: "forgetting" };
+
+/** One workspace's board, as its life was last published. */
+export interface BoardView {
+  ws: string;
+  life: number;
+  /** The machine's state version the view stands at. */
+  version: number;
+  stage: ViewStage;
+}
+
+/** What the feed took from the channel besides the views: a view started
+ * over, a Delta landed, changes withdrawn, a life gone. The open task and
+ * the announcements follow these. */
+export type Landed =
+  | { kind: "board"; ws: string; view: BoardView }
+  | { kind: "delta"; ws: string; delta: Delta }
+  | { kind: "withdrawn"; ws: string; life: number; notices: Notice[] }
+  | { kind: "gone"; ws: string; life: number };
+
+/** The board a view holds, in a stage that holds one. */
+export function heldBoard(view: BoardView | null): HeldBoard | null {
+  return view && (view.stage.kind === "ready" || view.stage.kind === "retiring") ? view.stage.board : null;
+}
+
+/** Each held board's tasks by key, made once per board: a held board is
+ * never changed, only replaced. */
+const byKey = new WeakMap<HeldBoard, ReadonlyMap<string, TaskView>>();
+
+/** The task `key` names on `board`: the facts name tasks by key, the board
+ * holds them by uid. */
+export function taskByKey(board: HeldBoard, key: string): TaskView | undefined {
+  let keys = byKey.get(board);
+  if (keys === undefined) {
+    keys = new Map(Object.values(board.tasks).map((task) => [task.head.id, task]));
+    byKey.set(board, keys);
+  }
+  return keys.get(key);
+}

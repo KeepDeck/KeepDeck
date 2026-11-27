@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fresh, heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Published } from "../../ipc/generated/tasks/Published";
-import { createBoardFeed, type BoardView, type Landed } from "./boardFeed";
+import type { BoardView, Landed } from "../../presentation/tasks/boardView";
+import { createBoardFeed } from "./boardFeed";
 
 // The page's feed, tested on what the boards really publish: the lives the
 // tasks crate writes beside the wire types (`feedExamples.ts`).

@@ -7,7 +7,8 @@ import type { Op } from "../../ipc/generated/tasks/Op";
 import { tasksIntent, tasksOpen, tasksSubscribe } from "../../ipc/tasks";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { useHost, type Host } from "../../testing/host/host";
-import { createBoardFeed, heldBoard, type BoardFeed, type BoardView } from "./boardFeed";
+import { heldBoard, type BoardView } from "../../presentation/tasks/boardView";
+import { createBoardFeed, type BoardFeed } from "./boardFeed";
 
 /**
  * The person's path through the boards' machines, end to end on the app

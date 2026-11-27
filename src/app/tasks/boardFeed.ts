@@ -19,57 +19,15 @@
  */
 import { errorMessage } from "@keepdeck/plugin-api";
 import { isUnread } from "../../ipc/tasks";
-import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { BoardStage } from "../../ipc/generated/tasks/BoardStage";
 import type { Delta } from "../../ipc/generated/tasks/Delta";
-import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
-import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { Published } from "../../ipc/generated/tasks/Published";
-import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { Snapshot } from "../../ipc/generated/tasks/Snapshot";
 import type { Store } from "../../ipc/generated/tasks/Store";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { TeamFacts } from "../../ipc/generated/tasks/TeamFacts";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
-
-/** A board held, as the page holds it. */
-export interface HeldBoard {
-  /** The board's revision: the one an intent's answer names. */
-  rev: number;
-  /** Every task, by uid. A Delta carries no order, and every list sorts by
-   * its own: the queue, or the history. */
-  tasks: Readonly<Record<string, TaskView>>;
-  /** Each team with tasks on the board. */
-  teams: Readonly<Record<string, TeamFacts>>;
-  facts: BoardFacts;
-  saving: Saving;
-}
-
-/** Where a board's life stands, as the page holds it. */
-export type ViewStage =
-  | { kind: "loading" }
-  | { kind: "unreadable"; fault: LoadFault }
-  | { kind: "ready"; board: HeldBoard }
-  | { kind: "retiring"; board: HeldBoard }
-  | { kind: "forgetting" };
-
-/** One workspace's board, as its life was last published. */
-export interface BoardView {
-  ws: string;
-  life: number;
-  /** The machine's state version the view stands at. */
-  version: number;
-  stage: ViewStage;
-}
-
-/** What the feed took from the channel besides the views: a view started
- * over, a Delta landed, changes withdrawn, a life gone. The open task and
- * the announcements follow these. */
-export type Landed =
-  | { kind: "board"; ws: string; view: BoardView }
-  | { kind: "delta"; ws: string; delta: Delta }
-  | { kind: "withdrawn"; ws: string; life: number; notices: Notice[] }
-  | { kind: "gone"; ws: string; life: number };
+import { heldBoard, type BoardView, type HeldBoard, type Landed, type ViewStage } from "../../presentation/tasks/boardView";
 
 export interface BoardFeedDeps {
   /** The one channel. Every board and the store are told all over, then
@@ -103,11 +61,6 @@ export interface BoardFeed {
   subscribe(listener: () => void): () => void;
   /** Told everything that lands, in the channel's order. */
   listen(hearer: (landed: Landed) => void): () => void;
-}
-
-/** The board a view holds, in a stage that holds one. */
-export function heldBoard(view: BoardView | null): HeldBoard | null {
-  return view && (view.stage.kind === "ready" || view.stage.kind === "retiring") ? view.stage.board : null;
 }
 
 function held(snapshot: Snapshot): HeldBoard {
