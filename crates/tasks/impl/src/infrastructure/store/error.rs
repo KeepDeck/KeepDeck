@@ -94,10 +94,9 @@ pub enum DiskStep {
     MoveAside,
     /// Putting a restored database in place.
     PlaceRestored,
-    /// Putting the copy taken before a schema step in place.
+    /// Putting a checked copy in place: a backup, or the copy taken before
+    /// a schema step.
     PlaceCopy,
-    /// Putting a backup in place.
-    PlaceBackup,
     /// Removing a backup past the count kept.
     RemoveBackup,
 }

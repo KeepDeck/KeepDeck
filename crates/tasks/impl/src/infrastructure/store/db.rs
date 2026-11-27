@@ -10,7 +10,7 @@ use diesel::sql_types::Text;
 use diesel::migration::MigrationSource;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use super::error::{DiskStep, Result, StoreError};
+use super::error::{refused, DiskStep, Result, StoreError};
 
 pub const DB_FILE: &str = "tasks.db";
 
@@ -104,7 +104,7 @@ fn schema_step(known: &[String], applied: &[String]) -> Result<SchemaStep> {
 /// The schema's steps this build carries, in order.
 fn known_steps() -> Result<Vec<String>> {
     Ok(MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .map_err(io)?
+        .map_err(said)?
         .iter()
         .map(|m| m.name().version().to_string())
         .collect())
@@ -112,7 +112,7 @@ fn known_steps() -> Result<Vec<String>> {
 
 /// The steps the database has taken.
 fn applied_steps(conn: &mut SqliteConnection) -> Result<Vec<String>> {
-    Ok(conn.applied_migrations().map_err(io)?.iter().map(|v| v.to_string()).collect())
+    Ok(conn.applied_migrations().map_err(said)?.iter().map(|v| v.to_string()).collect())
 }
 
 /// Bring the schema to this build's migrations, one step at a time. A step
@@ -138,8 +138,10 @@ fn step_failure(migration: &str, detail: &str) -> StoreError {
     }
 }
 
-fn io(error: Box<dyn std::error::Error + Send + Sync>) -> StoreError {
-    StoreError::Io { step: DiskStep::Database, detail: error.to_string() }
+/// A migration harness's failure, read as the one classification reads
+/// every database's words (`error::classify`).
+fn said(error: Box<dyn std::error::Error + Send + Sync>) -> StoreError {
+    super::error::classify(&error.to_string())
 }
 
 #[derive(QueryableByName)]
@@ -163,7 +165,7 @@ pub fn quick_check(conn: &mut SqliteConnection) -> Result<()> {
 pub fn open_read_only(path: &Path) -> Result<SqliteConnection> {
     // SQLite would make an empty file where none is: none is the disk's
     // refusal, in its own words.
-    std::fs::metadata(path).map_err(|e| super::error::refused(DiskStep::OpenToRead, path, &e))?;
+    std::fs::metadata(path).map_err(|e| refused(DiskStep::OpenToRead, path, &e))?;
     let mut conn = SqliteConnection::establish(&format!("file:{}?mode=ro", path.to_string_lossy()))?;
     conn.batch_execute(&format!("PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};"))?;
     Ok(conn)
@@ -192,7 +194,7 @@ fn files_of(path: &Path) -> [PathBuf; 3] {
 /// nothing moved.
 pub fn set_aside(path: &Path, now_ms: i64) -> Result<PathBuf> {
     let aside = path.with_file_name(format!("{ASIDE_PREFIX}{now_ms}"));
-    move_files(path, &aside).map_err(|e| StoreError::Io { step: DiskStep::MoveAside, detail: e.to_string() })?;
+    move_files(path, &aside).map_err(|e| refused(DiskStep::MoveAside, path, &e))?;
     Ok(aside)
 }
 
@@ -216,7 +218,7 @@ pub fn stage(staged: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<(
 /// A copy of `from` at `to` that is on the disk when this returns.
 pub fn copy_durably(from: &Path, to: &Path) -> Result<()> {
     let copied = std::fs::copy(from, to).and_then(|_| std::fs::File::open(to)?.sync_all());
-    copied.map_err(|e| StoreError::Io { step: DiskStep::CopyFile, detail: format!("{}: {e}", from.display()) })
+    copied.map_err(|e| refused(DiskStep::CopyFile, from, &e))
 }
 
 /// Put a checked candidate in the place of the database already set
@@ -228,7 +230,7 @@ pub fn place(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
             log::error!("tasks: the database stays at {} — moving it back failed: {back}", aside.display());
         }
         remove_files(staged);
-        return Err(StoreError::Io { step: DiskStep::PlaceRestored, detail: e.to_string() });
+        return Err(refused(DiskStep::PlaceRestored, path, &e));
     }
     if let Some(dir) = path.parent() {
         // The renames themselves are on the disk, not only the files.
@@ -302,6 +304,43 @@ mod tests {
             other => panic!("expected Io, got {:?}", other.map(|_| ())),
         }
         assert!(!path.exists());
+    }
+
+    /// The step a refusal names, and that its words lead with the place.
+    fn step_of(outcome: Result<()>, place: &Path) -> DiskStep {
+        match outcome {
+            Err(StoreError::Io { step, detail }) => {
+                assert!(detail.starts_with(&place.display().to_string()), "{detail}");
+                step
+            }
+            other => panic!("expected the disk's refusal, got {other:?}"),
+        }
+    }
+
+    /// A folder with something in it, where a file is to go: no rename
+    /// takes its place.
+    fn in_the_way(at: &Path) {
+        std::fs::create_dir_all(at.join("kept")).unwrap();
+    }
+
+    #[test]
+    fn a_database_the_disk_will_not_copy_set_aside_or_put_in_place_says_which() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DB_FILE);
+        // A copy of a file that is not there.
+        let gone = dir.path().join("gone.db");
+        assert_eq!(step_of(copy_durably(&gone, &dir.path().join("copy.db")), &gone), DiskStep::CopyFile);
+        // Set aside where something already stands: the database stays.
+        std::fs::write(&path, b"the database").unwrap();
+        in_the_way(&dir.path().join(format!("{ASIDE_PREFIX}7")));
+        assert_eq!(step_of(set_aside(&path, 7).map(|_| ()), &path), DiskStep::MoveAside);
+        assert_eq!(std::fs::read(&path).unwrap(), b"the database");
+        // A restored database put where something stands.
+        let staged = staged_path(&path);
+        std::fs::write(&staged, b"the restored one").unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        in_the_way(&elsewhere);
+        assert_eq!(step_of(place(&elsewhere, &staged, &dir.path().join("aside")), &elsewhere), DiskStep::PlaceRestored);
     }
 
     #[test]

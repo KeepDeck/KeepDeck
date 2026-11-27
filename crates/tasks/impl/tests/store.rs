@@ -1165,6 +1165,37 @@ fn store_backup_named(root: &Path, at: i64) -> std::path::PathBuf {
     root.join("backups").join(format!("tasks-{at}.db"))
 }
 
+/// The step the disk's refusal names, its words leading with the place.
+fn step_of<T: std::fmt::Debug>(outcome: Result<T>, place: &Path) -> DiskStep {
+    match outcome {
+        Err(StoreError::Io { step, detail }) => {
+            assert!(detail.starts_with(&place.display().to_string()), "{detail}");
+            step
+        }
+        other => panic!("expected the disk's refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_backup_the_disk_will_not_put_in_place_or_let_go_of_says_which() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = active_store(dir.path());
+    let db = dir.path().join("tasks.db");
+    let backups = dir.path().join(backup::BACKUP_DIR);
+    // Its name is taken by a folder with something in it.
+    let taken = store_backup_named(dir.path(), 5);
+    std::fs::create_dir_all(taken.join("kept")).unwrap();
+    assert_eq!(step_of(backup::take(&db, &backups, 5), &taken), DiskStep::PlaceCopy);
+    std::fs::remove_dir_all(&taken).unwrap();
+    // The oldest of four, to go past the count kept, is a folder.
+    let oldest = store_backup_named(dir.path(), 1);
+    std::fs::create_dir_all(oldest.join("kept")).unwrap();
+    for at in [2, 3] {
+        std::fs::write(store_backup_named(dir.path(), at), b"a copy").unwrap();
+    }
+    assert_eq!(step_of(backup::take(&db, &backups, 4), &oldest), DiskStep::RemoveBackup);
+}
+
 #[test]
 fn a_backup_that_fails_its_check_never_enters_the_set() {
     let dir = tempfile::tempdir().unwrap();

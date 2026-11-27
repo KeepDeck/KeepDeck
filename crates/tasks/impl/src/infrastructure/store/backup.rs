@@ -28,13 +28,8 @@ const PRE_STEP: &str = "tasks-pre-";
 /// The copies taken before schema steps that are in `dir` — a half-written
 /// `.tmp` is none.
 pub fn copies_before(dir: &Path) -> Result<Vec<PathBuf>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(refused(DiskStep::ReadFolder, dir, &e)),
-    };
-    Ok(entries
-        .filter_map(|entry| entry.ok())
+    Ok(super::folder_entries(dir)?
+        .into_iter()
         .filter(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
             name.starts_with(PRE_STEP) && name.ends_with(SUFFIX)
@@ -54,13 +49,8 @@ pub struct Backup {
 /// The backups in `dir`, newest first. A file that is not one of ours —
 /// including a half-written `.tmp` — is not a backup.
 pub fn list(dir: &Path) -> Result<Vec<Backup>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(refused(DiskStep::ReadFolder, dir, &e)),
-    };
-    let mut backups: Vec<Backup> = entries
-        .filter_map(|entry| entry.ok())
+    let mut backups: Vec<Backup> = super::folder_entries(dir)?
+        .into_iter()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let at = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?.parse::<i64>().ok()?;
@@ -112,8 +102,14 @@ pub fn take_before(db_path: &Path, dir: &Path, migration: &str) -> Result<PathBu
     }
     let tmp = snapshot(db_path, dir, &format!("{PRE_STEP}{migration}{SUFFIX}"))?;
     verify(&tmp)?;
-    std::fs::rename(&tmp, &path).map_err(|e| refused(DiskStep::PlaceCopy, &path, &e))?;
+    place(&tmp, &path)?;
     Ok(path)
+}
+
+/// A checked copy put at `path`, its name: a backup, or the copy taken
+/// before a step.
+fn place(copy: &Path, path: &Path) -> Result<()> {
+    std::fs::rename(copy, path).map_err(|e| refused(DiskStep::PlaceCopy, path, &e))
 }
 
 /// A consistent copy of the database at `db_path`, written beside `name`
@@ -121,7 +117,7 @@ pub fn take_before(db_path: &Path, dir: &Path, migration: &str) -> Result<PathBu
 /// writes are never held up. Not yet checked: what it becomes is the
 /// caller's, once it passes (`verify`).
 fn snapshot(db_path: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir).map_err(|e| refused(DiskStep::MakeFolder, dir, &e))?;
+    super::make_folder(dir)?;
     let tmp = dir.join(format!("{name}.tmp"));
     let _ = std::fs::remove_file(&tmp);
     let mut source = db::open_read_only(db_path)?;
@@ -153,7 +149,7 @@ fn verify(candidate: &Path) -> Result<()> {
 pub fn admit(candidate: &Path, dir: &Path, at: i64) -> Result<Backup> {
     verify(candidate)?;
     let path = dir.join(format!("{PREFIX}{at}{SUFFIX}"));
-    std::fs::rename(candidate, &path).map_err(|e| refused(DiskStep::PlaceBackup, &path, &e))?;
+    place(candidate, &path)?;
     rotate(dir, at)?;
     Ok(Backup { path, at })
 }

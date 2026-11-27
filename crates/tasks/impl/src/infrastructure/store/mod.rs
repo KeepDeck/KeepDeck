@@ -102,7 +102,7 @@ impl Store {
     /// opened again in a process that knew a later count goes on from it, so
     /// no call ever meets a number that went back.
     pub fn open_at(root: &Path, generation: u64) -> Result<Store> {
-        std::fs::create_dir_all(root).map_err(|e| error::refused(DiskStep::MakeFolder, root, &e))?;
+        make_folder(root)?;
         let path = root.join(db::DB_FILE);
         if !path.exists() {
             if let Some(left) = earlier_data(root)? {
@@ -352,11 +352,22 @@ fn earlier_data(root: &Path) -> Result<Option<LeftBehind>> {
     if !backup::copies_before(&root.join(backup::BACKUP_DIR))?.is_empty() {
         return Ok(Some(LeftBehind::CopyBeforeStep));
     }
-    let entries = std::fs::read_dir(root).map_err(|e| error::refused(DiskStep::ReadFolder, root, &e))?;
-    let aside = entries
-        .filter_map(|entry| entry.ok())
-        .any(|entry| entry.file_name().to_string_lossy().starts_with(db::ASIDE_PREFIX));
+    let aside = folder_entries(root)?.iter().any(|entry| entry.file_name().to_string_lossy().starts_with(db::ASIDE_PREFIX));
     Ok(aside.then_some(LeftBehind::SetAside))
+}
+
+/// A folder made, with every folder above it.
+fn make_folder(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir).map_err(|e| error::refused(DiskStep::MakeFolder, dir, &e))
+}
+
+/// A folder's entries; none when the folder is not there.
+fn folder_entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => Ok(entries.filter_map(|entry| entry.ok()).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(error::refused(DiskStep::ReadFolder, dir, &e)),
+    }
 }
 
 fn log_unusable(error: &StoreError) {
@@ -381,5 +392,28 @@ mod tests {
         let mut fresh = Store::open(tempfile::tempdir().unwrap().path()).unwrap();
         fresh.note(&Err::<(), _>(StoreError::DiskFull));
         assert!(fresh.load_workspace("ws-1").unwrap().is_none());
+    }
+
+    /// The step a refusal names, and that its words lead with the place.
+    fn step_of(outcome: Result<impl std::fmt::Debug>, place: &Path) -> DiskStep {
+        match outcome {
+            Err(StoreError::Io { step, detail }) => {
+                assert!(detail.starts_with(&place.display().to_string()), "{detail}");
+                step
+            }
+            other => panic!("expected the disk's refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_folder_the_disk_will_not_make_or_read_says_which() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, b"not a folder").unwrap();
+        // A file where a folder is to be, or above one.
+        assert_eq!(step_of(make_folder(&file.join("inside")), &file.join("inside")), DiskStep::MakeFolder);
+        assert_eq!(step_of(folder_entries(&file), &file), DiskStep::ReadFolder);
+        // A folder that is not there holds nothing, and is no refusal.
+        assert!(folder_entries(&dir.path().join("none")).unwrap().is_empty());
     }
 }

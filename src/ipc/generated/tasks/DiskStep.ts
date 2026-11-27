@@ -3,4 +3,4 @@
 /**
  * What the store was doing on the disk when the disk refused.
  */
-export type DiskStep = "database" | "makeFolder" | "readFolder" | "openToRead" | "copyFile" | "moveAside" | "placeRestored" | "placeCopy" | "placeBackup" | "removeBackup";
+export type DiskStep = "database" | "makeFolder" | "readFolder" | "openToRead" | "copyFile" | "moveAside" | "placeRestored" | "placeCopy" | "removeBackup";

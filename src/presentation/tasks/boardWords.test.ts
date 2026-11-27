@@ -91,7 +91,7 @@ describe("the words for the boards' codes", () => {
   });
 
   it("say where the disk refused, each step in words of its own, the disk's words after", () => {
-    const steps: DiskStep[] = ["database", "makeFolder", "readFolder", "openToRead", "copyFile", "moveAside", "placeRestored", "placeCopy", "placeBackup", "removeBackup"];
+    const steps: DiskStep[] = ["database", "makeFolder", "readFolder", "openToRead", "copyFile", "moveAside", "placeRestored", "placeCopy", "removeBackup"];
     expect(new Set(steps.map(diskStepWords)).size).toBe(steps.length);
     expect(storeErrorWords({ code: "io", step: "moveAside", detail: "/home/tasks/tasks.db: permission denied" })).toBe(
       "the disk refused while moving the task database aside: /home/tasks/tasks.db: permission denied",

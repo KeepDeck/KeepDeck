@@ -103,9 +103,7 @@ export function diskStepWords(step: DiskStep): string {
     case "placeRestored":
       return "putting the restored task database in place";
     case "placeCopy":
-      return "putting the copy taken before a schema step in place";
-    case "placeBackup":
-      return "putting a backup in place";
+      return "putting a copy of the task database in place";
     case "removeBackup":
       return "removing an old backup";
   }
