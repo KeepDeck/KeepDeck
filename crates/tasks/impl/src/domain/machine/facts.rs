@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use keepdeck_fsm::{stay, Next};
 
 use super::reread::{Rereading, Why};
-use super::{meeting_store, settle, Effect, Facts, Held, Stage, State, Store, Writable};
+use super::{settle, Effect, Facts, Held, Stage, State, Store};
 
 /// The store said how it is, and under which generation. A risen
 /// generation is a replaced file: a held board owes it an overlay — every
@@ -24,7 +24,6 @@ pub(super) fn store(state: &State, store: Store, generation: u64) -> Next<State,
     let mut next = state.clone();
     replaced(&mut next, generation);
     next.facts.store = store;
-    next.stage = meeting_store(next.stage, store);
     settle(next, Vec::new())
 }
 
@@ -37,7 +36,7 @@ pub(super) fn learned(state: &mut State, generation: u64) -> bool {
     if !replaced(state, generation) {
         return false;
     }
-    state.facts.store = Store::Ready { writable: Writable::Pending };
+    state.facts.store = Store::Pending;
     true
 }
 
@@ -75,7 +74,7 @@ pub(super) fn workspace(state: &State, teams: Option<BTreeSet<String>>, forgotte
 /// the generation it is owed to and no write is in flight: the board is
 /// read again under it.
 pub(super) fn begin_overlay(held: &mut Held, facts: &Facts) {
-    let writable = facts.store == Store::Ready { writable: Writable::Writable };
+    let writable = facts.store == Store::Ready;
     if held.overlay == Some(facts.generation) && held.reread.is_none() && held.flight.is_none() && writable {
         held.rereads += 1;
         held.reread = Some(Rereading { generation: facts.generation, attempt: held.rereads, why: Why::Overlay });

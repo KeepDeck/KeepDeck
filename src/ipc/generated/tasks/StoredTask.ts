@@ -36,8 +36,8 @@ artifacts: Array<string>, comments: Array<StoredComment>, log: Array<StoredLogEn
 briefs: Array<StoredBrief>,
 /**
  * Read only — what "changed since a rev" is told from; ignored when
- * boards are written whole. The board change that made the task
- * (0: moved in from the files), and the one each comment and each
- * log entry landed in, in their order.
+ * boards are written whole. The board change that made the task (0
+ * for one an earlier build brought in from its files), and the one
+ * each comment and each log entry landed in, in their order.
  */
 createdRev: number, commentRevs: number[], logRevs: number[], };

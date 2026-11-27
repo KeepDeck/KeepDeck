@@ -30,11 +30,10 @@ describe("the words for the boards' codes", () => {
   it("say why a board cannot be read, the world's words carried through", () => {
     expect(loadFaultWords({ kind: "failed", detail: "file is not a database" })).toBe("the board could not be read: file is not a database");
     expect(loadFaultWords({ kind: "inconsistent", detail: "task-3 twice" })).toBe("the board does not hold together in the task database: task-3 twice");
-    expect(loadFaultWords({ kind: "move-failed" })).toBe("the boards could not move into the task database, so no board is read until a move goes through");
   });
 
   it("say why the store takes no write, each condition in words of its own", () => {
-    const conditions: Condition[] = ["damaged", "missing", "too-new", "pending", "failed"];
+    const conditions: Condition[] = ["damaged", "missing", "too-new", "pending"];
     const words = conditions.map(conditionWords);
     expect(new Set(words).size).toBe(conditions.length);
     expect(boardRefusalWords({ kind: "read-only", condition: "pending" })).toBe(
@@ -47,7 +46,7 @@ describe("the words for the boards' codes", () => {
       { kind: "unknown-task", id: "task-9" },
       { kind: "unknown-team", team: "web" },
       { kind: "read-only", condition: "damaged" },
-      { kind: "unreadable", fault: { kind: "move-failed" } },
+      { kind: "unreadable", fault: { kind: "failed", detail: "eio" } },
       { kind: "loading" },
       { kind: "off" },
       { kind: "closing" },
@@ -60,7 +59,7 @@ describe("the words for the boards' codes", () => {
     expect(boardRefusalWords({ kind: "loading" })).toBe("the board is still loading — ask again");
     expect(boardRefusalWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
     expect(boardRefusalWords({ kind: "closing" })).toBe(BEING_CLOSED_WORDS);
-    expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "move-failed" } })).toBe(loadFaultWords({ kind: "move-failed" }));
+    expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "failed", detail: "eio" } })).toContain(loadFaultWords({ kind: "failed", detail: "eio" }));
   });
 
   it("say why what a board holds is not saved, each code in words of its own", () => {

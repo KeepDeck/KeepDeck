@@ -3,4 +3,4 @@
 /**
  * Why a board could not be read whole. The world's words travel as data.
  */
-export type LoadFault = { "kind": "inconsistent", detail: string, } | { "kind": "failed", detail: string, } | { "kind": "move-failed" };
+export type LoadFault = { "kind": "inconsistent", detail: string, } | { "kind": "failed", detail: string, };

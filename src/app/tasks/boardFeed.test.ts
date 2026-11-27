@@ -167,7 +167,7 @@ describe("the subscription (d)", () => {
 });
 
 describe("the store (f)", () => {
-  const writable: Published = { kind: "store", store: { kind: "ready", writable: "writable" } };
+  const writable: Published = { kind: "store", store: { kind: "ready" } };
 
   it("is read only while the boards are on", () => {
     const { feed, send } = subscribed();
@@ -177,7 +177,7 @@ describe("the store (f)", () => {
     expect(feed.store()).toBeNull();
     expect(told).not.toHaveBeenCalled();
     feed.switched(true);
-    expect(feed.store()).toEqual({ kind: "ready", writable: "writable" });
+    expect(feed.store()).toEqual({ kind: "ready" });
     send({ kind: "store", store: { kind: "damaged" } });
     expect(feed.store()).toEqual({ kind: "damaged" });
     expect(told).toHaveBeenCalledTimes(2);
@@ -189,7 +189,7 @@ describe("the store (f)", () => {
 describe("the boards' switch", () => {
   it("says whether the boards are on — off until first turned on, whatever the store says", () => {
     const { feed, send } = subscribed();
-    send({ kind: "store", store: { kind: "ready", writable: "writable" } });
+    send({ kind: "store", store: { kind: "ready" } });
     expect(feed.on()).toBe(false);
     feed.switched(true);
     expect(feed.on()).toBe(true);

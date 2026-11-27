@@ -30,8 +30,6 @@ export function loadFaultWords(fault: LoadFault): string {
       return `the board does not hold together in the task database: ${fault.detail}`;
     case "failed":
       return `the board could not be read: ${fault.detail}`;
-    case "move-failed":
-      return "the boards could not move into the task database, so no board is read until a move goes through";
   }
 }
 
@@ -46,8 +44,6 @@ export function conditionWords(condition: Condition): string {
       return "a newer KeepDeck wrote the task database";
     case "pending":
       return "the task database has not said yet whether it takes writes — try again in a moment";
-    case "failed":
-      return "the boards could not move into the task database";
   }
 }
 

@@ -82,8 +82,8 @@ fn lastingly_read_only(facts: &Facts) -> bool {
 }
 
 /// Whether a retiring board waits out a write refused by a store that takes
-/// none now: while its boards are moving in, or while its facts still say
-/// it takes them, the pause tries again; once they say it lastingly takes
+/// none now: while the store has not said, or while its facts still say it
+/// takes them, the pause tries again; once they say it lastingly takes
 /// none, the board gives up.
 pub(super) fn waits_out(fault: &Fault, facts: &Facts) -> bool {
     fault.code == NotSaved::ReadOnly && !lastingly_read_only(facts)

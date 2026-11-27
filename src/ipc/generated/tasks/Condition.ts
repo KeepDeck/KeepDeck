@@ -3,4 +3,4 @@
 /**
  * Why the store takes no write now.
  */
-export type Condition = "damaged" | "missing" | "too-new" | "pending" | "failed";
+export type Condition = "damaged" | "missing" | "too-new" | "pending";

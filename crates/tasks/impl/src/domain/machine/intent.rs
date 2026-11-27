@@ -84,10 +84,8 @@ pub enum Condition {
     Damaged,
     Missing,
     TooNew,
-    /// A recovered file whose boards are still being moved in.
+    /// The store has not said yet whether its file takes writes.
     Pending,
-    /// The boards' move into a recovered file failed.
-    Failed,
 }
 
 /// Why a board could not be read whole. The world's words travel as data.
@@ -99,9 +97,6 @@ pub enum LoadFault {
     Inconsistent { detail: String },
     /// The store could not read it.
     Failed { detail: String },
-    /// The boards' move into the store failed: nothing is read from it until
-    /// a move goes through, since what it holds was never verified.
-    MoveFailed,
 }
 
 /// An intent decided: the board it leaves, the tasks it touched as they now

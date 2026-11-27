@@ -22,9 +22,10 @@ describe("the ladder over what the board publishes", () => {
     expect(tasksLadderOf({ ...top, view: at({ kind: "loading" }), refused: null })).toEqual({ kind: "loading" });
   });
 
-  it("says why a board cannot be read and shows none, a failed move among them", () => {
-    const failed = tasksLadderOf({ ...top, view: at({ kind: "unreadable", fault: { kind: "move-failed" } }), refused: null });
-    expect(failed).toEqual({ kind: "refusal", message: loadFaultWords({ kind: "move-failed" }) });
+  it("says why a board cannot be read and shows none", () => {
+    const fault = { kind: "inconsistent" as const, detail: "task-3 twice" };
+    const failed = tasksLadderOf({ ...top, view: at({ kind: "unreadable", fault }), refused: null });
+    expect(failed).toEqual({ kind: "refusal", message: loadFaultWords(fault) });
     expect(tasksLadderOf({ ...top, view: at({ kind: "forgetting" }), refused: null }).kind).toBe("refusal");
   });
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::domain::create::NewTask;
-use crate::domain::machine::{Intent, Op, Store as Standing, Writable};
+use crate::domain::machine::{Intent, Op, Store as Standing};
 use crate::domain::model::Actor;
 use crate::infrastructure::base::testing::{base, Claims, Open};
 use crate::infrastructure::board::hub::Channel;
@@ -416,7 +416,7 @@ async fn a_board_starts_on_the_store_s_latest_facts_and_hears_each_change_after(
     let first = before.asks.machine().state().borrow().value.facts.clone();
     assert_eq!((first.store, first.generation), (Standing::Damaged, 1));
     world.base.start_empty(5).unwrap();
-    let writable = Standing::Ready { writable: Writable::Writable };
+    let writable = Standing::Ready;
     let mut states = before.asks.machine().state();
     let heard = states.wait_for(|at| at.value.facts.generation == 2).await.unwrap().value.facts.store;
     assert_eq!(heard, writable, "the replacement reached the board started before it");

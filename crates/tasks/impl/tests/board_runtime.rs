@@ -114,7 +114,7 @@ type Commands = request::Requester<State, Event, CommandId, Forgot>;
 /// first and writable.
 fn started(fake: Arc<Fake>, start: Start) -> (Requester, Commands) {
     let (replies, commands) = (PendingReplies::default(), PendingCommands::default());
-    let facts = Facts { store: Store::Ready { writable: Writable::Writable }, generation: 1, teams: None, forgotten: false };
+    let facts = Facts { store: Store::Ready, generation: 1, teams: None, forgotten: false };
     let handler = Handler::new("ws-1", fake, replies.clone(), commands.clone());
     let machine = Runtime::start(State::start(start, "ws-1", 1, "run-1", facts), update, work, handler);
     (Requester::new(machine.clone(), replies, AskId), Commands::new(machine, commands, CommandId))
@@ -254,7 +254,7 @@ async fn a_write_refused_for_a_replaced_file_is_written_whole_over_the_new_one()
     let asked = ask_comment(&board, "kept");
     written(heard.recv().await);
     // The new file takes writes: the board reads it and writes all it holds.
-    board.send(Event::StoreFacts { store: Store::Ready { writable: Writable::Writable }, generation: 2 });
+    board.send(Event::StoreFacts { store: Store::Ready, generation: 2 });
     assert_eq!(heard.recv().await, Some(Call::Load(2)));
     let over = written(heard.recv().await);
     assert_eq!((over.generation, over.board.as_str(), over.expected_rev), (2, over.id.as_str(), 0), "a new board in the new file");

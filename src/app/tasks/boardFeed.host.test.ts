@@ -119,7 +119,7 @@ describe("the boards' feed, on the host", () => {
     fed.feed.switched(true);
     fed = await fresh(host(), ws.id, fed, "the board held again", (view) => tasks(view).length === 1);
     expect(fed.feed.view(ws.id)?.life).toBeGreaterThan(life);
-    expect(fed.feed.store()).toEqual({ kind: "ready", writable: "writable" });
+    expect(fed.feed.store()).toEqual({ kind: "ready" });
 
     // The app launched again: a new page is shown the board as it was left.
     deck.dispose();

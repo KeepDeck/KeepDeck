@@ -195,9 +195,9 @@ fn the_generation_goes_on_across_a_reopen_and_never_back() {
 #[test]
 fn a_store_says_it_takes_writes_once_it_is_open_and_not_before() {
     let (_dir, base, _) = base();
-    assert_eq!(base.facts().borrow().store, Standing::Ready { writable: Writable::Pending }, "not said yet");
+    assert_eq!(base.facts().borrow().store, Standing::Pending, "not said yet");
     base.enable().unwrap();
-    assert_eq!(base.facts().borrow().store, Standing::Ready { writable: Writable::Writable }, "a fresh database is the source at once");
+    assert_eq!(base.facts().borrow().store, Standing::Ready, "a fresh database is the source at once");
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_start_over_is_the_source_at_once_under_its_own_generation() {
     assert_eq!(base.facts().borrow().store, Standing::Damaged);
     base.start_empty(5).unwrap();
     let facts = base.facts().borrow().clone();
-    assert_eq!((facts.store, facts.generation), (Standing::Ready { writable: Writable::Writable }, 2));
+    assert_eq!((facts.store, facts.generation), (Standing::Ready, 2));
     assert!(base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r1", "ws-1"), 2).is_ok(), "written at once");
 }
 

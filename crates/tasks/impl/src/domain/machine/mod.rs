@@ -33,28 +33,19 @@ pub use write::{Fault, Flight, NotSaved, Phase, Saving, WriteOutcome, WriteRefus
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AskId(pub u64);
 
-/// Whether the store takes writes for the generation it is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "tasks/")]
-pub enum Writable {
-    /// The store has not said yet: before its first fact, or for a newer
-    /// file a board learned of from an answer before that file's fact came.
-    /// Short — the fact is sent in the same step that changes the file —
-    /// so a load waits for it, a write already taken is held, and a new
-    /// intent is refused read-only, as while a board loads.
-    Pending,
-    Writable,
-    /// Moving them in failed.
-    Failed,
-}
-
-/// The store as the board last heard of it.
+/// The store as the board last heard of it, for the file it is at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum Store {
-    Ready { writable: Writable },
+    /// It has not said yet: before its first fact, or for a newer file a
+    /// board learned of from an answer before that file's fact came — which
+    /// may be ready or not. Short, since the fact is sent in the same step
+    /// that changes the file: a load waits for it, a write already taken is
+    /// held, and a new intent is refused read-only, as while a board loads.
+    Pending,
+    /// Open: it takes writes.
+    Ready,
     Damaged,
     Missing,
     TooNew,
@@ -64,9 +55,8 @@ impl Store {
     /// Why nothing can be written now, or nothing when it can.
     fn read_only(self) -> Option<Condition> {
         match self {
-            Store::Ready { writable: Writable::Writable } => None,
-            Store::Ready { writable: Writable::Pending } => Some(Condition::Pending),
-            Store::Ready { writable: Writable::Failed } => Some(Condition::Failed),
+            Store::Ready => None,
+            Store::Pending => Some(Condition::Pending),
             Store::Damaged => Some(Condition::Damaged),
             Store::Missing => Some(Condition::Missing),
             Store::TooNew => Some(Condition::TooNew),
@@ -74,12 +64,11 @@ impl Store {
     }
 
     /// What a board not yet read may do with the store: a load goes to a
-    /// store that said it takes writes, and waits while it has not said.
+    /// store that is ready, and waits while it has not said.
     fn readable(self) -> Readable {
         match self {
-            Store::Ready { writable: Writable::Writable } => Readable::Read,
-            Store::Ready { writable: Writable::Pending } => Readable::Wait,
-            Store::Ready { writable: Writable::Failed } => Readable::Refuse,
+            Store::Ready => Readable::Read,
+            Store::Pending => Readable::Wait,
             Store::Damaged | Store::Missing | Store::TooNew => Readable::Once,
         }
     }
@@ -95,22 +84,6 @@ enum Readable {
     Once,
     /// It has not said yet: nothing is read until it has.
     Wait,
-    /// Moving them in failed: nothing is read — the board is unreadable for
-    /// it, every ask refused at once.
-    Refuse,
-}
-
-/// `stage` as the store now meets it: a board not yet read under a failed
-/// move is unreadable for it, and one unreadable for it is to be read again
-/// once a move is under way or through.
-fn meeting_store(stage: Stage, store: Store) -> Stage {
-    match (stage, store.readable()) {
-        (Stage::Loading { attempt }, Readable::Refuse) => Stage::Unreadable { fault: LoadFault::MoveFailed, attempt, reading: false },
-        (Stage::Unreadable { fault: LoadFault::MoveFailed, attempt, .. }, Readable::Read | Readable::Once | Readable::Wait) => {
-            Stage::Loading { attempt: attempt + 1 }
-        }
-        (stage, _) => stage,
-    }
 }
 
 /// The last value of each fact the board follows (§3, §10): read at the
@@ -323,7 +296,7 @@ impl State {
         let stage = match start {
             Start::Forget => Stage::Forgetting(Box::new(forget::started(Vec::new()))),
             Start::Open if facts.forgotten => Stage::Done { why: Ended::Forgotten },
-            Start::Open => meeting_store(Stage::Loading { attempt: 0 }, facts.store),
+            Start::Open => Stage::Loading { attempt: 0 },
         };
         State { ws: ws.into(), life, run: run.into(), facts, stage, writes: 0, notices: Vec::new() }
     }
@@ -500,7 +473,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
     match &state.stage {
         Stage::Loading { attempt } => match state.facts.store.readable() {
             Readable::Read | Readable::Once => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
-            Readable::Wait | Readable::Refuse => Owed::nothing(),
+            Readable::Wait => Owed::nothing(),
         },
         Stage::Ready(held) => write::owed(held, true, Owed::nothing()),
         // Once its last step is owed, a retiring board owes nothing else: a
@@ -525,10 +498,9 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             (None, None) => Owed::nothing().run(Effect::Drop { generation: state.facts.generation, attempt: forgetting.attempt }),
         },
         // A board the store could not read is read again after the pause,
-        // while the store's boards have moved in — a read begun goes to its
-        // end whatever the store says meanwhile; one whose rows do not hold
-        // together, or whose store is not ready, waits for a new file, and
-        // one unreadable for a failed move waits for a move.
+        // while the store is ready — a read begun goes to its end whatever
+        // the store says meanwhile; one whose rows do not hold together, or
+        // whose store is not ready, waits for a new file.
         Stage::Unreadable { fault: LoadFault::Failed { .. }, attempt, reading: true } => {
             Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt })
         }
@@ -659,8 +631,7 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
 }
 
 /// The pause after the load `attempt` the store could not make is over: the
-/// board is read again, its stage kept — while the store's boards have
-/// moved in.
+/// board is read again, its stage kept — while the store is ready.
 fn on_load_due(state: &State, attempt: u32) -> Next<State, Effect> {
     match &state.stage {
         Stage::Unreadable { fault: fault @ LoadFault::Failed { .. }, attempt: now, reading: false }

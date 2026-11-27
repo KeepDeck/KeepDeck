@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use crate::domain::machine::{Deleted, Store as Standing, Writable};
+use crate::domain::machine::{Deleted, Store as Standing};
 use crate::infrastructure::store::{self as db, Applied, ChangeSet, Store, StoreError, StoreStatus, StoredBoard};
 pub use ports::{Claim, ClaimRefusal, ClaimStep, Claimed, Fence, Writer};
 
@@ -142,7 +142,7 @@ impl Base {
         let state = State { on: None, last: Weak::new(), closed: None, generation: 1 };
         // Until the first publish the store has not said whether its file
         // takes writes.
-        let facts = watch::Sender::new(BaseFacts { store: Standing::Ready { writable: Writable::Pending }, generation: 1 });
+        let facts = watch::Sender::new(BaseFacts { store: Standing::Pending, generation: 1 });
         Base(Arc::new(Inner { root: root.into(), claim, state: Mutex::new(state), claiming: Mutex::new(()), facts }))
     }
 
@@ -393,7 +393,7 @@ fn publish(inner: &Inner, store: &mut Store) {
         Some(StoreError::Missing { .. }) => Standing::Missing,
         Some(StoreError::SchemaTooNew { .. }) => Standing::TooNew,
         Some(_) => Standing::Damaged,
-        None => Standing::Ready { writable: Writable::Writable },
+        None => Standing::Ready,
     };
     let now = BaseFacts { store: standing, generation: state.generation };
     inner.facts.send_if_modified(|facts| {

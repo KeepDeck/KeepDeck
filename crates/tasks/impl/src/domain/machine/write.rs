@@ -108,7 +108,7 @@ pub enum NotSaved {
     /// The board read back does not hold together.
     Unreadable(LoadFault),
     /// The store takes no write now: damaged, missing, written by a newer
-    /// build, or its boards not moved in yet. Its facts say which.
+    /// build, or not said yet. Its facts say which.
     ReadOnly,
     /// The store refused the write as malformed — a broken invariant; the
     /// world's words as data.

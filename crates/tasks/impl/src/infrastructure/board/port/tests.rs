@@ -7,7 +7,7 @@ use keepdeck_fsm_runtime::Runtime;
 
 use super::*;
 use crate::domain::create::NewTask;
-use crate::domain::machine::{update, work, Answer, AskId, Event, Facts, Intent, Op, Stage, Start, State, Store, Writable};
+use crate::domain::machine::{update, work, Answer, AskId, Event, Facts, Intent, Op, Stage, Start, State, Store};
 use crate::domain::model::Actor;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
@@ -27,7 +27,7 @@ fn on(base: &Base) {
 
 /// A board of `ws-1` in its `life`, through a port over `base`.
 fn board(base: &Base, life: u64) -> Requester {
-    let facts = Facts { store: Store::Ready { writable: Writable::Writable }, generation: base.generation(), teams: None, forgotten: false };
+    let facts = Facts { store: Store::Ready, generation: base.generation(), teams: None, forgotten: false };
     let replies = PendingReplies::default();
     let port = Arc::new(opened(base, Arc::new(Open)));
     let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
