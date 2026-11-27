@@ -173,7 +173,8 @@ mod tests {
         assert_eq!(store.apply(&gate, &gone_writer, &new_board("r1", "ws-1", None)), Err(StoreError::Forgotten));
         assert_eq!(store.apply(&gate, &lead, &new_board("r2", "ws-gone", None)), Err(StoreError::Forgotten));
         assert_eq!(store.apply(&gate, &lead, &new_board("r3", "ws-1", Some("team-gone"))), Err(StoreError::Forgotten));
-        assert_eq!(store.with_db(|db| db.load_all()).unwrap(), vec![], "nothing landed");
+        let landed = store.with_db(|db| Ok((db.load_workspace("ws-1")?, db.load_workspace("ws-gone")?))).unwrap();
+        assert_eq!(landed, (None, None), "nothing landed");
         assert!(store.apply(&gate, &lead, &new_board("r4", "ws-1", Some("team-a"))).is_ok());
     }
 

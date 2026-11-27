@@ -80,13 +80,40 @@ fn board_change(board: &str, expected_rev: i64, next_id: i64, tasks: Vec<TaskWri
     }
 }
 
-/// A store whose boards have moved: one board `b1` of workspace `ws-1` with
-/// task-1 and task-2.
+/// A store holding one board `b1` of workspace `ws-1` with task-1 and
+/// task-2, written by the change that made them (request `seed`): the
+/// board stands at rev 1.
 fn active_store(root: &Path) -> Store {
     let mut store = Store::open(root).unwrap();
-    store.import(&[board("b1", Some("ws-1"), vec![task("u1", "task-1"), task("u2", "task-2")])], &[]).unwrap();
+    store.import(&[], &[]).unwrap();
     store.activate_migration().unwrap();
+    seed(&mut store, &[board("b1", Some("ws-1"), vec![task("u1", "task-1"), task("u2", "task-2")])]);
     store
+}
+
+/// `boards` written into `store` the way any change is, each new board in
+/// its own: its tasks in order under their keys, its links, its counter.
+fn seed(store: &mut Store, boards: &[StoredBoard]) {
+    for (n, b) in boards.iter().enumerate() {
+        let tasks = b
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(pos, t)| TaskWrite {
+                key: Some(t.key.clone()),
+                labels: Some(t.labels.clone()),
+                artifacts: Some(t.artifacts.clone()),
+                comments: t.comments.clone(),
+                log: t.log.clone(),
+                briefs: t.briefs.clone(),
+                ..write_of(t, pos as i64)
+            })
+            .collect();
+        let mut made = board_change(&b.board, 0, b.next_id, tasks);
+        made.workspace = b.workspace.clone();
+        made.relations_put = b.relations.clone();
+        store.apply(&change(&format!("seed-{n}"), vec![made])).unwrap();
+    }
 }
 
 /// What the ticker does: decide under the lock, copy outside it, record.
@@ -289,23 +316,23 @@ fn a_task_keeps_what_it_is_and_has_one_epic_at_most() {
     let mut epic = write_of(&task("u3", "task-3"), 2);
     epic.kind = "epic".into();
     epic.key = Some("task-3".into());
-    store.apply(&change("r1", vec![board_change("b1", 0, 4, vec![epic.clone()])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 4, vec![epic.clone()])])).unwrap();
     assert_eq!(store.load("b1").unwrap().tasks[2].kind, "epic");
     // A second epic, and a link under it from the same task.
     let mut other = write_of(&task("u4", "task-4"), 3);
     other.kind = "epic".into();
     other.key = Some("task-4".into());
     let under = |to: &str| StoredRelation { kind: "child-of".into(), from: "u1".into(), to: to.into(), at: 5, by: None };
-    let mut c = board_change("b1", 1, 5, vec![other]);
+    let mut c = board_change("b1", 2, 5, vec![other]);
     c.relations_put = vec![under("u3")];
     store.apply(&change("r2", vec![c])).unwrap();
-    let mut c = board_change("b1", 2, 5, vec![]);
+    let mut c = board_change("b1", 3, 5, vec![]);
     c.relations_put = vec![under("u4")];
     let second = store.apply(&change("r3", vec![c]));
     assert!(matches!(second, Err(StoreError::Constraint { .. })), "{second:?}");
     assert_eq!(store.load("b1").unwrap().relations, vec![under("u3")]);
     // Moved under the other epic in one change: the old link goes, the new lands.
-    let mut c = board_change("b1", 2, 5, vec![]);
+    let mut c = board_change("b1", 3, 5, vec![]);
     c.relations_removed = vec![RelationKey { kind: "child-of".into(), from: "u1".into(), to: "u3".into() }];
     c.relations_put = vec![under("u4")];
     store.apply(&change("r4", vec![c])).unwrap();
@@ -385,14 +412,21 @@ fn round_trips_every_part_of_a_board() {
     t.log = vec![StoredLogEntry { seq: 0, at: 6, author: "lead".into(), field: "status".into(), was: Some("todo".into()), now: Some("review".into()) }];
     t.briefs = vec![StoredBrief { v: 1, body: "old brief".into() }];
     t.body_v = 2;
-    t.old_keys = vec![StoredKey { board: "b0".into(), id: "task-9".into() }];
     let mut b = board("b1", Some("ws-1"), vec![task("u2", "task-2"), t]);
     b.relations = vec![StoredRelation { kind: "blocks".into(), from: "u2".into(), to: "u1".into(), at: 7, by: None }];
-    store.import(&[b.clone()], &[]).unwrap();
-    // Read back with the change each row landed in: moved in, so 0.
+    store.import(&[], &[]).unwrap();
+    store.activate_migration().unwrap();
+    seed(&mut store, std::slice::from_ref(&b));
+    // Read back with the change each row landed in: the one that made it.
     let mut expected = b;
-    expected.tasks[1].comment_revs = vec![0];
-    expected.tasks[1].log_revs = vec![0];
+    expected.rev = 1;
+    expected.receipt = Some("seed-0".into());
+    for task in &mut expected.tasks {
+        task.rev = 1;
+        task.created_rev = 1;
+    }
+    expected.tasks[1].comment_revs = vec![1];
+    expected.tasks[1].log_revs = vec![1];
     assert_eq!(store.load("b1").unwrap(), expected);
 }
 
@@ -403,22 +437,22 @@ fn every_task_comment_and_log_entry_says_the_change_it_landed_in() {
     let t = store.load("b1").unwrap().tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), body: "one".into() }];
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![w.clone()])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![w.clone()])])).unwrap();
     // Sent again with one more: the first keeps its change, the new one gets this.
     w.comments.push(StoredComment { n: 2, at: 3, author: "lead".into(), body: "two".into() });
     w.log = vec![StoredLogEntry { seq: 0, at: 3, author: "lead".into(), field: "status".into(), was: None, now: None }];
     let mut fresh = write_of(&task("u3", "task-3"), 2);
     fresh.key = Some("task-3".into());
-    store.apply(&change("r2", vec![board_change("b1", 1, 4, vec![w, fresh])])).unwrap();
+    store.apply(&change("r2", vec![board_change("b1", 2, 4, vec![w, fresh])])).unwrap();
     let b1 = store.load("b1").unwrap();
-    assert_eq!((b1.tasks[0].comment_revs.clone(), b1.tasks[0].log_revs.clone()), (vec![1, 2], vec![2]));
-    // Made before the move: 0; made by a change: that change, kept after.
-    assert_eq!(b1.tasks[0].created_rev, 0);
-    assert_eq!(b1.tasks[2].created_rev, 2);
+    assert_eq!((b1.tasks[0].comment_revs.clone(), b1.tasks[0].log_revs.clone()), (vec![2, 3], vec![3]));
+    // Each task says the change that made it, kept after.
+    assert_eq!(b1.tasks[0].created_rev, 1);
+    assert_eq!(b1.tasks[2].created_rev, 3);
     let mut again = write_of(&b1.tasks[2], 2);
     again.title = "renamed".into();
-    store.apply(&change("r3", vec![board_change("b1", 2, 4, vec![again])])).unwrap();
-    assert_eq!(store.load("b1").unwrap().tasks[2].created_rev, 2);
+    store.apply(&change("r3", vec![board_change("b1", 3, 4, vec![again])])).unwrap();
+    assert_eq!(store.load("b1").unwrap().tasks[2].created_rev, 3);
 }
 
 #[test]
@@ -429,15 +463,15 @@ fn applies_a_change_and_bumps_the_rev() {
     t.status = "in-progress".into();
     let mut w = write_of(&t, 0);
     w.log = vec![StoredLogEntry { seq: 0, at: 9, author: "impl-1".into(), field: "status".into(), was: Some("todo".into()), now: Some("in-progress".into()) }];
-    let applied = store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![w])])).unwrap();
-    assert_eq!(applied, Applied::Applied { revs: vec![BoardRev { board: "b1".into(), rev: 1 }] });
+    let applied = store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![w])])).unwrap();
+    assert_eq!(applied, Applied::Applied { revs: vec![BoardRev { board: "b1".into(), rev: 2 }] });
     let loaded = store.load("b1").unwrap();
-    assert_eq!(loaded.rev, 1);
+    assert_eq!(loaded.rev, 2);
     assert_eq!(loaded.tasks[0].status, "in-progress");
-    assert_eq!(loaded.tasks[0].rev, 1);
+    assert_eq!(loaded.tasks[0].rev, 2);
     assert_eq!(loaded.tasks[0].log.len(), 1);
     // The untouched task keeps its rev: `since` reads from it.
-    assert_eq!(loaded.tasks[1].rev, 0);
+    assert_eq!(loaded.tasks[1].rev, 1);
 }
 
 #[test]
@@ -447,11 +481,11 @@ fn a_request_sent_again_is_answered_not_applied_twice() {
     let t = store.load("b1").unwrap().tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.comments = vec![StoredComment { n: 1, at: 9, author: "impl-1".into(), body: "done".into() }];
-    let first = change("r1", vec![board_change("b1", 0, 3, vec![w])]);
+    let first = change("r1", vec![board_change("b1", 1, 3, vec![w])]);
     store.apply(&first).unwrap();
     let again = store.apply(&first).unwrap();
-    assert_eq!(again, Applied::AlreadyApplied { revs: vec![BoardRev { board: "b1".into(), rev: 1 }] });
-    assert_eq!(rev_of(&mut store, "b1"), 1);
+    assert_eq!(again, Applied::AlreadyApplied { revs: vec![BoardRev { board: "b1".into(), rev: 2 }] });
+    assert_eq!(rev_of(&mut store, "b1"), 2);
     assert_eq!(store.load("b1").unwrap().tasks[0].comments.len(), 1);
     // The same id with other content is no repeat: refused, not answered.
     let mut other = first.clone();
@@ -464,10 +498,10 @@ fn a_request_sent_again_is_answered_not_applied_twice() {
 fn a_change_against_another_rev_is_a_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
-    // A different request computed against rev 0 is not "already applied".
-    let stale = store.apply(&change("r2", vec![board_change("b1", 0, 3, vec![])]));
-    assert_eq!(stale, Err(StoreError::Conflict { board: "b1".into(), rev: 1 }));
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
+    // A different request computed against rev 1 is not "already applied".
+    let stale = store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![])]));
+    assert_eq!(stale, Err(StoreError::Conflict { board: "b1".into(), rev: 2 }));
 }
 
 /// A write sent again after its answer was lost, once the request table has
@@ -478,17 +512,17 @@ fn a_board_keeps_the_id_of_the_last_request_applied_to_it_as_its_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
     let receipt = |store: &mut Store, b: &str| store.load(b).unwrap().receipt;
-    assert_eq!(receipt(&mut store, "b1"), None, "no request has written it yet");
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    assert_eq!(receipt(&mut store, "b1").as_deref(), Some("seed-0"), "the change that made it");
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
     assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r1"));
 
     // A repeat is answered, not applied; a write refused lands nothing.
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
-    assert!(matches!(store.apply(&change("r2", vec![board_change("b1", 0, 3, vec![])])), Err(StoreError::Conflict { .. })));
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
+    assert!(matches!(store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![])])), Err(StoreError::Conflict { .. })));
     assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r1"));
 
     // Every board a change lands on carries it, one it makes too.
-    store.apply(&change("r3", vec![board_change("b1", 1, 3, vec![]), board_change("b2", 0, 1, vec![])])).unwrap();
+    store.apply(&change("r3", vec![board_change("b1", 2, 3, vec![]), board_change("b2", 0, 1, vec![])])).unwrap();
     assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r3"));
     assert_eq!(receipt(&mut store, "b2").as_deref(), Some("r3"));
 
@@ -496,7 +530,7 @@ fn a_board_keeps_the_id_of_the_last_request_applied_to_it_as_its_receipt() {
     for n in 0..501 {
         store.apply(&change(&format!("f{n}"), vec![board_change("b2", n + 1, 1, vec![])])).unwrap();
     }
-    let sent_again = store.apply(&change("r3", vec![board_change("b1", 1, 3, vec![]), board_change("b2", 0, 1, vec![])]));
+    let sent_again = store.apply(&change("r3", vec![board_change("b1", 2, 3, vec![]), board_change("b2", 0, 1, vec![])]));
     assert!(matches!(sent_again, Err(StoreError::Conflict { .. })), "the id is forgotten: {sent_again:?}");
     assert_eq!(receipt(&mut store, "b1").as_deref(), Some("r3"));
     assert_eq!(receipt(&mut store, "b2").as_deref(), Some("f500"));
@@ -514,7 +548,7 @@ fn a_board_written_before_the_store_kept_receipts_reads_with_none() {
 fn the_counter_never_goes_back() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let back = store.apply(&change("r1", vec![board_change("b1", 0, 2, vec![])]));
+    let back = store.apply(&change("r1", vec![board_change("b1", 1, 2, vec![])]));
     assert!(matches!(back, Err(StoreError::Constraint { .. })), "{back:?}");
 }
 
@@ -526,21 +560,21 @@ fn history_is_appended_never_rewritten() {
     let c1 = StoredComment { n: 1, at: 9, author: "impl-1".into(), body: "done".into() };
     let mut w = write_of(&t, 0);
     w.comments = vec![c1.clone()];
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![w.clone()])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![w.clone()])])).unwrap();
     // The same comment sent again with a new one: no change to the first.
     let c2 = StoredComment { n: 2, at: 10, author: "lead".into(), body: "ok".into() };
     w.comments = vec![c1.clone(), c2];
-    store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![w.clone()])])).unwrap();
+    store.apply(&change("r2", vec![board_change("b1", 2, 3, vec![w.clone()])])).unwrap();
     assert_eq!(store.load("b1").unwrap().tasks[0].comments.len(), 2);
     // Stored comment 1 sent with other words: refused, nothing of r3 lands.
     w.comments = vec![StoredComment { body: "rewritten".into(), ..c1 }];
-    let rewrite = store.apply(&change("r3", vec![board_change("b1", 2, 3, vec![w.clone()])]));
+    let rewrite = store.apply(&change("r3", vec![board_change("b1", 3, 3, vec![w.clone()])]));
     assert!(matches!(rewrite, Err(StoreError::Constraint { .. })), "{rewrite:?}");
-    assert_eq!(rev_of(&mut store, "b1"), 2);
+    assert_eq!(rev_of(&mut store, "b1"), 3);
     // A log entry past the end leaves a gap: refused.
     w.comments = vec![];
     w.log = vec![StoredLogEntry { seq: 3, at: 1, author: "lead".into(), field: "status".into(), was: None, now: None }];
-    let gap = store.apply(&change("r4", vec![board_change("b1", 2, 3, vec![w])]));
+    let gap = store.apply(&change("r4", vec![board_change("b1", 3, 3, vec![w])]));
     assert!(matches!(gap, Err(StoreError::Constraint { .. })), "{gap:?}");
 }
 
@@ -554,7 +588,7 @@ fn a_number_is_never_handed_out_twice_and_a_move_keeps_the_old_address() {
     moved.key = Some("task-1".into());
     let mut to = board_change("b2", 0, 2, vec![moved]);
     to.workspace = Some("ws-2".into());
-    store.apply(&change("r1", vec![to, board_change("b1", 0, 3, vec![])])).unwrap();
+    store.apply(&change("r1", vec![to, board_change("b1", 1, 3, vec![])])).unwrap();
     let b2 = store.load("b2").unwrap();
     assert_eq!(b2.tasks[0].key, "task-1");
     assert_eq!(b2.tasks[0].old_keys, vec![StoredKey { board: "b1".into(), id: "task-2".into() }]);
@@ -562,7 +596,7 @@ fn a_number_is_never_handed_out_twice_and_a_move_keeps_the_old_address() {
     // b1 can never give task-2 to anyone else.
     let mut fresh = write_of(&task("u9", "task-2"), 1);
     fresh.key = Some("task-2".into());
-    let reuse = store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![fresh])]));
+    let reuse = store.apply(&change("r2", vec![board_change("b1", 2, 3, vec![fresh])]));
     assert!(matches!(reuse, Err(StoreError::Constraint { .. })), "{reuse:?}");
 }
 
@@ -578,7 +612,7 @@ fn a_task_leaves_its_board_only_in_a_change_that_names_that_board() {
     let silent = store.apply(&change("r1", vec![to]));
     assert!(matches!(silent, Err(StoreError::Constraint { .. })), "{silent:?}");
     assert_eq!(store.load("b1").unwrap().tasks.len(), 2);
-    assert_eq!(rev_of(&mut store, "b1"), 0);
+    assert_eq!(rev_of(&mut store, "b1"), 1);
 }
 
 #[test]
@@ -586,8 +620,9 @@ fn one_board_that_does_not_hold_together_leaves_the_others_and_the_backups_worki
     use diesel::prelude::*;
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    store.import(&[board("b1", Some("ws-1"), vec![task("u1", "task-1")]), board("b2", Some("ws-2"), vec![task("u2", "task-1")])], &[]).unwrap();
+    store.import(&[], &[]).unwrap();
     store.activate_migration().unwrap();
+    seed(&mut store, &[board("b1", Some("ws-1"), vec![task("u1", "task-1")]), board("b2", Some("ws-2"), vec![task("u2", "task-1")])]);
     drop(store);
     let mut conn = diesel::SqliteConnection::establish(&dir.path().join("tasks.db").to_string_lossy()).unwrap();
     diesel::sql_query("DELETE FROM task_keys WHERE uid = 'u1'").execute(&mut conn).unwrap();
@@ -596,7 +631,7 @@ fn one_board_that_does_not_hold_together_leaves_the_others_and_the_backups_worki
     assert!(matches!(store.load("b1"), Err(StoreError::Inconsistent { board, .. }) if board == "b1"));
     // The database is sound: the other board reads and writes, backups go on.
     assert_eq!(store.load("b2").unwrap().tasks.len(), 1);
-    store.apply(&change("r1", vec![board_change("b2", 0, 2, vec![])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b2", 1, 2, vec![])])).unwrap();
     assert!(matches!(store.status().unwrap(), StoreStatus::Ready { .. }));
     assert!(backup_if_due(&mut store, 1).unwrap().is_some());
 }
@@ -613,7 +648,7 @@ fn a_change_over_several_boards_lands_whole_or_not_at_all() {
     a.key = Some("task-1".into());
     let mut b = write_of(&task("u8", "task-2"), 0);
     b.key = Some("task-2".into());
-    let bad = store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![ok]), board_change("b2", 0, 3, vec![a, b])]));
+    let bad = store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![ok]), board_change("b2", 0, 3, vec![a, b])]));
     assert!(matches!(bad, Err(StoreError::Constraint { .. })), "{bad:?}");
     assert_eq!(store.load("b1").unwrap().tasks[0].title, "Task task-1");
     assert!(store.load("b2").is_err());
@@ -624,16 +659,16 @@ fn links_carry_their_metadata_and_a_dangling_one_stays_with_its_live_end() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
     let put = |at: i64, by: Option<&str>| StoredRelation { kind: "blocks".into(), from: "u1".into(), to: "u2".into(), at, by: by.map(Into::into) };
-    let mut c = board_change("b1", 0, 3, vec![]);
+    let mut c = board_change("b1", 1, 3, vec![]);
     c.relations_put = vec![put(5, Some("lead"))];
     store.apply(&change("r1", vec![c])).unwrap();
     // The same link put again with new metadata (removed and re-added).
-    let mut c = board_change("b1", 1, 3, vec![]);
+    let mut c = board_change("b1", 2, 3, vec![]);
     c.relations_put = vec![put(9, None)];
     store.apply(&change("r2", vec![c])).unwrap();
     assert_eq!(store.load("b1").unwrap().relations, vec![put(9, None)]);
     // A link of an unknown kind whose `from` end left: still read with its `to` end's board.
-    let mut c = board_change("b1", 2, 3, vec![]);
+    let mut c = board_change("b1", 3, 3, vec![]);
     c.relations_put = vec![StoredRelation { kind: "future-kind".into(), from: "gone".into(), to: "u1".into(), at: 1, by: None }];
     c.relations_removed = vec![RelationKey { kind: "blocks".into(), from: "u1".into(), to: "u2".into() }];
     store.apply(&change("r3", vec![c])).unwrap();
@@ -650,13 +685,13 @@ fn labels_are_a_set_and_artifacts_keep_their_order() {
     let mut w = write_of(&t, 0);
     w.labels = Some(vec!["b".into(), "a".into()]);
     w.artifacts = Some(vec!["second".into(), "first".into()]);
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![w.clone()])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![w.clone()])])).unwrap();
     let loaded = store.load("b1").unwrap().tasks[0].clone();
     assert_eq!(loaded.labels, vec!["a".to_string(), "b".to_string()]);
     assert_eq!(loaded.artifacts, vec!["second".to_string(), "first".to_string()]);
     // A pure reorder is a change.
     w.artifacts = Some(vec!["first".into(), "second".into()]);
-    store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![w])])).unwrap();
+    store.apply(&change("r2", vec![board_change("b1", 2, 3, vec![w])])).unwrap();
     assert_eq!(store.load("b1").unwrap().tasks[0].artifacts, vec!["first".to_string(), "second".to_string()]);
 }
 
@@ -664,7 +699,7 @@ fn labels_are_a_set_and_artifacts_keep_their_order() {
 fn a_removed_task_takes_its_own_rows_and_its_search() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let mut c = board_change("b1", 0, 3, vec![]);
+    let mut c = board_change("b1", 1, 3, vec![]);
     c.removed = vec!["u1".into()];
     store.apply(&change("r1", vec![c])).unwrap();
     let b1 = store.load("b1").unwrap();
@@ -681,7 +716,9 @@ fn search_finds_tasks_and_comments_ranked_and_scoped() {
     let mut b = task("u2", "task-2");
     b.comments = vec![StoredComment { n: 1, at: 1, author: "lead".into(), body: "we discussed sqlite backups here".into() }];
     let other = task("u3", "task-1");
-    store.import(&[board("b1", Some("ws-1"), vec![a, b]), board("b2", Some("ws-2"), vec![other])], &[]).unwrap();
+    store.import(&[], &[]).unwrap();
+    store.activate_migration().unwrap();
+    seed(&mut store, &[board("b1", Some("ws-1"), vec![a, b]), board("b2", Some("ws-2"), vec![other])]);
     let hits = store.search("sqlite", &[], 10).unwrap();
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().any(|h| h.uid == "u2" && h.comment == Some(1) && h.snippet.contains("[sqlite]")));
@@ -701,10 +738,10 @@ fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     let mut w = write_of(&t, 0);
     w.title = "Quartz migration".into();
     w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), body: "granite notes".into() }];
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![w.clone()])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![w.clone()])])).unwrap();
     w.title = "Basalt migration".into();
     w.comments = vec![];
-    store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![w])])).unwrap();
+    store.apply(&change("r2", vec![board_change("b1", 2, 3, vec![w])])).unwrap();
     assert!(store.search("quartz", &[], 10).unwrap().is_empty());
     assert_eq!(store.search("basalt", &[], 10).unwrap().len(), 1);
     assert_eq!(store.search("granite", &[], 10).unwrap()[0].comment, Some(1));
@@ -717,8 +754,9 @@ fn a_board_of_any_size_is_dropped_whole() {
     // More tasks than SQLite takes variables in one statement.
     let tasks: Vec<StoredTask> = (1..=33_000).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
     let started = std::time::Instant::now();
-    store.import(&[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![task("v1", "task-1")])], &[]).unwrap();
+    store.import(&[], &[]).unwrap();
     store.activate_migration().unwrap();
+    seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![task("v1", "task-1")])]);
     assert!(store.drop_workspace("ws-1").unwrap());
     // Linear, not one index scan per task: seconds, not minutes.
     assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
@@ -754,14 +792,14 @@ fn backups_are_verified_kept_three_and_taken_when_due() {
     // None yet: due at once.
     assert!(backup_if_due(&mut store, 10).unwrap().is_some());
     // Within the hour: not due, changed or not.
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
     assert!(backup_if_due(&mut store, 10 + hour - 1).unwrap().is_none());
     // An hour on, after a change: due.
     assert!(backup_if_due(&mut store, 10 + hour).unwrap().is_some());
     // An hour more with no change: not due.
     assert!(backup_if_due(&mut store, 10 + 2 * hour).unwrap().is_none());
     for i in 1..=3 {
-        store.apply(&change(&format!("s{i}"), vec![board_change("b1", i, 3, vec![])])).unwrap();
+        store.apply(&change(&format!("s{i}"), vec![board_change("b1", i + 1, 3, vec![])])).unwrap();
         assert!(backup_if_due(&mut store, 10 + (2 + i) * hour).unwrap().is_some());
     }
     let kept = backup::list(&store.backup_dir()).unwrap();
@@ -769,7 +807,7 @@ fn backups_are_verified_kept_three_and_taken_when_due() {
     assert_eq!(kept[0].at, 10 + 5 * hour);
     // A copy is a whole database.
     let mut copy = Store::open(&tempdir_with(&kept[0].path)).unwrap();
-    assert_eq!(copy.load("b1").unwrap().rev, 4);
+    assert_eq!(copy.load("b1").unwrap().rev, 5);
 }
 
 #[test]
@@ -778,7 +816,7 @@ fn a_write_that_lands_while_a_backup_is_copied_is_not_counted_as_backed_up() {
     let mut store = active_store(dir.path());
     let hour = backup::BACKUP_EVERY_MS;
     let job = store.backup_due(10).unwrap().unwrap();
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
     job.take().unwrap();
     store.backup_taken(&job);
     assert!(store.backup_due(10 + hour).unwrap().is_some());
@@ -792,10 +830,10 @@ fn a_clock_that_was_ahead_neither_stops_the_backups_nor_keeps_its_copy() {
     let ahead = 4_000_000_000_000; // the year 2096
     backup_if_due(&mut store, ahead).unwrap().unwrap();
     // The clock is right again: a change is backed up within the hour.
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
     assert!(backup_if_due(&mut store, 10 * hour).unwrap().is_some());
     for i in 1..=2 {
-        store.apply(&change(&format!("s{i}"), vec![board_change("b1", i, 3, vec![])])).unwrap();
+        store.apply(&change(&format!("s{i}"), vec![board_change("b1", i + 1, 3, vec![])])).unwrap();
         assert!(backup_if_due(&mut store, (10 + i) * hour).unwrap().is_some());
     }
     // Three copies taken by the right clock: the one from "2096" went first.
@@ -811,7 +849,7 @@ fn changes_an_earlier_session_made_after_the_newest_backup_are_backed_up_without
     let mut store = active_store(dir.path());
     // The newest backup is two hours old; the database was written since.
     backup_if_due(&mut store, now - 2 * hour).unwrap().unwrap();
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
     drop(store);
     let mut store = Store::open(dir.path()).unwrap();
     assert!(store.backup_due(now).unwrap().is_some());
@@ -936,16 +974,16 @@ fn a_call_made_for_a_file_since_replaced_is_refused_on_entry_and_nothing_lands()
     let (mut store, at) = damaged_with_backup(dir.path());
     store.restore_backup(at, 99).unwrap();
     let stale = StoreError::Stale { generation: 2 };
-    let write = change("r1", vec![board_change("b1", 0, 3, vec![])]);
+    let write = change("r1", vec![board_change("b1", 1, 3, vec![])]);
     assert_eq!(store.at(1).and_then(|store| store.apply(&write)).unwrap_err(), stale);
     assert_eq!(store.at(1).and_then(|store| store.drop_workspace("ws-1")).unwrap_err(), stale);
     assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale);
     assert_eq!(store.at(3).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale, "nor a file not yet in place");
     let kept = store.load("b1").unwrap();
-    assert_eq!((kept.rev, kept.tasks.len()), (0, 2), "nothing written, nothing deleted");
+    assert_eq!((kept.rev, kept.tasks.len()), (1, 2), "nothing written, nothing deleted");
     // Under the file in place, the same call goes through.
     store.at(2).unwrap().apply(&write).unwrap();
-    assert_eq!(rev_of(&mut store, "b1"), 1);
+    assert_eq!(rev_of(&mut store, "b1"), 2);
 }
 
 #[test]
@@ -990,7 +1028,7 @@ fn a_missing_database_beside_its_backups_is_never_created_empty_in_silence() {
     let mut store = Store::open(dir.path()).unwrap();
     let StoreStatus::Missing { backups, .. } = store.status().unwrap() else { panic!("not missing") };
     assert_eq!(backups, vec![taken.at]);
-    assert!(matches!(store.load_all(), Err(StoreError::Missing { .. })));
+    assert!(matches!(store.load_workspace("ws-1"), Err(StoreError::Missing { .. })));
     assert!(!dir.path().join("tasks.db").exists());
     // The person restores the backup: every board is back.
     store.restore_backup(taken.at, 99).unwrap();
@@ -1009,7 +1047,7 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     store.start_empty(5).unwrap();
     // A new database, no move yet: what is still in files moves next.
     assert_eq!(store.status().unwrap(), StoreStatus::Ready { migration: MigrationState::None });
-    assert_eq!(store.load_all().unwrap(), vec![]);
+    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
     assert_eq!(std::fs::read(dir.path().join("tasks.db.damaged-5")).unwrap(), garbage);
     drop(store);
     // Gone again: the copy set aside says there was a database here.
@@ -1041,9 +1079,9 @@ fn a_backup_that_fails_its_check_never_enters_the_set() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
     backup_if_due(&mut store, 1).unwrap().unwrap();
-    store.apply(&change("r1", vec![board_change("b1", 0, 3, vec![])])).unwrap();
+    store.apply(&change("r1", vec![board_change("b1", 1, 3, vec![])])).unwrap();
     backup_if_due(&mut store, 1 + backup::BACKUP_EVERY_MS).unwrap().unwrap();
-    store.apply(&change("r2", vec![board_change("b1", 1, 3, vec![])])).unwrap();
+    store.apply(&change("r2", vec![board_change("b1", 2, 3, vec![])])).unwrap();
     backup_if_due(&mut store, 1 + 2 * backup::BACKUP_EVERY_MS).unwrap().unwrap();
     let before = backup::list(&store.backup_dir()).unwrap();
     assert_eq!(before.len(), 3);

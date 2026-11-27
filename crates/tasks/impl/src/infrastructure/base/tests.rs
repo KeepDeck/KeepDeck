@@ -494,7 +494,8 @@ fn a_change_for_a_writer_workspace_or_team_fenced_off_is_refused_and_nothing_lan
     assert_eq!(base.apply(&Gone("pane-1"), &lead, &board("r1", "ws-1")), Err(StoreError::Forgotten));
     assert_eq!(base.apply(&Gone("ws-2"), &lead, &board("r2", "ws-2")), Err(StoreError::Forgotten));
     assert_eq!(base.apply(&Gone("team-1"), &lead, &board("r3", "ws-1")), Err(StoreError::Forgotten));
-    assert_eq!(base.with_store(|store| store.load_all()).unwrap(), vec![], "nothing landed");
+    let landed = base.with_store(|store| Ok((store.load_workspace("ws-1")?, store.load_workspace("ws-2")?))).unwrap();
+    assert_eq!(landed, (None, None), "nothing landed");
     assert!(base.lease().unwrap().write(&Open, &Writer::workspace("ws-1"), &board("r4", "ws-1"), 1).is_ok());
     // A change that names its board only: the board's workspace is the
     // store's word, and fenced all the same.
