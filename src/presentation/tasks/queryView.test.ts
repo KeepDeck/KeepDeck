@@ -32,12 +32,13 @@ describe("the order within a status, as the board publishes it", () => {
   });
 });
 
-describe("the tracker's one set and one order", () => {
+describe("the tracker's one set", () => {
   it("narrows to one label — nothing by default", () => {
-    const blockedUi = task({ id: "task-1", status: "blocked", labels: ["ui"] });
-    const openUi = task({ id: "task-2", labels: ["ui"] });
-    const blockedBare = task({ id: "task-3", status: "blocked" });
-    const all = [blockedUi, openUi, blockedBare];
+    const all = [
+      { id: "task-1", labels: ["ui"] },
+      { id: "task-2", labels: ["ui", "docs"] },
+      { id: "task-3", labels: [] },
+    ];
     const shown = (q: typeof NO_QUERY) => all.filter((t) => matchesQuery(t, q)).map((t) => t.id);
     expect(shown(NO_QUERY)).toEqual(["task-1", "task-2", "task-3"]);
     expect(shown({ label: "ui" })).toEqual(["task-1", "task-2"]);
@@ -53,9 +54,7 @@ describe("the tracker's one set and one order", () => {
     const inOrder = (status: "todo" | "done") => tasks.filter((t) => t.status === status).sort(compareInStatus(status)).map((t) => t.id);
     expect(inOrder("todo")).toEqual(["task-2", "task-1"]);
     expect(inOrder("done")).toEqual(["task-4", "task-3"]);
-    expect([...tasks].filter((t) => t.status === "done").sort(compareInStatus("done"))[0].id).toBe("task-4");
   });
-
 });
 
 describe("queryToolbarView — the filters as the toolbar draws them", () => {
@@ -75,7 +74,7 @@ describe("queryToolbarView — the filters as the toolbar draws them", () => {
   });
 
   it("finds nothing only when something narrows and no task gets through", () => {
-    const tasks = [task({ id: "task-1", labels: ["ui"] })];
+    const tasks = [{ labels: ["ui"] }];
     expect(findsNothing(tasks, NO_QUERY)).toBe(false);
     expect(findsNothing([], NO_QUERY)).toBe(false);
     expect(findsNothing(tasks, { label: "ui" })).toBe(false);

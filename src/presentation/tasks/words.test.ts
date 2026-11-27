@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { TaskStatus } from "../../domain/tasks";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { publishedFacts } from "./published.test-support";
 import {
   blockerLinkWords,
   openWorkWords,
-  boardBanner,
-  fieldCount,
   measureCount,
   readOnlyBanner,
   restoreView,
   unsavedBanner,
-  personName,
   priorityMark,
   priorityOptions,
   shownName,
@@ -19,9 +16,7 @@ import {
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("words", () => {
-  it("names the person `you`, marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
-    expect(personName("user")).toBe("you");
-    expect(personName("impl-1")).toBe("impl-1");
+  it("marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
     expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")]).toEqual(["HIGH", null, "LOW"]);
     const statuses: TaskStatus[] = ["in-progress", "review", "blocked", "done", "todo", "cancelled"];
     expect(statuses.map((s) => statusTone(s))).toEqual([
@@ -32,19 +27,6 @@ describe("words", () => {
       "none",
       "none",
     ]);
-  });
-});
-
-describe("fieldCount — a capped field's count", () => {
-  it("says what is taken of how much there is, in the domain's measure, and marks it past the cap", () => {
-    expect(fieldCount("title", "")).toEqual({ text: "0/120", className: "tasks__count" });
-    expect(fieldCount("title", "Draft the skill")).toEqual({ text: "15/120", className: "tasks__count" });
-    // As kept: a title's spaces at its ends do not count; a brief's do.
-    expect(fieldCount("title", "  Draft  ").text).toBe("5/120");
-    expect(fieldCount("body", "  Draft  ").text).toBe("9/8192");
-    // Characters, not UTF-16 units: an emoji is one.
-    expect(fieldCount("comment", "👍👍").text).toBe("2/4000");
-    expect(fieldCount("title", "x".repeat(121))).toEqual({ text: "121/120", className: "tasks__count tasks__count--over" });
   });
 });
 
@@ -130,11 +112,5 @@ describe("the board's banners — a disk lagging, a board that cannot be written
     expect(readOnlyBanner("the task database is damaged: page 3")).toBe(
       "The board is read-only — the task database is damaged: page 3. Nothing can be changed until this is resolved.",
     );
-  });
-
-  it("shows the read-only reason before any lag, and nothing when the board is fine", () => {
-    expect(boardBanner({ unsaved: "disk full", readOnly: "damaged" })).toBe(readOnlyBanner("damaged"));
-    expect(boardBanner({ unsaved: "disk full", readOnly: null })).toBe(unsavedBanner("disk full"));
-    expect(boardBanner({ unsaved: null, readOnly: null })).toBeNull();
   });
 });

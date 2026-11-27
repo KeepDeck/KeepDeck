@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { board, relation, task } from "../../domain/tasks/testSupport";
-import { newTaskFormView, NEW_TASK_WORDS } from "./newTaskFormView";
+import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listView } from "./listView";
 import { NO_QUERY } from "./queryView";
 import { statusMark, statusRing, taskRowView } from "./taskRowView";
@@ -106,7 +106,7 @@ describe("task panel and form words and classes", () => {
   it("the form and the panel share one pool line and one set of field names", () => {
     const b = board([task({ id: "task-1", artifacts: ["kd-a"] })]);
     const detail = taskDetailView(b.tasks[0], b, ["lead"], NOW, [{ id: "kd-a", title: "A" }]);
-    expect(newTaskFormView(["lead"], null, null, null).assigneeOptions[0]).toBe(POOL_CHOICE);
+    expect(newTaskFormViewOf(["lead"], heldAt(3, 4).board, "team-1", null).assigneeOptions[0]).toBe(POOL_CHOICE);
     // The same words, with the pool's mark beside them.
     expect(detail.assigneeOptions[0]).toEqual(POOL_CHOICE);
     expect(FIELD_WORDS).toEqual({ title: "Title", brief: "Brief", status: "Status", priority: "Priority", assignee: "Assignee", kind: "Type", epic: "Epic" });

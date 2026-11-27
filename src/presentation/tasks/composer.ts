@@ -4,10 +4,9 @@
  * accepted. Typing while a send is out is kept: a person who added to the
  * draft has not sent that yet.
  */
-import { normalizeLabel } from "../../domain/tasks";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
-import { canSendComment, canSendMeasured } from "./composerView";
+import { canSendMeasured } from "./composerView";
 
 export interface ComposerState {
   draft: string;
@@ -21,18 +20,9 @@ export function typeDraft(state: ComposerState, text: string): ComposerState {
   return { ...state, draft: text };
 }
 
-export function composerCanSend(state: ComposerState): boolean {
-  return canSendComment(state.draft, state.sending !== null);
-}
-
 /** Whether the draft may be sent now, as the board measured it. */
 export function composerSendable(state: ComposerState, draft: Measure | null): boolean {
   return canSendMeasured(draft, state.sending !== null);
-}
-
-/** Start sending the draft — or nothing, when it may not be sent now. */
-export function beginSend(state: ComposerState): { state: ComposerState; body: string } | null {
-  return beginSendAs(state, composerCanSend(state));
 }
 
 /** Start sending the draft when it is `sendable` — or nothing. */
@@ -48,14 +38,9 @@ export function finishSend(state: ComposerState, accepted: boolean): ComposerSta
   return { draft: cleared ? "" : state.draft, sending: null };
 }
 
-/** Whether the label field holds something to add: a word once kept the
- * board's way — Enter on an empty or all-dash field sends nothing. */
-export function labelSendable(draft: string): boolean {
-  return normalizeLabel(draft) !== "";
-}
-
 /** Whether the label field holds something to add, as the board measured
- * it: a word once kept the board's way. Nothing, before it is measured. */
+ * it: a word once kept the board's way — Enter on an empty or all-dash
+ * field sends nothing. Nothing, before it is measured. */
 export function labelSendableAs(label: LabelMeasure | null): boolean {
   return label !== null && label.kept !== "";
 }

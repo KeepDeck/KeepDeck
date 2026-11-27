@@ -5,8 +5,9 @@
  * place; the producer (app/tasks/producers) only delivers them.
  */
 import type { NotificationSeverity } from "../../domain/notifications";
-import { TASK_STATUSES, isOpen, type Task, type TaskStatus } from "../../domain/tasks";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { refusalWords } from "./refusalWords";
 
 export interface TaskNotificationWords {
@@ -19,7 +20,7 @@ export interface TaskNotificationWords {
  * so the center says it is not one to take. `by` is the role, or null for
  * an agent with none. */
 export function createdWords(
-  task: Pick<Task, "id" | "title" | "status">,
+  task: Pick<TaskHead, "id" | "title" | "status">,
   by: string | null,
   team: string,
   /** The task this one is a copy of, when it is one. */
@@ -37,7 +38,7 @@ export function createdWords(
 /** A task an agent handed from one team to another — the board it is on
  * now is `to`'s, in its pool. */
 export function transferredWords(
-  task: Pick<Task, "id" | "title">,
+  task: Pick<TaskHead, "id" | "title">,
   by: string | null,
   from: string,
   to: string,
@@ -61,19 +62,10 @@ export function withdrawnWords(notice: Pick<Notice, "tasks" | "refusal">): TaskN
   };
 }
 
-/** A task's move, from `from` to where it stands now. */
-export function movedWords(
-  task: Pick<Task, "id" | "title" | "status" | "assignee">,
-  from: TaskStatus,
-  team: string,
-): TaskNotificationWords {
-  return movedWordsIn(task, from, team, TASK_STATUSES.filter(isOpen));
-}
-
 /** A task's move, from `from` to where it stands now, on a board whose
  * open statuses are `open`. */
 export function movedWordsIn(
-  task: Pick<Task, "id" | "title" | "status" | "assignee">,
+  task: Pick<TaskHead, "id" | "title" | "status" | "assignee">,
   from: TaskStatus,
   team: string,
   open: readonly TaskStatus[],

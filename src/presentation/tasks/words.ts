@@ -6,19 +6,12 @@
 import { formatAge } from "../../domain/usage";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
-import {
-  TASK_PRIORITIES,
-  USER_NAME,
-  capOf,
-  keptLength,
-  type CappedField,
-  type Task,
-  type TaskKind,
-  type TaskPriority,
-  type TaskStatus,
-} from "../../domain/tasks";
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",
@@ -52,18 +45,11 @@ export function statusTone(status: TaskStatus): StatusTone {
   }
 }
 
-/** A capped field's count under it — what is taken of how much there is
- * (`37/120`), in the domain's own measure (`keptLength`: as it would be
- * kept, in characters), and marked once it is past the cap. The field
- * itself takes any text: the count says it is too long, and sending it is
- * refused, rather than the field silently cutting what was typed. */
-export function fieldCount(field: CappedField, text: string): { text: string; className: string } {
-  return measureCount({ kept: keptLength(field, text), cap: capOf(field) });
-}
-
 /** A capped field's count under it, as the board measured what was typed:
  * what is kept of how much there may be (`37/120`), marked once past the
- * cap. */
+ * cap. The field itself takes any text: the count says it is too long, and
+ * sending it is refused, rather than the field silently cutting what was
+ * typed. */
 export function measureCount(measure: Pick<Measure, "kept" | "cap">): { text: string; className: string } {
   return {
     text: `${measure.kept}/${measure.cap}`,
@@ -75,11 +61,6 @@ export function measureCount(measure: Pick<Measure, "kept" | "cap">): { text: st
  * measure comes. */
 export function measuredCount(measure: Pick<Measure, "kept" | "cap"> | null): { text: string; className: string } | null {
   return measure === null ? null : measureCount(measure);
-}
-
-/** The domain stores `user`; a person reading their own name reads "you". */
-export function personName(name: string): string {
-  return shownName(name, USER_NAME);
 }
 
 /** A name as the person reads it: their own, the board's `person`, as
@@ -105,12 +86,8 @@ export interface ChoiceView {
   label: string;
 }
 
-/** The priority picker's options — the ONE list both forms offer. */
-export function priorityChoices(): (ChoiceView & { value: TaskPriority })[] {
-  return priorityOptions(TASK_PRIORITIES);
-}
-
-/** The priority picker's options, from the priorities the board has. */
+/** The priority picker's options, from the priorities the board has — the
+ * ONE list both forms offer. */
 export function priorityOptions(priorities: readonly TaskPriority[]): (ChoiceView & { value: TaskPriority })[] {
   return priorities.map((value) => ({ value, label: PRIORITY_LABEL[value] }));
 }
@@ -142,13 +119,6 @@ export function savingBanner(saving: Saving): string | null {
   if (saving.fault === null) return null;
   const reason = notSavedWords(saving.fault);
   return saving.retrying ? unsavedBanner(reason) : stuckBanner(reason);
-}
-
-/** The one banner over the board: a board that cannot be written says so
- * before a lag on its disk does — nothing new can lag behind it. */
-export function boardBanner(state: { unsaved: string | null; readOnly: string | null }): string | null {
-  if (state.readOnly !== null) return readOnlyBanner(state.readOnly);
-  return state.unsaved !== null ? unsavedBanner(state.unsaved) : null;
 }
 
 /** What an empty assignee is called wherever one is shown — the plain
@@ -183,7 +153,7 @@ export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show th
 export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
 
 /** An epic as an Epic picker offers it. */
-export function epicChoice(epic: Pick<Task, "id" | "title">): ChoiceView {
+export function epicChoice(epic: Pick<TaskHead, "id" | "title">): ChoiceView {
   return { value: epic.id, label: `${epic.id} · ${epic.title}` };
 }
 

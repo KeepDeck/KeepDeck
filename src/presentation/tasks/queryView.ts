@@ -3,7 +3,8 @@
  * and ONE order for the list. A filter is a reading posture: held for the
  * dialog's life, never stored.
  */
-import { compareQueue, isOpen, type Task, type TaskStatus } from "../../domain/tasks";
+import { compareQueue, isOpen, type Task } from "../../domain/tasks";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 
 export interface TaskQuery {
@@ -27,8 +28,8 @@ export function compareInStatus(status: TaskStatus): (a: Task, b: Task) => numbe
 }
 
 /**
- * The order within one status, on a board that publishes it: open work in
- * the order of the team's `queue` (its keys, the next to hand out first),
+ * The order within one status, as the board publishes it: open work in the
+ * order of the team's `queue` (its keys, the next to hand out first),
  * closed work newest first, the way a history does.
  */
 export function compareViewsInStatus(status: TaskStatus, open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
