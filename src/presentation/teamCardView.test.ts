@@ -4,7 +4,8 @@ import type { PaneActivity } from "../domain/status";
 import { board as taskBoard, task } from "../domain/tasks/testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
-import { teamCardsView, teamHead, TEAM_CARD_WORDS } from "./teamCardView";
+import { teamCardsView, teamCardsViewOn, teamHead, TEAM_CARD_WORDS } from "./teamCardView";
+import { heldAt } from "./tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const attached: Team = {
@@ -179,6 +180,21 @@ describe("teamCardsView and teamHead", () => {
     ]);
     // With no board read, no card says anything about tasks.
     expect(teamCardsView(deck, new Map(), heads, null, acts(deck)).map((c) => c.tasksLine)).toEqual([null, null]);
+  });
+
+  it("says each team's tasks line from the counts the board publishes for it", () => {
+    const deck = ws([attached, creating], { "team-1": 2, "team-2": 0 });
+    // Life 2 at 13: one task to do on each of the two teams' boards.
+    const { board } = heldAt(2, 13);
+    const cards = teamCardsViewOn(deck, new Map([["team-1-p1", working]]), new Map(), board, acts(deck));
+    expect(cards.map((c) => [c.id, c.tasksLine])).toEqual([
+      ["team-1", "1 open"],
+      ["team-2", "1 open"],
+    ]);
+    // A team the board holds no task of says nothing; nor does a board not held.
+    const { board: alone } = heldAt(1, 9);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), alone, acts(deck)).map((c) => c.tasksLine)).toEqual(["2 open", null]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), null, acts(deck)).map((c) => c.tasksLine)).toEqual([null, null]);
   });
 
   it("reads a team's head at its own directory, else at the workspace's", () => {

@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fresh } from "../../ipc/generated/tasks/feedExamples";
-import type { Snapshot } from "../../ipc/generated/tasks/Snapshot";
-import { heldBoard, taskByKey, type BoardView, type HeldBoard } from "./boardView";
-
-/** The board a page subscribing at `(life, version)` is shown, held. */
-function shown(life: number, version: number): { snapshot: Snapshot; board: HeldBoard } {
-  const message = fresh.find((one) => one.life === life && one.version === version)?.board;
-  if (message?.kind !== "board" || message.stage.kind !== "ready") throw new Error(`no ready board at ${life}@${version}`);
-  const snapshot = message.stage.board;
-  const board: HeldBoard = {
-    rev: snapshot.rev,
-    tasks: Object.fromEntries(snapshot.tasks.map((task) => [task.head.uid, task])),
-    teams: snapshot.teams,
-    facts: snapshot.board,
-    saving: snapshot.saving,
-  };
-  return { snapshot, board };
-}
+import { heldBoard, taskByKey, type BoardView } from "./boardView";
+import { heldAt as shown } from "./published.test-support";
 
 describe("a board as the page holds it", () => {
   it("is held in the stages that hold one, and in no other", () => {

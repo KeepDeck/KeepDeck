@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { CLICK_AFTER_DRAG_MS, DRAG_THRESHOLD_PX, IDLE, armRow, armsOn, clickDisbelieved, dropStateOf, ghostBox, moveRow, releaseRow } from "./rowDrag";
+import { CLICK_AFTER_DRAG_MS, DRAG_THRESHOLD_PX, IDLE, armRow, armsOn, clickDisbelieved, dropStateOf, ghostBox, moveRow, releaseRow, viewOnScreen } from "./rowDrag";
+import { heldAt } from "./published.test-support";
+
+describe("a task on the board held on screen", () => {
+  it("is the one its key names, on the team shown, and none otherwise", () => {
+    // Life 2 at 13: task-1 is team-1's, task-3 team-2's.
+    const { board } = heldAt(2, 13);
+    expect(viewOnScreen(board, "task-3", "team-2")?.head.uid).toBe("uid-site");
+    expect(viewOnScreen(board, "task-3", "team-1")).toBeNull();
+    expect(viewOnScreen(board, "task-9", "team-1")).toBeNull();
+    expect(viewOnScreen(board, null, "team-1")).toBeNull();
+    expect(viewOnScreen(null, "task-1", "team-1")).toBeNull();
+  });
+});
 
 const grip = { width: 200, offsetX: 20, offsetY: 10 };
 const targets = new Set(["in-progress", "done"] as const);

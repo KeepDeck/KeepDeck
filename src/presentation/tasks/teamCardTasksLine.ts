@@ -1,4 +1,5 @@
 import { countByStatus, type Task } from "../../domain/tasks";
+import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
 
 /**
  * The card's one line about its board: `4 open · 1 blocked · 2 in review`.
@@ -10,7 +11,13 @@ import { countByStatus, type Task } from "../../domain/tasks";
  * much is done; a team with no tasks says nothing at all.
  */
 export function teamCardTasksLine(tasks: readonly Task[]): string | null {
-  const counts = countByStatus(tasks);
+  return countsLine(countByStatus(tasks));
+}
+
+/** The card's line from the counts the board publishes for the team; a
+ * team the board holds no task of has none, and says nothing. */
+export function countsLine(counts: StatusCounts | undefined): string | null {
+  if (counts === undefined) return null;
   const parts: string[] = [];
   const inPlay = counts.todo + counts["in-progress"];
   if (inPlay > 0) parts.push(`${inPlay} open`);

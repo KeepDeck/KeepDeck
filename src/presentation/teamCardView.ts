@@ -37,8 +37,9 @@ import {
   type Workspace,
 } from "../domain/deck";
 import { foldFrame, type PaneActivity } from "../domain/status";
-import { tasksOfTeam, type Task, type TaskBoard } from "../domain/tasks";
-import { teamCardTasksLine } from "./tasks/teamCardTasksLine";
+import { tasksOfTeam, type TaskBoard } from "../domain/tasks";
+import type { HeldBoard } from "./tasks/boardView";
+import { countsLine, teamCardTasksLine } from "./tasks/teamCardTasksLine";
 import { teamMenuView, type TeamMenuItem } from "./teamMenuView";
 
 export type TeamCardDot =
@@ -155,7 +156,28 @@ export function teamCardsView(
       membersOf(ws, team.id).map((pane) => activities.get(pane.id)),
       actsOf(team.id),
       teamHead(ws, team, heads),
-      board ? tasksOfTeam(board, team.id) : null,
+      board ? teamCardTasksLine(tasksOfTeam(board, team.id)) : null,
+    ),
+  );
+}
+
+/** Every card of a workspace, in deck order, over the board as its machine
+ * publishes it (null while it is not held). */
+export function teamCardsViewOn(
+  ws: Workspace,
+  activities: ReadonlyMap<string, PaneActivity>,
+  heads: ReadonlyMap<string, GitPosition>,
+  board: HeldBoard | null,
+  actsOf: (teamId: string) => TeamActs | null,
+): TeamCardView[] {
+  return teamsOf(ws).map((team) =>
+    teamCardView(
+      ws,
+      team,
+      membersOf(ws, team.id).map((pane) => activities.get(pane.id)),
+      actsOf(team.id),
+      teamHead(ws, team, heads),
+      board ? countsLine(board.teams[team.id]?.counts) : null,
     ),
   );
 }
@@ -167,9 +189,10 @@ function teamCardView(
   activities: Iterable<PaneActivity | undefined>,
   acts: TeamActs | null,
   /** The live git head at the team's directory, when the app has read one. */
-  head?: GitPosition,
-  /** The team's tasks, or null while the board is not read. */
-  tasks: readonly Task[] | null = null,
+  head: GitPosition | undefined,
+  /** The card's line about its board, or null while the board is not read
+   * or the team has no tasks. */
+  tasksLine: string | null,
 ): TeamCardView {
   const location = team.location;
   const creating = location?.kind === "provisioning";
@@ -183,7 +206,7 @@ function teamCardView(
     size: membersOf(ws, team.id).length,
     dot,
     dir: baseName(cwd),
-    tasksLine: tasks ? teamCardTasksLine(tasks) : null,
+    tasksLine,
     className: `team-card team-card--${dot}${creating ? " team-card--pending" : ""}`,
     menu: teamMenuView(ws, team, acts, "card"),
   };

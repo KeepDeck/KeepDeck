@@ -7,6 +7,8 @@
  * without a browser.
  */
 import { findTask, type Task, type TaskBoard, type TaskStatus } from "../../domain/tasks";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { taskByKey, type HeldBoard } from "./boardView";
 
 /** How far a pressed row travels before it is a drag and not a click. */
 export const DRAG_THRESHOLD_PX = 6;
@@ -46,6 +48,14 @@ export function taskOnScreen(board: TaskBoard | null, id: string | null, teamId:
   if (id === null) return null;
   const task = board ? findTask(board, id) : undefined;
   return task && task.teamId === teamId ? task : null;
+}
+
+/** A task as the board held on screen has it: the one rule above, over
+ * what the board publishes. */
+export function viewOnScreen(board: HeldBoard | null, id: string | null, teamId: string | null): TaskView | null {
+  if (id === null) return null;
+  const task = board ? taskByKey(board, id) : undefined;
+  return task && task.head.teamId === teamId ? task : null;
 }
 
 /** A drag whose task left the board on screen mid-flight ends (IDLE);
