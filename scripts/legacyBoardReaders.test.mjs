@@ -8,8 +8,10 @@ import { describe, expect, it } from "vitest";
  * (`src/domain/tasks`). The rules are the boards' machines' now, and the
  * page moves onto what they publish file by file. This list only
  * shrinks: a file that moved comes off it, and a new reader is refused.
- * Once the switch and its deletions are through, only the move from the
- * old board files reads the copy, since that move reads the old format.
+ * Once the switch and its deletions are through, nothing reads the copy,
+ * and it goes. A production file reaching it through a test's support
+ * module is the linter's to refuse: no production code loads test support
+ * (eslint.config.js, `TEST_SUPPORT`).
  */
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -20,7 +22,8 @@ const STILL_READING = [
   "src/app/tasks/tasksService.ts",
   "src/app/tasks/useBoardState.ts",
   "src/app/tasks/useTasksBoard.ts",
-  // The move from the old board files, which stays the page's.
+  // The move from the old board files, which never shipped: removed before
+  // the switch.
   "src/app/tasks/migration.ts",
   "src/app/tasks/storeWire.ts",
   "src/app/tasks/refusalText.ts",
@@ -70,23 +73,57 @@ function* sources(dir) {
   }
 }
 
+/** Every module a source names: imported, re-exported, imported for its
+ * effects, or loaded at run time. */
+const SPECIFIER = /\bfrom\s+"([^"]+)"|\bimport\s+"([^"]+)"|\b(?:import|require)\s*\(\s*"([^"]+)"\s*\)/g;
+
 /**
- * Whether `path` imports or re-exports anything of `src/domain/tasks`.
+ * Whether `text`, the source of the file at `path`, imports, re-exports or
+ * loads anything of `src/domain/tasks` — by a relative path, or one from the
+ * repo's root.
+ * @param {string} text
  * @param {string} path
  */
-function readsTheCopy(path) {
-  const text = readFileSync(join(REPO, path), "utf8");
-  for (const [, specifier] of text.matchAll(/\bfrom\s+"([^"]+)"|\bimport\s+"([^"]+)"/g)) {
-    if (!specifier?.startsWith(".")) continue;
-    const target = relative(REPO, join(REPO, dirname(path), specifier));
+function namesTheCopy(text, path) {
+  for (const [, ...forms] of text.matchAll(SPECIFIER)) {
+    const specifier = forms.find((form) => form !== undefined) ?? "";
+    const target = specifier.startsWith(".") ? relative(REPO, join(REPO, dirname(path), specifier)) : specifier;
     if (target === "src/domain/tasks" || target.startsWith("src/domain/tasks/")) return true;
   }
   return false;
 }
 
+/** @param {string} path */
+const readsTheCopy = (path) => namesTheCopy(readFileSync(join(REPO, path), "utf8"), path);
+
 describe("the page's own copy of the board's rules", () => {
   it("is read only by the files still listed, and by every one of them", () => {
     const readers = [...sources("src")].filter(readsTheCopy).sort();
     expect(readers).toEqual([...STILL_READING].sort());
+  });
+
+  it("is read by whatever form names it, and by none that names something else", () => {
+    const at = "src/presentation/tasks/probe.ts";
+    for (const form of [
+      'import { isOpen } from "../../domain/tasks";',
+      'import type { Task } from "../../domain/tasks/model";',
+      'export { TASK_STATUSES } from "../../domain/tasks/model";',
+      'export * from "../../domain/tasks";',
+      'import "../../domain/tasks/model";',
+      'const rules = await import("../../domain/tasks");',
+      'const rules = require( "../../domain/tasks/model" );',
+      'import { isOpen } from "src/domain/tasks";',
+    ]) {
+      expect([form, namesTheCopy(form, at)]).toEqual([form, true]);
+    }
+    for (const form of [
+      'import { taskByKey } from "./boardView";',
+      'import type { Task } from "../../ipc/generated/tasks/Task";',
+      'import { tasksRead } from "../../ipc/tasks";',
+      'const words = await import("./boardWords");',
+      'import { isOpen } from "../../domain/tasksX";',
+    ]) {
+      expect([form, namesTheCopy(form, at)]).toEqual([form, false]);
+    }
   });
 });
