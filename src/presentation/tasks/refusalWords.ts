@@ -1,0 +1,120 @@
+/**
+ * A refusal of the board's rules, in the words its asker can act on: facts
+ * about the board and the one honest next step — never an instruction about
+ * what the asker should have wanted. The ONE switch over the rules' kinds;
+ * the agents' answers, the page's notices and the withdrawn changes all say
+ * them through it.
+ */
+import { leadRole } from "../../domain/mail";
+import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
+import type { Refusal } from "../../ipc/generated/tasks/Refusal";
+import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
+import { boardRefusalWords, type ReadLists } from "./boardWords";
+import { blockerLinkWords, openWorkWords } from "./words";
+
+/** The board's own refusals, as opposed to its rules': every kind, so a
+ * kind the board adds is named here before it compiles. */
+const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
+  "unknown-task": true,
+  "unknown-team": true,
+  "read-only": true,
+  unreadable: true,
+  loading: true,
+  off: true,
+  closing: true,
+  forgotten: true,
+  closed: true,
+};
+
+/** Either refusal a board hands over: its own, or its rules'. */
+export function refusalWords(refusal: ReadLists<Refusal>): string {
+  return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal);
+}
+
+function isBoardRefusal(refusal: ReadLists<Refusal>): refusal is ReadLists<BoardRefusal> {
+  return refusal.kind in BOARD_KINDS;
+}
+
+/** A refusal of the board's rules. */
+export function taskRefusalWords(refusal: ReadLists<TaskRefusal>): string {
+  const lead = leadRole().id;
+  switch (refusal.kind) {
+    case "not-an-agent-on-a-team":
+      return "you are on no team — a task lives on a team's board";
+    case "not-on-team":
+      return "that task is on another team's board — you read and write only your own team's";
+    case "not-your-task":
+      return refusal.assignee === null
+        ? "that task is in the pool but not waiting in todo — it cannot be taken now"
+        : `that task is ${refusal.assignee}'s — you move only your own; ask ${lead} to reassign it`;
+    case "not-yours-to-assign":
+      return `${refusal.field} is ${lead}'s to set on this team — you may create a task for yourself or the pool, or ask ${lead}`;
+    case "not-yours-to-move":
+      return `that move is ${lead}'s — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along and tell ${lead} what you need`;
+    case "illegal-transition": {
+      const said = `a task cannot go from ${refusal.from} to ${refusal.to}`;
+      if (refusal.reachable === undefined) return said;
+      return refusal.reachable.length === 0
+        ? `${said}, and from ${refusal.from} no move is yours`
+        : `${said} — from ${refusal.from} it can go to ${refusal.reachable.join(", ")}`;
+    }
+    case "blocked-by-open":
+      return `still blocked by ${refusal.blockers.join(", ")} — they must be done or cancelled first`;
+    case "already-claimed":
+      return `that task is already ${refusal.assignee}'s`;
+    case "claim-needs-an-agent":
+      return "only an agent claims a task";
+    case "assignee-not-on-team":
+      return `no "${refusal.assignee}" on this team — an assignee is a role address from the team's roster`;
+    case "unknown-blocker":
+      return `no such task: ${refusal.ids.join(", ")}`;
+    case "cross-team-blocker":
+      return `${refusal.ids.join(", ")} is on another team's board — a blocker must be on the same board`;
+    case "self-blocker":
+      return "a task cannot block itself";
+    case "cyclic-blocker":
+      return `${refusal.ids.join(", ")} already waits on this task — that would be a cycle`;
+    case "field-cap":
+      return `${refusal.field} is ${refusal.length} characters — at most ${refusal.max}; shorten it by ${refusal.length - refusal.max}`;
+    case "blank":
+      return `${refusal.field} must not be blank`;
+    case "bad-label":
+      return `"${refusal.label}" is not a label — one word of lowercase letters and digits, dashes between, at most ${refusal.max} characters`;
+    case "not-yours-to-label":
+      return refusal.assignee === null
+        ? `that task is in the pool — its labels are ${lead}'s to set until somebody holds it`
+        : `that task is ${refusal.assignee}'s — its labels are theirs and ${lead}'s`;
+    case "bad-create-status":
+      return `a task is created in ${refusal.allowed.join(" or ")}, not "${refusal.status}"`;
+    case "too-many-labels":
+      return `a task carries at most ${refusal.max} labels — take one off first`;
+    case "counter-exhausted":
+      return "this board's id counter is exhausted — start a new workspace board";
+    case "transfer-closed":
+      return `a ${refusal.status} task has nothing left to hand over — duplicate it to start the work again elsewhere`;
+    case "transfer-same-team":
+      return "that task is already on that team's board";
+    case "not-yours-to-transfer":
+      return `handing a task to another team is ${lead}'s — ask them`;
+    case "unknown-epic":
+      return `no task ${refusal.id} on this team's board — a task's epic is an epic of its own team (task.list kind=epic lists them)`;
+    case "not-an-epic":
+      return `${refusal.id} is a task, not an epic — a task goes under an epic`;
+    case "epic-under-epic":
+      return "an epic goes under no epic — epics are one level: an epic, and its tasks";
+    case "cross-team-epic":
+      return `${refusal.id} is on another team's board — a task's epic is on its own board`;
+    case "closed-epic":
+      return `the epic ${refusal.id} is closed — open work enters no closed epic; reopen ${refusal.id} first`;
+    case "cyclic-epic":
+      return `${refusal.ids.join(", ")} would wait on the epic ${refusal.id} — which closes only after its tasks; that would be a cycle`;
+    case "epic-has-open-work":
+      return `this epic still has open work — ${openWorkWords(refusal.open)}; close or move them first (task.list parent=<epic> lists them all)`;
+    case "bad-create-kind":
+      return `a task is made as ${refusal.allowed.join(" or ")}, not "${refusal.value}"`;
+    case "transfer-linked": {
+      const links = blockerLinkWords(refusal).join("; ");
+      return `a task linked by blockers stays on its team — ${links}; unlink first (blockers do not cross teams)`;
+    }
+  }
+}

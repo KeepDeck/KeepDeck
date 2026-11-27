@@ -1,7 +1,30 @@
 import { describe, expect, it } from "vitest";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
-import { BEING_CLOSED_WORDS, TASKS_OFF_WORDS, boardRefusalWords, conditionWords, loadFaultWords, unreadWords } from "./boardWords";
+import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
+import { BEING_CLOSED_WORDS, TASKS_OFF_WORDS, boardRefusalWords, conditionWords, loadFaultWords, notSavedWords, unreadWords } from "./boardWords";
+import { refusalWords } from "./refusalWords";
+import { readOnlyBanner, savingBanner, stuckBanner, unsavedBanner } from "./words";
+
+describe("the banner over how a board stands with its store", () => {
+  it("says a store that takes no write first, then a refused write and whether it is tried again", () => {
+    expect(savingBanner({ kind: "saved" })).toBeNull();
+    expect(savingBanner({ kind: "owed", fault: null, store: null, retrying: true })).toBeNull();
+    expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: "damaged", retrying: true })).toBe(readOnlyBanner(conditionWords("damaged")));
+    expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: null, retrying: true })).toBe(unsavedBanner(notSavedWords({ code: "busy" })));
+    const invalid: NotSaved = { code: "invalid", detail: "a bad row" };
+    expect(savingBanner({ kind: "owed", fault: invalid, store: null, retrying: false })).toBe(stuckBanner("a bad row"));
+  });
+});
+
+describe("a refusal the board hands over", () => {
+  it("is said by its own family: the board's, or its rules'", () => {
+    expect(refusalWords({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
+    expect(refusalWords({ kind: "read-only", condition: "pending" })).toBe(boardRefusalWords({ kind: "read-only", condition: "pending" }));
+    expect(refusalWords({ kind: "self-blocker" })).toBe("a task cannot block itself");
+    expect(refusalWords({ kind: "blank", field: "title" })).toBe("title must not be blank");
+  });
+});
 
 describe("the words for the boards' codes", () => {
   it("say why a board cannot be read, the world's words carried through", () => {
@@ -36,6 +59,25 @@ describe("the words for the boards' codes", () => {
     expect(boardRefusalWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
     expect(boardRefusalWords({ kind: "closing" })).toBe(BEING_CLOSED_WORDS);
     expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "move-failed" } })).toBe(loadFaultWords({ kind: "move-failed" }));
+  });
+
+  it("say why what a board holds is not saved, each code in words of its own", () => {
+    const faults: NotSaved[] = [
+      { code: "busy" },
+      { code: "disk-full" },
+      { code: "io", detail: "eio" },
+      { code: "unknown" },
+      { code: "forgotten" },
+      { code: "rewritten", task: "task-1", part: "log" },
+      { code: "conflict" },
+      { code: "off" },
+      { code: "unreadable", kind: "failed", detail: "gone" },
+      { code: "read-only" },
+      { code: "invalid", detail: "a bad row" },
+    ];
+    expect(new Set(faults.map(notSavedWords)).size).toBe(faults.length);
+    expect(notSavedWords({ code: "rewritten", task: "task-1", part: "log" })).toBe("it would rewrite the log of task-1 the task database holds");
+    expect(notSavedWords({ code: "unreadable", kind: "failed", detail: "gone" })).toBe(loadFaultWords({ kind: "failed", detail: "gone" }));
   });
 
   it("say why a board was not opened for the page", () => {

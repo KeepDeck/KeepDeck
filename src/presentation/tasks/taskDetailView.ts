@@ -40,6 +40,7 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { taskByKey, type HeldBoard } from "./boardView";
+import type { ReadLists } from "./boardWords";
 import { blockerChip, blockerChipOf, epicMark, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
@@ -481,13 +482,8 @@ function rankIn(queue: readonly string[], key: string): number {
 /** A task as the panel names it: its key and title. */
 type Named = Pick<TaskHead, "id" | "title">;
 
-/** The board's refusal as the panel reads it, its lists only read: the
- * page's own copy of the rules hands the same codes over with read-only
- * lists. */
+/** The board's refusal as the panel reads it. */
 type PanelRefusal = ReadLists<TaskRefusal>;
-type ReadLists<T> = T extends unknown
-  ? { [K in keyof T]: NonNullable<T[K]> extends readonly (infer U)[] ? readonly U[] | Exclude<T[K], NonNullable<T[K]>> : T[K] }
-  : never;
 
 /** What the panel says of a task, read off whichever board holds it: the
  * task's own fields and what the board knows around it. The panel is laid

@@ -7,7 +7,15 @@
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { Condition } from "../../ipc/generated/tasks/Condition";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
+import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
+
+/** A wire type with its lists only read: the page's own copy of the
+ * board's rules hands the same codes over with read-only lists, and the
+ * words take either. */
+export type ReadLists<T> = T extends unknown
+  ? { [K in keyof T]: NonNullable<T[K]> extends readonly (infer U)[] ? readonly U[] | Exclude<T[K], NonNullable<T[K]>> : T[K] }
+  : never;
 
 /** The boards are off. */
 export const TASKS_OFF_WORDS = "the task board is off — turn Tasks on first";
@@ -65,6 +73,34 @@ export function boardRefusalWords(refusal: BoardRefusal): string {
       return "this board's workspace is closing — nothing more is written to it";
     case "closed":
       return "the board was closed as it was asked — ask again";
+  }
+}
+
+/** Why what a board holds is not saved. */
+export function notSavedWords(fault: NotSaved): string {
+  switch (fault.code) {
+    case "busy":
+      return "another program has the task database open";
+    case "disk-full":
+      return "the disk is full";
+    case "io":
+      return `the disk refused: ${fault.detail}`;
+    case "unknown":
+      return "the last write's outcome was lost on its way";
+    case "forgotten":
+      return "what it was for is closed — nothing more is written for it";
+    case "rewritten":
+      return `it would rewrite the ${fault.part} of ${fault.task} the task database holds`;
+    case "conflict":
+      return "the board kept changing in the task database meanwhile";
+    case "off":
+      return TASKS_OFF_WORDS;
+    case "unreadable":
+      return loadFaultWords(fault);
+    case "read-only":
+      return "the task database takes no write now";
+    case "invalid":
+      return fault.detail;
   }
 }
 

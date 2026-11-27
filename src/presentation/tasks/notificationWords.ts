@@ -6,6 +6,8 @@
  */
 import type { NotificationSeverity } from "../../domain/notifications";
 import { TASK_STATUSES, isOpen, type Task, type TaskStatus } from "../../domain/tasks";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
+import { refusalWords } from "./refusalWords";
 
 export interface TaskNotificationWords {
   title: string;
@@ -44,6 +46,18 @@ export function transferredWords(
     title: `${by ?? "an agent"} moved ${task.id} from ${from} to ${to}`,
     body: `${task.title} · unassigned · ${to}`,
     severity: "info",
+  };
+}
+
+/** A change withdrawn after its caller heard it taken: the board read
+ * itself again, and the change no longer passed — what it was about, and
+ * why. */
+export function withdrawnWords(notice: Pick<Notice, "tasks" | "refusal">): TaskNotificationWords {
+  const about = notice.tasks.length === 0 ? "the board" : notice.tasks.join(", ");
+  return {
+    title: `A change to ${about} was withdrawn`,
+    body: refusalWords(notice.refusal),
+    severity: "warning",
   };
 }
 

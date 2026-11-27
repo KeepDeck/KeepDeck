@@ -5,6 +5,8 @@
  */
 import { formatAge } from "../../domain/usage";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
+import type { Saving } from "../../ipc/generated/tasks/Saving";
+import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 import {
   TASK_PRIORITIES,
@@ -116,6 +118,24 @@ export function unsavedBanner(error: string): string {
  * does now would be kept, so the dialog says so before they try. */
 export function readOnlyBanner(reason: string): string {
   return `The board is read-only — ${reason}. Nothing can be changed until this is resolved.`;
+}
+
+/** What the dialog says over a board whose last write was refused for
+ * good: nothing tries it again. */
+export function stuckBanner(error: string): string {
+  return `Changes not saved — ${error}. They stay unsaved until this is resolved.`;
+}
+
+/** The one banner over a board as its machine publishes how it stands with
+ * its store: a store that takes no write says so first; then a write
+ * refused, and whether the board tries it again; nothing while all is
+ * saved, or while a write is on its way. */
+export function savingBanner(saving: Saving): string | null {
+  if (saving.kind === "saved") return null;
+  if (saving.store !== null) return readOnlyBanner(conditionWords(saving.store));
+  if (saving.fault === null) return null;
+  const reason = notSavedWords(saving.fault);
+  return saving.retrying ? unsavedBanner(reason) : stuckBanner(reason);
 }
 
 /** The one banner over the board: a board that cannot be written says so
