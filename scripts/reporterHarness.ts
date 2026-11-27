@@ -46,6 +46,9 @@ export interface DeckAnswer {
   body?: string;
   /** Hold THIS response open this long, instead of the deck's `holdMs`. */
   holdMs?: number;
+  /** Told the moment the response is given, just before it is written:
+   * what the sender may do only after it is the sender's to do from then. */
+  onGiven?: () => void;
 }
 
 export async function startDeck(
@@ -93,6 +96,7 @@ export async function startDeck(
       // Held open briefly on purpose: a sender that queues cannot start the
       // next post inside this window, and one that does not, will.
       realSetTimeout(() => {
+        reply.onGiven?.();
         response.writeHead(reply.status, headers);
         response.end(reply.body ?? "");
         inFlight -= 1;
