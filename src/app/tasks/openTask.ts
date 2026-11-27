@@ -131,8 +131,12 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
         if (closed) return;
         asking = false;
         if (answered.answer.kind !== "details") return;
-        // Whatever state it was read at, it names the task followed.
+        // Whatever state it was read at, it names the task followed. Named
+        // for the first time, its pickers are asked again: what kind of task
+        // it is was not known when they were, so an epic's tasks were not.
+        const named = uid === null;
         uid = answered.answer.task.uid;
+        if (named) askCandidates(keyNow());
         const view = deps.feed.view(ws);
         if (view && before(answered.life, answered.version, view.life, view.version)) {
           askDetails();

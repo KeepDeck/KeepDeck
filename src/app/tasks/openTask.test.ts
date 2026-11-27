@@ -332,6 +332,40 @@ describe("an open task's pickers", () => {
     await settle();
     expect(open.candidates()).toBe(before);
   });
+
+  it("tell whoever listens when an answer changes them", async () => {
+    const { open, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    const told = vi.fn();
+    open.subscribe(told);
+    of("candidates")[0].answer(offer(1, 3, ["task-2"]));
+    await settle();
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("are asked again, an epic's tasks among them, once the details first name a task the view held only after it was opened", async () => {
+    // Opened at 3@1, before task-6 is on the board: its kind is not known.
+    const { send, of } = opened(heard.slice(0, heardAt(3, 1) + 1), "task-6");
+    send(...heard.slice(heardAt(3, 1) + 1, heardAt(3, 13) + 1));
+    await settle();
+    expect(picks(of("candidates"))).not.toContainEqual({ kind: "epic-tasks" });
+    of("details")[0].answer(answered(3, 13, detailsAt(3, 13, "uid-epic")));
+    await settle();
+    expect(picks(of("candidates"))).toContainEqual({ kind: "epic-tasks" });
+  });
+
+  it("take no answer, tell nobody and log nothing once the task is closed", async () => {
+    const { open, of, warn } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    const told = vi.fn();
+    open.subscribe(told);
+    open.close();
+    const [blockedBy, blocks] = of("candidates");
+    blockedBy.answer(offer(1, 3, ["task-2"]));
+    blocks.refuse(new Error("the bridge is gone"));
+    await settle();
+    expect(open.candidates()).toEqual({});
+    expect(told).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 describe("an open task closed", () => {
