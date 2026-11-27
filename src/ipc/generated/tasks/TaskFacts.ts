@@ -54,6 +54,10 @@ copiedFrom: CopySource | null,
  */
 copies: Array<string>,
 /**
+ * Where a copy of it would start.
+ */
+copyLands: TaskStatus,
+/**
  * Why the person may not hand it to another team now; none when they
  * may.
  */

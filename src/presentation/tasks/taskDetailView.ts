@@ -463,7 +463,7 @@ export function taskDetailViewOf(
     },
     duplicate: {
       title: TASK_DETAIL_WORDS.duplicateTitle(task.id),
-      message: TASK_DETAIL_WORDS.duplicateMessage(task.status === "backlog" ? STATUS_LABEL.backlog : STATUS_LABEL.todo),
+      message: TASK_DETAIL_WORDS.duplicateMessage(STATUS_LABEL[facts.copyLands]),
       confirm: TASK_DETAIL_WORDS.duplicate,
       cancel: TASK_DETAIL_WORDS.cancel,
     },

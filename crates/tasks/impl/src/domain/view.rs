@@ -12,7 +12,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
-use super::create::CREATE_STATUSES;
+use super::create::{copy_lands, CREATE_STATUSES};
 use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
@@ -96,6 +96,8 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
+    /// Where a copy of it would start.
+    pub copy_lands: TaskStatus,
     /// Why the person may not hand it to another team now; none when they
     /// may.
     pub transfer_refusal: Option<TaskRefusal>,
@@ -251,6 +253,7 @@ impl Board {
                 Source::Gone => CopySource::Gone,
             }),
             copies: keys(self.copies_of(task)),
+            copy_lands: copy_lands(task),
             transfer_refusal: transfer_problem(self, task, &Actor::User),
             transfer_stops: transfer_family(self, task).into_iter().filter(|mover| mover.status.under_way()).map(|mover| mover.id.clone()).collect(),
         }

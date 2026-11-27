@@ -178,6 +178,16 @@ pub struct Copied {
     pub not_carried: Vec<NotCarried>,
 }
 
+/// Where a copy of `source` starts: parked with it in the backlog, else in
+/// todo — the one rule, for the copy made and the copy offered.
+pub fn copy_lands(source: &Task) -> TaskStatus {
+    if source.status == TaskStatus::Backlog {
+        TaskStatus::Backlog
+    } else {
+        TaskStatus::Todo
+    }
+}
+
 /// A copy of `source`, made as a fresh task with `uid`: its title, brief,
 /// priority, labels, artifacts and the blockers that still hold, on its
 /// team, in todo — or in the backlog when the source is parked — and held by
@@ -193,7 +203,7 @@ pub struct Copied {
 pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
     let priority = if may_assign(actor) { source.priority } else { TaskPriority::default() };
     let labels = if may_label(actor, None) { source.labels.clone() } else { Vec::new() };
-    let status = if source.status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
+    let status = copy_lands(source);
     let epic = board.epic_of(source).map(|epic| epic.id.clone());
     let joining = Joining { kind: source.kind, team_id: &source.team_id, status, uid: None };
     let parent = epic.clone().filter(|epic| parent_problem(board, joining, epic, &[]).is_none());

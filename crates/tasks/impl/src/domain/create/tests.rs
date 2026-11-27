@@ -246,6 +246,20 @@ fn the_copy_of_a_parked_task_is_parked() {
     assert_eq!(copy(&mut b, "task-1", &lead(), "uid-copy").copy.status, TaskStatus::Backlog);
 }
 
+/// The board publishes where a copy would start, and a copy starts there:
+/// from every status, one rule.
+#[test]
+fn a_copy_starts_where_the_board_says_it_would() {
+    for status in TaskStatus::ALL {
+        let mut b = source_board();
+        let source = Task { status, ..Task::clone(b.find("task-1").unwrap()) };
+        b.replace_task(Arc::new(source));
+        let said = b.facts(b.find("task-1").unwrap()).copy_lands;
+        assert_eq!(said, if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo }, "{status:?}");
+        assert_eq!(copy(&mut b, "task-1", &lead(), "uid-copy").copy.status, said, "{status:?}");
+    }
+}
+
 #[test]
 fn a_working_role_s_copy_keeps_within_what_it_may_set_and_says_what_it_left() {
     let mut b = source_board();
