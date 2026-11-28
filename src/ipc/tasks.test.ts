@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, Channel: tauri.Ch
 
 import type { Op } from "./generated/tasks/Op";
 import type { Published } from "./generated/tasks/Published";
-import { isEnabling, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+import { isEnabling, isStoreError, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
 
 describe("the boards' refusal to go on", () => {
   it("is told by its kind, and nothing else is taken for it", () => {
@@ -26,6 +26,15 @@ describe("the boards' refusal to go on", () => {
     for (const other of [new Error("transport down"), "refused", null, { kind: "off" }, { code: "busy" }]) {
       expect([other, isEnabling(other)]).toEqual([other, false]);
     }
+  });
+});
+
+describe("the store's refusal", () => {
+  it("is told by a code the store names, not by any code at all", () => {
+    expect(isStoreError({ code: "busy" })).toBe(true);
+    expect(isStoreError({ code: "noSuchBackup", at: 5 })).toBe(true);
+    expect(isStoreError({ code: "ENOENT" })).toBe(false);
+    expect(isStoreError({ kind: "claim" })).toBe(false);
   });
 });
 

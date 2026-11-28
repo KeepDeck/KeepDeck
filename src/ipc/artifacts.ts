@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ArtifactMetaRow } from "../domain/artifacts/rowRef";
 import type { ArtifactVersionRow } from "../domain/artifacts/model";
+import { taggedAs } from "./codes";
 import type { ArtifactsEnabling } from "./generated/artifacts/ArtifactsEnabling";
 
 export type { ArtifactMetaRow, ArtifactVersionRow, ArtifactsEnabling };
@@ -20,10 +21,11 @@ export async function artifactsEnable(): Promise<number> {
   return await invoke<number>("artifacts_enable");
 }
 
+const ENABLING: Record<ArtifactsEnabling["kind"], true> = { "no-root": true, claim: true, listen: true, tick: true };
+
 /** Whether a thrown value is the artifacts' coded refusal to go on. */
 export function isArtifactsEnabling(value: unknown): value is ArtifactsEnabling {
-  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
-  return kind === "no-root" || kind === "claim" || kind === "listen" || kind === "tick";
+  return taggedAs(value, "kind", ENABLING);
 }
 
 /** Tear the display server down (bye to open pages) and release the

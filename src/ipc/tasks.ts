@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { WriteSource } from "../domain/lifecycle";
+import { taggedAs } from "./codes";
 import { sourceWire } from "./writeSource";
 import type { Actor } from "./generated/tasks/Actor";
 import type { AgentAnswer } from "./generated/tasks/AgentAnswer";
@@ -33,10 +34,11 @@ export async function tasksEnable(): Promise<void> {
   await invoke("tasks_enable");
 }
 
+const ENABLING: Record<Enabling["kind"], true> = { claim: true, closing: true, store: true, "no-root": true };
+
 /** Whether a thrown value is the boards' coded refusal to go on. */
 export function isEnabling(value: unknown): value is Enabling {
-  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
-  return kind === "claim" || kind === "closing" || kind === "store" || kind === "no-root";
+  return taggedAs(value, "kind", ENABLING);
 }
 
 export async function tasksDisable(): Promise<void> {
@@ -47,16 +49,18 @@ export async function tasksDisable(): Promise<void> {
 // asked and read. A refusal arrives as a code — `Unread`, `NotRead`, or an
 // `Asked` that says it — never a sentence.
 
+const UNREAD: Record<Unread["kind"], true> = { off: true, refused: true, unpublished: true };
+
 /** Whether a thrown value is a board's coded refusal to be opened. */
 export function isUnread(value: unknown): value is Unread {
-  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
-  return kind === "off" || kind === "refused" || kind === "unpublished";
+  return taggedAs(value, "kind", UNREAD);
 }
+
+const NOT_READ: Record<NotRead["kind"], true> = { board: true, read: true, store: true };
 
 /** Whether a thrown value is a read's coded refusal. */
 export function isNotRead(value: unknown): value is NotRead {
-  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
-  return kind === "board" || kind === "read" || kind === "store";
+  return taggedAs(value, "kind", NOT_READ);
 }
 
 /** What the boards and the store publish, on one channel from now: every
@@ -116,9 +120,28 @@ export function tasksMeasureLabel(text: string): Promise<LabelMeasure> {
 // to try again, whether the database is in doubt), never a sentence.
 
 
+const STORE_ERROR: Record<StoreError["code"], true> = {
+  off: true,
+  busy: true,
+  diskFull: true,
+  io: true,
+  constraint: true,
+  conflict: true,
+  inconsistent: true,
+  corrupt: true,
+  missing: true,
+  schemaTooNew: true,
+  invalid: true,
+  notReplaceable: true,
+  noSuchBackup: true,
+  migrationFailed: true,
+  forgotten: true,
+  stale: true,
+};
+
 /** Whether a thrown value is the store's coded refusal. */
 export function isStoreError(value: unknown): value is StoreError {
-  return typeof value === "object" && value !== null && typeof (value as { code?: unknown }).code === "string";
+  return taggedAs(value, "code", STORE_ERROR);
 }
 
 export async function tasksStatus(): Promise<StoreStatus> {
