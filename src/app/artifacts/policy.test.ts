@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ArtifactsEnabling } from "../../ipc/artifacts";
+import { artifactsEnablingWords } from "../../presentation/artifacts/words";
 import { createArtifactsPolicy } from "./policy";
 
 /** A settings double: the value, flipped by test, notifying listeners. */
@@ -99,8 +101,10 @@ describe("createArtifactsPolicy", () => {
     const transitions: unknown[] = [];
     // The thrown enable records nothing in `calls` (throw beats push) —
     // the transitions array is the assertion for the failure itself.
+    // Refused as the command refuses: a code, worded by presentation.
+    const refused: ArtifactsEnabling = { kind: "claim", refusal: { kind: "held" } };
     t.enable.mockImplementationOnce(async () => {
-      throw "artifact store is owned by another KeepDeck process";
+      throw refused;
     });
     createArtifactsPolicy(settings, t, (tr) => transitions.push(tr));
     await flush();
@@ -108,7 +112,7 @@ describe("createArtifactsPolicy", () => {
       {
         desired: true,
         ok: false,
-        detail: "artifact store is owned by another KeepDeck process",
+        detail: artifactsEnablingWords(refused),
       },
     ]);
     // The applied mark cleared → the next event retries: Off then On.

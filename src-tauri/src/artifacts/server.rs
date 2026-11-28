@@ -34,6 +34,7 @@ use std::time::Duration;
 
 use crate::artifacts::serve;
 use crate::artifacts::store::{artifact_exists, manifest_for, Manifest};
+use crate::artifacts::ArtifactsEnabling;
 use crate::artifacts::token::{mint_token, token_eq};
 use crate::http::request::Request;
 use crate::http::{respond_empty, Status};
@@ -97,8 +98,8 @@ impl DisplayServer {
     /// The caller (mod.rs's enable) has ALREADY claimed the store root — the
     /// read path goes to disk per request (the no-cache rule), so the server
     /// needs only the root, not the store object.
-    pub fn start(root: &Path) -> Result<Self, String> {
-        let bound = crate::http::bind("artifacts")?;
+    pub fn start(root: &Path) -> Result<Self, ArtifactsEnabling> {
+        let bound = crate::http::bind()?;
         let shared = Arc::new(Shared {
             root: root.to_path_buf(),
             port: bound.port,
@@ -112,11 +113,7 @@ impl DisplayServer {
                 handle_connection(stream, request, Arc::clone(&serving))
             })?;
         Self::with_tick(shared, listener, |shared| {
-            std::thread::Builder::new()
-                .name("keepdeck artifacts tick".into())
-                .spawn(move || tick_loop(shared))
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            std::thread::Builder::new().name("keepdeck artifacts tick".into()).spawn(move || tick_loop(shared)).map(|_| ())
         })
     }
 
@@ -127,14 +124,14 @@ impl DisplayServer {
         shared: Arc<Shared>,
         listener: crate::http::Listener,
         spawn_tick: Tick,
-    ) -> Result<Self, String>
+    ) -> Result<Self, ArtifactsEnabling>
     where
-        Tick: FnOnce(Arc<Shared>) -> Result<(), String>,
+        Tick: FnOnce(Arc<Shared>) -> std::io::Result<()>,
     {
         if let Err(error) = spawn_tick(Arc::clone(&shared)) {
             shared.dead.store(true, Ordering::SeqCst);
             listener.stop();
-            return Err(format!("spawning the keepalive tick failed: {error}"));
+            return Err(ArtifactsEnabling::Tick { detail: error.to_string() });
         }
         Ok(Self { shared, listener })
     }
@@ -590,7 +587,7 @@ mod tests {
         // A keepalive thread that never started leaves subscribers unminded,
         // so the listener must come down with it — and the port must be free
         // by the time the error is returned, not eventually.
-        let bound = crate::http::bind("artifacts test").unwrap();
+        let bound = crate::http::bind().unwrap();
         let port = bound.port;
         let shared = Arc::new(Shared {
             root: std::env::temp_dir(),
@@ -607,15 +604,12 @@ mod tests {
             .unwrap();
 
         let error = DisplayServer::with_tick(Arc::clone(&shared), listener, |_| {
-            Err("injected tick spawn failure".into())
+            Err(std::io::Error::other("injected tick spawn failure"))
         })
         .err()
         .expect("injected tick failure must return Err");
 
-        assert_eq!(
-            error,
-            "spawning the keepalive tick failed: injected tick spawn failure"
-        );
+        assert_eq!(error, ArtifactsEnabling::Tick { detail: "injected tick spawn failure".into() });
         // stop() joins the accept thread, so a refused connection here means
         // the loop is gone, not merely asked to go.
         assert!(TcpStream::connect_timeout(

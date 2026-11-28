@@ -2762,6 +2762,7 @@ dependencies = [
  "tauri-utils",
  "tempfile",
  "tokio",
+ "ts-rs",
  "unicode-normalization",
  "ureq 2.12.1",
  "url",

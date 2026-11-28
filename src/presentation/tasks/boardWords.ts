@@ -14,6 +14,7 @@ import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
 import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
+import { claimRefusalWords } from "../claimWords";
 
 /** The boards are off. */
 export const TASKS_OFF_WORDS = "the task board is off — turn Tasks on first";
@@ -62,20 +63,7 @@ export function storeErrorWords(error: StoreError): string {
 export function enablingWords(refused: Enabling): string {
   switch (refused.kind) {
     case "claim":
-      switch (refused.refusal.kind) {
-        case "held":
-          return "the task board is owned by another KeepDeck process";
-        case "failed":
-          switch (refused.refusal.step) {
-            case "make-root":
-              return `creating the task board's folder failed: ${refused.refusal.detail}`;
-            case "open-lock":
-              return `opening the task board's lock failed: ${refused.refusal.detail}`;
-            case "lock":
-              return `claiming the task board failed: ${refused.refusal.detail}`;
-          }
-      }
-      break;
+      return claimRefusalWords("the task board", refused.refusal);
     case "closing":
       return "the task database is still closing — try again";
     case "store":

@@ -18,12 +18,11 @@
 //! it is leaving (`keepdeck_lifecycle::domain::single`). flock bars no
 //! reader, so a process kept out can read who keeps it out.
 //!
-//! `what` names the store in every refusal ("artifact store", "task
-//! board") — the sentence reaches the user through the toggle, and a
-//! claim that spoke of the wrong feature would send them to the wrong
-//! switch.
+//! A refusal is a code: a store's toggle hands it on as it is
+//! ([`Refusal::refused`]), and the page words it, naming the store.
 
-use keepdeck_lifecycle::domain::single::{lock_line, parse_lock_line, Holder, ORDINARY_PATIENCE};
+use keepdeck_lifecycle::domain::single::{lock_line, parse_lock_line, Holder};
+use serde::Serialize;
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -36,11 +35,26 @@ pub(crate) const LOCK_FILE: &str = "lock";
 const CLAIM_RETRY: Duration = Duration::from_millis(5);
 
 /// The step of a claim that failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "shell/", rename = "ClaimStep")]
 pub(crate) enum Step {
     MakeRoot,
     OpenLock,
     Lock,
+}
+
+/// A refusal as it crosses to the page: who holds the root is the log's,
+/// and a failed step's words are the system's, the place they are about
+/// leading them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[ts(export, export_to = "shell/", rename = "ClaimRefused")]
+pub(crate) enum Refused {
+    /// Another process holds the root.
+    Held,
+    /// `step` failed.
+    Failed { step: Step, detail: String },
 }
 
 /// Why a claim was not had. Contention and failure are DIFFERENT answers:
@@ -87,26 +101,21 @@ pub(crate) fn claim_within(root: &Path, patience: Duration) -> Result<ClaimedRoo
     }
 }
 
-/// The stores' claim: the ordinary patience, and every refusal the
-/// sentence the store's toggle shows.
-pub(crate) fn claim(root: &Path, what: &str) -> Result<ClaimedRoot, String> {
-    claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| match refusal {
-        Refusal::Held { .. } => held_words(what),
-        Refusal::Fault { step, error } => fault_words(root, what, step, &error),
-    })
-}
-
-/// The sentence for a root another process holds.
-pub(crate) fn held_words(what: &str) -> String {
-    format!("{what} is owned by another KeepDeck process")
-}
-
-/// The sentence for a claim whose `step` failed with `error`.
-pub(crate) fn fault_words(root: &Path, what: &str, step: Step, error: &dyn std::fmt::Display) -> String {
-    match step {
-        Step::MakeRoot => format!("creating the {what} root failed: {error}"),
-        Step::OpenLock => format!("opening {} failed: {error}", root.join(LOCK_FILE).display()),
-        Step::Lock => format!("claiming the {what} failed: {error}"),
+impl Refusal {
+    /// This refusal of a claim on `root`, as it crosses to the page: a
+    /// failed step's detail is the place it is about — the root, or its lock
+    /// — and the system's error.
+    pub(crate) fn refused(&self, root: &Path) -> Refused {
+        match self {
+            Refusal::Held { .. } => Refused::Held,
+            Refusal::Fault { step, error } => {
+                let place = match step {
+                    Step::MakeRoot => root.to_path_buf(),
+                    Step::OpenLock | Step::Lock => root.join(LOCK_FILE),
+                };
+                Refused::Failed { step: *step, detail: format!("{}: {error}", place.display()) }
+            }
+        }
     }
 }
 
@@ -157,6 +166,7 @@ impl ClaimedRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
     fn temp_root() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -171,7 +181,7 @@ mod tests {
     #[test]
     fn a_claim_creates_the_root_and_succeeds() {
         let (_dir, root) = temp_root();
-        let claimed = claim(&root, "artifact store").expect("first claim");
+        let claimed = claim_within(&root, ORDINARY_PATIENCE).expect("first claim");
         assert!(claimed.root().is_dir());
         assert!(root.join(LOCK_FILE).exists());
     }
@@ -179,24 +189,40 @@ mod tests {
     #[test]
     fn a_claim_a_holder_keeps_is_refused_as_contention() {
         let (_dir, root) = temp_root();
-        let _holder = claim(&root, "artifact store").expect("holder claim");
+        let _holder = claim_within(&root, ORDINARY_PATIENCE).expect("holder claim");
         let started = Instant::now();
-        let refused = claim(&root, "artifact store").expect_err("second claim must be refused");
-        assert_eq!(refused, "artifact store is owned by another KeepDeck process");
+        let refused = claim_within(&root, ORDINARY_PATIENCE).expect_err("second claim must be refused");
+        assert_eq!(refused.refused(&root), Refused::Held);
         // A store's toggle answers within the ordinary patience, not after a
         // replacing copy's long wait.
         assert!(started.elapsed() < Duration::from_secs(2), "refused after {:?}", started.elapsed());
     }
 
     #[test]
+    fn a_failed_step_crosses_with_the_place_it_is_about_leading_its_words() {
+        let (dir, root) = temp_root();
+        // No root under a file: the root is the place.
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "").unwrap();
+        let under = file.join("root");
+        let refused = claim_within(&under, ORDINARY_PATIENCE).expect_err("no root under a file").refused(&under);
+        assert!(matches!(&refused, Refused::Failed { step: Step::MakeRoot, detail } if detail.starts_with(&format!("{}: ", under.display()))), "{refused:?}");
+        // A folder where the lock is to be: the lock is the place.
+        std::fs::create_dir_all(root.join(LOCK_FILE).join("kept")).unwrap();
+        let refused = claim_within(&root, ORDINARY_PATIENCE).expect_err("no lock over a folder").refused(&root);
+        let lock = root.join(LOCK_FILE);
+        assert!(matches!(&refused, Refused::Failed { step: Step::OpenLock, detail } if detail.starts_with(&format!("{}: ", lock.display()))), "{refused:?}");
+    }
+
+    #[test]
     fn releasing_the_guard_frees_the_claim() {
         let (_dir, root) = temp_root();
         {
-            let _held = claim(&root, "artifact store").expect("held claim");
+            let _held = claim_within(&root, ORDINARY_PATIENCE).expect("held claim");
         }
         // Fork-inheritance patience aside (no forked children here), a
         // dropped guard must free the claim for the next enable.
-        let reclaimed = claim(&root, "artifact store").expect("re-claim after drop");
+        let reclaimed = claim_within(&root, ORDINARY_PATIENCE).expect("re-claim after drop");
         drop(reclaimed);
     }
 

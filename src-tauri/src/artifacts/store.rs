@@ -46,7 +46,8 @@ use serde::{Deserialize, Serialize};
 
 use keepdeck_fs::write_atomic;
 
-use crate::fs_claim::{claim, ClaimedRoot};
+use crate::fs_claim::{claim_within, ClaimedRoot, Refused};
+use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 use super::token::{self, mint_token};
 
 /// Caps mirrored from the TS domain (its `model.ts` owns the canonical
@@ -177,14 +178,14 @@ impl Default for ArtifactsStore {
 
 impl ArtifactsStore {
     /// Enable: claim the root (idempotent — enabling while enabled IS the
-    /// state asked for). Contention surfaces the refusal text verbatim so
-    /// the toggle can report WHY.
-    pub fn enable(&self, root: &Path, gate: Gate) -> Result<(), String> {
+    /// state asked for). A refusal is the claim's code, so the toggle can
+    /// say WHY.
+    pub fn enable(&self, root: &Path, gate: Gate) -> Result<(), Refused> {
         let mut enabled = self.enabled.lock().expect("artifacts store poisoned");
         if enabled.is_some() {
             return Ok(());
         }
-        let claimed = claim(root, "artifact store")?;
+        let claimed = claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| refusal.refused(root))?;
         *enabled = Some(Enabled {
             _root: claimed,
             data: Mutex::new(()),
@@ -505,7 +506,10 @@ impl ArtifactsStore {
             Err(e) => return Err(StoreError::new(format!("reading the artifact store for {workspace_id} failed: {e}"))),
             Ok(_) => {}
         }
-        let _claimed = claim(root, "artifact store").map_err(StoreError::new)?;
+        // The lifecycle's door answers text, for its log: the claim's code
+        // as it is.
+        let _claimed =
+            claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| StoreError::new(format!("{:?}", refusal.refused(root))))?;
         remove_workspace(root, workspace_id)
     }
 }

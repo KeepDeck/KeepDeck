@@ -19,10 +19,35 @@ mod store;
 mod token;
 
 use crate::forgotten::{Gate, Source};
+use crate::fs_claim::Refused;
+use crate::http::{ListenFailure, ListenStep};
 use std::sync::Mutex;
 use tauri::State;
 
 pub use store::{ArtifactMeta, ArtifactsStore, DeleteOutcome};
+
+/// Why the artifacts did not go on: a code the page words.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[ts(export, export_to = "artifacts/")]
+pub enum ArtifactsEnabling {
+    /// No KeepDeck home to keep the store in.
+    NoRoot,
+    /// The store's root was not had.
+    Claim { refusal: Refused },
+    /// The display server's listener did not stand up at `step`; the
+    /// detail is the system's error.
+    Listen { step: ListenStep, detail: String },
+    /// The display server's keepalive thread did not start; the detail is
+    /// the system's error.
+    Tick { detail: String },
+}
+
+impl From<ListenFailure> for ArtifactsEnabling {
+    fn from(failure: ListenFailure) -> Self {
+        ArtifactsEnabling::Listen { step: failure.step, detail: failure.error.to_string() }
+    }
+}
 
 /// The managed feature state: the store plus the optional live display
 /// server. One managed type, one lifecycle.
@@ -51,7 +76,8 @@ impl ArtifactsState {
 
     /// A closed workspace's whole store goes — the feature on or off.
     pub(crate) fn drop_workspace(&self, ws_id: &str) -> Result<(), String> {
-        self.store.drop_workspace(ws_id, &store_root()?).map_err(|e| e.0)
+        let root = store_root().ok_or_else(|| format!("{:?}", ArtifactsEnabling::NoRoot))?;
+        self.store.drop_workspace(ws_id, &root).map_err(|e| e.0)
     }
 }
 
@@ -75,10 +101,8 @@ impl Default for ArtifactsState {
 /// which owns that whole story for every kind of legacy state — including
 /// the rule that only a release build without a `KEEPDECK_HOME` override
 /// may carry it off. Nothing about it belongs here.
-fn store_root() -> Result<std::path::PathBuf, String> {
-    crate::paths::keepdeck_home()
-        .map(|home| home.join("artifacts"))
-        .ok_or_else(|| "no KeepDeck home to hold the artifact store".to_string())
+fn store_root() -> Option<std::path::PathBuf> {
+    crate::paths::keepdeck_home().map(|home| home.join("artifacts"))
 }
 
 /// Now, in unix milliseconds — versions carry `at` stamps.
@@ -103,14 +127,14 @@ fn open_browser(url: &str) -> Result<(), String> {
 }
 
 /// Claim the store root, then bind the display server on it.
-/// Idempotent; a contention refusal surfaces verbatim so the toggle can
-/// say WHY. Resolves to the display server's port.
+/// Idempotent; a refusal is a code the toggle words, so it can say WHY.
+/// Resolves to the display server's port.
 fn enable_at(
     state: &ArtifactsState,
     root: &std::path::Path,
     gate: Gate,
-    start: impl FnOnce(&std::path::Path) -> Result<server::DisplayServer, String>,
-) -> Result<u16, String> {
+    start: impl FnOnce(&std::path::Path) -> Result<server::DisplayServer, ArtifactsEnabling>,
+) -> Result<u16, ArtifactsEnabling> {
     // Root then server is the lifecycle lock order. Keeping both locks across
     // claim + bind makes a concurrent enable unable to observe a claim that a
     // failed bind is about to roll back.
@@ -133,7 +157,7 @@ fn enable_at(
 
     let claimed_here = bound.is_none();
     if claimed_here {
-        state.store.enable(root, gate)?;
+        state.store.enable(root, gate).map_err(|refusal| ArtifactsEnabling::Claim { refusal })?;
         *bound = Some(root.to_path_buf());
     }
 
@@ -157,8 +181,8 @@ fn enable_at(
 }
 
 #[tauri::command(async)]
-pub fn artifacts_enable(state: State<ArtifactsState>, gate: State<Gate>) -> Result<u16, String> {
-    let root = store_root()?;
+pub fn artifacts_enable(state: State<ArtifactsState>, gate: State<Gate>) -> Result<u16, ArtifactsEnabling> {
+    let root = store_root().ok_or(ArtifactsEnabling::NoRoot)?;
     enable_at(&state, &root, gate.inner().clone(), server::DisplayServer::start)
 }
 
@@ -548,10 +572,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("artifacts");
 
-        let error = enable_at(&state, &root, gate(), |_| Err("injected display failure".into()))
-            .expect_err("injected start must fail");
+        let injected = ArtifactsEnabling::Tick { detail: "injected display failure".into() };
+        let error = enable_at(&state, &root, gate(), |_| Err(injected.clone())).expect_err("injected start must fail");
 
-        assert_eq!(error, "injected display failure");
+        assert_eq!(error, injected);
         assert!(!state.is_claimed());
         assert!(state.root.lock().expect("root lock").is_none());
         assert!(state.server.lock().expect("server lock").is_none());

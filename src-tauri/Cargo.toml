@@ -38,6 +38,10 @@ serde = { version = "1", features = ["derive"] }
 # than in the webview — the MCP transport mirrors id rules across the two
 # (src-tauri/src/mcp_bridge.rs), and that mirror is only exact with this on.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# The TS side of the answers the shell's own doors give — a feature's that
+# still lives here, and the shell's own — written by `cargo test`
+# (TS_RS_EXPORT_DIR, .cargo/config.toml), never by hand.
+ts-rs = "12"
 keepdeck-pty = { path = "../crates/keepdeck-pty" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }

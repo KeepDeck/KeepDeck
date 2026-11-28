@@ -27,6 +27,33 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 /// Consecutive accept failures that mean the listener is not coming back.
 const ACCEPT_FAILURE_LIMIT: u32 = 10;
 
+/// The step of standing a listener up that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "shell/")]
+pub(crate) enum ListenStep {
+    /// Taking a port on loopback.
+    Bind,
+    /// Making the port answer without blocking.
+    Nonblocking,
+    /// Making the pair that wakes the loop to stop.
+    Wake,
+    /// Starting the loop that accepts.
+    Accept,
+}
+
+/// A listener that did not stand up: at which step, with the system's
+/// error.
+#[derive(Debug)]
+pub(crate) struct ListenFailure {
+    pub(crate) step: ListenStep,
+    pub(crate) error: std::io::Error,
+}
+
+fn failed(step: ListenStep) -> impl FnOnce(std::io::Error) -> ListenFailure {
+    move |error| ListenFailure { step, error }
+}
+
 struct Shared {
     dead: AtomicBool,
     /// The teardown wake pair. The NEAR end is HELD for the listener's life
@@ -57,13 +84,10 @@ pub(crate) struct Bound {
 /// Take an ephemeral port on loopback. Ephemeral on purpose: a fixed number
 /// is a number two instances can fight over, and nothing here is discovered
 /// by guessing — the address is published to whoever needs it.
-pub(crate) fn bind(label: &str) -> Result<Bound, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| format!("binding the {label} listener failed: {e}"))?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| format!("nonblocking listener: {e}"))?;
+pub(crate) fn bind() -> Result<Bound, ListenFailure> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(failed(ListenStep::Bind))?;
+    let port = listener.local_addr().map_err(failed(ListenStep::Bind))?.port();
+    listener.set_nonblocking(true).map_err(failed(ListenStep::Nonblocking))?;
     Ok(Bound { listener, port })
 }
 
@@ -88,13 +112,12 @@ impl Listener {
         label: &'static str,
         limits: Limits,
         handler: H,
-    ) -> Result<Self, String>
+    ) -> Result<Self, ListenFailure>
     where
         H: Fn(TcpStream, Request) + Send + Sync + 'static,
     {
         let Bound { listener, .. } = bound;
-        let (wake_near, wake_far) =
-            UnixStream::pair().map_err(|e| format!("wake pair: {e}"))?;
+        let (wake_near, wake_far) = UnixStream::pair().map_err(failed(ListenStep::Wake))?;
         let shared = Arc::new(Shared {
             dead: AtomicBool::new(false),
             wake_keep: Mutex::new(Some(wake_near)),
@@ -105,7 +128,7 @@ impl Listener {
         let accept = std::thread::Builder::new()
             .name(format!("keepdeck {label} accept"))
             .spawn(move || accept_loop(listener, loop_shared, limits, handler))
-            .map_err(|e| format!("spawning the {label} accept loop failed: {e}"))?;
+            .map_err(failed(ListenStep::Accept))?;
         Ok(Self {
             shared,
             accept: Mutex::new(Some(accept)),
@@ -232,7 +255,7 @@ mod tests {
         // listener bounds what it accepted: the artifacts' SSE subscribers
         // keep a clone that inherits the write bound, and a wedged one must
         // error rather than hold the registry's lock.
-        let bound = bind("test").expect("bind");
+        let bound = bind().expect("bind");
         let port = bound.port;
         let (seen, heard) = std::sync::mpsc::channel();
         let seen = Mutex::new(seen);

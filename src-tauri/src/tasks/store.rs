@@ -11,7 +11,7 @@ use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, ClaimStep,
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 
 use crate::forgotten::{Gate, Source};
-use crate::fs_claim::{self, Refusal, Step};
+use crate::fs_claim::{self, Refused, Step};
 
 pub struct TasksStore {
     base: Base,
@@ -33,18 +33,23 @@ struct RootClaim;
 
 impl Claim for RootClaim {
     fn claim(&self, root: &Path) -> Result<Claimed, ClaimRefusal> {
-        match fs_claim::claim_within(root, ORDINARY_PATIENCE) {
-            Ok(claimed) => Ok(Box::new(claimed)),
-            Err(Refusal::Held { .. }) => Err(ClaimRefusal::Held),
-            Err(Refusal::Fault { step, error }) => {
+        let refusal = match fs_claim::claim_within(root, ORDINARY_PATIENCE) {
+            Ok(claimed) => return Ok(Box::new(claimed)),
+            Err(refusal) => refusal,
+        };
+        // The claim's code in the board's own words: the step, and the
+        // place it failed at with the system's error.
+        Err(match refusal.refused(root) {
+            Refused::Held => ClaimRefusal::Held,
+            Refused::Failed { step, detail } => {
                 let step = match step {
                     Step::MakeRoot => ClaimStep::MakeRoot,
                     Step::OpenLock => ClaimStep::OpenLock,
                     Step::Lock => ClaimStep::Lock,
                 };
-                Err(ClaimRefusal::Failed { step, detail: error.to_string() })
+                ClaimRefusal::Failed { step, detail }
             }
-        }
+        })
     }
 }
 
