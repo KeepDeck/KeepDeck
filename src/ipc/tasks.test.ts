@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, Channel: tauri.Ch
 
 import type { Op } from "./generated/tasks/Op";
 import type { Published } from "./generated/tasks/Published";
-import { isEnabling, isStoreError, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+import { isEnabling, isNotRead, isStoreError, isUnread, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
 
 describe("the boards' refusal to go on", () => {
   it("is told by its kind, and nothing else is taken for it", () => {
@@ -26,6 +26,19 @@ describe("the boards' refusal to go on", () => {
     for (const other of [new Error("transport down"), "refused", null, { kind: "off" }, { code: "busy" }]) {
       expect([other, isEnabling(other)]).toEqual([other, false]);
     }
+  });
+});
+
+describe("a board's refusal to be opened, and a read's", () => {
+  it("are each told by their own kinds", () => {
+    for (const unread of [{ kind: "off" }, { kind: "refused", refusal: { kind: "forgotten" } }, { kind: "unpublished" }]) {
+      expect([unread, isUnread(unread)]).toEqual([unread, true]);
+    }
+    for (const notRead of [{ kind: "board", refusal: { kind: "loading" } }, { kind: "read", refusal: { kind: "unknown-field" } }, { kind: "store", error: { code: "busy" } }]) {
+      expect([notRead, isNotRead(notRead)]).toEqual([notRead, true]);
+    }
+    expect(isUnread({ kind: "board" })).toBe(false);
+    expect(isNotRead({ kind: "off" })).toBe(false);
   });
 });
 

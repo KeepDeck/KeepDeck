@@ -25,5 +25,7 @@ describe("why the artifacts did not go on", () => {
     expect(new Set(refusals.map(artifactsEnablingWords)).size).toBe(refusals.length);
     expect(artifactsEnablingWords({ kind: "claim", refusal: { kind: "held" } })).toBe(claimRefusalWords("the artifact store", { kind: "held" }));
     expect(artifactsEnablingWords({ kind: "listen", step: "bind", detail: "eaddrinuse" })).toBe("the artifacts display server could not take a port: eaddrinuse");
+    expect(artifactsEnablingWords({ kind: "no-root" })).toBe("there is no KeepDeck home to keep the artifact store in");
+    expect(artifactsEnablingWords({ kind: "tick", detail: "eagain" })).toBe("the artifacts display server's keepalive did not start: eagain");
   });
 });

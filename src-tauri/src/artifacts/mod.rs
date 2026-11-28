@@ -566,6 +566,16 @@ mod tests {
         state.store.disable();
     }
 
+    /// The listener's step reaches the toggle as it was, with the system's
+    /// words: the page says which part of starting the display failed.
+    #[test]
+    fn a_listener_that_did_not_stand_up_is_said_by_its_own_step() {
+        for step in [ListenStep::Bind, ListenStep::Nonblocking, ListenStep::Wake, ListenStep::Accept] {
+            let failure = ListenFailure { step, error: std::io::Error::other("eaddrinuse") };
+            assert_eq!(ArtifactsEnabling::from(failure), ArtifactsEnabling::Listen { step, detail: "eaddrinuse".into() });
+        }
+    }
+
     #[test]
     fn a_failed_display_server_start_rolls_back_the_claim_and_root() {
         let state = ArtifactsState::new();
