@@ -106,7 +106,7 @@ describe("createVoiceController", () => {
       { id: "workspace.list", args: {} },
       { id: "workspace.list", args: {} },
       {
-        id: "agent.spawn",
+        id: "team.create",
         args: { workspace: "ws-1", role: "lead", task: "fix the header" },
       },
     ]);
@@ -123,7 +123,7 @@ describe("createVoiceController", () => {
     await controller.start("command");
     await controller.stop();
 
-    expect(host.executedCommands.map((c) => c.id)).not.toContain("agent.spawn");
+    expect(host.executedCommands.map((c) => c.id)).not.toContain("team.create");
     expect(texts(controller)[0]).toEqual(["error", "workspace.list answered in a shape voice does not read"]);
   });
 
@@ -452,7 +452,7 @@ describe("createVoiceController", () => {
     await controller.cancel();
     releaseList(undefined);
     await stopping;
-    expect(host.executedCommands.map((e) => e.id)).not.toContain("agent.spawn");
+    expect(host.executedCommands.map((e) => e.id)).not.toContain("team.create");
   });
 
   it("tells the model every grammar pack's command words", async () => {
@@ -516,7 +516,7 @@ describe("createVoiceController", () => {
     await controller.start("command");
     await controller.stop();
     expect(host.executedCommands).toContainEqual({
-      id: "agent.spawn",
+      id: "team.create",
       args: { workspace: "ws-1", role: "peer" },
     });
   });
@@ -525,7 +525,7 @@ describe("createVoiceController", () => {
     const { host, controller } = setup(speechTranscript({ text: "create an agent in keep deck" }));
     await controller.start("command");
     await controller.stop();
-    expect(host.executedCommands.some((command) => command.id === "agent.spawn")).toBe(false);
+    expect(host.executedCommands.some((command) => command.id === "team.create")).toBe(false);
     const [tone, text] = texts(controller)[0];
     expect(tone).toBe("error");
     expect(text).toContain("create a lead in <workspace>");

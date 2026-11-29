@@ -303,7 +303,10 @@ export function createVoiceController(
               ? `no workspace sounds like "${intent.workspace}"`
               : "no active workspace",
           );
-        return execute("agent.spawn", {
+        // A new team with the agent as its first: where it runs, when none
+        // is named, is the host's rule — a new worktree where one can be
+        // made, else the workspace root.
+        return execute("team.create", {
           workspace: ws.id,
           // The ROLE, not an address: which address it takes, and whether
           // the team it lands on can take it at all, are the host's.
@@ -522,7 +525,7 @@ function describeDone(id: string, args: CommandArgs): string {
   switch (id) {
     case "workspace.switch":
       return "switched workspace";
-    case "agent.spawn":
+    case "team.create":
       return args.task ? `agent spawned, task queued` : "agent spawned";
     case "agent.focus":
       return "agent focused";

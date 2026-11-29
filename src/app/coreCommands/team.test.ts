@@ -104,13 +104,22 @@ describe("team.create", () => {
     expect(deck.workspaces[0].panes.map((pane) => pane.team.teamId)).toEqual(["team-1", "team-2"]);
   });
 
-  it("refuses a new worktree where none can be made, and says what to pass instead", async () => {
-    const { registry, deck, createTeam } = setup([workspace({ worktreeBaseDir: null })]);
+  it("runs in the workspace root where no new worktree can be made, as the dialog's defaults do", async () => {
+    const { registry, deck } = setup([workspace({ worktreeBaseDir: null })]);
     const result = await registry.execute("team.create", { workspace: "web", name: "api", role: "lead" }, PERSON);
+    expect(result.ok).toBe(true);
+    expect(value(result)).toMatchObject({ name: "api", worktree: null });
+    expect(deck.workspaces[0].teams?.[0].location).toEqual({ kind: "attached", cwd: "/repo" });
+  });
+
+  it("refuses the root by its holder's name when a team already works there and no folder was named", async () => {
+    // The fallback never shares quietly: a team at the root still refuses
+    // it, unless the agent says it means to share.
+    const { registry, createTeam } = setup([workspace({ worktreeBaseDir: null, teams: [{ id: "team-1", name: "main", location: { kind: "attached", cwd: "/repo" } }] })]);
+    const result = await registry.execute("team.create", { workspace: "web", name: "second", role: "lead" }, PERSON);
     expect(result.ok).toBe(false);
-    expect(message(result)).toContain('directory: "root"');
+    expect(message(result)).toContain("shared: true");
     expect(createTeam).not.toHaveBeenCalled();
-    expect(deck.workspaces[0].teams ?? []).toEqual([]);
   });
 
   it("refuses a name a team here already holds, and sends the agent to no other team", async () => {

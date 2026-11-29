@@ -203,7 +203,7 @@ export function registerSpawnCommands(
           name: "directory",
           type: "string",
           description:
-            "Where the team runs: omitted, a NEW git worktree (needs a repo workspace with a worktree base folder); \"root\", the workspace folder itself; else an existing directory's path",
+            "Where the team runs: omitted, a NEW git worktree where the workspace can make one (a repo with a worktree base folder), else the workspace root; \"root\", the workspace folder itself; else an existing directory's path",
         },
         {
           name: "shared",
@@ -236,18 +236,16 @@ export function registerSpawnCommands(
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
         const answer = await recruit(args, str(args, "paneName"), async ({ current, workspace, pane, live }) => {
-          let site: Site;
-          if (directory === undefined) {
-            const fresh = await freshSite(current);
-            if (!fresh) {
-              throw new Error(
-                "a new worktree needs a git repository with a worktree base folder — pass directory: \"root\" or an existing directory",
-              );
-            }
-            site = fresh;
-          } else {
-            site = directory === "root" ? { kind: "root" } : { kind: "existing", cwd: directory };
-          }
+          // Where a team goes when nobody names a folder is the host's
+          // rule, the dialog's defaults: a new worktree where one can be
+          // made, else the root — where a team already there still refuses
+          // it by name, unless it is meant to share.
+          const site: Site =
+            directory === undefined
+              ? ((await freshSite(current)) ?? { kind: "root" })
+              : directory === "root"
+                ? { kind: "root" }
+                : { kind: "existing", cwd: directory };
           const block = await teamBirthBlock({ ws: live(), workspaces: deps.deck().workspaces, name: name ?? "", site, teamsIn: deps.teamsIn });
           if (block?.kind === "taken") throw new Error(`a team called “${block.name}” already exists here — name the new team otherwise`);
           // Whose the directory is, named — which a bare refusal could not.
