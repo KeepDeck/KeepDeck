@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
@@ -40,7 +40,7 @@ describe("the role catalog on the app", () => {
     const at = host();
     const told = await subscribed(at);
     const shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] } as const satisfies Shape;
-    const asked = await rolesChange({ kind: "create", id: " Docs ", label: "Docs", summary: "writes it down", charter: "You DOCUMENT.\n\nYou do not edit code.", shape });
+    const asked = await rolesChange({ kind: "create", label: " Docs ", summary: "writes it down", charter: "You DOCUMENT.\n\nYou do not edit code.", shape });
     expect(asked).toEqual({ kind: "done" });
     const file = join(at.home, "roles", "docs.json");
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ label: "Docs", charter: ["You DOCUMENT.", "You do not edit code."], grants: ["manageBoard"] });
@@ -84,7 +84,7 @@ describe("the role catalog on the app", () => {
     const at = host();
     const told = await subscribed(at);
     const head = { place: { kind: "implements", pseudonym: "lead" }, grants: [] } as const satisfies Shape;
-    expect(await rolesChange({ kind: "create", id: "chief", label: "Chief", summary: "runs it", charter: "You RUN it.", shape: head })).toEqual({ kind: "done" });
+    expect(await rolesChange({ kind: "create", label: "Chief", summary: "runs it", charter: "You RUN it.", shape: head })).toEqual({ kind: "done" });
     await at.until("the page is told the head", () => roles(told()).includes("chief"));
     expect(told().head).toBe("lead");
     expect(told().roles.find((role) => role.id === "chief")).toMatchObject({ pseudonym: "lead", standing: "leads", repeatable: false });
@@ -94,7 +94,7 @@ describe("the role catalog on the app", () => {
     expect(seated.verdict).toEqual({ kind: "seated", seats: [{ address: "lead", roleId: "chief" }, { address: "impl-1", roleId: null }] });
     // A role of one's own is no pseudonym to sit at.
     const stray = { place: { kind: "implements", pseudonym: "chief" }, grants: [] } as const satisfies Shape;
-    expect(await rolesChange({ kind: "create", id: "boss", label: "Boss", summary: "s", charter: "c", shape: stray })).toEqual({
+    expect(await rolesChange({ kind: "create", label: "Boss", summary: "s", charter: "c", shape: stray })).toEqual({
       kind: "refused",
       refusal: { kind: "unknownPseudonym" },
     });
@@ -104,7 +104,7 @@ describe("the role catalog on the app", () => {
   it("refuses a change it would not make, and writes nothing", async () => {
     const at = host();
     await subscribed(at);
-    const asked = await rolesChange({ kind: "create", id: "lead", label: "Lead", summary: "s", charter: "c", shape: { place: { kind: "declares", standing: "peer", repeatable: false }, grants: [] } });
+    const asked = await rolesChange({ kind: "create", label: "Lead", summary: "s", charter: "c", shape: { place: { kind: "declares", standing: "peer", repeatable: false }, grants: [] } });
     expect(asked).toEqual({ kind: "refused", refusal: { kind: "taken" } });
     expect(existsSync(join(at.home, "roles", "lead.json"))).toBe(false);
   });
@@ -123,5 +123,28 @@ describe("the role catalog on the app", () => {
     expect(await rolesChange({ kind: "remove", id: "Docs" })).toEqual({ kind: "done" });
     expect(existsSync(join(at.home, "roles", "Docs.json"))).toBe(false);
     await at.until("the page is told the file is gone", () => told().problems.length === 0);
+  });
+
+  it("reads a file written by hand under a label outside the grammar, and refuses that label on a save, writing nothing", async () => {
+    // The grammar is a write's: a file kept from before it, or written by
+    // hand, still briefs as it says.
+    const at = host();
+    const written = JSON.stringify({ label: "Доки", summary: "пишет", charter: ["Ты ПИШЕШЬ."], grants: ["manageBoard"] });
+    await at.relaunch("quit", () => {
+      mkdirSync(join(at.home, "roles"), { recursive: true });
+      writeFileSync(join(at.home, "roles", "docs.json"), written);
+    });
+    const told = await subscribed(at);
+    expect(told().problems).toEqual([]);
+    expect(told().roles.find((role) => role.id === "docs")).toMatchObject({ label: "Доки", grants: ["manageBoard"], pseudonym: "docs" });
+    const refused = { kind: "refused", refusal: { kind: "badLabel" } };
+    expect(await rolesChange({ kind: "edit", id: "docs", label: "Доки", summary: "пишет", charter: "Ты ПИШЕШЬ.", grants: null })).toEqual(refused);
+    const shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] } as const satisfies Shape;
+    expect(await rolesChange({ kind: "create", label: "Ревьюер", summary: "читает", charter: "Ты ЧИТАЕШЬ.", shape })).toEqual(refused);
+    expect(readFileSync(join(at.home, "roles", "docs.json"), "utf8")).toBe(written);
+    expect(readdirSync(join(at.home, "roles")).filter((name) => name.endsWith(".json"))).toEqual(["docs.json"]);
+    // In the grammar, the label saves, and the id stays.
+    expect(await rolesChange({ kind: "edit", id: "docs", label: "Docs", summary: "writes", charter: "You WRITE.", grants: null })).toEqual({ kind: "done" });
+    expect(JSON.parse(readFileSync(join(at.home, "roles", "docs.json"), "utf8"))).toMatchObject({ label: "Docs", grants: ["manageBoard"] });
   });
 });

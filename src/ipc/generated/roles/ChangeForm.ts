@@ -4,6 +4,7 @@ import type { Shape } from "./Shape";
 
 /**
  * A change as a person typed it: the charter one text, a paragraph per
- * line. Ids as typed — the machine takes them as addresses are taken.
+ * line. Ids as typed — the machine takes them as addresses are taken. A
+ * new role names none: its id is made of its label.
  */
-export type ChangeForm = { "kind": "create", id: string, label: string, summary: string, charter: string, shape: Shape, } | { "kind": "edit", id: string, label: string, summary: string, charter: string, grants: Grants | null, } | { "kind": "remove", id: string, };
+export type ChangeForm = { "kind": "create", label: string, summary: string, charter: string, shape: Shape, } | { "kind": "edit", id: string, label: string, summary: string, charter: string, grants: Grants | null, } | { "kind": "remove", id: string, };

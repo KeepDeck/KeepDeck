@@ -26,6 +26,8 @@ vi.mock("../../ipc/roles", () => rolesIpc);
 
 import { initRoleCatalog } from "../../app/testing";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import { NEW_ROLE_LABEL_HINT } from "../../presentation/roleCatalogWords";
+import { roleEditorView } from "../../presentation/teamRolesView";
 import { TeamRolesSection } from "./TeamRolesSection";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
@@ -135,20 +137,22 @@ describe("TeamRolesSection", () => {
   it("sends a new role as the person typed it, and closes once it is done", async () => {
     await mount();
     await click(button("+ Add role"));
-    type(inputField("Role id"), " Docs ");
-    type(inputField("Role label"), "Docs");
+    // No id to type: the catalog makes it of the label.
+    expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
+    expect(document.querySelector(".roles__editor")?.textContent).toContain(NEW_ROLE_LABEL_HINT);
+    type(inputField("Role label"), " Deep Reviewer ");
     type(inputField("Role summary"), "writes it down");
     type(field("Role charter"), "You DOCUMENT.\nYou do not edit code.");
+    expect(document.querySelector(".roles__repeatable")?.textContent).toBe(roleEditorView(null).several);
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenCalledWith({
       kind: "create",
-      id: " Docs ",
-      label: "Docs",
+      label: " Deep Reviewer ",
       summary: "writes it down",
       charter: "You DOCUMENT.\nYou do not edit code.",
       shape: { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] },
     });
-    expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Role label"]')).toBeNull();
   });
 
   it("makes a head at the head's pseudonym, asking nothing about several", async () => {
@@ -156,7 +160,6 @@ describe("TeamRolesSection", () => {
     // say otherwise is gone, and what is sent seats it where the head sits.
     await mount();
     await click(button("+ Add role"));
-    type(inputField("Role id"), "chief");
     type(inputField("Role label"), "Chief");
     type(inputField("Role summary"), "runs it");
     type(field("Role charter"), "You RUN it.");
@@ -164,17 +167,17 @@ describe("TeamRolesSection", () => {
     await click(present(head, "the head's standing"));
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
-    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", id: "chief", shape: { place: { kind: "implements", pseudonym: "lead" }, grants: [] } }));
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", label: "Chief", shape: { place: { kind: "implements", pseudonym: "lead" }, grants: [] } }));
   });
 
   it("says a refusal in the catalog's words and keeps the editor open", async () => {
     await mount();
     rolesIpc.channel.answers = [{ kind: "refused", refusal: { kind: "badId", code: "numberedTail" } }];
     await click(button("+ Add role"));
-    type(inputField("Role id"), "impl-2");
+    type(inputField("Role label"), "Impl 2");
     await click(button("Save"));
     expect(alert()).toContain("numbered");
-    expect(inputField("Role id").value).toBe("impl-2");
+    expect(inputField("Role label").value).toBe("Impl 2");
   });
 
   it("lets a catalog that moved re-seed an untouched editor, and leaves typed words alone", async () => {

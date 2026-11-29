@@ -126,9 +126,10 @@ fn started(fake: &Arc<Fake>) -> Catalog {
     Catalog::start(Arc::clone(fake) as Arc<dyn RoleFolder>, Arc::clone(fake) as Arc<dyn BriefedStore>)
 }
 
-fn create(id: &str) -> ChangeForm {
+/// A role made under `label`, whose id it makes.
+fn create(label: &str) -> ChangeForm {
     let shape = Shape::DEFAULT;
-    ChangeForm::Create { id: id.into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.".into(), shape }
+    ChangeForm::Create { label: label.into(), summary: "writes the docs".into(), charter: "You WRITE.".into(), shape }
 }
 
 /// The calls heard so far, the fingerprint's save left out: it runs beside
@@ -169,7 +170,7 @@ async fn an_ask_is_judged_as_the_caller_it_names() {
     // A lead's seat may make one, granting what it asks.
     let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
     let shape = Shape { grants: [Capability::ManageBoard].into_iter().collect(), ..Shape::DEFAULT };
-    let board = ChangeForm::Create { id: "board".into(), label: "Board".into(), summary: "runs the board".into(), charter: "You RUN it.".into(), shape: shape.clone() };
+    let board = ChangeForm::Create { label: "Board".into(), summary: "runs the board".into(), charter: "You RUN it.".into(), shape: shape.clone() };
     assert_eq!(catalog.ask(lead, board).await, Asked::Done);
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "board")).await;
     assert_eq!(shown.roles.iter().find(|role| role.id == "board").map(|role| &role.grants), Some(&shape.grants));
@@ -306,7 +307,7 @@ async fn the_catalog_keeps_its_files_and_what_the_teams_were_briefed_with_in_the
     let catalog = Catalog::start_at(&root);
     let mut told = subscribed(&catalog);
     let peer = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: [Capability::ManageBoard].into_iter().collect() };
-    let typed = ChangeForm::Create { id: " Docs ".into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer.clone() };
+    let typed = ChangeForm::Create { label: " Docs ".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer.clone() };
     assert_eq!(catalog.ask(Caller::Person, typed).await, Asked::Done);
     let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
     assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(&peer)));

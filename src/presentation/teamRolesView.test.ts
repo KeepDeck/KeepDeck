@@ -10,7 +10,7 @@ const role = (id: string): Role => {
   return found;
 };
 
-const docs: Role = { ...role("impl"), id: "docs", label: "Docs", origin: "own", stored: true };
+const docs: Role = { ...role("impl"), id: "docs", pseudonym: "docs", label: "Docs", origin: "own", stored: true };
 
 describe("teamRolesView", () => {
   it("notes a role of one's own, an edited built-in, and a built-in whose file briefs nobody", () => {
@@ -74,13 +74,21 @@ describe("teamRolesView", () => {
 
 describe("roleEditorView", () => {
   it("offers a reset where a file stands under a built-in, and none where none does", () => {
-    expect(roleEditorView({ ...role("lead"), stored: true })).toEqual({ removal: "Reset to default", ownShape: false });
-    expect(roleEditorView(role("lead"))).toEqual({ removal: null, ownShape: false });
+    expect(roleEditorView({ ...role("lead"), stored: true })).toMatchObject({ removal: "Reset to default", ownShape: false });
+    expect(roleEditorView(role("lead"))).toMatchObject({ removal: null, ownShape: false });
   });
 
   it("offers a role of one's own its deletion and its shape, and a new role its shape", () => {
-    expect(roleEditorView(docs)).toEqual({ removal: "Delete role", ownShape: true });
-    expect(roleEditorView(null)).toEqual({ removal: null, ownShape: true });
+    expect(roleEditorView(docs)).toMatchObject({ removal: "Delete role", ownShape: true });
+    expect(roleEditorView(null)).toMatchObject({ removal: null, ownShape: true });
+  });
+
+  it("says its holders' addresses at the role's pseudonym, and none for a role not made yet", () => {
+    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer" };
+    expect(roleEditorView(deep).several).toBe("a team may hold several (reviewer-1, reviewer-2, …)");
+    expect(roleEditorView(docs).several).toBe("a team may hold several (docs-1, docs-2, …)");
+    // Its address is the catalog's to make, from a label not saved yet.
+    expect(roleEditorView(null).several).toBe("a team may hold several (numbered -1, -2, …)");
   });
 
   it("asks whether a team may hold several of a role only where it may, and seats a head at the head's pseudonym", () => {

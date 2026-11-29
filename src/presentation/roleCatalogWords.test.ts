@@ -3,7 +3,8 @@ import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
-import { CAPABILITY_WORDS, idProblemWords, powerRefusalWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
+import type { IdProblem } from "../ipc/generated/roles/IdProblem";
+import { CAPABILITY_WORDS, idProblemWords, NEW_ROLE_LABEL_HINT, powerRefusalWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
 
 const FAULTS: Fault[] = [
   { kind: "unparsed", code: "notText" },
@@ -27,6 +28,7 @@ const FAULTS: Fault[] = [
 
 const REFUSALS: Refusal[] = [
   { kind: "folderUnreadable" },
+  { kind: "badLabel" },
   { kind: "badId", code: "numberedTail" },
   { kind: "taken" },
   { kind: "noSuchRole" },
@@ -97,13 +99,26 @@ describe("roleCatalogWords", () => {
     expect(roleRefusalWords({ kind: "power", code: { kind: "mayNot", power: "createRoles" } })).toBe(powerRefusalWords({ kind: "mayNot", power: "createRoles" }));
   });
 
-  it("words a refused id and texts as the file would be", () => {
-    expect(roleRefusalWords({ kind: "badId", code: "reserved" })).toBe(idProblemWords("reserved"));
+  it("words refused texts as the file would be, and a refused id as what the label made", () => {
     expect(roleRefusalWords({ kind: "badTexts", code: "blankCharter" })).toBe(textProblemWords("blankCharter"));
+    // The person typed a label, never an id: each problem is said of the
+    // label, and in other words than a file's name gets.
+    const problems: IdProblem[] = ["notAnAddress", "tooLong", "numberedTail", "reserved"];
+    const said = problems.map((code) => roleRefusalWords({ kind: "badId", code }));
+    expect(new Set(said).size).toBe(problems.length);
+    for (const [index, line] of said.entries()) {
+      expect(line).toMatch(/label/);
+      expect(line).not.toBe(idProblemWords(problems[index]));
+    }
+  });
+
+  it("says the label grammar the same under the field and in a refusal", () => {
+    expect(NEW_ROLE_LABEL_HINT).toContain(roleRefusalWords({ kind: "badLabel" }));
   });
 
   it("names no reserved word: the catalog's list is its own", () => {
     expect(idProblemWords("reserved")).not.toMatch(/\bpool\b|\buser\b/);
+    expect(roleRefusalWords({ kind: "badId", code: "reserved" })).not.toMatch(/\bpool\b|\buser\b/);
   });
 
   it("says nothing for a change that was done, and something for every other answer", () => {

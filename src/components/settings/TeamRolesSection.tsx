@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
-import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
+import { NEW_ROLE_LABEL_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
 import { newRoleShape, offersRepeatable, roleEditorView, STANDING_OPTIONS, teamRolesView } from "../../presentation/teamRolesView";
 import type { Standing } from "../../ipc/generated/roles/Standing";
 
@@ -12,9 +12,9 @@ import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /** What the form holds while the person types. The charter travels as ONE
- * text, a paragraph per line, as a textarea holds it; the catalog splits it. */
+ * text, a paragraph per line, as a textarea holds it; the catalog splits it.
+ * No id: a new role's is made of its label, by the catalog. */
 interface RoleDraft {
-  id: string;
   label: string;
   summary: string;
   charter: string;
@@ -25,7 +25,6 @@ interface RoleDraft {
 type Selection = { kind: "edit"; id: string } | { kind: "create" };
 
 const draftOf = (role: Role): RoleDraft => ({
-  id: role.id,
   label: role.label,
   summary: role.summary,
   charter: role.charter.join("\n"),
@@ -34,7 +33,6 @@ const draftOf = (role: Role): RoleDraft => ({
 });
 
 const FRESH: RoleDraft = {
-  id: "",
   label: "",
   summary: "",
   charter: "",
@@ -48,7 +46,7 @@ const FRESH: RoleDraft = {
 function changeOf(selection: Selection, draft: RoleDraft, head: string): ChangeForm {
   const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
   return selection.kind === "create"
-    ? { kind: "create", id: draft.id, ...texts, shape: newRoleShape(draft, head) }
+    ? { kind: "create", ...texts, shape: newRoleShape(draft, head) }
     : { kind: "edit", id: selection.id, ...texts, grants: null };
 }
 
@@ -200,28 +198,16 @@ export function TeamRolesSection() {
 
       {draft && selected ? (
         <div className="roles__editor">
-          {creating && (
-            <>
-              <span className="form__label">Id</span>
-              <input
-                {...noAutoCorrect}
-                className="form__input"
-                value={draft.id}
-                onChange={(e) => edit({ id: e.target.value })}
-                placeholder="e.g. docs"
-                aria-label="Role id"
-              />
-              <span className="settings__hint">{ROLE_ID_HINT}</span>
-            </>
-          )}
           <span className="form__label">Label</span>
           <input
             {...noAutoCorrect}
             className="form__input"
             value={draft.label}
             onChange={(e) => edit({ label: e.target.value })}
+            placeholder={creating ? "e.g. Deep Reviewer" : undefined}
             aria-label="Role label"
           />
+          {creating && <span className="settings__hint">{NEW_ROLE_LABEL_HINT}</span>}
           <span className="form__label">Summary</span>
           <input
             {...noAutoCorrect}
@@ -265,8 +251,7 @@ export function TeamRolesSection() {
                     disabled={!creating}
                     onChange={(e) => edit({ repeatable: e.target.checked })}
                   />
-                  a team may hold several ({draft.id.trim() || "role"}-1,{" "}
-                  {draft.id.trim() || "role"}-2, …)
+                  {editor.several}
                 </label>
               )}
               {!creating && (

@@ -16,7 +16,7 @@ use ts_rs::TS;
 use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
 use crate::domain::catalog::{merge, own_role, pseudonym_of};
-use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
+use crate::domain::check::{id_of, id_problem, label_fits, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{Capability, Grants, PowerRefusal, RoleTexts, Shape};
 use crate::domain::roster::{named, seat_grants};
@@ -29,10 +29,14 @@ pub enum Refusal {
     /// The folder could not be read when the catalog started, so nothing is
     /// written: a write could replace a file nobody saw.
     FolderUnreadable,
+    /// The label is outside the grammar every label is written in: Latin
+    /// letters, digits, spaces and hyphens.
+    BadLabel,
+    /// The id a new role's label makes cannot name one.
     BadId(IdProblem),
-    /// The id is a built-in's, or a file's — one that briefs nobody
-    /// included, in any spelling, since a folder may not tell spellings
-    /// apart.
+    /// The id a new role's label makes is a built-in's, or a file's — one
+    /// that briefs nobody included, in any spelling, since a folder may not
+    /// tell spellings apart.
     Taken,
     /// The catalog has no role of that id to edit.
     NoSuchRole,
@@ -130,11 +134,17 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
         return Verdict::Answer(Err(Refusal::PersonOnly));
     }
     match change {
-        Change::Create { id, texts, shape } => {
+        Change::Create { texts, shape } => {
             if let Some(Err(refusal)) = agent.as_ref().map(|agent| agent.grants.require(Capability::CreateRoles)) {
                 return Verdict::Answer(Err(Refusal::Power(refusal)));
             }
-            let id = address(id);
+            // The label first: it names the role, as a file's name is read
+            // before its bytes.
+            let texts = texts.tidied();
+            if let Some(refusal) = label_refusal(&texts.label) {
+                return Verdict::Answer(Err(refusal));
+            }
+            let id = id_of(&texts.label);
             if let Some(problem) = id_problem(&id) {
                 return Verdict::Answer(Err(Refusal::BadId(problem)));
             }
@@ -150,7 +160,7 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
                     return Verdict::Answer(Err(Refusal::Power(refusal)));
                 }
             }
-            put(id, texts, Some(shape))
+            put(id, &texts, Some(shape))
         }
         Change::Edit { id, texts, grants } => {
             let id = address(id);
@@ -169,11 +179,25 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
                     _ => return Verdict::Answer(Err(Refusal::NoSuchRole)),
                 }
             };
-            put(id, texts, shape.as_ref())
+            let texts = texts.tidied();
+            if let Some(refusal) = label_refusal(&texts.label) {
+                return Verdict::Answer(Err(refusal));
+            }
+            put(id, &texts, shape.as_ref())
         }
         Change::Remove { id } if entries.contains_key(id) => Verdict::Write(Write::Delete { id: id.clone() }),
         Change::Remove { .. } => Verdict::Answer(Ok(())),
     }
+}
+
+/// Why a label cannot be written, or none when it can: there is none, or
+/// it is outside the grammar — asked of every label a write puts down, and
+/// of no file read.
+fn label_refusal(label: &str) -> Option<Refusal> {
+    if label.is_empty() {
+        return Some(Refusal::BadTexts(TextProblem::NoLabel));
+    }
+    (!label_fits(label)).then_some(Refusal::BadLabel)
 }
 
 /// The file of `id` with `texts`, tidied as a file is read — or why it
@@ -183,10 +207,9 @@ fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
     if shape.is_some_and(|shape| pseudonym_of(&id, &shape.place).is_none()) {
         return Verdict::Answer(Err(Refusal::UnknownPseudonym));
     }
-    let texts = texts.tidied();
-    match texts_problem(&texts) {
+    match texts_problem(texts) {
         Some(problem) => Verdict::Answer(Err(Refusal::BadTexts(problem))),
-        None => Verdict::Write(Write::Put { id, content: content_of(&texts, shape) }),
+        None => Verdict::Write(Write::Put { id, content: content_of(texts, shape) }),
     }
 }
 

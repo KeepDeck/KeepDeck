@@ -60,8 +60,9 @@ fn ask_by(caller: Caller, request: RequestId, change: Change) -> Event {
     Event::Asked(Ask { request, caller, change })
 }
 
-fn create(id: &str) -> Change {
-    Change::Create { id: id.into(), texts: texts("Docs"), shape: Shape::DEFAULT }
+/// A role made under `label`, whose id it makes.
+fn create(label: &str) -> Change {
+    Change::Create { texts: texts(label), shape: Shape::DEFAULT }
 }
 
 fn answer(request: RequestId, outcome: Outcome) -> Effect {
@@ -88,9 +89,9 @@ fn grants(capabilities: &[Capability]) -> Grants {
     capabilities.iter().copied().collect()
 }
 
-/// A create of `id` granting `capabilities`.
-fn granting(id: &str, capabilities: &[Capability]) -> Change {
-    Change::Create { id: id.into(), texts: texts("Docs"), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } }
+/// A create under `label` granting `capabilities`.
+fn granting(label: &str, capabilities: &[Capability]) -> Change {
+    Change::Create { texts: texts(label), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } }
 }
 
 const ALL: [Capability; 5] = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
@@ -171,7 +172,7 @@ fn a_folder_that_cannot_be_read_refuses_every_ask_and_owes_no_brief() {
 #[test]
 fn a_create_is_written_and_answered_once_it_is_read_back() {
     let state = known(&[]);
-    let (writing, effects) = step(&state, ask(R1, create("docs")));
+    let (writing, effects) = step(&state, ask(R1, create("Docs")));
     assert_eq!(effects, []);
     let write = Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) };
     assert_eq!(written(&writing), write);
@@ -188,15 +189,45 @@ fn a_create_is_written_and_answered_once_it_is_read_back() {
 }
 
 #[test]
-fn a_create_takes_its_id_as_an_address_is_typed() {
-    let (writing, _) = step(&known(&[]), ask(R1, create(" Docs ")));
-    assert!(matches!(written(&writing), Write::Put { id, .. } if id == "docs"));
+fn a_create_takes_its_id_from_its_label() {
+    let (writing, _) = step(&known(&[]), ask(R1, create(" Deep  Reviewer ")));
+    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), content: content_of(&texts("Deep  Reviewer"), Some(&Shape::DEFAULT)) }, "the label as typed, tidied");
 }
 
 #[test]
-fn a_create_needs_an_addressable_id() {
-    refused(&known(&[]), create("impl-2"), Refusal::BadId(IdProblem::NumberedTail));
-    refused(&known(&[]), create("doc s"), Refusal::BadId(IdProblem::NotAnAddress));
+fn a_create_needs_a_label_that_makes_an_addressable_id() {
+    refused(&known(&[]), create("Impl 2"), Refusal::BadId(IdProblem::NumberedTail));
+    refused(&known(&[]), create("2nd Docs"), Refusal::BadId(IdProblem::NotAnAddress));
+    refused(&known(&[]), create("Pool"), Refusal::BadId(IdProblem::Reserved));
+    refused(&known(&[]), create(&"A".repeat(25)), Refusal::BadId(IdProblem::TooLong));
+}
+
+#[test]
+fn a_label_is_written_in_the_grammar_before_its_id_is_made() {
+    // `Доки` makes no address either: the grammar is said first, as what
+    // to fix.
+    refused(&known(&[]), create("Доки"), Refusal::BadLabel);
+    refused(&known(&[]), create("Docs!"), Refusal::BadLabel);
+    refused(&known(&[]), create("  "), Refusal::BadTexts(TextProblem::NoLabel));
+}
+
+#[test]
+fn a_label_outside_the_grammar_reads_from_a_file_and_is_refused_on_a_save() {
+    // The grammar is a write's, never a read's: a file written by hand
+    // still briefs as it says, its grants included.
+    let docs = file("docs", r#"{"label":"Доки","summary":"пишет","charter":["Ты ПИШЕШЬ."],"grants":["manageBoard"]}"#);
+    let reviewer = file("reviewer", r#"{"label":"Ревьюер","summary":"читает","charter":["Ты ЧИТАЕШЬ."]}"#);
+    let state = known(&[docs, reviewer]);
+    let catalog = state.catalog().unwrap();
+    assert_eq!(catalog.problems, []);
+    let read = catalog.roles.iter().find(|role| role.id == "docs").unwrap();
+    assert_eq!((read.texts.label.as_str(), read.grants.clone()), ("Доки", grants(&[Capability::ManageBoard])));
+    assert_eq!(catalog.roles.iter().find(|role| role.id == "reviewer").map(|role| role.texts.label.as_str()), Some("Ревьюер"));
+    // The same label, saved, is refused: a role's own and a built-in's alike.
+    refused(&state, Change::Edit { id: "docs".into(), texts: texts("Доки"), grants: None }, Refusal::BadLabel);
+    refused(&state, Change::Edit { id: "reviewer".into(), texts: texts("Ревьюер"), grants: None }, Refusal::BadLabel);
+    let (renamed, _) = step(&state, ask(R1, Change::Edit { id: "docs".into(), texts: texts("Docs"), grants: None }));
+    assert!(matches!(written(&renamed), Write::Put { id, .. } if id == "docs"), "a label in the grammar saves, and the id stays");
 }
 
 #[test]
@@ -211,14 +242,14 @@ fn a_create_needs_an_id_nothing_holds_in_any_spelling() {
 
 #[test]
 fn a_create_needs_texts_that_brief_someone() {
-    let blank = Change::Create { id: "docs".into(), texts: texts("  "), shape: Shape::DEFAULT };
-    refused(&known(&[]), blank, Refusal::BadTexts(TextProblem::NoLabel));
+    let blank = Change::Create { texts: RoleTexts { summary: " ".into(), ..texts("Docs") }, shape: Shape::DEFAULT };
+    refused(&known(&[]), blank, Refusal::BadTexts(TextProblem::NoSummary));
 }
 
 #[test]
 fn texts_are_written_tidied() {
     let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()] };
-    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "docs".into(), texts: spaced, shape: Shape::DEFAULT }));
+    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: spaced, shape: Shape::DEFAULT }));
     assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
@@ -283,22 +314,22 @@ fn a_result_for_another_ask_or_another_step_changes_nothing() {
 #[test]
 fn a_role_is_made_at_a_built_in_s_pseudonym_or_its_own_in_the_code_its_file_would_be_read_in() {
     let head = Shape { place: Place::Implements { pseudonym: "lead".into() }, grants: Grants::NONE };
-    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "chief".into(), texts: texts("Chief"), shape: head.clone() }));
+    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: texts("Chief"), shape: head.clone() }));
     assert_eq!(written(&writing), Write::Put { id: "chief".into(), content: content_of(&texts("Chief"), Some(&head)) });
     let deep = Shape { place: Place::Implements { pseudonym: "reviewer".into() }, grants: Grants::NONE };
-    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "deep-reviewer".into(), texts: texts("Deep"), shape: deep.clone() }));
-    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), content: content_of(&texts("Deep"), Some(&deep)) });
+    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: texts("Deep Reviewer"), shape: deep.clone() }));
+    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), content: content_of(&texts("Deep Reviewer"), Some(&deep)) });
     // Only a built-in's is implemented — a role of one's own is no pseudonym
     // to sit at, and the role's own id is not one before it is made.
     let state = known(&[own("docs", Shape::DEFAULT)]);
     for stray in ["docs", "stray", "nobody-yet"] {
         let shape = Shape { place: Place::Implements { pseudonym: stray.into() }, grants: Grants::NONE };
-        refused(&state, Change::Create { id: "nobody-yet".into(), texts: texts("N"), shape }, Refusal::UnknownPseudonym);
+        refused(&state, Change::Create { texts: texts("Nobody Yet"), shape }, Refusal::UnknownPseudonym);
     }
-    // Before the texts, as a file is read: one that fails both says the
-    // pseudonym.
+    // Before the texts after the label, as a file is read: one that fails
+    // both says the pseudonym.
     let stray = Shape { place: Place::Implements { pseudonym: "stray".into() }, grants: Grants::NONE };
-    refused(&known(&[]), Change::Create { id: "chief".into(), texts: texts(" "), shape: stray }, Refusal::UnknownPseudonym);
+    refused(&known(&[]), Change::Create { texts: RoleTexts { summary: " ".into(), ..texts("Chief") }, shape: stray }, Refusal::UnknownPseudonym);
 }
 
 #[test]
@@ -404,7 +435,7 @@ fn a_brief_before_the_folder_is_known_changes_nothing() {
 fn the_person_composes_any_role() {
     let state = known(&[]);
     let pair = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants(&ALL) };
-    let change = Change::Create { id: "pair".into(), texts: texts("Pair"), shape: pair.clone() };
+    let change = Change::Create { texts: texts("Pair"), shape: pair.clone() };
     let (writing, _) = step(&state, ask(R1, change));
     assert_eq!(written(&writing), Write::Put { id: "pair".into(), content: content_of(&texts("Pair"), Some(&pair)) });
     let (done, _) = landed(&writing, R1, &[file("pair", &content_of(&texts("Pair"), Some(&pair)))]);
@@ -440,13 +471,13 @@ fn an_agent_grants_no_more_than_its_own_role_does() {
     let maker = Shape { grants: grants(&[Capability::CreateRoles, Capability::ManageBoard]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker)]);
     // Refused with what is beyond its own role, and only that.
-    refused_by(&state, agent("maker-1"), granting("docs", &[Capability::ManageBoard, Capability::SpawnAgents]), beyond_own(&[Capability::SpawnAgents]));
-    refused_by(&state, agent("maker-1"), granting("docs", &ALL), beyond_own(&[Capability::AssignWork, Capability::ManageRoster, Capability::SpawnAgents]));
+    refused_by(&state, agent("maker-1"), granting("Docs", &[Capability::ManageBoard, Capability::SpawnAgents]), beyond_own(&[Capability::SpawnAgents]));
+    refused_by(&state, agent("maker-1"), granting("Docs", &ALL), beyond_own(&[Capability::AssignWork, Capability::ManageRoster, Capability::SpawnAgents]));
     // What passes is written with the grants asked, not fewer.
     let put = |capabilities: &[Capability]| Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape { grants: grants(capabilities), ..Shape::DEFAULT })) };
-    let (within, _) = step(&state, ask_by(agent("maker-1"), R1, granting("docs", &[Capability::ManageBoard])));
+    let (within, _) = step(&state, ask_by(agent("maker-1"), R1, granting("Docs", &[Capability::ManageBoard])));
     assert_eq!(written(&within), put(&[Capability::ManageBoard]));
-    let (all, _) = step(&state, ask_by(agent("lead"), R1, granting("docs", &ALL)));
+    let (all, _) = step(&state, ask_by(agent("lead"), R1, granting("Docs", &ALL)));
     assert_eq!(written(&all), put(&ALL));
 }
 
@@ -471,19 +502,22 @@ fn an_agent_does_not_make_a_role_again_under_an_id_a_pane_holds() {
 #[test]
 fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
     // Each ask fails the check it is refused for AND the one after it, so
-    // two neighbours swapped turn it red: `impl-2` is a bad id with a file
-    // under it, `maker` a role that stands and that a pane holds.
+    // two neighbours swapped turn it red: `Доки` is outside the grammar and
+    // makes no address, `Impl 2` makes a bad id with a file under it,
+    // `Maker` a role that stands and that a pane holds — and every summary
+    // is blank.
     let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker), file("impl-2", "not json")]);
     let by = |address: &str| Caller::Agent { seat: Seat::at(address), held: vec![Seat::at("docs-1"), Seat::at("maker-1")] };
-    let blank = |id: &str, capabilities: &[Capability]| Change::Create { id: id.into(), texts: texts(" "), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } };
+    let blank = |label: &str, capabilities: &[Capability]| Change::Create { texts: RoleTexts { summary: " ".into(), ..texts(label) }, shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } };
     let beyond = [Capability::SpawnAgents];
-    refused_by(&state, by("impl-1"), blank("impl-2", &beyond), MAY_NOT_CREATE);
-    refused_by(&state, by("maker-1"), blank("impl-2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
-    refused_by(&state, by("maker-1"), blank("maker", &beyond), Refusal::Taken);
-    refused_by(&state, by("maker-1"), blank("docs", &beyond), Refusal::Held);
-    refused_by(&state, by("maker-1"), blank("zeta", &beyond), beyond_own(&beyond));
-    refused_by(&state, by("maker-1"), blank("zeta", &[]), Refusal::BadTexts(TextProblem::NoLabel));
+    refused_by(&state, by("impl-1"), blank("Доки", &beyond), MAY_NOT_CREATE);
+    refused_by(&state, by("maker-1"), blank("Доки", &beyond), Refusal::BadLabel);
+    refused_by(&state, by("maker-1"), blank("Impl 2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
+    refused_by(&state, by("maker-1"), blank("Maker", &beyond), Refusal::Taken);
+    refused_by(&state, by("maker-1"), blank("Docs", &beyond), Refusal::Held);
+    refused_by(&state, by("maker-1"), blank("Zeta", &beyond), beyond_own(&beyond));
+    refused_by(&state, by("maker-1"), blank("Zeta", &[]), Refusal::BadTexts(TextProblem::NoSummary));
 }
 
 #[test]

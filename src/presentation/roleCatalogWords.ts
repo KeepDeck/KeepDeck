@@ -18,10 +18,17 @@ import type { Refusal } from "../ipc/generated/roles/Refusal";
 import type { TextProblem } from "../ipc/generated/roles/TextProblem";
 import type { Unparsed } from "../ipc/generated/roles/Unparsed";
 
-/** What the form says under the id field before anything is typed: what an
- * id is for. Which ids the catalog takes it says when one is refused. */
-export const ROLE_ID_HINT = "The address teammates write to, and how holders are counted (impl-1, impl-2).";
+/** The grammar every label is written in — said under the label field and
+ * when a save is refused for it, so the two read the same. */
+const LABEL_GRAMMAR = "a label is written in Latin letters, digits, spaces and hyphens";
 
+/** What the form says under a new role's label before anything is typed:
+ * what the label is made into. Which ones the catalog takes it says when
+ * one is refused. */
+export const NEW_ROLE_LABEL_HINT = `How a person picks it, and what its address is made of — Deep Reviewer makes deep-reviewer. As ${LABEL_GRAMMAR}.`;
+
+/** Why the id a file's NAME spells cannot name a role: the person who can
+ * fix it renames the file. */
 export function idProblemWords(problem: IdProblem): string {
   switch (problem) {
     case "notAnAddress":
@@ -32,6 +39,21 @@ export function idProblemWords(problem: IdProblem): string {
       return "a role id cannot end in a dash and digits — that tail is how holders are numbered (impl-2 is the second impl)";
     case "reserved":
       return "that id is a word the deck reads as something other than a role";
+  }
+}
+
+/** Why the id a new role's LABEL makes cannot name a role: the person who
+ * can fix it typed the label, never an id. */
+function labelIdWords(problem: IdProblem): string {
+  switch (problem) {
+    case "notAnAddress":
+      return "a label starts with a Latin letter — the role's address is made of it";
+    case "tooLong":
+      return "the address that label makes is too long to type — shorten the label";
+    case "numberedTail":
+      return "a label cannot end in a number — the address made of it would read as a numbered holder (Reviewer 2 makes reviewer-2)";
+    case "reserved":
+      return "that label makes a word the deck reads as something other than a role";
   }
 }
 
@@ -145,10 +167,12 @@ export function roleRefusalWords(refusal: Refusal): string {
   switch (refusal.kind) {
     case "folderUnreadable":
       return "the stored role files could not be read when KeepDeck started — changing them now could overwrite records this session never saw. Restart to edit roles.";
+    case "badLabel":
+      return LABEL_GRAMMAR;
     case "badId":
-      return idProblemWords(refusal.code);
+      return labelIdWords(refusal.code);
     case "taken":
-      return "that id is taken already — by a role this deck knows, or by a file in the role folder";
+      return "the address that label makes is taken already — by a role this deck knows, or by a file in the role folder";
     case "noSuchRole":
       return "the catalog has no role of that id any more";
     case "otherSpelling":
@@ -164,7 +188,7 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "power":
       return powerRefusalWords(refusal.code);
     case "held":
-      return "a pane on the deck still holds a role of that id — only the person can make it again, in Settings";
+      return "a pane on the deck still holds the role that label would make again — only the person can make it again, in Settings";
     case "personOnly":
       return "only the person edits or removes a role, in Settings";
   }

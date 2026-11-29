@@ -273,7 +273,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       // A peer of the person's own that hands out work as well: the built-in
       // peer does not.
       const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
-      expect(await rolesChange({ kind: "create", id: "elder", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done" });
+      expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done" });
       const before = untouched(d);
       expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
         spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
@@ -303,8 +303,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       // a working role that runs the board.
       const keeper: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["manageRoster"] };
       const tool: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
-      expect(await rolesChange({ kind: "create", id: "keeper", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done" });
-      expect(await rolesChange({ kind: "create", id: "tool", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done" });
+      expect(await rolesChange({ kind: "create", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done" });
+      expect(await rolesChange({ kind: "create", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done" });
       await d.workspaceUp();
       const head = await d.addAgent({ role: "keeper" });
       await d.upAndBound(head);
@@ -324,7 +324,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     it("sits at that one's address: mail to the address reaches it, it does what its own role grants, and a change within the pseudonym keeps the address", async () => {
       const d = await open();
       const deep: Shape = { place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] };
-      expect(await rolesChange({ kind: "create", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", shape: deep })).toEqual({ kind: "done" });
+      expect(await rolesChange({ kind: "create", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", shape: deep })).toEqual({ kind: "done" });
       const { paneId: lead } = await d.agentUp();
       const teamId = d.pane(lead).team.teamId;
       const reviewer = await d.memberUp(teamId, "reviewer");

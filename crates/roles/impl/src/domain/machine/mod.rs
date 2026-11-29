@@ -49,11 +49,13 @@ pub use wire::{ChangeForm, RoleCatalog};
 pub struct RequestId(pub u64);
 
 /// A change asked of the role files. Ids of roles are taken as typed
-/// addresses are — trimmed, and in lowercase.
+/// addresses are — trimmed, and in lowercase; a new role's is made of its
+/// label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// A role of the user's own, under an id nothing holds yet.
-    Create { id: String, texts: RoleTexts, shape: Shape },
+    /// A role of the user's own, under the id its label makes — one
+    /// nothing holds yet.
+    Create { texts: RoleTexts, shape: Shape },
     /// New texts for a role the catalog has — a built-in's, which keeps what
     /// it is, or one of the user's own, which takes `grants` too, or keeps
     /// its own when there are none. Where a role seats its holders is fixed

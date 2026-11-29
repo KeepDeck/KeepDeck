@@ -1,6 +1,14 @@
 //! The two demands every role meets, asked by the merge of a file and by
 //! every write alike — so a write is refused in exactly the code a file
 //! would be.
+//!
+//! But for one more, asked of a write alone: the grammar a label is
+//! written in ([`label_fits`]). A new role's id is made of its label
+//! ([`id_of`]), so a label is written in what an id can be made of — one
+//! grammar for every label, a built-in's edited one too, so the form says
+//! one thing. A file under a label outside it — written by hand, or before
+//! the grammar — still briefs as it says: only a save of that label is
+//! refused.
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -53,6 +61,20 @@ pub fn id_problem(id: &str) -> Option<IdProblem> {
         return Some(IdProblem::Reserved);
     }
     None
+}
+
+/// The id a role made under `label` takes: its words in lowercase, a dash
+/// between each — `Deep Reviewer` makes `deep-reviewer`. The spaces around
+/// it make nothing, and a run of them between two words makes one dash.
+pub fn id_of(label: &str) -> String {
+    label.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
+}
+
+/// Whether `label` is in the grammar every label is written in: Latin
+/// letters, digits, spaces and hyphens — what an id can be made of. Asked
+/// of a write alone, never of a file read.
+pub fn label_fits(label: &str) -> bool {
+    label.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-')
 }
 
 /// Why a role's texts cannot brief anyone.
@@ -134,6 +156,36 @@ mod tests {
         assert_eq!(texts_problem(&texts("Docs", "", &["You WRITE."])), Some(TextProblem::NoSummary));
         assert_eq!(texts_problem(&texts("Docs", "writes the docs", &[])), Some(TextProblem::BlankCharter));
         assert_eq!(texts_problem(&texts("Docs", "writes the docs", &["You WRITE.", "  "])), Some(TextProblem::BlankCharter));
+    }
+
+    #[test]
+    fn an_id_is_made_of_a_label_s_words_in_lowercase_with_a_dash_between() {
+        assert_eq!(id_of("Deep Reviewer"), "deep-reviewer");
+        assert_eq!(id_of("  Deep   Reviewer  "), "deep-reviewer", "spaces around make nothing, a run between makes one dash");
+        assert_eq!(id_of("DOCS"), "docs");
+        assert_eq!(id_of("Code-Reviewer 2b"), "code-reviewer-2b", "a hyphen stays as it is");
+        // What it makes is judged as any id is: a label that ends in a
+        // number makes the tail that numbers holders.
+        assert_eq!(id_problem(&id_of("Reviewer 2")), Some(IdProblem::NumberedTail));
+        assert_eq!(id_problem(&id_of("2nd Reviewer")), Some(IdProblem::NotAnAddress));
+        assert_eq!(id_problem(&id_of("Pool")), Some(IdProblem::Reserved));
+    }
+
+    #[test]
+    fn a_label_is_written_in_latin_letters_digits_spaces_and_hyphens() {
+        for fits in ["Docs", "Deep Reviewer", "Code-Reviewer 2b", "", "  "] {
+            assert!(label_fits(fits), "{fits:?}");
+        }
+        for not in ["Доки", "Dócs", "Docs!", "Docs_2", "Docs\tWriter", "Docs.", "Docs/Writer"] {
+            assert!(!label_fits(not), "{not:?}");
+        }
+    }
+
+    #[test]
+    fn every_built_in_label_is_in_the_grammar() {
+        for role in BUILT_INS {
+            assert!(label_fits(role.label), "{}", role.label);
+        }
     }
 
     #[test]

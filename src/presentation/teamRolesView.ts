@@ -96,10 +96,14 @@ export function newRoleShape(draft: { standing: Standing; repeatable: boolean },
 }
 
 /** What the editor offers for `role`, or for a new one when there is none:
- * the removal its file stands for, by its button's words, and whether its
- * standing and repeatability are the person's to say. */
-export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean } {
-  if (role === null) return { removal: null, ownShape: true };
-  if (role.origin === "own") return { removal: "Delete role", ownShape: true };
-  return { removal: role.stored ? "Reset to default" : null, ownShape: false };
+ * the removal its file stands for, by its button's words, whether its
+ * standing and repeatability are the person's to say, and what the box
+ * that asks for several says — its holders' addresses, at the role's
+ * pseudonym, or by number alone for a role whose address the catalog has
+ * not made yet. */
+export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean; several: string } {
+  const several = `a team may hold several (${role === null ? "numbered -1, -2" : `${role.pseudonym}-1, ${role.pseudonym}-2`}, …)`;
+  if (role === null) return { removal: null, ownShape: true, several };
+  if (role.origin === "own") return { removal: "Delete role", ownShape: true, several };
+  return { removal: role.stored ? "Reset to default" : null, ownShape: false, several };
 }
