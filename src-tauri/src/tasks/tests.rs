@@ -144,3 +144,48 @@ async fn a_turn_on_refused_says_why_by_its_code() {
     first.disable().await;
     second.enable().await.expect("the first let its claim go");
 }
+
+/// The board is told whether an agent runs it by the role catalog, read off
+/// the agent's seat as the catalog stands — the role on the place, not the
+/// one its address spells, and nothing for a role the catalog lost — and
+/// is told its address exactly as the deck holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_runs_its_board_as_far_as_the_role_on_its_seat_grants() {
+    let folder = crate::paths::keepdeck_home().expect("a test home").join("roles");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = |id: &str, json: &str| std::fs::write(folder.join(format!("{id}.json")), json).unwrap();
+    file("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads","grants":["manageBoard"]}"#);
+    file("boss", r#"{"label":"Boss","summary":"heads it","charter":["You HEAD it."],"standing":"leads"}"#);
+    file("docs", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."],"grants":["manageBoard"]}"#);
+    let roles = RolesState::start();
+    let beside = |address: &str, role: &str| Seat { address: address.into(), role_id: Some(role.into()) };
+    let runs = |seat: Seat| {
+        let roles = &roles;
+        async move {
+            match (BoardAsker::Agent { seat: seat.clone(), team_id: "team-1".into() }).actor(roles).await {
+                Actor::Agent { role, team_id, manages_board } => {
+                    assert_eq!((role.as_str(), team_id.as_str()), (seat.address.as_str(), "team-1"), "the address as the deck holds it");
+                    manages_board
+                }
+                Actor::User => panic!("an agent is never the person"),
+            }
+        }
+    };
+    assert!(runs(Seat::at("lead")).await, "the built-in lead");
+    assert!(runs(Seat::at("peer-2")).await, "the built-in peer");
+    assert!(!runs(Seat::at("impl-1")).await, "a working role");
+    assert!(runs(beside("lead", "chief")).await, "a head of one's own that grants it");
+    assert!(!runs(beside("lead", "boss")).await, "a head of one's own that grants nothing");
+    assert!(runs(Seat::at(" Docs-3 ")).await, "a working role of one's own that grants it, typed loosely");
+    assert!(!runs(beside("lead", "gone")).await, "a head whose role the catalog lost");
+    assert_eq!(BoardAsker::User.actor(&roles).await, Actor::User);
+}
+
+/// What the page sends, read as the board's doors take it.
+#[test]
+fn the_page_names_the_asker_by_its_seat_and_team() {
+    let agent: BoardAsker = serde_json::from_value(serde_json::json!({ "kind": "agent", "seat": { "address": "lead", "roleId": "chief" }, "teamId": "team-1" })).unwrap();
+    assert_eq!(agent, BoardAsker::Agent { seat: Seat { address: "lead".into(), role_id: Some("chief".into()) }, team_id: "team-1".into() });
+    assert_eq!(serde_json::from_value::<BoardAsker>(serde_json::json!({ "kind": "user" })).unwrap(), BoardAsker::User);
+    assert!(serde_json::from_value::<BoardAsker>(serde_json::json!({ "kind": "agent", "role": "lead", "standing": "leads", "teamId": "team-1" })).is_err(), "a standing is no longer the page's to say");
+}

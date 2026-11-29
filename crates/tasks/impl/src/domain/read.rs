@@ -13,7 +13,7 @@ use ts_rs::TS;
 
 use super::blockers::{blocker_candidates, has_blocker_candidate, BlockerSide};
 use super::board::{keys, Board, EpicProgress, StatusCounts};
-use super::change::{may_assign, on_team};
+use super::change::{manages_board, on_team};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
@@ -44,8 +44,8 @@ pub enum ReadRefusal {
         #[ts(type = "number")]
         count: i64,
     },
-    /// The brief is for whoever hands out work.
-    HandsOutNoWork,
+    /// The brief is for whoever runs the team's board.
+    ManagesNoBoard,
 }
 
 impl From<TaskRefusal> for ReadRefusal {
@@ -331,11 +331,11 @@ pub struct Brief {
     pub waiting_on_you: Vec<Row>,
 }
 
-/// The brief of `team`, for whoever hands out its work.
+/// The brief of `team`, for whoever runs its board.
 pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefusal> {
     on_team(actor, team)?;
-    if !may_assign(actor) {
-        return Err(ReadRefusal::HandsOutNoWork);
+    if !manages_board(actor) {
+        return Err(ReadRefusal::ManagesNoBoard);
     }
     let counts = StatusCounts::of(board.tasks_of_team(team).map(|task| task.status));
     let waiting = board.awaiting_decision(team).into_iter().map(|task| row(board, task)).collect();

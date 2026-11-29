@@ -8,7 +8,7 @@ use super::super::board::Board;
 use super::super::family::{epic_candidates, Joining};
 use super::super::ladder::reachable_statuses;
 use super::super::model::{Actor, RelationKind, Task, TaskBrief, TaskPriority, TaskRelation, TaskStatus};
-use super::super::support::{blocks, board, epic, impl1, in_status, keys, lead, no_team, peer1, relation, roster, stranger, task};
+use super::super::support::{blocks, board, epic, impl1, in_status, keys, lead, peer1, relation, roster, stranger, task};
 use super::super::text::{BODY_MAX, COMMENT_MAX, LABEL_MAX, LABELS_MAX, TITLE_MAX};
 use super::*;
 
@@ -57,20 +57,19 @@ fn reach(b: &Board, id: &str, actor: &Actor) -> Vec<TaskStatus> {
 }
 
 #[test]
-fn an_agent_of_another_team_or_of_none_is_refused_and_the_person_passes() {
+fn an_agent_of_another_team_is_refused_and_the_person_passes() {
     let t = held("task-1", Todo, "impl-1");
     let comment = || TaskChange::Comment { body: "hi".into() };
     assert_eq!(refused(t.clone(), comment(), &stranger()), TaskRefusal::NotOnTeam);
-    assert_eq!(refused(t.clone(), comment(), &no_team()), TaskRefusal::NotAnAgentOnATeam);
     assert!(alone(t, comment(), &Actor::User).is_ok());
 }
 
 #[test]
-fn a_call_is_of_the_team_it_names_else_the_caller_s_own_and_an_agent_on_none_has_none() {
-    assert_eq!(team_of(&impl1(), Some("team-2")), Ok("team-2"));
+fn a_call_is_of_the_team_it_names_else_the_caller_s_own_and_the_person_names_one() {
+    assert_eq!(team_of(&impl1(), Some("team-2")), Ok("team-2"), "named: whose it is is on_team's to say");
     assert_eq!(team_of(&impl1(), None), Ok("team-1"));
-    assert_eq!(team_of(&no_team(), Some("team-1")), Ok("team-1"), "named: whose it is is on_team's to say");
-    assert_eq!(team_of(&no_team(), None), Err(TaskRefusal::NotAnAgentOnATeam));
+    assert_eq!(team_of(&Actor::User, Some("team-1")), Ok("team-1"));
+    assert_eq!(team_of(&Actor::User, None), Err(TaskRefusal::NoTeamNamed));
 }
 
 #[test]

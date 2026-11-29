@@ -6,7 +6,7 @@ import type { TaskField } from "./TaskField";
 import type { TaskKind } from "./TaskKind";
 import type { TaskStatus } from "./TaskStatus";
 
-export type TaskRefusal = { "kind": "not-an-agent-on-a-team" } | { "kind": "not-on-team" } | { "kind": "not-your-task", assignee: string | null, } | { "kind": "not-yours-to-assign", field: TaskField, } | { "kind": "not-yours-to-move" } | { "kind": "illegal-transition", from: TaskStatus, to: TaskStatus,
+export type TaskRefusal = { "kind": "no-team-named" } | { "kind": "not-on-team" } | { "kind": "not-your-task", assignee: string | null, } | { "kind": "not-yours-to-assign", field: TaskField, } | { "kind": "not-yours-to-move" } | { "kind": "illegal-transition", from: TaskStatus, to: TaskStatus,
 /**
  * Where this actor may move the task from `from` — on a status
  * move, so a refusal teaches the ladder. Absent for a claim.

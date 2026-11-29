@@ -5,7 +5,6 @@
  * the agents' answers, the page's notices and the withdrawn changes all say
  * them through it.
  */
-import { headAddress } from "../../domain/mail";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
@@ -47,8 +46,8 @@ export function readRefusalWords(refusal: ReadRefusal): string {
       return `"${refusal.field}" is not a field a task's log records — status, assignee, body, …`;
     case "mark-ahead":
       return `rev ${refusal.mark} is past the board, which stands at ${refusal.count} — read it again and take the rev its answer gives`;
-    case "hands-out-no-work":
-      return "task.brief is for whoever hands out work — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>";
+    case "manages-no-board":
+      return `task.brief is for ${RUNS_THE_BOARD} — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>`;
   }
 }
 
@@ -85,22 +84,26 @@ function isBoardRefusal(refusal: Refusal): refusal is BoardRefusal {
   return refusal.kind in BOARD_KINDS;
 }
 
+/** Who holds a power over the board: whichever members' roles grant running
+ * it — the briefing names them on each team, so the words name the power,
+ * never one address that may not hold it. */
+const RUNS_THE_BOARD = "whoever runs this team's board";
+
 /** A refusal of the board's rules. */
 export function taskRefusalWords(refusal: TaskRefusal): string {
-  const lead = headAddress();
   switch (refusal.kind) {
-    case "not-an-agent-on-a-team":
-      return "you are on no team — a task lives on a team's board";
+    case "no-team-named":
+      return "no team was named — a task lives on a team's board; say whose";
     case "not-on-team":
       return "that is another team's board — you read and write only your own team's";
     case "not-your-task":
       return refusal.assignee === null
         ? "that task is in the pool but not waiting in todo — it cannot be taken now"
-        : `that task is ${refusal.assignee}'s — you move only your own; ask ${lead} to reassign it`;
+        : `that task is ${refusal.assignee}'s — you move only your own; ${RUNS_THE_BOARD} can reassign it`;
     case "not-yours-to-assign":
-      return `${refusal.field} is ${lead}'s to set on this team — you may create a task for yourself or the pool, or ask ${lead}`;
+      return `${refusal.field} is set by ${RUNS_THE_BOARD} — you may create a task for yourself or the pool, or ask them`;
     case "not-yours-to-move":
-      return `that move is ${lead}'s — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along and tell ${lead} what you need`;
+      return `that move is for ${RUNS_THE_BOARD} — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along and tell them what you need`;
     case "illegal-transition": {
       const said = `a task cannot go from ${refusal.from} to ${refusal.to}`;
       if (refusal.reachable === undefined) return said;
@@ -132,8 +135,8 @@ export function taskRefusalWords(refusal: TaskRefusal): string {
       return `"${refusal.label}" is not a label — one word of lowercase letters and digits, dashes between, at most ${refusal.max} characters`;
     case "not-yours-to-label":
       return refusal.assignee === null
-        ? `that task is in the pool — its labels are ${lead}'s to set until somebody holds it`
-        : `that task is ${refusal.assignee}'s — its labels are theirs and ${lead}'s`;
+        ? `that task is in the pool — its labels are set by ${RUNS_THE_BOARD} until somebody holds it`
+        : `that task is ${refusal.assignee}'s — its labels are set by them and by ${RUNS_THE_BOARD}`;
     case "bad-create-status":
       return `a task is created in ${refusal.allowed.join(" or ")}, not "${refusal.status}"`;
     case "too-many-labels":
@@ -145,7 +148,7 @@ export function taskRefusalWords(refusal: TaskRefusal): string {
     case "transfer-same-team":
       return "that task is already on that team's board";
     case "not-yours-to-transfer":
-      return `handing a task to another team is ${lead}'s — ask them`;
+      return `handing a task to another team is for ${RUNS_THE_BOARD} — ask them`;
     case "unknown-epic":
       return `no task ${refusal.id} on this team's board — a task's epic is an epic of its own team (task.list kind=epic lists them)`;
     case "not-an-epic":

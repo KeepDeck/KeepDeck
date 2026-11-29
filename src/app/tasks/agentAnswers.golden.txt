@@ -69,7 +69,7 @@
 }
 
 ## impl-1: task.create {"title":"Mine","assignee":"lead"}
-refused: assignee is lead's to set on this team — you may create a task for yourself or the pool, or ask lead
+refused: assignee is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
 
 ## lead: task.create {"title":""}
 refused: title must not be blank
@@ -386,7 +386,7 @@ refused: "one" is not a task id — ids look like task-N
 }
 
 ## impl-1: task.update {"id":"task-1","body":"Two pages, with figures."}
-refused: body is lead's to set on this team — you may create a task for yourself or the pool, or ask lead
+refused: body is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
 
 ## impl-1: task.update {"id":"task-1","status":"review"}
 {
@@ -445,7 +445,7 @@ refused: still blocked by task-1 — they must be done or cancelled first
 }
 
 ## impl-1: task.brief {}
-refused: task.brief is for whoever hands out work — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>
+refused: task.brief is for whoever runs this team's board — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>
 
 ## lead: task.update {"id":"task-1","status":"done"}
 {
@@ -512,7 +512,7 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
 }
 
 ## impl-1: task.update {"id":"task-4","assignee":"lead"}
-refused: assignee is lead's to set on this team — you may create a task for yourself or the pool, or ask lead
+refused: assignee is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
 
 ## lead: task.duplicate {"id":"task-1"}
 {
@@ -865,14 +865,14 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
 refused: missing required argument "query"
 
 ## impl-1: task.transfer {"id":"task-4","to":"two"}
-refused: handing a task to another team is lead's — ask them
+refused: handing a task to another team is for whoever runs this team's board — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
 {
   "id": "task-2",
   "team": "two",
   "saved": true,
-  "note": "on two's board now, unassigned — the board tells nobody; tell its lead with mail.send, naming task-2, and impl-1, who held it",
+  "note": "on two's board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming task-2, and impl-1, who held it",
   "more": {
     "comments": 0,
     "history": 5,
@@ -886,7 +886,7 @@ refused: handing a task to another team is lead's — ask them
   "id": "task-4",
   "team": "two",
   "saved": true,
-  "note": "on two's board now, unassigned — the board tells nobody; tell its lead with mail.send, naming task-4",
+  "note": "on two's board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming task-4",
   "more": {
     "comments": 0,
     "history": 4,

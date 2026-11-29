@@ -6,7 +6,7 @@ use serde_json::{from_value, json};
 
 use super::super::board::Board;
 use super::super::model::{Actor, LogField, RelationKind, Task, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskRelation, TaskStatus};
-use super::super::support::{blocks, board, epic, impl1, in_status, keys, lead, no_team, relation, roster, stranger, task};
+use super::super::support::{blocks, board, epic, impl1, in_status, keys, lead, relation, roster, stranger, task};
 use super::super::text::{LABEL_MAX, TITLE_MAX};
 use super::*;
 
@@ -39,11 +39,11 @@ fn a_task_takes_its_key_from_the_board_s_counter_and_moves_it_on() {
 }
 
 #[test]
-fn a_task_that_names_no_team_is_made_on_the_caller_s_own_and_an_agent_on_none_makes_none() {
+fn a_task_that_names_no_team_is_made_on_the_caller_s_own_and_the_person_s_on_none() {
     let mut b = board(vec![], vec![]);
     let unnamed = NewTask { team_id: None, ..titled("Mine") };
     assert_eq!(make(&mut b, unnamed.clone(), &impl1()).unwrap().team_id, "team-1");
-    assert_eq!(make(&mut b, unnamed.clone(), &no_team()), Err(TaskRefusal::NotAnAgentOnATeam));
+    assert_eq!(make(&mut b, unnamed.clone(), &Actor::User), Err(TaskRefusal::NoTeamNamed));
     // Named, it is held to the caller's own team as ever.
     assert_eq!(make(&mut b, NewTask { team_id: Some("team-2".into()), ..unnamed }, &impl1()), Err(TaskRefusal::NotOnTeam));
 }

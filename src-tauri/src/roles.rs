@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
-use keepdeck_roles::domain::role::Role;
+use keepdeck_roles::domain::role::{Grants, Role};
 use keepdeck_roles::domain::roster::{self, Admission, OpenRole, Seat, Seating};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
@@ -67,6 +67,13 @@ async fn judged<T>(state: &RolesState, judgement: impl FnOnce(&[Role]) -> T) -> 
         Some(catalog) => catalog.judge(judgement).await,
         None => reader::without_catalog(judgement),
     }
+}
+
+/// What the role on `seat` grants as the catalog stands — waiting for its
+/// first read, as every judgement of it does. The board's doors ask it of
+/// the agent that calls them.
+pub(crate) async fn grants_of(state: &RolesState, seat: &Seat) -> Grants {
+    judged(state, |roles| roster::seat_grants(roles, seat)).await.verdict
 }
 
 /// Members asked onto a team holding `held`, together and in order: every

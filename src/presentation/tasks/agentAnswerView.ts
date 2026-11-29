@@ -113,7 +113,7 @@ export function sinceAnswer(tasks: readonly Since[]): Answer {
   return { count: tasks.length, tasks: tasks.map((task) => ({ ...rowAnswer(task), changed: task.changed })) };
 }
 
-/** The board at a glance, for whoever hands out work. */
+/** The board at a glance, for whoever runs it. */
 export function briefAnswer(brief: Brief): Answer {
   return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer) };
 }

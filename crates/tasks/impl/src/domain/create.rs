@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::change::{entry, joined, logged, may_assign, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
+use super::change::{entry, joined, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
 use super::refusal::TaskRefusal;
@@ -84,9 +84,8 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     }
     let assignee = input.assignee.clone();
     let priority = input.priority.unwrap_or_default();
-    if !may_assign(actor) {
-        let own = actor.name();
-        if assignee.is_some() && assignee.as_deref() != own {
+    if !manages_board(actor) {
+        if assignee.as_deref().is_some_and(|assignee| assignee != actor.name()) {
             return Err(TaskRefusal::NotYoursToAssign { field: TaskField::Assignee });
         }
         if priority != TaskPriority::default() {
@@ -136,7 +135,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         status,
         priority,
         assignee,
-        author: actor.name().unwrap_or_default().into(),
+        author: actor.name().into(),
         artifacts: normalize_ids(input.artifacts.as_deref().unwrap_or_default()),
         labels,
         comments: Vec::new(),
@@ -145,9 +144,9 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         updated: ctx.at,
     });
     board.add(Arc::clone(&task));
-    board.set_blockers(&task, &blocker_uids, ctx.at, actor.name());
+    board.set_blockers(&task, &blocker_uids, ctx.at, Some(actor.name()));
     if let Some(epic) = epic {
-        board.set_epic(&task, Some(&epic), ctx.at, actor.name());
+        board.set_epic(&task, Some(&epic), ctx.at, Some(actor.name()));
     }
     Ok(task)
 }
@@ -201,7 +200,7 @@ pub fn copy_lands(source: &Task) -> TaskStatus {
 /// source's epic while that epic is open. A copy is nearly a read of the
 /// source: its log records it, but its `updated` stays.
 pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
-    let priority = if may_assign(actor) { source.priority } else { TaskPriority::default() };
+    let priority = if manages_board(actor) { source.priority } else { TaskPriority::default() };
     let labels = if may_label(actor, None) { source.labels.clone() } else { Vec::new() };
     let status = copy_lands(source);
     let epic = board.epic_of(source).map(|epic| epic.id.clone());
@@ -221,8 +220,8 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
         parent: parent.clone(),
     };
     let made = create_task(board, &input, actor, ctx, uid)?;
-    let by = actor.name().unwrap_or_default();
-    let copy = Arc::new(logged(&made, [entry(ctx.at, by, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
+    let by = actor.name();
+    let copy =Arc::new(logged(&made, [entry(ctx.at, by, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
     let original = Arc::new(logged(source, [entry(ctx.at, by, LogLink::CopiedTo, None, Some(copy.id.clone()))], source.updated));
     board.replace_task(Arc::clone(&copy));
     board.replace_task(Arc::clone(&original));
@@ -231,7 +230,7 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
         from: copy.uid.clone(),
         to: source.uid.clone(),
         at: ctx.at,
-        by: actor.name().map(str::to_owned),
+        by: Some(actor.name().to_owned()),
     });
     let mut not_carried = Vec::new();
     if priority != source.priority {

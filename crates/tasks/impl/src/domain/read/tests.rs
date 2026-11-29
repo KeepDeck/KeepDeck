@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::to_value;
 
 use super::super::model::{RelationKind, RelationTag, TaskField};
-use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, no_team, peer1, relation, stranger, task};
+use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, peer1, relation, stranger, task};
 use super::*;
 
 fn comment(n: u64, at: i64) -> TaskComment {
@@ -28,7 +28,6 @@ fn a_task_is_read_by_its_key_by_a_caller_on_its_team() {
     assert_eq!(visible(&b, &impl1(), "task-1").map(|task| task.id.as_str()), Ok("task-1"));
     assert_eq!(visible(&b, &impl1(), "task-9").unwrap_err(), ReadRefusal::UnknownTask { id: "task-9".into() });
     assert_eq!(visible(&b, &impl1(), "task-2").unwrap_err(), ReadRefusal::Task { refusal: TaskRefusal::NotOnTeam });
-    assert_eq!(visible(&b, &no_team(), "task-1").unwrap_err(), TaskRefusal::NotAnAgentOnATeam.into());
     assert!(visible(&b, &Actor::User, "task-2").is_ok(), "the person reads every team's");
 }
 
@@ -143,9 +142,9 @@ fn a_brief_counts_the_open_work_in_ladder_order_and_lists_what_waits_on_a_decisi
     let told = brief(&b, &lead(), "team-1").unwrap();
     assert_eq!(serde_json::to_string(&told.board).unwrap(), r#"{"backlog":0,"todo":1,"in-progress":0,"blocked":1,"review":1}"#);
     assert_eq!(told.waiting_on_you.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["task-2", "task-1"], "most urgent first");
-    assert!(brief(&b, &peer1(), "team-1").is_ok(), "a peer hands out work too");
+    assert!(brief(&b, &peer1(), "team-1").is_ok(), "a peer whose role runs the board");
     assert!(brief(&b, &Actor::User, "team-1").is_ok());
-    assert_eq!(brief(&b, &impl1(), "team-1"), Err(ReadRefusal::HandsOutNoWork));
+    assert_eq!(brief(&b, &impl1(), "team-1"), Err(ReadRefusal::ManagesNoBoard));
     assert_eq!(brief(&b, &stranger(), "team-1"), Err(TaskRefusal::NotOnTeam.into()), "the team is asked first");
 }
 

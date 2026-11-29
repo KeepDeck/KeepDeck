@@ -7,7 +7,7 @@ use super::*;
 use crate::domain::machine::{BoardRefusal, Op, Refusal};
 use crate::domain::read::{Filters, Mark, Pick};
 use crate::domain::refusal::TaskRefusal;
-use crate::domain::support::{impl1, no_team, stranger};
+use crate::domain::support::{impl1, stranger};
 use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 
 /// The op to make a task titled `title` on `team`.
@@ -33,9 +33,9 @@ async fn a_read_that_names_no_team_reads_the_caller_s_own_and_another_team_s_is_
     assert!(matches!(&own, Ok(AgentAnswer::List { tasks }) if tasks.len() == 1), "its own team's: {own:?}");
     let other = world.registry.agent_read("ws-1", false, &impl1(), Some("team-2"), &list).await;
     assert_eq!(other.map(|read| read.answer), Err(NotRead::Read(TaskRefusal::NotOnTeam.into())));
-    // An agent on no team has no board to read, whichever it names.
-    let none = world.registry.agent_read("ws-1", false, &no_team(), None, &list).await;
-    assert_eq!(none.map(|read| read.answer), Err(NotRead::Read(TaskRefusal::NotAnAgentOnATeam.into())));
+    // The person has no team of its own: a read that names none reads none.
+    let none = world.registry.agent_read("ws-1", false, &Actor::User, None, &list).await;
+    assert_eq!(none.map(|read| read.answer), Err(NotRead::Read(TaskRefusal::NoTeamNamed.into())));
     let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 5 };
     let found = world.registry.search_tasks("ws-1", false, &impl1(), None, &search).await;
     assert!(found.is_ok(), "its own team's: {found:?}");

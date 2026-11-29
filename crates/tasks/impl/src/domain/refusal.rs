@@ -40,8 +40,9 @@ pub struct OpenWork {
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum TaskRefusal {
-    /// The agent stands on no team, or holds no role the deck can name.
-    NotAnAgentOnATeam,
+    /// The asker names no team and stands on none: the person, who stands on
+    /// every board, asking without saying whose.
+    NoTeamNamed,
     /// The agent's team is not the task's.
     NotOnTeam,
     /// A working role moving a task that is somebody else's.
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn every_refusal_goes_by_the_kind_the_page_reads() {
         let all = [
-            TaskRefusal::NotAnAgentOnATeam,
+            TaskRefusal::NoTeamNamed,
             TaskRefusal::NotOnTeam,
             TaskRefusal::NotYourTask { assignee: None },
             TaskRefusal::NotYoursToAssign { field: TaskField::Priority },
@@ -166,7 +167,7 @@ mod tests {
         ];
         let kinds: Vec<_> = all.iter().map(|refusal| to_value(refusal).unwrap()["kind"].clone()).collect();
         let page = [
-            "not-an-agent-on-a-team", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
+            "no-team-named", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
             "blocked-by-open", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
             "self-blocker", "cyclic-blocker", "unknown-epic", "not-an-epic", "epic-under-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
             "epic-has-open-work", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",

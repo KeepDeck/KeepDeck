@@ -81,43 +81,42 @@ pub fn changed_fields(before: &Board, after: &Board, task: &Task) -> Vec<TaskFie
         .collect()
 }
 
-/// Whether `actor` hands out work: the person, or a role that accepts it.
-pub fn may_assign(actor: &Actor) -> bool {
+/// Whether `actor` runs the board it acts on: the person, or an agent whose
+/// role grants it. The one predicate every power over the board asks.
+pub fn manages_board(actor: &Actor) -> bool {
     match actor {
         Actor::User => true,
-        Actor::Agent { standing, .. } => standing.is_some_and(|standing| standing.accepts_work()),
+        Actor::Agent { manages_board, .. } => *manages_board,
     }
 }
 
-/// The team a call is of: the one it names, else the caller's own. An agent
-/// on no team that names none has none: it stands on no team.
+/// The team a call is of: the one it names, else the caller's own. The
+/// person has no team of its own, so it names one.
 pub fn team_of<'a>(actor: &'a Actor, named: Option<&'a str>) -> Result<&'a str, TaskRefusal> {
-    named.or_else(|| actor.team()).ok_or(TaskRefusal::NotAnAgentOnATeam)
+    named.or_else(|| actor.team()).ok_or(TaskRefusal::NoTeamNamed)
 }
 
-/// The person passes; an agent must stand on `team_id` under a role.
+/// The person passes; an agent must stand on `team_id`.
 pub(super) fn on_team(actor: &Actor, team_id: &str) -> Result<(), TaskRefusal> {
     match actor {
-        Actor::User => Ok(()),
-        Actor::Agent { role: None, .. } | Actor::Agent { team_id: None, .. } => Err(TaskRefusal::NotAnAgentOnATeam),
-        Actor::Agent { team_id: Some(team), .. } if team != team_id => Err(TaskRefusal::NotOnTeam),
-        Actor::Agent { .. } => Ok(()),
+        Actor::Agent { team_id: team, .. } if team != team_id => Err(TaskRefusal::NotOnTeam),
+        Actor::User | Actor::Agent { .. } => Ok(()),
     }
 }
 
-/// A field only whoever hands out work sets.
-fn lead_sets(actor: &Actor, field: TaskField) -> Result<(), TaskRefusal> {
-    if may_assign(actor) {
+/// A field only whoever runs the board sets.
+fn manager_sets(actor: &Actor, field: TaskField) -> Result<(), TaskRefusal> {
+    if manages_board(actor) {
         Ok(())
     } else {
         Err(TaskRefusal::NotYoursToAssign { field })
     }
 }
 
-/// Whether `actor` sets `task`'s labels: whoever hands out work, and the
+/// Whether `actor` sets `task`'s labels: whoever runs the board, and the
 /// assignee on its own task — a label is how it files what it holds.
 pub(super) fn may_label(actor: &Actor, assignee: Option<&str>) -> bool {
-    may_assign(actor) || matches!(actor, Actor::Agent { role: Some(role), .. } if assignee == Some(role.as_str()))
+    manages_board(actor) || matches!(actor, Actor::Agent { role, .. } if assignee == Some(role.as_str()))
 }
 
 /// One line of a task's log.
@@ -179,12 +178,12 @@ pub fn transition(board: &mut Board, task: &Arc<Task>, change: &TaskChange, acto
 /// The task as `change` leaves it, `None` when it changes nothing; a change
 /// of its links is made on `board` once every check has passed.
 fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Actor, ctx: Context<'_>) -> Result<Option<Task>, TaskRefusal> {
-    let by = actor.name().unwrap_or_default();
+    let by = actor.name();
     let at = ctx.at;
     match change {
         TaskChange::Claim => claim(board, task, actor, at),
         TaskChange::Assign { assignee } => {
-            lead_sets(actor, TaskField::Assignee)?;
+            manager_sets(actor,TaskField::Assignee)?;
             validate_assignee(assignee.as_ref(), ctx.roster)?;
             if *assignee == task.assignee {
                 return Ok(None);
@@ -200,7 +199,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             other => other,
         },
         TaskChange::Priority { to } => {
-            lead_sets(actor, TaskField::Priority)?;
+            manager_sets(actor,TaskField::Priority)?;
             if *to == task.priority {
                 return Ok(None);
             }
@@ -209,7 +208,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(next))
         }
         TaskChange::Title { to } => {
-            lead_sets(actor, TaskField::Title)?;
+            manager_sets(actor,TaskField::Title)?;
             if let Some(problem) = title_problem(to) {
                 return Err(problem);
             }
@@ -222,7 +221,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(next))
         }
         TaskChange::Body { to } => {
-            lead_sets(actor, TaskField::Body)?;
+            manager_sets(actor,TaskField::Body)?;
             if let Some(problem) = body_problem(to) {
                 return Err(problem);
             }
@@ -239,7 +238,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(next))
         }
         TaskChange::BlockedBy { to } => {
-            lead_sets(actor, TaskField::BlockedBy)?;
+            manager_sets(actor,TaskField::BlockedBy)?;
             let ids = normalize_ids(to);
             validate_blockers(board, Some(task), &task.team_id, &ids)?;
             let was = keys(board.blockers_of(task));
@@ -256,7 +255,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(logged(task, [entry(at, by, TaskField::BlockedBy, joined(&was), joined(&now))], at)))
         }
         TaskChange::Parent { to } => {
-            lead_sets(actor, TaskField::Parent)?;
+            manager_sets(actor,TaskField::Parent)?;
             let id = to.as_deref().map(trimmed);
             let was = board.epic_of(task).map(|epic| epic.id.clone());
             if id == was.as_deref() {
@@ -332,7 +331,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
 /// A pool task given to the agent asking, without starting it: in todo, and
 /// waiting on nothing open.
 fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Task>, TaskRefusal> {
-    let Actor::Agent { role: Some(role), .. } = actor else { return Err(TaskRefusal::ClaimNeedsAnAgent) };
+    let Actor::Agent { role, .. } = actor else { return Err(TaskRefusal::ClaimNeedsAnAgent) };
     if task.assignee.as_deref() == Some(role.as_str()) {
         return Ok(None);
     }

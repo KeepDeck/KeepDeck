@@ -12,10 +12,10 @@ import { publishedFacts } from "../../presentation/tasks/published.test-support"
 import { createBoardFeed, type BoardFeed } from "./boardFeed";
 import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
-export const pane = (id: string, team: { teamId: string; role: string }): Pane => ({
+export const pane = (id: string, team: { teamId: string; role: string; roleId?: string }): Pane => ({
   id,
   agentType: "claude",
-  team: { ...team, roleId: null },
+  team: { ...team, roleId: team.roleId ?? null },
 });
 
 export const workspace = (id: string, name: string, panes: Pane[], teams?: Team[]): Workspace =>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCommandRegistry, type CommandArgs, type CommandSource, type RawArgs } from "../../domain/commands";
 import type { WriteSource } from "../../domain/lifecycle";
-import type { Actor } from "../../ipc/generated/tasks/Actor";
+import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
 import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
@@ -70,28 +70,28 @@ const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "
 });
 
 interface Calls {
-  reads: { source: WriteSource; actor: Actor; team: string | null; read: AgentRead }[];
+  reads: { source: WriteSource; asker: BoardAsker; team: string | null; read: AgentRead }[];
   finds: TaskSearch[];
   findTeams: (string | null)[];
-  intents: { source: WriteSource; actor: Actor; roster: string[]; op: Op }[];
+  intents: { source: WriteSource; asker: BoardAsker; roster: string[]; op: Op }[];
 }
 
 function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<never>; intent?: (op: Op) => Asked } = {}) {
   const workspaces = teamedWorkspaces();
   const calls: Calls = { reads: [], finds: [], findTeams: [], intents: [] };
   const doors: AgentDoors = {
-    read: async (source, actor, team, read) => {
-      calls.reads.push({ source, actor, team, read });
+    read: async (source, asker, team, read) => {
+      calls.reads.push({ source, asker, team, read });
       const answer = await (answers.read ?? (() => ({ kind: "list", tasks: [row] }) as AgentAnswer))(read);
       return { life: 1, version: 4, rev: 7, answer };
     },
-    find: async (_source, _actor, team, search) => {
+    find: async (_source, _asker, team, search) => {
       calls.finds.push(search);
       calls.findTeams.push(team);
       return { life: 1, version: 4, rev: 7, answer: [{ ...row, matched: { kind: "comment", n: 2 }, snippet: "…" }] };
     },
-    intent: async (source, actor, roster, op) => {
-      calls.intents.push({ source, actor, roster, op });
+    intent: async (source, asker, roster, op) => {
+      calls.intents.push({ source, asker, roster, op });
       return (answers.intent ?? (() => applied()))(op);
     },
   };
@@ -163,12 +163,12 @@ describe("task commands", () => {
     expect(calls.findTeams).toEqual(["team-2"]);
   });
 
-  it("asks as the caller its pane is: its workspace, team and pane, its role, and its team's roster", async () => {
+  it("asks as the caller its pane is: its workspace, team and pane, its seat, and its team's roster", async () => {
     const { run, calls } = setup();
     await run("task.comment", { id: "task-1", body: "hi" }, IMPL1);
     expect(calls.intents[0]).toMatchObject({
       source: { workspace: "ws-1", team: "team-1", pane: "pane-2" },
-      actor: { kind: "agent", pane: "pane-2", role: "impl-1", teamId: "team-1" },
+      asker: { kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" },
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "hi" }] },
     });

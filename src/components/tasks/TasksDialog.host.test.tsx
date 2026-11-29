@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { WriteSource } from "../../domain/lifecycle";
-import type { Actor } from "../../ipc/generated/tasks/Actor";
+import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { useHost } from "../../testing/host/host";
@@ -55,7 +55,7 @@ describe("the Tasks dialog, on the host", () => {
     await d.tasksOn();
     const { tasksIntent } = await import("../../ipc/tasks");
     const person: WriteSource = { workspace: ws.id };
-    const user: Actor = { kind: "user" };
+    const user: BoardAsker = { kind: "user" };
     const ask = async (op: Op) => {
       const asked = await tasksIntent(person, user, ["lead"], op);
       if (asked.kind !== "applied") throw new Error(`not applied: ${JSON.stringify(asked)}`);

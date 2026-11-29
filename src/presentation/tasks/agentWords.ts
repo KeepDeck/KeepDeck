@@ -22,10 +22,10 @@ export function copiedNote(source: string, parked: boolean, left: readonly NotCa
 }
 
 /** A task handed to another team: on their board, unassigned, and nobody
- * told — not their lead, nor whoever held it. */
+ * told — not whoever runs it, nor whoever held it. */
 export function handedNote(team: string, id: string, heldBy: string | null): string {
   return (
-    `on ${team}'s board now, unassigned — the board tells nobody; tell its lead with mail.send, naming ${id}` +
+    `on ${team}'s board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming ${id}` +
     (heldBy !== null ? `, and ${heldBy}, who held it` : "")
   );
 }
@@ -47,7 +47,7 @@ export function notCarriedText(left: readonly NotCarried[]): string | null {
       case "priority":
         return `priority (${item.was}) — yours to set at creation is normal`;
       case "labels":
-        return `labels (${item.was}) — a pool task's are the lead's to set`;
+        return `labels (${item.was}) — a pool task's are set by whoever runs the team's board`;
       case "parent":
         return `the epic ${item.was} — it is closed, and open work enters no closed epic`;
     }

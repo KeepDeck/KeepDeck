@@ -6,37 +6,33 @@ import { pane, teamedWorkspaces, workspace } from "./testSupport";
 // pane-5 lead; root team-r = pane-7 lead. ws-2 holds pane-9 alone.
 
 describe("who asks a board", () => {
-  it("an agent asks as its pane, its role's standing and its team, with its team's roster", () => {
+  it("an agent asks as its seat on its team, with its team's roster", () => {
     const placed = agentCaller(teamedWorkspaces(), "pane-2");
-    expect(placed && { source: placed.source, actor: placed.actor, roster: placed.roster }).toEqual({
+    expect(placed && { source: placed.source, asker: placed.asker, roster: placed.roster }).toEqual({
       source: { workspace: "ws-1", team: "team-1", pane: "pane-2" },
-      actor: { kind: "agent", pane: "pane-2", role: "impl-1", standing: "reports", teamId: "team-1" },
+      asker: { kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" },
       roster: ["lead", "impl-1", "impl-2"],
     });
-    expect(agentCaller(teamedWorkspaces(), "pane-5")?.actor).toMatchObject({ role: "lead", standing: "leads", teamId: "team-2" });
+    expect(agentCaller(teamedWorkspaces(), "pane-5")?.asker).toEqual({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-2" });
   });
 
   it("an agent on its workspace's root team asks as that team, like any other", () => {
     const placed = agentCaller(teamedWorkspaces(), "pane-7");
-    expect(placed && { source: placed.source, actor: placed.actor, roster: placed.roster }).toEqual({
+    expect(placed && { source: placed.source, asker: placed.asker, roster: placed.roster }).toEqual({
       source: { workspace: "ws-1", team: "team-r", pane: "pane-7" },
-      actor: { kind: "agent", pane: "pane-7", role: "lead", standing: "leads", teamId: "team-r" },
+      asker: { kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-r" },
       roster: ["lead"],
     });
   });
 
-  it("a role the catalog cannot place stands nowhere", () => {
+  it("the head asks as the seat it holds, the role beside its address included", () => {
+    // What that role may do is the catalog's to read off the seat: a head
+    // of one's own sent as the bare address would be judged as the
+    // built-in, and one whose role was deleted would pass for it.
     const team = { id: "team-9", name: "odd", location: { kind: "attached" as const, cwd: "/repo" } };
-    const odd = workspace("ws-3", "odd", [pane("pane-1", { teamId: "team-9", role: "bard-1" })], [team]);
-    expect(agentCaller([odd], "pane-1")?.actor).toEqual({ kind: "agent", pane: "pane-1", role: "bard-1", standing: null, teamId: "team-9" });
-  });
-
-  it("the head stands as the role its seat holds — none when the catalog lost it", () => {
-    // At `lead` whichever role holds the place: read off the seat, a head
-    // whose role was deleted does not pass for the built-in.
-    const team = { id: "team-9", name: "odd", location: { kind: "attached" as const, cwd: "/repo" } };
-    const lost = workspace("ws-3", "odd", [{ ...pane("pane-1", { teamId: "team-9", role: "lead" }), team: { teamId: "team-9", role: "lead", roleId: "gone" } }], [team]);
-    expect(agentCaller([lost], "pane-1")?.actor).toMatchObject({ role: "lead", standing: null });
+    const held = (roleId: string) => workspace("ws-3", "odd", [pane("pane-1", { teamId: "team-9", role: "lead", roleId })], [team]);
+    expect(agentCaller([held("chief")], "pane-1")?.asker).toEqual({ kind: "agent", seat: { address: "lead", roleId: "chief" }, teamId: "team-9" });
+    expect(agentCaller([held("gone")], "pane-1")?.asker).toEqual({ kind: "agent", seat: { address: "lead", roleId: "gone" }, teamId: "team-9" });
   });
 
   it("a pane the deck does not hold asks nothing", () => {
@@ -45,7 +41,7 @@ describe("who asks a board", () => {
 
   it("the person asks as the workspace, with the roster of the team the ask is about", () => {
     const [ws] = teamedWorkspaces();
-    expect(personCaller(ws, "team-2")).toEqual({ source: { workspace: "ws-1" }, actor: { kind: "user" }, roster: ["lead"] });
+    expect(personCaller(ws, "team-2")).toEqual({ source: { workspace: "ws-1" }, asker: { kind: "user" }, roster: ["lead"] });
     expect(teamRoster(ws, "team-9")).toEqual([]);
   });
 });

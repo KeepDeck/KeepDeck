@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::board::{keys, Board};
-use super::change::{entry, joined, logged, may_assign, on_team};
+use super::change::{entry, joined, logged, manages_board, on_team};
 use super::model::{Actor, LogLink, Task, TaskField, TaskKind, TaskStatus};
 use super::refusal::TaskRefusal;
 
@@ -63,7 +63,7 @@ pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<Tas
     if let Err(refusal) = on_team(actor, &task.team_id) {
         return Some(refusal);
     }
-    if !may_assign(actor) {
+    if !manages_board(actor) {
         return Some(TaskRefusal::NotYoursToTransfer);
     }
     if !task.status.is_open() {
@@ -102,7 +102,7 @@ pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams,
     if let Some(problem) = transfer_problem(board, task, actor) {
         return Err(problem);
     }
-    let by = actor.name().unwrap_or_default();
+    let by = actor.name();
     let movers = transfer_family(board, task);
     let moving: BTreeSet<String> = movers.iter().map(|mover| mover.uid.clone()).collect();
     let moving_ids: Vec<String> = movers.iter().map(|mover| mover.id.clone()).collect();

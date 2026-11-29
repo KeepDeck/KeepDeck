@@ -460,66 +460,40 @@ impl TaskRelation {
 /// says "you"; the board keeps this one word.
 pub const USER_NAME: &str = "user";
 
-/// Where a role stands in its team, as the deck's role catalog places it —
-/// the one property the board's rules read of a role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "tasks/")]
-pub enum Standing {
-    /// Answers for the team and hands out the work.
-    Leads,
-    /// Works under a lead.
-    Reports,
-    /// An equal among equals on a flat team.
-    Peer,
-}
-
-impl Standing {
-    /// Whether a role of this standing hands out work and accepts it: the
-    /// lead, or a peer on a flat team.
-    pub fn accepts_work(self) -> bool {
-        matches!(self, Standing::Leads | Standing::Peer)
-    }
-}
-
-/// Who is acting: the person, from the app, or an agent from its pane,
-/// standing where its role stands. The page says who acts, never whether it
-/// may: that is the rules'. The agent's pane rides along, by which the app
-/// tells whether it is being closed before the board judges anything it
-/// asks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-#[ts(export, export_to = "tasks/")]
+/// Who is acting: the person, from the app, or an agent from its seat on its
+/// team, with whether its role runs the team's board. Built by the app from
+/// what the deck holds and what the role catalog grants — never taken from
+/// the page, which says who asks, never what it may do.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Actor {
-    /// The person, signing as [`USER_NAME`].
+    /// The person, signing as [`USER_NAME`]: it runs every board.
     User,
-    #[serde(rename_all = "camelCase")]
     Agent {
-        pane: String,
-        /// `None` for a pane that holds no role.
-        role: Option<String>,
-        /// `None` for a role the catalog cannot place.
-        standing: Option<Standing>,
-        /// `None` for a pane on no team.
-        team_id: Option<String>,
+        /// Its address on its team, as the deck holds it: what it signs
+        /// with, and what an assignee is matched against.
+        role: String,
+        team_id: String,
+        /// Whether the role on its seat grants running the team's board:
+        /// assigning, reprioritising, accepting, cancelling, the brief.
+        manages_board: bool,
     },
 }
 
 impl Actor {
     /// The name the actor signs with in `author`, comments and the log.
-    pub fn name(&self) -> Option<&str> {
+    pub fn name(&self) -> &str {
         match self {
-            Actor::User => Some(USER_NAME),
-            Actor::Agent { role, .. } => role.as_deref(),
+            Actor::User => USER_NAME,
+            Actor::Agent { role, .. } => role,
         }
     }
 
     /// The team the actor stands on: none for the person, who stands on
-    /// every board, nor for an agent on no team.
+    /// every board.
     pub fn team(&self) -> Option<&str> {
         match self {
             Actor::User => None,
-            Actor::Agent { team_id, .. } => team_id.as_deref(),
+            Actor::Agent { team_id, .. } => Some(team_id),
         }
     }
 }
@@ -560,7 +534,6 @@ mod tests {
             json!(["status", "assignee", "priority", "title", "body", "blockedBy", "parent", "artifacts", "labels"])
         );
         assert_eq!(to_value(RelationKind::ALL).unwrap(), json!(["blocks", "copied-from", "child-of"]));
-        assert_eq!(to_value([Standing::Leads, Standing::Reports, Standing::Peer]).unwrap(), json!(["leads", "reports", "peer"]));
     }
 
     #[test]
@@ -685,33 +658,12 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_and_a_peer_hand_out_work_and_a_role_that_reports_does_not() {
-        assert!(Standing::Leads.accepts_work());
-        assert!(Standing::Peer.accepts_work());
-        assert!(!Standing::Reports.accepts_work());
-    }
-
-    #[test]
-    fn an_actor_signs_with_its_role_or_as_the_person() {
-        assert_eq!(Actor::User.name(), Some(USER_NAME));
-        let agent = Actor::Agent { pane: "pane-2".into(), role: Some("impl-1".into()), standing: Some(Standing::Reports), team_id: Some("team-a".into()) };
-        assert_eq!(agent.name(), Some("impl-1"));
-        let roleless = Actor::Agent { pane: "pane-3".into(), role: None, standing: None, team_id: None };
-        assert_eq!(roleless.name(), None);
-    }
-
-    /// What the page sends today: its `USER_ACTOR`, and an `agentActor`
-    /// value with the pane beside it — the one field the board adds.
-    #[test]
-    fn an_actor_reads_the_page_s_own_values() {
-        assert_eq!(from_value::<Actor>(json!({ "kind": "user" })).unwrap(), Actor::User);
-        let agent = json!({ "kind": "agent", "role": "impl-1", "standing": "reports", "teamId": "team-a", "pane": "pane-2" });
-        let read: Actor = from_value(agent.clone()).unwrap();
-        assert_eq!(read, Actor::Agent { pane: "pane-2".into(), role: Some("impl-1".into()), standing: Some(Standing::Reports), team_id: Some("team-a".into()) });
-        assert_eq!(to_value(&read).unwrap(), agent);
-        let unplaced = json!({ "kind": "agent", "role": null, "standing": null, "teamId": null, "pane": "pane-3" });
-        assert!(from_value::<Actor>(unplaced).is_ok());
-        assert!(from_value::<Actor>(json!({ "kind": "agent", "role": "impl-1", "standing": null, "teamId": null })).is_err(), "an agent names its pane");
+    fn an_actor_signs_with_its_address_on_its_team_or_as_the_person() {
+        assert_eq!(Actor::User.name(), USER_NAME);
+        assert_eq!(Actor::User.team(), None);
+        let agent = Actor::Agent { role: "impl-1".into(), team_id: "team-a".into(), manages_board: false };
+        assert_eq!(agent.name(), "impl-1");
+        assert_eq!(agent.team(), Some("team-a"));
     }
 
     #[test]

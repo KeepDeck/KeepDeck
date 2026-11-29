@@ -5,7 +5,7 @@
 //! rule, which binds everyone ([`super::family::epic_move_problem`]).
 
 use super::board::{keys, Board};
-use super::change::{entry, logged, may_assign, on_team};
+use super::change::{entry, logged, manages_board, on_team};
 use super::family::epic_move_problem;
 use super::model::{Actor, Task, TaskField, TaskStatus};
 use super::refusal::TaskRefusal;
@@ -87,14 +87,14 @@ fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<O
     // The person takes nothing and is held to nothing else.
     let Actor::Agent { role, .. } = actor else { return Ok(task.assignee.clone()) };
     let who = edge(task.status, to).ok_or(TaskRefusal::IllegalTransition { from: task.status, to, reachable: None })?;
-    let hands_out = may_assign(actor);
-    if who == Who::Acceptor && !hands_out {
+    let manages = manages_board(actor);
+    if who == Who::Acceptor && !manages {
         return Err(TaskRefusal::NotYoursToMove);
     }
     // A working role moves its own task — or a pool task waiting in todo,
     // which it takes by starting it, and only so.
     let takes_pool = task.assignee.is_none() && task.status == TaskStatus::Todo && enters_work(task.status, to);
-    if !hands_out && task.assignee.as_deref() != role.as_deref() && !takes_pool {
+    if !manages && task.assignee.as_deref() != Some(role.as_str()) && !takes_pool {
         return Err(TaskRefusal::NotYourTask { assignee: task.assignee.clone() });
     }
     if needs_blockers_resolved(task.status, to) {
@@ -103,7 +103,7 @@ fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<O
             return Err(TaskRefusal::BlockedByOpen { blockers: keys(open) });
         }
     }
-    Ok(holder_after(task, to, role.as_deref()))
+    Ok(holder_after(task, to, Some(role)))
 }
 
 /// `task` moved to `to` by `actor`, signed `by` at `at`: the holder logged

@@ -3,6 +3,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
+import type { Shape } from "../../ipc/generated/roles/Shape";
+import { rolesChange } from "../../ipc/roles";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
 import { recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
@@ -153,6 +155,22 @@ describe("the task board, on the host", () => {
     refused(await impl("task.update", { id: pool, status: "cancelled" }));
     expect(await get(lead, pool)).toMatchObject({ status: "in-progress", assignee: "impl-1", priority: "normal" });
     await move(lead, pool, "cancelled");
+  });
+
+  it("runs the board by what the role on a seat grants: a working role of the user's own that grants it sets the queue, a built-in working role does not", async () => {
+    // Read by the app from the role catalog, off the caller's seat — the
+    // page names where the agent sits and nothing about what it may do.
+    const d = await open();
+    const { teamId, lead, impl } = await team(d);
+    const shape: Shape = { repeatable: true, standing: "reports", grants: ["manageBoard"] };
+    expect(await rolesChange({ kind: "create", id: "docs", label: "Docs", summary: "keeps the board", charter: "You KEEP the board.", shape })).toEqual({ kind: "done" });
+    const docs = asAgent(d, await d.memberUp(teamId, "docs"));
+    const id = await create(lead, { title: "Sort the queue" });
+    expect(answered(await docs("task.update", { id, priority: "high", assignee: "impl-1" }))).toMatchObject({ priority: "high", assignee: "impl-1", saved: true });
+    answered(await docs("task.brief", {}));
+    refused(await impl("task.update", { id, priority: "low" }));
+    refused(await impl("task.brief", {}));
+    expect(await get(lead, id)).toMatchObject({ priority: "high", assignee: "impl-1" });
   });
 
   it("a task waits on its blockers: not issuable and not started until each is done or cancelled", async () => {

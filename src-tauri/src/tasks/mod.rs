@@ -23,6 +23,10 @@ pub use store::TasksStore;
 
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
+use keepdeck_roles::domain::role::Capability;
+use keepdeck_roles::domain::roster::Seat;
+use serde::Deserialize;
+use ts_rs::TS;
 use keepdeck_tasks::domain::machine::Op;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
@@ -37,6 +41,7 @@ use keepdeck_tasks::infrastructure::store::{StoreError, StoreStatus};
 use tokio::sync::watch;
 
 use crate::forgotten::{Gate, Source};
+use crate::roles::RolesState;
 
 /// The tasks of this run — none with no KeepDeck home to hold them.
 pub struct TasksState {
@@ -208,6 +213,34 @@ pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Resu
     state.open(&workspace).await
 }
 
+/// Who asks a board, as the page names it: the person, or an agent by its
+/// seat on its team. What an agent may do is the role catalog's to say,
+/// never the page's: the page tells where the agent sits, and the glue asks
+/// the catalog what the role there grants.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "shell/")]
+pub enum BoardAsker {
+    User,
+    #[serde(rename_all = "camelCase")]
+    Agent { seat: Seat, team_id: String },
+}
+
+impl BoardAsker {
+    /// The actor the board judges: the agent's address exactly as the deck
+    /// holds it — an assignee is matched against it — and whether the role
+    /// on its seat runs the board, as the catalog stands now.
+    async fn actor(self, roles: &RolesState) -> Actor {
+        match self {
+            BoardAsker::User => Actor::User,
+            BoardAsker::Agent { seat, team_id } => {
+                let manages_board = crate::roles::grants_of(roles, &seat).await.may(Capability::ManageBoard);
+                Actor::Agent { role: seat.address, team_id, manages_board }
+            }
+        }
+    }
+}
+
 /// What a caller asks of its workspace's board; never refused here — every
 /// answer, the board's refusals and the boards off among them, is `Asked`.
 /// A `Result` only because Tauri wants one of an async command that borrows
@@ -216,11 +249,13 @@ pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Resu
 pub async fn tasks_intent(
     state: State<'_, TasksState>,
     gate: State<'_, Gate>,
+    roles: State<'_, RolesState>,
     source: Source,
-    actor: Actor,
+    asker: BoardAsker,
     roster: Vec<String>,
     op: Op,
 ) -> Result<Asked, String> {
+    let actor = asker.actor(&roles).await;
     Ok(state.intend(&gate, &source, actor, roster, op).await)
 }
 
@@ -229,11 +264,13 @@ pub async fn tasks_intent(
 pub async fn tasks_read(
     state: State<'_, TasksState>,
     gate: State<'_, Gate>,
+    roles: State<'_, RolesState>,
     source: Source,
-    actor: Actor,
+    asker: BoardAsker,
     team: Option<String>,
     read: AgentRead,
 ) -> Result<Answered<AgentAnswer>, NotRead> {
+    let actor = asker.actor(&roles).await;
     state.agent_read(&gate, &source, &actor, team.as_deref(), &read).await
 }
 
@@ -242,11 +279,13 @@ pub async fn tasks_read(
 pub async fn tasks_find(
     state: State<'_, TasksState>,
     gate: State<'_, Gate>,
+    roles: State<'_, RolesState>,
     source: Source,
-    actor: Actor,
+    asker: BoardAsker,
     team: Option<String>,
     search: TaskSearch,
 ) -> Result<Answered<Vec<Hit>>, NotRead> {
+    let actor = asker.actor(&roles).await;
     state.search_tasks(&gate, &source, &actor, team.as_deref(), &search).await
 }
 

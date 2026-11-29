@@ -17,7 +17,7 @@ import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
 import { teamsOf, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
-import type { Actor } from "../../ipc/generated/tasks/Actor";
+import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
@@ -77,7 +77,7 @@ import { openTask, type OpenTask } from "./openTask";
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
   /** An intent, decided by the board of `source`'s workspace. */
-  intent(source: WriteSource, actor: Actor, roster: string[], op: Op): Promise<Asked>;
+  intent(source: WriteSource, asker: BoardAsker, roster: string[], op: Op): Promise<Asked>;
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
@@ -227,7 +227,7 @@ export function useBoardDialog(
       return write(async (): Promise<Written> => {
         let asked: Asked;
         try {
-          asked = await doors.intent(caller.source, caller.actor, caller.roster, op);
+          asked = await doors.intent(caller.source, caller.asker, caller.roster, op);
         } catch (thrown: unknown) {
           // No code: whether it was done is not known, and the log says why.
           access.warn(`tasks: an intent on ${caller.source.workspace} was not answered — ${errorMessage(thrown)}`);

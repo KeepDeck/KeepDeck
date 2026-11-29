@@ -36,7 +36,7 @@ import { type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import { senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
-import type { Actor } from "../../ipc/generated/tasks/Actor";
+import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
 import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
@@ -77,12 +77,12 @@ import { isOneOf } from "../../domain/json";
 export interface AgentDoors {
   /** A read of `team`'s board — the caller's own for null; refused with a
    * `NotRead`. */
-  read(source: WriteSource, actor: Actor, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
+  read(source: WriteSource, asker: BoardAsker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
   /** A search of `team`'s tasks — the caller's own for null; refused with
    * a `NotRead`. */
-  find(source: WriteSource, actor: Actor, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
+  find(source: WriteSource, asker: BoardAsker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
   /** An intent, decided by the board of `source`'s workspace. */
-  intent(source: WriteSource, actor: Actor, roster: string[], op: Op): Promise<Asked>;
+  intent(source: WriteSource, asker: BoardAsker, roster: string[], op: Op): Promise<Asked>;
 }
 
 export interface TaskCommandDeps {
@@ -100,7 +100,7 @@ interface Caller {
   workspace: Workspace;
   team: Team;
   source: WriteSource;
-  actor: Actor;
+  asker: BoardAsker;
   roster: string[];
 }
 
@@ -109,7 +109,7 @@ function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   if (!sender) throw new Error(NOT_AN_AGENT);
   const placed = agentCaller(deps.workspaces(), sender.paneId);
   if (!placed) throw new Error(NOT_AN_AGENT);
-  return { workspace: placed.workspace, team: placed.team, source: placed.source, actor: placed.actor, roster: placed.roster };
+  return { workspace: placed.workspace, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster };
 }
 
 /** The team a call names — by its name or id, in the caller's workspace —
@@ -187,7 +187,7 @@ function taskIdArg(args: CommandArgs): string {
  * it names none; what the board would not read, said in its words. */
 async function read(deps: TaskCommandDeps, who: Caller, args: CommandArgs, query: AgentRead): Promise<Answered<AgentAnswer>> {
   try {
-    return await deps.doors.read(who.source, who.actor, namedTeam(args, who)?.id ?? null, query);
+    return await deps.doors.read(who.source, who.asker, namedTeam(args, who)?.id ?? null, query);
   } catch (refused: unknown) {
     if (isNotRead(refused)) throw new Error(notReadWords(refused));
     throw refused;
@@ -209,7 +209,7 @@ type Applied = Extract<Asked, { kind: "applied" }>;
 
 /** An intent asked as the caller; refused, or not decided, said in words. */
 async function intend(deps: TaskCommandDeps, who: Caller, op: Op): Promise<Applied> {
-  const asked = await deps.doors.intent(who.source, who.actor, who.roster, op);
+  const asked = await deps.doors.intent(who.source, who.asker, who.roster, op);
   if (asked.kind !== "applied") throw new Error(notAppliedWords(asked));
   return asked;
 }
@@ -237,12 +237,12 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "title", type: "string", required: true, description: "What to do, in one line (≤120 characters)" },
       { name: "body", type: "string", description: "The brief, markdown (≤8 KiB); a long one belongs in an artifact named under artifacts" },
-      { name: "assignee", type: "string", description: "A role address on the team (impl-1); omit for the pool. A working role may name only itself" },
-      { name: "priority", type: "string", description: "high | normal | low — normal by default; a working role creates at normal" },
+      { name: "assignee", type: "string", description: "A role address on the team (impl-1); omit for the pool. Unless your role runs the team's board, only yourself" },
+      { name: "priority", type: "string", description: "high | normal | low — normal by default; unless your role runs the team's board, normal" },
       { name: "blockedBy", type: "string", description: "Task ids this one waits on, comma-separated — same board only" },
       { name: "artifacts", type: "string", description: "Artifact ids to attach, comma-separated" },
       { name: "labels", type: "string", description: "Labels, comma-separated — at most 5 words (lowercase, dashes between, ≤24 characters); \"Copy Edit\" is kept as copy-edit" },
-      { name: "status", type: "string", description: "todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever hands out work moves it to todo" },
+      { name: "status", type: "string", description: "todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever runs the team's board moves it to todo" },
       { name: "kind", type: "string", description: "task (default) | epic — an epic groups tasks under it, one level deep; it walks the statuses as any task does, and closes only once every task under it is closed" },
       { name: "parent", type: "string", description: "The epic to make it under (task-N), \"none\" or absent for none: an open epic of the team; a task, not an epic, goes under one" },
       TEAM_ARG,
@@ -407,7 +407,7 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : SEARCH_LIMIT;
       let found: Answered<Hit[]>;
       try {
-        found = await deps.doors.find(who.source, who.actor, team?.id ?? null, { query, filters, limit });
+        found = await deps.doors.find(who.source, who.asker, team?.id ?? null, { query, filters, limit });
       } catch (refused: unknown) {
         if (isNotRead(refused)) throw new Error(notReadWords(refused));
         throw refused;
@@ -482,7 +482,7 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
 function briefCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.brief",
-    title: "For whoever hands out work: the team's board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since",
+    title: "For whoever runs the team's board: the board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since",
     args: [TEAM_ARG],
     run: async (args, source) => {
       const who = caller(source, deps);
@@ -495,7 +495,7 @@ function briefCommand(deps: TaskCommandDeps): CommandSpec {
 /** The status argument as task.update describes it — the assignee's steps
  * read off the board's own table, so the words cannot drift from the moves
  * the board allows. */
-export const STATUS_ARG = `${TASK_STATUSES.join(" | ")}. Your own task: ${WORKER_STEPS.map(([from, to]) => `${from} → ${to}`).join(", ")}. A pool task is taken by whoever starts it. Whoever hands out work also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is`;
+export const STATUS_ARG = `${TASK_STATUSES.join(" | ")}. Your own task: ${WORKER_STEPS.map(([from, to]) => `${from} → ${to}`).join(", ")}. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is`;
 
 function updateCommand(deps: TaskCommandDeps): CommandSpec {
   return {
@@ -510,8 +510,8 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "body", type: "string", description: "A new brief" },
       { name: "blockedBy", type: "string", description: "Task ids this one waits on, comma-separated; empty string for none" },
       { name: "artifacts", type: "string", description: "Artifact ids attached, comma-separated; empty string for none" },
-      { name: "labels", type: "string", description: "The task's labels, comma-separated, replacing the set; empty string for none. The assignee labels its own task; the lead any" },
-      { name: "parent", type: "string", description: "The epic it is under (task-N), \"none\" for none — whoever hands out work moves a task between epics. Applied before status: to close a task and put it under a closed epic, close it first in its own call" },
+      { name: "labels", type: "string", description: "The task's labels, comma-separated, replacing the set; empty string for none. The assignee labels its own task; whoever runs the team's board any" },
+      { name: "parent", type: "string", description: "The epic it is under (task-N), \"none\" for none — whoever runs the team's board moves a task between epics. Applied before status: to close a task and put it under a closed epic, close it first in its own call" },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);

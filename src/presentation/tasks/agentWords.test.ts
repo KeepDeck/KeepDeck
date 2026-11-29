@@ -14,14 +14,14 @@ describe("the words beside a write's answer to an agent", () => {
     );
     expect(notCarriedText([])).toBeNull();
     expect(notCarriedText([{ field: "priority", was: "high" }, { field: "labels", was: "docs" }])).toBe(
-      "not carried over: priority (high) — yours to set at creation is normal; labels (docs) — a pool task's are the lead's to set",
+      "not carried over: priority (high) — yours to set at creation is normal; labels (docs) — a pool task's are set by whoever runs the team's board",
     );
   });
 
   it("say who a handed task's new team and old holder are to be told by", () => {
-    expect(handedNote("web", "task-4", null)).toBe("on web's board now, unassigned — the board tells nobody; tell its lead with mail.send, naming task-4");
+    expect(handedNote("web", "task-4", null)).toBe("on web's board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming task-4");
     expect(handedNote("web", "task-4", "impl-1")).toBe(
-      "on web's board now, unassigned — the board tells nobody; tell its lead with mail.send, naming task-4, and impl-1, who held it",
+      "on web's board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming task-4, and impl-1, who held it",
     );
   });
 
