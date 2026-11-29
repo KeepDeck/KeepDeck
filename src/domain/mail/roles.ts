@@ -11,6 +11,14 @@
  */
 
 /**
+ * A power a role grants its holder, as the catalog spells it. The wire's
+ * `Capability` read here: the catalog is installed through
+ * [`configureRoleCatalog`] as `TeamRole`s, so a power Rust adds that this
+ * does not name fails the build where the manager installs it.
+ */
+export type RolePower = "assignWork" | "manageRoster" | "createRoles" | "spawnAgents" | "manageBoard";
+
+/**
  * Where a role stands in its team's hierarchy — the ONE property the rules
  * read. Two rules ask it: a team's shape is judged by how many members lead
  * it, and a `task` is accepted only from one that does. A union rather than
@@ -43,6 +51,8 @@ export interface TeamRole {
   /** Told to every OTHER member, one line, so the roster says what each
    * teammate is for rather than only what it is called. */
   summary: string;
+  /** The powers its holder has — the catalog's, read as Rust reads them. */
+  grants: readonly RolePower[];
 }
 
 /**
@@ -116,6 +126,13 @@ export interface TeamSeat {
  * never heard of keeps both rules working. */
 export function seatLeads(seat: TeamSeat): boolean {
   return roleOfSeat(seat)?.role.standing === "leads";
+}
+
+/** What the role on `seat` grants — none for a seat the catalog cannot
+ * account for: a role since lost, or one its place cannot hold, is no power
+ * anywhere. Rust's `seat_grants`, held to it by the examples Rust writes. */
+export function grantsOfSeat(seat: TeamSeat): readonly RolePower[] {
+  return roleOfSeat(seat)?.role.grants ?? [];
 }
 
 /**

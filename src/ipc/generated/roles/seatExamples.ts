@@ -1,9 +1,10 @@
 // Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.
 
+import type { Grants } from "./Grants";
 import type { Role } from "./Role";
 import type { Seat } from "./Seat";
 
-/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash, a working role held once, and a head of the user's own. */
+/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash and runs the board, a working role held once that hands out work, and a head of the user's own that does both. */
 export const seatCatalog: Role[] = [
   {
     "id": "lead",
@@ -119,7 +120,10 @@ export const seatCatalog: Role[] = [
     ],
     "repeatable": false,
     "standing": "leads",
-    "grants": [],
+    "grants": [
+      "assignWork",
+      "manageBoard"
+    ],
     "origin": "own",
     "stored": true
   },
@@ -132,7 +136,9 @@ export const seatCatalog: Role[] = [
     ],
     "repeatable": true,
     "standing": "reports",
-    "grants": [],
+    "grants": [
+      "manageBoard"
+    ],
     "origin": "own",
     "stored": true
   },
@@ -145,7 +151,9 @@ export const seatCatalog: Role[] = [
     ],
     "repeatable": false,
     "standing": "reports",
-    "grants": [],
+    "grants": [
+      "assignWork"
+    ],
     "origin": "own",
     "stored": true
   }
@@ -154,9 +162,16 @@ export const seatCatalog: Role[] = [
 /** The address of a team's head. */
 export const seatHead = "lead";
 
-/** Each seat as spelled, and the role Rust reads on it — none for a seat the catalog cannot account for. */
-export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[] = [
+/** Each seat as spelled, the role Rust reads on it and what that role grants — none for a seat the catalog cannot account for. */
+export const seatExamples: { seat: Seat; role: string | null; leads: boolean; grants: Grants }[] = [
   {
+    "grants": [
+      "assignWork",
+      "manageRoster",
+      "createRoles",
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "lead",
     "seat": {
@@ -165,6 +180,13 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageRoster",
+      "createRoles",
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "lead",
     "seat": {
@@ -173,6 +195,13 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageRoster",
+      "createRoles",
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "lead",
     "seat": {
@@ -181,6 +210,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -189,6 +219,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -197,6 +228,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -205,6 +237,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -213,6 +246,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -221,6 +255,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -229,6 +264,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -237,6 +273,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -245,6 +282,10 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": false,
     "role": "peer",
     "seat": {
@@ -253,6 +294,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -261,6 +303,9 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "manageBoard"
+    ],
     "leads": false,
     "role": "docs-tools",
     "seat": {
@@ -269,6 +314,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -277,6 +323,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -285,6 +332,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -293,6 +341,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -301,6 +350,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -309,6 +359,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -317,6 +368,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -325,6 +377,10 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": false,
     "role": "peer",
     "seat": {
@@ -333,6 +389,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": "impl",
     "seat": {
@@ -341,6 +398,13 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageRoster",
+      "createRoles",
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "lead",
     "seat": {
@@ -349,6 +413,13 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageRoster",
+      "createRoles",
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "lead",
     "seat": {
@@ -357,6 +428,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -365,6 +437,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -373,6 +446,9 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork"
+    ],
     "leads": false,
     "role": "scribe",
     "seat": {
@@ -381,6 +457,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -389,6 +466,10 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "chief",
     "seat": {
@@ -397,6 +478,10 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "chief",
     "seat": {
@@ -405,6 +490,13 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [
+      "assignWork",
+      "manageRoster",
+      "createRoles",
+      "spawnAgents",
+      "manageBoard"
+    ],
     "leads": true,
     "role": "lead",
     "seat": {
@@ -413,6 +505,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -421,6 +514,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -429,6 +523,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -437,6 +532,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -445,6 +541,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {
@@ -453,6 +550,7 @@ export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[]
     }
   },
   {
+    "grants": [],
     "leads": false,
     "role": null,
     "seat": {

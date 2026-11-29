@@ -35,7 +35,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::role::{Role, Standing};
+use super::role::{Grants, Role, Standing};
 
 /// The address of a team's head, whichever role holds the place: what
 /// charters, mail and the board say for it.
@@ -121,6 +121,14 @@ pub fn seat_role<'a>(roles: &'a [Role], seat: &Seat) -> Option<&'a Role> {
         return None;
     }
     Some(role)
+}
+
+/// What the role on `seat` grants among `roles`: the one answer to what a
+/// member may do, for the catalog's own judges and the glue's alike. A seat
+/// they cannot account for grants nothing — a role since lost, or one its
+/// place cannot hold, is no power anywhere.
+pub fn seat_grants(roles: &[Role], seat: &Seat) -> Grants {
+    seat_role(roles, seat).map(|role| role.grants.clone()).unwrap_or_default()
 }
 
 /// What a seat names, said where its role is not known: the role named
@@ -406,9 +414,9 @@ mod tests {
     /// own; `scribe`, a working role held once; and `chief`, a head.
     fn roles() -> Vec<Role> {
         let files = [
-            ("docs-tools", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#),
-            ("scribe", r#"{"label":"Scribe","summary":"keeps notes","charter":["You NOTE."],"repeatable":false}"#),
-            ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads"}"#),
+            ("docs-tools", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."],"grants":["manageBoard"]}"#),
+            ("scribe", r#"{"label":"Scribe","summary":"keeps notes","charter":["You NOTE."],"repeatable":false,"grants":["assignWork"]}"#),
+            ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads","grants":["assignWork","manageBoard"]}"#),
         ];
         merge(&files.iter().map(|(id, json)| (id.to_string(), read_entry(json.as_bytes()))).collect::<BTreeMap<_, _>>()).roles
     }
@@ -419,6 +427,27 @@ mod tests {
 
     fn chief() -> Seat {
         Seat { address: "lead".into(), role_id: Some("chief".into()) }
+    }
+
+    #[test]
+    fn a_seat_grants_what_the_role_on_it_grants_and_a_seat_nothing_accounts_for_grants_nothing() {
+        use crate::domain::role::Capability::{AssignWork, CreateRoles, ManageBoard, ManageRoster, SpawnAgents};
+        let roles = roles();
+        let grants = |seat: Seat| seat_grants(&roles, &seat).iter().collect::<Vec<_>>();
+        let beside = |address: &str, role: &str| Seat { address: address.into(), role_id: Some(role.into()) };
+        assert_eq!(grants(Seat::at("lead")), [AssignWork, ManageRoster, CreateRoles, SpawnAgents, ManageBoard]);
+        // The role on the place, not the one its address spells.
+        assert_eq!(grants(chief()), [AssignWork, ManageBoard]);
+        assert_eq!(grants(Seat::at("docs-tools-3")), [ManageBoard]);
+        assert_eq!(grants(Seat::at("scribe")), [AssignWork]);
+        assert_eq!(grants(Seat::at("peer-3")), [SpawnAgents, ManageBoard]);
+        assert_eq!(grants(Seat::at("impl-1")), []);
+        // A role lost, a role its place cannot hold, a form the role does
+        // not take: no power, never the address's role in its stead.
+        assert_eq!(grants(beside("lead", "gone")), []);
+        assert_eq!(grants(beside("impl-2", "chief")), []);
+        assert_eq!(grants(Seat::at("scribe-1")), []);
+        assert_eq!(grants(Seat::at("gone-1")), []);
     }
 
     fn parsed(seat: Seat) -> Option<String> {
@@ -749,11 +778,12 @@ mod tests {
                     "seat": seat,
                     "role": known.map(|role| role.id.clone()),
                     "leads": known.is_some_and(|role| role.standing == Standing::Leads),
+                    "grants": seat_grants(&roles, seat),
                 })
             })
             .collect();
         let text = format!(
-            "// Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Role }} from \"./Role\";\nimport type {{ Seat }} from \"./Seat\";\n\n/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash, a working role held once, and a head of the user's own. */\nexport const seatCatalog: Role[] = {};\n\n/** The address of a team's head. */\nexport const seatHead = {};\n\n/** Each seat as spelled, and the role Rust reads on it — none for a seat the catalog cannot account for. */\nexport const seatExamples: {{ seat: Seat; role: string | null; leads: boolean }}[] = {};\n",
+            "// Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Grants }} from \"./Grants\";\nimport type {{ Role }} from \"./Role\";\nimport type {{ Seat }} from \"./Seat\";\n\n/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash and runs the board, a working role held once that hands out work, and a head of the user's own that does both. */\nexport const seatCatalog: Role[] = {};\n\n/** The address of a team's head. */\nexport const seatHead = {};\n\n/** Each seat as spelled, the role Rust reads on it and what that role grants — none for a seat the catalog cannot account for. */\nexport const seatExamples: {{ seat: Seat; role: string | null; leads: boolean; grants: Grants }}[] = {};\n",
             serde_json::to_string_pretty(&roles).expect("json"),
             serde_json::to_string(HEAD).expect("json"),
             serde_json::to_string_pretty(&examples).expect("json")

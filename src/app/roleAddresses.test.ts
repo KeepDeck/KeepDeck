@@ -5,7 +5,7 @@
  * so the two cannot drift apart unseen.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { configureRoleCatalog, roleOfSeat, seatLeads } from "../domain/mail";
+import { configureRoleCatalog, grantsOfSeat, roleOfSeat, seatLeads } from "../domain/mail";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import { seatCatalog, seatExamples, seatHead } from "../ipc/generated/roles/seatExamples";
 
@@ -15,7 +15,7 @@ describe("the page's reading of a seat", () => {
   it("is the one Rust reads, seat by seat", () => {
     configureRoleCatalog(seatCatalog, seatHead);
     for (const example of seatExamples) {
-      const read = { seat: example.seat, role: roleOfSeat(example.seat)?.role.id ?? null, leads: seatLeads(example.seat) };
+      const read = { seat: example.seat, role: roleOfSeat(example.seat)?.role.id ?? null, leads: seatLeads(example.seat), grants: grantsOfSeat(example.seat) };
       expect(read).toEqual(example);
     }
   });

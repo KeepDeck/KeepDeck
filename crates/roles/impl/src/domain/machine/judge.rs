@@ -19,7 +19,7 @@ use crate::domain::catalog::{merge, own_role, shape_fault};
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{Capability, Grants, RoleTexts, Shape};
-use crate::domain::roster::{named, seat_role, Seat};
+use crate::domain::roster::{named, seat_grants};
 
 /// Why an ask was not done.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -120,7 +120,9 @@ struct Agent {
 fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) -> Verdict {
     let agent = match caller {
         Caller::Person => None,
-        Caller::Agent { seat, held } => Some(Agent { grants: granted(entries, seat), held: held.iter().map(|held| named(held).id).collect() }),
+        // As the files stand at the head of the queue, not as they stood
+        // when the ask was made.
+        Caller::Agent { seat, held } => Some(Agent { grants: seat_grants(&merge(entries).roles, seat), held: held.iter().map(|held| named(held).id).collect() }),
     };
     // What an agent may ask is named, not what it may not: a kind of change
     // added later is the person's until someone decides otherwise.
@@ -171,12 +173,6 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
         Change::Remove { id } if entries.contains_key(id) => Verdict::Write(Write::Delete { id: id.clone() }),
         Change::Remove { .. } => Verdict::Answer(Ok(())),
     }
-}
-
-/// What the role on `seat` grants as the files stand — nothing when the
-/// seat holds no role the catalog has.
-fn granted(entries: &BTreeMap<String, Entry>, seat: &Seat) -> Grants {
-    seat_role(&merge(entries).roles, seat).map(|role| role.grants.clone()).unwrap_or_default()
 }
 
 /// The file of `id` with `texts`, tidied as a file is read — or why it

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PaneActivity } from "../status";
 import type { Mail, MailSender } from "./message";
 import type { MailKind } from "./message";
-import { configureRoleCatalog, headAddress, leadRole, teamRoles } from "./roles";
+import { configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "./roles";
 import {
   MAIL_LIMITS,
   awaitsAnswer,
@@ -374,8 +374,19 @@ describe("sendRefusal", () => {
     // Read off the seat, not the address alone: a head of the user's own is
     // at `lead` too, and one whose role was deleted must not pass for the
     // built-in.
+    // The head of the user's own with the powers ITS file names — never a
+    // copy of the built-in lead, whose powers a file of one's own does not
+    // carry.
     const shipped = teamRoles();
-    const chief = { ...leadRole(), id: "chief", label: "Chief" };
+    const chief: TeamRole = {
+      id: "chief",
+      label: "Chief",
+      summary: "runs it",
+      charter: ["You RUN it."],
+      repeatable: false,
+      standing: "leads",
+      grants: ["assignWork", "manageBoard"],
+    };
     configureRoleCatalog([...shipped, chief], headAddress());
     try {
       const head = { ...sender, role: "lead" };
