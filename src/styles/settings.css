@@ -523,6 +523,9 @@
   white-space: nowrap;
 }
 
+/* Where its holders sit, and — only where that does not say it — which
+   file the role is: both typed, so both mono. */
+.roles__row-address,
 .roles__row-id {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--kd-font-small);

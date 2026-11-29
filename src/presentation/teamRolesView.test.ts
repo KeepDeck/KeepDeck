@@ -3,7 +3,7 @@ import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { STANDING_WORDS } from "./rolePlaceView";
-import { draftOf, FRESH_DRAFT, roleChangeOf, roleEditorView, teamRolesView } from "./teamRolesView";
+import { draftOf, FRESH_DRAFT, ROLE_FORM_WORDS, roleChangeOf, roleEditorView, teamRolesView } from "./teamRolesView";
 
 const role = (id: string): Role => {
   const found = shipped.roles.find((candidate) => candidate.id === id);
@@ -101,6 +101,10 @@ describe("roleEditorView", () => {
     expect(roleEditorView(docs).several).toBe("a team may hold several (docs-1, docs-2, …)");
     // Its address is the catalog's to make, from a label not saved yet.
     expect(roleEditorView(null).several).toBe("a team may hold several, each at a number of its own (1, 2, …)");
+  });
+
+  it("shows a new role's empty label an example of what a label is", () => {
+    expect(ROLE_FORM_WORDS.labelExample).toBe("e.g. Deep Reviewer");
   });
 
   it("says a new label moves no address, for a role made — built-in or one's own", () => {

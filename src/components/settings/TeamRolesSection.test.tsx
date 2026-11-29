@@ -38,7 +38,7 @@ import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { NEW_ROLE_LABEL_HINT } from "../../presentation/roleCatalogWords";
 import { BUILT_IN_GRANTS_HINT, GRANTS_HINT, grantsView } from "../../presentation/roleGrantsView";
 import { PLACE_FIXED_HINT, STANDING_WORDS } from "../../presentation/rolePlaceView";
-import { FRESH_DRAFT, roleEditorView } from "../../presentation/teamRolesView";
+import { FRESH_DRAFT, ROLE_FORM_WORDS, roleEditorView } from "../../presentation/teamRolesView";
 import { TeamRolesSection } from "./TeamRolesSection";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
@@ -171,6 +171,7 @@ describe("TeamRolesSection", () => {
     await click(button("+ Add role"));
     // No id to type: the catalog makes it of the label.
     expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
+    expect(inputField("Role label").getAttribute("placeholder")).toBe(ROLE_FORM_WORDS.labelExample);
     expect(document.querySelector(".roles__editor")?.textContent).toContain(NEW_ROLE_LABEL_HINT);
     type(inputField("Role label"), " Deep Reviewer ");
     type(inputField("Role summary"), "writes it down");

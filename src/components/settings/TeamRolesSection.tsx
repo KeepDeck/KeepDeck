@@ -126,7 +126,7 @@ export function TeamRolesSection() {
               onClick={() => open(role)}
             >
               <span className="roles__row-label">{role.label}</span>
-              <span className="roles__row-id">{address}</span>
+              <span className="roles__row-address">{address}</span>
               {id && <span className="roles__row-id">{id}</span>}
               <span className="roles__row-standing">{standing}</span>
               {note && <span className="roles__row-note">{note}</span>}
