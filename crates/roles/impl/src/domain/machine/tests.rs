@@ -209,6 +209,9 @@ fn a_label_is_written_in_the_grammar_before_its_id_is_made() {
     refused(&known(&[]), create("Доки"), Refusal::BadLabel);
     refused(&known(&[]), create("Docs!"), Refusal::BadLabel);
     refused(&known(&[]), create("  "), Refusal::BadTexts(TextProblem::NoLabel));
+    // Hyphens alone fit the grammar and make no word: no label either.
+    refused(&known(&[]), create(" - "), Refusal::BadTexts(TextProblem::NoLabel));
+    refused(&known(&[]), create("--"), Refusal::BadTexts(TextProblem::NoLabel));
 }
 
 #[test]
@@ -280,6 +283,12 @@ fn a_preview_passes_the_gate_a_create_passes() {
     let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")), briefed: None });
     assert_eq!(unreadable.preview("Docs", &place), Some(Preview::Refused { refusal: Refusal::FolderUnreadable }));
     refused(&unreadable, create("Docs"), Refusal::FolderUnreadable);
+    // While a write is under way, its files are the folder as it was: the
+    // preview waits for the one its read back brings.
+    let (writing, _) = step(&known(&[]), ask(R1, create("Flux")));
+    assert_eq!(writing.preview("Flux", &place), None);
+    let (done, _) = landed(&writing, R1, &[own("flux", Shape::DEFAULT)]);
+    assert_eq!(done.preview("Flux", &place), Some(Preview::Refused { refusal: Refusal::Taken }));
 }
 
 #[test]

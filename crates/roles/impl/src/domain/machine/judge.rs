@@ -213,6 +213,10 @@ pub(super) fn name_role(entries: &BTreeMap<String, Entry>, label: &str, place: &
         return Err(refusal);
     }
     let id = id_of(label);
+    // A label with no word in it — hyphens alone — is no label.
+    if id.is_empty() {
+        return Err(Refusal::BadTexts(TextProblem::NoLabel));
+    }
     if let Some(problem) = id_problem(&id) {
         return Err(Refusal::BadId(problem));
     }

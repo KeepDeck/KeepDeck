@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(id_of("Deep -- Reviewer"), "deep-reviewer");
         assert_eq!(id_of("Docs -"), "docs");
         assert_eq!(id_of("-Docs Tools-"), "docs-tools");
-        assert_eq!(id_of("-"), "", "no word at all makes no id, refused as any empty one");
+        assert_eq!(id_of("-"), "", "no word at all makes no id: such a label is no label");
         // What it makes is judged as any id is: a label that ends in a
         // number makes the tail that numbers holders.
         assert_eq!(id_problem(&id_of("Reviewer 2")), Some(IdProblem::NumberedTail));

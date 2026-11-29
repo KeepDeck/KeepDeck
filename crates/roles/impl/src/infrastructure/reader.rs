@@ -149,11 +149,13 @@ mod tests {
         let asked = tokio::spawn(async move { preview(states, "Blob", &declared()).await });
         tokio::task::yield_now().await;
         assert!(!asked.is_finished(), "as a create waits for the read");
-        // A file that briefs nobody holds its id all the same.
-        machine.send(at(known(&[("blob", "not json")]))).unwrap();
+        // A file that briefs nobody holds its id all the same; the answer
+        // names the catalog it was judged against, a role of one's own in it.
+        machine.send(at(known(&[("docs", DOCS), ("blob", "not json")]))).unwrap();
         let answer = asked.await.unwrap();
         assert_eq!(answer.verdict, Preview::Refused { refusal: crate::domain::machine::Refusal::Taken });
-        assert_eq!(answer.catalog, Fingerprint::of(&merge(&BTreeMap::from([("blob".to_string(), read_entry(b"not json"))])).roles));
+        let files = BTreeMap::from([("docs".to_string(), read_entry(DOCS.as_bytes())), ("blob".to_string(), read_entry(b"not json"))]);
+        assert_eq!(answer.catalog, Fingerprint::of(&merge(&files).roles));
     }
 
     #[tokio::test]

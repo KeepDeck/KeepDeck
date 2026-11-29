@@ -78,13 +78,15 @@ impl State {
 
     /// What a create of a role under `label` at `place` would come to, by
     /// the gate a create passes: none while the folder is unread, which a
-    /// create waits for too; refused when it could not be read; else its
-    /// name and place judged by the create's own step. The label is taken
-    /// as a create takes it, tidied.
+    /// create waits for too, or while a write is under way — its files are
+    /// the folder as it was until the write is read back; refused when it
+    /// could not be read; else its name and place judged by the create's
+    /// own step. The label is taken as a create takes it, tidied.
     pub fn preview(&self, label: &str, place: &Place) -> Option<Preview> {
         let entries = match &self.folder {
             Folder::Unread => return None,
             Folder::Unreadable { .. } => return Some(Preview::Refused { refusal: Refusal::FolderUnreadable }),
+            Folder::Known { .. } if self.writing.is_some() => return None,
             Folder::Known { entries, .. } => entries,
         };
         Some(match name_role(entries, label.trim(), place) {
