@@ -12,7 +12,8 @@
 //! - ONE WRITE AT A TIME, judged at the head. An ask only joins the queue;
 //!   the head is judged against the files as they stand once every write
 //!   before it is done and read back — so two creates of one id cannot both
-//!   pass.
+//!   pass. Who asks is judged there too: the person changes anything, an
+//!   agent only creates, within what its own role grants.
 //! - A WRITE IS ANSWERED ONCE IT IS READ BACK. A read back that fails leaves
 //!   the files as last read with the write applied, and says so; the write
 //!   landed, and is not reported as failed. A write that fails is answered
@@ -30,7 +31,7 @@ mod port;
 mod tests;
 mod wire;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
@@ -84,10 +85,22 @@ pub enum Folder {
     Unreadable { fault: FolderFault },
 }
 
+/// Who asks a change — said by every ask, so no door can leave it out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// The person, in Settings: any change, with any grants.
+    Person,
+    /// An agent: by the id of the role its seat holds — what that role
+    /// grants is the catalog's to say, and a role the catalog has not
+    /// grants nothing — and the roles the deck's panes hold, by id.
+    Agent { role: String, held: BTreeSet<String> },
+}
+
 /// One ask in the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub request: RequestId,
+    pub caller: Caller,
     pub change: Change,
 }
 

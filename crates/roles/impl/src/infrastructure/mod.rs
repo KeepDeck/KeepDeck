@@ -17,7 +17,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::domain::catalog::Fingerprint;
-use crate::domain::machine::{update, work, Ask, BriefedStore, ChangeForm, Event, Outcome, Refusal, RequestId, RoleFolder, State};
+use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, Event, Outcome, Refusal, RequestId, RoleFolder, State};
 use briefed::{BriefedFile, BRIEFED_FILE};
 use folder::RoleDir;
 use handler::Handler;
@@ -85,11 +85,11 @@ impl Catalog {
         self.told.subscribe(page);
     }
 
-    /// `change`, as a person typed it, asked of the folder: answered once it
-    /// is written and read back, or refused.
-    pub async fn ask(&self, change: ChangeForm) -> Asked {
+    /// `change`, as it was typed, asked of the folder by `caller`: answered
+    /// once it is written and read back, or refused.
+    pub async fn ask(&self, caller: Caller, change: ChangeForm) -> Asked {
         let change = change.into();
-        self.machine.request(|request| Event::Asked(Ask { request, change })).await.into()
+        self.machine.request(|request| Event::Asked(Ask { request, caller, change })).await.into()
     }
 
     /// A brief with the catalog of `fingerprint` reached someone. False for

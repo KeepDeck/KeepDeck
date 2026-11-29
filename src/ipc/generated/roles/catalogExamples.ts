@@ -17,6 +17,13 @@ export const shipped: RoleCatalog = {
       ],
       "repeatable": false,
       "standing": "leads",
+      "grants": [
+        "assignWork",
+        "manageRoster",
+        "createRoles",
+        "spawnAgents",
+        "manageBoard"
+      ],
       "origin": "builtIn",
       "stored": false
     },
@@ -32,6 +39,7 @@ export const shipped: RoleCatalog = {
       ],
       "repeatable": true,
       "standing": "reports",
+      "grants": [],
       "origin": "builtIn",
       "stored": false
     },
@@ -47,6 +55,7 @@ export const shipped: RoleCatalog = {
       ],
       "repeatable": true,
       "standing": "reports",
+      "grants": [],
       "origin": "builtIn",
       "stored": false
     },
@@ -62,6 +71,7 @@ export const shipped: RoleCatalog = {
       ],
       "repeatable": true,
       "standing": "reports",
+      "grants": [],
       "origin": "builtIn",
       "stored": false
     },
@@ -77,6 +87,7 @@ export const shipped: RoleCatalog = {
       ],
       "repeatable": true,
       "standing": "reports",
+      "grants": [],
       "origin": "builtIn",
       "stored": false
     },
@@ -92,6 +103,10 @@ export const shipped: RoleCatalog = {
       ],
       "repeatable": true,
       "standing": "peer",
+      "grants": [
+        "spawnAgents",
+        "manageBoard"
+      ],
       "origin": "builtIn",
       "stored": false
     }

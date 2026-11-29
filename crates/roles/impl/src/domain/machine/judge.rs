@@ -1,18 +1,24 @@
 //! The head of the queue, judged against the files as they stand: answered
 //! at once, or written. A write is judged by the same checks a file is read
 //! by, so a write is refused in exactly the code the file would be.
+//!
+//! Who asks is judged first. The person composes any role. An agent only
+//! creates one, and only when its own role grants making roles: within what
+//! that role grants, and never under the id of a role a pane still holds
+//! after the catalog lost it — made again, it would hand that holder powers
+//! the person never gave it. Editing and removing are the person's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Ask, Change, Effect, Folder, Outcome, State, Writing};
+use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
-use crate::domain::catalog::own_role;
+use crate::domain::catalog::{merge, own_role};
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
-use crate::domain::role::{RoleTexts, Shape};
+use crate::domain::role::{Capability, Grants, RoleTexts, Shape};
 
 /// Why an ask was not done.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -39,6 +45,15 @@ pub enum Refusal {
     BadTexts(TextProblem),
     /// The folder did not take the write, and why.
     WriteFailed { fault: FolderFault },
+    /// An agent whose role does not grant making roles asked for one.
+    MayNotCreate,
+    /// An agent asked for a role that grants what its own role does not.
+    BeyondOwn,
+    /// An agent asked for a role under an id a pane holds, the catalog
+    /// having lost it.
+    Held,
+    /// An agent asked to edit or remove a role: that is the person's.
+    PersonOnly,
 }
 
 /// The write an ask that passed comes to.
@@ -71,7 +86,7 @@ pub(super) fn advance(state: &mut State, effects: &mut Vec<Effect>) {
             Folder::Unread => return,
             Folder::Unreadable { .. } => Verdict::Answer(Err(Refusal::FolderUnreadable)),
             Folder::Known { entries, .. } => match state.waiting.front() {
-                Some(ask) => judge(entries, &ask.change),
+                Some(ask) => judge(entries, &ask.caller, &ask.change),
                 None => return,
             },
         };
@@ -90,9 +105,23 @@ enum Verdict {
     Write(Write),
 }
 
-fn judge(entries: &BTreeMap<String, Entry>, change: &Change) -> Verdict {
+/// An agent that asks, as the files stand: what its own role grants, and
+/// the roles the deck's panes hold.
+struct Agent<'a> {
+    grants: Grants,
+    held: &'a BTreeSet<String>,
+}
+
+fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) -> Verdict {
+    let agent = match caller {
+        Caller::Person => None,
+        Caller::Agent { role, held } => Some(Agent { grants: granted(entries, role), held }),
+    };
     match change {
         Change::Create { id, texts, shape } => {
+            if agent.as_ref().is_some_and(|agent| !agent.grants.may(Capability::CreateRoles)) {
+                return Verdict::Answer(Err(Refusal::MayNotCreate));
+            }
             let id = address(id);
             if let Some(problem) = id_problem(&id) {
                 return Verdict::Answer(Err(Refusal::BadId(problem)));
@@ -100,8 +129,17 @@ fn judge(entries: &BTreeMap<String, Entry>, change: &Change) -> Verdict {
             if built_in(&id).is_some() || entries.keys().any(|held| held.eq_ignore_ascii_case(&id)) {
                 return Verdict::Answer(Err(Refusal::Taken));
             }
-            put(id, texts, Some(*shape))
+            if let Some(agent) = &agent {
+                if agent.held.contains(&id) {
+                    return Verdict::Answer(Err(Refusal::Held));
+                }
+                if !agent.grants.cover(&shape.grants) {
+                    return Verdict::Answer(Err(Refusal::BeyondOwn));
+                }
+            }
+            put(id, texts, Some(shape))
         }
+        Change::Edit { .. } | Change::Remove { .. } if agent.is_some() => Verdict::Answer(Err(Refusal::PersonOnly)),
         Change::Edit { id, texts, shape } => {
             let id = address(id);
             if let Some(file) = entries.keys().find(|held| **held != id && held.eq_ignore_ascii_case(&id)) {
@@ -114,20 +152,26 @@ fn judge(entries: &BTreeMap<String, Entry>, change: &Change) -> Verdict {
                 None
             } else {
                 match entries.get(&id).map(|entry| own_role(&id, entry)) {
-                    Some(Ok(own)) => Some(shape.unwrap_or(own.shape)),
+                    Some(Ok(own)) => Some(shape.clone().unwrap_or(own.shape)),
                     _ => return Verdict::Answer(Err(Refusal::NoSuchRole)),
                 }
             };
-            put(id, texts, shape)
+            put(id, texts, shape.as_ref())
         }
         Change::Remove { id } if entries.contains_key(id) => Verdict::Write(Write::Delete { id: id.clone() }),
         Change::Remove { .. } => Verdict::Answer(Ok(())),
     }
 }
 
+/// What the role of id `role` grants as the files stand — nothing when the
+/// catalog has no such role.
+fn granted(entries: &BTreeMap<String, Entry>, role: &str) -> Grants {
+    merge(entries).roles.into_iter().find(|held| held.id == role).map(|held| held.grants).unwrap_or_default()
+}
+
 /// The file of `id` with `texts`, tidied as a file is read — or why they
 /// cannot brief anyone.
-fn put(id: String, texts: &RoleTexts, shape: Option<Shape>) -> Verdict {
+fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
     let texts = texts.tidied();
     match texts_problem(&texts) {
         Some(problem) => Verdict::Answer(Err(Refusal::BadTexts(problem))),

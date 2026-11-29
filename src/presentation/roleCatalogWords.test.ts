@@ -14,6 +14,7 @@ const FAULTS: Fault[] = [
   { kind: "badId", code: "reserved" },
   { kind: "badRepeatable" },
   { kind: "badStanding" },
+  { kind: "badGrants" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "badTexts", code: "noSummary" },
   { kind: "badTexts", code: "blankCharter" },
@@ -28,6 +29,10 @@ const REFUSALS: Refusal[] = [
   { kind: "builtInShape" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
+  { kind: "mayNotCreate" },
+  { kind: "beyondOwn" },
+  { kind: "held" },
+  { kind: "personOnly" },
 ];
 
 describe("roleCatalogWords", () => {
@@ -48,7 +53,7 @@ describe("roleCatalogWords", () => {
     expect(roleProblemWords({ kind: "folderUnreadable", fault: { kind: "noAnswer" } })).toContain("could not be read (it gave no answer)");
     expect(roleProblemWords({ kind: "catalogStopped" })).toContain("the role catalog stopped");
     expect(roleProblemWords({ kind: "notReadBack" })).toContain("could not be re-read");
-    expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: repeatable and standing/);
+    expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: repeatable, standing and grants/);
   });
 
   it("words every refusal, each its own sentence, with its data", () => {

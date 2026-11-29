@@ -3,11 +3,65 @@
 //! A role carries a charter: what its holder does, and what it does not. The
 //! holder is told its own; everyone else is told the one-line summary, so a
 //! teammate knows what may be asked of whom. The rules read a role's
-//! standing, never its id — that is what lets a catalog hold roles the
-//! built-ins never heard of.
+//! standing and its grants, never its id — that is what lets a catalog hold
+//! roles the built-ins never heard of.
+//!
+//! Standing and grants are independent: standing is where a role stands in
+//! its team, grants are what its holder may do. A role of the person's own
+//! takes any grants with any standing.
+
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// A power a role grants its holder. Each is protection: a door that needs
+/// one refuses a holder whose role does not grant it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
+pub enum Capability {
+    /// Hands out work: a mail of kind `task` is a work order from it.
+    AssignWork,
+    /// Changes the roles its own team's members hold.
+    ManageRoster,
+    /// Makes roles of the catalog.
+    CreateRoles,
+    /// Starts agents onto a team.
+    SpawnAgents,
+    /// Runs the team's board: assigns, reprioritises, accepts, cancels.
+    ManageBoard,
+}
+
+/// The powers a role grants — none, some or all, in any combination.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "roles/")]
+pub struct Grants(BTreeSet<Capability>);
+
+impl Grants {
+    /// No power at all: what a role grants when nothing says it grants any.
+    pub const NONE: Grants = Grants(BTreeSet::new());
+
+    pub fn may(&self, capability: Capability) -> bool {
+        self.0.contains(&capability)
+    }
+
+    /// Whether `handed` are no more than these — the one bound on what a
+    /// holder hands on: an agent grants no more than it holds.
+    pub fn cover(&self, handed: &Grants) -> bool {
+        handed.0.is_subset(&self.0)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl FromIterator<Capability> for Grants {
+    fn from_iter<I: IntoIterator<Item = Capability>>(capabilities: I) -> Grants {
+        Grants(capabilities.into_iter().collect())
+    }
+}
 
 /// Where a role stands in its team's hierarchy — the one property the rules
 /// read. A team's shape is judged by how many members lead it, and a `task`
@@ -75,18 +129,20 @@ impl RoleTexts {
 }
 
 /// What a role of the user's own is, beside what it says: whether a team may
-/// hold more than one, and where it stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+/// hold more than one, where it stands, and what its holder may do.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct Shape {
     pub repeatable: bool,
     pub standing: OwnStanding,
+    pub grants: Grants,
 }
 
 impl Shape {
-    /// A role file that says neither: a repeatable working role, the
-    /// commonest kind.
-    pub const DEFAULT: Shape = Shape { repeatable: true, standing: OwnStanding::Reports };
+    /// A role file that says none of it: a repeatable working role, the
+    /// commonest kind, with no power — what a file written before grants
+    /// were reads as.
+    pub const DEFAULT: Shape = Shape { repeatable: true, standing: OwnStanding::Reports, grants: Grants::NONE };
 }
 
 /// Where a role of the catalog comes from.
@@ -114,6 +170,7 @@ pub struct Role {
     pub texts: RoleTexts,
     pub repeatable: bool,
     pub standing: Standing,
+    pub grants: Grants,
     pub origin: Origin,
     /// A file stands under the id — one of the user's own always, a built-in
     /// when a file edits it, or would and briefs nobody: what a removal
@@ -124,6 +181,37 @@ pub struct Role {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grants(capabilities: &[Capability]) -> Grants {
+        capabilities.iter().copied().collect()
+    }
+
+    #[test]
+    fn grants_hold_what_they_name_and_nothing_else() {
+        let some = grants(&[Capability::SpawnAgents, Capability::ManageBoard]);
+        assert!(some.may(Capability::SpawnAgents) && some.may(Capability::ManageBoard));
+        assert!(!some.may(Capability::AssignWork));
+        assert!(!Grants::NONE.may(Capability::CreateRoles));
+    }
+
+    #[test]
+    fn grants_cover_no_more_than_they_hold() {
+        let some = grants(&[Capability::SpawnAgents, Capability::ManageBoard]);
+        assert!(some.cover(&grants(&[Capability::ManageBoard])));
+        assert!(some.cover(&some));
+        assert!(some.cover(&Grants::NONE));
+        assert!(!some.cover(&grants(&[Capability::ManageBoard, Capability::ManageRoster])), "one more than held");
+        assert!(!Grants::NONE.cover(&grants(&[Capability::ManageBoard])));
+    }
+
+    #[test]
+    fn grants_cross_as_a_list_of_their_names() {
+        let some = grants(&[Capability::ManageBoard, Capability::AssignWork]);
+        assert_eq!(serde_json::to_string(&some).unwrap(), r#"["assignWork","manageBoard"]"#);
+        let read: Grants = serde_json::from_str(r#"["manageRoster","createRoles","spawnAgents","manageBoard","assignWork"]"#).unwrap();
+        assert_eq!(read.iter().count(), 5);
+        assert!(serde_json::from_str::<Grants>(r#"["leads"]"#).is_err(), "no power of another name");
+    }
 
     #[test]
     fn a_typed_charter_is_one_paragraph_per_line_and_no_blank_ones() {

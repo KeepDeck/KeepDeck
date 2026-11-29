@@ -80,7 +80,7 @@ mod tests {
     use crate::domain::catalog::Fault;
     use crate::domain::file::{FolderFault, RoleFile, Unparsed};
     use crate::domain::machine::{update, Event};
-    use crate::domain::role::{Origin, OwnStanding};
+    use crate::domain::role::{Capability, Grants, Origin, OwnStanding};
 
     fn loaded(files: Vec<RoleFile>, briefed: Option<Fingerprint>) -> State {
         update(&State::default(), Event::Loaded { files: Ok(files), briefed }).state.expect("read")
@@ -155,8 +155,8 @@ mod tests {
 
     #[test]
     fn a_typed_change_takes_its_charter_a_paragraph_per_line() {
-        let shape = Shape { repeatable: false, standing: OwnStanding::Peer };
-        let typed = ChangeForm::Create { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape };
+        let shape = Shape { repeatable: false, standing: OwnStanding::Peer, grants: Grants::NONE };
+        let typed = ChangeForm::Create { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: shape.clone() };
         let texts = RoleTexts { label: "Docs".into(), summary: "writes".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
         assert_eq!(Change::from(typed), Change::Create { id: "docs".into(), texts: texts.clone(), shape });
         let edit = ChangeForm::Edit { id: "lead".into(), label: "Docs".into(), summary: "writes".into(), charter: " You WRITE. \nYou do not ship.".into(), shape: None };
@@ -166,12 +166,14 @@ mod tests {
 
     #[test]
     fn a_typed_change_reads_from_the_page_s_words() {
-        let json = r#"{"kind":"create","id":"docs","label":"Docs","summary":"writes","charter":"You WRITE.","shape":{"repeatable":true,"standing":"peer"}}"#;
+        let json = r#"{"kind":"create","id":"docs","label":"Docs","summary":"writes","charter":"You WRITE.","shape":{"repeatable":true,"standing":"peer","grants":["manageBoard"]}}"#;
         let form: ChangeForm = serde_json::from_str(json).unwrap();
-        assert!(matches!(form, ChangeForm::Create { shape: Shape { standing: OwnStanding::Peer, .. }, .. }));
+        let ChangeForm::Create { shape, .. } = form else { panic!("{form:?}") };
+        assert_eq!((shape.standing, shape.grants), (OwnStanding::Peer, [Capability::ManageBoard].into_iter().collect()));
         let edit: ChangeForm = serde_json::from_str(r#"{"kind":"edit","id":"lead","label":"L","summary":"s","charter":"c","shape":null}"#).unwrap();
         assert!(matches!(edit, ChangeForm::Edit { shape: None, .. }));
-        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"leads"}}"#).is_err(), "a role of one's own never leads");
+        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"leads","grants":[]}}"#).is_err(), "a role of one's own never leads");
+        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"peer"}}"#).is_err(), "the page says what a role grants, none included");
     }
 
     /// The catalog KeepDeck ships, as the page receives it — what the page's

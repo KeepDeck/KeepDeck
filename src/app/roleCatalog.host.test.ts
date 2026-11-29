@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import type { Shape } from "../ipc/generated/roles/Shape";
 import { rolesChange, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
 import { useHost, type Host } from "../testing/host/host";
 
@@ -38,12 +39,13 @@ describe("the role catalog on the app", () => {
   it("lands a role made through it in the folder, tells the page, and keeps it across a launch", async () => {
     const at = host();
     const told = await subscribed(at);
-    const shape = { repeatable: true, standing: "reports" } as const;
+    const shape = { repeatable: true, standing: "reports", grants: ["manageBoard"] } as const satisfies Shape;
     const asked = await rolesChange({ kind: "create", id: " Docs ", label: "Docs", summary: "writes it down", charter: "You DOCUMENT.\n\nYou do not edit code.", shape });
     expect(asked).toEqual({ kind: "done" });
     const file = join(at.home, "roles", "docs.json");
-    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ label: "Docs", charter: ["You DOCUMENT.", "You do not edit code."] });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ label: "Docs", charter: ["You DOCUMENT.", "You do not edit code."], grants: ["manageBoard"] });
     await at.until("the page is told the new role", () => roles(told()).includes("docs"));
+    expect(told().roles.find((role) => role.id === "docs")?.grants).toEqual(["manageBoard"]);
     const owed = told().rebrief;
     expect(owed).not.toBeNull();
 
@@ -64,7 +66,7 @@ describe("the role catalog on the app", () => {
   it("refuses a change it would not make, and writes nothing", async () => {
     const at = host();
     await subscribed(at);
-    const asked = await rolesChange({ kind: "create", id: "lead", label: "Lead", summary: "s", charter: "c", shape: { repeatable: false, standing: "peer" } });
+    const asked = await rolesChange({ kind: "create", id: "lead", label: "Lead", summary: "s", charter: "c", shape: { repeatable: false, standing: "peer", grants: [] } });
     expect(asked).toEqual({ kind: "refused", refusal: { kind: "taken" } });
     expect(existsSync(join(at.home, "roles", "lead.json"))).toBe(false);
   });

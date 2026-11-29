@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use keepdeck_roles::domain::machine::{ChangeForm, RoleCatalog};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::{Asked, Catalog};
 use tauri::ipc::Channel;
@@ -45,10 +45,11 @@ pub fn roles_subscribe(state: State<RolesState>, on_catalog: Channel<RoleCatalog
 }
 
 /// A change of the role files, answered once it is written and read back.
+/// The page's door is the person's: Settings.
 #[tauri::command]
 pub async fn roles_change(state: State<'_, RolesState>, change: ChangeForm) -> Result<Asked, ()> {
     Ok(match &state.catalog {
-        Some(catalog) => catalog.ask(change).await,
+        Some(catalog) => catalog.ask(Caller::Person, change).await,
         None => Asked::NotSent,
     })
 }

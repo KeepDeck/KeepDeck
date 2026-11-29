@@ -39,6 +39,7 @@ const own = (id: string, label: string): Role => ({
   charter: ["You DOCUMENT."],
   repeatable: true,
   standing: "reports",
+  grants: [],
   origin: "own",
   stored: true,
 });
@@ -144,7 +145,7 @@ describe("TeamRolesSection", () => {
       label: "Docs",
       summary: "writes it down",
       charter: "You DOCUMENT.\nYou do not edit code.",
-      shape: { repeatable: true, standing: "reports" },
+      shape: { repeatable: true, standing: "reports", grants: [] },
     });
     expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
   });

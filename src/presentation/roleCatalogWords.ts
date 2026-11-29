@@ -73,6 +73,8 @@ function faultWords(fault: Fault): string {
       return "repeatable must be true or false";
     case "badStanding":
       return 'standing can be "reports" or "peer" — a team\'s lead stays the built-in one';
+    case "badGrants":
+      return "grants must be a list of the names of powers this KeepDeck knows";
     case "badTexts":
       return textProblemWords(fault.code);
   }
@@ -85,7 +87,7 @@ export function roleProblemWords(problem: Problem): string {
     case "builtInUnreadable":
       return `${problem.id}: ${faultWords(problem.fault)} — using the built-in texts`;
     case "shapeIgnored":
-      return `${problem.id}: repeatable and standing are the deck's to decide for a built-in role — a record edits the texts`;
+      return `${problem.id}: repeatable, standing and grants are the deck's to decide for a built-in role — a record edits the texts`;
     case "notReadBack":
       return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
     case "folderUnreadable":
@@ -108,11 +110,19 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "otherSpelling":
       return `a file named "${refusal.code.file}" stands under another spelling of this id — delete it first, or the edit lands in that file and never applies`;
     case "builtInShape":
-      return "a built-in role's standing and repeatability are the deck's — an edit changes its texts";
+      return "a built-in role's standing, repeatability and grants are the deck's — an edit changes its texts";
     case "badTexts":
       return textProblemWords(refusal.code);
     case "writeFailed":
       return `the role file could not be written — ${folderFaultWords(refusal.code.fault)}`;
+    case "mayNotCreate":
+      return "making roles takes a role that grants it, and yours does not";
+    case "beyondOwn":
+      return "a role you make cannot grant a power your own role does not";
+    case "held":
+      return "a teammate still holds a role of that id — only the person can make it again, in Settings";
+    case "personOnly":
+      return "only the person edits or removes a role, in Settings";
   }
 }
 

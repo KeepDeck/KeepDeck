@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
-use keepdeck_roles::domain::machine::{BriefedStore, ChangeForm, Refusal, RoleCatalog, RoleFolder};
-use keepdeck_roles::domain::role::{OwnStanding, RoleTexts, Shape};
+use keepdeck_roles::domain::machine::{BriefedStore, Caller, ChangeForm, Refusal, RoleCatalog, RoleFolder};
+use keepdeck_roles::domain::role::{Capability, OwnStanding, RoleTexts, Shape};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::{Asked, Catalog};
@@ -147,10 +147,10 @@ async fn an_ask_is_answered_once_its_write_is_read_back() {
     let (fake, mut heard) = Fake::new();
     let catalog = started(&fake);
     let mut told = subscribed(&catalog);
-    assert_eq!(catalog.ask(create("docs")).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Done);
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed, Call::Put("docs".into()), Call::Read]);
     told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
-    assert_eq!(catalog.ask(ChangeForm::Remove { id: "docs".into() }).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "docs".into() }).await, Asked::Done);
     assert_eq!(drained(&mut heard), [Call::Delete("docs".into()), Call::Read]);
 }
 
@@ -162,7 +162,7 @@ async fn an_ask_put_before_the_read_waits_for_it() {
     assert_eq!(heard.recv().await, Some(Call::Read));
     let answer = tokio::spawn({
         let catalog = Arc::clone(&catalog);
-        async move { catalog.ask(create("docs")).await }
+        async move { catalog.ask(Caller::Person, create("docs")).await }
     });
     // The ask reaches the machine's mailbox while the read is held — ahead
     // of the read's answer — and nothing is written. (Paused time does not
@@ -182,8 +182,8 @@ async fn a_write_that_panicked_is_answered_as_failed() {
     *fake.panics.lock().unwrap() = Some(Call::Put("docs".into()));
     let catalog = started(&fake);
     let refused = Asked::Refused { refusal: Refusal::WriteFailed { fault: FolderFault::NoAnswer } };
-    assert_eq!(catalog.ask(create("docs")).await, refused);
-    assert_eq!(catalog.ask(create("zeta")).await, Asked::Done, "the queue goes on");
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, refused);
+    assert_eq!(catalog.ask(Caller::Person, create("zeta")).await, Asked::Done, "the queue goes on");
 }
 
 #[tokio::test(start_paused = true)]
@@ -192,7 +192,7 @@ async fn a_write_the_folder_refused_is_answered_with_what_it_said() {
     *fake.refuses.lock().unwrap() = Some(Call::Put("docs".into()));
     let catalog = started(&fake);
     let refused = Asked::Refused { refusal: Refusal::WriteFailed { fault: FolderFault::Failed { detail: "disk full".into() } } };
-    assert_eq!(catalog.ask(create("docs")).await, refused);
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, refused);
 }
 
 #[tokio::test(start_paused = true)]
@@ -201,7 +201,7 @@ async fn a_read_that_panicked_at_boot_leaves_the_folder_unreadable() {
     *fake.panics.lock().unwrap() = Some(Call::Read);
     let catalog = started(&fake);
     let mut told = subscribed(&catalog);
-    assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     let shown = told_until(&mut told, |_| true).await;
     assert_eq!(shown.problems, [Problem::FolderUnreadable { fault: FolderFault::NoAnswer }]);
     assert!(!shown.writable);
@@ -224,11 +224,11 @@ async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting(
     let shown = told.borrow().clone().expect("the page is told once the limit passed");
     assert_eq!(shown.problems, [Problem::FolderUnreadable { fault: FolderFault::NoAnswer }]);
     assert!(!shown.writable, "nothing is written over a folder never seen");
-    assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     // The read answers late: the folder stays as it was counted.
     open.send(()).unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     assert_eq!(drained(&mut heard), [Call::LoadBriefed]);
 }
 
@@ -236,7 +236,7 @@ async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting(
 async fn a_page_that_subscribes_after_the_read_is_told_the_catalog_at_once() {
     let (fake, _heard) = Fake::new();
     let catalog = started(&fake);
-    assert_eq!(catalog.ask(ChangeForm::Remove { id: "nothing".into() }).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "nothing".into() }).await, Asked::Done);
     let told = subscribed(&catalog);
     assert!(told.borrow().as_ref().is_some_and(|catalog| catalog.writable));
 }
@@ -261,12 +261,13 @@ async fn the_catalog_keeps_its_files_and_what_the_teams_were_briefed_with_in_the
 
     let catalog = Catalog::start_at(&root);
     let mut told = subscribed(&catalog);
-    let peer = Shape { repeatable: false, standing: OwnStanding::Peer };
-    let typed = ChangeForm::Create { id: " Docs ".into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer };
-    assert_eq!(catalog.ask(typed).await, Asked::Done);
+    let peer = Shape { repeatable: false, standing: OwnStanding::Peer, grants: [Capability::ManageBoard].into_iter().collect() };
+    let typed = ChangeForm::Create { id: " Docs ".into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer.clone() };
+    assert_eq!(catalog.ask(Caller::Person, typed).await, Asked::Done);
     let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
-    assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(peer)));
+    assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(&peer)));
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
+    assert_eq!(shown.roles.iter().find(|role| role.id == "docs").map(|role| &role.grants), Some(&peer.grants), "its grants read back");
     let owed = shown.rebrief.expect("a new role owes the teams a brief");
     until("the first launch's fingerprint is stored", || stored().is_some_and(|stored| stored != owed)).await;
 

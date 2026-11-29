@@ -2,9 +2,10 @@
 //!
 //! One mechanism serves both wants. A file whose id names a BUILT-IN role is
 //! an edit of its texts — label, summary, charter — and nothing else:
-//! `repeatable` and `standing` are what the rules run on, so a file may
-//! rewrite what a role SAYS but never what it IS. A file with a new id is a
-//! role of the user's own. Deleting the file is the reset, in both cases.
+//! `repeatable`, `standing` and `grants` are what the rules run on, so a
+//! file may rewrite what a role SAYS but never what it IS. A file with a new
+//! id is a role of the user's own. Deleting the file is the reset, in both
+//! cases.
 //!
 //! A bad file costs only itself: the merge always answers with a whole
 //! catalog, because a typo in one file must not take the teams down with it
@@ -20,7 +21,7 @@ use ts_rs::TS;
 use super::builtin::{built_in, BUILT_INS};
 use super::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use super::file::{Entry, Field, FolderFault, Unparsed};
-use super::role::{Origin, Role, RoleTexts, Shape, Standing};
+use super::role::{Capability, Origin, Role, RoleTexts, Shape, Standing};
 
 /// The catalog the files make: the built-ins in their order, edited where a
 /// file names them, then the roles of the user's own by id — the order the
@@ -69,6 +70,8 @@ pub enum Fault {
     /// `standing` is not "reports" or "peer": a team's lead stays the
     /// built-in one.
     BadStanding,
+    /// `grants` is not a list of the powers' names.
+    BadGrants,
     BadTexts(TextProblem),
 }
 
@@ -80,7 +83,8 @@ pub struct OwnRole {
 }
 
 /// What the file under `id` — an id no built-in has — makes, or why it
-/// makes nothing. Absent fields read as [`Shape::DEFAULT`].
+/// makes nothing. Absent fields read as [`Shape::DEFAULT`]: a file written
+/// before there were grants grants nothing.
 pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
     if let Some(problem) = id_problem(id) {
         return Err(Fault::BadId(problem));
@@ -99,10 +103,15 @@ pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
         Field::Valid(standing) => standing,
         Field::Invalid => return Err(Fault::BadStanding),
     };
+    let grants = match &record.grants {
+        Field::Absent => Shape::DEFAULT.grants,
+        Field::Valid(grants) => grants.clone(),
+        Field::Invalid => return Err(Fault::BadGrants),
+    };
     if let Some(problem) = texts_problem(&record.texts) {
         return Err(Fault::BadTexts(problem));
     }
-    Ok(OwnRole { texts: record.texts.clone(), shape: Shape { repeatable, standing } })
+    Ok(OwnRole { texts: record.texts.clone(), shape: Shape { repeatable, standing, grants } })
 }
 
 /// The catalog `entries` make, keyed by the id each file's name carries.
@@ -122,7 +131,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                 // but these fields would otherwise hear only that its label
                 // is missing, and never that the one thing it did say was
                 // ignored.
-                if record.repeatable != Field::Absent || record.standing != Field::Absent {
+                if record.repeatable != Field::Absent || record.standing != Field::Absent || record.grants != Field::Absent {
                     problems.push(Problem::ShapeIgnored { id: id.clone() });
                 }
                 match texts_problem(&record.texts) {
@@ -143,6 +152,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                 texts: own.texts,
                 repeatable: own.shape.repeatable,
                 standing: own.shape.standing.into(),
+                grants: own.shape.grants,
                 origin: Origin::Own,
                 stored: true,
             }),
@@ -153,8 +163,9 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
 }
 
 /// A stable digest of what a catalog briefs teams with: every role's id,
-/// texts, repeatability and standing, in order — never where a role came
-/// from, which no brief says. The same roles give the same fingerprint in
+/// texts, repeatability, standing and grants, in order — never where a role
+/// came from, which no brief says. Grants are fed since what a holder is
+/// told it may do follows them. The same roles give the same fingerprint in
 /// every build, so one stored by an earlier launch still compares. On the
 /// wire it is its digest; what comes back is read through [`Fingerprint::parse`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -185,6 +196,18 @@ impl Fingerprint {
                 Standing::Reports => "reports",
                 Standing::Peer => "peer",
             });
+            text(&role.grants.iter().count().to_string());
+            for capability in role.grants.iter() {
+                // Its own spelling, not the wire's: a rename on the wire
+                // must not brief every team again.
+                text(match capability {
+                    Capability::AssignWork => "assign-work",
+                    Capability::ManageRoster => "manage-roster",
+                    Capability::CreateRoles => "create-roles",
+                    Capability::SpawnAgents => "spawn-agents",
+                    Capability::ManageBoard => "manage-board",
+                });
+            }
         }
         Fingerprint(digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
     }
@@ -205,7 +228,7 @@ impl Fingerprint {
 mod tests {
     use super::*;
     use crate::domain::file::{read_entry, Record};
-    use crate::domain::role::OwnStanding;
+    use crate::domain::role::{Grants, OwnStanding};
 
     const DOCS: &str = r#"{"label":"Docs","summary":"writes the docs","charter":["You WRITE."]}"#;
 
@@ -298,8 +321,51 @@ mod tests {
     #[test]
     fn an_own_role_is_judged_by_its_name_before_its_bytes() {
         assert_eq!(own_role("impl-2", &read_entry(b"not json")), Err(Fault::BadId(IdProblem::NumberedTail)));
-        let record = Entry::Record(Record { texts: read_texts(), repeatable: Field::Absent, standing: Field::Valid(OwnStanding::Peer) });
-        assert_eq!(own_role("docs", &record), Ok(OwnRole { texts: read_texts(), shape: Shape { repeatable: true, standing: OwnStanding::Peer } }));
+        let record = Entry::Record(Record { texts: read_texts(), repeatable: Field::Absent, standing: Field::Valid(OwnStanding::Peer), grants: Field::Absent });
+        let shape = Shape { repeatable: true, standing: OwnStanding::Peer, grants: Grants::NONE };
+        assert_eq!(own_role("docs", &record), Ok(OwnRole { texts: read_texts(), shape }));
+    }
+
+    fn grants(capabilities: &[Capability]) -> Grants {
+        capabilities.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_role_of_one_s_own_grants_what_its_file_names_and_an_old_file_nothing() {
+        let catalog = merge(&entries(&[
+            ("docs", DOCS),
+            ("pm", r#"{"label":"PM","summary":"runs the board","charter":["You RUN it."],"grants":["manageBoard"]}"#),
+        ]));
+        assert_eq!(role(&catalog, "docs").grants, Grants::NONE, "a file written before grants");
+        assert_eq!(role(&catalog, "pm").grants, grants(&[Capability::ManageBoard]));
+        assert_eq!(catalog.problems, []);
+    }
+
+    #[test]
+    fn standing_and_grants_are_independent() {
+        let catalog = merge(&entries(&[
+            ("pair", r#"{"label":"Pair","summary":"pairs","charter":["You PAIR."],"standing":"peer","grants":["assignWork","manageRoster","createRoles"]}"#),
+            ("hand", r#"{"label":"Hand","summary":"hires","charter":["You HIRE."],"standing":"reports","grants":["spawnAgents"]}"#),
+        ]));
+        let pair = role(&catalog, "pair");
+        assert_eq!((pair.standing, &pair.grants), (Standing::Peer, &grants(&[Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles])));
+        let hand = role(&catalog, "hand");
+        assert_eq!((hand.standing, &hand.grants), (Standing::Reports, &grants(&[Capability::SpawnAgents])));
+    }
+
+    #[test]
+    fn a_built_in_s_file_grants_nothing_beyond_what_it_ships_with() {
+        let catalog = merge(&entries(&[("impl", r#"{"label":"Builder","summary":"builds","charter":["You BUILD."],"grants":["assignWork"]}"#)]));
+        let built = role(&catalog, "impl");
+        assert_eq!((built.texts.label.as_str(), &built.grants), ("Builder", &Grants::NONE));
+        assert_eq!(catalog.problems, [Problem::ShapeIgnored { id: "impl".into() }]);
+    }
+
+    #[test]
+    fn a_file_whose_grants_are_no_list_of_powers_briefs_nobody() {
+        let catalog = merge(&entries(&[("boss", r#"{"label":"B","summary":"s","charter":["c"],"grants":["everything"]}"#)]));
+        assert_eq!(catalog.roles.len(), BUILT_INS.len());
+        assert_eq!(catalog.problems, [unreadable("boss", Fault::BadGrants)]);
     }
 
     fn read_texts() -> RoleTexts {
@@ -331,7 +397,25 @@ mod tests {
         assert_ne!(changed(|role| role.texts.charter.push("More.".into())), before);
         assert_ne!(changed(|role| role.repeatable = false), before);
         assert_ne!(changed(|role| role.standing = Standing::Peer), before);
+        assert_ne!(changed(|role| role.grants = [Capability::ManageBoard].into_iter().collect()), before);
         assert_ne!(Fingerprint::of(&base[..base.len() - 1]), before, "a role fewer");
+    }
+
+    #[test]
+    fn each_power_is_its_own_word_in_the_fingerprint() {
+        let base = merge(&entries(&[("docs", DOCS)])).roles;
+        let all = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+        let mut seen: Vec<Fingerprint> = all
+            .iter()
+            .map(|capability| {
+                let mut roles = base.clone();
+                roles.last_mut().unwrap().grants = [*capability].into_iter().collect();
+                Fingerprint::of(&roles)
+            })
+            .collect();
+        seen.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        seen.dedup();
+        assert_eq!(seen.len(), all.len());
     }
 
     #[test]
@@ -349,7 +433,7 @@ mod tests {
     #[test]
     fn the_shipped_catalog_has_the_fingerprint_it_had() {
         let shipped = Fingerprint::of(&merge(&BTreeMap::new()).roles);
-        assert_eq!(shipped.as_str(), "0319b04e25dd6236f50ddca4643d5a664b1c2edc43b032b97aef6776a33cc777");
+        assert_eq!(shipped.as_str(), "5da6e7b18db3e0ee9dba32cebd79bbc51c7df411418cdcfc655fd98a232aae04");
     }
 
     #[test]

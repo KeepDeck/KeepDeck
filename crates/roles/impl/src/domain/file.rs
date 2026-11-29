@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use super::role::{OwnStanding, RoleTexts, Shape};
+use super::role::{Grants, OwnStanding, RoleTexts, Shape};
 
 /// One file of the role folder: the id its name carries, and its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +59,9 @@ pub struct Record {
     pub texts: RoleTexts,
     pub repeatable: Field<bool>,
     pub standing: Field<OwnStanding>,
+    /// A list of powers by name — none in a file written before there were
+    /// any.
+    pub grants: Field<Grants>,
 }
 
 /// One optional field of a record.
@@ -93,7 +96,15 @@ pub fn read_entry(bytes: &[u8]) -> Entry {
         Some(Some("peer")) => Field::Valid(OwnStanding::Peer),
         Some(_) => Field::Invalid,
     };
-    Entry::Record(Record { texts: texts_of(&fields), repeatable, standing })
+    // Read by the names a write puts down, so the two cannot spell a power
+    // apart. A name this build does not know makes the list invalid, never
+    // shorter: a file read with a power dropped would lose it at its next
+    // write.
+    let grants = match fields.get("grants") {
+        None => Field::Absent,
+        Some(value) => serde_json::from_value::<Grants>(value.clone()).map_or(Field::Invalid, Field::Valid),
+    };
+    Entry::Record(Record { texts: texts_of(&fields), repeatable, standing, grants })
 }
 
 fn texts_of(fields: &Map<String, Value>) -> RoleTexts {
@@ -108,7 +119,7 @@ fn texts_of(fields: &Map<String, Value>) -> RoleTexts {
 /// The file a write puts down: `texts`, and `shape` for a role of the user's
 /// own — a built-in's file holds texts alone, since what the role IS stays
 /// the deck's. Indented, for the person who opens it.
-pub fn content_of(texts: &RoleTexts, shape: Option<Shape>) -> String {
+pub fn content_of(texts: &RoleTexts, shape: Option<&Shape>) -> String {
     #[derive(Serialize)]
     struct Form<'a> {
         label: &'a str,
@@ -118,6 +129,10 @@ pub fn content_of(texts: &RoleTexts, shape: Option<Shape>) -> String {
         repeatable: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         standing: Option<&'static str>,
+        /// A role of the user's own says it even when it grants nothing, so
+        /// the person who opens the file sees that rather than wonder.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        grants: Option<&'a Grants>,
     }
     let form = Form {
         label: &texts.label,
@@ -128,6 +143,7 @@ pub fn content_of(texts: &RoleTexts, shape: Option<Shape>) -> String {
             OwnStanding::Reports => "reports",
             OwnStanding::Peer => "peer",
         }),
+        grants: shape.map(|shape| &shape.grants),
     };
     serde_json::to_string_pretty(&form).expect("texts and flags always serialize")
 }
@@ -135,6 +151,7 @@ pub fn content_of(texts: &RoleTexts, shape: Option<Shape>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::role::Capability;
 
     fn texts(label: &str, summary: &str, charter: &[&str]) -> RoleTexts {
         RoleTexts { label: label.into(), summary: summary.into(), charter: charter.iter().map(|line| line.to_string()).collect() }
@@ -174,18 +191,37 @@ mod tests {
     }
 
     #[test]
+    fn the_grants_read_absent_valid_or_invalid() {
+        assert_eq!(record(r#"{}"#).grants, Field::Absent, "a file written before there were grants");
+        let some: Grants = [Capability::ManageBoard, Capability::CreateRoles].into_iter().collect();
+        assert_eq!(record(r#"{"grants":["manageBoard","createRoles","manageBoard"]}"#).grants, Field::Valid(some));
+        assert_eq!(record(r#"{"grants":[]}"#).grants, Field::Valid(Grants::NONE));
+        for wrong in [r#""manageBoard""#, "null", r#"["manageBoard","rule"]"#, r#"["ManageBoard"]"#, "[1]"] {
+            assert_eq!(record(&format!(r#"{{"grants":{wrong}}}"#)).grants, Field::Invalid, "{wrong}");
+        }
+    }
+
+    #[test]
     fn what_a_write_puts_down_reads_back_as_written() {
         let written = texts("Docs", "writes the docs", &["You WRITE.", "You do not ship."]);
-        let shape = Shape { repeatable: false, standing: OwnStanding::Peer };
-        let own = record(&content_of(&written, Some(shape)));
-        assert_eq!(own, Record { texts: written.clone(), repeatable: Field::Valid(false), standing: Field::Valid(OwnStanding::Peer) });
+        let grants: Grants = [Capability::AssignWork, Capability::SpawnAgents].into_iter().collect();
+        let shape = Shape { repeatable: false, standing: OwnStanding::Peer, grants: grants.clone() };
+        let own = record(&content_of(&written, Some(&shape)));
+        let fields = Record { texts: written.clone(), repeatable: Field::Valid(false), standing: Field::Valid(OwnStanding::Peer), grants: Field::Valid(grants) };
+        assert_eq!(own, fields);
         let edit = record(&content_of(&written, None));
-        assert_eq!(edit, Record { texts: written, repeatable: Field::Absent, standing: Field::Absent });
+        assert_eq!(edit, Record { texts: written, repeatable: Field::Absent, standing: Field::Absent, grants: Field::Absent });
     }
 
     #[test]
     fn a_written_file_is_indented_for_the_person_who_opens_it() {
         let content = content_of(&texts("Docs", "writes", &["You WRITE."]), None);
         assert_eq!(content, "{\n  \"label\": \"Docs\",\n  \"summary\": \"writes\",\n  \"charter\": [\n    \"You WRITE.\"\n  ]\n}");
+    }
+
+    #[test]
+    fn a_role_of_one_s_own_that_grants_nothing_says_so_in_its_file() {
+        let content = content_of(&texts("Docs", "writes", &["You WRITE."]), Some(&Shape::DEFAULT));
+        assert!(content.ends_with("\"standing\": \"reports\",\n  \"grants\": []\n}"), "{content}");
     }
 }

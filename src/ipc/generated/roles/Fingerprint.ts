@@ -2,8 +2,9 @@
 
 /**
  * A stable digest of what a catalog briefs teams with: every role's id,
- * texts, repeatability and standing, in order — never where a role came
- * from, which no brief says. The same roles give the same fingerprint in
+ * texts, repeatability, standing and grants, in order — never where a role
+ * came from, which no brief says. Grants are fed since what a holder is
+ * told it may do follows them. The same roles give the same fingerprint in
  * every build, so one stored by an earlier launch still compares. On the
  * wire it is its digest; what comes back is read through [`Fingerprint::parse`].
  */

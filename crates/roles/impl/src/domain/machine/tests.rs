@@ -4,7 +4,7 @@ use super::*;
 use crate::domain::catalog::{Fault, Problem};
 use crate::domain::check::{IdProblem, TextProblem};
 use crate::domain::file::{content_of, Unparsed};
-use crate::domain::role::{Origin, OwnStanding, Standing};
+use crate::domain::role::{Capability, Grants, Origin, OwnStanding, Standing};
 
 const R1: RequestId = RequestId(1);
 const R2: RequestId = RequestId(2);
@@ -24,7 +24,7 @@ fn file(id: &str, content: &str) -> RoleFile {
 
 /// A role of the user's own, as a write puts it down.
 fn own(id: &str, shape: Shape) -> RoleFile {
-    file(id, &content_of(&texts(id), Some(shape)))
+    file(id, &content_of(&texts(id), Some(&shape)))
 }
 
 fn fingerprint(files: &[RoleFile]) -> Fingerprint {
@@ -50,8 +50,13 @@ fn known(files: &[RoleFile]) -> State {
     state
 }
 
+/// The person's ask.
 fn ask(request: RequestId, change: Change) -> Event {
-    Event::Asked(Ask { request, change })
+    ask_by(Caller::Person, request, change)
+}
+
+fn ask_by(caller: Caller, request: RequestId, change: Change) -> Event {
+    Event::Asked(Ask { request, caller, change })
 }
 
 fn create(id: &str) -> Change {
@@ -63,10 +68,31 @@ fn answer(request: RequestId, outcome: Outcome) -> Effect {
 }
 
 fn refused(state: &State, change: Change, refusal: Refusal) {
-    let (after, effects) = step(state, ask(R1, change.clone()));
-    assert_eq!(effects, [answer(R1, Err(refusal))], "{change:?}");
+    refused_by(state, Caller::Person, change, refusal);
+}
+
+fn refused_by(state: &State, caller: Caller, change: Change, refusal: Refusal) {
+    let (after, effects) = step(state, ask_by(caller.clone(), R1, change.clone()));
+    assert_eq!(effects, [answer(R1, Err(refusal))], "{caller:?} {change:?}");
     assert_eq!(after.writing, None);
 }
+
+/// An agent whose seat holds `role`, on a deck where no pane holds a role
+/// the catalog lost.
+fn agent(role: &str) -> Caller {
+    Caller::Agent { role: role.into(), held: BTreeSet::new() }
+}
+
+fn grants(capabilities: &[Capability]) -> Grants {
+    capabilities.iter().copied().collect()
+}
+
+/// A create of `id` granting `capabilities`.
+fn granting(id: &str, capabilities: &[Capability]) -> Change {
+    Change::Create { id: id.into(), texts: texts("Docs"), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } }
+}
+
+const ALL: [Capability; 5] = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
 
 /// The write the head came to.
 fn written(state: &State) -> Write {
@@ -138,7 +164,7 @@ fn a_create_is_written_and_answered_once_it_is_read_back() {
     let state = known(&[]);
     let (writing, effects) = step(&state, ask(R1, create("docs")));
     assert_eq!(effects, []);
-    let write = Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(Shape::DEFAULT)) };
+    let write = Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) };
     assert_eq!(written(&writing), write);
     assert_eq!(work(&writing), Owed::nothing().run(Effect::Write { request: R1, write }));
     let (wrote, effects) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
@@ -184,7 +210,7 @@ fn a_create_needs_texts_that_brief_someone() {
 fn texts_are_written_tidied() {
     let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()] };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "docs".into(), texts: spaced, shape: Shape::DEFAULT }));
-    assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(Shape::DEFAULT)) });
+    assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
 #[test]
@@ -259,7 +285,7 @@ fn an_edit_takes_its_id_as_an_address_is_typed() {
     let (built_in, _) = step(&state, ask(R1, Change::Edit { id: " Lead ".into(), texts: texts("Chief"), shape: None }));
     assert_eq!(written(&built_in), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
     let (own, _) = step(&state, ask(R1, Change::Edit { id: "DOCS".into(), texts: texts("Docs"), shape: None }));
-    assert_eq!(written(&own), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(Shape::DEFAULT)) });
+    assert_eq!(written(&own), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
 #[test]
@@ -278,12 +304,12 @@ fn an_edit_of_a_built_in_whose_file_briefs_nobody_rewrites_it() {
 
 #[test]
 fn an_edit_of_one_s_own_keeps_its_shape_unless_given_one() {
-    let pair = Shape { repeatable: false, standing: OwnStanding::Peer };
-    let state = known(&[own("docs", pair)]);
+    let pair = Shape { repeatable: false, standing: OwnStanding::Peer, grants: grants(&[Capability::ManageBoard]) };
+    let state = known(&[own("docs", pair.clone())]);
     let (kept, _) = step(&state, ask(R1, Change::Edit { id: "docs".into(), texts: texts("Docs"), shape: None }));
-    assert_eq!(written(&kept), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(pair)) });
+    assert_eq!(written(&kept), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&pair)) }, "its grants too");
     let (given, _) = step(&state, ask(R1, Change::Edit { id: "docs".into(), texts: texts("Docs"), shape: Some(Shape::DEFAULT) }));
-    assert_eq!(written(&given), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(Shape::DEFAULT)) });
+    assert_eq!(written(&given), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
 #[test]
@@ -337,6 +363,72 @@ fn a_brief_before_the_folder_is_known_changes_nothing() {
     stays(&State::default(), Event::Rebriefed { fingerprint: any.clone() });
     let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")), briefed: None });
     stays(&unreadable, Event::Rebriefed { fingerprint: any });
+}
+
+#[test]
+fn the_person_composes_any_role() {
+    let state = known(&[]);
+    let pair = Shape { repeatable: false, standing: OwnStanding::Peer, grants: grants(&ALL) };
+    let change = Change::Create { id: "pair".into(), texts: texts("Pair"), shape: pair.clone() };
+    let (writing, _) = step(&state, ask(R1, change));
+    assert_eq!(written(&writing), Write::Put { id: "pair".into(), content: content_of(&texts("Pair"), Some(&pair)) });
+    let (done, _) = landed(&writing, R1, &[file("pair", &content_of(&texts("Pair"), Some(&pair)))]);
+    let made = done.catalog().unwrap().roles.into_iter().find(|role| role.id == "pair").unwrap();
+    assert_eq!((made.standing, made.grants), (Standing::Peer, grants(&ALL)));
+}
+
+#[test]
+fn an_agent_makes_a_role_only_when_its_own_role_grants_making_roles() {
+    let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
+    let state = known(&[own("maker", maker)]);
+    refused_by(&state, agent("impl"), create("docs"), Refusal::MayNotCreate);
+    refused_by(&state, agent("peer"), create("docs"), Refusal::MayNotCreate);
+    refused_by(&state, agent("gone"), create("docs"), Refusal::MayNotCreate);
+    refused_by(&state, agent("impl"), create("impl-2"), Refusal::MayNotCreate);
+    for role in ["lead", "maker"] {
+        let (writing, _) = step(&state, ask_by(agent(role), R1, create("docs")));
+        assert!(matches!(written(&writing), Write::Put { id, .. } if id == "docs"), "{role}");
+    }
+}
+
+#[test]
+fn an_agent_grants_no_more_than_its_own_role_does() {
+    let maker = Shape { grants: grants(&[Capability::CreateRoles, Capability::ManageBoard]), ..Shape::DEFAULT };
+    let state = known(&[own("maker", maker)]);
+    refused_by(&state, agent("maker"), granting("docs", &[Capability::ManageBoard, Capability::SpawnAgents]), Refusal::BeyondOwn);
+    refused_by(&state, agent("maker"), granting("docs", &ALL), Refusal::BeyondOwn);
+    let (within, _) = step(&state, ask_by(agent("maker"), R1, granting("docs", &[Capability::ManageBoard])));
+    assert!(matches!(written(&within), Write::Put { id, .. } if id == "docs"));
+    let (all, _) = step(&state, ask_by(agent("lead"), R1, granting("docs", &ALL)));
+    assert!(matches!(written(&all), Write::Put { id, .. } if id == "docs"));
+}
+
+#[test]
+fn an_agent_does_not_make_a_role_again_under_an_id_a_pane_holds() {
+    let state = known(&[]);
+    let holding = Caller::Agent { role: "lead".into(), held: ["docs".to_string()].into_iter().collect() };
+    refused_by(&state, holding, create(" Docs "), Refusal::Held);
+    let (person, _) = step(&state, ask(R1, create("docs")));
+    assert!(matches!(written(&person), Write::Put { id, .. } if id == "docs"), "the person may");
+}
+
+#[test]
+fn an_agent_edits_and_removes_no_role() {
+    let state = known(&[own("docs", Shape::DEFAULT)]);
+    refused_by(&state, agent("lead"), Change::Edit { id: "docs".into(), texts: texts("Docs"), shape: None }, Refusal::PersonOnly);
+    refused_by(&state, agent("lead"), Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }, Refusal::PersonOnly);
+    refused_by(&state, agent("lead"), Change::Remove { id: "docs".into() }, Refusal::PersonOnly);
+    refused_by(&state, agent("lead"), Change::Remove { id: "nothing".into() }, Refusal::PersonOnly);
+}
+
+#[test]
+fn what_an_agent_s_role_grants_is_read_as_the_files_stand_at_the_head() {
+    let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
+    let (removing, _) = step(&known(&[own("maker", maker)]), ask(R1, Change::Remove { id: "maker".into() }));
+    let (both, effects) = step(&removing, ask_by(agent("maker"), R2, create("docs")));
+    assert_eq!(effects, [], "it waits behind the removal");
+    let (_, effects) = landed(&both, R1, &[]);
+    assert_eq!(effects, [answer(R1, Ok(())), answer(R2, Err(Refusal::MayNotCreate))]);
 }
 
 #[test]

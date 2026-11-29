@@ -16,15 +16,17 @@
 //! handed duties that end in "you do not X" reads everything unmentioned as
 //! forbidden.
 
-use super::role::{Origin, Role, RoleTexts, Standing};
+use super::role::{Capability, Origin, Role, RoleTexts, Standing};
 
-/// A role as KeepDeck ships it.
+/// A role as KeepDeck ships it. What it grants is the deck's, like its
+/// standing: a role file edits its texts only.
 #[derive(Debug)]
 pub struct BuiltIn {
     pub id: &'static str,
     pub label: &'static str,
     pub repeatable: bool,
     pub standing: Standing,
+    pub grants: &'static [Capability],
     pub summary: &'static str,
     pub charter: &'static [&'static str],
 }
@@ -39,9 +41,13 @@ impl BuiltIn {
             summary: self.summary.to_string(),
             charter: self.charter.iter().map(|line| line.to_string()).collect(),
         });
-        Role { id: self.id.to_string(), texts, repeatable: self.repeatable, standing: self.standing, origin, stored }
+        let grants = self.grants.iter().copied().collect();
+        Role { id: self.id.to_string(), texts, repeatable: self.repeatable, standing: self.standing, grants, origin, stored }
     }
 }
+
+/// Every power: the lead's.
+const ALL: &[Capability] = &[Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
 
 /// The built-in `id`, or none for an id KeepDeck does not ship.
 pub fn built_in(id: &str) -> Option<&'static BuiltIn> {
@@ -54,6 +60,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Lead",
         repeatable: false,
         standing: Standing::Leads,
+        grants: ALL,
         summary: "runs the team and hands out the work",
         charter: &[
             "You LEAD this KeepDeck team. You decide what gets done, split it up, and hand it out.",
@@ -67,6 +74,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Implementer",
         repeatable: true,
         standing: Standing::Reports,
+        grants: &[],
         summary: "carries out the work the lead hands it",
         charter: &[
             "You IMPLEMENT. A task from lead is work assigned to you — carry it out.",
@@ -80,6 +88,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Reviewer",
         repeatable: true,
         standing: Standing::Reports,
+        grants: &[],
         summary: "reads what the others produce and says what is wrong with it",
         charter: &[
             "You REVIEW what the others produce: read the change, judge it, and name what is wrong with it.",
@@ -93,6 +102,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Tester",
         repeatable: true,
         standing: Standing::Reports,
+        grants: &[],
         summary: "runs it and reports what actually happens",
         charter: &[
             "You TEST. Run what exists, reproduce what is claimed, and report what actually happened.",
@@ -106,6 +116,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Analyst",
         repeatable: true,
         standing: Standing::Reports,
+        grants: &[],
         summary: "works out whatever the team needs understood and reports what it found",
         charter: &[
             "You ANALYSE — code, a document, data, a set of options, a question nobody has had time to answer. Take what the team needs understood, work it out from the evidence, and report what you found.",
@@ -119,6 +130,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Peer",
         repeatable: true,
         standing: Standing::Peer,
+        grants: &[Capability::SpawnAgents, Capability::ManageBoard],
         summary: "works alongside you as an equal",
         charter: &[
             "You are a PEER on this KeepDeck team — everyone on it is an equal. Nobody assigns work here and nobody outranks you.",
@@ -133,6 +145,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
 mod tests {
     use super::*;
     use crate::domain::check::texts_problem;
+    use crate::domain::role::Grants;
 
     #[test]
     fn every_working_role_is_told_a_teammate_is_reachable_directly() {
@@ -163,6 +176,17 @@ mod tests {
             assert_eq!(built_in(id).map(|role| role.standing), Some(Standing::Reports), "{id}");
         }
         assert_eq!(built_in("peer").map(|role| role.standing), Some(Standing::Peer));
+    }
+
+    #[test]
+    fn the_lead_grants_every_power_the_peer_spawns_and_runs_the_board_and_the_workers_none() {
+        let granted = |id: &str| built_in(id).map(|role| role.role(None, false).grants).unwrap_or_else(|| panic!("no {id}"));
+        let all = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+        assert_eq!(granted("lead"), all.into_iter().collect());
+        assert_eq!(granted("peer"), [Capability::SpawnAgents, Capability::ManageBoard].into_iter().collect());
+        for id in ["impl", "reviewer", "tester", "analyst"] {
+            assert_eq!(granted(id), Grants::NONE, "{id}");
+        }
     }
 
     #[test]
