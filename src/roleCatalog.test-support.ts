@@ -8,4 +8,4 @@
 import { configureRoleCatalog } from "./domain/mail";
 import { shipped } from "./ipc/generated/roles/catalogExamples";
 
-configureRoleCatalog(shipped.roles);
+configureRoleCatalog(shipped.roles, shipped.head);

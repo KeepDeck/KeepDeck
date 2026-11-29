@@ -5,7 +5,7 @@
  * the agents' answers, the page's notices and the withdrawn changes all say
  * them through it.
  */
-import { leadRole } from "../../domain/mail";
+import { headAddress } from "../../domain/mail";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
@@ -87,7 +87,7 @@ function isBoardRefusal(refusal: Refusal): refusal is BoardRefusal {
 
 /** A refusal of the board's rules. */
 export function taskRefusalWords(refusal: TaskRefusal): string {
-  const lead = leadRole().id;
+  const lead = headAddress();
   switch (refusal.kind) {
     case "not-an-agent-on-a-team":
       return "you are on no team — a task lives on a team's board";

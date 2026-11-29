@@ -11,11 +11,13 @@
  */
 import type { Workspace } from "../workspaces";
 
-/** Where one pane stands: its workspace, its team, its role. */
+/** Where one pane stands: its workspace, its team, its role — the address,
+ * and the role beside it when the place holds another than it spells. */
 export interface RosterEntry {
   workspaceId: string;
   teamId: string;
   role: string;
+  roleId: string | null;
 }
 
 /** A team, named the way a roster change names it. */
@@ -39,6 +41,7 @@ export function rosterOf(workspaces: readonly Workspace[]): Roster {
         workspaceId: workspace.id,
         teamId: pane.team.teamId,
         role: pane.team.role,
+        roleId: pane.team.roleId,
       });
     }
   }
@@ -69,7 +72,9 @@ export function rosterChanges(before: Roster, after: Roster): RosterTeam[] {
       touch(now);
       continue;
     }
-    if (now.role !== was.role) touch(now);
+    // The role beside the address too: the head taking another role keeps
+    // its address, and every member's picture of the team is stale.
+    if (now.role !== was.role || now.roleId !== was.roleId) touch(now);
   }
   for (const [paneId, now] of after) {
     if (!before.has(paneId)) touch(now);

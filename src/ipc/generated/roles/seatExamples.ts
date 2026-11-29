@@ -1,9 +1,10 @@
-// Written by the roles crate's test `the_address_examples_are_written_beside_the_exported_types`. Do not edit.
+// Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.
 
 import type { Role } from "./Role";
+import type { Seat } from "./Seat";
 
-/** The catalog the examples are read against: the built-ins, and a repeatable role whose id holds a dash. */
-export const addressCatalog: Role[] = [
+/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash, a working role held once, and a head of the user's own. */
+export const seatCatalog: Role[] = [
   {
     "id": "lead",
     "label": "Lead",
@@ -121,139 +122,342 @@ export const addressCatalog: Role[] = [
     "grants": [],
     "origin": "own",
     "stored": true
+  },
+  {
+    "id": "scribe",
+    "label": "Scribe",
+    "summary": "keeps notes",
+    "charter": [
+      "You NOTE."
+    ],
+    "repeatable": false,
+    "standing": "reports",
+    "grants": [],
+    "origin": "own",
+    "stored": true
+  },
+  {
+    "id": "chief",
+    "label": "Chief",
+    "summary": "runs it",
+    "charter": [
+      "You RUN it."
+    ],
+    "repeatable": false,
+    "standing": "leads",
+    "grants": [],
+    "origin": "own",
+    "stored": true
   }
 ];
 
-/** Each address as typed, and the role Rust reads in it — none for an address the catalog cannot account for. */
-export const addressExamples: { address: string; role: string | null; leads: boolean }[] = [
+/** The address of a team's head. */
+export const seatHead = "lead";
+
+/** Each seat as spelled, and the role Rust reads on it — none for a seat the catalog cannot account for. */
+export const seatExamples: { seat: Seat; role: string | null; leads: boolean }[] = [
   {
-    "address": "lead",
     "leads": true,
-    "role": "lead"
+    "role": "lead",
+    "seat": {
+      "address": "lead",
+      "roleId": null
+    }
   },
   {
-    "address": " Lead ",
     "leads": true,
-    "role": "lead"
+    "role": "lead",
+    "seat": {
+      "address": " Lead ",
+      "roleId": null
+    }
   },
   {
-    "address": "LEAD",
     "leads": true,
-    "role": "lead"
+    "role": "lead",
+    "seat": {
+      "address": "LEAD",
+      "roleId": null
+    }
   },
   {
-    "address": "lead-1",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "lead-1",
+      "roleId": null
+    }
   },
   {
-    "address": "impl",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "impl",
+      "roleId": null
+    }
   },
   {
-    "address": "impl-1",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "impl-1",
+      "roleId": null
+    }
   },
   {
-    "address": "IMPL-2 ",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "IMPL-2 ",
+      "roleId": null
+    }
   },
   {
-    "address": "impl-01",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "impl-01",
+      "roleId": null
+    }
   },
   {
-    "address": "impl-0",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "impl-0",
+      "roleId": null
+    }
   },
   {
-    "address": "impl -1",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "impl -1",
+      "roleId": null
+    }
   },
   {
-    "address": "impl-99999999999999999999",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "impl-99999999999999999999",
+      "roleId": null
+    }
   },
   {
-    "address": "peer-3",
     "leads": false,
-    "role": "peer"
+    "role": "peer",
+    "seat": {
+      "address": "peer-3",
+      "roleId": null
+    }
   },
   {
-    "address": "docs-tools",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "docs-tools",
+      "roleId": null
+    }
   },
   {
-    "address": "docs-tools-3",
     "leads": false,
-    "role": "docs-tools"
+    "role": "docs-tools",
+    "seat": {
+      "address": "docs-tools-3",
+      "roleId": null
+    }
   },
   {
-    "address": "wizard-1",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "wizard-1",
+      "roleId": null
+    }
   },
   {
-    "address": "gone-1",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "gone-1",
+      "roleId": null
+    }
   },
   {
-    "address": "",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "",
+      "roleId": null
+    }
   },
   {
-    "address": "impl-",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "impl-",
+      "roleId": null
+    }
   },
   {
-    "address": "-1",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "-1",
+      "roleId": null
+    }
   },
   {
-    "address": "impl 1",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "impl 1",
+      "roleId": null
+    }
   },
   {
-    "address": "impl- 1",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "impl- 1",
+      "roleId": null
+    }
   },
   {
-    "address": "peer\n-1",
     "leads": false,
-    "role": "peer"
+    "role": "peer",
+    "seat": {
+      "address": "peer\n-1",
+      "roleId": null
+    }
   },
   {
-    "address": "impl﻿-1",
     "leads": false,
-    "role": "impl"
+    "role": "impl",
+    "seat": {
+      "address": "impl﻿-1",
+      "roleId": null
+    }
   },
   {
-    "address": "﻿lead",
     "leads": true,
-    "role": "lead"
+    "role": "lead",
+    "seat": {
+      "address": "﻿lead",
+      "roleId": null
+    }
   },
   {
-    "address": " lead\t",
     "leads": true,
-    "role": "lead"
+    "role": "lead",
+    "seat": {
+      "address": " lead\t",
+      "roleId": null
+    }
   },
   {
-    "address": "lead",
     "leads": false,
-    "role": null
+    "role": null,
+    "seat": {
+      "address": "lead",
+      "roleId": null
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "chief",
+      "roleId": null
+    }
+  },
+  {
+    "leads": false,
+    "role": "scribe",
+    "seat": {
+      "address": "scribe",
+      "roleId": null
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "scribe-1",
+      "roleId": null
+    }
+  },
+  {
+    "leads": true,
+    "role": "chief",
+    "seat": {
+      "address": "lead",
+      "roleId": "chief"
+    }
+  },
+  {
+    "leads": true,
+    "role": "chief",
+    "seat": {
+      "address": " LEAD ",
+      "roleId": " Chief "
+    }
+  },
+  {
+    "leads": true,
+    "role": "lead",
+    "seat": {
+      "address": "lead",
+      "roleId": "lead"
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "lead",
+      "roleId": "gone"
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "lead",
+      "roleId": "impl"
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "lead",
+      "roleId": "scribe"
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "lead-2",
+      "roleId": "chief"
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "impl-2",
+      "roleId": "chief"
+    }
+  },
+  {
+    "leads": false,
+    "role": null,
+    "seat": {
+      "address": "reviewer-2",
+      "roleId": "impl"
+    }
   }
 ];

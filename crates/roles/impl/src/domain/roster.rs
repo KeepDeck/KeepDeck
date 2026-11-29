@@ -721,36 +721,54 @@ mod tests {
         assert_eq!(why(&reassign(&roles, &team, &Seat::at("lead"), "reviewer")), Some((misfit(RosterProblem::Leaderless), "reviewer-1")));
     }
 
-    /// What the page's own reading of an address must agree with while it
-    /// keeps one (mail, the briefing, the board's caller): a catalog, and
-    /// addresses typed every way that matters, each with what Rust reads in
-    /// it — so the two readings cannot drift apart unseen.
+    /// What the page's own reading of a seat must agree with while it keeps
+    /// one (mail, the briefing, the board's caller): a catalog, the head's
+    /// address, and seats spelled every way that matters — a role named
+    /// beside an address at the head and off it included — each with the
+    /// role Rust reads on it, so the two readings cannot drift apart unseen.
     #[test]
-    fn the_address_examples_are_written_beside_the_exported_types() {
-        let roles: Vec<Role> = roles().into_iter().filter(|role| role.id != "chief" && role.id != "scribe").collect();
+    fn the_seat_examples_are_written_beside_the_exported_types() {
+        let roles = roles();
         let typed = [
             "lead", " Lead ", "LEAD", "lead-1", "impl", "impl-1", "IMPL-2 ", "impl-01", "impl-0", "impl -1", "impl-99999999999999999999", "peer-3", "docs-tools",
             "docs-tools-3", "wizard-1", "gone-1", "", "impl-", "-1", "impl 1", "impl- 1", "peer\n-1", "impl\u{FEFF}-1", "\u{FEFF}lead", "\u{A0}lead\t",
-            "\u{85}lead",
+            "\u{85}lead", "chief", "scribe", "scribe-1",
         ];
-        let examples: Vec<serde_json::Value> = typed
+        let beside = |address: &str, role: &str| Seat { address: address.into(), role_id: Some(role.into()) };
+        let seats: Vec<Seat> = typed
             .iter()
-            .map(|address| {
-                let known = seat_role(&roles, &Seat::at(*address));
+            .map(|address| Seat::at(*address))
+            .chain([
+                chief(),
+                beside(" LEAD ", " Chief "),
+                beside("lead", "lead"),
+                beside("lead", "gone"),
+                beside("lead", "impl"),
+                beside("lead", "scribe"),
+                beside("lead-2", "chief"),
+                beside("impl-2", "chief"),
+                beside("reviewer-2", "impl"),
+            ])
+            .collect();
+        let examples: Vec<serde_json::Value> = seats
+            .iter()
+            .map(|seat| {
+                let known = seat_role(&roles, seat);
                 serde_json::json!({
-                    "address": address,
+                    "seat": seat,
                     "role": known.map(|role| role.id.clone()),
                     "leads": known.is_some_and(|role| role.standing == Standing::Leads),
                 })
             })
             .collect();
         let text = format!(
-            "// Written by the roles crate's test `the_address_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Role }} from \"./Role\";\n\n/** The catalog the examples are read against: the built-ins, and a repeatable role whose id holds a dash. */\nexport const addressCatalog: Role[] = {};\n\n/** Each address as typed, and the role Rust reads in it — none for an address the catalog cannot account for. */\nexport const addressExamples: {{ address: string; role: string | null; leads: boolean }}[] = {};\n",
+            "// Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Role }} from \"./Role\";\nimport type {{ Seat }} from \"./Seat\";\n\n/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash, a working role held once, and a head of the user's own. */\nexport const seatCatalog: Role[] = {};\n\n/** The address of a team's head. */\nexport const seatHead = {};\n\n/** Each seat as spelled, and the role Rust reads on it — none for a seat the catalog cannot account for. */\nexport const seatExamples: {{ seat: Seat; role: string | null; leads: boolean }}[] = {};\n",
             serde_json::to_string_pretty(&roles).expect("json"),
+            serde_json::to_string(HEAD).expect("json"),
             serde_json::to_string_pretty(&examples).expect("json")
         );
         let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("roles");
-        let path = dir.join("addressExamples.ts");
+        let path = dir.join("seatExamples.ts");
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             std::fs::create_dir_all(&dir).expect("the folder");
             std::fs::write(&path, text).expect("written");

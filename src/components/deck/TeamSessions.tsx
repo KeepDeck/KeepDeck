@@ -52,17 +52,18 @@ export function TeamSessions({
   // not somebody choosing it again.
   if (roleId !== picked) setPicked(roleId);
   const address = roles.addressFor(roleId);
+  const ask = roles.askFor(roleId);
   const hint = teamSessionsHint(address, askedWithout);
   // Identity-stable: the browser's engines key on these.
   const lanes = useMemo(() => teamJournalLanes(journal, ws.id, cwd), [journal, ws.id, cwd]);
   const dirs = useMemo(() => new Set([cwd]), [cwd]);
   const team = useMemo(() => ({ cwd }), [cwd]);
   const continueAs = (mode: "resume" | "fork") => (record: SessionHandle) => {
-    if (address === null) {
+    if (ask === null) {
       setAskedWithout(true);
       return;
     }
-    onContinue(mode, record, address);
+    onContinue(mode, record, ask);
   };
   return (
     <div className="deck__setup">

@@ -31,6 +31,14 @@ describe("who asks a board", () => {
     expect(agentCaller([odd], "pane-1")?.actor).toEqual({ kind: "agent", pane: "pane-1", role: "bard-1", standing: null, teamId: "team-9" });
   });
 
+  it("the head stands as the role its seat holds — none when the catalog lost it", () => {
+    // At `lead` whichever role holds the place: read off the seat, a head
+    // whose role was deleted does not pass for the built-in.
+    const team = { id: "team-9", name: "odd", location: { kind: "attached" as const, cwd: "/repo" } };
+    const lost = workspace("ws-3", "odd", [{ ...pane("pane-1", { teamId: "team-9", role: "lead" }), team: { teamId: "team-9", role: "lead", roleId: "gone" } }], [team]);
+    expect(agentCaller([lost], "pane-1")?.actor).toMatchObject({ role: "lead", standing: null });
+  });
+
   it("a pane the deck does not hold asks nothing", () => {
     expect(agentCaller(teamedWorkspaces(), "pane-42")).toBeNull();
   });

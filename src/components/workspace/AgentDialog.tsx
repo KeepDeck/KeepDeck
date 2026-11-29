@@ -179,6 +179,7 @@ export function AgentDialog({
   // answers, handed in as `roles`; the form only shows them.
   const [roleId, setRoleId] = useState(NO_ROLE);
   const roleAddress = roles.addressFor(roleId);
+  const roleAsk = roles.askFor(roleId);
   // The person's own flip of the YOLO toggle, once there is one: it then
   // stands whatever is picked (see `yolo` below). It survives switching
   // through a non-supporting agent — only the SUBMITTED value is gated (see
@@ -379,7 +380,7 @@ export function AgentDialog({
               ...(target.kind === "new-team" && {
                 teamName: teamName.trim() || target.suggestedName,
               }),
-              ...(member && roleAddress !== null && { role: roleAddress }),
+              ...(member && roleAsk !== null && { role: roleAsk }),
             });
         }}
       >

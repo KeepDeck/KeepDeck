@@ -68,10 +68,12 @@ function setup(
   };
 }
 
+const at = (address: string) => ({ address, roleId: null });
+
 const ON_TEAM: TeamStanding = {
   team: "api",
-  role: "lead",
-  everyRole: ["lead", "impl-1"],
+  seat: at("lead"),
+  everySeat: [at("lead"), at("impl-1")],
 };
 
 describe("createTeamPresence", () => {
@@ -130,7 +132,7 @@ describe("createTeamPresence", () => {
     // by its next compaction, and re-stating the old role would be worse
     // than saying nothing.
     let role = "lead";
-    const h = setup(() => ({ team: "api", role, everyRole: [role] }));
+    const h = setup(() => ({ team: "api", seat: at(role), everySeat: [at(role)] }));
     h.compacted("pane-1");
     role = "impl-2";
     h.compacted("pane-1");

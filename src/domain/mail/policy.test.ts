@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PaneActivity } from "../status";
 import type { Mail, MailSender } from "./message";
 import type { MailKind } from "./message";
+import { configureRoleCatalog, headAddress, leadRole, teamRoles } from "./roles";
 import {
   MAIL_LIMITS,
   awaitsAnswer,
@@ -357,20 +358,36 @@ describe("sendRefusal", () => {
     // first agent decides it disagrees.
     const lead = { ...sender, role: "lead" };
     const impl = { ...sender, role: "impl-1" };
-    expect(sendRefusal(lead, "pane-2", "task")).toBeNull();
-    expect(sendRefusal(impl, "pane-2", "task")).toEqual({
+    expect(sendRefusal(lead, null, "pane-2", "task")).toBeNull();
+    expect(sendRefusal(impl, null, "pane-2", "task")).toEqual({
       kind: "not-yours-to-assign",
       sender: "reports",
     });
     // Everything else it may say to anyone: a member that can only be
     // spoken to is not a member, and reporting back is the whole point.
     for (const kind of ["question", "answer", "note"] as const) {
-      expect(sendRefusal(impl, "pane-2", kind), kind).toBeNull();
+      expect(sendRefusal(impl, null, "pane-2", kind), kind).toBeNull();
+    }
+  });
+
+  it("lets the head hand out work whichever role holds the place, and no head whose role the catalog lost", () => {
+    // Read off the seat, not the address alone: a head of the user's own is
+    // at `lead` too, and one whose role was deleted must not pass for the
+    // built-in.
+    const shipped = teamRoles();
+    const chief = { ...leadRole(), id: "chief", label: "Chief" };
+    configureRoleCatalog([...shipped, chief], headAddress());
+    try {
+      const head = { ...sender, role: "lead" };
+      expect(sendRefusal(head, "chief", "pane-2", "task")).toBeNull();
+      expect(sendRefusal(head, "gone", "pane-2", "task")).toEqual({ kind: "not-yours-to-assign", sender: "reports" });
+    } finally {
+      configureRoleCatalog(shipped, headAddress());
     }
   });
 
   it("refuses a pane mailing itself — a loop of one, and it never ends", () => {
-    expect(sendRefusal(sender, sender.paneId)).toEqual({ kind: "self-addressed" });
+    expect(sendRefusal(sender, null, sender.paneId)).toEqual({ kind: "self-addressed" });
   });
 
   it("tells a refused peer its team is flat, not to go ask a lead", () => {
@@ -378,7 +395,7 @@ describe("sendRefusal", () => {
     // assigns, and sending it to a lead would name a member that is not
     // there.
     const peer = { ...sender, role: "peer-1" };
-    expect(sendRefusal(peer, "pane-2", "task")).toEqual({
+    expect(sendRefusal(peer, null, "pane-2", "task")).toEqual({
       kind: "not-yours-to-assign",
       sender: "peer",
     });
@@ -390,7 +407,7 @@ describe("sendRefusal", () => {
     // message it wrote to ITSELF would send it off to bother a teammate
     // over nothing.
     const impl = { ...sender, role: "impl-1" };
-    expect(sendRefusal(impl, impl.paneId, "task")).toEqual({
+    expect(sendRefusal(impl, null, impl.paneId, "task")).toEqual({
       kind: "self-addressed",
     });
   });
@@ -402,7 +419,7 @@ describe("sendRefusal", () => {
     // memory of what came before: this answer is a function of one message.
     const impl = { ...sender, role: "impl-1" };
     for (let round = 0; round < 100; round += 1) {
-      expect(sendRefusal(impl, "pane-2", "answer"), `round ${round}`).toBeNull();
+      expect(sendRefusal(impl, null, "pane-2", "answer"), `round ${round}`).toBeNull();
     }
   });
 });

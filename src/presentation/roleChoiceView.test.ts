@@ -30,6 +30,18 @@ describe("roleChoiceView", () => {
     expect(view(led).addressFor("lead")).toBeNull();
   });
 
+  it("asks for a pick by the role's id, never the address it shows", () => {
+    // A head of one's own shows the head's address, which asked as an
+    // address would seat the built-in lead.
+    const head = view([{ role: "chief", address: "lead" }]);
+    expect(head.addressFor("chief")).toBe("lead");
+    expect(head.askFor("chief")).toBe("chief");
+    expect(view(led).askFor("impl")).toBe("impl");
+    expect(view(led).askFor("peer")).toBeNull();
+    expect(view(led).askFor(NO_ROLE)).toBeNull();
+    expect(roleChoiceReading().askFor("impl")).toBeNull();
+  });
+
   it("says so when no role can join, and while the catalog is still asked", () => {
     expect(view(led).unpickedHint).toBe(ROLE_WORDS.unpicked);
     expect(view([]).unpickedHint).toBe(ROLE_WORDS.closed);

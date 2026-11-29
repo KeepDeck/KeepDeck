@@ -124,5 +124,6 @@ export const shipped: RoleCatalog = {
       "role": "peer",
       "address": "peer-1"
     }
-  ]
+  ],
+  "head": "lead"
 };

@@ -34,8 +34,14 @@ export interface RoleChoice {
   /** The roles on offer, in catalog order — the prompt ahead of them until
    * one is picked. */
   optionsFor(picked: string): RoleOption[];
-  /** The address a pick takes on the team, or null for no pick. */
+  /** The address a pick takes on the team, or null for no pick — what the
+   * picker SHOWS. */
   addressFor(roleId: string): string | null;
+  /** What a pick asks the landing for, or null for no pick: the role, by
+   * its id — the catalog seats it at its place, the head's for a role that
+   * leads — never the address shown, which for a head of the user's own
+   * names the built-in lead. */
+  askFor(roleId: string): string | null;
   /** `picked` while the team is still open to it, else no pick — a role
    * the catalog lost (or the roster closed) is not a pick any more. */
   pickOf(picked: string): string;
@@ -51,6 +57,7 @@ export function roleChoiceView(open: readonly OpenRole[], roles: readonly { id: 
     optionsFor: (picked) =>
       picked === NO_ROLE ? [{ value: NO_ROLE, label: ROLE_WORDS.prompt }, ...options] : options,
     addressFor: (roleId) => open.find(({ role }) => role === roleId)?.address ?? null,
+    askFor: (roleId) => (open.some(({ role }) => role === roleId) ? roleId : null),
     pickOf: (picked) => (open.some(({ role }) => role === picked) ? picked : NO_ROLE),
     unpickedHint: open.length > 0 ? ROLE_WORDS.unpicked : ROLE_WORDS.closed,
   };

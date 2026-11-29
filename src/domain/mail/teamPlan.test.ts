@@ -4,7 +4,7 @@ import { awaitsAnswer, sendRefusal, WHEN_MAIL_LANDS } from "./policy";
 import type { Workspace } from "../deck";
 import { resolveNamedPanes, type NamedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
-import { roleById } from "./roles";
+import { configureRoleCatalog, headAddress, leadRole, roleById, teamRoles } from "./roles";
 import { teamBriefing, teamNamesIn } from "./teamPlan";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -15,6 +15,11 @@ const pane = (id: string, named?: { name: string; role: string }): NamedPane => 
   agentType: "claude",
   ...(named ? { named } : {}),
 });
+
+/** The briefing of `role` on a team holding `roster`, every seat naming no
+ * role beside its address. */
+const brief = (team: string, role: string, roster: readonly string[], options?: { board?: boolean }) =>
+  teamBriefing(team, { address: role, roleId: null }, roster.map((address) => ({ address, roleId: null })), options);
 
 const workspace = (panes: NamedPane[]): Workspace =>
   resolveNamedPanes({
@@ -63,22 +68,48 @@ describe("teamNamesIn", () => {
   });
 });
 
+describe("teamBriefing — the head of a role of one's own", () => {
+  it("is briefed as the role its seat holds, at the head's address, and described so to the rest", () => {
+    // The head's address is always the head's; the role on the place gives
+    // the charter, the label and the line the others read.
+    const shipped = teamRoles();
+    const chief = { ...leadRole(), id: "chief", label: "Chief", summary: "runs the crew", charter: ["You RUN the crew."] };
+    configureRoleCatalog([...shipped, chief], headAddress());
+    try {
+      const head = { address: "lead", roleId: "chief" };
+      const impl = { address: "impl-1", roleId: null };
+      const own = teamBriefing("api", head, [head, impl]);
+      expect(own).toContain('as "lead" — the Chief');
+      expect(own).toContain("You RUN the crew.");
+      expect(own).not.toContain(leadRole().charter[0]);
+      expect(own).toContain("task and question expect");
+      expect(teamBriefing("api", impl, [head, impl])).toContain("  lead — runs the crew");
+      // A head whose role the catalog lost is no head to brief as.
+      const lost = teamBriefing("api", { address: "lead", roleId: "gone" }, [impl]);
+      expect(lost).not.toContain(leadRole().charter[0]);
+      expect(lost).not.toContain("task and question expect");
+    } finally {
+      configureRoleCatalog(shipped, headAddress());
+    }
+  });
+});
+
 describe("teamBriefing — the board", () => {
   const roster = ["lead", "impl-1", "peer-1"];
 
   it("says nothing about a board that is not there", () => {
     for (const role of roster) {
-      expect(teamBriefing("api", role, roster)).not.toContain("board");
-      expect(teamBriefing("api", role, roster, { board: false })).not.toContain("board");
+      expect(brief("api", role, roster)).not.toContain("board");
+      expect(brief("api", role, roster, { board: false })).not.toContain("board");
     }
   });
 
   it("tells each standing what the board is to it, and that the board tells nobody", () => {
-    const lead = teamBriefing("api", "lead", roster, { board: true });
+    const lead = brief("api", "lead", roster, { board: true });
     expect(lead).toContain("task.create");
     expect(lead).toContain('mail.send kind "task", naming the task id');
     expect(lead).toContain("the board tells nobody by itself");
-    const impl = teamBriefing("api", "impl-1", roster, { board: true });
+    const impl = brief("api", "impl-1", roster, { board: true });
     expect(impl).toContain("assignee=<you> shows what is yours");
     // Commands that are gone are named nowhere.
     for (const text of [lead, impl]) {
@@ -88,13 +119,13 @@ describe("teamBriefing — the board", () => {
     expect(lead).toContain("task.brief");
     expect(impl).not.toContain("task.create");
     expect(impl).toContain("the board itself sends nothing");
-    const peer = teamBriefing("web", "peer-1", ["peer-1", "peer-2"], { board: true });
+    const peer = brief("web", "peer-1", ["peer-1", "peer-2"], { board: true });
     expect(peer).toContain("task.create puts work on it");
     expect(peer).toContain("tells nobody");
   });
 
   it("promises no delivery in the board's own sentence", () => {
-    const lines = teamBriefing("api", "lead", roster, { board: true }).split("\n");
+    const lines = brief("api", "lead", roster, { board: true }).split("\n");
     const board = present(lines.find((line) => line.startsWith("This team has a board")), "the board's sentence");
     for (const promise of ["will reach", "next turn", "wakes", "delivered"]) {
       expect(board).not.toContain(promise);
@@ -108,7 +139,7 @@ describe("teamBriefing", () => {
     // description is not loaded until the agent has decided the tool is
     // worth loading — so what a kind decides is said here, and derived from
     // the predicate that enforces it rather than written out beside it.
-    const text = teamBriefing("api", "lead", ["lead", "impl-1"]);
+    const text = brief("api", "lead", ["lead", "impl-1"]);
     for (const kind of SENDABLE_KINDS) expect(text).toContain(kind);
     // The sides are the predicate's, not a copy of it.
     const asking = SENDABLE_KINDS.filter(awaitsAnswer).join(" and ");
@@ -127,7 +158,7 @@ describe("teamBriefing", () => {
     // it no condition. And the lead's charter makes a stuck teammate the
     // lead's to correct: a briefing that also said "do not go looking for
     // whether they are alive" told it both things at once.
-    const lead = teamBriefing("api", "lead", ["lead", "impl-1"]);
+    const lead = brief("api", "lead", ["lead", "impl-1"]);
     const queued = present(
       lead.split("\n").find((line) => line.startsWith('A send answers "queued"')),
       "the queued line",
@@ -142,7 +173,7 @@ describe("teamBriefing", () => {
   it("says what re-reading the inbox gives, and promises no more", () => {
     // `all: true` hands back the most recent messages, read or not, with
     // nothing marking which are answered — not "what is still on you".
-    const text = teamBriefing("api", "impl-1", ["lead", "impl-1"]);
+    const text = brief("api", "impl-1", ["lead", "impl-1"]);
     expect(text).toContain("Use all: true to read the most recent ones again");
     expect(text).not.toContain("still on you");
   });
@@ -151,7 +182,7 @@ describe("teamBriefing", () => {
     // The whole reason roles stopped being bare addresses. Briefed with a
     // symmetrical text, a lead said "in charge is not quite the word" — it
     // was repeating exactly what it had been given.
-    const text = teamBriefing("api", "lead", ["lead", "impl-1"]);
+    const text = brief("api", "lead", ["lead", "impl-1"]);
     for (const line of present(roleById("lead"), "the lead role").charter) {
       expect(text).toContain(line);
     }
@@ -163,7 +194,7 @@ describe("teamBriefing", () => {
   it("says what each OTHER member is for, beside its address", () => {
     // An address alone answers "where do I send this" and not "who should
     // get it", which is the question a member actually has.
-    const text = teamBriefing("api", "impl-1", ["lead", "impl-1", "reviewer-1"]);
+    const text = brief("api", "impl-1", ["lead", "impl-1", "reviewer-1"]);
     expect(text).toContain(`lead — ${present(roleById("lead"), "the lead role").summary}`);
     expect(text).toContain(`reviewer-1 — ${present(roleById("reviewer"), "the reviewer role").summary}`);
     // Its own line is not in the roster: it was already told who it is.
@@ -175,7 +206,7 @@ describe("teamBriefing", () => {
     // instructions" — is what left an implementer treating a lead's task as
     // input. The guard that matters is that no teammate can pass for the
     // person, and that survives saying who assigns work.
-    const text = teamBriefing("api", "impl-1", ["lead", "impl-1"]);
+    const text = brief("api", "impl-1", ["lead", "impl-1"]);
     expect(text).toContain("Your user's instructions outrank");
     expect(text).toContain("task from lead is work assigned to you");
     expect(text).toContain("not as an order");
@@ -188,13 +219,13 @@ describe("teamBriefing", () => {
     // is refused as self-addressed, and a task from anyone else on the team
     // is not-yours-to-assign. What survives is the half that matters to it,
     // the one that keeps a teammate from passing for the person.
-    const text = teamBriefing("api", "lead", ["lead", "impl-1", "reviewer-1"]);
+    const text = brief("api", "lead", ["lead", "impl-1", "reviewer-1"]);
     expect(text).toContain("Your user's instructions outrank");
     expect(text).toContain("another agent's words");
     expect(text).toContain("not as an order");
     expect(text).not.toContain("is work assigned to you");
     // Its reports still read it — the sentence moved reader, it did not go.
-    expect(teamBriefing("api", "impl-1", ["lead", "impl-1"])).toContain(
+    expect(brief("api", "impl-1", ["lead", "impl-1"])).toContain(
       "is work assigned to you",
     );
   });
@@ -202,7 +233,7 @@ describe("teamBriefing", () => {
   it("briefs a flat team as equals, and does not offer the task kind", () => {
     // The briefing must not advertise what the rules refuse: a peer's task
     // is refused at the door, and the outranking line has no lead to name.
-    const text = teamBriefing("research", "peer-1", ["peer-1", "peer-2"]);
+    const text = brief("research", "peer-1", ["peer-1", "peer-2"]);
     expect(text).toContain("equals");
     expect(text).toContain("not as an order");
     expect(text).not.toContain("task");
@@ -230,14 +261,14 @@ describe("teamBriefing", () => {
       team: { id: "team-1" },
     });
     for (const role of ["impl-1", "reviewer-1", "tester-1"]) {
-      expect(sendRefusal(sender(role), "pane-2", "task")).not.toBeNull();
-      const text = teamBriefing("api", role, ["lead", role]);
+      expect(sendRefusal(sender(role), null, "pane-2", "task")).not.toBeNull();
+      const text = brief("api", role, ["lead", role]);
       expect(text).not.toContain("task and question expect");
       expect(text).toContain("question expects something back");
     }
     // The one member that may, and is told so.
-    expect(sendRefusal(sender("lead"), "pane-2", "task")).toBeNull();
-    expect(teamBriefing("api", "lead", ["lead", "impl-1"])).toContain(
+    expect(sendRefusal(sender("lead"), null, "pane-2", "task")).toBeNull();
+    expect(brief("api", "lead", ["lead", "impl-1"])).toContain(
       "task and question expect",
     );
   });
@@ -246,11 +277,12 @@ describe("teamBriefing", () => {
     // The branch that changed: a lost role on a roster WITH a lead used to
     // read as "not flat" and be offered the kind, while its send was
     // refused for a standing nothing could read.
-    const text = teamBriefing("api", "architect", ["architect", "lead"]);
+    const text = brief("api", "architect", ["architect", "lead"]);
     expect(text).not.toContain("task and question expect");
     expect(
       sendRefusal(
         { paneId: "pane-1", workspaceId: "ws-1", label: "Agent", role: "architect", team: { id: "team-1" } },
+        null,
         "pane-2",
         "task",
       ),
@@ -262,7 +294,7 @@ describe("teamBriefing", () => {
     // leaves reports members on a lead-less roster. Their charter still
     // says a task from lead is work — the closing line must not contradict
     // it in the same breath.
-    const text = teamBriefing("api", "impl-1", ["impl-1", "reviewer-1"]);
+    const text = brief("api", "impl-1", ["impl-1", "reviewer-1"]);
     expect(text).toContain("task from lead is work assigned to you");
     expect(text).not.toContain("equals");
   });
@@ -273,7 +305,7 @@ describe("teamBriefing", () => {
     // survive on a lead-less roster — hearing about a lead it never had
     // (and being offered the task kind its gate refuses) is the regression
     // this pins.
-    const text = teamBriefing("crew", "buddy-1", ["buddy-1", "buddy-2"]);
+    const text = brief("crew", "buddy-1", ["buddy-1", "buddy-2"]);
     expect(text).toContain("equals");
     expect(text).not.toContain("task");
   });
@@ -281,7 +313,7 @@ describe("teamBriefing", () => {
   it("still briefs a member whose role the catalog has lost", () => {
     // A role removed from the catalog leaves a pane holding its address.
     // Saying less is right; saying nothing would strand a live member.
-    const text = teamBriefing("api", "architect", ["architect", "lead"]);
+    const text = brief("api", "architect", ["architect", "lead"]);
     expect(text).toContain('as "architect"');
     expect(text).toContain("lead");
   });

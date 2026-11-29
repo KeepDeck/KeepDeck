@@ -1,23 +1,26 @@
 /**
- * The page still reads an address itself — mail, the briefing, the board's
- * caller — while the rules that judge a team are Rust's. Its reading is
- * held to Rust's on the examples Rust writes beside its exported types, so
- * the two cannot drift apart unseen.
+ * The page still reads a member's seat itself — mail, the briefing, the
+ * board's caller — while the rules that judge a team are Rust's. Its reading
+ * is held to Rust's on the examples Rust writes beside its exported types,
+ * so the two cannot drift apart unseen.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { configureRoleCatalog, isLeadAddress, parseRoleAddress } from "../domain/mail";
-import { addressCatalog, addressExamples } from "../ipc/generated/roles/addressExamples";
+import { configureRoleCatalog, roleOfSeat, seatLeads } from "../domain/mail";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
+import { seatCatalog, seatExamples, seatHead } from "../ipc/generated/roles/seatExamples";
 
-describe("the page's reading of an address", () => {
-  afterEach(() => configureRoleCatalog(shipped.roles));
+describe("the page's reading of a seat", () => {
+  afterEach(() => configureRoleCatalog(shipped.roles, shipped.head));
 
-  it("is the one Rust reads, address by address", () => {
-    configureRoleCatalog(addressCatalog);
-    for (const example of addressExamples) {
-      const parsed = parseRoleAddress(example.address);
-      const read = { address: example.address, role: parsed?.role.id ?? null, leads: isLeadAddress(example.address) };
+  it("is the one Rust reads, seat by seat", () => {
+    configureRoleCatalog(seatCatalog, seatHead);
+    for (const example of seatExamples) {
+      const read = { seat: example.seat, role: roleOfSeat(example.seat)?.role.id ?? null, leads: seatLeads(example.seat) };
       expect(read).toEqual(example);
     }
+  });
+
+  it("reads the head at the address the catalog it came with names", () => {
+    expect(shipped.head).toBe(seatHead);
   });
 });

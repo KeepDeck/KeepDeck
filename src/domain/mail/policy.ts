@@ -8,7 +8,7 @@
  */
 import type { PaneActivity } from "../status";
 import type { Mail, MailKind, MailSender } from "./message";
-import { isLeadAddress, parseRoleAddress } from "./roles";
+import { roleOfSeat, seatLeads } from "./roles";
 
 export interface MailLimits {
   /** How long a message stays worth delivering after it was spoken. */
@@ -544,10 +544,14 @@ export type SendRefusal =
  */
 export function sendRefusal(
   from: MailSender,
+  /** The role beside the sender's address as it spoke, when its place held
+   * another than the address spells: the head of `chief` speaks at `lead`. */
+  roleId: string | null,
   toPaneId: string,
   /** What is being sent. Only `task` is restricted, and only on a team. */
   kind: MailKind = "note",
 ): SendRefusal | null {
+  const seat = { address: from.role, roleId };
   // A pane mailing itself wakes itself, forever, for money. There is no
   // legitimate shape of it — anything an agent wants to tell itself, it can
   // simply keep thinking.
@@ -556,13 +560,14 @@ export function sendRefusal(
   // This is the rule that makes the hierarchy mean something rather than
   // describe something: told-but-unenforced, it lasts until the first
   // agent decides it disagrees.
-  if (kind === "task" && !isLeadAddress(from.role)) {
+  if (kind === "task" && !seatLeads(seat)) {
     // A peer is refused because its team is FLAT; anything else — a working
-    // role, or a role the catalog has since lost — is refused toward its
-    // lead. The unknown role lands on the reports side deliberately: its
-    // standing cannot be read, and "ask the lead" at least names a next
-    // step, where "your team is flat" would assert a shape nobody checked.
-    const standing = parseRoleAddress(from.role)?.role.standing;
+    // role, or a role the catalog has since lost, the head's included — is
+    // refused toward its lead. The unknown role lands on the reports side
+    // deliberately: its standing cannot be read, and "ask the lead" at least
+    // names a next step, where "your team is flat" would assert a shape
+    // nobody checked.
+    const standing = roleOfSeat(seat)?.role.standing;
     return {
       kind: "not-yours-to-assign",
       sender: standing === "peer" ? "peer" : "reports",

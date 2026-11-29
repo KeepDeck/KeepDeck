@@ -10,7 +10,7 @@ use ts_rs::TS;
 use super::{Change, Folder, State};
 use crate::domain::catalog::{merge, Fingerprint, Problem};
 use crate::domain::role::{Role, RoleTexts, Shape};
-use crate::domain::roster::{open_to, OpenRole};
+use crate::domain::roster::{open_to, OpenRole, HEAD};
 
 /// The catalog, once the folder was read or could not be: what every reader
 /// of roles reads, what the Settings form shows, and the brief the teams
@@ -32,6 +32,9 @@ pub struct RoleCatalog {
     /// The roles a team with nobody on it takes, with the address each
     /// would take: a fact of the catalog alone.
     pub open_to_new: Vec<OpenRole>,
+    /// The address of a team's head, whichever role holds the place — what
+    /// the page says for it, and reads a seat at.
+    pub head: String,
 }
 
 impl RoleCatalog {
@@ -39,7 +42,7 @@ impl RoleCatalog {
     pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool, brief_owed: bool) -> RoleCatalog {
         let fingerprint = Fingerprint::of(&roles);
         let open_to_new = open_to(&roles, &[]);
-        RoleCatalog { roles, problems, writable, fingerprint, brief_owed, open_to_new }
+        RoleCatalog { roles, problems, writable, fingerprint, brief_owed, open_to_new, head: HEAD.to_string() }
     }
 }
 

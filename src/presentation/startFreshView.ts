@@ -57,9 +57,10 @@ export function startFreshPickOf(fresh: StartFreshRoles, picked: string): string
   return fresh.kind === "pick" ? fresh.roles.pickOf(picked) : picked;
 }
 
-/** Whether Start fresh may be pressed, and the role it moves the pane
- * under: not while the catalog is still asked; at once when the pane's
- * role carries; else once a role is picked. */
+/** Whether Start fresh may be pressed, and the role it asks the pane moved
+ * under — by its id, for the catalog to seat at its place: not while the
+ * catalog is still asked; at once when the pane's role carries; else once a
+ * role is picked. */
 export function startFreshPick(fresh: StartFreshRoles, picked: string): { ready: boolean; role: string | undefined } {
   switch (fresh.kind) {
     case "reading":
@@ -67,8 +68,8 @@ export function startFreshPick(fresh: StartFreshRoles, picked: string): { ready:
     case "carries":
       return { ready: true, role: undefined };
     case "pick": {
-      const address = fresh.roles.addressFor(picked);
-      return { ready: address !== null, role: address ?? undefined };
+      const ask = fresh.roles.askFor(picked);
+      return { ready: ask !== null, role: ask ?? undefined };
     }
   }
 }

@@ -67,11 +67,13 @@ describe("startFreshPickOf — the pick the card holds", () => {
 });
 
 describe("startFreshPick — when Start fresh may be pressed", () => {
-  it("not while the catalog is asked; at once when the role carries; else once a role is picked, under its address", () => {
+  it("not while the catalog is asked; at once when the role carries; else once a role is picked, asked by its id", () => {
     expect(startFreshPick({ kind: "reading" }, "")).toEqual({ ready: false, role: undefined });
     expect(startFreshPick({ kind: "carries" }, "")).toEqual({ ready: true, role: undefined });
     const pick: StartFreshRoles = startFreshRolesOf({ kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
     expect(startFreshPick(pick, "")).toEqual({ ready: false, role: undefined });
-    expect(startFreshPick(pick, "impl")).toEqual({ ready: true, role: "impl-1" });
+    // The role, not the address shown: a head of one's own shows `lead`,
+    // which asked as an address is the built-in.
+    expect(startFreshPick(pick, "impl")).toEqual({ ready: true, role: "impl" });
   });
 });

@@ -144,6 +144,10 @@ function trace(mail: Mail): string {
 
 export interface MailSendRequest {
   from: MailSender;
+  /** The role beside the sender's address as it speaks, when its place
+   * holds another than the address spells — read by the send gate, never
+   * kept with the message: the address is what a reader replies to. */
+  roleId: string | null;
   toPaneId: string;
   kind: MailKind;
   body: string;
@@ -933,7 +937,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
 
   return {
     send(request) {
-      const refusal = sendRefusal(request.from, request.toPaneId, request.kind);
+      const refusal = sendRefusal(request.from, request.roleId, request.toPaneId, request.kind);
       if (refusal) return { ok: false, refusal };
       // Derived, never taken from the caller. An agent maintaining this by
       // hand cost two lines of briefing, was checked by nothing, and taught

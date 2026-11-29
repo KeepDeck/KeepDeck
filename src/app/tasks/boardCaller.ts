@@ -7,7 +7,7 @@
  */
 import { findWorkspaceOfPane, membersOf, teamOfPane, type Pane, type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
-import { parseRoleAddress } from "../../domain/mail";
+import { roleOfSeat, seatOf } from "../../domain/mail";
 import type { Actor } from "../../ipc/generated/tasks/Actor";
 
 export interface BoardCaller {
@@ -48,7 +48,9 @@ export function agentCaller(workspaces: readonly Workspace[], paneId: string): A
     kind: "agent",
     pane: pane.id,
     role,
-    standing: parseRoleAddress(role)?.role.standing ?? null,
+    // The role its seat holds: the head of a role of one's own stands as
+    // that role, and one whose role the catalog lost stands nowhere.
+    standing: roleOfSeat(seatOf(pane))?.role.standing ?? null,
     teamId: team.id,
   };
   return {

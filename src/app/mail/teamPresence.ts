@@ -14,15 +14,15 @@
  * per turn: only on the moments that make it true or erase it, all of which
  * the deck already observes.
  */
-import { teamBriefing } from "../../domain/mail";
+import { teamBriefing, type TeamSeat } from "../../domain/mail";
 import { log } from "../../ipc/log";
 
 /** Where a pane stands, as the briefing needs it. */
 export interface TeamStanding {
   team: string;
-  role: string;
-  /** Every role on the team, this one included — the briefing drops it. */
-  everyRole: string[];
+  seat: TeamSeat;
+  /** Every seat on the team, this one included — the briefing drops it. */
+  everySeat: TeamSeat[];
 }
 
 export interface TeamPresenceDeps {
@@ -73,12 +73,12 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
     // the line.
     log.info(
       "web:mail",
-      `${paneId} ${why}: ${standing ? `re-stating ${standing.role} on ${standing.team}` : "no longer on the deck"}`,
+      `${paneId} ${why}: ${standing ? `re-stating ${standing.seat.address} on ${standing.team}` : "no longer on the deck"}`,
     );
     if (!standing) return;
     deps.announce(
       paneId,
-      teamBriefing(standing.team, standing.role, standing.everyRole, { board: deps.boardOn() }),
+      teamBriefing(standing.team, standing.seat, standing.everySeat, { board: deps.boardOn() }),
     );
   };
 

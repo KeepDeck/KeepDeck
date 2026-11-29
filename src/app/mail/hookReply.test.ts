@@ -110,12 +110,12 @@ describe("a sender's address, relative to the reader", () => {
     // channel owes is asking the reader's team and passing it on.
     const h = setup();
     const outside = createHookReplies({ ...h.deps, teamOf: () => "team-2" });
-    h.manager.send({ from: LEAD_ON_API, toPaneId: "pane-2", kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, from:LEAD_ON_API, toPaneId: "pane-2", kind: "question", body: "which port?" });
     await outside.answer("pane-2", asking());
     expect(h.replies[0].body).toContain("/lead@team-1/");
 
     const inside = createHookReplies({ ...h.deps, teamOf: () => "team-1" });
-    h.manager.send({ from: LEAD_ON_API, toPaneId: "pane-3", kind: "question", body: "and yours?" });
+    h.manager.send({ roleId: null, from:LEAD_ON_API, toPaneId: "pane-3", kind: "question", body: "and yours?" });
     await inside.answer("pane-3", asking());
     expect(h.replies[1].body).toContain("/lead/");
   });
@@ -133,7 +133,7 @@ function asking(extra: Record<string, unknown> = {}) {
 describe("answerMailAsk", () => {
   it("hands over what is waiting, rendered by the agent's own plugin", () => {
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     // Held, not pushed: a running turn is worth waiting out, and nothing has
     // left the queue for it.
     expect(h.manager.waiting("pane-2")).toBe(1);
@@ -165,7 +165,7 @@ describe("answerMailAsk", () => {
     const info = vi.spyOn(log, "info");
     const idle: PaneActivity = { state: "done", at: 1, interrupted: false };
     const h = setup({ activity: idle });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     h.manager.announce("pane-2", "team", "you are analyst-1");
     h.channel.answer("pane-2", asking({ event: { hook_event_name: "SessionStart" } }));
     const body = h.replies[0]?.body ?? "";
@@ -197,7 +197,7 @@ describe("answerMailAsk", () => {
   it("hands work through a hook outside any turn while a turn is running through it", () => {
     // Compacted mid-turn: the turn carries on with what it was handed.
     const h = setup({ activity: WORKING });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     h.channel.answer("pane-2", asking({ event: { hook_event_name: "SessionStart" } }));
     expect(h.replies[0]?.body).toContain("take the parser");
     expect(h.manager.waiting("pane-2")).toBe(0);
@@ -224,7 +224,7 @@ describe("answerMailAsk", () => {
     // An armed event whose renderer declines — the message must survive to
     // be handed over at an event that can, or at a later ask.
     const h = setup({ render: () => null });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "note", body: "careful" });
     h.channel.answer("pane-2",asking());
     expect(h.replies).toEqual([
       { paneId: "pane-2", id: "askABC", body: "" },
@@ -242,7 +242,7 @@ describe("answerMailAsk", () => {
     // it takes one third-party renderer, which is the whole point of a
     // contract having a stated behaviour for it.
     const h = setup({ render: () => "" });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "note", body: "careful" });
     h.channel.answer("pane-2", asking());
 
     expect(h.replies).toEqual([{ paneId: "pane-2", id: "askABC", body: "" }]);
@@ -257,7 +257,7 @@ describe("answerMailAsk", () => {
     // delivered, it would be a message the agent was never handed and can
     // never be handed again.
     const h = setup({ render: () => null });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "note", body: "careful" });
     h.channel.answer("pane-2", asking());
     expect(h.manager.inbox("pane-2").messages.map((mail) => mail.body)).toEqual(["careful"]);
     expect(h.manager.inbox("pane-2").messages).toEqual([]);
@@ -275,7 +275,7 @@ describe("answerMailAsk", () => {
 
   it("answers nothing when the agent's plugin renders no mail", () => {
     const h = setup({ render: undefined });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "note", body: "careful" });
     h.channel.answer("pane-2",asking());
     expect(h.replies).toEqual([
       { paneId: "pane-2", id: "askABC", body: "" },
@@ -296,7 +296,7 @@ describe("answerMailAsk", () => {
     // lose a turn — an ask the transport would have carried got no answer
     // and the pane simply never heard back.
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     for (const empty of ["", 7, null, undefined]) {
       h.channel.answer("pane-2", asking({ reply: empty }));
     }
@@ -309,7 +309,7 @@ describe("answerMailAsk", () => {
     // The other half, and the reason the gate went: these reach the deck
     // now instead of being turned away by a rule about names.
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     h.channel.answer("pane-2", asking({ reply: "a b/../x".padEnd(70, "!") }));
     expect(h.replies).toHaveLength(1);
     expect(h.replies[0].id).toBe("a b/../x".padEnd(70, "!"));
@@ -326,7 +326,7 @@ describe("answerMailAsk", () => {
     // a new one: what must never come back is the lie, not the wording that
     // replaced it.
     const h = setup({ activity: { state: "waiting", since: 1, reason: "permission" } });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     expect(h.manager.waiting("pane-2")).toBe(1);
 
     const lines: string[] = [];
@@ -366,7 +366,7 @@ describe("answerMailAsk", () => {
     // PostToolUse reach the pane's reporter, and the deck used to answer them
     // — the message landed in the subagent and was booked delivered.
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     const take = vi.spyOn(h.manager, "takeAtTurnEnd");
     for (const event of ["UserPromptSubmit", "PostToolUse", "Stop"]) {
       await h.channel.answer("pane-2", asking({ event: { hook_event_name: event, agent_id: "019f-child" } }));
@@ -378,7 +378,7 @@ describe("answerMailAsk", () => {
 
   it("refuses a payload the reporter reduced, whoever raised it", async () => {
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     await h.channel.answer("pane-2", asking({ reduced: true }));
     expect(h.replies[0].body).toBe("");
     expect(h.manager.waiting("pane-2")).toBe(1);
@@ -386,7 +386,7 @@ describe("answerMailAsk", () => {
 
   it("refuses an event the agent did not declare as a mail channel", async () => {
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     await h.channel.answer("pane-2", asking({ event: { hook_event_name: "PermissionRequest" } }));
     expect(h.replies[0].body).toBe("");
     expect(h.manager.waiting("pane-2")).toBe(1);
@@ -394,7 +394,7 @@ describe("answerMailAsk", () => {
 
   it("still hands the main agent its mail on a declared channel", async () => {
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     await h.channel.answer("pane-2", asking());
     expect(h.replies[0].body).toContain("take the parser");
     expect(h.manager.waiting("pane-2")).toBe(0);
@@ -406,7 +406,7 @@ describe("answerMailAsk", () => {
     // nobody is told. The transport used to guess at this by waiting out a
     // window; it now says so, and this is what the deck does about it.
     const h = setup({ lost: true });
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     expect(await h.channel.answer("pane-2", asking())).toBeUndefined();
     expect(h.replies).toHaveLength(1);
     const back = h.manager.takeAtTurnEnd("pane-2");
@@ -417,7 +417,7 @@ describe("answerMailAsk", () => {
     // The other half, and the one that must NOT put anything back: a
     // delivered answer means the hook has them.
     const h = setup();
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     expect(await h.channel.answer("pane-2", asking())).toBe(h.replies[0].body);
     expect(h.manager.takeAtTurnEnd("pane-2")).toEqual([]);
   });
@@ -440,7 +440,7 @@ describe("answerMailAsk", () => {
     let live: MailManager = h.manager;
     const channel = createHookReplies({ ...h.deps, mail: () => live });
 
-    h.manager.send({ from: A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, from:A, toPaneId: "pane-2", kind: "task", body: "take the parser" });
     const pending = channel.answer("pane-2", asking());
     live = replaced; // the toggle went off and on again
 

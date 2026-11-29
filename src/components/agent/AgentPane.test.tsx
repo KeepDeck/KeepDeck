@@ -1375,7 +1375,7 @@ describe("AgentPane — a refused resume explains itself", () => {
     act(() => impl.click());
     expect(startFresh().disabled).toBe(false);
     act(() => startFresh().click());
-    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith("impl-1");
+    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith("impl");
   });
 
   it("keeps the pick through the catalog being asked again, and lets it go only when the answer excludes it", () => {

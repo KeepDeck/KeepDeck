@@ -6,13 +6,7 @@
  * decides nothing.
  */
 import { membersOf, type Workspace } from "../deck";
-
-/** Where a member sits, as the catalog's judges read it: its address, and
- * the role on it when that is not the one the address spells. */
-export interface TeamSeat {
-  address: string;
-  roleId: string | null;
-}
+import type { TeamSeat } from "./roles";
 
 /** Why a member's role was not changed: the member or the one asking is
  * gone; the member is on another team than the one asking (`team`, and

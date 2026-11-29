@@ -203,7 +203,7 @@ describe("AgentDialog targets", () => {
     expect(document.querySelector(".form__agent-pick")).not.toBeNull();
     expect(createBtn().disabled).toBe(false);
     submit();
-    expect(confirmed[0]).toMatchObject({ agentType: "claude", role: "impl-1" });
+    expect(confirmed[0]).toMatchObject({ agentType: "claude", role: "impl" });
   });
 
   it("a cleared team name falls back to the suggestion rather than an empty team", async () => {
@@ -237,7 +237,7 @@ describe("AgentDialog targets", () => {
     expect(text()).toContain("Start from");
     expect(createBtn().textContent).toBe("Add member");
     submit();
-    expect(confirmed[0]).toMatchObject({ role: "impl-1" });
+    expect(confirmed[0]).toMatchObject({ role: "impl" });
     expect("teamName" in confirmed[0]).toBe(false);
   });
 
@@ -274,7 +274,7 @@ describe("AgentDialog targets", () => {
     expect(createBtn().disabled).toBe(true);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     submit();
-    expect(confirmed[0]).toMatchObject({ role: "impl-1", session: { mode: "fork", handle } });
+    expect(confirmed[0]).toMatchObject({ role: "impl", session: { mode: "fork", handle } });
   });
 
   it("offers no continuation while the team's directory is still being created", async () => {

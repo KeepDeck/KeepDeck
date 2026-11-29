@@ -51,7 +51,7 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
 
   /** A catalog told — in the order Rust told it, which the channel keeps. */
   function install(catalog: RoleCatalog): void {
-    configureRoleCatalog(catalog.roles);
+    configureRoleCatalog(catalog.roles, catalog.head);
     current = catalog;
     arrive();
     for (const listener of [...listeners]) listener();

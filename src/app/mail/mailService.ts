@@ -26,6 +26,7 @@ import { collectsAtTurnEnd, type AgentStatus } from "@keepdeck/plugin-api";
 import { log } from "../../ipc/log";
 import type { CommandRegistry } from "../../domain/commands";
 import { membersOf, teamOfPane, type Workspace } from "../../domain/deck";
+import { seatOf } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { correlationOf, createHookReplies, type HookReplies } from "./hookReply";
 import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
@@ -274,8 +275,8 @@ export function createMailService(deps: MailServiceDeps): MailService {
         if (!found) return null;
         return {
           team: found.team.name,
-          role: found.pane.team.role,
-          everyRole: membersOf(found.workspace, found.team.id).map((member) => member.team.role),
+          seat: seatOf(found.pane),
+          everySeat: membersOf(found.workspace, found.team.id).map(seatOf),
         };
       },
       announce: (paneId, body) => manager.announce(paneId, "team", body),

@@ -733,8 +733,8 @@ describe("DeckStage — the teams level", () => {
       b.textContent?.startsWith("Start fresh"),
     ), "the matching element");
     act(() => startFresh.click());
-    // Under the address the catalog gave the pick.
-    expect(callbacks.onStartFresh).toHaveBeenCalledWith("ws-1", "pane-3", "impl-2");
+    // Asking for the role picked, by its id: the catalog seats it.
+    expect(callbacks.onStartFresh).toHaveBeenCalledWith("ws-1", "pane-3", "impl");
     carried.byPane = new Map();
   });
 

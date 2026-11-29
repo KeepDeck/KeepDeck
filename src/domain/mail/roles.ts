@@ -1,6 +1,6 @@
 /**
  * The roles a team member can hold, as the page reads them — and, until the
- * address grammar moves to Rust as well, how an address names one.
+ * seat's reading moves to Rust as well, which role a member's seat holds.
  *
  * The catalog is `keepdeck-roles`': the roles KeepDeck ships with, the
  * user's role files merged over them, every check of them. It reaches the
@@ -54,20 +54,28 @@ export interface TeamRole {
  * Empty until the first catalog is in, which the app waits for before
  * anything that reads roles starts.
  */
-let configured: readonly TeamRole[] = [];
+let configured: { roles: readonly TeamRole[]; head: string } = { roles: [], head: "" };
 
 export function teamRoles(): readonly TeamRole[] {
-  return configured;
+  return configured.roles;
+}
+
+/** The address of a team's head, whichever role holds the place — what the
+ * page says for it, and the place a seat is read at. Rust's, told with the
+ * catalog. */
+export function headAddress(): string {
+  return configured.head;
 }
 
 /**
  * Install the catalog every consumer reads from now on — the catalog as
  * Rust made it, so the invariants the accessors below lean on (a lead
  * exists, a peer exists) hold by construction: its merge starts from the
- * built-ins. One production caller, the role catalog manager.
+ * built-ins — and the head's address it came with. One production caller,
+ * the role catalog manager.
  */
-export function configureRoleCatalog(roles: readonly TeamRole[]): void {
-  configured = roles;
+export function configureRoleCatalog(roles: readonly TeamRole[], head: string): void {
+  configured = { roles, head };
 }
 
 /** One role by its id, or undefined for a name the catalog does not have. */
@@ -95,40 +103,54 @@ export function peerRole(): TeamRole {
   return peer;
 }
 
-/** Whether this address belongs to a role that leads its team. The one
- * question two rules ask, answered from the role's STANDING — so a catalog
- * of roles this file never heard of keeps both rules working. */
-export function isLeadAddress(address: string | undefined): boolean {
-  return (
-    address !== undefined && parseRoleAddress(address)?.role.standing === "leads"
-  );
+/** Where a member sits: its address, and the role on it when that is not
+ * the one the address spells — the head of `chief` is at `lead`. What the
+ * role catalog's judges are handed, and what the page reads a role off. */
+export interface TeamSeat {
+  address: string;
+  roleId: string | null;
+}
+
+/** Whether the role on `seat` leads its team. The one question two rules
+ * ask, answered from the role's STANDING — so a catalog of roles this file
+ * never heard of keeps both rules working. */
+export function seatLeads(seat: TeamSeat): boolean {
+  return roleOfSeat(seat)?.role.standing === "leads";
 }
 
 /**
- * The role an address names, and which holder it is — the page's own
- * reading, for mail, the briefing and the board's caller, while the rules
- * that judge a team are Rust's (`keepdeck-roles`'s roster functions). It is
- * held to Rust's reading of the same addresses by the examples Rust writes
- * (`src/app/roleAddresses.test.ts`), so the two cannot drift.
+ * The role on a member's seat — the page's own reading, for mail, the
+ * briefing and the board's caller, while the rules that judge a team are
+ * Rust's (`keepdeck-roles`'s `seat_role`). It is held to Rust's reading of
+ * the same seats by the examples Rust writes (`src/app/roleAddresses.test.ts`),
+ * so the two cannot drift.
  *
- * The address is the ONLY thing stored, so this is what makes it more than a
- * string. Only a trailing `-<digits>` counts as an ordinal, which is what
- * lets a role id contain a dash of its own (`code-reviewer-2` reads as the
- * second `code-reviewer`, not as `code` holder `reviewer-2`).
+ * Read as text first: the role named beside the address, else the one the
+ * address spells — only a trailing `-<digits>` numbers a holder, which is
+ * what lets a role id hold a dash of its own (`code-reviewer-2` is the
+ * second `code-reviewer`). Then held to the seat: a repeatable role's holder
+ * is numbered and a singleton's is not (letting `reviewer` stand for
+ * `reviewer-1` would give one member two spellings), a role that leads sits
+ * at the head's address and the head holds one that leads, and a role is
+ * named beside an address at the head only.
  *
- * Null for anything the catalog does not have — an address a person typed
- * before the catalog existed, or a role that has since been removed.
+ * Null for a seat the catalog cannot account for — an address typed before
+ * the catalog existed, a role since removed, or one the seat cannot hold.
  */
-export function parseRoleAddress(address: string): { role: TeamRole } | null {
-  const trimmed = address.trim().toLowerCase();
-  const exact = roleById(trimmed);
-  // A bare id is the address of a SINGLETON only. Letting `reviewer` stand
-  // for `reviewer-1` would give one member two spellings.
-  if (exact) return exact.repeatable ? null : { role: exact };
+export function roleOfSeat(seat: TeamSeat): { role: TeamRole } | null {
+  const address = seat.address.trim().toLowerCase();
   // Any character before the dash, line breaks too, as Rust reads it.
-  const numbered = /^(.+)-(\d+)$/s.exec(trimmed);
-  if (!numbered) return null;
-  const role = roleById(numbered[1]);
-  if (!role || !role.repeatable) return null;
+  const numbered = /^(.+)-(\d+)$/s.exec(address);
+  const id = seat.roleId !== null ? seat.roleId.trim().toLowerCase() : numbered ? numbered[1].trim() : address;
+  const role = roleById(id);
+  if (!role || role.repeatable !== (numbered !== null)) return null;
+  const head = address === headAddress();
+  if ((role.standing === "leads") !== head) return null;
+  if (seat.roleId !== null && !head) return null;
   return { role };
+}
+
+/** The role an address names on its own — a seat with no role beside it. */
+export function parseRoleAddress(address: string): { role: TeamRole } | null {
+  return roleOfSeat({ address, roleId: null });
 }

@@ -5,7 +5,7 @@
  * addresses; every door that meets one says it through these, so a refusal
  * reads the same whichever door it came through.
  */
-import { leadRole, peerRole, type ReassignRefusal } from "../domain/mail";
+import { headAddress, peerRole, type ReassignRefusal } from "../domain/mail";
 import type { RoleRefusal } from "../ipc/generated/roles/RoleRefusal";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
 import type { RosterProblem } from "../ipc/generated/roles/RosterProblem";
@@ -40,7 +40,7 @@ export function roleRefusalWords(why: RoleRefused["kind"], role: string, open?: 
 export function rosterProblemWords(problem: RosterProblem): string {
   switch (problem.kind) {
     case "twoHeads":
-      return `a team has one head, at ${leadRole().id} — two members would sit there`;
+      return `a team has one head, at ${headAddress()} — two members would sit there`;
     case "repeated":
       return `two members share the role "${problem.address}" — a role is an address, so it has to be unique`;
     case "unknown":
@@ -48,7 +48,7 @@ export function rosterProblemWords(problem: RosterProblem): string {
     case "mixed":
       return `a team is either led or flat: ${peerRole().id}s stand only with ${peerRole().id}s`;
     case "leaderless":
-      return `a team needs one ${leadRole().id} — it is the member that hands out the work`;
+      return `a team needs one ${headAddress()} — it is the member that hands out the work`;
   }
 }
 

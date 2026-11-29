@@ -110,14 +110,14 @@ describe("TeamSessions — an empty team's sessions list", () => {
     expect(hint().className).toContain("team-sessions__hint--error");
   });
 
-  it("continues under the address the pick takes, resumed or forked", () => {
+  it("shows the address the pick takes, and continues asking for the role, resumed or forked", () => {
     pick(present(roleById("peer"), "the role \"peer\"").label);
     expect(hint().textContent).toContain("peer-1");
     resume(record);
     fork(record);
     expect(onContinue.mock.calls).toEqual([
-      ["resume", record, "peer-1"],
-      ["fork", record, "peer-1"],
+      ["resume", record, "peer"],
+      ["fork", record, "peer"],
     ]);
   });
 

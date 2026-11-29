@@ -28,4 +28,9 @@ briefOwed: boolean,
  * The roles a team with nobody on it takes, with the address each
  * would take: a fact of the catalog alone.
  */
-openToNew: Array<OpenRole>, };
+openToNew: Array<OpenRole>, 
+/**
+ * The address of a team's head, whichever role holds the place — what
+ * the page says for it, and reads a seat at.
+ */
+head: string, };

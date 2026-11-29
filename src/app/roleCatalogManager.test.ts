@@ -27,7 +27,7 @@ const withDocs: RoleCatalog = {
   roles: [...shipped.roles, { id: "docs", label: "Docs", summary: "writes", charter: ["You WRITE."], repeatable: true, standing: "reports", grants: [], origin: "own", stored: true }],
 };
 
-afterEach(() => configureRoleCatalog(shipped.roles));
+afterEach(() => configureRoleCatalog(shipped.roles, shipped.head));
 
 describe("createRoleCatalogManager", () => {
   it("is ready only once the first catalog is in", async () => {

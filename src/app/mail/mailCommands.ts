@@ -31,9 +31,9 @@ import type { WriteSource } from "../../domain/lifecycle";
 import {
   SENDABLE_KINDS,
   WHEN_MAIL_LANDS,
+  headAddress,
   isMessageId,
   kindGuidance,
-  leadRole,
   resolveMailRecipient,
   resolveMailTarget,
   senderAddress,
@@ -254,6 +254,7 @@ export function registerMailCommands(
         if (typeof body !== "string") throw new Error("body must be a string");
         const result = deps.mail.send({
           from: speaking,
+          roleId: pane.team.roleId,
           toPaneId: resolved.value.id,
           kind,
           body,
@@ -502,6 +503,6 @@ function refusalText(refusal: SendRefusal): string {
       // role has a lead to ask, a peer's team has nobody who assigns at all.
       return refusal.sender === "peer"
         ? "this team is flat: nobody assigns work here — say it as a question or a note"
-        : `only ${leadRole().id} hands out work on a team — send a question or a note instead, or ask ${leadRole().id} to assign it`;
+        : `only ${headAddress()} hands out work on a team — send a question or a note instead, or ask ${headAddress()} to assign it`;
   }
 }
