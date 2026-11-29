@@ -4,6 +4,7 @@
  * and what an open editor offers. Read off the catalog Rust tells the page —
  * nothing here judges a role.
  */
+import type { Capability } from "../ipc/generated/roles/Capability";
 import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
 import type { Place } from "../ipc/generated/roles/Place";
 import type { Role } from "../ipc/generated/roles/Role";
@@ -20,6 +21,9 @@ export interface RoleDraft {
   charter: string;
   /** Where its holders sit: picked for a new role, its own for one made. */
   place: Place;
+  /** The powers ticked — none to start with, for a new role; null for a
+   * built-in, whose powers are the deck's and never sent. */
+  grants: Capability[] | null;
 }
 
 /** What the Team roles page says around its fields. */
@@ -29,27 +33,30 @@ export const ROLE_FORM_WORDS = {
   summary: "One line the OTHER members see in their roster, beside this role's address.",
   charter: "Told to the role's HOLDER, a paragraph per line. Say what it does not do as well — that is the half an agent invents when it is not said.",
   place: "Where its holders sit",
+  grants: "What its holder may do",
 } as const;
 
 /** What is open in the editor: a role of the catalog, or a new one. */
 export type RoleSelection = { kind: "edit"; id: string } | { kind: "create" };
 
-/** A new role's draft before anything is typed. */
-export const FRESH_DRAFT: RoleDraft = { label: "", summary: "", charter: "", place: FRESH_PLACE };
+/** A new role's draft before anything is typed: no power ticked — the
+ * least a role can be, with the boxes in front of the person. */
+export const FRESH_DRAFT: RoleDraft = { label: "", summary: "", charter: "", place: FRESH_PLACE, grants: [] };
 
-/** The draft `role` opens on: its current texts and its place. */
+/** The draft `role` opens on: its current texts, its place, and the powers
+ * it grants — the person's to change only on a role of their own. */
 export function draftOf(role: Role): RoleDraft {
-  return { label: role.label, summary: role.summary, charter: role.charter.join("\n"), place: placeOf(role) };
+  return { label: role.label, summary: role.summary, charter: role.charter.join("\n"), place: placeOf(role), grants: role.origin === "own" ? [...role.grants] : null };
 }
 
-/** The change the draft asks: a new role at the place picked, or new texts
- * for the open one — whose place and grants stay what they are. The form
- * offers no powers to tick, so a role made here grants none. */
+/** The change the draft asks: a new role at the place picked, granting what
+ * is ticked; or new texts for the open one, and for a role of one's own the
+ * powers ticked — its place stays where it is. */
 export function roleChangeOf(selection: RoleSelection, draft: RoleDraft): ChangeForm {
   const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
   return selection.kind === "create"
-    ? { kind: "create", ...texts, shape: { place: draft.place, grants: [] } }
-    : { kind: "edit", id: selection.id, ...texts, grants: null };
+    ? { kind: "create", ...texts, shape: { place: draft.place, grants: draft.grants ?? [] } }
+    : { kind: "edit", id: selection.id, ...texts, grants: draft.grants };
 }
 
 export interface TeamRoleRow {

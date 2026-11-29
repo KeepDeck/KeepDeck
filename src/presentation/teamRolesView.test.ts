@@ -96,16 +96,20 @@ describe("roleEditorView", () => {
 });
 
 describe("the role editor's draft", () => {
-  it("opens a role on its texts and its place, and a new one on a place of its own under the lead", () => {
-    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer" };
-    expect(draftOf(deep)).toEqual({ label: "Docs", summary: deep.summary, charter: deep.charter.join("\n"), place: { kind: "implements", pseudonym: "reviewer" } });
+  it("opens a role on its texts, its place and its powers, and a new one on a place of its own under the lead, granting nothing", () => {
+    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"] };
+    expect(draftOf(deep)).toEqual({ label: "Docs", summary: deep.summary, charter: deep.charter.join("\n"), place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] });
     expect(draftOf(docs).place).toEqual({ kind: "declares", standing: "reports", repeatable: true });
-    expect(FRESH_DRAFT).toEqual({ label: "", summary: "", charter: "", place: { kind: "declares", standing: "reports", repeatable: true } });
+    // A built-in's powers are the deck's: the draft holds none to send.
+    expect(draftOf(role("lead")).grants).toBeNull();
+    expect(FRESH_DRAFT).toEqual({ label: "", summary: "", charter: "", place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] });
   });
 
-  it("asks a new role at the place picked, granting nothing, and an edit for texts alone", () => {
-    const draft = { label: "Deep Reviewer", summary: "reads", charter: "You READ.", place: { kind: "implements", pseudonym: "reviewer" } } as const;
-    expect(roleChangeOf({ kind: "create" }, draft)).toEqual({ kind: "create", label: "Deep Reviewer", summary: "reads", charter: "You READ.", shape: { place: draft.place, grants: [] } });
-    expect(roleChangeOf({ kind: "edit", id: "deep-reviewer" }, draft)).toEqual({ kind: "edit", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads", charter: "You READ.", grants: null });
+  it("asks a new role at the place picked, granting what is ticked; an own role's edit with its powers; a built-in's with none", () => {
+    const draft = { label: "Deep Reviewer", summary: "reads", charter: "You READ.", place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] } as const;
+    const ticked = { ...draft, grants: [...draft.grants] };
+    expect(roleChangeOf({ kind: "create" }, ticked)).toEqual({ kind: "create", label: "Deep Reviewer", summary: "reads", charter: "You READ.", shape: { place: draft.place, grants: ["manageBoard"] } });
+    expect(roleChangeOf({ kind: "edit", id: "deep-reviewer" }, ticked)).toEqual({ kind: "edit", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads", charter: "You READ.", grants: ["manageBoard"] });
+    expect(roleChangeOf({ kind: "edit", id: "lead" }, { ...draft, grants: null })).toMatchObject({ kind: "edit", grants: null });
   });
 });

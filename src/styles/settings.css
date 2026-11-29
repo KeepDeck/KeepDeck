@@ -578,6 +578,23 @@
   cursor: pointer;
 }
 
+/* One box per power, each its own line: a list the person reads down. */
+.roles__grants {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.roles__grant {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-2);
+  cursor: pointer;
+}
+
 .roles__error {
   margin-top: 0;
 }
