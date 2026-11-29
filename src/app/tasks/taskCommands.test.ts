@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createCommandRegistry, type CommandArgs, type CommandSource, type RawArgs } from "../../domain/commands";
 import type { WriteSource } from "../../domain/lifecycle";
 import { configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
-import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
 import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
@@ -71,10 +71,10 @@ const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "
 });
 
 interface Calls {
-  reads: { source: WriteSource; asker: BoardAsker; team: string | null; read: AgentRead }[];
+  reads: { source: WriteSource; asker: Asker; team: string | null; read: AgentRead }[];
   finds: TaskSearch[];
   findTeams: (string | null)[];
-  intents: { source: WriteSource; asker: BoardAsker; roster: string[]; op: Op }[];
+  intents: { source: WriteSource; asker: Asker; roster: string[]; op: Op }[];
 }
 
 function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<never>; intent?: (op: Op) => Asked } = {}) {

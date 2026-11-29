@@ -5,6 +5,7 @@
 use std::sync::Mutex;
 
 use keepdeck_lifecycle::domain::command::Owner;
+use keepdeck_roles::domain::roster::Seat;
 use keepdeck_tasks::domain::read::Filters;
 use keepdeck_tasks::infrastructure::board::publisher::BoardStage;
 
@@ -162,7 +163,7 @@ async fn an_agent_runs_its_board_as_far_as_the_role_on_its_seat_grants() {
     let runs = |seat: Seat| {
         let roles = &roles;
         async move {
-            match (BoardAsker::Agent { seat: seat.clone(), team_id: "team-1".into() }).actor(roles).await {
+            match (Asker::Agent { seat: seat.clone(), team_id: "team-1".into() }).actor(roles).await {
                 Actor::Agent { role, team_id, manages_board } => {
                     assert_eq!((role.as_str(), team_id.as_str()), (seat.address.as_str(), "team-1"), "the address as the deck holds it");
                     manages_board
@@ -178,14 +179,5 @@ async fn an_agent_runs_its_board_as_far_as_the_role_on_its_seat_grants() {
     assert!(!runs(beside("lead", "boss")).await, "a head of one's own that grants nothing");
     assert!(runs(Seat::at(" Docs-3 ")).await, "a working role of one's own that grants it, typed loosely");
     assert!(!runs(beside("lead", "gone")).await, "a head whose role the catalog lost");
-    assert_eq!(BoardAsker::User.actor(&roles).await, Actor::User);
-}
-
-/// What the page sends, read as the board's doors take it.
-#[test]
-fn the_page_names_the_asker_by_its_seat_and_team() {
-    let agent: BoardAsker = serde_json::from_value(serde_json::json!({ "kind": "agent", "seat": { "address": "lead", "roleId": "chief" }, "teamId": "team-1" })).unwrap();
-    assert_eq!(agent, BoardAsker::Agent { seat: Seat { address: "lead".into(), role_id: Some("chief".into()) }, team_id: "team-1".into() });
-    assert_eq!(serde_json::from_value::<BoardAsker>(serde_json::json!({ "kind": "user" })).unwrap(), BoardAsker::User);
-    assert!(serde_json::from_value::<BoardAsker>(serde_json::json!({ "kind": "agent", "role": "lead", "standing": "leads", "teamId": "team-1" })).is_err(), "a standing is no longer the page's to say");
+    assert_eq!(Asker::User.actor(&roles).await, Actor::User);
 }

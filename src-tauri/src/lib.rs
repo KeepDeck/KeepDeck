@@ -1,5 +1,6 @@
 mod agents;
 mod apps;
+mod asker;
 mod app_updater;
 mod artifacts;
 mod bridge;

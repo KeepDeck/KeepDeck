@@ -24,9 +24,6 @@ pub use store::TasksStore;
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_roles::domain::role::Capability;
-use keepdeck_roles::domain::roster::Seat;
-use serde::Deserialize;
-use ts_rs::TS;
 use keepdeck_tasks::domain::machine::Op;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
@@ -40,6 +37,7 @@ use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
 use keepdeck_tasks::infrastructure::store::{StoreError, StoreStatus};
 use tokio::sync::watch;
 
+use crate::asker::Asker;
 use crate::forgotten::{Gate, Source};
 use crate::roles::RolesState;
 
@@ -213,27 +211,14 @@ pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Resu
     state.open(&workspace).await
 }
 
-/// Who asks a board, as the page names it: the person, or an agent by its
-/// seat on its team. What an agent may do is the role catalog's to say,
-/// never the page's: the page tells where the agent sits, and the glue asks
-/// the catalog what the role there grants.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-#[ts(export, export_to = "shell/")]
-pub enum BoardAsker {
-    User,
-    #[serde(rename_all = "camelCase")]
-    Agent { seat: Seat, team_id: String },
-}
-
-impl BoardAsker {
+impl Asker {
     /// The actor the board judges: the agent's address exactly as the deck
     /// holds it — an assignee is matched against it — and whether the role
     /// on its seat runs the board, as the catalog stands now.
     async fn actor(self, roles: &RolesState) -> Actor {
         match self {
-            BoardAsker::User => Actor::User,
-            BoardAsker::Agent { seat, team_id } => {
+            Asker::User => Actor::User,
+            Asker::Agent { seat, team_id } => {
                 let manages_board = crate::roles::grants_of(roles, &seat).await.may(Capability::ManageBoard);
                 Actor::Agent { role: seat.address, team_id, manages_board }
             }
@@ -251,7 +236,7 @@ pub async fn tasks_intent(
     gate: State<'_, Gate>,
     roles: State<'_, RolesState>,
     source: Source,
-    asker: BoardAsker,
+    asker: Asker,
     roster: Vec<String>,
     op: Op,
 ) -> Result<Asked, String> {
@@ -266,7 +251,7 @@ pub async fn tasks_read(
     gate: State<'_, Gate>,
     roles: State<'_, RolesState>,
     source: Source,
-    asker: BoardAsker,
+    asker: Asker,
     team: Option<String>,
     read: AgentRead,
 ) -> Result<Answered<AgentAnswer>, NotRead> {
@@ -281,7 +266,7 @@ pub async fn tasks_find(
     gate: State<'_, Gate>,
     roles: State<'_, RolesState>,
     source: Source,
-    asker: BoardAsker,
+    asker: Asker,
     team: Option<String>,
     search: TaskSearch,
 ) -> Result<Answered<Vec<Hit>>, NotRead> {

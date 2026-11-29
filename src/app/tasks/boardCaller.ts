@@ -1,6 +1,6 @@
 /**
  * Who asks a board, as its doors take it: the writer as the app knows it
- * (`WriteSource`), who asks (`BoardAsker`), and the roster of the team the
+ * (`WriteSource`), who asks (`Asker`), and the roster of the team the
  * ask is about. This is the one builder, for the person's page and the
  * agents' commands alike. It reads the deck and decides nothing: an agent
  * is named by its seat, and what the role there may do on the board is the
@@ -9,11 +9,11 @@
 import { findWorkspaceOfPane, membersOf, teamOfPane, type Pane, type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import { seatOf } from "../../domain/mail";
-import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 
 export interface BoardCaller {
   source: WriteSource;
-  asker: BoardAsker;
+  asker: Asker;
   /** The roles on the team the ask is about, in deck order. */
   roster: string[];
 }

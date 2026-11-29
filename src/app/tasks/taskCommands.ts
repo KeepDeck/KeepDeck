@@ -37,7 +37,7 @@ import { listed } from "../../domain/listed";
 import type { WriteSource } from "../../domain/lifecycle";
 import { formatAddress, holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
-import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
 import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
@@ -78,12 +78,12 @@ import { isOneOf } from "../../domain/json";
 export interface AgentDoors {
   /** A read of `team`'s board — the caller's own for null; refused with a
    * `NotRead`. */
-  read(source: WriteSource, asker: BoardAsker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
+  read(source: WriteSource, asker: Asker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
   /** A search of `team`'s tasks — the caller's own for null; refused with
    * a `NotRead`. */
-  find(source: WriteSource, asker: BoardAsker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
+  find(source: WriteSource, asker: Asker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
   /** An intent, decided by the board of `source`'s workspace. */
-  intent(source: WriteSource, asker: BoardAsker, roster: string[], op: Op): Promise<Asked>;
+  intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
 }
 
 export interface TaskCommandDeps {
@@ -101,7 +101,7 @@ interface Caller {
   workspace: Workspace;
   team: Team;
   source: WriteSource;
-  asker: BoardAsker;
+  asker: Asker;
   roster: string[];
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import type { WriteSource } from "../../domain/lifecycle";
-import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import { tasksIntent, tasksOpen } from "../../ipc/tasks";
@@ -78,7 +78,7 @@ describe("the boards' feed, on the host", () => {
 
     // The person makes a task.
     const person: WriteSource = { workspace: ws.id };
-    const user: BoardAsker = { kind: "user" };
+    const user: Asker = { kind: "user" };
     const make: Op = { kind: "create", task: { teamId, title: "Write the brief" }, uid: "uid-brief" };
     applied(await tasksIntent(person, user, [], make));
     deck = await reloaded(host(), ws.id, page(), "the person's task, saved", (view) => tasks(view).length === 1 && saved(view));
@@ -88,7 +88,7 @@ describe("the boards' feed, on the host", () => {
     // The team's lead comments on it, from its pane.
     const agent: WriteSource = { workspace: ws.id, team: teamId, pane: lead };
     const held = deck.pane(lead).team;
-    const leads: BoardAsker = { kind: "agent", seat: { address: held.role, roleId: held.roleId }, teamId };
+    const leads: Asker = { kind: "agent", seat: { address: held.role, roleId: held.roleId }, teamId };
     const comment: Op = { kind: "change", id: made.head.id, changes: [{ kind: "comment", body: "On it." }] };
     applied(await tasksIntent(agent, leads, ["lead"], comment));
     deck = await reloaded(host(), ws.id, page(), "the agent's comment, saved", (view) => tasks(view)[0]?.head.updated !== made.head.updated && saved(view));

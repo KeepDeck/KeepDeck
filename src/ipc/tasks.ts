@@ -2,7 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { WriteSource } from "../domain/lifecycle";
 import { taggedAs } from "./codes";
 import { sourceWire } from "./writeSource";
-import type { BoardAsker } from "./generated/shell/BoardAsker";
+import type { Asker } from "./generated/shell/Asker";
 import type { AgentAnswer } from "./generated/tasks/AgentAnswer";
 import type { AgentRead } from "./generated/tasks/AgentRead";
 import type { Answered } from "./generated/tasks/Answered";
@@ -81,19 +81,19 @@ export function tasksOpen(workspace: string): Promise<number> {
 /** What `asker`, of the team's `roster`, asks of the board of `source`'s
  * workspace — `source` the writer as the app knows it. Never refused: every
  * answer is an `Asked`. */
-export function tasksIntent(source: WriteSource, asker: BoardAsker, roster: string[], op: Op): Promise<Asked> {
+export function tasksIntent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked> {
   return invoke<Asked>("tasks_intent", { source: sourceWire(source), asker, roster, op });
 }
 
 /** What an agent reads of `team`'s tasks — its own team's for null.
  * Refused with a `NotRead`. */
-export function tasksRead(source: WriteSource, asker: BoardAsker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>> {
+export function tasksRead(source: WriteSource, asker: Asker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>> {
   return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), asker, team, read });
 }
 
 /** An agent's search of `team`'s tasks — its own team's for null. Refused
  * with a `NotRead`. */
-export function tasksFind(source: WriteSource, asker: BoardAsker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>> {
+export function tasksFind(source: WriteSource, asker: Asker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>> {
   return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, team, search });
 }
 
