@@ -182,7 +182,7 @@ export function registerMailCommands(
           // teammate can be sure of, while the briefing taught roles — so
           // the two surfaces an agent reads disagreed about how to answer.
           description:
-            "Recipient's address: a teammate's role (lead, impl-1); a member of another team as role@<team id> (impl-1@team-3f9a1c20) — the form a message from that team shows as `from.address`, so a reply copies it. A team id reaches another workspace as well; workspace.list shows every team's id. Inside your own workspace a team's name also works (impl-1@web)",
+            "Recipient's address: a teammate's, as your briefing lists it (lead, impl-1, reviewer-2) — a role's name is not one; a member of another team as <address>@<team id> (impl-1@team-3f9a1c20) — the form a message from that team shows as `from.address`, so a reply copies it. A team id reaches another workspace as well; workspace.list shows every team's id. Inside your own workspace a team's name also works (impl-1@web)",
         },
         {
           name: "kind",
@@ -214,10 +214,10 @@ export function registerMailCommands(
         // projects, the user's case). No consent gate: the user ruled one
         // needless. See `resolveMailRecipient`.
         const { workspace, pane } = callerWorkspace(deps, from);
-        // Stamp the ROLE the sender answers to, and the TEAM it answers on.
-        // The receiver replies to whatever it is shown as the sender, so
+        // Stamp the ADDRESS the sender answers to, and the TEAM it answers
+        // on. The receiver replies to whatever it is shown as the sender, so
         // showing anything that is not an address is showing it a dead end
-        // — and a bare role is an address only inside the sender's own team,
+        // — and a bare address reaches only inside the sender's own team,
         // so the team rides along for a receiver on another one.
         const standing = teamOf(workspace, pane);
         const speaking: MailSender = { ...from, role: standing.role, team: { id: standing.id } };
@@ -414,7 +414,7 @@ export function registerMailCommands(
        * the team AS IT WILL BE: everyone on it, this member under what it was
        * asked to become.
        *
-       * The team is the CALLER'S own. A role is an address inside one team,
+       * The team is the CALLER'S own. An address is one member inside one team,
        * so the only agents whose address this may change are the caller's
        * teammates; a member of another team in the same workspace is refused
        * by name rather than quietly re-roled. Nothing here moves an agent or

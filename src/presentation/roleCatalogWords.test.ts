@@ -112,6 +112,14 @@ describe("roleCatalogWords", () => {
     }
   });
 
+  it("calls what a label makes the role's name, never its address — that is its pseudonym's", () => {
+    // A head of one's own made under "Chief" is `chief` in the catalog and
+    // sits at `lead`: every sentence about what the label makes says name.
+    const problems: IdProblem[] = ["notAnAddress", "tooLong", "numberedTail", "reserved"];
+    const said = [NEW_ROLE_LABEL_HINT, ...problems.map((code) => roleRefusalWords({ kind: "badId", code })), roleRefusalWords({ kind: "taken" }), roleRefusalWords({ kind: "held" })];
+    for (const line of said) expect(line).not.toMatch(/address/i);
+  });
+
   it("says the label grammar the same under the field and in a refusal", () => {
     const grammar = roleRefusalWords({ kind: "badLabel" });
     expect(grammar).toBe("a label is written in Latin letters, digits, spaces and hyphens");

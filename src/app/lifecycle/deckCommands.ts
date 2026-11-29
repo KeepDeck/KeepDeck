@@ -344,7 +344,7 @@ export function createDeckCommands(
     const mine = ws?.panes.find((pane) => pane.id === caller);
     const theirs = ws?.panes.find((pane) => pane.id === target);
     if (!ws || !mine || !theirs) return gone;
-    // A role is an address inside one team: the caller's, as it stands now.
+    // An address is one member inside one team: the caller's, as it stands now.
     if (theirs.team.teamId !== mine.team.teamId) {
       return { ok: false, refusal: { kind: "elsewhere", team: teamNameOf(ws, theirs), mine: teamNameOf(ws, mine) } };
     }

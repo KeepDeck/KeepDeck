@@ -105,9 +105,12 @@ export function teamBriefing(
     ...(mine ? mine.role.charter : []),
     ...(options.board ? [boardLine(seat, mates)] : []),
     mates.length
-      ? `The rest of the KeepDeck team, addressed by role:\n${mates.map(rosterLine).join("\n")}`
+      ? `The rest of the KeepDeck team, each at the address to write to:\n${mates.map(rosterLine).join("\n")}`
       : "You are its only member so far.",
-    'Write to one with the keepdeck mail.send tool — to: "<role>", plus kind and body.',
+    // The address, never the role's name: a role of the user's own sits at
+    // a built-in's (`deep-reviewer` at `reviewer-2`), and its name reaches
+    // nobody.
+    'Write to one with the keepdeck mail.send tool — to: "<address>", plus kind and body.',
     // The briefing is the only text always in context; a tool's own
     // description is not loaded until the agent has decided the tool is
     // worth loading. So what a kind means is said here too — whole, and from
