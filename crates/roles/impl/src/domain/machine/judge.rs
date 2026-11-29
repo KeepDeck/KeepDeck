@@ -117,6 +117,11 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
         Caller::Person => None,
         Caller::Agent { role, held } => Some(Agent { grants: granted(entries, role), held }),
     };
+    // What an agent may ask is named, not what it may not: a kind of change
+    // added later is the person's until someone decides otherwise.
+    if agent.is_some() && !matches!(change, Change::Create { .. }) {
+        return Verdict::Answer(Err(Refusal::PersonOnly));
+    }
     match change {
         Change::Create { id, texts, shape } => {
             if agent.as_ref().is_some_and(|agent| !agent.grants.may(Capability::CreateRoles)) {
@@ -130,7 +135,8 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
                 return Verdict::Answer(Err(Refusal::Taken));
             }
             if let Some(agent) = &agent {
-                if agent.held.contains(&id) {
+                // In any spelling, as `Taken` is judged: an id is an address.
+                if agent.held.iter().any(|held| held.eq_ignore_ascii_case(&id)) {
                     return Verdict::Answer(Err(Refusal::Held));
                 }
                 if !agent.grants.cover(&shape.grants) {
@@ -139,7 +145,6 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             }
             put(id, texts, Some(shape))
         }
-        Change::Edit { .. } | Change::Remove { .. } if agent.is_some() => Verdict::Answer(Err(Refusal::PersonOnly)),
         Change::Edit { id, texts, shape } => {
             let id = address(id);
             if let Some(file) = entries.keys().find(|held| **held != id && held.eq_ignore_ascii_case(&id)) {

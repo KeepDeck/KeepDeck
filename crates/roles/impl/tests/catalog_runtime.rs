@@ -162,6 +162,9 @@ async fn an_ask_is_judged_as_the_caller_it_names() {
     let worker = Caller::Agent { role: "impl".into(), held: Default::default() };
     assert_eq!(catalog.ask(worker, create("docs")).await, Asked::Refused { refusal: Refusal::MayNotCreate });
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed], "nothing is written");
+    // What the deck's panes hold reaches the judge too.
+    let holding = Caller::Agent { role: "lead".into(), held: ["board".to_string()].into_iter().collect() };
+    assert_eq!(catalog.ask(holding, create("board")).await, Asked::Refused { refusal: Refusal::Held });
     // A lead's seat may make one, granting what it asks.
     let lead = Caller::Agent { role: "lead".into(), held: Default::default() };
     let shape = Shape { grants: [Capability::ManageBoard].into_iter().collect(), ..Shape::DEFAULT };

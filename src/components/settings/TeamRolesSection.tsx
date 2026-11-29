@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
 import { leadRole, peerRole } from "../../domain/mail";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
-import type { Grants } from "../../ipc/generated/roles/Grants";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
 import { roleEditorView, teamRolesView } from "../../presentation/teamRolesView";
@@ -21,7 +20,6 @@ interface RoleDraft {
   charter: string;
   repeatable: boolean;
   standing: "reports" | "peer";
-  grants: Grants;
 }
 
 type Selection = { kind: "edit"; id: string } | { kind: "create" };
@@ -33,7 +31,6 @@ const draftOf = (role: Role): RoleDraft => ({
   charter: role.charter.join("\n"),
   repeatable: role.repeatable,
   standing: role.standing === "peer" ? "peer" : "reports",
-  grants: role.grants,
 });
 
 const FRESH: RoleDraft = {
@@ -43,15 +40,15 @@ const FRESH: RoleDraft = {
   charter: "",
   repeatable: true,
   standing: "reports",
-  grants: [],
 };
 
 /** The change the draft asks: a new role, or new texts for the open one —
- * whose standing and repeatability stay what they are. */
+ * whose standing, repeatability and grants stay what they are. The form
+ * offers no powers to tick, so a role made here grants none. */
 function changeOf(selection: Selection, draft: RoleDraft): ChangeForm {
   const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
   return selection.kind === "create"
-    ? { kind: "create", id: draft.id, ...texts, shape: { repeatable: draft.repeatable, standing: draft.standing, grants: draft.grants } }
+    ? { kind: "create", id: draft.id, ...texts, shape: { repeatable: draft.repeatable, standing: draft.standing, grants: [] } }
     : { kind: "edit", id: selection.id, ...texts, shape: null };
 }
 

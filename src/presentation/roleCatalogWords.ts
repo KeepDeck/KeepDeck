@@ -7,6 +7,7 @@
  * can fix the file.
  */
 import type { Asked } from "../ipc/generated/roles/Asked";
+import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { FolderFault } from "../ipc/generated/roles/FolderFault";
 import type { IdProblem } from "../ipc/generated/roles/IdProblem";
@@ -31,6 +32,16 @@ export function idProblemWords(problem: IdProblem): string {
       return "that id is a word the deck reads as something other than a role";
   }
 }
+
+/** What each power lets its holder do, keyed by the name a role file
+ * spells it with — every power, since the type demands each. */
+export const CAPABILITY_WORDS: Record<Capability, string> = {
+  assignWork: "hands out work as mail tasks",
+  manageRoster: "changes the roles on its own team",
+  createRoles: "makes new roles",
+  spawnAgents: "starts agents onto a team",
+  manageBoard: "runs the team's board",
+};
 
 function folderFaultWords(fault: FolderFault): string {
   switch (fault.kind) {
@@ -74,7 +85,9 @@ function faultWords(fault: Fault): string {
     case "badStanding":
       return 'standing can be "reports" or "peer" — a team\'s lead stays the built-in one';
     case "badGrants":
-      return "grants must be a list of the names of powers this KeepDeck knows";
+      return `grants must be a list of these names: ${Object.entries(CAPABILITY_WORDS)
+        .map(([name, does]) => `"${name}" (${does})`)
+        .join(", ")}`;
     case "badTexts":
       return textProblemWords(fault.code);
   }

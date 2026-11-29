@@ -414,22 +414,28 @@ fn holding_docs(role: &str) -> Caller {
 fn an_agent_does_not_make_a_role_again_under_an_id_a_pane_holds() {
     let state = known(&[]);
     refused_by(&state, holding_docs("lead"), create(" Docs "), Refusal::Held);
+    let spelled = Caller::Agent { role: "lead".into(), held: ["Docs".to_string()].into_iter().collect() };
+    refused_by(&state, spelled, create("docs"), Refusal::Held);
     let (person, _) = step(&state, ask(R1, create("docs")));
     assert!(matches!(written(&person), Write::Put { id, .. } if id == "docs"), "the person may");
 }
 
 #[test]
 fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
+    // Each ask fails the check it is refused for AND the one after it, so
+    // two neighbours swapped turn it red: `impl-2` is a bad id with a file
+    // under it, `maker` a role that stands and that a pane holds.
     let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
-    let state = known(&[own("maker", maker)]);
+    let state = known(&[own("maker", maker), file("impl-2", "not json")]);
+    let by = |role: &str| Caller::Agent { role: role.into(), held: ["docs".to_string(), "maker".to_string()].into_iter().collect() };
     let blank = |id: &str, capabilities: &[Capability]| Change::Create { id: id.into(), texts: texts(" "), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } };
     let beyond = [Capability::SpawnAgents];
-    refused_by(&state, holding_docs("impl"), blank("impl-2", &beyond), Refusal::MayNotCreate);
-    refused_by(&state, holding_docs("maker"), blank("impl-2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
-    refused_by(&state, holding_docs("maker"), blank("maker", &beyond), Refusal::Taken);
-    refused_by(&state, holding_docs("maker"), blank("docs", &beyond), Refusal::Held);
-    refused_by(&state, holding_docs("maker"), blank("zeta", &beyond), Refusal::BeyondOwn);
-    refused_by(&state, holding_docs("maker"), blank("zeta", &[]), Refusal::BadTexts(TextProblem::NoLabel));
+    refused_by(&state, by("impl"), blank("impl-2", &beyond), Refusal::MayNotCreate);
+    refused_by(&state, by("maker"), blank("impl-2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
+    refused_by(&state, by("maker"), blank("maker", &beyond), Refusal::Taken);
+    refused_by(&state, by("maker"), blank("docs", &beyond), Refusal::Held);
+    refused_by(&state, by("maker"), blank("zeta", &beyond), Refusal::BeyondOwn);
+    refused_by(&state, by("maker"), blank("zeta", &[]), Refusal::BadTexts(TextProblem::NoLabel));
 }
 
 #[test]

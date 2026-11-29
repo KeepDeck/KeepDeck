@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Asked } from "../ipc/generated/roles/Asked";
+import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
 import { idProblemWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
@@ -62,6 +63,12 @@ describe("roleCatalogWords", () => {
     expect(roleRefusalWords({ kind: "otherSpelling", code: { file: "Lead" } })).toContain('"Lead"');
     expect(roleRefusalWords({ kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } })).toContain("disk full");
     expect(roleRefusalWords({ kind: "writeFailed", code: { fault: { kind: "noAnswer" } } })).toContain("no answer");
+  });
+
+  it("names every power a file may grant, as the file spells it", () => {
+    const said = roleProblemWords({ kind: "unreadable", id: "pm", fault: { kind: "badGrants" } });
+    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    for (const name of every) expect(said).toContain(`"${name}"`);
   });
 
   it("words a refused id and texts as the file would be", () => {

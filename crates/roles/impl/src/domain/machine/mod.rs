@@ -92,7 +92,8 @@ pub enum Caller {
     Person,
     /// An agent: by the id of the role its seat holds — what that role
     /// grants is the catalog's to say, and a role the catalog has not
-    /// grants nothing — and the roles the deck's panes hold, by id.
+    /// grants nothing — and the roles the deck's panes hold, by id, never
+    /// by address: the holder of `docs-2` holds `docs`.
     Agent { role: String, held: BTreeSet<String> },
 }
 
