@@ -21,7 +21,7 @@ function refusedWords(why: RoleRefused["kind"], role: string, problem?: RosterPr
     case "misfit":
       return problem
         ? `role "${role}" does not fit that team — ${rosterProblemWords(problem)}`
-        : `role "${role}" does not fit that team — a team is led (one lead, the working roles under it) or flat (peers only)`;
+        : `role "${role}" does not fit that team — a team is led (one head, the working roles under it) or flat (peers only)`;
   }
 }
 

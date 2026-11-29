@@ -23,7 +23,9 @@ describe("rosterWords", () => {
   it("says a misfit's cause when it is known, and the shape of a team when it is not", () => {
     const lost: RosterProblem = { kind: "unknown", name: "chief" };
     expect(roleRefusalWords("misfit", "impl-1", undefined, lost)).toBe(`role "impl-1" does not fit that team — ${rosterProblemWords(lost)}`);
-    expect(roleRefusalWords("misfit", "impl-1")).toContain("a team is led");
+    // A head, not the built-in: the role on the head's place may be the
+    // person's own.
+    expect(roleRefusalWords("misfit", "impl-1")).toContain("a team is led (one head, the working roles under it) or flat (peers only)");
   });
 
   it("says what the team is open to instead, or that nothing can join it", () => {
