@@ -11,8 +11,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use crate::skills::require_safe;
-use keepdeck_fs::write_atomic;
+use keepdeck_fs::{require_safe, write_atomic};
 
 /// One stored role on the wire: the id its file NAME carries — so a record
 /// cannot disagree with its own address — and the raw JSON content, parsed
@@ -45,12 +44,12 @@ pub fn roles_delete(id: String) -> Result<(), String> {
 }
 
 fn save(root: &Path, id: &str, content: &str) -> Result<(), String> {
-    require_safe(id, "role id")?;
+    require_safe(id, "role id").map_err(|e| e.to_string())?;
     write_atomic(&root.join(format!("{id}.json")), content.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn delete(root: &Path, id: &str) -> Result<(), String> {
-    require_safe(id, "role id")?;
+    require_safe(id, "role id").map_err(|e| e.to_string())?;
     match fs::remove_file(root.join(format!("{id}.json"))) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),

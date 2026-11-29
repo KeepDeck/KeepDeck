@@ -26,28 +26,16 @@ pub struct SkillDto {
     pub name: String,
     pub content: String,
 }
-use keepdeck_fs::write_atomic;
+use keepdeck_fs::{require_safe, write_atomic};
 
 pub(crate) const SKILL_FILE: &str = "SKILL.md";
-
-/// Path-segment safety, judged by the ONE shared wall (`keepdeck_fs`) —
-/// skill names, workspace ids and role ids (via the `skills` re-export)
-/// ride the same rule the artifacts store rides; this wrapper keeps the
-/// library's error wording.
-pub(crate) fn require_safe(segment: &str, what: &str) -> Result<(), String> {
-    if keepdeck_fs::is_safe_segment(segment) {
-        Ok(())
-    } else {
-        Err(format!("unsafe {what}: {segment:?}"))
-    }
-}
 
 /// The library directory a scope stores its skills in.
 pub(super) fn scope_dir(root: &Path, scope: &str, ws_id: Option<&str>) -> Result<PathBuf, String> {
     match (scope, ws_id) {
         ("global", None) => Ok(root.join("library").join("global")),
         ("workspace", Some(ws)) => {
-            require_safe(ws, "workspace id")?;
+            require_safe(ws, "workspace id").map_err(|e| e.to_string())?;
             Ok(root.join("library").join("ws").join(ws))
         }
         _ => Err(format!("invalid scope: {scope:?} (wsId {ws_id:?})")),

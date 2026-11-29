@@ -1,12 +1,14 @@
 //! One home for the filesystem rules KeepDeck's features share: the
-//! path-segment safety wall (skill names, workspace ids — one plain
-//! directory name, no traversal), the sorted-subdirectory listing, the
-//! sweep that removes directories and says which stayed, and the durable
-//! atomic write. Each feature WRAPS these verdicts at its call sites,
-//! keeping its own error types — the rules themselves have exactly one
-//! owner (two byte-logic copies of the wall had already drifted apart, and
-//! three copies of the write once stood in the tree).
+//! path-segment safety wall (skill names, workspace ids, role ids — one
+//! plain directory name, no traversal) and its verdict, the
+//! sorted-subdirectory listing, the sweep that removes directories and says
+//! which stayed, and the durable atomic write. Each feature maps these
+//! verdicts to its own error types at its call sites — the rules themselves
+//! have exactly one owner (two byte-logic copies of the wall had already
+//! drifted apart, three copies of the write once stood in the tree, and
+//! three copies of the verdict's wrapper did until it moved here).
 
+use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -19,6 +21,33 @@ pub fn is_safe_segment(segment: &str) -> bool {
         && segment.len() <= 64
         && segment.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         && segment.starts_with(|c: char| c.is_ascii_alphanumeric())
+}
+
+/// A segment the wall refused: what it was to name, and what it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsafeSegment {
+    /// What the segment was to name — "workspace id", "role id".
+    pub what: &'static str,
+    pub segment: String,
+}
+
+/// For a log, and for the callers whose errors are still strings.
+impl fmt::Display for UnsafeSegment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unsafe {}: {:?}", self.what, self.segment)
+    }
+}
+
+impl std::error::Error for UnsafeSegment {}
+
+/// [`is_safe_segment`] as a verdict a caller can `?`: `segment` is safe, or
+/// it is refused as the `what` it was to name.
+pub fn require_safe(segment: &str, what: &'static str) -> Result<(), UnsafeSegment> {
+    if is_safe_segment(segment) {
+        Ok(())
+    } else {
+        Err(UnsafeSegment { what, segment: segment.to_string() })
+    }
 }
 
 /// Subdirectories of `dir`, name-sorted. IO errors pass through
@@ -128,6 +157,14 @@ mod tests {
         assert!(!is_safe_segment("trav/ersal"));
         assert!(!is_safe_segment(".."));
         assert!(!is_safe_segment(&"x".repeat(65)));
+    }
+
+    #[test]
+    fn the_verdict_names_what_it_refused_and_passes_what_the_wall_passes() {
+        assert_eq!(require_safe("my-skill_2", "skill name"), Ok(()));
+        let refused = require_safe("../up", "role id").unwrap_err();
+        assert_eq!(refused, UnsafeSegment { what: "role id", segment: "../up".into() });
+        assert_eq!(refused.to_string(), r#"unsafe role id: "../up""#);
     }
 
     #[test]

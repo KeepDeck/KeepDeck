@@ -36,7 +36,6 @@ use std::sync::Mutex;
 // to staging's views or the library's wire shape lands in one file rather
 // than reaching up into this router.
 pub use library::SkillDto;
-pub(crate) use library::require_safe;
 pub use staging::{SkillsLocks, StagingAnswer};
 pub(crate) use bundled::BUNDLED;
 pub(crate) use gates::{GateKey, GateRegistry};
@@ -229,7 +228,7 @@ pub fn skills_stage(
     excluded: Vec<staging::ExcludedSource>,
 ) -> Result<StagingAnswer, String> {
     let root = skills_root()?;
-    library::require_safe(&ws_id, "workspace id")?;
+    keepdeck_fs::require_safe(&ws_id, "workspace id").map_err(|e| e.to_string())?;
     // The composition root owns the feature dependency; this command sees a
     // fresh bool from the registry and staging below stays artifacts-free.
     let claimed = gates.resolve(GateKey::Artifacts);

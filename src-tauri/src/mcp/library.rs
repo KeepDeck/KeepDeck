@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::forgotten::{Gate, Source};
-use keepdeck_fs::write_atomic_mode;
+use keepdeck_fs::{require_safe, write_atomic_mode};
 
 const SERVER_FILE_EXT: &str = "json";
 /// Owner-only from the first byte: the file may hold a token.
@@ -79,22 +79,12 @@ pub struct McpServerDto {
     pub content: String,
 }
 
-/// Path-segment safety, judged by the ONE shared wall (`keepdeck_fs`); this
-/// wrapper keeps the library's error wording.
-fn require_safe(segment: &str, what: &str) -> Result<(), String> {
-    if keepdeck_fs::is_safe_segment(segment) {
-        Ok(())
-    } else {
-        Err(format!("unsafe {what}: {segment:?}"))
-    }
-}
-
 /// The directory a scope stores its servers in.
 pub(super) fn scope_dir(root: &Path, scope: &str, ws_id: Option<&str>) -> Result<PathBuf, String> {
     match (scope, ws_id) {
         ("global", None) => Ok(root.join("global")),
         ("workspace", Some(ws)) => {
-            require_safe(ws, "workspace id")?;
+            require_safe(ws, "workspace id").map_err(|e| e.to_string())?;
             Ok(root.join("ws").join(ws))
         }
         _ => Err(format!("invalid scope: {scope:?} (wsId {ws_id:?})")),

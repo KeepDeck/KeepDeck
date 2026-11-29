@@ -44,7 +44,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use keepdeck_fs::write_atomic;
+use keepdeck_fs::{require_safe, write_atomic, UnsafeSegment};
 
 use crate::fs_claim::{claim_within, ClaimedRoot, Refused};
 use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
@@ -150,6 +150,13 @@ pub struct StoreError(pub String);
 impl StoreError {
     fn new(message: impl Into<String>) -> Self {
         StoreError(message.into())
+    }
+}
+
+/// A path segment the shared wall refused, said as the store says it.
+impl From<UnsafeSegment> for StoreError {
+    fn from(refused: UnsafeSegment) -> Self {
+        StoreError::new(refused.to_string())
     }
 }
 
@@ -671,18 +678,6 @@ fn workspaces_root(root: &Path) -> PathBuf {
 
 fn artifact_dir(root: &Path, workspace_id: &str, slug: &str) -> PathBuf {
     workspaces_root(root).join(workspace_id).join(slug)
-}
-
-/// One path-segment safety check, judged by the ONE shared wall
-/// (`keepdeck_fs`) — the skills library's rule as a CALL now, not the copy
-/// this used to be. Workspace ids arrive from the deck model, so the
-/// permissive segment rule fits them.
-fn require_safe(segment: &str, what: &str) -> StoreResult<()> {
-    if keepdeck_fs::is_safe_segment(segment) {
-        Ok(())
-    } else {
-        Err(StoreError::new(format!("unsafe {what}: {segment:?}")))
-    }
 }
 
 /// The SLUG wall — the grammar `^[a-z0-9-]{1,64}$`, and its one home.
