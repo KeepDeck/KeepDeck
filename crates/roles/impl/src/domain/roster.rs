@@ -382,9 +382,10 @@ pub fn reassign(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) ->
         None => typed(&current.address) == wanted,
     };
     if holds {
-        // Kept as it is held, spelling and all: the board and mail match it
+        // The seat itself is judged — never a new number for it — and kept
+        // as it is held, spelling and all: the board and mail match it
         // exactly.
-        return match carry(roles, others, current) {
+        return match seated(roles, others, current.clone()) {
             Admission::Admitted { .. } => Admission::Admitted { seat: current.clone() },
             refused => refused,
         };
@@ -703,6 +704,9 @@ mod tests {
         assert_eq!(reassign(&roles, &others, &Seat::at("Impl-2"), "impl"), admitted(Seat::at("Impl-2")));
         let held = Seat { address: "Lead".into(), role_id: Some("Chief".into()) };
         assert_eq!(reassign(&roles, &seats(&["impl-1"]), &held, "chief"), admitted(held.clone()));
+        // A seat another member holds too — a deck edited by hand — is not
+        // kept under a number it never had.
+        assert_eq!(why(&reassign(&roles, &seats(&["lead", "impl-2"]), &Seat::at("impl-2"), "impl")), Some((RoleRefused::Taken, "impl-2")));
     }
 
     #[test]
