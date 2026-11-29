@@ -3,11 +3,12 @@ import { MAIL_LIMITS, type MailSender } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { createMailManager } from "./mailManager";
 
-const A: MailSender = { paneId: "pane-1", workspaceId: "ws-1", label: "Agent 1" };
-const B: MailSender = { paneId: "pane-2", workspaceId: "ws-1", label: "Agent 2" };
+/** The lead of team-1 and two of its members. */
+const A: MailSender = { paneId: "pane-1", workspaceId: "ws-1", label: "Agent 1", role: "lead", team: { id: "team-1" } };
+const B: MailSender = { paneId: "pane-2", workspaceId: "ws-1", label: "Agent 2", role: "impl-1", team: { id: "team-1" } };
 /** A third pane, for the cases that are about a PAIR rather than about two
  * panes — one teammate's ask must not close another's. */
-const C: MailSender = { paneId: "pane-3", workspaceId: "ws-1", label: "Agent 3" };
+const C: MailSender = { paneId: "pane-3", workspaceId: "ws-1", label: "Agent 3", role: "impl-2", team: { id: "team-1" } };
 
 const done: PaneActivity = { state: "done", at: 1, interrupted: false };
 const approving: PaneActivity = { state: "waiting", since: 1, reason: "permission" };

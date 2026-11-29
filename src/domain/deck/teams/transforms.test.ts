@@ -51,7 +51,7 @@ describe("setMembership", () => {
     const start = base();
     const next = setMembership(start, "ws-1", "pane-1", { teamId: "team-9", role: "lead" });
     expect(next[0].teams).toBe(start[0].teams);
-    expect(teamOfPane(next[0], next[0].panes[0])).toBeUndefined();
+    expect(next[0].panes[0].team).toEqual({ teamId: "team-9", role: "lead" });
   });
 });
 
@@ -67,11 +67,15 @@ describe("mapWorkspaceTeams", () => {
     expect("teams" in emptied[0]).toBe(false);
   });
 
-  it("resolves a pane to its team, or to nothing for a dangling id", () => {
-    const ws = workspace("ws-1", [{ ...pane("pane-1"), team: { teamId: "team-9", role: "lead" } }], {
+  it("resolves a pane to its team, and calls a dangling id the broken deck it is", () => {
+    const ws = workspace("ws-1", [{ ...pane("pane-1"), team: { teamId: "team-1", role: "lead" } }], {
       teams: [{ id: "team-1", name: "api" }],
     });
-    expect(teamOfPane(ws, ws.panes[0])).toBeUndefined();
+    expect(teamOfPane(ws, ws.panes[0])).toEqual({ id: "team-1", name: "api" });
     expect(findTeamByName(ws, "API")?.id).toBe("team-1");
+    // The reader sets such a deck aside and no transition writes one, so a
+    // miss is never read as "on no team".
+    const dangling = { ...ws.panes[0], team: { teamId: "team-9", role: "lead" } };
+    expect(() => teamOfPane(ws, dangling)).toThrow("team-9");
   });
 });

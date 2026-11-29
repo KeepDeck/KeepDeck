@@ -356,7 +356,7 @@ describe("mail.inbox", () => {
         role: "lead",
         // And the team it spoke from: what a receiver on another team is
         // shown the role qualified by.
-        team: { id: "team-1", name: "api" },
+        team: { id: "team-1" },
       },
     });
     // And the READ path says the same. It did not: the message carried the

@@ -32,7 +32,7 @@ const task: Mail = {
   id: "mail-1",
   kind: "task",
   body: "stop and rebase first",
-  from: { kind: "pane", pane: { paneId: "pane-1", workspaceId: "ws-1", label: "lead" } },
+  from: { kind: "pane", pane: { paneId: "pane-1", workspaceId: "ws-1", label: "lead", role: "lead", team: { id: "team-1" } } },
   toPaneId: "pane-2",
   at: 1,
 };

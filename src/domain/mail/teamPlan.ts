@@ -13,10 +13,10 @@
  * team by name, and nothing here ever makes one — a team is born empty,
  * with its directory (`team.create`, "+ Team"), never from a roster. An
  * agent runs where its team runs, so a plan never moves a pane between
- * teams and never takes one off: every member stays, only its role and
- * the team's name can change, and recruits join.
+ * teams and never takes one off: every member stays, and only its role and
+ * the team's name can change. A plan starts nobody: an agent joins a team
+ * when it starts (team.add).
  */
-import type { AgentType } from "../agents";
 import type { Resolved } from "../commands";
 import {
   findTeam,
@@ -42,37 +42,19 @@ export interface TeamMemberDraft {
   role: string;
 }
 
-/** An agent to spawn INTO the team, with the role it will answer to. */
-export interface TeamRecruitDraft {
-  agentType: AgentType;
-  role: string;
-  /** Runs with its permission prompts disabled. Per recruit, not per team:
-   * a lead reading diffs and an implementer grinding through a refactor
-   * want different answers, and forcing one on the whole team would make
-   * the safe choice the expensive one. */
-  yolo: boolean;
-}
-
-/** What the surface holds while the person is still deciding. */
+/** The roster asked for: the team's name and every member's role. */
 export interface TeamDraft {
   name: string;
   members: TeamMemberDraft[];
-  recruits: TeamRecruitDraft[];
 }
 
-/**
- * A settled team: which team, what it is called, who is on it under which
- * role, and who is yet to exist.
- *
- * Not an order — the order of applying it belongs to the caller that applies
- * it, and is stated there.
- */
+/** A settled team: which team, what it is called, and who is on it under
+ * which role — written by the deck as ONE change. */
 export interface TeamPlan {
   /** The team settled — by id. The name below is an address, never a key. */
   teamId: string;
   name: string;
   members: { paneId: string; role: string }[];
-  recruits: TeamRecruitDraft[];
 }
 
 /** One line of the roster: an address, and what that teammate is FOR. A role
@@ -230,7 +212,6 @@ export function teamNamesIn(workspace: Workspace): string[] {
   const names: string[] = [];
   for (const pane of workspace.panes) {
     const name = teamNameOf(workspace, pane);
-    if (!name) continue;
     const key = teamNameKey(name);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -244,11 +225,6 @@ const MOVES_WORK = "an agent runs where its team runs; to move work between team
 /**
  * Settle a draft against the team `teamId` of the workspace, or say what is
  * wrong with it.
- *
- * Uniqueness is judged across members AND recruits together, because a role
- * an about-to-be-spawned agent will hold is just as taken as one a live pane
- * holds — checking only the live half is how a team ends up with two
- * `impl-1`s the moment the second one starts.
  *
  * Enforced HERE and not only where a dialog draws it: an agent driving
  * `team.role` reads no dialog, and every rule below is about teams, not
@@ -282,12 +258,7 @@ export function planTeam(
     paneId: member.paneId,
     role: member.role.trim(),
   }));
-  const recruits = draft.recruits.map((recruit) => ({
-    ...recruit,
-    role: recruit.role.trim(),
-  }));
-
-  if ([...members, ...recruits].some((entry) => !entry.role)) {
+  if (members.some((entry) => !entry.role)) {
     return {
       ok: false,
       message: "every member needs a role — it is the address teammates use",
@@ -309,13 +280,10 @@ export function planTeam(
       return { ok: false, message: "an agent is listed twice on the roster" };
     }
     seenPanes.add(pane.id);
-    const held = pane.team;
-    if (held?.teamId !== teamId) {
+    if (pane.team.teamId !== teamId) {
       return {
         ok: false,
-        message: held
-          ? `that agent is already ${held.role} on team "${teamNameOf(workspace, pane) ?? held.teamId}" — ${MOVES_WORK}`
-          : `that agent is not on “${team.name}” — ${MOVES_WORK}`,
+        message: `that agent is already ${pane.team.role} on team "${teamNameOf(workspace, pane)}" — ${MOVES_WORK}`,
       };
     }
   }
@@ -328,8 +296,8 @@ export function planTeam(
 
   // The roster's shape — duplicates, unknown roles, led or flat — is the
   // one grammar every door onto a team asks (`rosterProblem`).
-  const problem = rosterProblem([...members, ...recruits].map((entry) => entry.role));
+  const problem = rosterProblem(members.map((entry) => entry.role));
   if (problem !== null) return { ok: false, message: problem };
 
-  return { ok: true, value: { teamId, name, members, recruits } };
+  return { ok: true, value: { teamId, name, members } };
 }

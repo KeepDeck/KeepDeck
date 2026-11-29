@@ -20,10 +20,13 @@ import {
   WHEN_MAIL_LANDS,
 } from "./policy";
 
+/** The lead of team-1 — a case about another standing says its own role. */
 const sender: MailSender = {
   paneId: "pane-1",
   workspaceId: "ws-1",
   label: "Agent 1",
+  role: "lead",
+  team: { id: "team-1" },
 };
 
 const SENT_AT = 1_000;
@@ -364,12 +367,6 @@ describe("sendRefusal", () => {
     for (const kind of ["question", "answer", "note"] as const) {
       expect(sendRefusal(impl, "pane-2", kind), kind).toBeNull();
     }
-  });
-
-  it("leaves a pane on no team exactly as it was before teams existed", () => {
-    // No team is no hierarchy. Restricting a sender that answers to nobody
-    // would take away a capability to enforce a structure it is not in.
-    expect(sendRefusal(sender, "pane-2", "task")).toBeNull();
   });
 
   it("refuses a pane mailing itself — a loop of one, and it never ends", () => {

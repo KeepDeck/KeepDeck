@@ -109,14 +109,3 @@ export function autoTeamName(n: number): string {
 export function teamNameKey(name: string): string {
   return name.trim().toLowerCase();
 }
-
-/**
- * A membership spoken by NAME: what the team dialog, the `team.role`
- * command and the v10 document say — "this pane is `impl-1` on `api`". The
- * deck resolves the name to a team id at its boundary, so nothing past that
- * boundary ever compares names to find a team.
- */
-export interface TeamAssignment {
-  name: string;
-  role: string;
-}

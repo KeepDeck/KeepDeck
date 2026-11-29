@@ -13,7 +13,7 @@
  */
 import { bySeverity, needsPerson, type PaneActivity } from "../status";
 import type { Pane } from "./panes";
-import { findTeam } from "./teams/collection";
+import { teamOfPane } from "./teams/collection";
 import type { Team } from "./teams/model";
 import type { Workspace } from "./workspaces";
 
@@ -41,9 +41,7 @@ export function blockedAgents(
     ws.panes.forEach((pane, index) => {
       const activity = activities.get(pane.id);
       if (!activity || !needsPerson(activity.state) || pane.idle) return;
-      const team = pane.team && findTeam(ws, pane.team.teamId);
-      if (!team) return;
-      found.push({ ws, pane, index, team, activity, since: sinceOf(activity) });
+      found.push({ ws, pane, index, team: teamOfPane(ws, pane), activity, since: sinceOf(activity) });
     });
   }
   return found.sort(

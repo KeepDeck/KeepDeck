@@ -66,7 +66,6 @@ const both = [
 const draft = (over: Partial<TeamDraft> = {}): TeamDraft => ({
   name: "api",
   members: both,
-  recruits: [],
   ...over,
 });
 
@@ -89,7 +88,6 @@ describe("planTeam", () => {
         teamId: "team-1",
         name: "platform",
         members: both,
-        recruits: [],
       },
     });
   });
@@ -98,16 +96,6 @@ describe("planTeam", () => {
     const plan = planTeam(two(), draft({ members: [] }), "team-9");
     expect(plan.ok).toBe(false);
     if (!plan.ok) expect(plan.message).toContain("team.create");
-  });
-
-  it("counts a role an unspawned recruit will hold as taken", () => {
-    const plan = planTeam(
-      two(),
-      draft({ recruits: [{ agentType: "claude", role: "impl-1", yolo: false }] }),
-      "team-1",
-    );
-    expect(plan.ok).toBe(false);
-    if (!plan.ok) expect(plan.message).toContain("impl-1");
   });
 
   it("refuses a nameless team and a roleless member", () => {
@@ -134,7 +122,7 @@ describe("planTeam", () => {
     // else: the singleton's refusal is the duplicate's.
     const twoHeaded = planTeam(
       two(),
-      draft({ recruits: [{ agentType: "claude", role: "lead", yolo: false }] }),
+      draft({ members: [both[0], { paneId: "pane-2", role: "lead" }] }),
       "team-1",
     );
     expect(twoHeaded.ok).toBe(false);
@@ -208,7 +196,7 @@ describe("planTeam", () => {
     // pane-3 is web's lead; api keeps its own. Roles are unique per TEAM.
     expect(planTeam(two(), draft(), "team-1").ok).toBe(true);
     expect(
-      planTeam(two(), { name: "web", members: [{ paneId: "pane-3", role: "lead" }], recruits: [] }, "team-2").ok,
+      planTeam(two(), { name: "web", members: [{ paneId: "pane-3", role: "lead" }] }, "team-2").ok,
     ).toBe(true);
   });
 
@@ -235,12 +223,11 @@ describe("planTeam", () => {
 
   it("renames a team with nobody on it without demanding a lead", () => {
     const empty = deck([team("team-1", "api")], []);
-    const plan = planTeam(empty, { name: "platform", members: [], recruits: [] }, "team-1");
+    const plan = planTeam(empty, { name: "platform", members: [] }, "team-1");
     expect(plan.ok && plan.value).toEqual({
       teamId: "team-1",
       name: "platform",
       members: [],
-      recruits: [],
     });
   });
 });
@@ -446,6 +433,7 @@ describe("teamBriefing", () => {
       workspaceId: "ws-1",
       label: "Agent",
       role,
+      team: { id: "team-1" },
     });
     for (const role of ["impl-1", "reviewer-1", "tester-1"]) {
       expect(sendRefusal(sender(role), "pane-2", "task")).not.toBeNull();
@@ -468,7 +456,7 @@ describe("teamBriefing", () => {
     expect(text).not.toContain("task and question expect");
     expect(
       sendRefusal(
-        { paneId: "pane-1", workspaceId: "ws-1", label: "Agent", role: "architect" },
+        { paneId: "pane-1", workspaceId: "ws-1", label: "Agent", role: "architect", team: { id: "team-1" } },
         "pane-2",
         "task",
       ),

@@ -484,9 +484,9 @@ impl Standing {
 
 /// Who is acting: the person, from the app, or an agent from its pane,
 /// standing where its role stands. The page says who acts, never whether it
-/// may: that is the rules'. Spelled as the page's `TaskActor` is, with one
-/// field more: the agent's pane, by which the app tells whether it is being
-/// closed before the board judges anything it asks.
+/// may: that is the rules'. The agent's pane rides along, by which the app
+/// tells whether it is being closed before the board judges anything it
+/// asks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "tasks/")]

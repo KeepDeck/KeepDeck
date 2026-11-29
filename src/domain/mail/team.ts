@@ -17,7 +17,7 @@ import { resolvePaneRef, resolveTeamRef, type Resolved } from "../commands";
 import { findTeamInDeck, membersOf, teamOfPane, type Pane, type Team, type Workspace } from "../deck";
 import { formatAddress, parseAddress } from "./address";
 
-export { teamNameKey, type TeamAssignment } from "../deck";
+export { teamNameKey } from "../deck";
 
 // Whether a pane MAY take a role is not answered here, and deliberately not
 // answered twice anywhere: `planTeam` settles a whole roster, and every path
@@ -62,19 +62,15 @@ export function resolveMailTarget(
   const other = named ? resolveTeamRef(workspace, named.team) : null;
   if (named && other?.ok) return memberByRole(workspace, other.value, named.role);
   const team = teamOfPane(workspace, from);
-  if (team) {
-    const mate = roleHolder(workspace, team, ref);
-    if (mate) return { ok: true, value: mate };
-  }
+  const mate = roleHolder(workspace, team, ref);
+  if (mate) return { ok: true, value: mate };
   const fallback = resolvePaneRef(workspace, agents, ref);
   if (fallback.ok) return fallback;
   // An `@` that named no team here, and no pane titled that way either: the
   // team is what was wrong, and its refusal says which.
   if (other && !other.ok) return other;
-  if (!team) return fallback;
-  // Inside a team the refusal should say what the sender could have said,
-  // because "no agent X" sends an agent looking for a window title it was
-  // never given.
+  // The refusal says what the sender could have said, because "no agent X"
+  // sends an agent looking for a window title it was never given.
   const roles = rolesOn(workspace, team, from.id);
   return {
     ok: false,
@@ -90,11 +86,8 @@ export function resolveMailTarget(
  * nobody, a `role@<team id>` naming a team in another workspace. Only an id
  * crosses: a team name, a bare role and a pane title are words of the
  * sender's own workspace, and a name matched elsewhere could be anyone's.
- *
- * A sender on no team cannot write across: it is shown by its pane title,
- * which the reader's workspace does not resolve — a letter nobody could
- * answer. Kept apart from `resolveMailTarget`, which `team.role` also asks
- * and which must never leave the caller's workspace.
+ * Kept apart from `resolveMailTarget`, which `team.role` also asks and
+ * which must never leave the caller's workspace.
  */
 export function resolveMailRecipient(
   workspaces: readonly Workspace[],
@@ -108,21 +101,13 @@ export function resolveMailRecipient(
   const named = parseAddress(ref);
   const found = named ? findTeamInDeck(workspaces, named.team) : undefined;
   if (!named || !found || found.workspace.id === workspace.id) return own;
-  if (!teamOfPane(workspace, from)) {
-    return {
-      ok: false,
-      message: `${ref} is on another workspace, and you are on no team — a reader there could not answer you`,
-    };
-  }
   return memberByRole(found.workspace, found.team, named.role);
 }
 
 /** The member of `team` answering to `role`, however cased. */
 function roleHolder(workspace: Workspace, team: Team, role: string): Pane | undefined {
   const needle = role.trim().toLowerCase();
-  return membersOf(workspace, team.id).find(
-    (pane) => pane.team?.role.toLowerCase() === needle,
-  );
+  return membersOf(workspace, team.id).find((pane) => pane.team.role.toLowerCase() === needle);
 }
 
 /** The roles held on `team`, leaving out `except` — the sender's own, which
@@ -130,8 +115,7 @@ function roleHolder(workspace: Workspace, team: Team, role: string): Pane | unde
 function rolesOn(workspace: Workspace, team: Team, except?: string): string[] {
   return membersOf(workspace, team.id)
     .filter((pane) => pane.id !== except)
-    .map((pane) => pane.team?.role)
-    .filter((role): role is string => Boolean(role));
+    .map((pane) => pane.team.role);
 }
 
 /** A member of another team by role, or the refusal naming the addresses
@@ -152,14 +136,9 @@ function memberByRole(workspace: Workspace, team: Team, role: string): Resolved<
 }
 
 /** How a pane's team reads in the roster: the team's id and name, and the
- * pane's role. Null rather than absent, so the shape does not change with
- * membership — and null for a pane whose id names no team here, which is
- * no membership to anyone reading it. The id is what a caller hands back
- * to `team.add`; the name is what it says out loud. */
-export function teamOf(
-  workspace: Workspace,
-  pane: Pane,
-): { id: string; name: string; role: string } | null {
+ * pane's role. The id is what a caller hands back to `team.add`; the name
+ * is what it says out loud. */
+export function teamOf(workspace: Workspace, pane: Pane): { id: string; name: string; role: string } {
   const team = teamOfPane(workspace, pane);
-  return team && pane.team ? { id: team.id, name: team.name, role: pane.team.role } : null;
+  return { id: team.id, name: team.name, role: pane.team.role };
 }

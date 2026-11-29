@@ -7,7 +7,7 @@ import { createHookReplies } from "./hookReply";
 import { createMailManager, type MailManager } from "./mailManager";
 import { maybeRecord } from "../../testing/values.test-support";
 
-const A: MailSender = { paneId: "pane-1", workspaceId: "ws-1", label: "Agent 1" };
+const A: MailSender = { paneId: "pane-1", workspaceId: "ws-1", label: "Agent 1", role: "lead", team: { id: "team-1" } };
 const WORKING: PaneActivity = { state: "working", since: 1 };
 
 /**
@@ -101,7 +101,7 @@ function setup(
 }
 
 describe("a sender's address, relative to the reader", () => {
-  const LEAD_ON_API: MailSender = { ...A, role: "lead", team: { id: "team-1", name: "api" } };
+  const LEAD_ON_API: MailSender = { ...A, role: "lead", team: { id: "team-1" } };
 
   it("names a sender from another team as role@team, and a teammate by the bare role", async () => {
     // RENDER prints `from` verbatim, so what a CLI's frame would carry is
@@ -147,7 +147,9 @@ describe("answerMailAsk", () => {
         id: "askABC",
         body: JSON.stringify({
           decision: "block",
-          reason: "mail-1/task/Agent 1/traffic: take the parser",
+          // The reader stands on no team this test names, so the sender is
+          // shown in the form that reaches back across teams.
+          reason: "mail-1/task/lead@team-1/traffic: take the parser",
         }),
       },
     ]);

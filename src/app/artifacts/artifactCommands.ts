@@ -87,7 +87,7 @@ interface CallerContext {
   workspaceId: string;
   workspaceInstance: Workspace["instance"];
   /** The caller's team, for the store's gate beside its pane. */
-  teamId: string | null;
+  teamId: string;
   paneId: string;
   label: string;
   cwd: string | null;
@@ -115,7 +115,7 @@ function callerContext(
     return {
       workspaceId: owner.id,
       workspaceInstance: owner.instance,
-      teamId: teamOfPane(owner, found)?.id ?? null,
+      teamId: teamOfPane(owner, found).id,
       paneId: found.id,
       label: pane.label,
       cwd: paneExecutionCwd(owner, found),

@@ -50,8 +50,8 @@ export type ClosingTarget =
       /** The team this pane is the LAST member of, when it is. The dialog
        * then speaks two verbs: disbanding the team (the primary — with its
        * worktree on offer) and closing the agent alone (the team and its
-       * directory stay). Null for a member with company, or a pane on no
-       * team: closing one of those is never asked about a directory. */
+       * directory stay). Null for a member with company: closing one is
+       * never asked about a directory. */
       last: (TeamTeardownOffer & { teamId: string; name: string }) | null;
     }
   | ({
@@ -88,7 +88,7 @@ export function paneFactsOf(
 ): ClosingPaneFacts {
   const placed = ws && pane;
   return {
-    provisioning: !!placed && teamOfPane(ws, pane)?.location?.kind === "provisioning",
+    provisioning: !!placed && teamOfPane(ws, pane).location?.kind === "provisioning",
     rising: !!pane && paneWakesAutomatically(pane),
     stopped: !!pane && idleReadsAsStopped(pane.idle, blocked),
     canSuspend: !!placed && paneSuspendBlock(ws, pane, blocked) === null,

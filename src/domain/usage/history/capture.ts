@@ -46,7 +46,7 @@ export function usagePlace(workspace: Workspace, pane: Pane): UsagePlace {
           },
         }
       : {}),
-    team: team && pane.team ? { kind: "member", id: team.id, name: team.name, role: pane.team.role } : { kind: "none" },
+    team: { kind: "member", id: team.id, name: team.name, role: pane.team.role },
   };
 }
 

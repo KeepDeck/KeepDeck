@@ -68,7 +68,7 @@ import {
   savedOf,
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
-import { notAppliedWords, notReadWords, taskRefusalWords } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
 import { mintTaskUid } from "../ids";
 import { agentCaller } from "./boardCaller";
 import { isOneOf } from "../../domain/json";
@@ -98,7 +98,7 @@ const NOT_AN_AGENT =
  * asks its board. */
 interface Caller {
   workspace: Workspace;
-  team: Team | undefined;
+  team: Team;
   source: WriteSource;
   actor: Actor;
   roster: string[];
@@ -121,15 +121,6 @@ function namedTeam(args: CommandArgs, who: Caller): Team | null {
   const resolved = resolveTeamRef(who.workspace, named);
   if (!resolved.ok) throw new Error(resolved.message);
   return resolved.value;
-}
-
-/** The team a hand-over leaves, by its name as the deck has it: the
- * caller's own, whose board the task is on. A caller on no team has no
- * team to name, and nothing to ask: the board's own refusal of it is said
- * — the one ask whose op needs a name only the deck holds. */
-function ownTeam(who: Caller): Team {
-  if (!who.team) throw new Error(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
-  return who.team;
 }
 
 function str(args: CommandArgs, name: string): string | undefined {
@@ -316,7 +307,9 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = ownTeam(who);
+      // The team a hand-over leaves, by its name as the deck has it: the
+      // caller's own, whose board the task is on.
+      const team = who.team;
       const id = taskIdArg(args);
       const target = resolveTeamRef(who.workspace, str(args, "to") ?? "");
       if (!target.ok) throw new Error(target.message);

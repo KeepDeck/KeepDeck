@@ -145,11 +145,10 @@ describe("teamOf", () => {
   });
 
   it("reads the NAME off the team, not off the pane", () => {
-    // The pane holds an id. A pane whose id names no team the workspace has
-    // is on no team to anyone reading it — never a member of nothing.
+    // The pane holds an id; a rename reaches it through the team.
     const ws = workspace([pane("pane-1", { name: "api", role: "lead" })]);
-    const orphan = { ...held(ws, "pane-1"), team: { teamId: "team-404", role: "lead" } };
-    expect(teamOf(ws, orphan)).toBeNull();
+    const renamed = { ...ws, teams: (ws.teams ?? []).map((team) => ({ ...team, name: "platform" })) };
+    expect(teamOf(renamed, held(renamed, "pane-1")).name).toBe("platform");
   });
 });
 

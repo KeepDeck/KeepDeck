@@ -120,7 +120,7 @@ function boundEventFor(
       // The directory-formula guard test names this line as its one allowance.
       cwd: paneExecutionCwd(ws, pane) ?? ws.cwd,
       ...(branch !== undefined && { branch }),
-      ...(team !== undefined && { team }),
+      team,
       ...(pane.yolo && { yolo: true }),
       ...(transcriptPath !== undefined && { transcriptPath }),
       boundAt: session.boundAt,

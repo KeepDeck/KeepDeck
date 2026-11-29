@@ -24,8 +24,8 @@ export interface RosterTeam {
   teamId: string;
 }
 
-/** Every teamed pane's standing, keyed by pane id — the deck mints pane ids
- * from one sequence, so an id names one pane across every workspace. */
+/** Every pane's standing, keyed by pane id — the deck mints pane ids from
+ * one sequence, so an id names one pane across every workspace. */
 export type Roster = ReadonlyMap<string, RosterEntry>;
 
 /** A team as a map key: team ids are per workspace. */
@@ -35,7 +35,6 @@ export function rosterOf(workspaces: readonly Workspace[]): Roster {
   const roster = new Map<string, RosterEntry>();
   for (const workspace of workspaces) {
     for (const pane of workspace.panes) {
-      if (!pane.team) continue;
       roster.set(pane.id, {
         workspaceId: workspace.id,
         teamId: pane.team.teamId,

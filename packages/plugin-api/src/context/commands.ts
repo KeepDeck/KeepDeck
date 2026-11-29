@@ -57,9 +57,9 @@ export interface PluginCommandSpec {
 export interface PluginCommands {
   /** Register a declared command under the plugin's namespace. */
   register(spec: PluginCommandSpec): Disposable;
-  /** Execute a command by FULL registry id (e.g. `agent.spawn`,
-   * `keepdeck.run.launch`). Never throws — refusals and failures come back
-   * as a `CommandResult` error, uniform across transports. */
+  /** Execute a command by FULL registry id (e.g. `workspace.list`, or a
+   * plugin's own `<plugin id>.<name>`). Never throws — refusals and failures
+   * come back as a `CommandResult` error, uniform across transports. */
   execute(id: string, args: CommandArgs): Promise<CommandResult>;
   /** Every registered command, for pickers and prompt-building. */
   list(): Promise<CommandInfo[]>;

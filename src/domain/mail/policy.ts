@@ -555,9 +555,8 @@ export function sendRefusal(
   // A task is a WORK ORDER, and only a role that leads its team gives those.
   // This is the rule that makes the hierarchy mean something rather than
   // describe something: told-but-unenforced, it lasts until the first
-  // agent decides it disagrees. A sender on no team is under no hierarchy
-  // and keeps the behaviour it had before teams existed.
-  if (kind === "task" && from.role !== undefined && !isLeadAddress(from.role)) {
+  // agent decides it disagrees.
+  if (kind === "task" && !isLeadAddress(from.role)) {
     // A peer is refused because its team is FLAT; anything else — a working
     // role, or a role the catalog has since lost — is refused toward its
     // lead. The unknown role lands on the reports side deliberately: its

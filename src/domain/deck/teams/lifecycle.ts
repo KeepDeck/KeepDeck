@@ -179,7 +179,7 @@ export function settleRoster(
     addresses.add(address.toLowerCase());
     roleOf.set(member.paneId, address);
   }
-  const rolesChange = roster.some((pane) => pane.team?.role !== roleOf.get(pane.id));
+  const rolesChange = roster.some((pane) => pane.team.role !== roleOf.get(pane.id));
   if (next === team.name && !rolesChange) return workspaces;
   const renamed =
     next === team.name
@@ -197,7 +197,7 @@ export function settleRoster(
           ...candidate,
           panes: candidate.panes.map((pane) => {
             const role = roleOf.get(pane.id);
-            return role === undefined || pane.team?.role === role
+            return role === undefined || pane.team.role === role
               ? pane
               : { ...pane, team: { teamId, role } };
           }),
@@ -215,7 +215,7 @@ export function roleTaken(
 ): boolean {
   const key = role.trim().toLowerCase();
   return membersOf(ws, teamId).some(
-    (pane) => pane.id !== except && pane.team?.role.toLowerCase() === key,
+    (pane) => pane.id !== except && pane.team.role.toLowerCase() === key,
   );
 }
 
@@ -240,7 +240,7 @@ export function joinTeam(
   if (!ws || !team || !pane) return workspaces;
   const address = role.trim();
   if (!address || roleTaken(ws, teamId, address, paneId)) return workspaces;
-  const alreadyOn = pane.team?.teamId === teamId;
+  const alreadyOn = pane.team.teamId === teamId;
   if (!alreadyOn && membersOf(ws, teamId).length >= MAX_PANES) return workspaces;
   return setMembership(workspaces, workspaceId, paneId, { teamId, role: address });
 }

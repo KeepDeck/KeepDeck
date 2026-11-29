@@ -93,7 +93,7 @@ async function setup(dialect = dialects[0]) {
   released.mockClear();
   const states: string[] = [];
   tracker.subscribe(() => states.push(activity()?.state ?? "absent"));
-  const send = () => manager.send({ from: { paneId: "lead", workspaceId: "ws", label: "Lead" },
+  const send = () => manager.send({ from: { paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
   return { tracker, activity, manager, reply, emit, states, send, resolve, reject,
     released, channel, die: () => { live = false; } };

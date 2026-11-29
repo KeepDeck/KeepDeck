@@ -13,11 +13,10 @@ import type { Workspace } from "./workspaces";
 export type Spotlights = readonly string[] | undefined;
 
 /** The grid `paneId` is laid out on: its team's members. Null for a pane
- * the workspace does not have, or one on no team — never laid out, so
- * never maximized. */
+ * the workspace does not have — never laid out, so never maximized. */
 function gridOf(ws: Pick<Workspace, "panes">, paneId: string): Pane[] | null {
-  const teamId = ws.panes.find((pane) => pane.id === paneId)?.team?.teamId;
-  return teamId === undefined ? null : membersOf(ws, teamId);
+  const pane = ws.panes.find((candidate) => candidate.id === paneId);
+  return pane ? membersOf(ws, pane.team.teamId) : null;
 }
 
 /** Undefined for no spotlight, and `focus` itself when `next` names the

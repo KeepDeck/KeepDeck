@@ -107,7 +107,7 @@ export function registerSpawnCommands(
     deps.deck().selectWorkspace(workspace.id);
     deps.deck().selectPane(workspace.id, id);
     const held = findPane([current], current.id, id);
-    const teamId = held?.team?.teamId ?? landed.minted.team ?? ask.team ?? null;
+    const teamId = held?.team.teamId ?? landed.minted.team ?? ask.team ?? null;
 
     const task = str(args, "task");
     // The pane's whole starting story on one line: which agent, where,

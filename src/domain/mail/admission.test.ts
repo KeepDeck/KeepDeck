@@ -133,10 +133,10 @@ describe("rolesOpenTo — what the next member may be", () => {
 });
 
 describe("carryRole — the role a moved member keeps", () => {
-  const moving = (role: string | undefined, onTeam: string[]) =>
+  const moving = (role: string, onTeam: string[]) =>
     carryRole(
       workspace([
-        { id: "mover", agentType: "claude", team: { teamId: "team-9", role: role ?? "lead" } },
+        { id: "mover", agentType: "claude", team: { teamId: "team-9", role } },
         ...onTeam.map((held, i) => on(`p${i}`, held)),
       ]),
       "team-1",
@@ -149,11 +149,10 @@ describe("carryRole — the role a moved member keeps", () => {
     expect(moving("impl-1", ["lead", "impl-1", "impl-2"])).toEqual({ ok: true, role: "impl-3" });
   });
 
-  it("refuses a singleton already held, a shape the team refuses, and a member with no role at all", () => {
+  it("refuses a singleton already held and a shape the team refuses", () => {
     expect(moving("lead", ["lead"])).toMatchObject({ ok: false, why: "taken", role: "lead" });
     expect(moving("peer-1", ["lead"])).toMatchObject({ ok: false, why: "misfit", role: "peer-1" });
     expect(moving("impl-1", ["peer-1"])).toMatchObject({ ok: false, why: "misfit", role: "impl-1" });
-    expect(moving(undefined, ["lead"])).toMatchObject({ ok: false, why: "missing", role: "" });
   });
 });
 

@@ -73,7 +73,6 @@ describe("panePlacement is the team's", () => {
     expect(panePlacement(workspace, member("team-3"))).toEqual({ kind: "root" });
     expect(paneExecutionCwd(workspace, member("team-3"))).toBe("/repo");
     expect(paneBranch(workspace, member("team-3"))).toBeUndefined();
-    expect(paneExecutionCwd(ws(), member("team-404"))).toBe("/repo");
     expect(paneBranch(workspace, { ...member("team-3"), location: { kind: "remote", endpoint: "e" } })).toBeUndefined();
   });
 

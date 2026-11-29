@@ -13,9 +13,6 @@
  * RE-STATES whenever the memory of it may have gone. Not on a timer and not
  * per turn: only on the moments that make it true or erase it, all of which
  * the deck already observes.
- *
- * A pane on no team is silent, so this costs nothing for anyone not using
- * the feature.
  */
 import { teamBriefing } from "../../domain/mail";
 import { log } from "../../ipc/log";
@@ -29,8 +26,8 @@ export interface TeamStanding {
 }
 
 export interface TeamPresenceDeps {
-  /** This pane's standing right now, or null when it is on no team. Read
-   * per call: membership changes under us. */
+  /** This pane's standing right now, or null for a pane the deck no longer
+   * holds. Read per call: membership changes under us. */
   standingOf(paneId: string): TeamStanding | null;
   /** Say it, as the deck. Absent manager (feature off) is the caller's to
    * swallow. */
@@ -54,8 +51,9 @@ export interface TeamPresenceDeps {
   /** The board came or went — every live briefing gained or lost a
    * sentence. */
   onBoardChanged(listener: () => void): () => void;
-  /** Everyone currently on any team — the panes whose briefing that change
-   * may have rewritten. Read per call: membership moves. */
+  /** Every pane the deck holds — every one is on a team, so these are the
+   * panes whose briefing that change may have rewritten. Read per call:
+   * membership moves. */
   teamedPanes(): string[];
   /** The deck's roster moved — a pane appeared, joined or left. What a
    * catalog sweep that found nobody retries on. */
@@ -65,12 +63,12 @@ export interface TeamPresenceDeps {
 export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } {
   const restate = (why: string) => (paneId: string) => {
     const standing = deps.standingOf(paneId);
-    // Logged either way. "Nothing was re-stated" is the answer half the
-    // time — the pane is on no team — and without the line it is
-    // indistinguishable from a signal that never arrived.
+    // Logged either way: "nothing was re-stated" — the pane is gone from the
+    // deck — is indistinguishable from a signal that never arrived without
+    // the line.
     log.info(
       "web:mail",
-      `${paneId} ${why}: ${standing ? `re-stating ${standing.role} on ${standing.team}` : "on no team"}`,
+      `${paneId} ${why}: ${standing ? `re-stating ${standing.role} on ${standing.team}` : "no longer on the deck"}`,
     );
     if (!standing) return;
     deps.announce(

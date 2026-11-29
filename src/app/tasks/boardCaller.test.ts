@@ -25,9 +25,10 @@ describe("who asks a board", () => {
     });
   });
 
-  it("a role the catalog cannot place stands nowhere, and a team the workspace lost is none", () => {
-    const lost = workspace("ws-3", "lost", [pane("pane-1", { teamId: "team-9", role: "bard-1" })]);
-    expect(agentCaller([lost], "pane-1")?.actor).toEqual({ kind: "agent", pane: "pane-1", role: "bard-1", standing: null, teamId: null });
+  it("a role the catalog cannot place stands nowhere", () => {
+    const team = { id: "team-9", name: "odd", location: { kind: "attached" as const, cwd: "/repo" } };
+    const odd = workspace("ws-3", "odd", [pane("pane-1", { teamId: "team-9", role: "bard-1" })], [team]);
+    expect(agentCaller([odd], "pane-1")?.actor).toEqual({ kind: "agent", pane: "pane-1", role: "bard-1", standing: null, teamId: "team-9" });
   });
 
   it("a pane the deck does not hold asks nothing", () => {

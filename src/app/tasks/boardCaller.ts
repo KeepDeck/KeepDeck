@@ -21,13 +21,13 @@ export interface BoardCaller {
 export interface AgentCaller extends BoardCaller {
   workspace: Workspace;
   pane: Pane;
-  /** Its team, or none for a pane on no team the workspace has. */
-  team: Team | undefined;
+  /** Its team — every agent is on one. */
+  team: Team;
 }
 
 /** The roles on team `teamId` of `workspace`, in deck order. */
 export function teamRoster(workspace: Pick<Workspace, "panes">, teamId: string): string[] {
-  return membersOf(workspace, teamId).flatMap((pane) => (pane.team ? [pane.team.role] : []));
+  return membersOf(workspace, teamId).map((pane) => pane.team.role);
 }
 
 /** The person at the page, asking the board of `workspace` about the tasks
@@ -43,20 +43,20 @@ export function agentCaller(workspaces: readonly Workspace[], paneId: string): A
   const pane = workspace?.panes.find((candidate) => candidate.id === paneId);
   if (!workspace || !pane) return null;
   const team = teamOfPane(workspace, pane);
-  const role = pane.team?.role ?? null;
+  const role = pane.team.role;
   const actor: Actor = {
     kind: "agent",
     pane: pane.id,
     role,
-    standing: role === null ? null : (parseRoleAddress(role)?.role.standing ?? null),
-    teamId: team?.id ?? null,
+    standing: parseRoleAddress(role)?.role.standing ?? null,
+    teamId: team.id,
   };
   return {
     workspace,
     pane,
     team,
-    source: { workspace: workspace.id, team: team?.id ?? null, pane: pane.id },
+    source: { workspace: workspace.id, team: team.id, pane: pane.id },
     actor,
-    roster: team ? teamRoster(workspace, team.id) : [],
+    roster: teamRoster(workspace, team.id),
   };
 }

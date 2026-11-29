@@ -61,18 +61,23 @@ export type MailKind =
 export const SENDABLE_KINDS: readonly MailKind[] = ["task", "question", "answer", "note"];
 
 /**
- * The pane that sent it, as it read AT SEND TIME.
+ * The pane behind a mail command, as the transport names it.
  *
  * `label` is copied rather than looked up on read for the reason the journal
  * copies it (`CommandSource.external.pane`): a message outlives its sender's
  * pane, and a lookup by id then finds nothing — or, across a restart that
  * reissued the number, somebody else.
  */
-export interface MailSender {
+export interface MailCaller {
   paneId: string;
   workspaceId: string;
   label: string;
-  /** The role this pane answered to when it spoke, if any.
+}
+
+/** The pane that sent a message, as it read AT SEND TIME: the caller and
+ * where it stood on its team — every agent is on one. */
+export interface MailSender extends MailCaller {
+  /** The role this pane answered to when it spoke.
    *
    * This, not `label`, is what the receiver is shown — because a receiver
    * replies to whatever it was told the sender was, and the role is the only
@@ -80,12 +85,12 @@ export interface MailSender {
    * the title and was refused; it only got through on a second try after
    * being told the roles. Snapshot at send time for the same reason the
    * label is: roles move. */
-  role?: string;
-  /** The team it answered on, when it spoke from one: its id, and the name
-   * people address it by. Snapshot for the reason `role` is. A receiver on
-   * the SAME team is shown the bare role; anyone else is shown `role@name`,
-   * the address that reaches back — see [`senderAddress`]. */
-  team?: { id: string; name: string };
+  role: string;
+  /** The team it answered on. Snapshot for the reason `role` is. A receiver
+   * on the SAME team is shown the bare role; anyone else is shown
+   * `role@<team id>`, the address that reaches back — see
+   * [`senderAddress`]. */
+  team: { id: string };
 }
 
 /**
@@ -121,7 +126,7 @@ export interface Mail {
 }
 
 /**
- * The sender behind a command call, or null when the caller cannot be named.
+ * The pane behind a command call, or null when the caller cannot be named.
  *
  * Null is a REFUSAL, not a degradation. Two callers land here: the host (no
  * pane behind a palette or a hotkey) and a plugin. Neither can receive a
@@ -129,7 +134,7 @@ export interface Mail {
  * turn discovering. An external caller always has its pane: the socket door
  * refuses one that is no live pane's.
  */
-export function senderOf(source: CommandSource): MailSender | null {
+export function senderOf(source: CommandSource): MailCaller | null {
   if (source.kind !== "external") return null;
   const { id, workspaceId, label } = source.pane;
   return { paneId: id, workspaceId, label };
@@ -140,8 +145,7 @@ export function senderOf(source: CommandSource): MailSender | null {
  *
  * The ROLE, because a receiver answers to whatever it is shown and only a
  * role is an address. A pane title is not one: shown a title, an agent sent
- * to the title and was refused. The title is the fallback for a sender on no
- * team, where there is no address to give.
+ * to the title and was refused.
  *
  * The third candidate — `paneId` — is deliberately NOT this. It always
  * resolves, which sounds like the safe answer and is the opposite of one:
@@ -150,12 +154,12 @@ export function senderOf(source: CommandSource): MailSender | null {
  * the wrong pane is worse than naming none.
  *
  * Read RELATIVE to the receiver, because a role is an address inside one
- * team: a teammate is shown the bare role, and a receiver on another team —
- * or on none — is shown `role@<team id>`, the form the resolver reads
- * across teams. Shown the bare role, a receiver on another team answered
- * "lead" and reached its own lead; shown the team's NAME, a reply broke
- * the moment the team was renamed. `readerTeamId` is the team the reader
- * stands on, null on none.
+ * team: a teammate is shown the bare role, and a receiver on another team
+ * is shown `role@<team id>`, the form the resolver reads across teams.
+ * Shown the bare role, a receiver on another team answered "lead" and
+ * reached its own lead; shown the team's NAME, a reply broke the moment
+ * the team was renamed. `readerTeamId` is the team the reader stands on,
+ * null for a reader the deck no longer holds.
  *
  * A fact about the SENDER and the reader, not about a channel, which is why
  * it lives here. The three read paths derived it independently once, each
@@ -165,9 +169,7 @@ export function senderOf(source: CommandSource): MailSender | null {
  * two delivery channels call.
  */
 export function senderAddress(sender: MailSender, readerTeamId: string | null): string {
-  if (sender.role === undefined) return sender.label;
-  if (sender.team === undefined || sender.team.id === readerTeamId) return sender.role;
-  return formatAddress(sender.role, sender.team);
+  return sender.team.id === readerTeamId ? sender.role : formatAddress(sender.role, sender.team);
 }
 
 /**

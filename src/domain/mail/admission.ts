@@ -84,7 +84,7 @@ export function admitRole(
 export function carryRole(
   workspace: Workspace,
   teamId: string,
-  role: string | undefined,
+  role: string,
   except: string,
 ): RoleAdmission {
   return carryRoleInto(rolesOnTeam(workspace, teamId, except), role);
@@ -92,9 +92,7 @@ export function carryRole(
 
 /** [`carryRole`] against a roster given as its addresses — for a team the
  * move would mint, which holds nobody yet. */
-export function carryRoleInto(held: readonly string[], role: string | undefined): RoleAdmission {
-  // A pane on no team was never given a role, and none is made up for it.
-  if (!role) return refusal("missing", "", held);
+export function carryRoleInto(held: readonly string[], role: string): RoleAdmission {
   const known = parseRoleAddress(role);
   if (!known) return refusal("unknown", role, held);
   const taken = held.some((address) => address.toLowerCase() === role.trim().toLowerCase());
@@ -108,7 +106,7 @@ export function carryRoleInto(held: readonly string[], role: string | undefined)
 export function rolesOnTeam(workspace: Workspace, teamId: string, except?: string): string[] {
   return membersOf(workspace, teamId)
     .filter((member) => member.id !== except)
-    .flatMap((member) => (member.team ? [member.team.role] : []));
+    .map((member) => member.team.role);
 }
 
 /** The refusal in words — the same words whichever door asked — and,

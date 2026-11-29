@@ -21,7 +21,7 @@ export function startFreshRoles(ws: Workspace, pane: Pane): RoleChoice | null {
   const root = teamWorkingIn(ws, ws.cwd);
   // A root no team here works on gets a team made for the pane: nobody on it.
   const held = root ? rolesOnTeam(ws, root.id, pane.id) : [];
-  return carryRoleInto(held, pane.team?.role).ok ? null : roleChoiceView(held);
+  return carryRoleInto(held, pane.team.role).ok ? null : roleChoiceView(held);
 }
 
 /** Whether Start fresh may be pressed, and the role it moves the pane

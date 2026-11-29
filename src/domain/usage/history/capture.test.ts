@@ -52,10 +52,5 @@ describe("usagePlace", () => {
   it("remembers the team by its name at the time and the pane's role — the root team like any other", () => {
     expect(usagePlace(ws, pane("p2")).team).toEqual({ kind: "member", id: "team-2", name: "y", role: "lead" });
     expect(usagePlace(ws, pane("p3")).team).toEqual({ kind: "member", id: "team-r", name: "deck", role: "lead" });
-    // A membership naming a team the workspace no longer has is recorded as
-    // no team, not left out: left out means "booked before teams were
-    // recorded", which history may infer over.
-    const orphan = { ...pane("p3"), team: { teamId: "gone", role: "impl-1" } };
-    expect(usagePlace(ws, orphan).team).toEqual({ kind: "none" });
   });
 });

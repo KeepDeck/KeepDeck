@@ -67,6 +67,8 @@ export function libraryWriterOf(source: CommandSource, deck: () => CommandDeck):
   const paneId = source.pane.id;
   const ws = findWorkspaceOfPane(deck().workspaces, paneId);
   const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-  const team = ws && pane ? teamOfPane(ws, pane) : undefined;
-  return { workspace: ws?.id ?? source.pane.workspaceId, team: team?.id ?? null, pane: paneId };
+  // A pane the deck no longer holds writes with its workspace alone, which
+  // the store's gate still reads.
+  const team = ws && pane ? teamOfPane(ws, pane).id : null;
+  return { workspace: ws?.id ?? source.pane.workspaceId, team, pane: paneId };
 }

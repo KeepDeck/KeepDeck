@@ -8,6 +8,7 @@ import {
   emptyGridMessage,
   trayChipFrame,
   trayChipStatus,
+  trayEntryLabel,
   trayView,
 } from "./trayView";
 
@@ -104,6 +105,14 @@ describe("trayView", () => {
       );
       expect(onGrid.length + shelved.size).toBe(panes.length);
     }
+  });
+});
+
+describe("trayEntryLabel", () => {
+  it("names the act, the agent and where it stands on its team", () => {
+    expect(trayEntryLabel("Restore", "Claude 2", { role: "impl-1", name: "api" })).toBe(
+      "Restore Claude 2, impl-1 on team api",
+    );
   });
 });
 

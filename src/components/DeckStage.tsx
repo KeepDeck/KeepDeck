@@ -19,7 +19,6 @@ import {
   paneBody,
   paneProvisioning,
   stagePanes,
-  teamOfPane,
   visibleWorkspaces,
 } from "../domain/deck";
 import type { PaneActivity, PaneFramePlace } from "../domain/status";
@@ -29,7 +28,7 @@ import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
 import { TeamCards } from "./deck/TeamCards";
-import { trayView, type ShelfEntry } from "../presentation/trayView";
+import { trayEntryLabel, trayView, type ShelfEntry } from "../presentation/trayView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
@@ -395,9 +394,7 @@ export function DeckStage({
             team,
             yolo: paneYoloStart(pane.yolo, specByPane[pane.id]),
             stopped: stoppedById.get(pane.id) ?? false,
-            label: team
-              ? `${label} ${title}, ${team.role} on team ${team.name}`
-              : `${label} ${title}`,
+            label: trayEntryLabel(label, title, team),
             onRestore,
           };
         };
@@ -494,8 +491,7 @@ export function DeckStage({
               onResume={() => onResumeAgent(ws.id, pane.id)}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
-                const team = teamOfPane(ws, pane);
-                if (team) onRetryProvision(ws.id, team.id);
+                onRetryProvision(ws.id, pane.team.teamId);
               }}
               onExited={(code) => onAgentExited(ws.id, pane.id, code)}
               onSpawnFailed={(message) =>

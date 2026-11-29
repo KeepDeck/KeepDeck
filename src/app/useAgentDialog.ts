@@ -23,7 +23,6 @@ import {
   sessionClaimant,
   type DirectoryHolder,
   type SessionClaimKey,
-  teamOfPane,
   type Workspace,
 } from "../domain/deck";
 import { handleFromHit, recordedYolo } from "../domain/journal";
@@ -431,16 +430,14 @@ export function useAgentDialog(
 
   /** A busy or stalled card's Fork: the member dialog for the pane's team,
    * its bound session already picked to fork — the role still the person's
-   * to choose. A pane on no team, or with nothing bound, has nothing to
-   * open it for. */
+   * to choose. A pane with nothing bound has nothing to open it for. */
   const forkPaneSession = (wsId: string, paneId: string) => {
     const ws = findWorkspace(deckRef.current.workspaces, wsId);
     const pane = ws?.panes.find((candidate) => candidate.id === paneId);
     if (!ws || !pane) return;
-    const team = teamOfPane(ws, pane);
     const handle = paneSessionHandle(ws, pane);
-    if (!team || !handle) return;
-    void openFor(ws, { kind: "member", teamId: team.id, session: { mode: "fork", handle } });
+    if (!handle) return;
+    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle } });
   };
 
   /** The empty team's sessions list: a recorded session continued onto the

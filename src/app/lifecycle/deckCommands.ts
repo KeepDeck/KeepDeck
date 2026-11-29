@@ -86,7 +86,7 @@ export function createDeckCommands(
     for (const member of members) {
       actions.addAgentPane(wsId, paneOf(member, teamId));
       const landed = findWorkspace(store.getSnapshot().workspaces, wsId)?.panes.find((pane) => pane.id === member.pane);
-      if (landed?.team?.teamId !== teamId) {
+      if (landed?.team.teamId !== teamId) {
         for (const pane of [...written, member.pane]) actions.closeAgent(wsId, pane);
         return false;
       }
@@ -151,7 +151,7 @@ export function createDeckCommands(
     const ws = workspace(cmd.workspace);
     const pane = ws?.panes.find((candidate) => candidate.id === cmd.pane);
     if (!ws || !pane) return rejected({ kind: "gone", what: "agent" });
-    if (pane.team?.teamId === cmd.to) return answer("unchanged");
+    if (pane.team.teamId === cmd.to) return answer("unchanged");
     const before = store.revision();
     const minted = cmd.newRoot && !findTeam(ws, cmd.to);
     if (minted) {
@@ -166,10 +166,10 @@ export function createDeckCommands(
       current && findTeam(current, cmd.to)
         ? cmd.role !== null
           ? admitRole(current, cmd.to, cmd.role, pane.id)
-          : carryRole(current, cmd.to, pane.team?.role, pane.id)
+          : carryRole(current, cmd.to, pane.team.role, pane.id)
         : null;
     if (admitted?.ok) actions.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.role);
-    const moved = workspace(cmd.workspace)?.panes.find((candidate) => candidate.id === cmd.pane)?.team?.teamId === cmd.to;
+    const moved = workspace(cmd.workspace)?.panes.find((candidate) => candidate.id === cmd.pane)?.team.teamId === cmd.to;
     if (!moved) {
       if (minted) actions.dissolveTeam(cmd.workspace, cmd.to);
       return rejected(admitted && !admitted.ok ? roleRefused(admitted) : { kind: "notTaken", what: "move" });

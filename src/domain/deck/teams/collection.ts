@@ -56,23 +56,20 @@ export function findTeamByName(
   return teamsOf(ws).find((team) => teamNameKey(team.name) === key);
 }
 
-/** The team `pane` is on, or undefined for a pane on none — and for a pane
- * whose id names no team the workspace has, which reads as no membership
- * rather than as a member of nothing. */
-export function teamOfPane(
-  ws: Pick<Workspace, "teams">,
-  pane: Pick<Pane, "team">,
-): Team | undefined {
-  return pane.team ? findTeam(ws, pane.team.teamId) : undefined;
+/** The team `pane` is on — every agent is on one. Total: the deck reader
+ * sets aside a file whose pane names a team its workspace does not hold,
+ * and every transition seats a pane on a team that is there, so a miss is
+ * a broken deck or a pane asked of a workspace not its own, and says so. */
+export function teamOfPane(ws: Pick<Workspace, "teams">, pane: Pick<Pane, "team">): Team {
+  const team = findTeam(ws, pane.team.teamId);
+  if (!team) throw new Error(`the deck holds no team ${pane.team.teamId} for this pane`);
+  return team;
 }
 
-/** The name of the team `pane` is on, or undefined. What every badge and
- * roster prints; the one reading of "the team's name" off a pane. */
-export function teamNameOf(
-  ws: Pick<Workspace, "teams">,
-  pane: Pick<Pane, "team">,
-): string | undefined {
-  return teamOfPane(ws, pane)?.name;
+/** The name of the team `pane` is on. What every badge and roster prints;
+ * the one reading of "the team's name" off a pane. */
+export function teamNameOf(ws: Pick<Workspace, "teams">, pane: Pick<Pane, "team">): string {
+  return teamOfPane(ws, pane).name;
 }
 
 /** The panes on team `teamId`, in deck order. */
@@ -80,7 +77,7 @@ export function membersOf(
   ws: Pick<Workspace, "panes">,
   teamId: string,
 ): Pane[] {
-  return ws.panes.filter((pane) => pane.team?.teamId === teamId);
+  return ws.panes.filter((pane) => pane.team.teamId === teamId);
 }
 
 /** Every team id the deck holds, across workspaces — what a fresh id

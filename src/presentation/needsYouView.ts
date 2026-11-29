@@ -53,7 +53,7 @@ export function needsYouRows(
     paneId: pane.id,
     tone: activity.state,
     title: paneDisplayTitle(pane, index, agents),
-    where: [ws.name, team.name, pane.team?.role].filter(Boolean).join(" · "),
+    where: [ws.name, team.name, pane.team.role].join(" · "),
     label: activityBadge(activity, agents.find((agent) => agent.id === pane.agentType)?.failureLabels).label,
     since,
   }));
