@@ -190,6 +190,7 @@ export function createAppRuntime(
         return workspaces.some((ws) => ws.id === activeId) ? activeId : null;
       },
     },
+    registry,
     builtins,
   );
   /** How a pane reads, for anything that has to name one. Read per call — a
