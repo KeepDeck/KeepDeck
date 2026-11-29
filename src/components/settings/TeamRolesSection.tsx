@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
-import { leadRole, peerRole } from "../../domain/mail";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
@@ -150,16 +149,7 @@ export function TeamRolesSection() {
       {/* Where to actually build a team. The gesture is in the workspace
           bar and nothing else announces it, so the page about roles is the
           one place guaranteed to be read by someone looking for it. */}
-      <span className="settings__hint">
-        To build a team: use the team button in the workspace bar. Name the
-        team, put agents on it, and give each a role —{" "}
-        {view.rows.map((row) => row.role.label).join(", ")}. The role says what a
-        member is for AND is the address teammates write to. A led team
-        needs exactly one {leadRole().label.toLowerCase()}, the member that
-        hands out the work — or make everyone a{" "}
-        {peerRole().label.toLowerCase()} for a flat team, where agents work
-        as equals and nobody assigns.
-      </span>
+      <span className="settings__hint">{view.teamHint}</span>
 
       {/* The person reading this is the one who can fix the file. */}
       <HintList title="Problems with the stored role files:" lines={view.problems} />

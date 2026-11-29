@@ -31,6 +31,13 @@ describe("teamRolesView", () => {
     expect(notes).toMatchObject({ lead: "edited", tester: "unreadable — see above", impl: null, docs: "yours" });
   });
 
+  it("says a led team needs one head at the head's address, whose role may be the person's own, and names every role", () => {
+    const hint = teamRolesView({ ...shipped, head: "top", roles: [...shipped.roles, docs] }).teamHint;
+    expect(hint).toContain("exactly one head, at the address top: the built-in lead, or a role of yours that heads the team");
+    expect(hint).toContain(`give each a role — ${[...shipped.roles.map((shippedRole) => shippedRole.label), "Docs"].join(", ")}.`);
+    expect(hint).toContain("make everyone a peer for a flat team");
+  });
+
   it("lists as orphans only the files that brief nobody under no role", () => {
     const catalog: RoleCatalog = {
       ...shipped,

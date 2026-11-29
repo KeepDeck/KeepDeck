@@ -4,6 +4,7 @@
  * and what an open editor offers. Read off the catalog Rust tells the page —
  * nothing here judges a role.
  */
+import { leadRole, peerRole } from "../domain/mail";
 import type { OwnStanding } from "../ipc/generated/roles/OwnStanding";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
@@ -35,6 +36,9 @@ export interface TeamRolesView {
   problems: readonly { key: string; text: string }[];
   /** A change can be asked: the folder was read. */
   writable: boolean;
+  /** How a team is built of these roles: where the gesture is, what a role
+   * is to a member, and the two shapes a team takes. */
+  teamHint: string;
 }
 
 function note(role: Role): string | null {
@@ -52,7 +56,20 @@ export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
     orphans: catalog.problems.flatMap((problem) => (problem.kind === "unreadable" ? [problem.id] : [])),
     problems: catalog.problems.map((problem, index) => ({ key: `${index}:${problem.kind}`, text: roleProblemWords(problem) })),
     writable: catalog.writable,
+    teamHint: teamHint(catalog),
   };
+}
+
+/** A led team has one head, at the head's address, and the role on it may
+ * be the built-in or one of the person's own; a flat team is peers only. */
+function teamHint(catalog: RoleCatalog): string {
+  const roles = catalog.roles.map((role) => role.label).join(", ");
+  return (
+    `To build a team: use the team button in the workspace bar. Name the team, put agents on it, and give each a role — ${roles}. ` +
+    "The role says what a member is for AND is the address teammates write to. " +
+    `A led team needs exactly one head, at the address ${catalog.head}: the built-in ${leadRole().label.toLowerCase()}, or a role of yours that heads the team. ` +
+    `Or make everyone a ${peerRole().label.toLowerCase()} for a flat team, where agents work as equals and nobody assigns.`
+  );
 }
 
 /** Whether the editor asks if a team may hold several of a role standing
