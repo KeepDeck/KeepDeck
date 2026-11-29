@@ -1,5 +1,5 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { HOST, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Team, Workspace } from "../../domain/deck";
 import { refusalText } from "../../presentation/lifecycleWords";
@@ -32,9 +32,9 @@ const teamed = (docs: Team["location"] = { kind: "attached", cwd: "/wt/docs" }):
 describe("team.enter", () => {
   it("puts the person inside the team it names — by name or id, in the active workspace when none is named", async () => {
     const { registry, activateTeam } = setup([teamed()]);
-    const byName = await registry.execute("team.enter", { team: "API" }, HOST);
+    const byName = await registry.execute("team.enter", { team: "API" }, PERSON);
     expect(byName).toEqual({ ok: true, value: { workspaceId: "ws-1", teamId: "team-1" } });
-    const byId = await registry.execute("team.enter", { team: "team-2", workspace: "web" }, HOST);
+    const byId = await registry.execute("team.enter", { team: "team-2", workspace: "web" }, PERSON);
     expect(byId.ok).toBe(true);
     expect(activateTeam.mock.calls).toEqual([
       ["ws-1", "team-1"],
@@ -51,17 +51,17 @@ describe("team.enter", () => {
         teams: [{ id: "team-9", name: "docs", location: { kind: "attached", cwd: "/wt/docs" } }],
       }),
     ]);
-    const result = await registry.execute("team.enter", { team: "docs", workspace: "site" }, HOST);
+    const result = await registry.execute("team.enter", { team: "docs", workspace: "site" }, PERSON);
     expect(result).toEqual({ ok: true, value: { workspaceId: "ws-2", teamId: "team-9" } });
     expect(activateTeam).toHaveBeenCalledWith("ws-2", "team-9");
     // And unnamed, the active workspace has no such team.
-    const unnamed = await registry.execute("team.enter", { team: "docs" }, HOST);
+    const unnamed = await registry.execute("team.enter", { team: "docs" }, PERSON);
     expect(unnamed.ok).toBe(false);
   });
 
   it("refuses a team that is not here, and enters nothing", async () => {
     const { registry, activateTeam } = setup([teamed()]);
-    const result = await registry.execute("team.enter", { team: "nowhere" }, HOST);
+    const result = await registry.execute("team.enter", { team: "nowhere" }, PERSON);
     expect(result.ok).toBe(false);
     expect(activateTeam).not.toHaveBeenCalled();
   });
@@ -70,7 +70,7 @@ describe("team.enter", () => {
 describe("team.rename", () => {
   it("renames the team through the deck, and answers the name it now has", async () => {
     const { registry, deck } = setup([teamed()]);
-    const result = await registry.execute("team.rename", { team: "api", name: " platform " }, HOST);
+    const result = await registry.execute("team.rename", { team: "api", name: " platform " }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", teamId: "team-1", name: "platform" },
@@ -83,19 +83,19 @@ describe("team.rename", () => {
     // ignores. The tool answers the name asked for either way: the deck
     // holds it after the call, which is all the answer promises.
     const { registry, deck } = setup([teamed()]);
-    const respelled = await registry.execute("team.rename", { team: "api", name: "API" }, HOST);
+    const respelled = await registry.execute("team.rename", { team: "api", name: "API" }, PERSON);
     expect(respelled).toEqual({ ok: true, value: { workspaceId: "ws-1", teamId: "team-1", name: "API" } });
-    const same = await registry.execute("team.rename", { team: "api", name: "api" }, HOST);
+    const same = await registry.execute("team.rename", { team: "api", name: "api" }, PERSON);
     expect(same.ok).toBe(true);
     expect(deck.renameTeam).toHaveBeenCalledTimes(2);
   });
 
   it("refuses a blank name, and a name another team here holds — in words, since the deck's rename is silent about both", async () => {
     const { registry, deck } = setup([teamed()]);
-    const blank = await registry.execute("team.rename", { team: "api", name: "  " }, HOST);
+    const blank = await registry.execute("team.rename", { team: "api", name: "  " }, PERSON);
     expect(blank.ok).toBe(false);
     // However cased: the name is compared the way every team name is.
-    const taken = await registry.execute("team.rename", { team: "api", name: "DOCS" }, HOST);
+    const taken = await registry.execute("team.rename", { team: "api", name: "DOCS" }, PERSON);
     expect(taken.ok).toBe(false);
     if (!taken.ok) expect(taken.error.message).toContain("DOCS");
     expect(deck.renameTeam).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ describe("team.rename", () => {
 describe("team.retry", () => {
   it("re-issues a failed worktree create, and says where it is heading", async () => {
     const { registry, retryProvisioning } = setup([teamed(FAILED)]);
-    const result = await registry.execute("team.retry", { team: "docs" }, HOST);
+    const result = await registry.execute("team.retry", { team: "docs" }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: {
@@ -121,10 +121,10 @@ describe("team.retry", () => {
     // The card shows Retry only when it applies; an agent sees no card, so
     // the two cases the card hides are refused with their reasons.
     const { registry, retryProvisioning } = setup([teamed(CREATING)]);
-    const still = await registry.execute("team.retry", { team: "docs" }, HOST);
+    const still = await registry.execute("team.retry", { team: "docs" }, PERSON);
     expect(still.ok).toBe(false);
     if (!still.ok) expect(still.error.message).toContain("still being created");
-    const running = await registry.execute("team.retry", { team: "api" }, HOST);
+    const running = await registry.execute("team.retry", { team: "api" }, PERSON);
     expect(running.ok).toBe(false);
     if (!running.ok) expect(running.error.message).toContain("not waiting on a worktree create");
     expect(retryProvisioning).not.toHaveBeenCalled();
@@ -133,7 +133,7 @@ describe("team.retry", () => {
   it("says the machine's refusal instead of claiming the retry went", async () => {
     const { registry, retryProvisioning } = setup([teamed(FAILED)]);
     retryProvisioning.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "targetLeaving" } });
-    const result = await registry.execute("team.retry", { team: "docs" }, HOST);
+    const result = await registry.execute("team.retry", { team: "docs" }, PERSON);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toBe(refusalText({ kind: "targetLeaving" }));
   });
@@ -142,7 +142,7 @@ describe("team.retry", () => {
 describe("team.disband", () => {
   it("opens the confirm dialog rather than disbanding on its own — the card's door, worktree offer and all", async () => {
     const { registry, requestDisbandTeam } = setup([teamed()]);
-    const result = await registry.execute("team.disband", { team: "api" }, HOST);
+    const result = await registry.execute("team.disband", { team: "api" }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", teamId: "team-1", name: "api", confirm: "dialog" },
@@ -155,7 +155,7 @@ describe("team.disband", () => {
     // out the ticket and removes what it made); the tool only opens it.
     for (const location of [CREATING, FAILED]) {
       const { registry, requestDisbandTeam } = setup([teamed(location)]);
-      const result = await registry.execute("team.disband", { team: "docs" }, HOST);
+      const result = await registry.execute("team.disband", { team: "docs" }, PERSON);
       expect(result.ok).toBe(true);
       expect(requestDisbandTeam).toHaveBeenCalledWith("ws-1", "team-2");
     }

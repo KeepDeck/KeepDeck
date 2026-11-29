@@ -1,6 +1,6 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
 import {
-  HOST,
+  PERSON,
   resetCoreCommandTestState,
   setup,
   twoWorkspaces,
@@ -36,7 +36,7 @@ describe("workspace commands", () => {
       workspace({}),
       workspace({ id: "ws-2", name: "old", cwd: "/old", archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
     ]);
-    const result = await registry.execute("workspace.switch", { workspace: "old" }, HOST);
+    const result = await registry.execute("workspace.switch", { workspace: "old" }, PERSON);
     expect(result).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
     expect(deck.selectWorkspace).not.toHaveBeenCalled();
   });
@@ -46,7 +46,7 @@ describe("workspace commands", () => {
       workspace({}),
       workspace({ id: "ws-2", name: "old", cwd: "/old", archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
     ]);
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(recordsOf(result.value, "workspaces").map((row) => [row.id, row.archived])).toEqual([
@@ -63,7 +63,7 @@ describe("workspace commands", () => {
     vi.mocked(deck.viewOf).mockImplementation((workspaceId) =>
       workspaceId === "ws-1" ? { select: "p1" } : {},
     );
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (result.ok)
       expect(result.value).toEqual([
@@ -119,7 +119,7 @@ describe("workspace commands", () => {
         ],
       }),
     ]);
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const [row] = recordsOf(result.value, "workspaces");
@@ -157,7 +157,7 @@ describe("workspace commands", () => {
         panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
       }),
     ]);
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (result.ok) {
       const [row] = recordsOf(result.value, "workspaces");
@@ -187,7 +187,7 @@ describe("workspace commands", () => {
         ? { state: "working", since: 500 }
         : { state: "waiting", since: 700, reason: "permission" },
     );
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (result.ok) {
       const panes = recordsOf(recordsOf(result.value, "workspaces")[0].panes, "panes");
@@ -221,7 +221,7 @@ describe("workspace commands", () => {
           ? { kind: "starting" }
           : { kind: "running" },
     );
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (result.ok) {
       const panes = recordsOf(recordsOf(result.value, "workspaces")[0].panes, "panes");
@@ -241,7 +241,7 @@ describe("workspace commands", () => {
     const { registry } = setup([
       workspace({ panes: [{ id: "p1", agentType: "claude" }] }),
     ]);
-    const result = await registry.execute("workspace.list", {}, HOST);
+    const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
     if (result.ok) {
       const panes = recordsOf(recordsOf(result.value, "workspaces")[0].panes, "panes");
@@ -260,14 +260,14 @@ describe("workspace commands", () => {
     ]);
     vi.mocked(deck.viewOf).mockReturnValue({ select: "p2" });
 
-    const selected = await registry.execute("pane.target", {}, HOST);
+    const selected = await registry.execute("pane.target", {}, PERSON);
     expect(selected).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", paneId: "p2", teamId: "root-ws-1" },
     });
 
     vi.mocked(deck.viewOf).mockReturnValue({});
-    const ambiguous = await registry.execute("pane.target", {}, HOST);
+    const ambiguous = await registry.execute("pane.target", {}, PERSON);
     expect(ambiguous).toEqual({
       ok: false,
       error: {
@@ -282,11 +282,11 @@ describe("workspace commands", () => {
       workspace({}),
       workspace({ id: "ws-2", name: "site" }),
     ]);
-    const ok = await registry.execute("workspace.switch", { workspace: "SITE" }, HOST);
+    const ok = await registry.execute("workspace.switch", { workspace: "SITE" }, PERSON);
     expect(ok).toEqual({ ok: true, value: { workspaceId: "ws-2" } });
     expect(deck.selectWorkspace).toHaveBeenCalledWith("ws-2");
 
-    const bad = await registry.execute("workspace.switch", { workspace: "nope" }, HOST);
+    const bad = await registry.execute("workspace.switch", { workspace: "nope" }, PERSON);
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error.message).toBe('no workspace "nope"');
   });
@@ -299,7 +299,7 @@ describe("workspace commands", () => {
     // was already in, and nothing said its argument was junk.
     const { registry, deck } = setup(twoWorkspaces());
 
-    const blank = await registry.execute("workspace.switch", { workspace: "  " }, HOST);
+    const blank = await registry.execute("workspace.switch", { workspace: "  " }, PERSON);
 
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toBe('argument "workspace" must not be blank');
@@ -309,22 +309,22 @@ describe("workspace commands", () => {
   describe("workspace.update", () => {
     it("edits the active workspace when none is named, and answers what it now is", async () => {
       const { registry, deck } = setup(twoWorkspaces());
-      const result = await registry.execute("workspace.update", { name: "api", worktreeBaseDir: "/wt" }, HOST);
+      const result = await registry.execute("workspace.update", { name: "api", worktreeBaseDir: "/wt" }, PERSON);
       expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", name: "api", mark: null, worktreeBaseDir: "/wt" } });
       expect(deck.workspaces[1].name).toBe("site");
     });
 
     it("edits the workspace it names", async () => {
       const { registry, deck } = setup(twoWorkspaces());
-      await registry.execute("workspace.update", { workspace: "site", name: "landing" }, HOST);
+      await registry.execute("workspace.update", { workspace: "site", name: "landing" }, PERSON);
       expect(deck.workspaces.map((ws) => ws.name)).toEqual(["web", "landing"]);
     });
 
     it("a blank name is the folder's name; a blank folder clears it; an omitted one is left alone", async () => {
       const { registry, deck } = setup([workspace({ cwd: "/Users/me/kernel", worktreeBaseDir: "/wt" })]);
-      await registry.execute("workspace.update", { name: "api" }, HOST);
+      await registry.execute("workspace.update", { name: "api" }, PERSON);
       expect(deck.workspaces[0].worktreeBaseDir).toBe("/wt");
-      await registry.execute("workspace.update", { name: "  ", worktreeBaseDir: "" }, HOST);
+      await registry.execute("workspace.update", { name: "  ", worktreeBaseDir: "" }, PERSON);
       expect(deck.workspaces[0]).toMatchObject({ name: "kernel", worktreeBaseDir: null });
     });
 
@@ -332,13 +332,13 @@ describe("workspace commands", () => {
       const { registry, deck } = setup([workspace({})]);
       const title = registry.list().find((command) => command.id === "workspace.update")?.title ?? "";
       expect(title).not.toContain("working directory");
-      await registry.execute("workspace.update", { cwd: "/elsewhere", name: "x" }, HOST);
+      await registry.execute("workspace.update", { cwd: "/elsewhere", name: "x" }, PERSON);
       expect(deck.workspaces[0].cwd).toBe("/repo");
     });
 
     it("refuses a blank workspace rather than editing the active one", async () => {
       const { registry, deck } = setup(twoWorkspaces());
-      const result = await registry.execute("workspace.update", { workspace: " ", name: "x" }, HOST);
+      const result = await registry.execute("workspace.update", { workspace: " ", name: "x" }, PERSON);
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.message).toBe('argument "workspace" must not be blank');
       expect(deck.workspaces.map((ws) => ws.name)).toEqual(["web", "site"]);
@@ -346,18 +346,18 @@ describe("workspace commands", () => {
 
     it("refuses a call that changes nothing", async () => {
       const { registry } = setup([workspace({})]);
-      const result = await registry.execute("workspace.update", { workspace: "web" }, HOST);
+      const result = await registry.execute("workspace.update", { workspace: "web" }, PERSON);
       expect(result).toEqual({ ok: false, error: { code: "failed", message: "nothing to change — pass name, mark or worktreeBaseDir" } });
     });
 
     it("sets a mark's letters, refuses more than two characters, and a blank goes back to the name's", async () => {
       const { registry, deck } = setup([workspace({})]);
-      const set = await registry.execute("workspace.update", { mark: "Wb" }, HOST);
+      const set = await registry.execute("workspace.update", { mark: "Wb" }, PERSON);
       expect(set).toMatchObject({ ok: true, value: { mark: "Wb" } });
-      const tooLong = await registry.execute("workspace.update", { mark: "Web" }, HOST);
+      const tooLong = await registry.execute("workspace.update", { mark: "Web" }, PERSON);
       expect(tooLong).toEqual({ ok: false, error: { code: "failed", message: 'argument "mark" holds at most two characters' } });
       expect(deck.workspaces[0].mark).toBe("Wb");
-      await registry.execute("workspace.update", { mark: "" }, HOST);
+      await registry.execute("workspace.update", { mark: "" }, PERSON);
       expect(deck.workspaces[0].mark).toBeUndefined();
     });
 
@@ -366,7 +366,7 @@ describe("workspace commands", () => {
         workspace({}),
         workspace({ id: "ws-2", name: "old", cwd: "/old", archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
       ]);
-      const result = await registry.execute("workspace.update", { workspace: "old", name: "x" }, HOST);
+      const result = await registry.execute("workspace.update", { workspace: "old", name: "x" }, PERSON);
       expect(result).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
       expect(deck.workspaces[1].name).toBe("old");
     });

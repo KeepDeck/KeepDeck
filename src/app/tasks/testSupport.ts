@@ -62,8 +62,8 @@ export function from(paneId: string, workspaceId = "ws-1"): CommandSource {
   return { kind: "external", client: "mcp", pane: { id: paneId, workspaceId, label: paneId } };
 }
 
-/** A caller that is no pane's: the person's palette or a hotkey. */
-export const NO_PANE: CommandSource = { kind: "host" };
+/** A caller that is no pane's: a plugin the person drives. */
+export const NO_PANE: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
 /** An intent's answer: applied, the task it made or touched built from
  * `like`'s view under the key `made`. */

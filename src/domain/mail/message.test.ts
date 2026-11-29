@@ -16,8 +16,7 @@ describe("senderOf", () => {
     });
   });
 
-  it("refuses the host and plugins — neither can receive an answer", () => {
-    expect(senderOf({ kind: "host" })).toBeNull();
+  it("refuses a plugin — it can receive no answer", () => {
     expect(senderOf({ kind: "plugin", pluginId: "voice" })).toBeNull();
   });
 });

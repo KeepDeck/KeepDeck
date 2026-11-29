@@ -1,5 +1,5 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { HOST, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import { refusalText } from "../../presentation/lifecycleWords";
 import { registerPaneInput } from "../paneInput";
@@ -33,7 +33,7 @@ describe("pane.write and the lifecycle", () => {
     const written: string[] = [];
     const off = registerPaneInput("pane-2", { write: (t) => written.push(t), paste: (t) => written.push(t) });
 
-    const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello", submit: true }, HOST);
+    const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello", submit: true }, PERSON);
     off();
 
     expect(result.ok).toBe(false);
@@ -55,7 +55,7 @@ describe("pane.write and the lifecycle", () => {
     const pasted: string[] = [];
     const off = registerPaneInput("pane-2", { write: () => true, paste: (t) => pasted.push(t) });
 
-    const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello" }, HOST);
+    const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello" }, PERSON);
     off();
 
     expect(result.ok).toBe(true);

@@ -1,5 +1,5 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { HOST, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import { registerPaneInput } from "../paneInput";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
@@ -20,7 +20,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
   it("focuses a pane by name in the active workspace", async () => {
     const { registry, deck, activatePane } = setup([twoPanes()]);
-    const result = await registry.execute("agent.focus", { agent: "reviewer" }, HOST);
+    const result = await registry.execute("agent.focus", { agent: "reviewer" }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", paneId: "p2" },
@@ -36,7 +36,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     // was told its focus request succeeded, naming a pane it never asked for.
     const { registry, activatePane } = setup([twoPanes()]);
 
-    const blank = await registry.execute("agent.focus", { agent: "" }, HOST);
+    const blank = await registry.execute("agent.focus", { agent: "" }, PERSON);
 
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toBe('argument "agent" must not be blank');
@@ -45,14 +45,14 @@ describe("agent.focus / agent.close / pane.write", () => {
 
   it("close opens the confirm dialog with the header's label", async () => {
     const { registry, requestCloseAgent } = setup([twoPanes()]);
-    const result = await registry.execute("agent.close", { agent: "claude 1" }, HOST);
+    const result = await registry.execute("agent.close", { agent: "claude 1" }, PERSON);
     expect(result.ok).toBe(true);
     expect(requestCloseAgent).toHaveBeenCalledWith("ws-1", "p1", "Claude 1");
   });
 
   it("suspends the addressed pane without the confirm dialog", async () => {
     const { registry, suspendAgent, requestCloseAgent } = setup([twoPanes()]);
-    const result = await registry.execute("agent.suspend", { agent: "reviewer" }, HOST);
+    const result = await registry.execute("agent.suspend", { agent: "reviewer" }, PERSON);
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", paneId: "p2" },
@@ -76,7 +76,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     ]);
     suspendAgent.mockResolvedValueOnce({ kind: "blocked", why: "remote" });
 
-    const result = await registry.execute("agent.suspend", {}, HOST);
+    const result = await registry.execute("agent.suspend", {}, PERSON);
 
     expect(result.ok).toBe(false);
     // The caller hears why: a remote pane's session lives on the server, so
@@ -95,7 +95,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     ]);
 
     resumeAgent.mockResolvedValueOnce({ kind: "resuming" });
-    const ok = await registry.execute("agent.resume", { agent: "p1" }, HOST);
+    const ok = await registry.execute("agent.resume", { agent: "p1" }, PERSON);
     expect(ok).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p1" } });
     expect(resumeAgent).toHaveBeenCalledWith("ws-1", "p1");
 
@@ -103,14 +103,14 @@ describe("agent.focus / agent.close / pane.write", () => {
     // And the flow's own answer decides — reporting success for a resume that
     // did nothing is what the sibling command was fixed for.
     resumeAgent.mockResolvedValueOnce({ kind: "blocked", why: "running" });
-    const already = await registry.execute("agent.resume", { agent: "live" }, HOST);
+    const already = await registry.execute("agent.resume", { agent: "live" }, PERSON);
     expect(already.ok).toBe(false);
     if (!already.ok) expect(already.error.message).toContain("already running");
 
     // The machine's own refusal reaches the caller in its words too.
     const refusal = { kind: "refused", refusal: { kind: "barrierUp" } } as const;
     resumeAgent.mockResolvedValueOnce(refusal);
-    const barred = await registry.execute("agent.resume", { agent: "p1" }, HOST);
+    const barred = await registry.execute("agent.resume", { agent: "p1" }, PERSON);
     if (!barred.ok) expect(barred.error.message).toBe(intentOutcomeText(refusal));
     expect(barred.ok).toBe(false);
   });
@@ -127,7 +127,7 @@ describe("agent.focus / agent.close / pane.write", () => {
       }),
     ]);
     for (const id of ["agent.resume", "agent.suspend", "agent.close", "agent.focus"]) {
-      const result = await registry.execute(id, { workspace: "old", agent: "p9" }, HOST);
+      const result = await registry.execute(id, { workspace: "old", agent: "p9" }, PERSON);
       expect(result, id).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
     }
     expect(resumeAgent).not.toHaveBeenCalled();
@@ -144,7 +144,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello", submit: true },
-      HOST,
+      PERSON,
     );
     off();
     expect(result.ok).toBe(true);
@@ -169,7 +169,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "  " },
-      HOST,
+      PERSON,
     );
     off();
     expect(result.ok).toBe(true);
@@ -187,7 +187,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "line one\r\nline two\rthird", mode: "type", submit: true },
-      HOST,
+      PERSON,
     );
     off();
     expect(result.ok).toBe(true);
@@ -204,7 +204,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello", mode: "type" },
-      HOST,
+      PERSON,
     );
     off();
     expect(result.ok).toBe(true);
@@ -224,7 +224,7 @@ describe("agent.focus / agent.close / pane.write", () => {
         mode: "type",
         focusInput: true,
       },
-      HOST,
+      PERSON,
     );
     off();
 
@@ -243,7 +243,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello", mode: "paste" },
-      HOST,
+      PERSON,
     );
     off();
     expect(result.ok).toBe(true);
@@ -258,7 +258,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const bad = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello", mode: "raw" },
-      HOST,
+      PERSON,
     );
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error.message).toContain("unknown pane.write mode");
@@ -269,12 +269,12 @@ describe("agent.focus / agent.close / pane.write", () => {
     const dead = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello" },
-      HOST,
+      PERSON,
     );
     expect(dead.ok).toBe(false);
     if (!dead.ok) expect(dead.error.message).toBe("the pane has no live session");
 
-    const unaddressed = await registry.execute("pane.write", { text: "hi" }, HOST);
+    const unaddressed = await registry.execute("pane.write", { text: "hi" }, PERSON);
     expect(unaddressed.ok).toBe(false);
     if (!unaddressed.ok)
       expect(unaddressed.error.message).toBe('no agent selected in workspace "web"');
@@ -289,7 +289,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute(
       "pane.write",
       { agent: "reviewer", text: "hello" },
-      HOST,
+      PERSON,
     );
     off();
     expect(result.ok).toBe(false);

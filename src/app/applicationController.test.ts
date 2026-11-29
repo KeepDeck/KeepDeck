@@ -156,7 +156,7 @@ describe("application controller", () => {
     const result = await registry.execute(
       "agent.focus",
       { agent: "pane-2" },
-      { kind: "host" },
+      { kind: "plugin", pluginId: "keepdeck.voice" },
     );
 
     expect(result).toEqual({

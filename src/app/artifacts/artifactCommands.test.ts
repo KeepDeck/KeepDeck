@@ -47,8 +47,8 @@ const paneSource = (id = "pane-1"): CommandSource => ({
   pane: { id, workspaceId: "ws-1", label: "support 1" },
 });
 
-/** A caller that is no pane's: the person's palette or a hotkey. */
-const noPane: CommandSource = { kind: "host" };
+/** A caller that is no pane's: a plugin the person drives. */
+const noPane: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
 function setup(panes: Workspace["panes"], teams?: Workspace["teams"]) {
   const registry = createCommandRegistry();
@@ -115,13 +115,6 @@ describe("registerArtifactCommands", () => {
       );
     }
     expect(artifactPublish).not.toHaveBeenCalled();
-  });
-
-  it("a host source is equally refused (deck-internal tools)", async () => {
-    const { run } = setup([pane()]);
-    await expect(
-      run("artifact.list", {}, { kind: "host" }),
-    ).rejects.toThrow(/deck-internal/);
   });
 
   it("rung 3: a resolved pane with a cwd publishes through the IPC with the workspace as host fact", async () => {

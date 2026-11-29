@@ -9,7 +9,7 @@
  */
 import { vi } from "vitest";
 import type { AgentInfo } from "../../domain/agents";
-import { createCommandRegistry } from "../../domain/commands";
+import { createCommandRegistry, type CommandSource } from "../../domain/commands";
 import {
   nextAutoTeamName,
   paneId,
@@ -58,7 +58,9 @@ function locationAt(ws: Workspace, site: Site): TeamLocation {
   }
 }
 
-export const HOST = { kind: "host" } as const;
+/** The person's call, as it reaches a command: through a plugin it drives
+ * — voice — which acts on the person's gesture. */
+export const PERSON: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
 // Repo inspection is per-test switchable; probes report every path free.
 const hoistedRepoMode = vi.hoisted(() => ({

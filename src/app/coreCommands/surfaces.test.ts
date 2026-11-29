@@ -1,5 +1,5 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { HOST, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 
 beforeEach(() => {
@@ -15,7 +15,8 @@ describe("settings.open", () => {
     });
     expect(openSettings).toHaveBeenCalledWith("plugin:keepdeck.voice");
 
-    await registry.execute("settings.open", {}, HOST);
+    // An agent, from its pane, has no section of its own.
+    await registry.execute("settings.open", {}, { kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1", label: "Agent 1" } });
     expect(openSettings).toHaveBeenLastCalledWith(null);
   });
 
@@ -27,7 +28,7 @@ describe("settings.open", () => {
     const { registry, openSettings } = setup([workspace({})]);
     openSettings.mockReturnValue(false);
 
-    const result = await registry.execute("settings.open", {}, HOST);
+    const result = await registry.execute("settings.open", {}, PERSON);
 
     expect(result.ok).toBe(false);
     expect(openSettings).toHaveBeenCalledOnce();
@@ -37,7 +38,7 @@ describe("settings.open", () => {
 describe("usage.open", () => {
   it("opens the global usage statistics surface", async () => {
     const { registry, openUsage } = setup([workspace({})]);
-    const result = await registry.execute("usage.open", {}, HOST);
+    const result = await registry.execute("usage.open", {}, PERSON);
 
     expect(result).toEqual({ ok: true, value: { opened: true } });
     expect(openUsage).toHaveBeenCalledOnce();
@@ -47,7 +48,7 @@ describe("usage.open", () => {
     const { registry, openUsage } = setup([workspace({})]);
     openUsage.mockReturnValue(false);
 
-    const result = await registry.execute("usage.open", {}, HOST);
+    const result = await registry.execute("usage.open", {}, PERSON);
 
     expect(result.ok).toBe(false);
   });

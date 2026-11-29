@@ -65,8 +65,8 @@ function from(paneId: string, workspaceId: string, label: string): CommandSource
   };
 }
 
-/** A caller that is no pane's: the person's palette or a hotkey. */
-const NO_PANE: CommandSource = { kind: "host" };
+/** A caller that is no pane's: a plugin the person drives. */
+const NO_PANE: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
 function setup(teamed = false) {
   /** What the orchestrator would answer for each pane; running unless a test

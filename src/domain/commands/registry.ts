@@ -36,12 +36,14 @@ export interface CommandInfo {
 }
 
 /** Who asked. Journaled with every call — the voice history reads it, and
- * an audit trail needs it verbatim. The `external` arm arrived WITH its
- * transport, as its removal note asked: the MCP socket mints it, and
- * nothing else may (`client` is that transport's name). Its door admits a
- * caller per request, by the pane it runs in. */
+ * an audit trail needs it verbatim. A `plugin` asks on the person's
+ * gesture, within what its manifest was consented to; an `external` caller
+ * is an agent in a pane. The `external` arm arrived WITH its transport, as
+ * its removal note asked: the MCP socket mints it, and nothing else may
+ * (`client` is that transport's name). Its door admits a caller per
+ * request, by the pane it runs in. There is no third: what the app does by
+ * itself it does without a command. */
 export type CommandSource =
-  | { kind: "host" }
   | { kind: "plugin"; pluginId: string }
   | {
       kind: "external";
