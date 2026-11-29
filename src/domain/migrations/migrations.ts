@@ -99,7 +99,12 @@ export type MigrationOutcome =
  *       the place for the built-in role its address spells, grants it that
  *       role's powers, and its next save drops what it did not read. A deck
  *       with no such place is one an older build reads right, so its floor
- *       stays at 15.
+ *       stays at 15. And + `newer` { version, minVersion }: the revision and
+ *       floor of a document a newer revision wrote, kept by this build's
+ *       saves — which stamp this build's own revision, so that revision's
+ *       ladder still repairs what this build wrote — so the floor that
+ *       revision set outlives them. Sparse; a build at or above the revision
+ *       it names drops it and sets its floor itself.
  */
 export const DECK_STATE_VERSION = 16;
 /** The oldest reader that can still make sense of a current document. It was

@@ -56,12 +56,15 @@ export interface HydratedDeck {
   /** Unknown top-level keys of the stored document (a newer revision's
    * fields) — handed back to `serializeDeck` so saves never strip them. */
   docExtras: Record<string, unknown>;
-  /** The revision and floor of a stored document a NEWER revision wrote,
-   * one this build may read — handed back to `serializeDeck`, which writes
-   * it back under both: a floor that admits this build is one whose fields
-   * this build may write, so the document stays that revision's, and shut
-   * to the builds it shut out, across every save and launch. None for a
-   * document of this revision or older: its floor follows what it holds. */
+  /** The revision and floor a NEWER revision wrote the stored document at,
+   * one this build may read — read off the document itself, or off the
+   * `newer` key a save of this build kept them under — and handed back to
+   * `serializeDeck`, so the floor that revision set outlives every save and
+   * launch while the file says the shape this build wrote: its own
+   * revision, as every build stamps, so the newer build's ladder still
+   * repairs it. None for a document of this revision or older, or one whose
+   * kept revision is not above this build's — a build that knows that
+   * revision's rules sets its floor itself. */
   newer: { version: number; floor: number } | null;
 }
 
@@ -104,8 +107,9 @@ export function serializeDeck(
   // win — a newer revision's fields ride along, never override.
   const persisted: Record<string, unknown> = {
     ...docExtras,
-    version: newer?.version ?? DECK_STATE_VERSION,
+    version: DECK_STATE_VERSION,
     minVersion: Math.max(floor, newer?.floor ?? floor),
+    ...(newer !== null && { newer: { version: newer.version, minVersion: newer.floor } }),
     activeId: state.activeId,
     workspaces: state.workspaces.map((ws) => {
       const view = storedView(state.viewByWs[ws.id]);
@@ -323,11 +327,14 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   };
 }
 
-/** The revision and floor of a document a NEWER revision wrote, or none for
- * one of this revision or older. */
+/** The revision and floor a NEWER revision wrote the document at: its own,
+ * for a document that revision wrote; the ones a save of this build kept,
+ * while the revision they name is above this build's; else none. */
 function newerOf(raw: Record<string, unknown>): { version: number; floor: number } | null {
-  if (typeof raw.version !== "number" || raw.version <= DECK_STATE_VERSION) return null;
-  return { version: raw.version, floor: floorOf(raw, raw.version) };
+  if (typeof raw.version === "number" && raw.version > DECK_STATE_VERSION) return { version: raw.version, floor: floorOf(raw, raw.version) };
+  const kept = raw.newer;
+  if (!isJsonRecord(kept) || typeof kept.version !== "number" || kept.version <= DECK_STATE_VERSION) return null;
+  return typeof kept.minVersion === "number" ? { version: kept.version, floor: kept.minVersion } : null;
 }
 
 /** The top-level keys this build owns; everything else is a doc extra. */
@@ -344,6 +351,9 @@ const DOC_KNOWN_KEYS: ReadonlySet<string> = new Set([
   // older file's map is dropped on read rather than carried as an extra.
   "railExpandedByWs",
   "workspaces",
+  // The revision and floor a newer revision wrote the document at (v16):
+  // owned, so a revision this build knows the rules of drops it.
+  "newer",
 ]);
 
 const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
