@@ -24,8 +24,9 @@ import {
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
 import { memberDraft, roleRefused, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
-import { admitRole } from "../../domain/mail";
+import { rolesOnTeam } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
+import type { Seating } from "../../ipc/generated/roles/Seating";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import { fakeMcpLibrary } from "../mcpLibrary.fake";
@@ -179,13 +180,22 @@ export function setup(workspaces: Workspace[]) {
   /** The next pane id no workspace holds. */
   const nextPaneId = () =>
     paneId(1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0)))));
+  /**
+   * The role catalog's seating, as the landing asks it of Rust: by default
+   * every member under the role as asked, trimmed. Who may stand on a team
+   * is the catalog's, tested in `keepdeck-roles` — no copy of it lives
+   * here; a test that needs a refusal says which one the catalog gives.
+   */
+  const roster = {
+    admit: vi.fn((_held: readonly string[], asks: readonly string[]): Seating => ({ kind: "seated", addresses: asks.map((asked) => asked.trim()) })),
+  };
   // The landing, as a double of the machine and the deck owner together: a
   // request naming a team joins it (a team not here refuses), any other
   // request makes a team at the site it asked for (the root when it asked
-  // for none) under the name it gave, and the pane joins under the role it
-  // asked for — refused by the deck's own cap and role rule, in their own
-  // words, before anything is written. The ids are the test's predictable
-  // ones where production's are the machine's.
+  // for none) under the name it gave, and the pane joins under the role the
+  // catalog seats it with — refused by the deck's own cap and the catalog,
+  // before anything is written. The ids are the test's predictable ones
+  // where production's are the machine's.
   const createPane = vi.fn(async ({ workspace: ref, pane, site, team, role, teamName }: CreatePaneRequest): Promise<IntentOutcome> => {
     const ws = lifetime(ref);
     if (!ws) return GONE;
@@ -194,17 +204,18 @@ export function setup(workspaces: Workspace[]) {
     const fresh = team === undefined ? { id: teamId, name: teamName ?? nextAutoTeamName(ws), location: locationAt(ws, site ?? { kind: "root" }) } : null;
     const landing: Workspace = fresh ? { ...ws, teams: [...(ws.teams ?? []), fresh] } : ws;
     if (teamFull(landing, teamId)) return rejected({ kind: "teamFull" });
-    // The one rule the real deck owner asks, asked here too rather than
-    // re-spelled: a hand-rolled "taken → suggest" lived here once and
-    // answered "created" for a role the landing would refuse.
-    const admitted = admitRole(landing, teamId, role);
-    if (!admitted.ok) return rejected(roleRefused(admitted));
+    const seated = roster.admit(rolesOnTeam(landing, teamId), [role ?? ""]);
+    if (seated.kind === "refused") {
+      const { why, address, open } = seated.refusal;
+      return rejected(roleRefused(why, address, open.map((offered) => offered.address)));
+    }
+    const address = seated.addresses[0];
     const id = nextPaneId();
     ws.teams = landing.teams;
-    // The member as the real door writes it — trimmed and sparse — asked
-    // of the same rule; the role is the team's.
-    const { role: _asked, session: _none, ...kept } = memberDraft(pane, admitted.role);
-    ws.panes.push({ id, ...kept, team: { teamId, role: admitted.role } });
+    // The member as the real door writes it — trimmed and sparse — under
+    // the address the catalog seated it with.
+    const { role: _asked, session: _none, ...kept } = memberDraft(pane, address);
+    ws.panes.push({ id, ...kept, team: { teamId, role: address } });
     return accepted({ team: fresh?.id ?? null, panes: [id] });
   });
   /**
@@ -276,6 +287,7 @@ export function setup(workspaces: Workspace[]) {
     suspendAgent,
     resumeAgent,
     updateWorkspace,
+    roster,
     createPane,
     createTeam,
     teamsIn,

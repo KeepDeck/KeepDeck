@@ -104,20 +104,17 @@ export function isLeadAddress(address: string | undefined): boolean {
   );
 }
 
-/** The address the nth holder of a role answers to. A singleton IS its role
- * name; a repeatable one carries the number, because the number is the only
- * thing telling two implementers apart. */
-export function roleAddress(role: TeamRole, ordinal: number): string {
-  return role.repeatable ? `${role.id}-${ordinal}` : role.id;
-}
-
 /**
- * The role an address names, and which holder it is.
+ * The role an address names, and which holder it is — the page's own
+ * reading, for mail, the briefing and the board's caller, while the rules
+ * that judge a team are Rust's (`keepdeck-roles`'s roster functions). It is
+ * held to Rust's reading of the same addresses by the examples Rust writes
+ * (`src/app/roleAddresses.test.ts`), so the two cannot drift.
  *
  * The address is the ONLY thing stored, so this is what makes it more than a
  * string. Only a trailing `-<digits>` counts as an ordinal, which is what
- * lets a future role id contain a dash of its own (`code-reviewer-2` reads as
- * the second `code-reviewer`, not as `code` holder `reviewer-2`).
+ * lets a role id contain a dash of its own (`code-reviewer-2` reads as the
+ * second `code-reviewer`, not as `code` holder `reviewer-2`).
  *
  * Null for anything the catalog does not have — an address a person typed
  * before the catalog existed, or a role that has since been removed.
@@ -137,28 +134,4 @@ export function parseRoleAddress(
   const role = roleById(numbered[1]);
   if (!role || !role.repeatable) return null;
   return { role, ordinal: Number.parseInt(numbered[2], 10) };
-}
-
-/**
- * A free address for `role`, given what is already taken.
- *
- * Numbering is the deck's job, not the person's: an address has to be unique
- * to work at all, and asking someone to keep track of that is asking them to
- * do bookkeeping the deck can see and they cannot. Null when a singleton role
- * is already held — the caller says so rather than minting a second `lead`.
- */
-export function mintRoleAddress(
-  role: TeamRole,
-  taken: Iterable<string>,
-): string | null {
-  const held = new Set([...taken].map((address) => address.trim().toLowerCase()));
-  if (!role.repeatable) {
-    return held.has(role.id) ? null : role.id;
-  }
-  for (let ordinal = 1; ordinal <= held.size + 1; ordinal += 1) {
-    const address = roleAddress(role, ordinal);
-    if (!held.has(address)) return address;
-  }
-  // Unreachable: one more candidate than there are taken addresses.
-  return null;
 }

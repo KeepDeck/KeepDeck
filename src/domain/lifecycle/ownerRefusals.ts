@@ -6,7 +6,11 @@
  * disk for another to show.
  */
 import { isObjectLike, isOneOf } from "../json";
-import type { RoleAdmission, RoleRefusal } from "../mail";
+
+/** Why the role catalog did not take a member, as the machine journals it:
+ * none was named, it is held, the catalog has no such role, or the team's
+ * shape cannot take it. */
+export type RoleRefusal = "missing" | "taken" | "unknown" | "misfit";
 
 export type OwnerRefusal =
   /** What the command changes is no longer on the deck. */
@@ -34,9 +38,10 @@ export type OwnerRefusal =
   /** None this build knows: an entry another build journaled. */
   | { kind: "unknown" };
 
-/** The role rule's no, as the owner says it. */
-export function roleRefused(refused: Extract<RoleAdmission, { ok: false }>): OwnerRefusal {
-  return { kind: "role", why: refused.why, role: refused.role, open: refused.open };
+/** The role catalog's no, as the owner answers it: the code the machine
+ * journals, with the addresses the team is open to. */
+export function roleRefused(why: RoleRefusal, role: string, open: readonly string[]): OwnerRefusal {
+  return { kind: "role", why, role, open };
 }
 
 const WHATS = ["workspace", "team", "agent"] as const;

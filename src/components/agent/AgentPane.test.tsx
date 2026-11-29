@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { roleChoiceView } from "../../presentation/roleChoiceView";
 import { START_FRESH_WORDS } from "../../presentation/startFreshView";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleById } from "../../domain/mail";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1352,8 +1353,9 @@ describe("AgentPane — a refused resume explains itself", () => {
           idle: { reason: "suspended", at: new Date().toISOString() } as const,
           blockedDir: "/gone/worktree",
           wakeError: 'role "lead" is taken on that team',
-          // The root's team has its lead already.
-          startFreshRoles: roleChoiceView(["lead"]),
+          // The root's team has its lead already: the catalog offers what
+          // the team is open to.
+          startFreshRoles: { kind: "pick", roles: roleChoiceView([{ role: "impl", address: "impl-1" }], shipped.roles) },
           onStartFresh,
         }),
       ),

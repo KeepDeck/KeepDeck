@@ -1,12 +1,14 @@
 /**
  * "Start fresh" on a pane whose directory is gone moves it onto the team
- * holding the workspace root, and the pane keeps its role ([`carryRole`]).
- * When that role cannot come along — a singleton the root's team already
- * holds, or a shape that team cannot take — the card asks for the role it
- * takes there instead of the move failing.
+ * holding the workspace root, and the pane keeps its role — the role
+ * catalog's answer to carrying it there. When that role cannot come along
+ * — a singleton the root's team already holds, or a shape that team cannot
+ * take — the card asks for the role it takes there instead of the move
+ * failing.
  */
 import { teamWorkingIn, type Pane, type Workspace } from "../domain/deck";
-import { carryRoleInto, rolesOnTeam } from "../domain/mail";
+import { rolesOnTeam } from "../domain/mail";
+import type { Admission } from "../ipc/generated/roles/Admission";
 import { roleChoiceView, type RoleChoice } from "./roleChoiceView";
 
 export const START_FRESH_WORDS = {
@@ -15,23 +17,51 @@ export const START_FRESH_WORDS = {
   pickRole: "Its role cannot come along to the workspace folder's team — pick the one it takes there",
 } as const;
 
-/** The roles to pick from before the move, or null when the pane's own
- * role carries onto the root's team. */
-export function startFreshRoles(ws: Workspace, pane: Pane): RoleChoice | null {
+/** What the card asks before the move: nothing yet while the catalog has
+ * not answered, nothing when the pane's role carries, else a pick. */
+export type StartFreshRoles = { kind: "reading" } | { kind: "carries" } | { kind: "pick"; roles: RoleChoice };
+
+/** What the catalog is asked for the move: the addresses the root's team
+ * holds but the pane's own — a root no team here works on gets a team made
+ * for the pane, with nobody on it — and the address the pane carries. */
+export function startFreshAsk(ws: Workspace, pane: Pane): { held: string[]; address: string } {
   const root = teamWorkingIn(ws, ws.cwd);
-  // A root no team here works on gets a team made for the pane: nobody on it.
-  const held = root ? rolesOnTeam(ws, root.id, pane.id) : [];
-  return carryRoleInto(held, pane.team.role).ok ? null : roleChoiceView(held);
+  return { held: root ? rolesOnTeam(ws, root.id, pane.id) : [], address: pane.team.role };
+}
+
+/** The asks for every pane of `workspaces` that `blocked` names — a pane
+ * whose directory is gone — by pane id. */
+export function startFreshAsks(
+  workspaces: readonly Workspace[],
+  blocked: Readonly<Record<string, string>>,
+): Map<string, { held: string[]; address: string }> {
+  const asks = new Map<string, { held: string[]; address: string }>();
+  for (const ws of workspaces) {
+    for (const pane of ws.panes) if (blocked[pane.id]) asks.set(pane.id, startFreshAsk(ws, pane));
+  }
+  return asks;
+}
+
+/** The card's ask from the catalog's answer to carrying the pane's role
+ * (`carried`, none until it is in), each role labelled from `roles`. */
+export function startFreshRolesOf(carried: Admission | undefined, roles: readonly { id: string; label: string }[]): StartFreshRoles {
+  if (carried === undefined) return { kind: "reading" };
+  if (carried.kind === "admitted") return { kind: "carries" };
+  return { kind: "pick", roles: roleChoiceView(carried.refusal.open, roles) };
 }
 
 /** Whether Start fresh may be pressed, and the role it moves the pane
- * under: ready at once when the pane's role carries, else once a role is
- * picked. */
-export function startFreshPick(
-  roles: RoleChoice | null,
-  picked: string,
-): { ready: boolean; role: string | undefined } {
-  if (!roles) return { ready: true, role: undefined };
-  const address = roles.addressFor(picked);
-  return { ready: address !== null, role: address ?? undefined };
+ * under: not while the catalog is still asked; at once when the pane's
+ * role carries; else once a role is picked. */
+export function startFreshPick(fresh: StartFreshRoles, picked: string): { ready: boolean; role: string | undefined } {
+  switch (fresh.kind) {
+    case "reading":
+      return { ready: false, role: undefined };
+    case "carries":
+      return { ready: true, role: undefined };
+    case "pick": {
+      const address = fresh.roles.addressFor(picked);
+      return { ready: address !== null, role: address ?? undefined };
+    }
+  }
 }

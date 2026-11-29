@@ -5,6 +5,7 @@ import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
+import { rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import {
@@ -375,6 +376,14 @@ export function createAppRuntime(
     plugins.pluginRegistries.agents
       .list()
       .find(({ entry }) => entry.id === agentId)?.entry;
+  // The deck's owner: every lifecycle command it carries and the one roster
+  // change an agent asks run in its one queue, each judged by the role
+  // catalog before it writes. The orchestrator is built below; the tray
+  // question is asked per suspend, so the forward reference is never read
+  // early.
+  const deckOwner = createDeckCommands(deckStore, deckActions, rosterDoors, {
+    suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
+  });
   const mail = createMailService(
     {
       registry,
@@ -382,8 +391,7 @@ export function createAppRuntime(
         workspaces: () => deckStore.getSnapshot().workspaces,
         subscribe: deckStore.subscribe,
         restoring: () => deckPersistence.getSnapshot().restoring,
-        settleRoster: (workspaceId, teamId, name, members) =>
-          deckActions.settleRoster(workspaceId, teamId, name, members),
+        reassign: deckOwner.reassign,
         agentTypeOf: (paneId) => paneAgentTypeOf(deckStore, paneId),
         // The orchestrator owns the run question and is built below — mail
         // asks it per send, so the forward reference is never read early.
@@ -456,9 +464,7 @@ export function createAppRuntime(
   // a command is carried only after this runtime is whole.
   const lifecycleSnapshot = createLifecycleSnapshot({
     owners: {
-      deck: createDeckCommands(deckStore, deckActions, {
-        suspendedToTray: (paneId) => getSettings()?.suspendedAgentPlacement === "tray" && !orchestrator.puttingBack(paneId),
-      }),
+      deck: deckOwner,
       mail: createMailOwner({
         forget: (paneIds) => mail.current()?.forget(paneIds),
         retain: (liveIds) => mail.current()?.retain(liveIds),
@@ -729,6 +735,7 @@ export function createAppRuntime(
       stopStandingWords();
       lifecycleConnection.dispose();
       lifecycleSnapshot.dispose();
+      deckOwner.dispose();
       savedDeck.dispose();
       mail.dispose();
       disposeArtifactCommands?.();

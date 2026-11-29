@@ -178,6 +178,21 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.workspace().panes).toHaveLength(panes);
   });
 
+  it("two team.add of one role asked at once land under two addresses: judged one after another, each with the team as the one before left it", async () => {
+    const d = await open();
+    const { ws, paneId: lead } = await d.agentUp();
+    const teamId = d.pane(lead).team.teamId;
+    await uiOn(d);
+    const ask = asAgent(d, lead);
+    const both = await Promise.all([
+      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl" }),
+      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl" }),
+    ]);
+    const members = both.map((result) => text(answered(result), "paneId"));
+    await until("both are on the team", () => members.every((member) => d.workspace().panes.some((pane) => pane.id === member)));
+    expect(members.map((member) => d.pane(member).team.role).sort()).toEqual(["impl-1", "impl-2"]);
+  });
+
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();

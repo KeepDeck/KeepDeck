@@ -15,7 +15,8 @@ import { SettingsDialog } from "./components/settings/SettingsDialog";
 import { SkillsDialog } from "./components/skills/SkillsDialog";
 import { McpDialog } from "./components/mcp/McpDialog";
 import { StatsDialog } from "./components/stats/StatsDialog";
-import { AgentDialog } from "./components/workspace/AgentDialog";
+import { AgentDialog, type AgentDialogProps } from "./components/workspace/AgentDialog";
+import { useRoleChoice } from "./app/useRosterAnswers";
 import { WorkspaceStrip } from "./components/workspace/WorkspaceStrip";
 import { WorkspaceForm } from "./components/workspace/WorkspaceForm";
 import { WelcomeStage } from "./components/welcome/WelcomeStage";
@@ -45,6 +46,13 @@ import "./styles/index.css";
 /** The registry's reads, bound to IPC here and nowhere else — one object for
  * the life of the process, so the dialog's list effect never sees a new one. */
 const registryReads = artifactsRegistryReads();
+
+/** The agent dialog over a team holding `held`: its role picker the role
+ * catalog's answer for that team, kept current while the dialog stands. */
+function AgentDialogOnTeam({ held, ...props }: Omit<AgentDialogProps, "roles"> & { held: readonly string[] }) {
+  const roles = useRoleChoice(held);
+  return <AgentDialog {...props} roles={roles} />;
+}
 
 function App({ runtime }: { runtime: AppRuntime }) {
   const controller = useAppController(runtime);
@@ -292,9 +300,9 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </div>
           )}
           {agentFlow.dialog && (
-            <AgentDialog
+            <AgentDialogOnTeam
               target={agentFlow.dialog.target}
-              roles={agentFlow.dialog.roles}
+              held={agentFlow.dialog.held}
               defaultAgentType={agentFlow.dialog.defaultAgentType}
               preset={agentFlow.dialog.preset}
               defaultYolo={agentFlow.dialog.defaultYolo}

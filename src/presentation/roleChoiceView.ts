@@ -1,13 +1,14 @@
 /**
- * The role picker's data, built once from what the target team holds.
+ * The role picker's data, built from the roles a team is open to.
  *
  * Which roles a team is open to, and the address each would take, are the
- * domain's answer ([`rolesOpenTo`]) — so a team with nobody on it offers a
- * lead or a peer, a led team its working roles, a flat team another peer,
- * and the picker never offers a role the landing would refuse. Nothing is
- * picked in advance: a role is chosen, never defaulted into.
+ * role catalog's answer (`open`, from Rust) — so a team with nobody on it
+ * offers a lead or a peer, a led team its working roles, a flat team
+ * another peer, and the picker never offers a role the landing would
+ * refuse. Nothing is picked in advance: a role is chosen, never defaulted
+ * into.
  */
-import { rolesOpenTo } from "../domain/mail";
+import type { OpenRole } from "../ipc/generated/roles/OpenRole";
 
 export interface RoleOption {
   value: string;
@@ -25,6 +26,8 @@ export const ROLE_WORDS = {
   unpicked: "Pick what it is on this team for — nothing is chosen for it",
   /** A roster no role can join — one the deck cannot read. */
   closed: "No role can join this team as its roster stands",
+  /** While the catalog is asked which roles the team takes. */
+  reading: "Reading which roles this team takes…",
 } as const;
 
 export interface RoleChoice {
@@ -40,14 +43,21 @@ export interface RoleChoice {
   unpickedHint: string;
 }
 
-export function roleChoiceView(heldRoles: readonly string[]): RoleChoice {
-  const open = rolesOpenTo(heldRoles);
-  const options = open.map(({ role }) => ({ value: role.id, label: role.label }));
+/** The picker over `open`, each role labelled as the catalog it came from
+ * names it. */
+export function roleChoiceView(open: readonly OpenRole[], roles: readonly { id: string; label: string }[]): RoleChoice {
+  const options = open.map(({ role }) => ({ value: role, label: roles.find((known) => known.id === role)?.label ?? role }));
   return {
     optionsFor: (picked) =>
       picked === NO_ROLE ? [{ value: NO_ROLE, label: ROLE_WORDS.prompt }, ...options] : options,
-    addressFor: (roleId) => open.find(({ role }) => role.id === roleId)?.address ?? null,
-    pickOf: (picked) => (open.some(({ role }) => role.id === picked) ? picked : NO_ROLE),
+    addressFor: (roleId) => open.find(({ role }) => role === roleId)?.address ?? null,
+    pickOf: (picked) => (open.some(({ role }) => role === picked) ? picked : NO_ROLE),
     unpickedHint: open.length > 0 ? ROLE_WORDS.unpicked : ROLE_WORDS.closed,
   };
+}
+
+/** The picker while the catalog is still asked: nothing to pick yet, and
+ * it says so. */
+export function roleChoiceReading(): RoleChoice {
+  return { ...roleChoiceView([], []), unpickedHint: ROLE_WORDS.reading };
 }

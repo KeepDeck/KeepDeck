@@ -74,10 +74,11 @@ describe("agent.spawn", () => {
     expect(createPane.mock.calls[0][0].site).toBeUndefined();
   });
 
-  it("refuses a role the deck does not know, even for a team of its own", async () => {
+  it("says the catalog's refusal of a role it does not know, even for a team of its own", async () => {
     // The facade holds team.add's contract: a role is an address some
-    // roster reads, and "wizard" is one nobody would.
-    const { registry, deck } = setup([workspace({})]);
+    // roster reads, and "wizard" is one the catalog accounts for nobody by.
+    const { registry, deck, roster } = setup([workspace({})]);
+    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: "unknown", address: "wizard", open: [] } });
     const result = await registry.execute(
       "agent.spawn",
       { workspace: "web", role: "wizard" },

@@ -34,8 +34,9 @@ export function mapWorkspaceTeams(
  * team.
  *
  * It neither finds nor makes a team. Whether `teamId` names a team the
- * workspace has, whether the role is free and whether the team has room are
- * `joinTeam`'s and `settleRoster`'s questions, asked before this is
+ * workspace has and whether the team has room are `joinTeam`'s and
+ * `settleRoster`'s questions; whether the role is free is the role
+ * catalog's, judged by the deck's owner — all asked before this is
  * reached. A membership spoken by NAME does not exist here any more: a name
  * is an address, and the one thing that ever minted a team from a name
  * minted a roster with no directory — and a directory is what an agent

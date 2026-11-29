@@ -26,7 +26,6 @@ import {
   teamNameTaken,
   type Workspace,
 } from "../deck";
-import { rosterProblem } from "./admission";
 import { SENDABLE_KINDS } from "./message";
 import { kindGuidance, WHEN_MAIL_LANDS } from "./policy";
 import {
@@ -222,6 +221,15 @@ export function teamNamesIn(workspace: Workspace): string[] {
 
 const MOVES_WORK = "an agent runs where its team runs; to move work between teams, start an agent on the target team (team.add)";
 
+/** Why a member's role was not changed: it is not on that team any more;
+ * the team as it would be does not stand its plan — in the plan's own
+ * words; or the roster it would make is no team — the role catalog's
+ * `Problem`, which the domain carries without reading. */
+export type ReassignRefusal<Problem> =
+  | { kind: "gone" }
+  | { kind: "plan"; message: string }
+  | { kind: "roster"; problem: Problem };
+
 /**
  * Settle a draft against the team `teamId` of the workspace, or say what is
  * wrong with it.
@@ -294,10 +302,8 @@ export function planTeam(
     };
   }
 
-  // The roster's shape — duplicates, unknown roles, led or flat — is the
-  // one grammar every door onto a team asks (`rosterProblem`).
-  const problem = rosterProblem(members.map((entry) => entry.role));
-  if (problem !== null) return { ok: false, message: problem };
-
+  // The roster's shape — duplicates, unknown roles, led or flat — is not
+  // judged here: it is the catalog's, in Rust, asked by the deck's owner in
+  // the step that settles the plan.
   return { ok: true, value: { teamId, name, members } };
 }

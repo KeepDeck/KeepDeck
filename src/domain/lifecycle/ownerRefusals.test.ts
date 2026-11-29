@@ -44,7 +44,7 @@ describe("ownerRefusalOf", () => {
 
 describe("roleRefused", () => {
   it("carries the role rule's no whole: why, the role, and the roles still open", () => {
-    expect(roleRefused({ ok: false, why: "taken", role: "lead", open: ["impl-1", "impl-2"] })).toEqual({
+    expect(roleRefused("taken", "lead", ["impl-1", "impl-2"])).toEqual({
       kind: "role",
       why: "taken",
       role: "lead",

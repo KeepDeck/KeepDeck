@@ -151,9 +151,10 @@ export function renameTeam(
  * team holds; a pane not on this team, listed twice, or one of the team's
  * members the roster leaves out — an agent runs where its team runs, so
  * nobody comes off a team here (ending one is the close flow's); a blank
- * or duplicate role. The roster's SHAPE (one lead, no peers among reports)
- * is `planTeam`'s question, asked before this is reached. A roster that
- * changes nothing answers the SAME array too.
+ * role. Who holds which address, and the roster's SHAPE, are the role
+ * catalog's, in Rust, judged by the deck's owner in the step that writes
+ * this — its only writer. A roster that changes nothing answers the SAME
+ * array too.
  */
 export function settleRoster(
   workspaces: Workspace[],
@@ -169,14 +170,12 @@ export function settleRoster(
   if (!next || teamNameTaken(ws, next, teamId)) return workspaces;
   const roster = membersOf(ws, teamId);
   if (roster.length !== members.length) return workspaces;
-  const addresses = new Set<string>();
   const roleOf = new Map<string, string>();
   for (const member of members) {
     const address = member.role.trim();
-    if (!address || addresses.has(address.toLowerCase())) return workspaces;
+    if (!address) return workspaces;
     if (roleOf.has(member.paneId)) return workspaces;
     if (!roster.some((pane) => pane.id === member.paneId)) return workspaces;
-    addresses.add(address.toLowerCase());
     roleOf.set(member.paneId, address);
   }
   const rolesChange = roster.some((pane) => pane.team.role !== roleOf.get(pane.id));
@@ -205,27 +204,15 @@ export function settleRoster(
   );
 }
 
-/** Whether `role` is free on team `teamId` — compared the way addresses are,
- * case-insensitively — for anyone but `except`. */
-export function roleTaken(
-  ws: Workspace,
-  teamId: string,
-  role: string,
-  except?: string,
-): boolean {
-  const key = role.trim().toLowerCase();
-  return membersOf(ws, teamId).some(
-    (pane) => pane.id !== except && pane.team.role.toLowerCase() === key,
-  );
-}
-
 /**
  * Put a pane on team `teamId` under `role` — the landing's write, when a
  * pane arrives on a team. Refused, with the SAME array: a gone team, a
- * blank role, a role somebody else on the team holds, or a team already at
- * the cap — the cap is the team's, because the grid the team's panes lay
- * out on is `paneGrid`'s 1..=MAX_PANES. There is no leaving: an agent runs
- * where its team runs, so a pane comes off a team only by closing.
+ * blank role, or a team already at the cap — the cap is the team's,
+ * because the grid the team's panes lay out on is `paneGrid`'s
+ * 1..=MAX_PANES. Who may hold `role` there is the role catalog's, judged
+ * by the deck's owner in the step that writes this — its only writer.
+ * There is no leaving: an agent runs where its team runs, so a pane comes
+ * off a team only by closing.
  */
 export function joinTeam(
   workspaces: Workspace[],
@@ -239,7 +226,7 @@ export function joinTeam(
   const pane = ws?.panes.find((candidate) => candidate.id === paneId);
   if (!ws || !team || !pane) return workspaces;
   const address = role.trim();
-  if (!address || roleTaken(ws, teamId, address, paneId)) return workspaces;
+  if (!address) return workspaces;
   const alreadyOn = pane.team.teamId === teamId;
   if (!alreadyOn && membersOf(ws, teamId).length >= MAX_PANES) return workspaces;
   return setMembership(workspaces, workspaceId, paneId, { teamId, role: address });

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Reassigned } from "../lifecycle/deckCommands";
 import {
   createCommandRegistry,
   type CommandArgs,
@@ -100,27 +101,29 @@ function setup(teamed = false) {
   // so a `team.role` followed by a `mail.send` reads what it just wrote.
   // The deck's own transform, in place: the array keeps its identity so the
   // `workspaces` closure below reads what was just written.
-  const settle = (
-    workspaceId: string,
-    teamId: string,
-    name: string,
-    members: readonly { paneId: string; role: string }[],
-  ) => {
-    workspaces.splice(
-      0,
-      workspaces.length,
-      ...settleRoster(workspaces, workspaceId, teamId, name, members),
-    );
-  };
+  // The deck's owner, as the command asks it: by default the role written
+  // as asked, every member kept. Whether the roster is a team is the role
+  // catalog's — tested in `keepdeck-roles` and through the owner — so a
+  // test that needs a refusal says which one comes back.
+  const reassign = vi.fn(async (workspaceId: string, teamId: string, paneId: string, role: string): Promise<Reassigned> => {
+    const ws = workspaces.find((candidate) => candidate.id === workspaceId);
+    const team = ws?.teams?.find((candidate) => candidate.id === teamId);
+    if (!ws || !team) return { ok: false, refusal: { kind: "gone" } };
+    const members = ws.panes
+      .filter((candidate) => candidate.team.teamId === teamId)
+      .map((candidate) => ({ paneId: candidate.id, role: candidate.id === paneId ? role.trim() : candidate.team.role }));
+    workspaces.splice(0, workspaces.length, ...settleRoster(workspaces, workspaceId, teamId, team.name, members));
+    return { ok: true, role: role.trim() };
+  });
   const dispose = registerMailCommands(registry, {
     mail,
     forgotten: () => false,
     workspaces: () => workspaces,
     agents: () => [{ id: "claude", label: "Claude" }],
-    settleRoster: settle,
+    reassign,
     reachOf: (paneId) => reach.get(paneId) ?? { kind: "running" },
   });
-  return { registry, mail, dispose, workspaces, reach };
+  return { registry, mail, dispose, workspaces, reach, reassign };
 }
 
 async function run(
@@ -551,12 +554,22 @@ describe("team.role", () => {
     expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-3" });
   });
 
-  it("refuses a role another member already answers to", async () => {
-    const { registry } = setup(true);
+  it("asks the deck's owner for the member's team, and says the catalog's refusal of the roster", async () => {
+    const { registry, reassign, workspaces } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
+    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "roster", problem: { kind: "repeated", address: "lead" } } });
     const clash = await run(registry, "team.role", { agent: "pane-2", role: "lead" }, lead);
+    expect(reassign).toHaveBeenLastCalledWith("ws-1", "team-1", "pane-2", "lead");
     expect(clash.ok).toBe(false);
-    if (!clash.ok) expect(clash.error.message).toContain("a role is an address");
+    if (!clash.ok) expect(clash.error.message).toContain('share the role "lead" — a role is an address');
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1" });
+  });
+
+  it("answers the role as the deck's owner wrote it", async () => {
+    const { registry, reassign } = setup(true);
+    reassign.mockResolvedValueOnce({ ok: true, role: "impl-2" });
+    const reroled = await run(registry, "team.role", { agent: "pane-2", role: " IMPL-2 " }, from("pane-1", "ws-1", "Agent 1"));
+    expect(reroled.ok && reroled.value).toMatchObject({ team: { role: "impl-2" } });
   });
 
   it("records the role that changed, and briefs nobody from here", async () => {
@@ -589,15 +602,15 @@ describe("team.role", () => {
     expect(mail.takeAtTurnEnd("pane-2")).toEqual([]);
   });
 
-  it("refuses to leave a team without the member that hands out work", async () => {
-    // The same rule the dialog obeys, on the path an agent drives. Without
-    // it, `team.role` could build a leaderless team — one where sendRefusal
-    // then refuses every task with nobody able to explain why.
-    const { registry } = setup(true);
-    const lead = from("pane-1", "ws-1", "Agent 1");
-    const headless = await run(registry, "team.role", { agent: "pane-1", role: "impl-2" }, lead);
+  it("says why a roster with nobody to hand out work is no team", async () => {
+    // The catalog's rule, said on the path an agent drives: a leaderless
+    // team is one where sendRefusal would refuse every task with nobody
+    // able to explain why.
+    const { registry, reassign } = setup(true);
+    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "roster", problem: { kind: "leaderless" } } });
+    const headless = await run(registry, "team.role", { agent: "pane-1", role: "impl-2" }, from("pane-1", "ws-1", "Agent 1"));
     expect(headless.ok).toBe(false);
-    if (!headless.ok) expect(headless.error.message).toContain("lead");
+    if (!headless.ok) expect(headless.error.message).toContain("a team needs one lead");
   });
 
   it("reaches only the caller's own team — a member of another team is refused by name", async () => {
@@ -839,7 +852,7 @@ describe("mail between workspaces", () => {
       forgotten: () => false,
       workspaces: () => workspaces,
       agents: () => [{ id: "claude", label: "Claude" }],
-      settleRoster: () => {},
+      reassign: async () => ({ ok: false, refusal: { kind: "gone" } }),
       reachOf: () => ({ kind: "running" }),
     });
     return { registry, mail };

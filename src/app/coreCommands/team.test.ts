@@ -247,27 +247,21 @@ describe("team.add", () => {
     expect(deck.workspaces[0].teams).toHaveLength(1);
   });
 
-  it("refuses a team that is not here, a taken role, and an unknown one", async () => {
-    const { registry } = setup([teamed()]);
+  it("refuses a team that is not here, and says the catalog's refusal of a role with what the team is open to", async () => {
+    const { registry, roster } = setup([teamed()]);
     const missing = await registry.execute("team.add", { workspace: "web", team: "nope", role: "impl-1" }, HOST);
     expect(missing.ok).toBe(false);
     expect(message(missing)).toContain('no team "nope"');
+    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } });
     const taken = await registry.execute(
       "team.add",
       { workspace: "web", team: "team-1", role: "lead" },
       HOST,
     );
+    expect(roster.admit).toHaveBeenLastCalledWith(["lead"], ["lead"]);
     expect(taken.ok).toBe(false);
-    expect(message(taken)).toContain("taken");
-    // And what the team would take instead — its open roles, not the catalog.
+    expect(message(taken)).toContain('role "lead" is taken');
     expect(message(taken)).toContain("open to impl-1");
-    expect(message(taken)).not.toContain("peer");
-    const unknown = await registry.execute(
-      "team.add",
-      { workspace: "web", team: "team-1", role: "wizard" },
-      HOST,
-    );
-    expect(unknown.ok).toBe(false);
   });
 
   it("refuses a seventeenth member — sixteen on one team is the cap", async () => {

@@ -6,6 +6,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { useAgentDialog as UseAgentDialog } from "./useAgentDialog";
 import { presetPick } from "../domain/agents";
+import { rosterDoors } from "../ipc/roles";
 import { callsOf, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { mountInPage } from "../testing/host/page";
@@ -500,7 +501,7 @@ describe("the agent dialog, on the host", () => {
         defaultAgentType: "stub",
         preset: { mode: "fork", handle: { agent: "stub", sessionId: session, cwd: host().work } },
       });
-      expect(flow().dialog?.roles.addressFor("lead")).toBeNull();
+      expect(flow().dialog?.held).toEqual(["lead"]);
     });
 
     it("opens a Fork carrying how its source pane ran: the toggle starts there, not at the global default", async () => {
@@ -536,9 +537,13 @@ describe("the agent dialog, on the host", () => {
       // No repo inspection, no suggestion: a member runs where its team runs.
       expect(callsOf(host(), "worktree_inspect", from)).toEqual([]);
       expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId, teamName, cwd: host().work }, repo: null, suggestedPath: "" });
-      // The picker knows the roster the team holds.
-      expect(flow().dialog?.roles.addressFor("lead")).toBeNull();
-      expect(flow().dialog?.roles.addressFor("impl")).toBe("impl-1");
+      // The picker asks the catalog with the roster the team holds, and the
+      // catalog answers what it is open to.
+      const held = flow().dialog?.held ?? [];
+      expect(held).toEqual(["lead"]);
+      const offered = (await rosterDoors.open(held)).verdict.map((role) => role.address);
+      expect(offered).toContain("impl-1");
+      expect(offered).not.toContain("lead");
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "impl-1" });
       });

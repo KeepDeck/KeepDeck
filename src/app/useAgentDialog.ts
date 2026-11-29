@@ -42,7 +42,6 @@ import type {
   DoorName,
   DoorOutcome,
 } from "./agentDoors";
-import { roleChoiceView, type RoleChoice } from "../presentation/roleChoiceView";
 import type { Deck } from "./useDeck";
 import { errorMessage } from "@keepdeck/plugin-api";
 
@@ -104,9 +103,9 @@ export interface AgentDialogSpec {
   /** What the dialog is for — a new team with a suggested name, or a member
    * of a team that exists, named so the title can say so. */
   target: AgentDialogTarget;
-  /** The role picker's data, built against what the target team holds —
-   * the view decides nothing about roles itself. */
-  roles: RoleChoice;
+  /** The addresses the target team holds — none for a new team: what the
+   * role catalog is asked which roles the team takes. */
+  held: string[];
   /** The agent the picker opens on — null when there is none to offer (the
    * catalog loading, or no agent plugin installed): the dialog says so. */
   defaultAgentType: AgentType | null;
@@ -192,7 +191,7 @@ export function useAgentDialog(
           // Null while the create is out: nothing to resume in or fork into.
           cwd: team.location.kind === "attached" ? team.location.cwd : null,
         },
-        roles: roleChoiceView(rolesOnTeam(ws, team.id)),
+        held: rolesOnTeam(ws, team.id),
         // A preset session is one agent's: the dialog opens on that agent.
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
@@ -244,7 +243,7 @@ export function useAgentDialog(
       },
       // "+ Team" lands no agent, so it shows no picker; a team with nobody
       // on it is what the data describes.
-      roles: roleChoiceView([]),
+      held: [],
       defaultAgentType: defaultType,
       defaultYolo: nextYolo(),
       remoteEnabled: getSettings()?.remoteAgents === true,

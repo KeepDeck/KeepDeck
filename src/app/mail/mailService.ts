@@ -50,7 +50,7 @@ export interface MailServiceDeps {
      * not a membership change: the teams it brings were briefed when they
      * formed, and their panes resume sessions that were told. */
     restoring(): boolean;
-    settleRoster: MailCommandDeps["settleRoster"];
+    reassign: MailCommandDeps["reassign"];
     /** Which CLI a pane runs, or null when the deck no longer holds it. */
     agentTypeOf(paneId: string): string | null;
     /** Whether a pane's agent would read something sent to it now. */
@@ -324,7 +324,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   const unregister = registerMailCommands(deps.registry, {
     workspaces: deps.deck.workspaces,
     agents: deps.agents.labels,
-    settleRoster: deps.deck.settleRoster,
+    reassign: deps.deck.reassign,
     reachOf: deps.deck.reachOf,
     forgotten: deps.lifecycle.forgotten,
     mail: manager,

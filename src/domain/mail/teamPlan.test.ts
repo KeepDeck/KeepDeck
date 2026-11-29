@@ -109,24 +109,18 @@ describe("planTeam", () => {
     if (!roleless.ok) expect(roleless.message).toContain("role");
   });
 
-  it("refuses a roster with no lead, and one with two", () => {
-    const headless = planTeam(
-      two(),
-      draft({ members: [{ paneId: "pane-1", role: "impl-2" }, both[1]] }),
-      "team-1",
-    );
-    expect(headless.ok).toBe(false);
-    if (!headless.ok) expect(headless.message).toContain("lead");
-
-    // A second lead is a second holder of one address before it is anything
-    // else: the singleton's refusal is the duplicate's.
-    const twoHeaded = planTeam(
-      two(),
-      draft({ members: [both[0], { paneId: "pane-2", role: "lead" }] }),
-      "team-1",
-    );
-    expect(twoHeaded.ok).toBe(false);
-    if (!twoHeaded.ok) expect(twoHeaded.message).toContain('"lead"');
+  it("leaves the roster's shape to the role catalog: a plan judges the team, not its roles", () => {
+    // Leaderless, two leads, peers beside a lead, a role nobody accounts
+    // for: each is the catalog's to refuse, in Rust, in the step that
+    // settles the plan — never a second copy here.
+    for (const members of [
+      [{ paneId: "pane-1", role: "impl-2" }, both[1]],
+      [both[0], { paneId: "pane-2", role: "lead" }],
+      [both[0], { paneId: "pane-2", role: "peer-1" }],
+      [both[0], { paneId: "pane-2", role: "wizard" }],
+    ]) {
+      expect(planTeam(two(), draft({ members }), "team-1").ok).toBe(true);
+    }
   });
 
   it("accepts a flat team of peers, where nobody leads", () => {
@@ -141,22 +135,6 @@ describe("planTeam", () => {
       "team-1",
     );
     expect(flat.ok).toBe(true);
-  });
-
-  it("refuses to mix peers with led roles, either way around", () => {
-    const mixed = planTeam(
-      two(),
-      draft({ members: [both[0], { paneId: "pane-2", role: "peer-1" }] }),
-      "team-1",
-    );
-    expect(mixed.ok).toBe(false);
-    if (!mixed.ok) expect(mixed.message).toContain("led or flat");
-    const other = planTeam(
-      two(),
-      draft({ members: [{ paneId: "pane-1", role: "peer-1" }, { paneId: "pane-2", role: "impl-1" }] }),
-      "team-1",
-    );
-    expect(other.ok).toBe(false);
   });
 
   it("refuses a pane of another team, one that is not here, and one listed twice", () => {
@@ -198,16 +176,6 @@ describe("planTeam", () => {
     expect(
       planTeam(two(), { name: "web", members: [{ paneId: "pane-3", role: "lead" }] }, "team-2").ok,
     ).toBe(true);
-  });
-
-  it("refuses a role the catalog cannot account for", () => {
-    const plan = planTeam(
-      two(),
-      draft({ members: [both[0], { paneId: "pane-2", role: "wizard" }] }),
-      "team-1",
-    );
-    expect(plan.ok).toBe(false);
-    if (!plan.ok) expect(plan.message).toContain("wizard");
   });
 
   it("refuses a rename onto a name another team holds, however cased or padded — and keeps its own", () => {

@@ -32,10 +32,15 @@ import { trayEntryLabel, trayView, type ShelfEntry } from "../presentation/trayV
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
-import { startFreshRoles } from "../presentation/startFreshView";
+import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
+import { useCarried } from "../app/useRosterAnswers";
+import { useRoleCatalog } from "../app/useRoleCatalog";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
+
+/** No catalog yet: no labels to give. */
+const NO_ROLES: readonly { id: string; label: string }[] = [];
 
 /** The per-pane positioning the grid resolves to; the rest of a pane's props
  * (command, spec, cwd, badge) are the same everywhere. */
@@ -238,12 +243,17 @@ export function DeckStage({
   restartEpochs,
   onRetryPlanBuild,
 }: DeckStageProps) {
+  const shown = visibleWorkspaces(workspaces);
+  // Whether each blocked pane's role comes along to its workspace folder's
+  // team is the role catalog's answer, asked before the card offers the
+  // move.
+  const carried = useCarried(startFreshAsks(shown, idleBlocked));
+  const roles = useRoleCatalog()?.roles ?? NO_ROLES;
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
-          in it runs, so there is no terminal to keep mounted. The whole list
-          still answers whose a directory is (`startFreshRoles`). */}
-      {visibleWorkspaces(workspaces).map((ws) => {
+          in it runs, so there is no terminal to keep mounted. */}
+      {shown.map((ws) => {
         const isActive = ws.id === activeId;
 
         const view = viewByWs[ws.id];
@@ -485,7 +495,7 @@ export function DeckStage({
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}
               startFreshRoles={
-                idleBlocked[pane.id] ? startFreshRoles(ws, pane) : null
+                idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
               onResume={() => onResumeAgent(ws.id, pane.id)}

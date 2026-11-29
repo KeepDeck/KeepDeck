@@ -79,7 +79,7 @@ function setup(
           return () => paneListeners.delete(listener);
         },
         restoring: () => false,
-        settleRoster: () => {},
+        reassign: async () => ({ ok: false, refusal: { kind: "gone" } }),
         agentTypeOf: (paneId: string) => agentTypes[paneId] ?? "claude",
         reachOf: () => ({ kind: "running" }),
       },

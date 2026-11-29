@@ -105,6 +105,16 @@ vi.mock("./deck/TeamSessions", async () => {
   };
 });
 
+/** The role catalog's answers to the stage's asks: whether a blocked pane's
+ * role comes along is Rust's, so a test says what the catalog answered. */
+const carried = vi.hoisted(() => ({ byPane: new Map<string, unknown>() }));
+vi.mock("../app/useRosterAnswers", () => ({ useCarried: () => carried.byPane }));
+// The catalog the page holds: the one KeepDeck ships.
+vi.mock("../app/useRoleCatalog", async () => {
+  const { shipped } = await import("../ipc/generated/roles/catalogExamples");
+  return { useRoleCatalog: () => shipped };
+});
+
 import { TerminalPane } from "./terminal/TerminalPane";
 import { DeckStage } from "./DeckStage";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
@@ -692,7 +702,10 @@ describe("DeckStage — the teams level", () => {
     expect(present(document.querySelector(".deck__grid-empty-title"), "the .deck__grid-empty-title element").textContent).toBe("No agents on this team");
   });
 
-  it("asks the folder-gone card for a role when the pane's cannot come along to the root's team", () => {
+  it("asks the folder-gone card for the role the catalog offers when the pane's cannot come along to the root's team", () => {
+    // The catalog says the root's lead is taken, and the team is open to
+    // an implementer past the one it holds.
+    carried.byPane = new Map([["pane-3", { kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-2" }] } }]]);
     const lost = {
       ...workspaces[0],
       teams: [...workspaces[0].teams, team("team-lost", "/repo/gone")],
@@ -720,8 +733,9 @@ describe("DeckStage — the teams level", () => {
       b.textContent?.startsWith("Start fresh"),
     ), "the matching element");
     act(() => startFresh.click());
-    // The root's team holds lead and impl-1: the pick lands past them.
+    // Under the address the catalog gave the pick.
     expect(callbacks.onStartFresh).toHaveBeenCalledWith("ws-1", "pane-3", "impl-2");
+    carried.byPane = new Map();
   });
 
   it("hides the cards while a team is open", () => {

@@ -25,13 +25,13 @@ vi.mock("../history/SessionsBrowser", () => ({
 }));
 
 /** The live catalog as the list reads it: a new snapshot per install. */
-const liveCatalog = vi.hoisted(() => ({ snapshot: {} as object }));
+const liveCatalog = vi.hoisted(() => ({ snapshot: null as RoleCatalog | null }));
 vi.mock("../../app/useRoleCatalog", () => ({ useRoleCatalog: () => liveCatalog.snapshot }));
 
 import { TeamSessions } from "./TeamSessions";
 import { sharedOf } from "../../app/testing";
-import { configureRoleCatalog, teamRoles } from "../../domain/mail";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const record = { agent: "claude", sessionId: "s-1", cwd: "/repo/wt" } as SessionHandle;
@@ -66,12 +66,12 @@ describe("TeamSessions — an empty team's sessions list", () => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
     onContinue.mockClear();
+    liveCatalog.snapshot = shipped;
     render();
   });
 
   afterEach(() => {
     act(() => root.unmount());
-    configureRoleCatalog(shipped.roles);
   });
 
   const picker = () => present(document.querySelector<HTMLButtonElement>(".team-sessions__role .dropdown__button"), "the .team-sessions__role .dropdown__button element");
@@ -124,8 +124,8 @@ describe("TeamSessions — an empty team's sessions list", () => {
   it("follows the live catalog: a picked role the catalog drops is no pick any more", () => {
     const peerLabel = present(roleById("peer"), "the role \"peer\"").label;
     pick(peerLabel);
-    configureRoleCatalog(teamRoles().filter((role) => role.id !== "peer"));
-    liveCatalog.snapshot = {};
+    // A catalog whose empty team takes no peer.
+    liveCatalog.snapshot = { ...shipped, openToNew: shipped.openToNew.filter((open) => open.role !== "peer") };
     render();
     expect(picker().textContent).toContain(ROLE_WORDS.prompt);
     expect(options().map((button) => button.textContent)).not.toContain(peerLabel);
@@ -133,8 +133,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
     expect(onContinue).not.toHaveBeenCalled();
 
     // The role comes back: the pick that was dropped stays dropped.
-    configureRoleCatalog(shipped.roles);
-    liveCatalog.snapshot = {};
+    liveCatalog.snapshot = { ...shipped };
     render();
     expect(picker().textContent).toContain(ROLE_WORDS.prompt);
   });

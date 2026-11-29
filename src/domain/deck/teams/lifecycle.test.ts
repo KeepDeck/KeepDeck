@@ -13,7 +13,6 @@ import {
   nextAutoTeamName,
   renameTeam,
   resolveTeamProvisioning,
-  roleTaken,
   setTeamProvisioningError,
   settleRoster,
   teamNameTaken,
@@ -107,10 +106,6 @@ describe("settleRoster", () => {
         settleRoster(start, "ws-1", "team-1", "api", [both[0], { paneId: "p1", role: "impl-1" }]),
       ],
       ["a blank role", settleRoster(start, "ws-1", "team-1", "api", [both[0], { paneId: "p2", role: " " }])],
-      [
-        "a duplicate role, however cased",
-        settleRoster(start, "ws-1", "team-1", "api", [both[0], { paneId: "p2", role: "LEAD" }]),
-      ],
     ];
     for (const [why, result] of refused) expect(result, why).toBe(start);
   });
@@ -271,20 +266,16 @@ describe("joinTeam", () => {
       location: attached("/wt/1"),
     });
 
-  it("puts a pane on the team under a free role", () => {
+  it("puts a pane on the team under the role it is given", () => {
     const on = joinTeam(base(), "ws-1", "pane-1", "team-1", "lead");
     expect(on[0].panes[0].team).toEqual({ teamId: "team-1", role: "lead" });
-    expect(roleTaken(on[0], "team-1", "LEAD")).toBe(true);
-    expect(roleTaken(on[0], "team-1", "lead", "pane-1")).toBe(false);
+    expect(joinTeam(on, "ws-1", "pane-1", "team-1", "impl-1")[0].panes[0].team.role).toBe("impl-1");
   });
 
-  it("refuses a role somebody else holds, a blank role and a gone team", () => {
+  it("refuses a blank role and a gone team", () => {
     const on = joinTeam(base(), "ws-1", "pane-1", "team-1", "lead");
-    expect(joinTeam(on, "ws-1", "pane-2", "team-1", "Lead")).toBe(on);
     expect(joinTeam(on, "ws-1", "pane-2", "team-1", " ")).toBe(on);
     expect(joinTeam(on, "ws-1", "pane-2", "team-9", "impl-1")).toBe(on);
-    // Changing its own role is not a collision with itself.
-    expect(joinTeam(on, "ws-1", "pane-1", "team-1", "impl-1")[0].panes[0].team.role).toBe("impl-1");
   });
 
   it("caps a team at MAX_PANES — the grid its panes lay out on", () => {

@@ -46,7 +46,7 @@ import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
 export type { AgentDialogResult } from "../../domain/agents";
 
-interface AgentDialogProps {
+export interface AgentDialogProps {
   /** What the dialog is opened for: a new team, born with this agent (and
    * named here), or a member joining a team that exists — in that team's
    * directory, so no location is asked, and fresh only: a continuation

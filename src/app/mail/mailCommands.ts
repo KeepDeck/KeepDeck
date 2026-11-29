@@ -21,7 +21,6 @@ import {
 } from "../../domain/commands";
 import {
   findWorkspaceOfPane,
-  membersOf,
   teamOfPane,
   type AgentDown,
   type AgentReach,
@@ -34,7 +33,6 @@ import {
   WHEN_MAIL_LANDS,
   isMessageId,
   kindGuidance,
-  planTeam,
   leadRole,
   resolveMailRecipient,
   resolveMailTarget,
@@ -47,6 +45,8 @@ import {
   type MailSender,
   type SendRefusal,
 } from "../../domain/mail";
+import { reassignRefusalWords } from "../../presentation/rosterWords";
+import type { DeckOwner } from "../lifecycle/deckCommands";
 import type { MailManager } from "./mailManager";
 import { isOneOf } from "../../domain/json";
 
@@ -62,9 +62,10 @@ export interface MailCommandDeps {
   workspaces(): readonly Workspace[];
   /** Just enough to name a pane the way its header does. */
   agents(): readonly { id: string; label: string }[];
-  /** Write a team's settled roster — name and every role — as one change.
-   * The plan was settled by `planTeam`, so the deck applies it whole. */
-  settleRoster(workspaceId: string, teamId: string, name: string, members: readonly { paneId: string; role: string }[]): void;
+  /** A member of a team takes a role from now on: the deck's owner plans
+   * the team as it would be, has the catalog judge its roster, and writes
+   * it — every role in one change — in one step of its queue. */
+  reassign: DeckOwner["reassign"];
   /** Whether a pane's agent would read something sent to it now — the
    * orchestrator's answer, which owns that question. */
   reachOf(paneId: string): AgentReach | null;
@@ -404,12 +405,13 @@ export function registerMailCommands(
       /**
        * A roster settle, from an agent — the one way a role is written.
        *
-       * It goes through `planTeam`, written as one deck change, rather than
-       * writing the role straight in, because the rules a roster obeys — one lead, unique
-       * addresses, known roles — live there, and are obeyed here by
-       * construction rather than by a second, weaker copy. The roster it
-       * settles is the team AS IT WILL BE: everyone on it, this member under
-       * what it was asked to become.
+       * It goes through the deck's owner, written as one deck change, rather
+       * than writing the role straight in: the team's plan and the shape its
+       * roster must have — one lead, unique addresses, known roles, the
+       * catalog's in Rust — are asked there, in one step of the owner's
+       * queue, rather than by a second, weaker copy. The roster it settles is
+       * the team AS IT WILL BE: everyone on it, this member under what it was
+       * asked to become.
        *
        * The team is the CALLER'S own. A role is an address inside one team,
        * so the only agents whose address this may change are the caller's
@@ -439,18 +441,14 @@ export function registerMailCommands(
           throw new Error(`${ref} needs a role — it is the address teammates use`);
         }
         const paneId = target.value.id;
-        const members = membersOf(workspace, held.id).map((pane) => ({
-          paneId: pane.id,
-          role: pane.id === paneId ? role : pane.team.role,
-        }));
-        const planned = planTeam(workspace, { name: held.name, members }, held.id);
-        if (!planned.ok) throw new Error(planned.message);
-        // The roster is one deck change, name and every role, so a handed-
-        // over address is free the moment its new holder takes it.
-        // Whoever's roster changed hears about it off the deck, not from
-        // here.
-        deps.settleRoster(workspace.id, planned.value.teamId, planned.value.name, planned.value.members);
-        return { paneId, team: { id: held.id, name: held.name, role } };
+        // The roster is one deck change, every role, so a handed-over
+        // address is free the moment its new holder takes it — planned,
+        // judged and written by the deck's owner against the team as it
+        // stands then. Whoever's roster changed hears about it off the deck,
+        // not from here.
+        const reassigned = await deps.reassign(workspace.id, held.id, paneId, role);
+        if (!reassigned.ok) throw new Error(reassignRefusalWords(reassigned.refusal, ref, held.name));
+        return { paneId, team: { id: held.id, name: held.name, role: reassigned.role } };
       },
     }),
   ];
