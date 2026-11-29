@@ -2,6 +2,9 @@
 //! every write alike — so a write is refused in exactly the code a file
 //! would be.
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::role::RoleTexts;
 
 /// The longest id a role of the user's own may have.
@@ -14,7 +17,9 @@ pub const ID_MAX: usize = 24;
 pub const RESERVED: &[&str] = &["pool", "user"];
 
 /// Why an id cannot name a role of the user's own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
 pub enum IdProblem {
     /// An id is typed as an address: lowercase letters, digits and dashes,
     /// starting with a letter.
@@ -51,7 +56,9 @@ pub fn id_problem(id: &str) -> Option<IdProblem> {
 }
 
 /// Why a role's texts cannot brief anyone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
 pub enum TextProblem {
     NoLabel,
     NoSummary,

@@ -4,6 +4,9 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::{Ask, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
 use crate::domain::catalog::own_role;
@@ -12,7 +15,9 @@ use crate::domain::file::{content_of, read_entry, Entry};
 use crate::domain::role::{RoleTexts, Shape};
 
 /// Why an ask was not done.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "code")]
+#[ts(export, export_to = "roles/")]
 pub enum Refusal {
     /// The folder could not be read when the catalog started, so nothing is
     /// written: a write could replace a file nobody saw.

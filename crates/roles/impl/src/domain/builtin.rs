@@ -30,15 +30,16 @@ pub struct BuiltIn {
 }
 
 impl BuiltIn {
-    /// The role as shipped, or with `texts` a role file gave it.
-    pub fn role(&self, texts: Option<RoleTexts>) -> Role {
+    /// The role as shipped, or with `texts` a role file gave it; `stored`
+    /// when a file stands under its id, whether or not it gave texts.
+    pub fn role(&self, texts: Option<RoleTexts>, stored: bool) -> Role {
         let origin = if texts.is_some() { Origin::Edited } else { Origin::BuiltIn };
         let texts = texts.unwrap_or_else(|| RoleTexts {
             label: self.label.to_string(),
             summary: self.summary.to_string(),
             charter: self.charter.iter().map(|line| line.to_string()).collect(),
         });
-        Role { id: self.id.to_string(), texts, repeatable: self.repeatable, standing: self.standing, origin }
+        Role { id: self.id.to_string(), texts, repeatable: self.repeatable, standing: self.standing, origin, stored }
     }
 }
 

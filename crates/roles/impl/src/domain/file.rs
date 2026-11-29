@@ -10,6 +10,7 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use ts_rs::TS;
 
 use super::role::{OwnStanding, RoleTexts, Shape};
 
@@ -30,7 +31,9 @@ pub enum Entry {
 }
 
 /// Why a file's bytes are no record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
 pub enum Unparsed {
     /// Not UTF-8 — a hand edit in another encoding.
     NotText,

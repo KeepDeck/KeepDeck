@@ -28,6 +28,7 @@ mod judge;
 mod port;
 #[cfg(test)]
 mod tests;
+mod wire;
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -39,6 +40,7 @@ use super::role::{RoleTexts, Shape};
 
 pub use judge::{Refusal, Write};
 pub use port::{BriefedStore, RoleFolder};
+pub use wire::{ChangeForm, RoleCatalog};
 
 /// A caller's ask, by the id its requester minted: what an answer names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

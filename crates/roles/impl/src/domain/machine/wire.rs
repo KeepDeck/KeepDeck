@@ -1,0 +1,155 @@
+//! What crosses to the page: the catalog as the machine knows it, and a
+//! change as a person typed it. Both are the machine's own words — codes and
+//! data; the page words them.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::{Change, Folder, State};
+use crate::domain::catalog::{Fingerprint, Problem};
+use crate::domain::role::{Role, RoleTexts, Shape};
+
+/// The catalog, once the folder was read or could not be: what every reader
+/// of roles reads, what the Settings form shows, and the brief the teams
+/// are owed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "roles/")]
+pub struct RoleCatalog {
+    pub roles: Vec<Role>,
+    pub problems: Vec<Problem>,
+    /// A change can be asked: false when the folder could not be read.
+    pub writable: bool,
+    /// The fingerprint of the catalog the teams are owed a brief with; the
+    /// page hands it back once a brief with it reached someone.
+    pub rebrief: Option<Fingerprint>,
+}
+
+impl State {
+    /// The catalog as it crosses to the page — none before the folder is read.
+    pub fn snapshot(&self) -> Option<RoleCatalog> {
+        let catalog = self.catalog()?;
+        let writable = !matches!(self.folder, Folder::Unreadable { .. });
+        Some(RoleCatalog { roles: catalog.roles, problems: catalog.problems, writable, rebrief: self.rebrief() })
+    }
+}
+
+/// A change as a person typed it: the charter one text, a paragraph per
+/// line. Ids as typed — the machine takes them as addresses are taken.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum ChangeForm {
+    Create { id: String, label: String, summary: String, charter: String, shape: Shape },
+    /// `shape` only for a role of the user's own; none keeps what it is.
+    Edit { id: String, label: String, summary: String, charter: String, shape: Option<Shape> },
+    Remove { id: String },
+}
+
+impl From<ChangeForm> for Change {
+    fn from(form: ChangeForm) -> Change {
+        match form {
+            ChangeForm::Create { id, label, summary, charter, shape } => Change::Create { id, texts: RoleTexts::typed(&label, &summary, &charter), shape },
+            ChangeForm::Edit { id, label, summary, charter, shape } => Change::Edit { id, texts: RoleTexts::typed(&label, &summary, &charter), shape },
+            ChangeForm::Remove { id } => Change::Remove { id },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::domain::catalog::{merge, Fault};
+    use crate::domain::file::{RoleFile, Unparsed};
+    use crate::domain::machine::{update, Event};
+    use crate::domain::role::{Origin, OwnStanding};
+
+    fn loaded(files: Vec<RoleFile>, briefed: Option<Fingerprint>) -> State {
+        update(&State::default(), Event::Loaded { files: Ok(files), briefed }).state.expect("read")
+    }
+
+    fn file(id: &str, content: &str) -> RoleFile {
+        RoleFile { id: id.into(), bytes: content.as_bytes().to_vec() }
+    }
+
+    fn shipped() -> Fingerprint {
+        Fingerprint::of(&merge(&BTreeMap::new()).roles)
+    }
+
+    #[test]
+    fn nothing_crosses_before_the_folder_is_read() {
+        assert_eq!(State::default().snapshot(), None);
+    }
+
+    #[test]
+    fn the_snapshot_is_the_catalog_with_the_brief_owed() {
+        let files = vec![file("lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#), file("blob", "[]")];
+        let state = loaded(files, Some(shipped()));
+        let snapshot = state.snapshot().unwrap();
+        let catalog = state.catalog().unwrap();
+        assert_eq!((snapshot.roles, snapshot.problems), (catalog.roles, catalog.problems));
+        assert!(snapshot.writable);
+        assert_eq!(snapshot.rebrief, state.rebrief());
+        assert!(state.rebrief().is_some(), "the lead's texts changed while closed");
+    }
+
+    #[test]
+    fn a_folder_that_could_not_be_read_takes_no_change_and_owes_no_brief() {
+        let state = update(&State::default(), Event::Loaded { files: Err("denied".into()), briefed: None }).state.unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert!(!snapshot.writable);
+        assert_eq!(snapshot.rebrief, None);
+        assert_eq!(snapshot.problems, [Problem::FolderUnreadable { detail: "denied".into() }]);
+    }
+
+    #[test]
+    fn each_role_says_whether_a_file_stands_under_it() {
+        let files = vec![file("lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#), file("reviewer", "not json"), file("docs", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#)];
+        let snapshot = loaded(files, None).snapshot().unwrap();
+        let stored = |id: &str| snapshot.roles.iter().find(|role| role.id == id).map(|role| (role.origin, role.stored));
+        assert_eq!(stored("lead"), Some((Origin::Edited, true)));
+        assert_eq!(stored("reviewer"), Some((Origin::BuiltIn, true)), "a file that briefs nobody still stands — a reset removes it");
+        assert_eq!(stored("tester"), Some((Origin::BuiltIn, false)));
+        assert_eq!(stored("docs"), Some((Origin::Own, true)));
+        assert!(snapshot.problems.contains(&Problem::Unreadable { id: "reviewer".into(), fault: Fault::Unparsed(Unparsed::NotJson) }));
+    }
+
+    #[test]
+    fn a_typed_change_takes_its_charter_a_paragraph_per_line() {
+        let shape = Shape { repeatable: false, standing: OwnStanding::Peer };
+        let typed = ChangeForm::Create { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape };
+        let texts = RoleTexts { label: "Docs".into(), summary: "writes".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
+        assert_eq!(Change::from(typed), Change::Create { id: "docs".into(), texts: texts.clone(), shape });
+        let edit = ChangeForm::Edit { id: "lead".into(), label: "Docs".into(), summary: "writes".into(), charter: " You WRITE. \nYou do not ship.".into(), shape: None };
+        assert_eq!(Change::from(edit), Change::Edit { id: "lead".into(), texts, shape: None });
+        assert_eq!(Change::from(ChangeForm::Remove { id: "Docs".into() }), Change::Remove { id: "Docs".into() });
+    }
+
+    #[test]
+    fn a_typed_change_reads_from_the_page_s_words() {
+        let json = r#"{"kind":"create","id":"docs","label":"Docs","summary":"writes","charter":"You WRITE.","shape":{"repeatable":true,"standing":"peer"}}"#;
+        let form: ChangeForm = serde_json::from_str(json).unwrap();
+        assert!(matches!(form, ChangeForm::Create { shape: Shape { standing: OwnStanding::Peer, .. }, .. }));
+        let edit: ChangeForm = serde_json::from_str(r#"{"kind":"edit","id":"lead","label":"L","summary":"s","charter":"c","shape":null}"#).unwrap();
+        assert!(matches!(edit, ChangeForm::Edit { shape: None, .. }));
+        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"leads"}}"#).is_err(), "a role of one's own never leads");
+    }
+
+    /// The catalog KeepDeck ships, as the page receives it — what the page's
+    /// tests read the roles from, so the built-ins are written once, here.
+    #[test]
+    fn the_shipped_catalog_is_written_beside_the_exported_types() {
+        let shipped = loaded(vec![], Some(shipped())).snapshot().unwrap();
+        let text = format!(
+            "// Written by the roles crate's test `the_shipped_catalog_is_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ RoleCatalog }} from \"./RoleCatalog\";\n\n/** The catalog with no role files: the built-ins, as the page receives them. */\nexport const shipped: RoleCatalog = {};\n",
+            serde_json::to_string_pretty(&shipped).expect("json")
+        );
+        let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("roles");
+        let path = dir.join("catalogExamples.ts");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            std::fs::create_dir_all(&dir).expect("the folder");
+            std::fs::write(&path, text).expect("written");
+        }
+    }
+}

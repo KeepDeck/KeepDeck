@@ -13,7 +13,9 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
 use sha2::{Digest, Sha256};
+use ts_rs::TS;
 
 use super::builtin::{built_in, BUILT_INS};
 use super::check::{id_problem, texts_problem, IdProblem, TextProblem};
@@ -31,7 +33,9 @@ pub struct Catalog {
 
 /// What the catalog could not make of the folder — said to the person who
 /// can fix it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
 pub enum Problem {
     /// The file under `id` briefs nobody, and why. A built-in's keeps its
     /// shipped texts.
@@ -48,7 +52,9 @@ pub enum Problem {
 }
 
 /// Why a file briefs nobody.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "code")]
+#[ts(export, export_to = "roles/")]
 pub enum Fault {
     Unparsed(Unparsed),
     BadId(IdProblem),
@@ -122,7 +128,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                 }
             }
         };
-        roles.push(shipped.role(texts));
+        roles.push(shipped.role(texts, entries.contains_key(shipped.id)));
     }
     for (id, entry) in entries.iter().filter(|(id, _)| built_in(id).is_none()) {
         match own_role(id, entry) {
@@ -132,6 +138,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                 repeatable: own.shape.repeatable,
                 standing: own.shape.standing.into(),
                 origin: Origin::Own,
+                stored: true,
             }),
             Err(fault) => problems.push(Problem::Unreadable { id: id.clone(), fault }),
         }
@@ -142,8 +149,10 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
 /// A stable digest of what a catalog briefs teams with: every role's id,
 /// texts, repeatability and standing, in order — never where a role came
 /// from, which no brief says. The same roles give the same fingerprint in
-/// every build, so one stored by an earlier launch still compares.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// every build, so one stored by an earlier launch still compares. On the
+/// wire it is its digest; what comes back is read through [`Fingerprint::parse`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "roles/")]
 pub struct Fingerprint(String);
 
 impl Fingerprint {

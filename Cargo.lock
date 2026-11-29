@@ -2858,6 +2858,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "ts-rs",
 ]
 
 [[package]]
