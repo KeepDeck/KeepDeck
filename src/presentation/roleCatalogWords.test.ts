@@ -15,6 +15,7 @@ const FAULTS: Fault[] = [
   { kind: "badId", code: "reserved" },
   { kind: "badRepeatable" },
   { kind: "badStanding" },
+  { kind: "repeatableHead" },
   { kind: "badGrants" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "badTexts", code: "noSummary" },
@@ -28,6 +29,7 @@ const REFUSALS: Refusal[] = [
   { kind: "noSuchRole" },
   { kind: "otherSpelling", code: { file: "Lead" } },
   { kind: "builtInShape" },
+  { kind: "repeatableHead" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
   { kind: "mayNotCreate" },
@@ -69,6 +71,12 @@ describe("roleCatalogWords", () => {
     const said = roleProblemWords({ kind: "unreadable", id: "pm", fault: { kind: "badGrants" } });
     const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
     for (const name of every) expect(said).toContain(`"${name}"`);
+  });
+
+  it("says a head said to be repeatable as one rule, for a file and for a form alike", () => {
+    const said = roleRefusalWords({ kind: "repeatableHead" });
+    expect(said).toBe("a role that leads is held once — a team has one head — so it cannot be repeatable");
+    expect(roleProblemWords({ kind: "unreadable", id: "chief", fault: { kind: "repeatableHead" } })).toBe(`chief: ${said}`);
   });
 
   it("words a refused id and texts as the file would be", () => {

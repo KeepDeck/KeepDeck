@@ -296,6 +296,22 @@ describe("mail.send", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("itself");
   });
+
+  it("says why a task was not sent by where its sender stands: under the head, on a flat team, or in a role the deck lost", async () => {
+    const { registry, workspaces, mail } = setup(true);
+    /** A task from pane-1, holding `sender`, to pane-2 on its team. */
+    const refused = async (sender: { role: string; roleId?: string }, to: string) => {
+      workspaces[0] = workspace("ws-1", "web", [pane("pane-1", { teamId: "team-1", ...sender }), pane("pane-2", { teamId: "team-1", role: to })], TEAMED);
+      const result = await run(registry, "mail.send", { to: "pane-2", kind: "task", body: "take it" }, from("pane-1", "ws-1", "Agent 1"));
+      expect(mail.waiting("pane-2")).toBe(0);
+      return result.ok ? null : result.error.message;
+    };
+    expect(await refused({ role: "impl-1" }, "lead")).toBe("only lead hands out work on a team — send a question or a note instead, or ask lead to assign it");
+    expect(await refused({ role: "peer-1" }, "peer-2")).toBe("this team is flat: nobody assigns work here — say it as a question or a note");
+    expect(await refused({ role: "lead", roleId: "gone" }, "impl-1")).toBe(
+      "your role is not one this deck knows any more, so no work is handed out from it — send a question or a note instead, and ask your user to give you a role",
+    );
+  });
 });
 
 describe("mail.inbox", () => {
