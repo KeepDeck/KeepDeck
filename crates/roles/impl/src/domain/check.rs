@@ -7,6 +7,11 @@ use super::role::RoleTexts;
 /// The longest id a role of the user's own may have.
 pub const ID_MAX: usize = 24;
 
+/// Words a door reads as something other than a role: `pool` hands a task
+/// back to no one on the board, so a role of that id could never be
+/// assigned one.
+pub const RESERVED: &[&str] = &["pool"];
+
 /// Why an id cannot name a role of the user's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdProblem {
@@ -18,6 +23,8 @@ pub enum IdProblem {
     /// Ends in a dash and digits — the tail that numbers a role's holders
     /// (`impl-2` is the second impl).
     NumberedTail,
+    /// One of the [`RESERVED`] words.
+    Reserved,
 }
 
 /// Why `id` cannot name a role of the user's own, or none when it can. The
@@ -35,6 +42,9 @@ pub fn id_problem(id: &str) -> Option<IdProblem> {
     let numbered = id.rsplit_once('-').is_some_and(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()));
     if numbered {
         return Some(IdProblem::NumberedTail);
+    }
+    if RESERVED.contains(&id) {
+        return Some(IdProblem::Reserved);
     }
     None
 }
@@ -93,6 +103,12 @@ mod tests {
         assert_eq!(id_problem("impl-2"), Some(IdProblem::NumberedTail));
         assert_eq!(id_problem("a-b-10"), Some(IdProblem::NumberedTail));
         assert_eq!(id_problem("impl2"), None);
+    }
+
+    #[test]
+    fn an_id_is_not_a_word_a_door_reads_as_no_role() {
+        assert_eq!(id_problem("pool"), Some(IdProblem::Reserved));
+        assert_eq!(id_problem("pools"), None);
     }
 
     #[test]

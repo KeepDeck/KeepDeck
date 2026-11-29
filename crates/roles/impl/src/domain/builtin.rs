@@ -127,3 +127,63 @@ pub const BUILT_INS: &[BuiltIn] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The JS string literals of `source`, in order, unescaped — enough for
+    /// the page's list of built-ins, which holds no comment and no template.
+    fn literals(source: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut chars = source.chars();
+        while let Some(c) = chars.next() {
+            if c != '"' && c != '\'' {
+                continue;
+            }
+            let mut literal = String::new();
+            while let Some(next) = chars.next() {
+                match next {
+                    '\\' => literal.extend(chars.next()),
+                    end if end == c => break,
+                    other => literal.push(other),
+                }
+            }
+            found.push(literal);
+        }
+        found
+    }
+
+    /// Until the page takes its roles from here (task-1044), its own copy in
+    /// `roles.ts` must say the same — or an edit to one would brief from
+    /// texts the other does not hold.
+    #[test]
+    fn the_page_s_copy_of_the_built_ins_says_the_same() {
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/domain/mail/roles.ts")).expect("roles.ts");
+        let list = page.split("const BUILT_IN_ROLES").nth(1).and_then(|rest| rest.split("\n];").next()).expect("the page's list");
+        assert!(page.contains("const LEAD_ID = \"lead\";"), "the page's lead is spelled through its constant");
+        let mut said = Vec::new();
+        let mut repeatable = Vec::new();
+        for role in BUILT_INS {
+            // The lead's id is the page's constant, never a literal there.
+            if role.id != "lead" {
+                said.push(role.id.to_string());
+            }
+            said.push(role.label.to_string());
+            said.push(
+                match role.standing {
+                    Standing::Leads => "leads",
+                    Standing::Reports => "reports",
+                    Standing::Peer => "peer",
+                }
+                .to_string(),
+            );
+            said.push(role.summary.to_string());
+            said.extend(role.charter.iter().map(|line| line.to_string()));
+            repeatable.push(format!("repeatable: {}", role.repeatable));
+        }
+        assert_eq!(literals(list), said);
+        let flags: Vec<String> = list.lines().map(str::trim).filter(|line| line.starts_with("repeatable:")).map(|line| line.trim_end_matches(',').to_string()).collect();
+        assert_eq!(flags, repeatable);
+    }
+}

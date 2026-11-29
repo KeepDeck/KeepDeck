@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
-use super::catalog::{merge, Catalog, Fingerprint};
+use super::catalog::{merge, Catalog, Fingerprint, Problem};
 use super::file::{read_entry, Entry, RoleFile};
 use super::role::{RoleTexts, Shape};
 
@@ -114,13 +114,16 @@ impl Default for State {
 
 impl State {
     /// The catalog as the machine knows it: none before the folder is read,
-    /// and the built-ins alone when it could not be.
+    /// and the built-ins alone when it could not be — said among its
+    /// problems, as a read back that failed is.
     pub fn catalog(&self) -> Option<Catalog> {
-        match &self.folder {
-            Folder::Unread => None,
-            Folder::Known { entries, .. } => Some(merge(entries)),
-            Folder::Unreadable { .. } => Some(merge(&BTreeMap::new())),
-        }
+        let (mut catalog, said) = match &self.folder {
+            Folder::Unread => return None,
+            Folder::Known { entries, reread_failed, .. } => (merge(entries), reread_failed.then_some(Problem::NotReadBack)),
+            Folder::Unreadable { detail } => (merge(&BTreeMap::new()), Some(Problem::FolderUnreadable { detail: detail.clone() })),
+        };
+        catalog.problems.extend(said);
+        Some(catalog)
     }
 
     /// The fingerprint of the catalog the teams are owed a brief with, or

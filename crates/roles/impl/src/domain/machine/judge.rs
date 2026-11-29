@@ -24,6 +24,11 @@ pub enum Refusal {
     Taken,
     /// The catalog has no role of that id to edit.
     NoSuchRole,
+    /// A file under another spelling of the id stands in the folder, named
+    /// here: a folder that does not tell spellings apart would take the
+    /// edit into that file and keep its name, so the edit would never
+    /// apply. It goes first.
+    OtherSpelling { file: String },
     /// A built-in is edited in its texts only: what it IS stays the deck's.
     BuiltInShape,
     BadTexts(TextProblem),
@@ -94,6 +99,9 @@ fn judge(entries: &BTreeMap<String, Entry>, change: &Change) -> Verdict {
         }
         Change::Edit { id, texts, shape } => {
             let id = address(id);
+            if let Some(file) = entries.keys().find(|held| **held != id && held.eq_ignore_ascii_case(&id)) {
+                return Verdict::Answer(Err(Refusal::OtherSpelling { file: file.clone() }));
+            }
             let shape = if built_in(&id).is_some() {
                 if shape.is_some() {
                     return Verdict::Answer(Err(Refusal::BuiltInShape));

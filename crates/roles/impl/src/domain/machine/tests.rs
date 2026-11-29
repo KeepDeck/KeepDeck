@@ -123,7 +123,8 @@ fn a_folder_that_cannot_be_read_refuses_every_ask_and_owes_no_brief() {
     assert_eq!(state.folder, Folder::Unreadable { detail: "denied".into() });
     refused(&state, create("zeta"), Refusal::FolderUnreadable);
     assert_eq!(state.rebrief(), None);
-    assert_eq!(state.catalog(), Some(merge(&BTreeMap::new())), "the built-ins stand alone");
+    let alone = Catalog { roles: merge(&BTreeMap::new()).roles, problems: vec![Problem::FolderUnreadable { detail: "denied".into() }] };
+    assert_eq!(state.catalog(), Some(alone), "the built-ins stand alone, and it is said");
     assert_eq!(work(&state), Owed::nothing());
 }
 
@@ -211,7 +212,9 @@ fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     let Folder::Known { entries, reread_failed, .. } = &kept.folder else { panic!("{:?}", kept.folder) };
     assert!(*reread_failed);
     assert_eq!(entries.keys().collect::<Vec<_>>(), ["blob", "docs"]);
-    assert!(kept.catalog().unwrap().roles.iter().any(|role| role.id == "docs"));
+    let catalog = kept.catalog().unwrap();
+    assert!(catalog.roles.iter().any(|role| role.id == "docs"));
+    assert_eq!(catalog.problems.last(), Some(&Problem::NotReadBack), "said to the person reading the problems");
 
     let (removing, _) = step(&kept, ask(R2, Change::Remove { id: "blob".into() }));
     let (wrote, _) = step(&removing, Event::Wrote { request: R2, result: Ok(()) });
@@ -222,6 +225,7 @@ fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     let (later, _) = step(&kept, ask(RequestId(3), create("zeta")));
     let (read, _) = landed(&later, RequestId(3), &[own("docs", Shape::DEFAULT), own("zeta", Shape::DEFAULT)]);
     assert!(matches!(read.folder, Folder::Known { reread_failed: false, .. }), "the next read back stands for itself");
+    assert!(!read.catalog().unwrap().problems.contains(&Problem::NotReadBack));
 }
 
 #[test]
@@ -242,6 +246,23 @@ fn an_edit_of_a_built_in_writes_its_texts_alone() {
     let (writing, _) = step(&state, ask(R1, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }));
     assert_eq!(written(&writing), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
     refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: Some(Shape::DEFAULT) }, Refusal::BuiltInShape);
+}
+
+#[test]
+fn an_edit_takes_its_id_as_an_address_is_typed() {
+    let state = known(&[own("docs", Shape::DEFAULT)]);
+    let (built_in, _) = step(&state, ask(R1, Change::Edit { id: " Lead ".into(), texts: texts("Chief"), shape: None }));
+    assert_eq!(written(&built_in), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
+    let (own, _) = step(&state, ask(R1, Change::Edit { id: "DOCS".into(), texts: texts("Docs"), shape: None }));
+    assert_eq!(written(&own), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(Shape::DEFAULT)) });
+}
+
+#[test]
+fn an_edit_beside_a_file_of_another_spelling_waits_for_that_file_to_go() {
+    let state = known(&[file("Lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#)]);
+    refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }, Refusal::OtherSpelling { file: "Lead".into() });
+    let (removing, _) = step(&state, ask(R1, Change::Remove { id: "Lead".into() }));
+    assert_eq!(written(&removing), Write::Delete { id: "Lead".into() });
 }
 
 #[test]

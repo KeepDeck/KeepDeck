@@ -29,7 +29,8 @@ pub struct Catalog {
     pub problems: Vec<Problem>,
 }
 
-/// What a file did not do.
+/// What the catalog could not make of the folder — said to the person who
+/// can fix it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
     /// The file under `id` briefs nobody, and why. A built-in's keeps its
@@ -38,6 +39,12 @@ pub enum Problem {
     /// A built-in's file also set what the deck decides for it — ignored,
     /// while its texts still apply.
     ShapeIgnored { id: String },
+    /// The folder could not be read back after the last write: the catalog
+    /// is the files as last read, with that write applied.
+    NotReadBack,
+    /// The folder could not be read when the catalog started, and why: the
+    /// built-ins stand alone, and nothing is written.
+    FolderUnreadable { detail: String },
 }
 
 /// Why a file briefs nobody.
@@ -319,6 +326,15 @@ mod tests {
         one[0].texts.charter = vec!["ab".into(), "c".into()];
         two[0].texts.charter = vec!["a".into(), "bc".into()];
         assert_ne!(Fingerprint::of(&one), Fingerprint::of(&two));
+    }
+
+    /// The digest itself, pinned: a change to what is fed, or in what order,
+    /// changes every stored fingerprint and briefs every team once more — so
+    /// it is a change made on purpose, here, or not at all.
+    #[test]
+    fn the_shipped_catalog_has_the_fingerprint_it_had() {
+        let shipped = Fingerprint::of(&merge(&BTreeMap::new()).roles);
+        assert_eq!(shipped.as_str(), "0319b04e25dd6236f50ddca4643d5a664b1c2edc43b032b97aef6776a33cc777");
     }
 
     #[test]
