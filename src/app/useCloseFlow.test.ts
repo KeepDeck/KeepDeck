@@ -46,7 +46,7 @@ function machinePreview(intent: Intent): Preview {
   switch (intent.kind) {
     case "closeAgent": {
       const pane = ws.panes.find((candidate) => candidate.id === intent.pane);
-      const teamId = pane?.team?.teamId;
+      const teamId = pane?.team.teamId;
       const team = teamId ? teamsOf(ws).find((candidate) => candidate.id === teamId) : undefined;
       const last = team && membersOf(ws, team.id).length === 1 ? team : undefined;
       return {

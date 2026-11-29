@@ -9,27 +9,27 @@ import type { TaskStatus } from "./TaskStatus";
  * words a board is spelled in, read from the snapshot — the page keeps no
  * second copy.
  */
-export type BoardFacts = { caps: Caps,
+export type BoardFacts = { caps: Caps, 
 /**
  * Every status, in ladder order.
  */
-statuses: Array<TaskStatus>,
+statuses: Array<TaskStatus>, 
 /**
  * The ones on the board's live half.
  */
-open: Array<TaskStatus>,
+open: Array<TaskStatus>, 
 /**
  * Every priority, highest first, and the one a task gets unasked.
  */
-priorities: Array<TaskPriority>, defaultPriority: TaskPriority,
+priorities: Array<TaskPriority>, defaultPriority: TaskPriority, 
 /**
  * Every kind, and the ones that may stand under an epic.
  */
-kinds: Array<TaskKind>, underEpic: Array<TaskKind>,
+kinds: Array<TaskKind>, underEpic: Array<TaskKind>, 
 /**
  * The statuses a task may be made in.
  */
-createStatuses: Array<TaskStatus>,
+createStatuses: Array<TaskStatus>, 
 /**
  * The name the log and a thread give the person.
  */

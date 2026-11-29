@@ -83,7 +83,7 @@ describe("the agents' lifecycle commands, on the host", () => {
   }
 
   const teamNamed = (ws: Workspace, name: string) => (ws.teams ?? []).find((team) => team.name === name);
-  const panesOf = (ws: Workspace, teamId: string) => ws.panes.filter((pane) => pane.team?.teamId === teamId);
+  const panesOf = (ws: Workspace, teamId: string) => ws.panes.filter((pane) => pane.team.teamId === teamId);
   const attachedAt = (d: Deck, teamId: string) => {
     const location = (d.workspace().teams ?? []).find((team) => team.id === teamId)?.location;
     return location?.kind === "attached" ? location.cwd : null;
@@ -163,14 +163,14 @@ describe("the agents' lifecycle commands, on the host", () => {
   it("team.add puts an agent on a team where the team runs, and refuses a role the team already has", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();
-    const teamId = d.pane(lead).team?.teamId ?? "";
+    const teamId = d.pane(lead).team.teamId;
     await uiOn(d);
     // The lead puts the member on its own team.
     const ask = asAgent(d, lead);
     const added = answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl-1" }));
     const member = text(added, "paneId");
     await d.upAndBound(member);
-    expect(d.pane(member).team?.teamId).toBe(teamId);
+    expect(d.pane(member).team.teamId).toBe(teamId);
     expect(d.launches(member).map(({ cwd }) => cwd)).toEqual(d.launches(lead).map(({ cwd }) => cwd));
 
     const panes = d.workspace().panes.length;
@@ -247,7 +247,7 @@ describe("the agents' lifecycle commands, on the host", () => {
   it("agent.close opens the person's confirm, and the agent goes only once they confirm", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();
-    const member = await d.memberUp(d.pane(lead).team?.teamId ?? "", "impl-1");
+    const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
     const { flow } = await uiOn(d);
     // The lead asks to close its member.
     const ask = asAgent(d, lead);

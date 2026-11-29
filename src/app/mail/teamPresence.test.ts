@@ -107,8 +107,8 @@ describe("createTeamPresence", () => {
     expect(h.said).toHaveLength(1);
   });
 
-  it("stays silent for a pane on no team", () => {
-    // Which is every pane, for anyone not using the feature.
+  it("stays silent for a pane the deck no longer holds", () => {
+    // Its standing reads as none: there is nobody to brief.
     const h = setup(() => null);
     h.freshSession("pane-1");
     h.compacted("pane-1");

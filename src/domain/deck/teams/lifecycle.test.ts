@@ -47,7 +47,7 @@ describe("settleRoster", () => {
       panes: [on("p1", "team-1", "lead"), on("p2", "team-1", "impl-1"), on("p3", "team-2", "lead")],
     },
   ];
-  const rolesOf = (list: Workspace[]) => list[0].panes.map((p) => `${p.id}=${p.team?.role}`);
+  const rolesOf = (list: Workspace[]) => list[0].panes.map((p) => `${p.id}=${p.team.role}`);
 
   it("writes the name and every role in one step — a swap never holds one address twice", () => {
     // p1 and p2 trade addresses. Done a pane at a time, either order passes
@@ -61,7 +61,7 @@ describe("settleRoster", () => {
     expect(rolesOf(next)).toEqual(["p1=impl-1", "p2=lead", "p3=lead"]);
     // The ids and the directory are exactly what they were: a rename and a
     // re-role move nobody anywhere.
-    expect(next[0].panes.map((p) => p.team?.teamId)).toEqual(["team-1", "team-1", "team-2"]);
+    expect(next[0].panes.map((p) => p.team.teamId)).toEqual(["team-1", "team-1", "team-2"]);
     expect(findTeam(next[0], "team-1")?.location).toBe(api.location);
   });
 
@@ -284,7 +284,7 @@ describe("joinTeam", () => {
     expect(joinTeam(on, "ws-1", "pane-2", "team-1", " ")).toBe(on);
     expect(joinTeam(on, "ws-1", "pane-2", "team-9", "impl-1")).toBe(on);
     // Changing its own role is not a collision with itself.
-    expect(joinTeam(on, "ws-1", "pane-1", "team-1", "impl-1")[0].panes[0].team?.role).toBe("impl-1");
+    expect(joinTeam(on, "ws-1", "pane-1", "team-1", "impl-1")[0].panes[0].team.role).toBe("impl-1");
   });
 
   it("caps a team at MAX_PANES — the grid its panes lay out on", () => {

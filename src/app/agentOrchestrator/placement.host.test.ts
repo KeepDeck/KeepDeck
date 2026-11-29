@@ -52,8 +52,7 @@ describe("where a team runs, on the host", () => {
     const branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
     expect(git(host().work, "worktree", "list")).toContain(cwd);
 
-    const teamId = d.pane(paneId).team?.teamId;
-    if (!teamId) throw new Error("the lead is on no team");
+    const teamId = d.pane(paneId).team.teamId;
     const consent = await d.consentFor({ kind: "disband", workspace: ws.id, team: teamId, consent: { stops: [], folders: [], tickets: [] } }, true);
     expect(consent.folders.map((folder) => folder.path)).toEqual([cwd]);
     expect((await d.runtime.orchestrator.close({ kind: "team", workspace: ws, teamId, consent })).kind).toBe("accepted");

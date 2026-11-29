@@ -201,8 +201,7 @@ describe("the usage channel, on the host", () => {
       const pageStarted = Date.now();
       const d = await open({ keepsStore: false });
       const { paneId, path } = await unfound(d);
-      const teamId = d.pane(paneId).team?.teamId;
-      if (!teamId) throw new Error("the agent is on no team");
+      const teamId = d.pane(paneId).team.teamId;
       await d.memberUp(teamId, "reviewer");
       await until("the found file is followed", () => follows(paneId, path));
       beforeTheTimer(pageStarted);
@@ -224,8 +223,7 @@ describe("the usage channel, on the host", () => {
       let finish = () => {};
       d.stub.lookupHeld = new Promise<void>((resolve) => (finish = resolve));
       const searches = d.stub.lookups;
-      const teamId = d.pane(paneId).team?.teamId;
-      if (!teamId) throw new Error("the agent is on no team");
+      const teamId = d.pane(paneId).team.teamId;
       await d.memberUp(teamId, "reviewer");
       await until("its plugin searches again", () => d.stub.lookups > searches);
       await d.closeAgent(paneId);

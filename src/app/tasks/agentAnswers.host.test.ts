@@ -65,7 +65,7 @@ describe("the board's answers to agents, on the host", () => {
   /** A team on the root with its lead and impl-1, and a second team, two. */
   async function teams(d: Deck) {
     const { paneId: leadPane } = await d.agentUp();
-    const teamId = d.pane(leadPane).team?.teamId ?? "";
+    const teamId = d.pane(leadPane).team.teamId;
     const implPane = await d.memberUp(teamId, "impl-1");
     const cwd = join(host().work, "two");
     mkdirSync(cwd, { recursive: true });

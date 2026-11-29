@@ -7,15 +7,15 @@ import type { TouchedTask } from "./TouchedTask";
 /**
  * An intent's answer, as a command hands it on.
  */
-export type Asked = { "kind": "applied",
+export type Asked = { "kind": "applied", 
 /**
  * The board's own revision.
  */
-rev: number,
+rev: number, 
 /**
  * The store's revision of the board: what `task.since` takes next.
  */
-storeRev: number, unsaved: NotSaved | null,
+storeRev: number, unsaved: NotSaved | null, 
 /**
  * Whether the board goes on trying what is not saved yet
  * (`NotSaved::retries`); true once it is saved.

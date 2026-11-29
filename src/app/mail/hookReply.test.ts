@@ -92,8 +92,9 @@ function setup(
       // and answering it is what replaced the memory that used to guess.
       return Promise.resolve(options.lost !== true);
     },
-    // Every reader here stands on no team: the address rule is the domain's
-    // (message.test), and what this channel owes is passing the reader on.
+    // No reader here stands on a team the deck still holds: the address
+    // rule is the domain's (message.test), and what this channel owes is
+    // passing the reader on.
     teamOf: () => null,
   };
   const channel = createHookReplies(deps);
@@ -147,7 +148,7 @@ describe("answerMailAsk", () => {
         id: "askABC",
         body: JSON.stringify({
           decision: "block",
-          // The reader stands on no team this test names, so the sender is
+          // The reader stands on no team the deck holds, so the sender is
           // shown in the form that reaches back across teams.
           reason: "mail-1/task/lead@team-1/traffic: take the parser",
         }),

@@ -70,7 +70,7 @@ describe("the boards' feed, on the host", () => {
   it("holds on the page's own feed what a reloaded page is shown, through the person's and an agent's writes, a turn-off and on, and a relaunch", async () => {
     deck = await startDeck(host());
     const { ws, paneId: lead } = await deck.agentUp();
-    const teamId = deck.pane(lead).team?.teamId ?? "";
+    const teamId = deck.pane(lead).team.teamId;
     await deck.tasksOn();
     expect(page().runtime.tasks.feed.on()).toBe(true);
     deck = await reloaded(host(), ws.id, page(), "the board held, empty", (view) => heldBoard(view) !== null);
@@ -130,7 +130,7 @@ describe("the boards' feed, on the host", () => {
   it("closes a workspace with Tasks on: the lifecycle's forget of its board is carried in Rust, and the close settles", async () => {
     deck = await startDeck(host());
     const { ws, paneId } = await deck.agentUp();
-    const teamId = deck.pane(paneId).team?.teamId ?? "";
+    const teamId = deck.pane(paneId).team.teamId;
     await deck.tasksOn();
     const feed = shownTo(page(), ws.id);
     const make: Op = { kind: "create", task: { teamId, title: "Left on the board" }, uid: "uid-left" };

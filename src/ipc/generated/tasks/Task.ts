@@ -9,47 +9,47 @@ import type { TaskStatus } from "./TaskStatus";
 /**
  * One task.
  */
-export type Task = {
+export type Task = { 
 /**
  * The task's own identity: random, global, never changes — what a link
  * names, so it survives anything the key does not. Minted by the app and
  * handed in: the domain draws no random numbers.
  */
-uid: string,
+uid: string, 
 /**
  * `task-N`, the key people and agents read and write: minted per board,
  * never used again — a cancelled task does not hand its number on.
  */
-id: string,
+id: string, 
 /**
  * The team whose board this is on. Only a transfer changes it.
  */
-teamId: string, kind: TaskKind, title: string,
+teamId: string, kind: TaskKind, title: string, 
 /**
  * Markdown.
  */
-body: string,
+body: string, 
 /**
  * The number of the brief's current version, from 1.
  */
-bodyV: number,
+bodyV: number, 
 /**
  * The brief's earlier versions, oldest first.
  */
-briefs: Array<TaskBrief>, status: TaskStatus, priority: TaskPriority,
+briefs: Array<TaskBrief>, status: TaskStatus, priority: TaskPriority, 
 /**
  * A role address (`impl-1`), never a pane: roles are addresses, pane
  * slots are used again. `None` is the team's pool.
  */
-assignee: string | null,
+assignee: string | null, 
 /**
  * Who put it on the board: a role address, or [`USER_NAME`].
  */
-author: string,
+author: string, 
 /**
  * Artifact ids of this workspace.
  */
-artifacts: Array<string>,
+artifacts: Array<string>, 
 /**
  * Free words to sort and find tasks by, kept as the text rules keep them.
  */

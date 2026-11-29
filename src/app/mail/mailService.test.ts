@@ -479,7 +479,7 @@ describe("createMailService", () => {
  *
  * Since 65681639 (0.22.0) the doors — "+ Участник", `team.add`,
  * `agent.spawn` — land a pane on a team and nobody tells the agent where it
- * stands: the one caller of `applyTeamPlan` left is the MCP `team.role`,
+ * stands: the one roster write a door makes itself is the MCP `team.role`,
  * and the standing-presence re-states only on a session CHANGE. Membership
  * has exactly one writer, the deck, so the fact "this pane is now on that
  * team" is the signal a briefing must follow — whatever door wrote it.
@@ -533,9 +533,8 @@ describe("mail service — a briefing follows membership", () => {
 
   it("re-briefs the members already there when one joins, so the roster names the newcomer", () => {
     // A briefing states the roster, and a roster with a member missing sends
-    // the lead writing to nobody. The plan-driven path already told
-    // EVERYONE who landed (teamSetup.ts); this is the same promise, kept
-    // for a join that arrives through any door.
+    // the lead writing to nobody: everyone already there hears of a join,
+    // whichever door it arrives through.
     const h = setup();
     h.rosterBecomes([lead(), impl()]);
     const bodies = h.bodiesFor("pane-1");

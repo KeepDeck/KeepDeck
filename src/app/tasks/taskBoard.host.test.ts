@@ -72,7 +72,7 @@ describe("the task board, on the host", () => {
    * bound, the board on. */
   async function team(d: Deck) {
     const { paneId: lead } = await d.agentUp();
-    const teamId = d.pane(lead).team?.teamId ?? "";
+    const teamId = d.pane(lead).team.teamId;
     const impl = await d.memberUp(teamId, "impl-1");
     await d.tasksOn();
     return { teamId, leadPane: lead, lead: asAgent(d, lead), impl: asAgent(d, impl) };

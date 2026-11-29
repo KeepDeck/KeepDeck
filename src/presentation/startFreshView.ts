@@ -2,8 +2,8 @@
  * "Start fresh" on a pane whose directory is gone moves it onto the team
  * holding the workspace root, and the pane keeps its role ([`carryRole`]).
  * When that role cannot come along — a singleton the root's team already
- * holds, a shape that team cannot take, a pane that never had one — the
- * card asks for the role it takes there instead of the move failing.
+ * holds, or a shape that team cannot take — the card asks for the role it
+ * takes there instead of the move failing.
  */
 import { teamWorkingIn, type Pane, type Workspace } from "../domain/deck";
 import { carryRoleInto, rolesOnTeam } from "../domain/mail";

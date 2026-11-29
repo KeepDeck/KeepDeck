@@ -170,7 +170,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     );
     expect(seen["pane-1"]?.args).toEqual(["--cwd", "/wt/one"]);
     expect(seen["pane-2"]?.args).toEqual(["--cwd", "/wt/one"]);
-    // A pane on no team starts in the workspace root.
+    // A pane on the root team starts in the workspace root.
     expect(seen["pane-3"]?.args).toEqual(["--cwd", "/repo"]);
   });
 

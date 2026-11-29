@@ -105,7 +105,7 @@ describe("the deck's owner of lifecycle commands", () => {
     await carry(team([member("pane-1", "lead")]));
     const whole = team([member("pane-1", "lead"), member("pane-2", "reviewer")]);
     expect((await carry(whole)).kind).toBe("applied");
-    expect(ws()?.panes.map((pane) => [pane.id, pane.team?.teamId])).toEqual([
+    expect(ws()?.panes.map((pane) => [pane.id, pane.team.teamId])).toEqual([
       ["pane-1", "team-n"],
       ["pane-2", "team-n"],
     ]);
@@ -147,7 +147,7 @@ describe("the deck's owner of lifecycle commands", () => {
     // member left where it was.
     const refused = await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: false, role: "lead" });
     expect(refused.kind).toBe("rejected");
-    expect(ws()?.panes.find((pane) => pane.id === "pane-1")?.team?.teamId).toBe("team-n");
+    expect(ws()?.panes.find((pane) => pane.id === "pane-1")?.team.teamId).toBe("team-n");
   });
 
   it("removes a pane, a team with its members, and a workspace — a repeat finds them gone", async () => {

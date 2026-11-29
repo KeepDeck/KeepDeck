@@ -4,12 +4,10 @@
  * agent asking "who waits on me") would ask. Words are not here; the
  * presentation says them.
  *
- * A pane counts when its agent's state needs a person (`needsPerson`), it
- * has a process to answer (an idle pane's last "waiting" is not a
- * request), and it is on a team — a pane outside every team (legacy data)
- * has no card to be reached from, so listing it would be a row that leads
- * nowhere. Order: louder first (failed before waiting), then the longest
- * blocked.
+ * A pane counts when its agent's state needs a person (`needsPerson`) and
+ * it has a process to answer (an idle pane's last "waiting" is not a
+ * request); its row leads to its team's card. Order: louder first (failed
+ * before waiting), then the longest blocked.
  */
 import { bySeverity, needsPerson, type PaneActivity } from "../status";
 import type { Pane } from "./panes";

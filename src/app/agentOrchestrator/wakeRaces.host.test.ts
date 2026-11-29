@@ -189,7 +189,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // The folder comes back, and the deck moves on: nothing has asked for
       // the pane since, so nothing starts it.
       mkdirSync(folder);
-      d.runtime.deckStore.dispatch({ type: "renameTeam", wsId: two.id, teamId: d.pane(paneId).team?.teamId ?? "", name: "api again" });
+      d.runtime.deckStore.dispatch({ type: "renameTeam", wsId: two.id, teamId: d.pane(paneId).team.teamId, name: "api again" });
       await aWhile();
       expect(d.launches(paneId)).toHaveLength(launched);
       // Asked again, it starts — off screen all the same.

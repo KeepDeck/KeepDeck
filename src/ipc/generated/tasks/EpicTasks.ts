@@ -6,7 +6,7 @@ import type { StatusCounts } from "./StatusCounts";
  * How an epic's tasks stand: how many in each status, and the progress that
  * makes.
  */
-export type EpicTasks = { counts: StatusCounts, progress: EpicProgress,
+export type EpicTasks = { counts: StatusCounts, progress: EpicProgress, 
 /**
  * Whether open work may go under it now.
  */

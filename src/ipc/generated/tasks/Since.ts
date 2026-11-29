@@ -9,7 +9,7 @@ import type { TaskStatus } from "./TaskStatus";
 /**
  * A task as a list shows it, with what changed on it since a mark.
  */
-export type Since = { changed: ChangedSince, id: string, title: string, kind?: TaskKind, progress?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>, issuable: boolean,
+export type Since = { changed: ChangedSince, id: string, title: string, kind?: TaskKind, progress?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>, issuable: boolean, 
 /**
  * How many artifacts it carries.
  */

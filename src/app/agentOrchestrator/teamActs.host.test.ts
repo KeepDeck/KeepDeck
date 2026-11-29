@@ -49,7 +49,7 @@ describe("a team's Suspend and Resume, on the host", () => {
    * — beside a second team with one agent of its own. */
   async function teams(d: Deck) {
     const { ws, paneId: m1 } = await d.agentUp();
-    const team = d.pane(m1).team?.teamId ?? "";
+    const team = d.pane(m1).team.teamId;
     const m2 = await d.memberUp(team, "impl-1");
     const m3 = await d.memberUp(team, "reviewer-1");
     const otherTeam = await d.teamUp("two", { kind: "existing", cwd: folder("two") });
@@ -63,7 +63,7 @@ describe("a team's Suspend and Resume, on the host", () => {
   async function slowToStop() {
     const d = await open();
     const { ws, paneId: m1 } = await d.agentUp();
-    const team = d.pane(m1).team?.teamId ?? "";
+    const team = d.pane(m1).team.teamId;
     d.stub.deaf = true;
     const m2 = await d.memberUp(team, "impl-1");
     d.stub.deaf = false;

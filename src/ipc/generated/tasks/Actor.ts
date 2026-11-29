@@ -8,15 +8,15 @@ import type { Standing } from "./Standing";
  * tells whether it is being closed before the board judges anything it
  * asks.
  */
-export type Actor = { "kind": "user" } | { "kind": "agent", pane: string,
+export type Actor = { "kind": "user" } | { "kind": "agent", pane: string, 
 /**
  * `None` for a pane that holds no role.
  */
-role: string | null,
+role: string | null, 
 /**
  * `None` for a role the catalog cannot place.
  */
-standing: Standing | null,
+standing: Standing | null, 
 /**
  * `None` for a pane on no team.
  */

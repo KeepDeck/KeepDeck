@@ -4,15 +4,15 @@ import type { LogField } from "./LogField";
 /**
  * What changed on a task after a mark.
  */
-export type ChangedSince = {
+export type ChangedSince = { 
 /**
  * Made after the mark.
  */
-new: boolean,
+new: boolean, 
 /**
  * The comments it gained after the mark.
  */
-comments: number,
+comments: number, 
 /**
  * The fields its log says moved after the mark, each once, in order.
  */

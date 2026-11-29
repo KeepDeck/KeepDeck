@@ -6,15 +6,15 @@ import type { Refusal } from "./Refusal";
  * caller had already heard it was taken: its change is withdrawn, and the
  * board says so.
  */
-export type Notice = {
+export type Notice = { 
 /**
  * Its number in this life of the board.
  */
-id: number,
+id: number, 
 /**
  * The revision the withdrawn change had made.
  */
-rev: number,
+rev: number, 
 /**
  * The keys of the tasks its caller heard it touched: what the change
  * withdrawn was about.

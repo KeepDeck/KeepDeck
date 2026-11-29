@@ -7,15 +7,15 @@ import type { TeamFacts } from "./TeamFacts";
 /**
  * A held board, whole: what the page's view of it starts from.
  */
-export type Snapshot = {
+export type Snapshot = { 
 /**
  * The board's revision: the one an intent's answer names.
  */
-rev: number,
+rev: number, 
 /**
  * Every task, in board order.
  */
-tasks: Array<TaskView>,
+tasks: Array<TaskView>, 
 /**
  * Each team with tasks on the board.
  */

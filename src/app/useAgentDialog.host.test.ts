@@ -408,13 +408,13 @@ describe("the agent dialog, on the host", () => {
 
       // Each pane up, launched as its own ask said — its card, and the plan
       // its fork was built with — and no fork refused.
-      const forked = () => d.workspace().panes.filter((pane) => /^impl-/.test(pane.team?.role ?? ""));
+      const forked = () => d.workspace().panes.filter((pane) => /^impl-/.test(pane.team.role));
       await until("the three forks are up", () => forked().length === 3);
       for (const pane of forked()) await d.upAndBound(pane.id);
       const launched = Object.fromEntries(
         forked().map((pane) => {
           const plan = d.stub.plans.find((asked) => asked.hook === "fork" && asked.input.paneId === pane.id);
-          return [pane.team?.role, { card: pane.yolo === true, plan: plan?.input.yolo === true }];
+          return [pane.team.role, { card: pane.yolo === true, plan: plan?.input.yolo === true }];
         }),
       );
       expect(launched).toEqual({
