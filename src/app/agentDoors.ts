@@ -107,7 +107,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, landing));
     }
     if (team.cwd === null) return refused("fork", "the team's directory is not there yet");
-    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, { kind: "dir", cwd: team.cwd }, landing));
+    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, landing));
   }
 
   return {

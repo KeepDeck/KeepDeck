@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginSessions } from "@keepdeck/plugin-api";
@@ -62,29 +62,5 @@ describe("a plugin's own processes, on the host", () => {
     await host().until("it answers", () => said().includes("\nfrom nowhere\r"), 15_000);
     expect(callsOf(host(), "lifecycle_lease")).toEqual([{ lease: expect.objectContaining({ dir: null }) }]);
     await handle.close();
-  });
-
-  it("runs one in a fork's own checkout while the fork is forking, and stops it before the checkout goes when the fork is taken back", async () => {
-    const d = (deck = await startDeck(host()));
-    d.gitRepo();
-    const { ws, session } = await d.agentUp();
-    const sessions = d.stub.sessions;
-    if (!sessions) throw new Error("the stub plugin was handed no process door");
-    d.stub.rejectForks = true;
-    // The fork's checkout is made; its hook is asked of the page.
-    const forking = host().hold({ heard: '"kind":"fork"' });
-    const path = join(host().trees, "fork-1");
-    const asked = d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "worktree", path, branch: "kd/ws/fork-1" }, { role: "lead" });
-    await forking.caught;
-    // What the hook runs in the checkout, as opencode's export runs there.
-    const { handle, said, ended } = await run(d, sessions, path);
-    handle.write("say in the checkout\r");
-    await host().until("it answers", () => said().includes("\nin the checkout\r"), 15_000);
-    forking.release();
-    expect(await asked).toMatchObject({ kind: "accepted" });
-    // The fork's agent never takes the conversation up: the rollback stops
-    // what runs in the checkout, then the checkout goes.
-    await host().until("the fork is taken back whole", () => d.workspace().panes.length === 1 && !existsSync(path) && host().journalEmpty(), 15_000);
-    expect(ended()).toBe(true);
   });
 });

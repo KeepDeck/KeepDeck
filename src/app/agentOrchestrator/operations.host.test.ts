@@ -193,7 +193,7 @@ describe("an agent's operations on the host", () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     const teamId = d.pane(paneId).team.teamId;
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "dir", cwd: host().work }, { role: "impl-1", team: teamId });
+    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
@@ -213,7 +213,7 @@ describe("an agent's operations on the host", () => {
     const teamId = d.pane(paneId).team.teamId;
     // The fork's first process is not opened: its pane is never bound by it.
     const starting = host().hold({ request: "pty_open" });
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "dir", cwd: host().work }, { role: "impl-1", team: teamId });
+    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");

@@ -101,10 +101,10 @@ describe("how an agent comes up, on the host", () => {
     const { lone } = await quitAfter(
       host(),
       async (d) => {
-        const { session } = await d.agentUp();
+        const { paneId, session } = await d.agentUp();
         // Its agent reports nothing: it never binds a conversation.
         d.stub.unbound = true;
-        const lone = await d.addAgent({ role: "impl-1" });
+        const lone = await d.addAgent({ role: "impl-1", team: d.pane(paneId).team.teamId });
         await host().until("its process is up", () => d.slot(lone) === "live", 15_000);
         return { session, lone };
       },

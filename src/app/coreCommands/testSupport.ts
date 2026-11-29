@@ -192,12 +192,11 @@ export function setup(workspaces: Workspace[]) {
     admit: vi.fn((_held: readonly TeamSeat[], asks: readonly string[]): Seating => ({ kind: "seated", seats: asks.map((asked) => ({ address: asked.trim(), roleId: null })) })),
   };
   // The landing, as a double of the machine and the deck owner together: a
-  // request naming a team joins it (a team not here refuses), any other
-  // request makes a team at the site it asked for (the root when it asked
-  // for none) under the name it gave, and the pane joins under the role the
-  // catalog seats it with — refused by the deck's own cap and the catalog,
-  // before anything is written. The ids are the test's predictable ones
-  // where production's are the machine's.
+  // pane joins the team it names (a team not here refuses), or the team
+  // `createTeam` makes, under the role the catalog seats it with — refused
+  // by the deck's own cap and the catalog, before anything is written. The
+  // ids are the test's predictable ones where production's are the
+  // machine's.
   /** `pane` seated under `role` on team `teamId` of `landing` — the team
    * a new one when `fresh` — as the deck's cap and the catalog allow,
    * written into `ws`; or the refusal, with nothing written. */
@@ -217,14 +216,11 @@ export function setup(workspaces: Workspace[]) {
     ws.panes.push({ id, ...kept, team: { teamId, role: address, roleId: seated.seats[0].roleId } });
     return accepted({ team: fresh, panes: [id] });
   };
-  const createPane = vi.fn(async ({ workspace: ref, pane, site, team, role, teamName }: CreatePaneRequest): Promise<IntentOutcome> => {
+  const createPane = vi.fn(async ({ workspace: ref, pane, team, role }: CreatePaneRequest): Promise<IntentOutcome> => {
     const ws = lifetime(ref);
     if (!ws) return GONE;
-    if (team !== undefined && !ws.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
-    const teamId = team ?? testTeamId(teamIdsOf(workspaces));
-    const fresh = team === undefined ? { id: teamId, name: teamName ?? nextAutoTeamName(ws), location: locationAt(ws, site ?? { kind: "root" }) } : null;
-    const landing: Workspace = fresh ? { ...ws, teams: [...(ws.teams ?? []), fresh] } : ws;
-    return seat(ws, landing, teamId, fresh?.id ?? null, pane, role);
+    if (!ws.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
+    return seat(ws, ws, team, null, pane, role);
   });
   /**
    * The team door, as a double: a team made at the site it asked for,

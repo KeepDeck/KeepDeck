@@ -30,12 +30,15 @@ export interface Launch {
   cwd: string | null;
 }
 
-/** An agent to add: its role, and the team it joins or the site it asks for
- * — or the agent server it runs on, for one that runs on another machine —
- * in the deck's first workspace unless another is named. */
+/** An agent to add: its role, and the team it joins — or, with none, the
+ * site of the new team it is the first of — or the agent server it runs on,
+ * for one that runs on another machine — in the deck's first workspace
+ * unless another is named. */
 export interface AgentAsk {
   role: string;
   team?: string;
+  /** Where a new team runs, for an agent that joins none. Absent: the
+   * workspace root. */
   site?: Site;
   endpoint?: string;
   workspace?: WorkspaceRef;
@@ -505,9 +508,15 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     const preview = await previewIntent(intent);
     return { stops: preview.stops, folders: deleting ? preview.folders : [], tickets: deleting ? preview.creations : [] };
   }
-  async function addAgent({ endpoint, workspace: into, yolo, ...ask }: AgentAsk): Promise<string> {
+  async function addAgent({ endpoint, workspace: into, yolo, role, team, site }: AgentAsk): Promise<string> {
     const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
-    const added = await runtime.orchestrator.createPane({ workspace: into ?? (await workspaceUp()), pane: draft, ...ask });
+    const ref = into ?? (await workspaceUp());
+    // As the app does it: onto the team named, or as a new team's first
+    // agent, where `team.create` puts one.
+    const added =
+      team !== undefined
+        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role })
+        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role } });
     if (added.kind !== "accepted") throw new Error(`no agent: ${JSON.stringify(added)}`);
     const paneId = added.minted.panes[0];
     if (!paneId) throw new Error("the machine minted no pane");

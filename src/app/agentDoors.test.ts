@@ -175,7 +175,7 @@ describe("agent doors — a member", () => {
   it("forks a picked session INTO the team's directory, and refuses while that directory is still being created", async () => {
     const h = setup();
     expect(await h.member({ role: "impl-1", session: { mode: "fork", handle } })).toEqual({ kind: "done" });
-    expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, { kind: "dir", cwd: "/repo" }, {
+    expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, {
       name: "",
       yolo: false,
       role: "impl-1",
@@ -247,7 +247,7 @@ describe("agent doors — an empty team's sessions list", () => {
   it("forks INTO the team's directory, on the team by id", async () => {
     const h = setup(empty());
     expect(await continued(h, "team-1", "fork")).toEqual({ kind: "done" });
-    expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, { kind: "dir", cwd: "/repo/wt" }, { team: "team-1", role: "lead" });
+    expect(h.forkSession).toHaveBeenCalledWith("ws-1", handle, { team: "team-1", role: "lead" });
   });
 
   it("refuses a fork while the team's directory is being made, and a team that is gone", async () => {

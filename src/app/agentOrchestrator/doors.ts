@@ -10,12 +10,10 @@
  * workspace's lifetime reaches nothing — the machine knows ids, and only the
  * page knows which lifetime a stale dialog was opened against.
  */
-import type { ForkTarget } from "../../domain/agents";
 import {
   findPane,
   findWorkspace,
   findWorkspaceByRef,
-  landingTeamName,
   nextAutoTeamName,
   paneResumeBlock,
   paneSuspendRefusal,
@@ -31,7 +29,6 @@ import { memberDraft, type IntentOutcome, type ResumeOutcome, type Site, type Su
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
-import type { Landing } from "../../ipc/generated/lifecycle/Landing";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { DeckActions } from "../deckActions";
 import type { DeckStore } from "../deckStore";
@@ -136,22 +133,10 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   };
   const newTeamId = () => mintTeamId(teamIdsOf(workspaces()));
 
-  /** The landing a new member of `ws` takes: the team it names, the team at
-   * its site, or a new team made there under `name`. */
-  function landingOf(ws: Workspace, team: string | undefined, site: Site, name: string | undefined): Landing {
-    const joined = team ?? teamAt(ws, site);
-    if (joined) return { kind: "team", team: joined };
-    return { kind: "newTeam", team: newTeamId(), site, draft: { name: landingTeamName(ws, name) } };
-  }
-
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
-    const member = memberDraft(request.pane, request.role);
-    const landing = landingOf(ws, request.team, request.site ?? { kind: "root" }, request.teamName ?? request.pane.name);
-    return landing.kind === "team"
-      ? ask({ kind: "seat", workspace: ws.id, team: landing.team, member })
-      : ask({ kind: "createTeam", workspace: ws.id, team: landing.team, site: landing.site, draft: landing.draft, members: [member] });
+    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role) });
   }
 
   async function createTeam(request: CreateTeamRequest): Promise<IntentOutcome> {
@@ -162,14 +147,9 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
-  /** A journal session continued into a new pane of `wsId`. */
-  async function continueSession(
-    wsId: string,
-    record: SessionHandle,
-    how: "resume" | "fork",
-    site: Site,
-    opts: ContinueOptions,
-  ): Promise<IntentOutcome> {
+  /** A journal session continued into a new pane of `wsId`, on the team
+   * it names. */
+  async function continueSession(wsId: string, record: SessionHandle, how: "resume" | "fork", opts: ContinueOptions): Promise<IntentOutcome> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws) return GONE;
     const yolo = opts.yolo ?? record.yolo;
@@ -191,7 +171,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return ask({
       kind: "continue",
       workspace: ws.id,
-      landing: landingOf(ws, opts.team, site, opts.name),
+      landing: { kind: "team", team: opts.team },
       source,
       how,
       member,
@@ -329,17 +309,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       }
       return outcome;
     },
-    resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", { kind: "existing", cwd: record.cwd }, opts),
-    forkSession: (wsId, record, target: ForkTarget, opts) =>
-      continueSession(
-        wsId,
-        record,
-        "fork",
-        target.kind === "dir"
-          ? { kind: "existing", cwd: target.cwd }
-          : { kind: "new", place: { path: target.path, branch: target.branch }, base: target.base ?? null },
-        opts,
-      ),
+    resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", opts),
+    forkSession: (wsId, record, opts) => continueSession(wsId, record, "fork", opts),
     async startFresh(wsId, paneId, role) {
       const ws = findWorkspace(workspaces(), wsId);
       if (!ws) return GONE;

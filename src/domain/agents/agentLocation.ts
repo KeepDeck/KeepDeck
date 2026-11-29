@@ -118,14 +118,6 @@ export type AgentLocation =
     }
   | { kind: "existing"; path: string; branch: string };
 
-/** Where a FORK lands: a directory that already exists (the workspace folder,
- * or an attached worktree), or a NEW worktree the fork provisions first. The
- * resolved answer, after the agent dialog's [`AgentLocation`] or the fork
- * dialog's own picker has been read. */
-export type ForkTarget =
-  | { kind: "dir"; cwd: string }
-  | { kind: "worktree"; path: string; branch: string; base?: string };
-
 /** The dialog's "Start from" choice: a fresh conversation, or an existing
  * session of the SELECTED agent continued in place (resume) or copied into
  * a new one (fork) ([F8] spawn-time continuation). */

@@ -285,11 +285,12 @@ describe("which agents rise, and when, on the host", () => {
           const one = await d.workspaceUp();
           const running = await d.addAgent({ role: "lead" });
           await d.upAndBound(running);
-          const suspended = await d.addAgent({ role: "impl-1" });
+          const team = d.pane(running).team.teamId;
+          const suspended = await d.addAgent({ role: "impl-1", team });
           await d.upAndBound(suspended);
           expect(await d.runtime.orchestrator.suspend(one.id, suspended)).toEqual({ kind: "suspending" });
           await host().until("suspended", () => d.phase(suspended) === "suspended" && d.settled() && d.slot(suspended) === "none", 15_000);
-          const lost = await d.addAgent({ role: "reviewer-1" });
+          const lost = await d.addAgent({ role: "reviewer-1", team });
           await d.upAndBound(lost);
           const two = await d.anotherWorkspace("two", host().trees);
           const away = await d.addAgent({ role: "lead", workspace: two });
