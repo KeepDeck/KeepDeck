@@ -642,6 +642,7 @@ mod tests {
         assert_eq!(why(&admit(&roles, &lead, None)), Some((RoleRefused::Missing, "")));
         assert_eq!(why(&admit(&roles, &lead, Some("  "))), Some((RoleRefused::Missing, "")), "blank is none");
         assert_eq!(why(&admit(&roles, &lead, Some("wizard-1"))), Some((RoleRefused::Unknown, "wizard-1")));
+        assert_eq!(why(&admit(&roles, &seats(&["lead", "wizard-1"]), Some("wizard-1"))), Some((RoleRefused::Unknown, "wizard-1")), "not known before held");
         assert_eq!(why(&admit(&roles, &seats(&["lead", "impl-1"]), Some(" Impl-1 "))), Some((RoleRefused::Taken, "impl-1")), "never substituted");
         assert_eq!(why(&admit(&roles, &lead, Some("lead"))), Some((RoleRefused::Taken, "lead")));
         assert_eq!(why(&admit(&roles, &lead, Some("chief"))), Some((RoleRefused::Taken, "lead")), "the head's place is held");
