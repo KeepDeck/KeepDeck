@@ -4,7 +4,7 @@ import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { NO_TEAMS_WORD, TEAM_SESSIONS_WORDS, stageContent, teamSessionsHint } from "./stageView";
 
-const member = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { teamId, role } });
+const member = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId, role } });
 
 const ws = (over: Partial<Workspace> = {}): Workspace => ({
   id: "ws-1",

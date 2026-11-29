@@ -10,7 +10,7 @@ import {
 } from ".";
 
 /** Agent `id` on the root team, under its own id. */
-const agent = (id: string): Pane => ({ id, agentType: "claude", team: { teamId: "team-r", role: id } });
+const agent = (id: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId: "team-r", role: id } });
 const seed = (n: number): Pane[] => Array.from({ length: n }, (_, i) => agent(`pane-${i + 1}`));
 
 describe("appendPane", () => {

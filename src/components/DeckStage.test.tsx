@@ -129,7 +129,7 @@ const team = (id: string, cwd: string) => ({
   name: id,
   location: { kind: "attached" as const, cwd },
 });
-const on = (teamId: string, role: string) => ({ team: { teamId, role } });
+const on = (teamId: string, role: string) => ({ team: { roleId: null, teamId, role } });
 
 const workspaces = [
   {
@@ -840,8 +840,8 @@ describe("DeckStage — agent identity on the pane header", () => {
         {
           ...workspaces[0],
           panes: [
-            { id: "pane-1", agentType: "codex", team: { teamId: "team-1", role: "lead" } },
-            { id: "pane-2", agentType: "codex", team: { teamId: "team-2", role: "lead" } },
+            { id: "pane-1", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "lead" } },
+            { id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-2", role: "lead" } },
           ],
           teams: [
             { ...team("team-1", "/repo"), name: "api" },
@@ -863,8 +863,8 @@ describe("DeckStage — agent identity on the pane header", () => {
         {
           ...workspaces[0],
           panes: [
-            { id: "pane-1", agentType: "codex", team: { teamId: "team-1", role: "lead" } },
-            { id: "pane-2", agentType: "codex", team: { teamId: "team-1", role: "impl-1" } },
+            { id: "pane-1", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "lead" } },
+            { id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
           ],
           teams: [{ ...team("team-1", "/repo"), name: "api" }],
         },

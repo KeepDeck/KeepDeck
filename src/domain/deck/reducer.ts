@@ -572,7 +572,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
     case "joinTeam":
       return withWorkspaces(
         state,
-        joinTeam(state.workspaces, action.wsId, action.paneId, action.teamId, action.role),
+        joinTeam(state.workspaces, action.wsId, action.paneId, action.teamId, action.role, action.roleId),
       );
     case "dissolveTeam": {
       const workspaces = dissolveTeam(state.workspaces, action.wsId, action.teamId);

@@ -23,9 +23,9 @@ const ws: Workspace = {
     { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
   ],
   panes: [
-    { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "p2", agentType: "codex", team: { teamId: "team-r", role: "lead" }, autoTitle: "vitest --watch" },
-    { id: "p3", agentType: "kimi", team: { teamId: "team-r", role: "impl-1" }, name: "Named", autoTitle: "ignored" },
+    { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "p2", agentType: "codex", team: { roleId: null, teamId: "team-r", role: "lead" }, autoTitle: "vitest --watch" },
+    { id: "p3", agentType: "kimi", team: { roleId: null, teamId: "team-r", role: "impl-1" }, name: "Named", autoTitle: "ignored" },
   ],
 };
 

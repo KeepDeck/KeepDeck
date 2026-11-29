@@ -113,9 +113,9 @@ describe("workspace commands", () => {
           },
         ],
         panes: [
-          { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-          { id: "p2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
-          { id: "p3", agentType: "claude", team: { teamId: "team-2", role: "lead" } },
+          { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+          { id: "p2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
+          { id: "p3", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" } },
         ],
       }),
     ]);
@@ -154,7 +154,7 @@ describe("workspace commands", () => {
             },
           },
         ],
-        panes: [{ id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+        panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
       }),
     ]);
     const result = await registry.execute("workspace.list", {}, HOST);

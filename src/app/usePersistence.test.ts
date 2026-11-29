@@ -49,7 +49,7 @@ const STORED = JSON.stringify({
   ],
 });
 /** A new agent on STORED's team. */
-const NEW_AGENT = { id: "pane-9", agentType: "codex", team: { teamId: "team-1", role: "impl-1" } };
+const NEW_AGENT = { id: "pane-9", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "impl-1" } };
 
 let deck: Deck;
 let persistence: DeckPersistence;
@@ -430,7 +430,7 @@ describe("usePersistence", () => {
         cwd: "/repo",
         worktreeBaseDir: null,
         teams: [{ id: "team-9", name: "unsaved", location: { kind: "attached", cwd: "/repo" } }],
-        panes: [{ id: "pane-9", agentType: "claude", team: { teamId: "team-9", role: "lead" } }],
+        panes: [{ id: "pane-9", agentType: "claude", team: { roleId: null, teamId: "team-9", role: "lead" } }],
       }),
     );
     await act(async () => vi.runOnlyPendingTimers());

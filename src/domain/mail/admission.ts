@@ -25,8 +25,8 @@ export type ReassignRefusal<Refusal> =
   | { kind: "notTaken" };
 
 /** The seat `pane` holds on its team. */
-export function seatOf(pane: { team: { role: string } }): TeamSeat {
-  return { address: pane.team.role, roleId: null };
+export function seatOf(pane: { team: { role: string; roleId: string | null } }): TeamSeat {
+  return { address: pane.team.role, roleId: pane.team.roleId };
 }
 
 /** The seats team `teamId` holds — but for `except`, a pane moving. */

@@ -215,7 +215,7 @@ export function setup(workspaces: Workspace[]) {
     // The member as the real door writes it — trimmed and sparse — under
     // the address the catalog seated it with.
     const { role: _asked, session: _none, ...kept } = memberDraft(pane, address);
-    ws.panes.push({ id, ...kept, team: { teamId, role: address } });
+    ws.panes.push({ id, ...kept, team: { teamId, role: address, roleId: seated.seats[0].roleId } });
     return accepted({ team: fresh?.id ?? null, panes: [id] });
   });
   /**

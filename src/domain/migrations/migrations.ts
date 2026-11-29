@@ -91,8 +91,17 @@ export type MigrationOutcome =
  *       an older build reads no marker and so takes an archived workspace
  *       for one in use — opens it, starts its agents — and its next save
  *       drops the marker, undoing the archive without a word.
+ *  16 — + `Pane.team.roleId`: the role on a member's place when it is not
+ *       the one its address spells — a head of the user's own, `chief` at
+ *       `lead`. Additive and sparse, and the third kind of change that
+ *       raises the floor — but only for a document that holds one
+ *       ([`DECK_ROLE_READER`]): an older build reads no role there, takes
+ *       the place for the built-in role its address spells, grants it that
+ *       role's powers, and its next save drops what it did not read. A deck
+ *       with no such place is one an older build reads right, so its floor
+ *       stays at 15.
  */
-export const DECK_STATE_VERSION = 15;
+export const DECK_STATE_VERSION = 16;
 /** The oldest reader that can still make sense of a current document. It was
  * held at 1 while every change was additive (v1→v4, v6→v10) or moved data an
  * old reader would merely lose rather than misread (v5's `run` retirement).
@@ -101,6 +110,10 @@ export const DECK_STATE_VERSION = 15;
  * and v15 (a v14 build runs an archived workspace as one in use and drops
  * its marker). Parking is the honest option left. */
 export const DECK_MIN_READER = 15;
+/** The floor of a document in which some member's place names a role
+ * beside its address (v16): a build before it would read that place as the
+ * built-in role its address spells. */
+export const DECK_ROLE_READER = 16;
 
 /**
  * The oldest deck revision this build reads. Every deck written since 0.22.0
@@ -191,6 +204,13 @@ function migrateDeckFromV14toV15(doc: RawDoc): RawDoc {
   return doc;
 }
 
+/** v15 → v16: `Pane.team.roleId` added — additive, nothing to transform; a
+ * place with no role named beside its address holds the one it spells,
+ * which is every place a document before it held. */
+function migrateDeckFromV15toV16(doc: RawDoc): RawDoc {
+  return doc;
+}
+
 /** The ladder, from the oldest revision read: hops below it climbed files
  * this build no longer reads. */
 const DECK_MIGRATIONS: Record<number, Migration> = {
@@ -198,6 +218,7 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
   12: migrateDeckFromV12toV13,
   13: migrateDeckFromV13toV14,
   14: migrateDeckFromV14toV15,
+  15: migrateDeckFromV15toV16,
 };
 
 /**

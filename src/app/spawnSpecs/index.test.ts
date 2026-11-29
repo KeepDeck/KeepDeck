@@ -133,7 +133,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     register(adopting);
     await mount(
       ws(
-        [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+        [{ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
         [
           {
             id: "team-1",
@@ -161,8 +161,8 @@ describe("the plan builders — live pane, resume, fork", () => {
     await mount(
       ws(
         [
-          { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+          { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+          { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
           { id: "pane-3", agentType: "claude" },
         ],
         [{ id: "team-1", name: "one", location: { kind: "attached", cwd: "/wt/one" } }],

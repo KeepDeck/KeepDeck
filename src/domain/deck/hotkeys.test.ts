@@ -42,7 +42,7 @@ const ws = (id: string, panes: PaneSeed[], teams: Team[] = [team("team-1")]): Wo
   cwd: "/tmp/repo",
   worktreeBaseDir: null,
   teams,
-  panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id } })),
+  panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id, roleId: null } })),
 });
 
 /** ws-1's view with team-1 open, plus whatever the case sets. */
@@ -121,9 +121,9 @@ describe("closeHotkeyTarget", () => {
       ws(
         "ws-1",
         [
-          { id: "pane-1", team: { teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "claude", team: { teamId: "team-2", role: "lead" } },
-          { id: "pane-3", team: { teamId: "team-2", role: "impl-1" } },
+          { id: "pane-1", team: { roleId: null, teamId: "team-1", role: "lead" } },
+          { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" } },
+          { id: "pane-3", team: { roleId: null, teamId: "team-2", role: "impl-1" } },
         ],
         [team("team-1"), team("team-2")],
       ),

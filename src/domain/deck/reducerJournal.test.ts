@@ -12,8 +12,8 @@ const journalWorkspace = (): Workspace => ({
   cwd: "/repo",
   worktreeBaseDir: null,
   panes: [
-    { id: "pane-1", agentType: "codex", team: { teamId: "team-r", role: "lead" }, name: "auth bug", yolo: true },
-    { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
+    { id: "pane-1", agentType: "codex", team: { roleId: null, teamId: "team-r", role: "lead" }, name: "auth bug", yolo: true },
+    { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
   ],
   teams: [
     { id: "team-1", name: "wt", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/ws/2" } },
@@ -267,7 +267,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
         pane: {
           id: "pane-9",
           agentType: "kimi",
-          team: { teamId: "team-1", role: "lead" },
+          team: { roleId: null, teamId: "team-1", role: "lead" },
           session: { id: "s-res", boundAt: AT },
         },
       },
@@ -315,7 +315,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
       pane: {
         id: "pane-9",
         agentType: "kimi",
-        team: { teamId: "team-1", role: "lead" },
+        team: { roleId: null, teamId: "team-1", role: "lead" },
         session: { id: "s-res", boundAt: AT },
       },
     });
@@ -335,7 +335,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
     const added = deckReducer(start, {
       type: "addAgentPane",
       id: "ws-1",
-      pane: { id: "pane-9", agentType: "claude", team: { teamId: "team-ws-1", role: "lead" } },
+      pane: { id: "pane-9", agentType: "claude", team: { roleId: null, teamId: "team-ws-1", role: "lead" } },
     });
     expect(added.journal).toBe(start.journal);
   });

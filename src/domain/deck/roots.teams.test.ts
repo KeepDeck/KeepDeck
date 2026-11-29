@@ -41,7 +41,7 @@ const onRoot: Team = {
 const member = (teamId: string, own?: Pane["location"]): Pane => ({
   id: `pane-${teamId}`,
   agentType: "claude",
-  team: { teamId, role: "lead" },
+  team: { roleId: null, teamId, role: "lead" },
   ...(own && { location: own }),
 });
 
@@ -97,6 +97,6 @@ describe("every placement question reads the team", () => {
   it("a remote member is refused a suspend by name, whatever its team is doing", () => {
     const remote = member("team-1", { kind: "remote", endpoint: "ws://vps" });
     expect(paneSuspendBlock(ws({ teams: [owner] }), remote, false)).toBe("remote");
-    expect(paneSuspendBlock(ws({ teams: [creating] }), { ...remote, team: { teamId: "team-2", role: "lead" } }, false)).toBe("remote");
+    expect(paneSuspendBlock(ws({ teams: [creating] }), { ...remote, team: { roleId: null, teamId: "team-2", role: "lead" } }, false)).toBe("remote");
   });
 });

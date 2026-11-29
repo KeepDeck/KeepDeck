@@ -23,7 +23,7 @@ describe("the sealed journal title", () => {
       workspace: {
         ...workspace("ws-1"),
         teams: [{ id: "team-1", name: "ws-1", location: { kind: "attached", cwd: "/repo" } }],
-        panes: [{ id: "pane-1", agentType: "glyphs", team: { teamId: "team-1", role: "lead" }, autoTitle: "✶ fixing auth" }],
+        panes: [{ id: "pane-1", agentType: "glyphs", team: { roleId: null, teamId: "team-1", role: "lead" }, autoTitle: "✶ fixing auth" }],
       },
       at: "2026-01-01T00:00:00.000Z",
     });
@@ -154,7 +154,7 @@ describe("updateWorkspace", () => {
       teams: [{ id: "team-1", name: "web", location: { kind: "attached", cwd: "/repo" } }],
     };
     actions.createWorkspace(ws);
-    actions.addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } });
+    actions.addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
     const listener = vi.fn();
     store.subscribe(listener);
     const before = store.getSnapshot();

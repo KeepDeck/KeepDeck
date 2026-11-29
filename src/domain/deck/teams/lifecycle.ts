@@ -14,6 +14,7 @@
  * ever written here.
  */
 import { MAX_PANES } from "../layout";
+import type { PaneTeam } from "../panes/model";
 import type { Workspace } from "../workspaces";
 import { findTeam, findTeamByName, membersOf, teamsOf } from "./collection";
 import { autoTeamName, type Team, type TeamLocation } from "./model";
@@ -161,7 +162,7 @@ export function settleRoster(
   workspaceId: string,
   teamId: string,
   name: string,
-  members: readonly { paneId: string; role: string }[],
+  members: readonly { paneId: string; role: string; roleId: string | null }[],
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
@@ -170,15 +171,19 @@ export function settleRoster(
   if (!next || teamNameTaken(ws, next, teamId)) return workspaces;
   const roster = membersOf(ws, teamId);
   if (roster.length !== members.length) return workspaces;
-  const roleOf = new Map<string, string>();
+  const seatOf = new Map<string, PaneTeam>();
   for (const member of members) {
     const address = member.role.trim();
     if (!address) return workspaces;
-    if (roleOf.has(member.paneId)) return workspaces;
+    if (seatOf.has(member.paneId)) return workspaces;
     if (!roster.some((pane) => pane.id === member.paneId)) return workspaces;
-    roleOf.set(member.paneId, address);
+    seatOf.set(member.paneId, { teamId, role: address, roleId: member.roleId });
   }
-  const rolesChange = roster.some((pane) => pane.team.role !== roleOf.get(pane.id));
+  const moves = (pane: { id: string; team: PaneTeam }) => {
+    const seat = seatOf.get(pane.id);
+    return seat !== undefined && (pane.team.role !== seat.role || pane.team.roleId !== seat.roleId);
+  };
+  const rolesChange = roster.some(moves);
   if (next === team.name && !rolesChange) return workspaces;
   const renamed =
     next === team.name
@@ -195,19 +200,18 @@ export function settleRoster(
       : {
           ...candidate,
           panes: candidate.panes.map((pane) => {
-            const role = roleOf.get(pane.id);
-            return role === undefined || pane.team.role === role
-              ? pane
-              : { ...pane, team: { teamId, role } };
+            const seat = seatOf.get(pane.id);
+            return seat === undefined || !moves(pane) ? pane : { ...pane, team: seat };
           }),
         },
   );
 }
 
 /**
- * Put a pane on team `teamId` under `role` — the landing's write, when a
- * pane arrives on a team. Refused, with the SAME array: a gone team, a
- * blank role, or a team already at the cap — the cap is the team's,
+ * Put a pane on team `teamId` under `role`, the role `roleId` names on that
+ * place when it names one — the landing's write, when a pane arrives on a
+ * team. Refused, with the SAME array: a gone team, a blank role, or a team
+ * already at the cap — the cap is the team's,
  * because the grid the team's panes lay out on is `paneGrid`'s
  * 1..=MAX_PANES. Who may hold `role` there is the role catalog's, judged
  * by the deck's owner in the step that writes this — its only writer.
@@ -220,6 +224,7 @@ export function joinTeam(
   paneId: string,
   teamId: string,
   role: string,
+  roleId: string | null,
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
@@ -229,7 +234,7 @@ export function joinTeam(
   if (!address) return workspaces;
   const alreadyOn = pane.team.teamId === teamId;
   if (!alreadyOn && membersOf(ws, teamId).length >= MAX_PANES) return workspaces;
-  return setMembership(workspaces, workspaceId, paneId, { teamId, role: address });
+  return setMembership(workspaces, workspaceId, paneId, { teamId, role: address, roleId });
 }
 
 /**

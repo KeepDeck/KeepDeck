@@ -352,7 +352,7 @@ describe("building one plan through the agent hook", () => {
           agentType: "claude",
           idle: { reason: "waking", origin: "restore" },
         },
-        { id: "pane-p", agentType: "claude", team: { teamId: "team-p", role: "lead" } },
+        { id: "pane-p", agentType: "claude", team: { roleId: null, teamId: "team-p", role: "lead" } },
         { id: "pane-u", agentType: "gemini" },
       ], [
         {

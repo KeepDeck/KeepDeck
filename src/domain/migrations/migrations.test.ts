@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DECK_MIN_READER,
   DECK_OLDEST_READ,
+  DECK_ROLE_READER,
   DECK_STATE_VERSION,
   migrateDeck,
   settingsFloorBreach,
@@ -12,7 +13,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   it("the deck + settings revisions are the expected values", () => {
     // Pin the bumps so a forgotten version bump (the r3 SETTINGS miss) fails
     // loudly rather than silently shrinking the ladder-loop's coverage.
-    expect(DECK_STATE_VERSION).toBe(15);
+    expect(DECK_STATE_VERSION).toBe(16);
     expect(DECK_OLDEST_READ).toBe(11);
     expect(SETTINGS_VERSION).toBe(27);
   });
@@ -59,7 +60,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     expect(out).toEqual({
       kind: "ok",
       doc: {
-        version: 15,
+        version: 16,
         minVersion: 11,
         workspaces: [
           { id: "ws-1", view: { focus: ["pane-1"], select: "pane-2" }, panes: [] },
@@ -86,7 +87,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     expect(out).toEqual({
       kind: "ok",
       doc: {
-        version: 15,
+        version: 16,
         minVersion: 11,
         workspaces: [
           { id: "ws-1", view: { focus: ["pane-1"], select: "pane-2" } },
@@ -123,7 +124,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     expect(out).toEqual({
       kind: "ok",
       doc: {
-        version: 15,
+        version: 16,
         minVersion: 11,
         workspaces: [
           {
@@ -145,7 +146,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   it("v13 → v14 leaves an already-named deck exactly as it was", () => {
     const workspaces = [{ id: "ws-1", panes: [{ id: "p1", agentType: "kimi" }] }];
     const out = migrateDeck({ version: 13, minVersion: 11, workspaces });
-    expect(out).toEqual({ kind: "ok", doc: { version: 15, minVersion: 11, workspaces } });
+    expect(out).toEqual({ kind: "ok", doc: { version: 16, minVersion: 11, workspaces } });
   });
 
   it("raises the deck floor to 15: an archive-unaware build must refuse the file, not run it", () => {
@@ -157,11 +158,26 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     expect(DECK_MIN_READER).toBeGreaterThan(LAST_ARCHIVE_UNAWARE);
   });
 
+  it("raises a deck's floor to 16 only for a place naming a role beside its address", () => {
+    // A v15 reader takes such a place for the built-in role its address
+    // spells, with that role's powers, and saves the role away; a deck with
+    // no such place it reads right.
+    const LAST_ROLE_UNAWARE = 15;
+    expect(DECK_ROLE_READER).toBe(16);
+    expect(DECK_ROLE_READER).toBeGreaterThan(LAST_ROLE_UNAWARE);
+    expect(DECK_MIN_READER).toBeLessThanOrEqual(LAST_ROLE_UNAWARE);
+  });
+
+  it("v15 → v16 adds nothing to an older document", () => {
+    const workspaces = [{ id: "ws-1", panes: [{ id: "p1", agentType: "claude", team: { teamId: "t", role: "lead" } }] }];
+    expect(migrateDeck({ version: 15, minVersion: 15, workspaces })).toEqual({ kind: "ok", doc: { version: 16, minVersion: 15, workspaces } });
+  });
+
   it("v14 → v15 adds nothing to an older document", () => {
     const workspaces = [{ id: "ws-1", name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [] }];
     expect(migrateDeck({ version: 14, minVersion: 11, workspaces })).toEqual({
       kind: "ok",
-      doc: { version: 15, minVersion: 11, workspaces },
+      doc: { version: 16, minVersion: 11, workspaces },
     });
   });
 
@@ -197,6 +213,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     // A floor above the writer's own revision would park the writer's own
     // files — a nonsense state the constants must never reach.
     expect(DECK_MIN_READER).toBeLessThanOrEqual(DECK_STATE_VERSION);
+    expect(DECK_ROLE_READER).toBeLessThanOrEqual(DECK_STATE_VERSION);
   });
 });
 

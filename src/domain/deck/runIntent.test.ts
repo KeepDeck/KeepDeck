@@ -8,7 +8,7 @@ const ROOT = { teams: [{ id: "team-r", name: "root", location: { kind: "attached
 const pane = (over: Partial<Pane> = {}): Pane => ({
   id: "pane-1",
   agentType: "claude",
-  team: { teamId: "team-r", role: "lead" },
+  team: { roleId: null, teamId: "team-r", role: "lead" },
   ...over,
 });
 
@@ -41,7 +41,7 @@ const creating = {
     },
   ],
 };
-const member = { team: { teamId: "team-1", role: "lead" } };
+const member = { team: { roleId: null, teamId: "team-1", role: "lead" } };
 
 /**
  * The machine's phase is part of the decision (integration row B10): a pane

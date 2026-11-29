@@ -6,7 +6,7 @@ import { createMembershipWatch } from "./membershipWatch";
 const on = (id: string, teamId: string, role: string): Pane => ({
   id,
   agentType: "claude",
-  team: { teamId, role },
+  team: { roleId: null, teamId, role },
 });
 
 function setup(initial: Pane[], restoring = false) {

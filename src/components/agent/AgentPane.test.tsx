@@ -123,7 +123,7 @@ function PaneUnderTest(
           {
             id: props.paneId,
             agentType: "claude",
-            team: { teamId: "team-1", role: "lead" },
+            team: { roleId: null, teamId: "team-1", role: "lead" },
             ...(props.idle ? { idle: props.idle } : {}),
           },
           {

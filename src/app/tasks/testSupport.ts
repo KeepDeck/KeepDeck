@@ -15,7 +15,7 @@ import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 export const pane = (id: string, team: { teamId: string; role: string }): Pane => ({
   id,
   agentType: "claude",
-  team,
+  team: { ...team, roleId: null },
 });
 
 export const workspace = (id: string, name: string, panes: Pane[], teams?: Team[]): Workspace =>

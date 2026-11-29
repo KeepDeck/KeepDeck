@@ -39,7 +39,7 @@ describe("memberDoor", () => {
     panes: Array.from({ length: n }, (_, i) => ({
       id: `p${i}`,
       agentType: "claude",
-      team: { teamId: "t", role: `r${i}` },
+      team: { roleId: null, teamId: "t", role: `r${i}` },
     })),
   });
 

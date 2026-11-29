@@ -46,7 +46,7 @@ import { createWorkspaceInstance } from "../workspaceInstance";
 const rootOf = (wsId: string): Team => ({ id: `team-${wsId}`, name: wsId, location: { kind: "attached", cwd: "/tmp" } });
 /** A seat on workspace `wsId`'s root team, addressed by the pane's own id —
  * every agent is on a team. */
-const seat = (paneId: string, wsId = "a") => ({ teamId: `team-${wsId}`, role: paneId });
+const seat = (paneId: string, wsId = "a") => ({ teamId: `team-${wsId}`, role: paneId, roleId: null });
 
 const ws = (id: string, paneNums: number[]): Workspace => ({
   id,
@@ -465,7 +465,7 @@ const creatingTeam = (id: string, path: string): Team => ({
   name: id,
   location: { kind: "provisioning", intent: { repo: "/repo", path, index: 1 } },
 });
-const memberOf = (id: string, teamId: string): Pane => ({ id, agentType: "claude", team: { teamId, role: "lead" } });
+const memberOf = (id: string, teamId: string): Pane => ({ id, agentType: "claude", team: { teamId, role: "lead", roleId: null } });
 
 describe("paneExecutionCwd", () => {
   it("is the directory of the pane's team — the workspace's own folder for its root team", () => {
@@ -669,7 +669,7 @@ describe("suspendPane", () => {
       {
         id: "a-p1",
         agentType: "claude",
-        team: { teamId: "team-1", role: "lead" },
+        team: { teamId: "team-1", role: "lead", roleId: null },
         session: { id: "s1", boundAt: "2026-07-25T09:00:00.000Z" },
       },
       { id: "a-p2", agentType: "claude", team: seat("a-p2") },
@@ -680,7 +680,7 @@ describe("suspendPane", () => {
     expect(after[0].panes[0]).toEqual({
       id: "a-p1",
       agentType: "claude",
-      team: { teamId: "team-1", role: "lead" },
+      team: { teamId: "team-1", role: "lead", roleId: null },
       session: { id: "s1", boundAt: "2026-07-25T09:00:00.000Z" },
       idle: { reason: "suspended", at: AT },
     });

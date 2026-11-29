@@ -28,10 +28,10 @@ const idOf = (result: { value: unknown }) =>
 
 const READY: PaneActivity = { state: "done", at: 1, interrupted: false };
 
-const pane = (id: string, team: { teamId: string; role: string }): Pane => ({
+const pane = (id: string, team: { teamId: string; role: string; roleId?: string }): Pane => ({
   id,
   agentType: "claude",
-  team,
+  team: { ...team, roleId: team.roleId ?? null },
 });
 
 /** A workspace's root team: where its agents run in its own folder. */
@@ -113,9 +113,11 @@ function setup(teamed = false) {
     if (!ws || !team) return { ok: false, refusal: { kind: "gone" } };
     const members = ws.panes
       .filter((candidate) => candidate.team.teamId === team.id)
-      .map((candidate) => ({ paneId: candidate.id, role: candidate.id === target ? role.trim() : candidate.team.role }));
+      .map((candidate) =>
+        candidate.id === target ? { paneId: candidate.id, role: role.trim(), roleId: null } : { paneId: candidate.id, role: candidate.team.role, roleId: candidate.team.roleId },
+      );
     workspaces.splice(0, workspaces.length, ...settleRoster(workspaces, workspaceId, team.id, team.name, members));
-    return { ok: true, role: role.trim(), team: { id: team.id, name: team.name } };
+    return { ok: true, role: role.trim(), roleId: null, team: { id: team.id, name: team.name } };
   });
   const dispose = registerMailCommands(registry, {
     mail,
@@ -534,7 +536,7 @@ describe("team.role", () => {
       paneId: "pane-2",
       team: { id: "team-1", name: "api", role: "impl-2" },
     });
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2" });
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
     mail.takeAtTurnEnd("pane-2");
     // The address a lead can actually be told to use.
     const sent = await run(
@@ -553,7 +555,7 @@ describe("team.role", () => {
     const lead = from("pane-1", "ws-1", "Agent 1");
     const byId = await run(registry, "team.role", { agent: "pane-2", role: "impl-3" }, lead);
     expect(byId.ok).toBe(true);
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-3" });
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-3", roleId: null });
   });
 
   it("asks the deck's owner for the member's team, and says the catalog's refusal of the seat", async () => {
@@ -565,14 +567,18 @@ describe("team.role", () => {
     expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-2", "lead");
     expect(clash.ok).toBe(false);
     if (!clash.ok) expect(clash.error.message).toContain('role "lead" is taken on that team — a role is an address, so it has to be unique; this team is open to reviewer-1');
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1" });
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
   });
 
-  it("answers the role as the deck's owner wrote it", async () => {
+  it("answers the role as the deck's owner wrote it, and the role beside the address when the place holds another", async () => {
     const { registry, reassign } = setup(true);
-    reassign.mockResolvedValueOnce({ ok: true, role: "impl-2", team: { id: "team-1", name: "api" } });
+    reassign.mockResolvedValueOnce({ ok: true, role: "impl-2", roleId: null, team: { id: "team-1", name: "api" } });
     const reroled = await run(registry, "team.role", { agent: "pane-2", role: " IMPL-2 " }, from("pane-1", "ws-1", "Agent 1"));
-    expect(reroled.ok && reroled.value).toMatchObject({ team: { role: "impl-2" } });
+    expect(reroled.ok && reroled.value).toEqual({ paneId: "pane-2", team: { id: "team-1", name: "api", role: "impl-2" } });
+    // The head of another role is still `lead`: the answer says which role.
+    reassign.mockResolvedValueOnce({ ok: true, role: "lead", roleId: "chief", team: { id: "team-1", name: "api" } });
+    const headed = await run(registry, "team.role", { agent: "pane-1", role: "chief" }, from("pane-1", "ws-1", "Agent 1"));
+    expect(headed.ok && headed.value).toEqual({ paneId: "pane-1", team: { id: "team-1", name: "api", role: "lead", roleId: "chief" } });
   });
 
   it("records the role that changed, and briefs nobody from here", async () => {
@@ -587,7 +593,7 @@ describe("team.role", () => {
     const lead = from("pane-1", "ws-1", "Agent 1");
     await run(registry, "team.role", { agent: "pane-2", role: "impl-2" }, lead);
 
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2" });
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
     expect(mail.takeAtTurnEnd("pane-2")).toEqual([]);
     expect(mail.takeAtTurnEnd("pane-1")).toEqual([]);
   });
@@ -601,7 +607,7 @@ describe("team.role", () => {
     const blank = await run(registry, "team.role", { agent: "pane-2", role: "  " }, lead);
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toContain("needs a role");
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1" });
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
     expect(mail.takeAtTurnEnd("pane-2")).toEqual([]);
   });
 
@@ -632,7 +638,7 @@ describe("team.role", () => {
       expect(foreign.error.message).toContain('on team "web"');
       expect(foreign.error.message).toContain('not on "api"');
     }
-    expect(workspaces[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead" });
+    expect(workspaces[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead", roleId: null });
   });
 
   it("reads the role@team spelling for the member it names", async () => {
@@ -641,7 +647,7 @@ describe("team.role", () => {
     const lead = from("pane-1", "ws-1", "Agent 1");
     const own = await run(registry, "team.role", { agent: "impl-1@api", role: "impl-2" }, lead);
     expect(own.ok).toBe(true);
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2" });
+    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
     reassign.mockClear();
     await run(registry, "team.role", { agent: "lead@web", role: "impl-1" }, lead);
     expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-3", "impl-1");
@@ -666,8 +672,8 @@ describe("team.role", () => {
     const lead = from("pane-1", "ws-1", "Agent 1");
     workspaces.splice(0, workspaces.length, ...renameTeam(workspaces, "ws-1", "team-1", "platform"));
     expect(workspaces[0].panes.map((pane) => pane.team)).toEqual([
-      { teamId: "team-1", role: "lead" },
-      { teamId: "team-1", role: "impl-1" },
+      { teamId: "team-1", role: "lead", roleId: null },
+      { teamId: "team-1", role: "impl-1", roleId: null },
     ]);
 
     const sent = await run(

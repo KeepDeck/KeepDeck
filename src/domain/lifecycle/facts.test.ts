@@ -32,7 +32,7 @@ describe("deckFactsOf", () => {
   });
 
   it("hands every pane with its team, whether it is remote, and whether it was suspended", () => {
-    const seat = (role: string) => ({ teamId: "team-r", role });
+    const seat = (role: string) => ({ teamId: "team-r", role, roleId: null });
     const facts = deckFactsOf([
       ws({
         teams: [
@@ -40,7 +40,7 @@ describe("deckFactsOf", () => {
           { id: "team-r", name: "web", location: { kind: "attached", cwd: "/repo" } },
         ],
         panes: [
-          { id: "pane-1", agentType: "a", team: { teamId: "team-1", role: "lead" } },
+          { id: "pane-1", agentType: "a", team: { roleId: null, teamId: "team-1", role: "lead" } },
           { id: "pane-2", agentType: "a", team: seat("lead"), location: { kind: "remote", endpoint: "ws://vps" } },
           { id: "pane-3", agentType: "a", team: seat("impl-1"), idle: { reason: "suspended", at: "t" } },
           { id: "pane-4", agentType: "a", team: seat("impl-2"), idle: { reason: "parked" } },

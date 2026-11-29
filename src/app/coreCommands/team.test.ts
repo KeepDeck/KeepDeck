@@ -21,7 +21,7 @@ beforeEach(() => {
 const teamed = (over: Partial<Workspace> = {}): Workspace =>
   workspace({
     teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
-    panes: [{ id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+    panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
     ...over,
   });
 
@@ -242,8 +242,8 @@ describe("team.add", () => {
     );
     expect(byName.ok).toBe(true);
     const members = deck.workspaces[0].panes.map((pane) => pane.team);
-    expect(members[1]).toEqual({ teamId: "team-1", role: "reviewer-1" });
-    expect(members[2]).toEqual({ teamId: "team-1", role: "impl-1" });
+    expect(members[1]).toEqual({ teamId: "team-1", role: "reviewer-1", roleId: null });
+    expect(members[2]).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
     expect(deck.workspaces[0].teams).toHaveLength(1);
   });
 
@@ -268,7 +268,7 @@ describe("team.add", () => {
     const crowd = Array.from({ length: 16 }, (_, i) => ({
       id: `p${i}`,
       agentType: "claude" as const,
-      team: { teamId: "team-1", role: i === 0 ? "lead" : `impl-${i}` },
+      team: { roleId: null, teamId: "team-1", role: i === 0 ? "lead" : `impl-${i}` },
     }));
     const { registry, deck } = setup([teamed({ panes: crowd })]);
     const result = await registry.execute("team.add", { workspace: "web", team: "team-1", role: "reviewer-1" }, HOST);
@@ -300,7 +300,7 @@ describe("agent.spawn as the compatibility door", () => {
     );
     expect(joined.ok).toBe(true);
     expect(value(joined)).toMatchObject({ teamId: "team-1" });
-    expect(deck.workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "reviewer-1" });
+    expect(deck.workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "reviewer-1", roleId: null });
 
     const alone = await registry.execute("agent.spawn", { workspace: "web", role: "lead" }, HOST);
     expect(alone.ok).toBe(true);

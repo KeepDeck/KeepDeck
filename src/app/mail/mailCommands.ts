@@ -444,7 +444,10 @@ export function registerMailCommands(
         // off the deck, not from here.
         const reassigned = await deps.reassign(workspace.id, me.id, paneId, role);
         if (!reassigned.ok) throw new Error(reassignRefusalWords(reassigned.refusal, ref, teamOfPane(workspace, target.value).name));
-        return { paneId, team: { ...reassigned.team, role: reassigned.role } };
+        // The role, said beside the address when the place holds another
+        // than the one its address spells: the head of `chief` is `lead`.
+        const holds = reassigned.roleId !== null && { roleId: reassigned.roleId };
+        return { paneId, team: { ...reassigned.team, role: reassigned.role, ...holds } };
       },
     }),
   ];

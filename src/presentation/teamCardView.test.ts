@@ -41,7 +41,7 @@ const ws = (teams: Team[], members: Record<string, number>): Workspace => ({
     Array.from({ length: members[team.id] ?? 0 }, (_, index) => ({
       id: `${team.id}-p${index + 1}`,
       agentType: "claude",
-      team: { teamId: team.id, role: `impl-${index + 1}` },
+      team: { roleId: null, teamId: team.id, role: `impl-${index + 1}` },
     })),
   ),
 });

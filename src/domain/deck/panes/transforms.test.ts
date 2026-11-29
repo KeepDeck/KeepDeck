@@ -18,7 +18,7 @@ const ws = (panes: Pane[]): Workspace => ({
   teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }],
   panes,
 });
-const SEAT = { teamId: "team-1", role: "lead" };
+const SEAT = { teamId: "team-1", role: "lead", roleId: null };
 
 describe("resetPaneSession", () => {
   it("drops the session, keeping everything else — the membership included", () => {
@@ -26,7 +26,7 @@ describe("resetPaneSession", () => {
       id: "pane-1",
       agentType: "claude",
       name: "kept",
-      team: { teamId: "team-1", role: "lead" },
+      team: { roleId: null, teamId: "team-1", role: "lead" },
       session: { id: "s-1", boundAt: "2026-07-07T00:00:00Z" },
       idle: { reason: "waking", origin: "restore" },
     };
@@ -35,7 +35,7 @@ describe("resetPaneSession", () => {
       id: "pane-1",
       agentType: "claude",
       name: "kept",
-      team: { teamId: "team-1", role: "lead" },
+      team: { roleId: null, teamId: "team-1", role: "lead" },
       idle: { reason: "waking", origin: "restore" },
     });
   });
@@ -72,7 +72,7 @@ describe("resetPaneSession", () => {
   });
 
   it("touches only the named pane", () => {
-    const other: Pane = { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" }, session: { id: "s-2", boundAt: "t" } };
+    const other: Pane = { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" }, session: { id: "s-2", boundAt: "t" } };
     const target: Pane = { id: "pane-1", agentType: "claude", team: SEAT, session: { id: "s-1", boundAt: "t" } };
     const next = resetPaneSession([ws([target, other])], "ws-1", "pane-1");
     expect(next[0].panes[1]).toBe(other);

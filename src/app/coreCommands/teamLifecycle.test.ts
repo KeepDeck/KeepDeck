@@ -26,7 +26,7 @@ const teamed = (docs: Team["location"] = { kind: "attached", cwd: "/wt/docs" }):
       { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } },
       { id: "team-2", name: "docs", location: docs },
     ],
-    panes: [{ id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+    panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
   });
 
 describe("team.enter", () => {

@@ -33,11 +33,11 @@ const creating = {
     },
   ],
 };
-const creatingMember: Pane = { id: "p", agentType: "claude", team: { teamId: "team-1", role: "lead" } };
+const creatingMember: Pane = { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } };
 /** A workspace with only its root team, and a seat on it: where every agent
  * that is not on a team of its own runs. */
 const root = { teams: [{ id: "team-r", name: "root", location: { kind: "attached" as const, cwd: "/repo" } }] };
-const ON_ROOT = { teamId: "team-r", role: "p" };
+const ON_ROOT = { roleId: null, teamId: "team-r", role: "p" };
 
 describe("paneHasProcess", () => {
   it("false for every reason a pane has none, true only for a plain pane", () => {
@@ -305,15 +305,15 @@ describe("paneSessionHandle", () => {
         agentType: "codex",
         yolo: true,
         session: { id: "s-1", boundAt: "t" },
-        team: { teamId: "team-1", role: "lead" },
+        team: { roleId: null, teamId: "team-1", role: "lead" },
       }),
     ).toEqual({ agent: "codex", sessionId: "s-1", cwd: "/wt/a", branch: "kd/a", yolo: true });
   });
 
   it("is null with nothing bound, or no directory yet to have run it in", () => {
-    expect(paneSessionHandle(ws, { id: "p", agentType: "claude", team: { teamId: "team-1", role: "lead" } })).toBeNull();
+    expect(paneSessionHandle(ws, { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } })).toBeNull();
     expect(
-      paneSessionHandle(ws, { id: "p", agentType: "claude", team: { teamId: "team-2", role: "lead" }, session: { id: "s-1", boundAt: "t" } }),
+      paneSessionHandle(ws, { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" }, session: { id: "s-1", boundAt: "t" } }),
     ).toBeNull();
   });
 });

@@ -30,7 +30,7 @@ export function resolveNamedPanes(ws: Omit<Workspace, "panes"> & { panes: readon
       team = { id: testTeamId(teamIdsOf([{ teams }])), name: named.name, location: { kind: "attached", cwd: ws.cwd } };
       teams.push(team);
     }
-    return { ...pane, team: { teamId: team.id, role: named.role } };
+    return { ...pane, team: { teamId: team.id, role: named.role, roleId: null } };
   });
   return seatOnRoot({ ...ws, ...(teams.length > 0 && { teams }), panes });
 }
@@ -50,7 +50,7 @@ export function seatOnRoot(ws: Omit<Workspace, "panes"> & { panes: readonly Seat
   return {
     ...ws,
     ...(unseated && { teams: [root, ...(ws.teams ?? [])] }),
-    panes: ws.panes.map((pane) => ({ ...pane, team: pane.team ?? { teamId: root.id, role: pane.id } })),
+    panes: ws.panes.map((pane) => ({ ...pane, team: pane.team ?? { teamId: root.id, role: pane.id, roleId: null } })),
   };
 }
 

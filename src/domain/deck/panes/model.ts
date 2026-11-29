@@ -172,10 +172,18 @@ export interface Pane {
  * separate flag. One team per pane, because two would make "who is the lead
  * here" a question with more than one answer — structurally now, since a pane
  * has one field to hold one id.
+ *
+ * `roleId` names the role on the place when it is not the one the address
+ * spells: the head's address is always `lead`, and the role holding it may
+ * be one of the user's own (`chief`). Null for every other place — and for
+ * every place a deck written before it held. Required here, sparse on disk:
+ * a member made from parts that forgot it would sit as the built-in role
+ * its address spells, with that role's powers.
  */
 export interface PaneTeam {
   teamId: string;
   role: string;
+  roleId: string | null;
 }
 
 /** The id for the pane numbered `seq` — the single mint point, since it's the

@@ -29,7 +29,7 @@ export const teamedWorkspace = (
   panes: paneIds.map((paneId) => ({
     id: paneId,
     agentType: "claude",
-    team: { teamId, role: paneId },
+    team: { teamId, role: paneId, roleId: null },
   })),
 });
 

@@ -13,7 +13,7 @@ const workspace = (): Workspace => ({
   name: "KeepDeck",
   cwd: "/repo",
   worktreeBaseDir: "/base",
-  panes: [{ id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+  panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
   teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }],
 });
 

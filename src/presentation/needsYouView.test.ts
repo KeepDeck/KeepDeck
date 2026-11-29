@@ -29,8 +29,8 @@ const LOOSE: Workspace = {
   ...workspace("ws-b", []),
   teams: [team("t-b")],
   panes: [
-    { id: "p5", agentType: "claude", name: "scout", team: { teamId: "t-b", role: "lead" } },
-    { id: "p6", agentType: "claude", idle: { reason: "suspended", at: "x" }, team: { teamId: "t-b", role: "impl-1" } },
+    { id: "p5", agentType: "claude", name: "scout", team: { roleId: null, teamId: "t-b", role: "lead" } },
+    { id: "p6", agentType: "claude", idle: { reason: "suspended", at: "x" }, team: { roleId: null, teamId: "t-b", role: "impl-1" } },
   ],
 };
 

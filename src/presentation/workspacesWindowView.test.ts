@@ -19,8 +19,8 @@ const DECK = [
   ws("ws-1", "KeepDeck", "/Users/me/keepdeck", undefined, {
     teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/Users/me/keepdeck" } }],
     panes: [
-      { id: "p1", agentType: "claude", team: { teamId: "t1", role: "lead" } },
-      { id: "p2", agentType: "claude", team: { teamId: "t1", role: "impl-1" } },
+      { id: "p1", agentType: "claude", team: { roleId: null, teamId: "t1", role: "lead" } },
+      { id: "p2", agentType: "claude", team: { roleId: null, teamId: "t1", role: "impl-1" } },
     ],
   }),
   ws("ws-2", "Site", "/Users/me/site"),

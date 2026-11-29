@@ -12,7 +12,7 @@ const seed = (count: number): Pane[] =>
   Array.from({ length: count }, (_, index) => ({
     id: `pane-${index + 1}`,
     agentType: "claude",
-    team: { teamId: "team-1", role: `r${index + 1}` },
+    team: { roleId: null, teamId: "team-1", role: `r${index + 1}` },
   }));
 
 describe("hiddenBy", () => {

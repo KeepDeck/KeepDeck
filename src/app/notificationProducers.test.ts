@@ -78,7 +78,7 @@ function deckWith(paneName?: string): Workspace[] {
         {
           id: "pane-1",
           agentType: "claude",
-          team: { teamId: "team-1", role: "lead" },
+          team: { roleId: null, teamId: "team-1", role: "lead" },
           ...(paneName !== undefined ? { name: paneName } : {}),
         },
       ],

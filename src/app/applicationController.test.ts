@@ -30,8 +30,8 @@ const workspace = (): Workspace => ({
   worktreeBaseDir: null,
   teams: [{ id: "team-1", name: "Workspace", location: { kind: "attached", cwd: "/repo" } }],
   panes: [
-    { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+    { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
   ],
 });
 
@@ -125,8 +125,8 @@ describe("application controller", () => {
       ...workspace(),
       teams: [{ id: "team-1", name: "team-1", location: { kind: "attached", cwd: "/repo" } }],
       panes: [
-        { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-        { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+        { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+        { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
       ],
     };
     const deck = createDeckStore({

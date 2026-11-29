@@ -7,7 +7,7 @@ import { startFreshAsk, startFreshAsks, startFreshPick, startFreshPickOf, startF
 const pane = (id: string, teamId: string, role: string): Pane => ({
   id,
   agentType: "claude",
-  team: { teamId, role },
+  team: { teamId, role, roleId: null },
 });
 
 /** A pane blocked on a lost worktree team, and — when `rootRoles` is given

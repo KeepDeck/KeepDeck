@@ -8,7 +8,7 @@ const ROOT = { teams: [{ id: "team-r", name: "root", location: { kind: "attached
 const pane = (over: Partial<Pane> = {}): Pane => ({
   id: "pane-1",
   agentType: "claude",
-  team: { teamId: "team-r", role: "lead" },
+  team: { roleId: null, teamId: "team-r", role: "lead" },
   ...over,
 });
 
@@ -93,7 +93,7 @@ describe("paneBody", () => {
         creating,
         pane({
           idle: { reason: "suspended", at: "2026-07-26" },
-          team: { teamId: "team-1", role: "lead" },
+          team: { roleId: null, teamId: "team-1", role: "lead" },
         }),
         env({ agentAvailable: false, hasPlan: false, planFailed: true }),
       ),

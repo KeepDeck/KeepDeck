@@ -29,8 +29,8 @@ function setup(
   // to re-state; pane-2 runs on the workspace's root team, so a join is a
   // move onto team-1.
   let panes: Pane[] = [
-    { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "pane-2", agentType: "claude", team: { teamId: "team-r", role: "lead" } },
+    { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-r", role: "lead" } },
   ];
   const agentTypes: Record<string, string> = {
     "pane-1": "claude",
@@ -245,7 +245,7 @@ describe("createMailService", () => {
 
     // pane-2 closes. `pane-N` is a REUSABLE slot, so the next pane can be
     // handed the same id — and must not inherit a conversation.
-    h.closePanes([{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }]);
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }]);
     const after = await h.registry.execute("mail.inbox", {}, {
       kind: "external",
       client: "mcp",
@@ -312,7 +312,7 @@ describe("createMailService", () => {
     const h = setup();
     h.learned.length = 0;
 
-    const seat = (role: string) => ({ teamId: "team-1", role });
+    const seat = (role: string) => ({ teamId: "team-1", role, roleId: null });
     h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-2", agentType: "claude", team: seat("impl-1") }]);
     expect(h.learned).toEqual(["claude", "codex"]);
 
@@ -517,8 +517,8 @@ describe("mail service — whether a working pane is held or woken", () => {
 });
 
 describe("mail service — a briefing follows membership", () => {
-  const lead = (): Pane => ({ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } });
-  const impl = (): Pane => ({ id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } });
+  const lead = (): Pane => ({ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
+  const impl = (): Pane => ({ id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } });
 
   it("briefs a pane the moment the deck shows it on a team — before any session event", () => {
     // Synchronous with the membership write, on purpose: the briefing has
@@ -565,7 +565,7 @@ describe("mail service — a briefing follows membership", () => {
     h.waitingFor("pane-1");
     h.waitingFor("pane-2");
 
-    h.rosterBecomes([lead(), { ...impl(), team: { teamId: "team-1", role: "reviewer-1" } }]);
+    h.rosterBecomes([lead(), { ...impl(), team: { roleId: null, teamId: "team-1", role: "reviewer-1" } }]);
     expect(h.bodiesFor("pane-2")[0]).toContain('as "reviewer-1"');
     const leadBriefs = h.bodiesFor("pane-1");
     expect(leadBriefs).toHaveLength(1);

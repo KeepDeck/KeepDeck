@@ -3,7 +3,7 @@ import type { Pane, Workspace } from "../deck";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { seatsOnTeam } from "./admission";
 
-const on = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { teamId, role } });
+const on = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId, role } });
 
 const workspace = (panes: Pane[]): Workspace => ({
   id: "ws-1",

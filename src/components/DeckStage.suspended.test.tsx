@@ -54,9 +54,9 @@ const workspaces = [
         id: "pane-1",
         agentType: "codex",
         session: { id: "session-1", boundAt: "2026-07-11T00:00:00Z" },
-        team: { teamId: "team-1", role: "lead" },
+        team: { roleId: null, teamId: "team-1", role: "lead" },
       },
-      { id: "pane-2", agentType: "codex", team: { teamId: "team-1", role: "impl-1" } },
+      { id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
     ],
   },
 ];

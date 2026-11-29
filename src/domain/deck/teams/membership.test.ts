@@ -16,7 +16,7 @@ const workspace = (id: string, panes: Pane[]): Workspace => ({
 const on = (id: string, teamId: string, role: string): Pane => ({
   id,
   agentType: "claude",
-  team: { teamId, role },
+  team: { roleId: null, teamId, role },
 });
 
 describe("rosterOf", () => {

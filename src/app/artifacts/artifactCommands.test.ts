@@ -35,7 +35,7 @@ const ws = (panes: Workspace["panes"]): Workspace => ({
 const pane = (over: Partial<Workspace["panes"][number]> = {}) => ({
   id: "pane-1",
   agentType: "claude",
-  team: { teamId: "team-r", role: "lead" },
+  team: { roleId: null, teamId: "team-r", role: "lead" },
   title: "support 1",
   ...over,
 });
@@ -162,7 +162,7 @@ describe("registerArtifactCommands", () => {
     // rung-2 population.
     const provisioning: Workspace["panes"][number] = {
       ...pane({ id: "pane-bare" }),
-      team: { teamId: "team-1", role: "lead" },
+      team: { roleId: null, teamId: "team-1", role: "lead" },
     };
     const { run } = setup(
       [provisioning],
@@ -406,7 +406,7 @@ describe("registerArtifactCommands", () => {
  * a forgotten pane's write in.
  */
 describe("an agent's artifact write names its writer at the door", () => {
-  const teamed = pane({ team: { teamId: "team-1", role: "lead" } });
+  const teamed = pane({ team: { roleId: null, teamId: "team-1", role: "lead" } });
   const teams: Workspace["teams"] = [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }];
 
   beforeEach(() => {

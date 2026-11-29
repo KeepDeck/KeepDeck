@@ -43,7 +43,7 @@ import { MAX_PANES } from "./layout";
  * never this reader's guess.
  */
 
-import { DECK_MIN_READER, DECK_STATE_VERSION, migrateDeck } from "../migrations";
+import { DECK_MIN_READER, DECK_ROLE_READER, DECK_STATE_VERSION, migrateDeck } from "../migrations";
 import { isJsonRecord, parseInstant } from "@keepdeck/plugin-api";
 
 export { DECK_STATE_VERSION } from "../migrations";
@@ -93,7 +93,7 @@ export function serializeDeck(
   // win — a newer revision's fields ride along, never override.
   const persisted: Record<string, unknown> = {
     version: DECK_STATE_VERSION,
-    minVersion: DECK_MIN_READER,
+    minVersion: namesRoles(state) ? DECK_ROLE_READER : DECK_MIN_READER,
     ...docExtras,
     activeId: state.activeId,
     workspaces: state.workspaces.map((ws) => {
@@ -147,7 +147,9 @@ export function serializeDeck(
           // Membership goes to disk by ID, always: every agent is on a team,
           // and the reader takes a pane without one as damage. A team
           // describes a piece of work in progress, so it outlives a restart.
-          team: p.team,
+          // The role beside the address is sparse: only a place that names
+          // one writes it.
+          team: { teamId: p.team.teamId, role: p.team.role, ...(p.team.roleId !== null && { roleId: p.team.roleId }) },
           ...(p.session !== undefined && { session: p.session }),
           // Sparse, and only the durable reason: `waking`/`parked` describe
           // a launch, so writing them would make every ordinary restart look
@@ -158,6 +160,12 @@ export function serializeDeck(
     }),
   };
   return JSON.stringify(persisted);
+}
+
+/** Whether some member's place names a role beside its address — what
+ * raises a document's floor to [`DECK_ROLE_READER`]. */
+function namesRoles(state: DeckState): boolean {
+  return state.workspaces.some((ws) => ws.panes.some((pane) => pane.team.roleId !== null));
 }
 
 /** A workspace's view as it goes to disk: its durable fields over the ones
@@ -531,7 +539,13 @@ function readPane(
   if (!isJsonRecord(team) || typeof team.teamId !== "string" || typeof team.role !== "string") return null;
   const role = team.role.trim();
   if (!teamIds.has(team.teamId) || !role) return null;
-  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role }, idle: readIdle(value.idle) };
+  // The role on the place, when the deck named one beside its address —
+  // read as written, whatever it names: whether the place can hold it is
+  // the role catalog's. One written as anything but a role's id is damage:
+  // read as none, the place would sit as the built-in its address spells.
+  const roleId = team.roleId === undefined ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
+  if (roleId === undefined) return null;
+  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: readIdle(value.idle) };
   // Strictly `true` — any other value degrades to the safe default (off),
   // matching the sparse write above.
   if (value.yolo === true) pane.yolo = true;

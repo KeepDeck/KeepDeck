@@ -49,10 +49,13 @@ import type { DeckActions } from "../deckActions";
 import type { DeckStore } from "../deckStore";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 
-type Member = { pane: string; draft: PaneDraft };
+/** A member being seated: its pane, its draft — whose role is the ask until
+ * the catalog answers, then the address it gave — and the role the catalog
+ * named beside that address. */
+type Member = { pane: string; draft: PaneDraft; roleId: string | null };
 
 export type Reassigned =
-  | { ok: true; role: string; team: { id: string; name: string } }
+  | { ok: true; role: string; roleId: string | null; team: { id: string; name: string } }
   | { ok: false; refusal: ReassignRefusal<RoleRefusal> };
 
 export interface DeckOwner extends CommandOwner {
@@ -126,6 +129,7 @@ export function createDeckCommands(
     if (seated.kind === "refused") return refusedFor(seated.refusal);
     members.forEach((member, i) => {
       member.draft.role = seated.seats[i].address;
+      member.roleId = seated.seats[i].roleId;
     });
     const ws = workspace(wsId);
     if (!ws) return { kind: "gone", what: "workspace" };
@@ -146,7 +150,7 @@ export function createDeckCommands(
     return {
       id: member.pane,
       ...rest,
-      team: { teamId, role },
+      team: { teamId, role, roleId: member.roleId },
       ...(session && { session: { id: session.id, boundAt: new Date().toISOString() } }),
     };
   }
@@ -174,7 +178,7 @@ export function createDeckCommands(
     for (const member of cmd.members) {
       const draft = paneDraftOf(member.draft);
       if (!draft) return rejected({ kind: "unreadable", what: "agent" });
-      members.push({ pane: member.pane, draft });
+      members.push({ pane: member.pane, draft, roleId: null });
     }
     if (findTeam(ws, cmd.team)) {
       // Asked again: the team is there. Unchanged only if its first members
@@ -217,7 +221,7 @@ export function createDeckCommands(
     if (!draft) return rejected({ kind: "unreadable", what: "agent" });
     // The team's own cap, before the role is asked.
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
-    const member = { pane: cmd.pane, draft };
+    const member: Member = { pane: cmd.pane, draft, roleId: null };
     const seated = await seating(seatsOnTeam(ws, cmd.team), [member]);
     const refusal = settled(cmd.workspace, cmd.team, [member], seated);
     if (refusal !== null) return rejected(refusal);
@@ -249,7 +253,7 @@ export function createDeckCommands(
     if (mints) {
       actions.createTeam(cmd.workspace, { id: cmd.to, name: nextAutoTeamName(now), location: { kind: "attached", cwd: now.cwd } });
     }
-    actions.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.seat.address);
+    actions.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.seat.address, admitted.seat.roleId);
     const moved = workspace(cmd.workspace)?.panes.find((candidate) => candidate.id === cmd.pane)?.team.teamId === cmd.to;
     if (!moved) {
       if (mints) actions.dissolveTeam(cmd.workspace, cmd.to);
@@ -352,12 +356,13 @@ export function createDeckCommands(
     if (!team) return gone;
     // Only the target's seat is new; every other member keeps its own as it
     // is held — an address is what the board and mail know it by.
-    const written = verdict.seat.address;
-    const roster = members.map((pane) => ({ paneId: pane.id, role: pane.id === target ? written : pane.team.role }));
+    const written = verdict.seat;
+    const seatOn = (pane: Pane) => (pane.id === target ? written : { address: pane.team.role, roleId: pane.team.roleId });
+    const roster = members.map((pane) => ({ paneId: pane.id, role: seatOn(pane).address, roleId: seatOn(pane).roleId }));
     actions.settleRoster(workspaceId, teamId, team.name, roster);
     const landed = workspace(workspaceId)?.panes.find((pane) => pane.id === target)?.team;
-    if (landed?.teamId !== teamId || landed.role !== written) return { ok: false, refusal: { kind: "notTaken" } };
-    return { ok: true, role: written, team: { id: teamId, name: team.name } };
+    if (landed?.teamId !== teamId || landed.role !== written.address || landed.roleId !== written.roleId) return { ok: false, refusal: { kind: "notTaken" } };
+    return { ok: true, role: written.address, roleId: written.roleId, team: { id: teamId, name: team.name } };
   }
 
   return {
