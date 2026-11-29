@@ -11,6 +11,7 @@ import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { FolderFault } from "../ipc/generated/roles/FolderFault";
 import type { IdProblem } from "../ipc/generated/roles/IdProblem";
+import type { PowerRefusal } from "../ipc/generated/roles/PowerRefusal";
 import type { Problem } from "../ipc/generated/roles/Problem";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
 import type { TextProblem } from "../ipc/generated/roles/TextProblem";
@@ -42,6 +43,28 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   spawnAgents: "starts agents onto a team",
   manageBoard: "runs the team's board",
 };
+
+/** Each power as what a refused holder was asking to do — "that takes the
+ * power to …" — every power, since the type demands each. */
+const POWER_ACTS: Record<Capability, string> = {
+  assignWork: "hand out work",
+  manageRoster: "change the roles on its team",
+  createRoles: "make roles",
+  spawnAgents: "start agents",
+  manageBoard: "run the team's board",
+};
+
+/** Why a holder's powers did not reach what it asked — the one answer of
+ * every judge that bounds it by them: making a role, starting an agent,
+ * changing a member's role. Says what to drop when it asked for too much. */
+export function powerRefusalWords(refusal: PowerRefusal): string {
+  switch (refusal.kind) {
+    case "mayNot":
+      return `that takes the power to ${POWER_ACTS[refusal.power]}, which your role does not grant`;
+    case "beyondOwn":
+      return `that would hand on more than your own role grants — the power to ${refusal.excess.map((power) => POWER_ACTS[power]).join(", and to ")}`;
+  }
+}
 
 function folderFaultWords(fault: FolderFault): string {
   switch (fault.kind) {
@@ -136,10 +159,8 @@ export function roleRefusalWords(refusal: Refusal): string {
       return textProblemWords(refusal.code);
     case "writeFailed":
       return `the role file could not be written — ${folderFaultWords(refusal.code.fault)}`;
-    case "mayNotCreate":
-      return "making roles takes a role that grants it, and yours does not";
-    case "beyondOwn":
-      return "a role you make cannot grant a power your own role does not";
+    case "power":
+      return powerRefusalWords(refusal.code);
     case "held":
       return "a pane on the deck still holds a role of that id — only the person can make it again, in Settings";
     case "personOnly":

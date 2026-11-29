@@ -12,7 +12,7 @@ use std::time::Duration;
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
 use keepdeck_roles::domain::machine::{BriefedStore, Caller, ChangeForm, Refusal, RoleCatalog, RoleFolder};
-use keepdeck_roles::domain::role::{Capability, OwnStanding, RoleTexts, Shape};
+use keepdeck_roles::domain::role::{Capability, OwnStanding, PowerRefusal, RoleTexts, Shape};
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
@@ -161,7 +161,7 @@ async fn an_ask_is_judged_as_the_caller_it_names() {
     let catalog = started(&fake);
     let mut told = subscribed(&catalog);
     let worker = Caller::Agent { seat: Seat::at("impl-1"), held: Vec::new() };
-    assert_eq!(catalog.ask(worker, create("docs")).await, Asked::Refused { refusal: Refusal::MayNotCreate });
+    assert_eq!(catalog.ask(worker, create("docs")).await, Asked::Refused { refusal: Refusal::Power(PowerRefusal::MayNot { power: Capability::CreateRoles }) });
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed], "nothing is written");
     // What the deck's panes hold reaches the judge too.
     let holding = Caller::Agent { seat: Seat::at("lead"), held: vec![Seat::at("board-1")] };

@@ -3,7 +3,7 @@ import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
-import { idProblemWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
+import { idProblemWords, powerRefusalWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
 
 const FAULTS: Fault[] = [
   { kind: "unparsed", code: "notText" },
@@ -32,8 +32,8 @@ const REFUSALS: Refusal[] = [
   { kind: "repeatableHead" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
-  { kind: "mayNotCreate" },
-  { kind: "beyondOwn" },
+  { kind: "power", code: { kind: "mayNot", power: "createRoles" } },
+  { kind: "power", code: { kind: "beyondOwn", excess: ["spawnAgents"] } },
   { kind: "held" },
   { kind: "personOnly" },
 ];
@@ -77,6 +77,17 @@ describe("roleCatalogWords", () => {
     const said = roleRefusalWords({ kind: "repeatableHead" });
     expect(said).toBe("a role that leads is held once — a team has one head — so it cannot be repeatable");
     expect(roleProblemWords({ kind: "unreadable", id: "chief", fault: { kind: "repeatableHead" } })).toBe(`chief: ${said}`);
+  });
+
+  it("says a power the asker's role does not grant by name, and what to drop when it asked for more than its own", () => {
+    expect(powerRefusalWords({ kind: "mayNot", power: "createRoles" })).toBe("that takes the power to make roles, which your role does not grant");
+    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["spawnAgents", "manageBoard"] })).toBe(
+      "that would hand on more than your own role grants — the power to start agents, and to run the team's board",
+    );
+    // Every power has its words.
+    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    expect(new Set(every.map((power) => powerRefusalWords({ kind: "mayNot", power }))).size).toBe(every.length);
+    expect(roleRefusalWords({ kind: "power", code: { kind: "mayNot", power: "createRoles" } })).toBe(powerRefusalWords({ kind: "mayNot", power: "createRoles" }));
   });
 
   it("words a refused id and texts as the file would be", () => {

@@ -46,15 +46,45 @@ impl Grants {
         self.0.contains(&capability)
     }
 
-    /// Whether `handed` are no more than these — the one bound on what a
-    /// holder hands on: an agent grants no more than it holds.
-    pub fn cover(&self, handed: &Grants) -> bool {
-        handed.0.is_subset(&self.0)
+    /// That these grant `power` — or the refusal naming it.
+    pub fn require(&self, power: Capability) -> Result<(), PowerRefusal> {
+        if self.may(power) {
+            Ok(())
+        } else {
+            Err(PowerRefusal::MayNot { power })
+        }
+    }
+
+    /// That `handed` are no more than these — the one bound on what a
+    /// holder hands on: an agent grants no more than it holds — or the
+    /// refusal naming what is beyond them, so the asker knows what to drop.
+    pub fn hand_on(&self, handed: &Grants) -> Result<(), PowerRefusal> {
+        let excess: Grants = handed.0.difference(&self.0).copied().collect();
+        if excess.0.is_empty() {
+            Ok(())
+        } else {
+            Err(PowerRefusal::BeyondOwn { excess })
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
         self.0.iter().copied()
     }
+}
+
+/// Why a holder may not do what it asked, by the powers its role grants:
+/// one it does not grant, or ones it would hand on beyond its own. The one
+/// answer every judge that bounds a holder by its powers gives — making a
+/// role, starting an agent, changing a member's role.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum PowerRefusal {
+    /// The holder's role does not grant `power`.
+    MayNot { power: Capability },
+    /// What was asked would grant `excess`, which the holder's own role
+    /// does not.
+    BeyondOwn { excess: Grants },
 }
 
 impl FromIterator<Capability> for Grants {
@@ -202,11 +232,27 @@ mod tests {
     #[test]
     fn grants_cover_no_more_than_they_hold() {
         let some = grants(&[Capability::SpawnAgents, Capability::ManageBoard]);
-        assert!(some.cover(&grants(&[Capability::ManageBoard])));
-        assert!(some.cover(&some));
-        assert!(some.cover(&Grants::NONE));
-        assert!(!some.cover(&grants(&[Capability::ManageBoard, Capability::ManageRoster])), "one more than held");
-        assert!(!Grants::NONE.cover(&grants(&[Capability::ManageBoard])));
+        assert_eq!(some.hand_on(&grants(&[Capability::ManageBoard])), Ok(()));
+        assert_eq!(some.hand_on(&some), Ok(()));
+        assert_eq!(some.hand_on(&Grants::NONE), Ok(()));
+        // What is beyond is named, and only that: what to drop.
+        assert_eq!(
+            some.hand_on(&grants(&[Capability::ManageBoard, Capability::ManageRoster])),
+            Err(PowerRefusal::BeyondOwn { excess: grants(&[Capability::ManageRoster]) }),
+            "one more than held"
+        );
+        assert_eq!(Grants::NONE.hand_on(&grants(&[Capability::ManageBoard])), Err(PowerRefusal::BeyondOwn { excess: grants(&[Capability::ManageBoard]) }));
+    }
+
+    #[test]
+    fn a_power_not_granted_is_refused_by_its_name() {
+        let some = grants(&[Capability::SpawnAgents]);
+        assert_eq!(some.require(Capability::SpawnAgents), Ok(()));
+        assert_eq!(some.require(Capability::ManageRoster), Err(PowerRefusal::MayNot { power: Capability::ManageRoster }));
+        assert_eq!(
+            serde_json::to_value(PowerRefusal::BeyondOwn { excess: grants(&[Capability::ManageBoard]) }).unwrap(),
+            serde_json::json!({ "kind": "beyondOwn", "excess": ["manageBoard"] })
+        );
     }
 
     #[test]

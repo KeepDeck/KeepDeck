@@ -18,7 +18,7 @@ use crate::domain::builtin::built_in;
 use crate::domain::catalog::{merge, own_role, shape_fault};
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
-use crate::domain::role::{Capability, Grants, RoleTexts, Shape};
+use crate::domain::role::{Capability, Grants, PowerRefusal, RoleTexts, Shape};
 use crate::domain::roster::{named, seat_grants};
 
 /// Why an ask was not done.
@@ -49,10 +49,10 @@ pub enum Refusal {
     BadTexts(TextProblem),
     /// The folder did not take the write, and why.
     WriteFailed { fault: FolderFault },
-    /// An agent whose role does not grant making roles asked for one.
-    MayNotCreate,
-    /// An agent asked for a role that grants what its own role does not.
-    BeyondOwn,
+    /// An agent asked for a role its powers do not reach: its own role does
+    /// not grant making roles, or the role asked for would grant what its
+    /// own does not.
+    Power(PowerRefusal),
     /// An agent asked for a role under an id a pane holds, the catalog
     /// having lost it.
     Held,
@@ -131,8 +131,8 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
     }
     match change {
         Change::Create { id, texts, shape } => {
-            if agent.as_ref().is_some_and(|agent| !agent.grants.may(Capability::CreateRoles)) {
-                return Verdict::Answer(Err(Refusal::MayNotCreate));
+            if let Some(Err(refusal)) = agent.as_ref().map(|agent| agent.grants.require(Capability::CreateRoles)) {
+                return Verdict::Answer(Err(Refusal::Power(refusal)));
             }
             let id = address(id);
             if let Some(problem) = id_problem(&id) {
@@ -146,8 +146,8 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
                 if agent.held.iter().any(|held| held.eq_ignore_ascii_case(&id)) {
                     return Verdict::Answer(Err(Refusal::Held));
                 }
-                if !agent.grants.cover(&shape.grants) {
-                    return Verdict::Answer(Err(Refusal::BeyondOwn));
+                if let Err(refusal) = agent.grants.hand_on(&shape.grants) {
+                    return Verdict::Answer(Err(Refusal::Power(refusal)));
                 }
             }
             put(id, texts, Some(shape))
