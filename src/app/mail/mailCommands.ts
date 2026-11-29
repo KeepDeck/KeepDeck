@@ -398,9 +398,9 @@ export function registerMailCommands(
           required: true,
           // No list of the roles: one composed at registration is stale the
           // moment the catalog changes, and the briefing names the roles an
-          // agent may ask. A role that heads the team is held at the head's
-          // address, not at its own id.
-          description: `The role it takes from now on, and the address teammates then write to: an address (impl-2) as it is, or a role (impl, reviewer) at its next free address — a role that heads the team is held at the head's address, ${headAddress()}. Refused when the team cannot take it, or when your own role may not give it`,
+          // agent may ask. A role is held at its pseudonym's address, not at
+          // its own id.
+          description: `The role it takes from now on: an address (impl-2) as it is, or a role (impl, reviewer) at its next free address — the address teammates then write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, ${headAddress()}, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). A role of the pseudonym the member already sits at keeps its address. Refused when the team cannot take it, or when your own role may not give it`,
         },
       ],
       /**
@@ -435,7 +435,7 @@ export function registerMailCommands(
         // no teammate can reach.
         const role = str(args, "role");
         if (role === undefined || role.trim() === "") {
-          throw new Error(`${ref} needs a role — it is the address teammates use`);
+          throw new Error(`${ref} needs a role — its address is the one teammates use`);
         }
         const paneId = target.value.id;
         // The roster is one deck change, every role, so a handed-over

@@ -256,7 +256,7 @@ describe("how an agent comes up, on the host", () => {
     const own = d.pane(lead).team;
     const session = d.pane(lead).session?.id;
     expect((await d.runtime.orchestrator.startFresh(ws.id, lead)).kind).toBe("refused");
-    expect(view(d).wakeFailed[lead]).toContain('role "lead" is taken');
+    expect(view(d).wakeFailed[lead]).toContain('"lead" is taken on that team');
     expect(d.pane(lead).team).toEqual(own);
     expect(d.pane(lead).session?.id).toBe(session);
     // Its folder is still gone, and its card still says so beside the why.

@@ -341,7 +341,7 @@ describe("team.add", () => {
     );
     expect(roster.admit).toHaveBeenLastCalledWith([{ address: "lead", roleId: null }], ["lead"]);
     expect(taken.ok).toBe(false);
-    expect(message(taken)).toContain('role "lead" is taken');
+    expect(message(taken)).toContain('"lead" is taken on that team');
     expect(message(taken)).toContain("open to impl-1");
   });
 

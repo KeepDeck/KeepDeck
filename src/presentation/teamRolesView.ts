@@ -60,9 +60,11 @@ export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
   };
 }
 
-/** A led team has one head, at the head's address, and the role on it may
- * be the built-in or one of the person's own; a flat team is peers only.
- * Said of `catalog` alone: the built-ins are named as it labels them. */
+/** A member's address is its role's pseudonym, one member however many
+ * roles sit at it; a led team has one head, at the head's address, and the
+ * role on it may be the built-in or one of the person's own; a flat team is
+ * peers only. Said of `catalog` alone: the built-ins are named as it labels
+ * them. */
 function teamHint(catalog: RoleCatalog): string {
   const roles = catalog.roles.map((role) => role.label).join(", ");
   const builtIn = (standing: Role["standing"]) => {
@@ -72,7 +74,8 @@ function teamHint(catalog: RoleCatalog): string {
   };
   return (
     `To build a team: use the team button in the workspace bar. Name the team, put agents on it, and give each a role — ${roles}. ` +
-    `The role says what a member is for AND is the address teammates write to — but for a role that heads the team, whose holder is always at ${catalog.head}. ` +
+    `The role says what a member is for; where it sits is the role's pseudonym — the address teammates write to, numbered when a team may hold several (impl-1, impl-2). ` +
+    `A role of yours sits at a pseudonym of its own, or at a built-in's, as a role that heads the team always sits at ${catalog.head}. An address is one member, whichever role is on it. ` +
     `A led team needs exactly one head: the built-in ${builtIn("leads")}, or a role of yours that heads the team. ` +
     `Or make everyone a ${builtIn("peer")} for a flat team, where agents work as equals and nobody assigns.`
   );
@@ -102,7 +105,10 @@ export function newRoleShape(draft: { standing: Standing; repeatable: boolean },
  * pseudonym, or by number alone for a role whose address the catalog has
  * not made yet. */
 export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean; several: string } {
-  const several = `a team may hold several (${role === null ? "numbered -1, -2" : `${role.pseudonym}-1, ${role.pseudonym}-2`}, …)`;
+  // A role not made yet names no address: the catalog makes it of a label
+  // not saved yet. Until the form asks the catalog for it, the numbering
+  // alone is said.
+  const several = role === null ? "a team may hold several, each at a number of its own (1, 2, …)" : `a team may hold several (${role.pseudonym}-1, ${role.pseudonym}-2, …)`;
   if (role === null) return { removal: null, ownShape: true, several };
   if (role.origin === "own") return { removal: "Delete role", ownShape: true, several };
   return { removal: role.stored ? "Reset to default" : null, ownShape: false, several };

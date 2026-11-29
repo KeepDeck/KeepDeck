@@ -31,9 +31,11 @@ describe("teamRolesView", () => {
     expect(notes).toMatchObject({ lead: "edited", tester: "unreadable — see above", impl: null, docs: "yours" });
   });
 
-  it("says a led team needs one head at the head's address, whose role may be the person's own, and names every role", () => {
+  it("says a member sits at its role's pseudonym, a head always at the head's address, and names every role", () => {
     const hint = teamRolesView({ ...shipped, head: "top", roles: [...shipped.roles, docs] }).teamHint;
-    expect(hint).toContain("the address teammates write to — but for a role that heads the team, whose holder is always at top.");
+    expect(hint).toContain("where it sits is the role's pseudonym — the address teammates write to");
+    expect(hint).toContain("as a role that heads the team always sits at top.");
+    expect(hint).toContain("An address is one member, whichever role is on it.");
     expect(hint).toContain("exactly one head: the built-in lead, or a role of yours that heads the team");
     expect(hint).toContain(`give each a role — ${[...shipped.roles.map((shippedRole) => shippedRole.label), "Docs"].join(", ")}.`);
     expect(hint).toContain("make everyone a peer for a flat team");
@@ -88,7 +90,7 @@ describe("roleEditorView", () => {
     expect(roleEditorView(deep).several).toBe("a team may hold several (reviewer-1, reviewer-2, …)");
     expect(roleEditorView(docs).several).toBe("a team may hold several (docs-1, docs-2, …)");
     // Its address is the catalog's to make, from a label not saved yet.
-    expect(roleEditorView(null).several).toBe("a team may hold several (numbered -1, -2, …)");
+    expect(roleEditorView(null).several).toBe("a team may hold several, each at a number of its own (1, 2, …)");
   });
 
   it("asks whether a team may hold several of a role only where it may, and seats a head at the head's pseudonym", () => {

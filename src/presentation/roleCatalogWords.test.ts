@@ -113,7 +113,9 @@ describe("roleCatalogWords", () => {
   });
 
   it("says the label grammar the same under the field and in a refusal", () => {
-    expect(NEW_ROLE_LABEL_HINT).toContain(roleRefusalWords({ kind: "badLabel" }));
+    const grammar = roleRefusalWords({ kind: "badLabel" });
+    expect(grammar).toBe("a label is written in Latin letters, digits, spaces and hyphens");
+    expect(NEW_ROLE_LABEL_HINT).toContain(grammar);
   });
 
   it("names no reserved word: the catalog's list is its own", () => {

@@ -1352,7 +1352,7 @@ describe("AgentPane — a refused resume explains itself", () => {
           ...baseProps,
           idle: { reason: "suspended", at: new Date().toISOString() } as const,
           blockedDir: "/gone/worktree",
-          wakeError: 'role "lead" is taken on that team',
+          wakeError: '"lead" is taken on that team',
           // The root's team has its lead already: the catalog offers what
           // the team is open to.
           startFreshRoles: { kind: "pick", roles: roleChoiceView([{ role: "impl", address: "impl-1" }], shipped.roles) },
@@ -1360,7 +1360,7 @@ describe("AgentPane — a refused resume explains itself", () => {
         }),
       ),
     );
-    expect(present(document.querySelector(".pane__wake-error"), "the .pane__wake-error element").textContent).toContain('role "lead" is taken');
+    expect(present(document.querySelector(".pane__wake-error"), "the .pane__wake-error element").textContent).toContain('"lead" is taken on that team');
     expect(document.body.textContent).toContain(START_FRESH_WORDS.pickRole);
     const startFresh = () =>
       present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find(

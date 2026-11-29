@@ -23,9 +23,10 @@ import type { Unparsed } from "../ipc/generated/roles/Unparsed";
 const LABEL_GRAMMAR = "a label is written in Latin letters, digits, spaces and hyphens";
 
 /** What the form says under a new role's label before anything is typed:
- * what the label is made into. Which ones the catalog takes it says when
- * one is refused. */
-export const NEW_ROLE_LABEL_HINT = `How a person picks it, and what its address is made of — Deep Reviewer makes deep-reviewer. As ${LABEL_GRAMMAR}.`;
+ * what the label is made into — the role's name in the catalog, which is
+ * its address only for a role of its own pseudonym, so it is never called
+ * one here. Which labels the catalog takes it says when one is refused. */
+export const NEW_ROLE_LABEL_HINT = `How a person picks it, and what its name in the catalog is made of — Deep Reviewer makes deep-reviewer. As ${LABEL_GRAMMAR}.`;
 
 /** Why the id a file's NAME spells cannot name a role: the person who can
  * fix it renames the file. */
@@ -43,17 +44,18 @@ export function idProblemWords(problem: IdProblem): string {
 }
 
 /** Why the id a new role's LABEL makes cannot name a role: the person who
- * can fix it typed the label, never an id. */
+ * can fix it typed the label, never an id. Said as the role's name in the
+ * catalog, never its address: that is its pseudonym's. */
 function labelIdWords(problem: IdProblem): string {
   switch (problem) {
     case "notAnAddress":
-      return "a label starts with a Latin letter — the role's address is made of it";
+      return "a label starts with a Latin letter — the role's name in the catalog is made of it";
     case "tooLong":
-      return "the address that label makes is too long to type — shorten the label";
+      return "the name that label makes in the catalog is too long — shorten the label";
     case "numberedTail":
-      return "a label cannot end in a number — the address made of it would read as a numbered holder (Reviewer 2 makes reviewer-2)";
+      return "a label cannot end in a number — the name made of it would end the way holders are numbered (Reviewer 2 makes reviewer-2)";
     case "reserved":
-      return "that label makes a word the deck reads as something other than a role";
+      return "that label makes a name the deck reads as something other than a role";
   }
 }
 
@@ -172,11 +174,11 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "badId":
       return labelIdWords(refusal.code);
     case "taken":
-      return "the address that label makes is taken already — by a role this deck knows, or by a file in the role folder";
+      return "the name that label makes is taken already — by a role this deck knows, or by a file in the role folder";
     case "noSuchRole":
-      return "the catalog has no role of that id any more";
+      return "the catalog has no such role any more";
     case "otherSpelling":
-      return `a file named "${refusal.code.file}" stands under another spelling of this id — delete it first, or the edit lands in that file and never applies`;
+      return `a file named "${refusal.code.file}" stands under another spelling of this role's name — delete it first, or the edit lands in that file and never applies`;
     case "builtInShape":
       return "a built-in role's grants are the deck's — an edit changes its texts";
     case "unknownPseudonym":

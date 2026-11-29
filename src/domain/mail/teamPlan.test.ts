@@ -4,7 +4,7 @@ import { awaitsAnswer, sendRefusal, WHEN_MAIL_LANDS } from "./policy";
 import type { Workspace } from "../deck";
 import { resolveNamedPanes, type NamedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
-import { configureRoleCatalog, headAddress, leadRole, roleById, teamRoles, type TeamRole } from "./roles";
+import { configureRoleCatalog, headAddress, roleById, teamRoles, type TeamRole } from "./roles";
 import { teamBriefing, teamNamesIn } from "./teamPlan";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -80,6 +80,7 @@ describe("teamBriefing — the head of a role of one's own", () => {
     const shipped = teamRoles();
     const headAt = headAddress();
     const chief: TeamRole = { id: "chief", pseudonym: headAt, label: "Chief", summary: "runs the crew", charter: ["You RUN the crew."], repeatable: false, standing: "leads", grants: ["assignWork"] };
+    const builtIn = present(roleById("lead"), "the lead role");
     configureRoleCatalog([...shipped, chief], headAt);
     try {
       const head = { address: "lead", roleId: "chief" };
@@ -87,12 +88,12 @@ describe("teamBriefing — the head of a role of one's own", () => {
       const own = teamBriefing("api", head, [head, impl]);
       expect(own).toContain('as "lead" — the Chief');
       expect(own).toContain("You RUN the crew.");
-      expect(own).not.toContain(leadRole().charter[0]);
+      expect(own).not.toContain(builtIn.charter[0]);
       expect(own).toContain("task and question expect");
       expect(teamBriefing("api", impl, [head, impl])).toContain("  lead — runs the crew");
       // A head whose role the catalog lost is no head to brief as.
       const lost = teamBriefing("api", { address: "lead", roleId: "gone" }, [impl]);
-      expect(lost).not.toContain(leadRole().charter[0]);
+      expect(lost).not.toContain(builtIn.charter[0]);
       expect(lost).not.toContain("task and question expect");
     } finally {
       configureRoleCatalog(shipped, headAt);

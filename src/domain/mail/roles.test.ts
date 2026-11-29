@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { headAddress, holdersOf, leadRole, roleById, seatMay } from "./roles";
+import { headAddress, holdersOf, roleById, seatMay, teamRoles } from "./roles";
 
 // What the built-in roles say and how they stand is the catalog's, tested in
 // `keepdeck-roles` (builtin.rs); these tests read the shipped catalog it
@@ -7,7 +7,7 @@ import { headAddress, holdersOf, leadRole, roleById, seatMay } from "./roles";
 // Rust's own reading of it (`src/app/roleAddresses.test.ts`).
 describe("the role catalog", () => {
   it("answers to a name however it was typed, and refuses one it lacks", () => {
-    expect(roleById("  LEAD ")).toBe(leadRole());
+    expect(roleById("  LEAD ")).toBe(teamRoles().find((role) => role.id === "lead"));
     expect(roleById("architect")).toBeUndefined();
     expect(roleById("")).toBeUndefined();
   });

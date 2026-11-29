@@ -38,9 +38,10 @@ export interface RoleChoice {
    * picker SHOWS. */
   addressFor(roleId: string): string | null;
   /** What a pick asks the landing for, or null for no pick: the role, by
-   * its id — the catalog seats it at its place, the head's for a role that
-   * leads — never the address shown, which for a head of the user's own
-   * names the built-in lead. */
+   * its id — the catalog seats it at its pseudonym's next address — never
+   * the address shown, which for a role at a built-in's pseudonym (a head
+   * of the user's own at `lead`, `deep-reviewer` at `reviewer-2`) names
+   * the built-in. */
   askFor(roleId: string): string | null;
   /** `picked` while the team is still open to it, else no pick — a role
    * the catalog lost (or the roster closed) is not a pick any more. */

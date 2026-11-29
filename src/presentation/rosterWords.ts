@@ -20,7 +20,7 @@ function refusedWords(why: RoleRefused["kind"], role: string, problem?: RosterPr
     case "missing":
       return "a member joins a team under a role somebody names";
     case "taken":
-      return `role "${role}" is taken on that team — a role is an address, so it has to be unique`;
+      return `"${role}" is taken on that team — an address is one member, so it has to be unique`;
     case "unknown":
       return `"${role}" is not a role this deck knows`;
     case "misfit":
@@ -47,11 +47,11 @@ export function rosterProblemWords(problem: RosterProblem): string {
     case "twoHeads":
       return `a team has one head, at ${headAddress()} — two members would sit there`;
     case "repeated":
-      return `two members share the role "${problem.address}" — a role is an address, so it has to be unique`;
+      return `two members share the address "${problem.address}" — an address is one member, so it has to be unique`;
     case "unknown":
       return refusedWords("unknown", problem.name);
     case "mixed":
-      return `a team is either led or flat: ${peerRole().id}s stand only with ${peerRole().id}s`;
+      return `a team is either led or flat: ${peerRole().pseudonym}s stand only with ${peerRole().pseudonym}s`;
     case "leaderless":
       return `a team needs one ${headAddress()} — it is the member that hands out the work`;
   }

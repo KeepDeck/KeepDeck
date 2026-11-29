@@ -193,7 +193,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.launches(member).map(({ cwd }) => cwd)).toEqual(d.launches(lead).map(({ cwd }) => cwd));
 
     const panes = d.workspace().panes.length;
-    expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "lead" }))).toContain('role "lead" is taken');
+    expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "lead" }))).toContain('"lead" is taken on that team');
     expect(d.workspace().panes).toHaveLength(panes);
   });
 

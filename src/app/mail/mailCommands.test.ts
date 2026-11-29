@@ -604,7 +604,7 @@ describe("team.role", () => {
     const clash = await run(registry, "team.role", { agent: "pane-2", role: "lead" }, lead);
     expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-2", "lead");
     expect(clash.ok).toBe(false);
-    if (!clash.ok) expect(clash.error.message).toContain('role "lead" is taken on that team — a role is an address, so it has to be unique; this team is open to reviewer-1');
+    if (!clash.ok) expect(clash.error.message).toContain('"lead" is taken on that team — an address is one member, so it has to be unique; this team is open to reviewer-1');
     expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
   });
 

@@ -100,19 +100,10 @@ export function roleById(id: string): TeamRole | undefined {
   return teamRoles().find((role) => role.id === needle);
 }
 
-/** The role that answers for a team — the one whose standing is `leads`.
- * Present by construction: a catalog without it could not describe a led
- * team at all. Callers want it for PROSE (a refusal, a briefing, the
- * dialog's default), never to compare names against. */
-export function leadRole(): TeamRole {
-  const lead = teamRoles().find((role) => role.standing === "leads");
-  if (!lead) throw new Error("the role catalog has no lead");
-  return lead;
-}
-
-/** The role a flat team is made of — the one whose standing is `peer`.
- * Present by construction, like [`leadRole`], and wanted for the same
- * reason: prose that names it without spelling it. */
+/** The role a flat team is made of — the first whose standing is `peer`,
+ * the built-in in the catalog's order. Present by construction: a catalog
+ * without it could not describe a flat team at all. Wanted for PROSE that
+ * names it without spelling it, never to compare names against. */
 export function peerRole(): TeamRole {
   const peer = teamRoles().find((role) => role.standing === "peer");
   if (!peer) throw new Error("the role catalog has no peer");
@@ -120,8 +111,9 @@ export function peerRole(): TeamRole {
 }
 
 /** Where a member sits: its address, and the role on it when that is not
- * the one the address spells — the head of `chief` is at `lead`. What the
- * role catalog's judges are handed, and what the page reads a role off. */
+ * the one the address spells — a role at a built-in's pseudonym, the head
+ * of `chief` at `lead`, `deep-reviewer` at `reviewer-2`. What the role
+ * catalog's judges are handed, and what the page reads a role off. */
 export interface TeamSeat {
   address: string;
   roleId: string | null;

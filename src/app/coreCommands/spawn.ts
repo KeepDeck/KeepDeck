@@ -32,7 +32,7 @@ const ROLE_ARG = {
   type: "string",
   required: true,
   description:
-    "The role it takes on its team, and the address teammates write to; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — a role that heads the team is held at the head's address. A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have — and when your own role may not start it: that takes a role that starts agents, one that does not lead the team starts only roles that stand as it does, and none grants more than yours",
+    "The role it takes on its team; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — the address teammates write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have — and when your own role may not start it: that takes a role that starts agents, one that does not lead the team starts only roles that stand as it does, and none grants more than yours",
 } as const;
 
 const NOT_A_PANE = "only an agent pane can start agents this way — this connection is not attached to one";
