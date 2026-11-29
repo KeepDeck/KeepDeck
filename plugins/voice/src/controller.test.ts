@@ -1,12 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import type {
-  PluginContext,
-  SpeechCaptureOptions,
-  SpeechTranscript,
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  commandsCover,
+  readManifest,
+  type PluginContext,
+  type SpeechCaptureOptions,
+  type SpeechTranscript,
 } from "@keepdeck/plugin-api";
 import {
   createFakeHost,
-  fakeManifest,
   type FakeHost,
 } from "../../../packages/plugin-guest/src/fakeHost";
 import { createVoiceController } from "./controller";
@@ -20,15 +22,37 @@ import { present } from "@keepdeck/plugin-api/testing";
 const installedModels = async (): Promise<VoiceModelInfo[]> =>
   MODEL_CATALOG.map((model) => ({ ...model, installed: true }));
 
+/** The manifest voice ships, read as the host reads it. */
+const SHIPPED = (() => {
+  const read = readManifest(JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")));
+  if (!read.ok) throw new Error(`voice's manifest does not read: ${read.errors.join("; ")}`);
+  return read.manifest;
+})();
+
+const hosts: FakeHost[] = [];
+
+/** A fake host holding the manifest voice ships. What a test made the
+ * controller run is checked against it once the test is over. */
+function shippedHost(options: { settingsValues?: Record<string, unknown> } = {}): FakeHost {
+  const host = createFakeHost({ ...options, manifest: SHIPPED });
+  hosts.push(host);
+  return host;
+}
+
+// Every command voice runs is one its manifest lets it run: the host's gate
+// refuses any other, and the fake host here answers whatever it is asked.
+afterEach(() => {
+  const ran = hosts.flatMap((host) => host.executedCommands.map((command) => command.id));
+  hosts.length = 0;
+  for (const id of ran) expect(commandsCover(SHIPPED.capabilities, id), `${id} is not in voice's manifest`).toBe(true);
+});
+
 /** A host holding persisted plugin values, with the model field declared just
  * as `activate` declares it: a plugin is handed a stored value only through a
  * registered section, and only under a key that section names — so a test
  * exercising the persisted pick has to declare it too, or it proves nothing. */
 function hostWithSettings(settingsValues: Record<string, unknown>): FakeHost {
-  const host = createFakeHost({
-    manifest: fakeManifest("keepdeck.voice"),
-    settingsValues,
-  });
+  const host = shippedHost({ settingsValues });
   host.ctx.settings.registerSection({
     label: "Voice",
     fields: [{ kind: "custom", key: MODEL_KEY, Component: () => null }],
@@ -40,7 +64,7 @@ function hostWithSettings(settingsValues: Record<string, unknown>): FakeHost {
 /** A fake host whose speech service yields scripted transcripts and whose
  * command results are primeable — the controller under real wiring. */
 function setup(transcript: SpeechTranscript, now: () => number = () => 42) {
-  const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+  const host = shippedHost();
   const cancelCapture = vi.fn(async () => {});
   const stopCapture = vi.fn(
     async (_opts: SpeechCaptureOptions): Promise<SpeechTranscript> => transcript,
@@ -217,7 +241,7 @@ describe("createVoiceController", () => {
     const ready = new Promise<VoiceModelInfo[]>((resolve) => {
       release = resolve;
     });
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const stopCapture = vi.fn(async () => speechTranscript({ text: "", seconds: 0, level: 0 }));
     const waiting = createVoiceController(
       {
@@ -488,7 +512,7 @@ describe("createVoiceController", () => {
   });
 
   it("a refused microphone permission is announced and logged", async () => {
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const controller = createVoiceController(
       {
         ...host.ctx,
@@ -617,7 +641,7 @@ describe("createVoiceController", () => {
   });
 
   it("cancels the native capture when model selection fails", async () => {
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const cancel = vi.fn(async () => {});
     const controller = createVoiceController(
       {
@@ -645,7 +669,7 @@ describe("createVoiceController", () => {
   });
 
   it("cancels a capture that finishes starting during deactivation", async () => {
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const cancel = vi.fn(async () => {});
     let release!: (capture: Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>) => void;
     const pending = new Promise<Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>>((resolve) => {
@@ -673,7 +697,7 @@ describe("createVoiceController", () => {
 
   it("closes a capture superseded while opening — release then press again", async () => {
     type Capture = Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>;
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const opens: { release: (c: Capture) => void; onLevel: (rms: number) => void }[] = [];
     const controller = createVoiceController({
       ...host.ctx,
@@ -710,7 +734,7 @@ describe("createVoiceController", () => {
 
   it("cancels a pending start exactly once when cancel() and a new press race it", async () => {
     type Capture = Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>;
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const releases: ((c: Capture) => void)[] = [];
     const controller = createVoiceController({
       ...host.ctx,
@@ -736,7 +760,7 @@ describe("createVoiceController", () => {
 
   it("never cancels twice when cancel() lands while the start is still closing its capture", async () => {
     type Capture = Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>;
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     let release!: (c: Capture) => void;
     const controller = createVoiceController({
       ...host.ctx,
@@ -777,7 +801,7 @@ describe("createVoiceController", () => {
 
   it("a press released before the mic opened says it was too short", async () => {
     type Capture = Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>;
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     let release!: (c: Capture) => void;
     const controller = createVoiceController({
       ...host.ctx,
@@ -798,7 +822,7 @@ describe("createVoiceController", () => {
 
   it("a new press forgets the last device until its own capture opens", async () => {
     type Capture = Awaited<ReturnType<PluginContext["services"]["speech"]["startCapture"]>>;
-    const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
+    const host = shippedHost();
     const releases: ((c: Capture) => void)[] = [];
     const controller = createVoiceController({
       ...host.ctx,
