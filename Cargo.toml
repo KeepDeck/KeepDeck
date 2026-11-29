@@ -12,6 +12,7 @@ members = [
     "crates/keepdeck-index",
     "crates/keepdeck-purity",
     "crates/tasks/impl",
+    "crates/roles/impl",
     "crates/keepdeck-usage",
     "crates/keepdeck-voice",
 ]

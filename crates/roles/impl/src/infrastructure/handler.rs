@@ -1,0 +1,126 @@
+//! The catalog's handler: the only one that touches the world for its
+//! machine. Every call to a port runs as blocking work under supervision,
+//! and its outcome — a panic included — comes back to the machine as the
+//! event of the ask it was for, because the framework recovers nothing.
+//! Answers go to whoever awaits them.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use keepdeck_fsm_runtime::{supervised, Effects, Events};
+
+use super::PendingReplies;
+use crate::domain::machine::{BriefedStore, Effect, Event, RoleFolder, Write};
+
+pub struct Handler {
+    folder: Arc<dyn RoleFolder>,
+    briefed: Arc<dyn BriefedStore>,
+    replies: PendingReplies,
+    saves: Arc<Latest>,
+    /// The saves asked for so far — each one's number in [`Latest`].
+    saves_asked: u64,
+}
+
+impl Handler {
+    pub fn new(folder: Arc<dyn RoleFolder>, briefed: Arc<dyn BriefedStore>, replies: PendingReplies) -> Handler {
+        Handler { folder, briefed, replies, saves: Arc::default(), saves_asked: 0 }
+    }
+}
+
+/// Writes that land latest-asked-last. Each runs as blocking work of its
+/// own, and two of them start in no set order: unordered, a save asked
+/// earlier could land after a later one and store a fingerprint the teams
+/// were briefed past.
+#[derive(Default)]
+struct Latest {
+    /// The number of the last write that ran.
+    ran: Mutex<u64>,
+}
+
+impl Latest {
+    /// Run `write`, numbered `asked`, unless a later one ran already; one at
+    /// a time.
+    fn run(&self, asked: u64, write: impl FnOnce()) {
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked > *ran {
+            write();
+            *ran = asked;
+        }
+    }
+}
+
+/// `result` as it goes to the machine, said in the log when it failed.
+fn logged<T>(what: &str, result: Result<T, String>) -> Result<T, String> {
+    if let Err(detail) = &result {
+        log::warn!("roles: {what} failed: {detail}");
+    }
+    result
+}
+
+impl Effects<Effect, Event> for Handler {
+    fn run(&mut self, effect: Effect, events: &Events<Event>) {
+        match effect {
+            // A caller that stopped waiting is no one to tell.
+            Effect::Answer { request, outcome } => {
+                self.replies.complete(request, outcome);
+            }
+            Effect::Load => {
+                let (folder, briefed) = (Arc::clone(&self.folder), Arc::clone(&self.briefed));
+                events.spawn(async move {
+                    let loaded = match supervised(move || Ok((folder.read(), briefed.load()))).await {
+                        Ok((files, briefed)) => Event::Loaded { files: logged("the role folder's read", files), briefed },
+                        Err(detail) => Event::Loaded { files: logged("the role folder's read", Err(detail)), briefed: None },
+                    };
+                    Some(loaded)
+                });
+            }
+            Effect::Write { request, write } => {
+                let folder = Arc::clone(&self.folder);
+                events.spawn(async move {
+                    let result = supervised(move || match &write {
+                        Write::Put { id, content } => folder.put(id, content),
+                        Write::Delete { id } => folder.delete(id),
+                    })
+                    .await;
+                    Some(Event::Wrote { request, result: logged("a role file's write", result) })
+                });
+            }
+            Effect::Reread { request } => {
+                let folder = Arc::clone(&self.folder);
+                events.spawn(async move {
+                    let files = supervised(move || folder.read()).await;
+                    Some(Event::Reread { request, files: logged("the role folder's read after a write", files) })
+                });
+            }
+            // A fingerprint that did not land costs one brief at the next
+            // launch, missed or sent twice; nothing waits on it.
+            Effect::SaveBriefed { fingerprint } => {
+                self.saves_asked += 1;
+                let (briefed, saves, asked) = (Arc::clone(&self.briefed), Arc::clone(&self.saves), self.saves_asked);
+                events.spawn(async move {
+                    let saved = supervised(move || {
+                        let mut saved = Ok(());
+                        saves.run(asked, || saved = briefed.save(&fingerprint));
+                        saved
+                    });
+                    let _ = logged("the briefed fingerprint's save", saved.await);
+                    None
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_asked_earlier_does_not_run_after_a_later_one() {
+        let latest = Latest::default();
+        let ran = Mutex::new(Vec::new());
+        latest.run(2, || ran.lock().unwrap().push(2));
+        latest.run(1, || ran.lock().unwrap().push(1));
+        latest.run(3, || ran.lock().unwrap().push(3));
+        assert_eq!(*ran.lock().unwrap(), [2, 3]);
+    }
+}

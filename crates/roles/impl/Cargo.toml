@@ -1,0 +1,27 @@
+[package]
+name = "keepdeck-roles"
+version = "0.1.0"
+edition = "2021"
+description = "The role catalog: the roles KeepDeck ships with, the user's role files merged over them, and its machine on keepdeck-fsm — read before write, one write at a time, and what the teams were last briefed with."
+
+[dependencies]
+# The catalog's machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The role file's format, read and written by the domain.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The catalog's fingerprint: a stable digest of what the teams are briefed with.
+sha2 = "0.10"
+# The infrastructure only — the domain names none of these, and a test holds
+# it to that: the machine run with its handler and its requester, the role
+# folder's files, and the handler's log.
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+keepdeck-fs = { path = "../../keepdeck-fs" }
+log = "0.4"
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
+tempfile = "3"
+# The machine run on the runtime under paused time, against fake ports.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

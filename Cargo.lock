@@ -2734,6 +2734,7 @@ dependencies = [
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-pty",
+ "keepdeck-roles",
  "keepdeck-tasks",
  "keepdeck-usage",
  "keepdeck-voice",
@@ -2842,6 +2843,22 @@ dependencies = [
 [[package]]
 name = "keepdeck-purity"
 version = "0.1.0"
+
+[[package]]
+name = "keepdeck-roles"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "keepdeck-tasks"

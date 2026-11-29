@@ -1,0 +1,119 @@
+//! The two demands every role meets, asked by the merge of a file and by
+//! every write alike — so a write is refused in exactly the code a file
+//! would be.
+
+use super::role::RoleTexts;
+
+/// The longest id a role of the user's own may have.
+pub const ID_MAX: usize = 24;
+
+/// Why an id cannot name a role of the user's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdProblem {
+    /// An id is typed as an address: lowercase letters, digits and dashes,
+    /// starting with a letter.
+    NotAnAddress,
+    /// Longer than [`ID_MAX`]: not an address anyone types.
+    TooLong,
+    /// Ends in a dash and digits — the tail that numbers a role's holders
+    /// (`impl-2` is the second impl).
+    NumberedTail,
+}
+
+/// Why `id` cannot name a role of the user's own, or none when it can. The
+/// built-ins' ids pass it.
+pub fn id_problem(id: &str) -> Option<IdProblem> {
+    let mut chars = id.chars();
+    let addressable = chars.next().is_some_and(|first| first.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !addressable {
+        return Some(IdProblem::NotAnAddress);
+    }
+    if id.len() > ID_MAX {
+        return Some(IdProblem::TooLong);
+    }
+    let numbered = id.rsplit_once('-').is_some_and(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()));
+    if numbered {
+        return Some(IdProblem::NumberedTail);
+    }
+    None
+}
+
+/// Why a role's texts cannot brief anyone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextProblem {
+    NoLabel,
+    NoSummary,
+    /// The charter is no lines, or a line of it is blank.
+    BlankCharter,
+}
+
+/// Why `texts` cannot brief anyone, or none when they can. Asked of tidied
+/// texts: a line of spaces is a blank one.
+pub fn texts_problem(texts: &RoleTexts) -> Option<TextProblem> {
+    if texts.label.trim().is_empty() {
+        return Some(TextProblem::NoLabel);
+    }
+    if texts.summary.trim().is_empty() {
+        return Some(TextProblem::NoSummary);
+    }
+    if texts.charter.is_empty() || texts.charter.iter().any(|line| line.trim().is_empty()) {
+        return Some(TextProblem::BlankCharter);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::builtin::BUILT_INS;
+
+    fn texts(label: &str, summary: &str, charter: &[&str]) -> RoleTexts {
+        RoleTexts { label: label.into(), summary: summary.into(), charter: charter.iter().map(|line| line.to_string()).collect() }
+    }
+
+    #[test]
+    fn an_id_is_typed_as_an_address() {
+        assert_eq!(id_problem("docs"), None);
+        assert_eq!(id_problem("deep-reviewer2"), None);
+        assert_eq!(id_problem("a-"), None, "a dash with no digits after it numbers nobody");
+        for bad in ["", "Docs", "2docs", "-docs", "do cs", "do_cs", "dócs"] {
+            assert_eq!(id_problem(bad), Some(IdProblem::NotAnAddress), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_id_is_short_enough_to_type() {
+        assert_eq!(id_problem(&"a".repeat(ID_MAX)), None);
+        assert_eq!(id_problem(&"a".repeat(ID_MAX + 1)), Some(IdProblem::TooLong));
+    }
+
+    #[test]
+    fn an_id_does_not_end_the_way_holders_are_numbered() {
+        assert_eq!(id_problem("impl-2"), Some(IdProblem::NumberedTail));
+        assert_eq!(id_problem("a-b-10"), Some(IdProblem::NumberedTail));
+        assert_eq!(id_problem("impl2"), None);
+    }
+
+    #[test]
+    fn every_built_in_id_passes_the_grammar() {
+        for role in BUILT_INS {
+            assert_eq!(id_problem(role.id), None, "{}", role.id);
+        }
+    }
+
+    #[test]
+    fn texts_need_a_label_a_summary_and_a_charter_without_blank_lines() {
+        assert_eq!(texts_problem(&texts("Docs", "writes the docs", &["You WRITE."])), None);
+        assert_eq!(texts_problem(&texts(" ", "writes the docs", &["You WRITE."])), Some(TextProblem::NoLabel));
+        assert_eq!(texts_problem(&texts("Docs", "", &["You WRITE."])), Some(TextProblem::NoSummary));
+        assert_eq!(texts_problem(&texts("Docs", "writes the docs", &[])), Some(TextProblem::BlankCharter));
+        assert_eq!(texts_problem(&texts("Docs", "writes the docs", &["You WRITE.", "  "])), Some(TextProblem::BlankCharter));
+    }
+
+    #[test]
+    fn tidied_texts_lose_the_whitespace_around_each_text() {
+        let tidied = texts(" Docs ", "\twrites the docs\n", &[" You WRITE. "]).tidied();
+        assert_eq!(tidied, texts("Docs", "writes the docs", &["You WRITE."]));
+    }
+}

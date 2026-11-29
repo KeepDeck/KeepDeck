@@ -1,0 +1,128 @@
+//! The head of the queue, judged against the files as they stand: answered
+//! at once, or written. A write is judged by the same checks a file is read
+//! by, so a write is refused in exactly the code the file would be.
+
+use std::collections::BTreeMap;
+
+use super::{Ask, Change, Effect, Folder, Outcome, State, Writing};
+use crate::domain::builtin::built_in;
+use crate::domain::catalog::own_role;
+use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
+use crate::domain::file::{content_of, read_entry, Entry};
+use crate::domain::role::{RoleTexts, Shape};
+
+/// Why an ask was not done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The folder could not be read when the catalog started, so nothing is
+    /// written: a write could replace a file nobody saw.
+    FolderUnreadable,
+    BadId(IdProblem),
+    /// The id is a built-in's, or a file's — one that briefs nobody
+    /// included, in any spelling, since a folder may not tell spellings
+    /// apart.
+    Taken,
+    /// The catalog has no role of that id to edit.
+    NoSuchRole,
+    /// A built-in is edited in its texts only: what it IS stays the deck's.
+    BuiltInShape,
+    BadTexts(TextProblem),
+    /// The folder did not take the write, and why, as it said it.
+    WriteFailed { detail: String },
+}
+
+/// The write an ask that passed comes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Write {
+    Put { id: String, content: String },
+    Delete { id: String },
+}
+
+impl Write {
+    /// `entries` as they are once this write landed — what the next read
+    /// would find.
+    pub(super) fn apply(&self, entries: &mut BTreeMap<String, Entry>) {
+        match self {
+            Write::Put { id, content } => {
+                entries.insert(id.clone(), read_entry(content.as_bytes()));
+            }
+            Write::Delete { id } => {
+                entries.remove(id);
+            }
+        }
+    }
+}
+
+/// Judge the queue's head while nothing is being written and the folder was
+/// read: an ask answered at once lets the next one be judged.
+pub(super) fn advance(state: &mut State, effects: &mut Vec<Effect>) {
+    while state.writing.is_none() {
+        let verdict = match &state.folder {
+            Folder::Unread => return,
+            Folder::Unreadable { .. } => Verdict::Answer(Err(Refusal::FolderUnreadable)),
+            Folder::Known { entries, .. } => match state.waiting.front() {
+                Some(ask) => judge(entries, &ask.change),
+                None => return,
+            },
+        };
+        let Some(Ask { request, .. }) = state.waiting.pop_front() else {
+            return;
+        };
+        match verdict {
+            Verdict::Answer(outcome) => effects.push(Effect::Answer { request, outcome }),
+            Verdict::Write(write) => state.writing = Some(Writing { request, write, written: false }),
+        }
+    }
+}
+
+enum Verdict {
+    Answer(Outcome),
+    Write(Write),
+}
+
+fn judge(entries: &BTreeMap<String, Entry>, change: &Change) -> Verdict {
+    match change {
+        Change::Create { id, texts, shape } => {
+            let id = address(id);
+            if let Some(problem) = id_problem(&id) {
+                return Verdict::Answer(Err(Refusal::BadId(problem)));
+            }
+            if built_in(&id).is_some() || entries.keys().any(|held| held.eq_ignore_ascii_case(&id)) {
+                return Verdict::Answer(Err(Refusal::Taken));
+            }
+            put(id, texts, Some(*shape))
+        }
+        Change::Edit { id, texts, shape } => {
+            let id = address(id);
+            let shape = if built_in(&id).is_some() {
+                if shape.is_some() {
+                    return Verdict::Answer(Err(Refusal::BuiltInShape));
+                }
+                None
+            } else {
+                match entries.get(&id).map(|entry| own_role(&id, entry)) {
+                    Some(Ok(own)) => Some(shape.unwrap_or(own.shape)),
+                    _ => return Verdict::Answer(Err(Refusal::NoSuchRole)),
+                }
+            };
+            put(id, texts, shape)
+        }
+        Change::Remove { id } if entries.contains_key(id) => Verdict::Write(Write::Delete { id: id.clone() }),
+        Change::Remove { .. } => Verdict::Answer(Ok(())),
+    }
+}
+
+/// The file of `id` with `texts`, tidied as a file is read — or why they
+/// cannot brief anyone.
+fn put(id: String, texts: &RoleTexts, shape: Option<Shape>) -> Verdict {
+    let texts = texts.tidied();
+    match texts_problem(&texts) {
+        Some(problem) => Verdict::Answer(Err(Refusal::BadTexts(problem))),
+        None => Verdict::Write(Write::Put { id, content: content_of(&texts, shape) }),
+    }
+}
+
+/// A role's id as an address is typed.
+fn address(id: &str) -> String {
+    id.trim().to_lowercase()
+}
