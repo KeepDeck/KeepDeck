@@ -7,7 +7,7 @@ import type { TaskStatus } from "./TaskStatus";
  * A task as the board shows it until it is opened: [`Task`] without its
  * brief, earlier briefs, thread and log.
  */
-export type TaskHead = { uid: string, id: string, teamId: string, kind: TaskKind, title: string, 
+export type TaskHead = { uid: string, id: string, teamId: string, kind: TaskKind, title: string,
 /**
  * The number of the brief's current version.
  */

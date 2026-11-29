@@ -5,19 +5,19 @@
  * the task against every other, so it is read for the open task alone,
  * never published for every task.
  */
-export type Links = { 
+export type Links = {
 /**
  * Whether some task could be added as one it waits on.
  */
-canAddBlocker: boolean, 
+canAddBlocker: boolean,
 /**
  * Whether some task could be added as one that waits on it.
  */
-canAddDependant: boolean, 
+canAddDependant: boolean,
 /**
  * The epics it could go under, in board order.
  */
-epics: Array<string>, 
+epics: Array<string>,
 /**
  * For an epic: whether some task could be put under it.
  */

@@ -5,7 +5,7 @@ import type { History } from "./History";
  * A board whose task does not continue the history the store holds: an
  * entry lost or changed.
  */
-export type HistoryRewritten = { 
+export type HistoryRewritten = {
 /**
  * The task's key.
  */

@@ -7,7 +7,7 @@ import type { TaskComment } from "./TaskComment";
  * What changed of a task's details: its brief, when it did, and its thread
  * and earlier briefs from where they start to differ.
  */
-export type Details = { 
+export type Details = {
 /**
  * The task's uid.
  */

@@ -4,7 +4,7 @@
  * A part of a task's history from the place it starts to differ from what
  * was shown: every entry from `from` on.
  */
-export type Tail<T> = { 
+export type Tail<T> = {
 /**
  * The task's uid.
  */

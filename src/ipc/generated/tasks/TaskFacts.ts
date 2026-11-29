@@ -9,59 +9,59 @@ import type { TaskStatus } from "./TaskStatus";
  * What the board's rules know about a task beyond its own fields. Tasks are
  * named by their keys, in board order.
  */
-export type TaskFacts = { 
+export type TaskFacts = {
 /**
  * Where the person may move it, in ladder order — the picker's options
  * and the board's drop targets.
  */
-moves: Array<TaskStatus>, 
+moves: Array<TaskStatus>,
 /**
  * The moves the family rule refuses the person, and why, in ladder
  * order: the only rule that binds the person, so the only one the
  * picker shows — greyed, with the reason.
  */
-refusedMoves: Array<RefusedMove>, 
+refusedMoves: Array<RefusedMove>,
 /**
  * The tasks it waits on that are on the board: its `blockedBy`.
  */
-blockedBy: Array<string>, 
+blockedBy: Array<string>,
 /**
  * Those of them still open — what holds it.
  */
-openBlockers: Array<string>, 
+openBlockers: Array<string>,
 /**
  * Whether it can be handed out or taken now.
  */
-issuable: boolean, 
+issuable: boolean,
 /**
  * The tasks waiting on it.
  */
-unblocks: Array<string>, 
+unblocks: Array<string>,
 /**
  * The epic it is under.
  */
-epic: string | null, 
+epic: string | null,
 /**
  * An epic's own: how its tasks stand.
  */
-epicTasks: EpicTasks | null, 
+epicTasks: EpicTasks | null,
 /**
  * Where it was copied from; `None` for a task that is no copy.
  */
-copiedFrom: CopySource | null, 
+copiedFrom: CopySource | null,
 /**
  * Its copies on the board.
  */
-copies: Array<string>, 
+copies: Array<string>,
 /**
  * Where a copy of it would start.
  */
-copyLands: TaskStatus, 
+copyLands: TaskStatus,
 /**
  * Why the person may not hand it to another team now; none when they
  * may.
  */
-transferRefusal: TaskRefusal | null, 
+transferRefusal: TaskRefusal | null,
 /**
  * The tasks a handover would interrupt the work of — it, and for an
  * epic every task under it that moves with it — whose work under way

@@ -8,7 +8,7 @@ import type { RelationTag } from "./RelationTag";
  * what it holds, `copied-from` from the copy to its source, `child-of` from
  * a task to its epic.
  */
-export type TaskRelation = { kind: RelationTag, from: string, to: string, at: number, 
+export type TaskRelation = { kind: RelationTag, from: string, to: string, at: number,
 /**
  * Who made the link; `None` when that is not known.
  */

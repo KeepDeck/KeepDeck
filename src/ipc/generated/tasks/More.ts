@@ -4,7 +4,7 @@
  * What an answer about a task leaves for another call, counted: the agent
  * sees it is there.
  */
-export type More = { comments: number, 
+export type More = { comments: number,
 /**
  * The change log's entries.
  */

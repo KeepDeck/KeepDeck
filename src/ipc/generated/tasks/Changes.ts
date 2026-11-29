@@ -10,37 +10,37 @@ import type { TeamFacts } from "./TeamFacts";
  * What changed of a held board between two it was shown as. Tasks are named
  * by uid: a task made gets another key when it is decided again.
  */
-export type Changes = { 
+export type Changes = {
 /**
  * The tasks whose view changed, in board order.
  */
-changed: Array<TaskView>, 
+changed: Array<TaskView>,
 /**
  * The tasks new to the board, in board order.
  */
-born: Array<TaskView>, 
+born: Array<TaskView>,
 /**
  * The uids of the tasks that left it.
  */
-removed: Array<string>, 
+removed: Array<string>,
 /**
  * Each team whose facts changed, or that came onto the board.
  */
-teams: { [key in string]: TeamFacts }, 
+teams: { [key in string]: TeamFacts },
 /**
  * The teams with no task on the board any more.
  */
-teamsGone: Array<string>, 
+teamsGone: Array<string>,
 /**
  * Each task's log, from the place it starts to differ — what the
  * notifications are raised from.
  */
-log: Array<Tail<TaskLogEntry>>, 
+log: Array<Tail<TaskLogEntry>>,
 /**
  * Each task's brief, comments and earlier briefs that changed — what an
  * open task shows.
  */
-details: Array<Details>, 
+details: Array<Details>,
 /**
  * How the board stands with its store, when that changed.
  */

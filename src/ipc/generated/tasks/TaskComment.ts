@@ -3,15 +3,15 @@
 /**
  * One comment on a task's thread.
  */
-export type TaskComment = { 
+export type TaskComment = {
 /**
  * Per task, minted on append, never used again.
  */
-n: number, 
+n: number,
 /**
  * Milliseconds since the epoch.
  */
-at: number, 
+at: number,
 /**
  * A role address, or [`USER_NAME`].
  */

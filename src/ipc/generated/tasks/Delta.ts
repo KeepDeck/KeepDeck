@@ -10,46 +10,46 @@ import type { TeamFacts } from "./TeamFacts";
  * What changed in a held view of a board's life from its state `from` to
  * its state `to`.
  */
-export type Delta = { ws: string, life: number, from: number, to: number, 
+export type Delta = { ws: string, life: number, from: number, to: number,
 /**
  * The board's revision at `to`.
  */
-rev: number, 
+rev: number,
 /**
  * The boards began to be turned off: the view is retiring from here —
  * the one move a held view makes and stays held.
  */
-retiring: boolean, 
+retiring: boolean,
 /**
  * The tasks whose view changed, in board order.
  */
-changed: Array<TaskView>, 
+changed: Array<TaskView>,
 /**
  * The tasks new to the board, in board order.
  */
-born: Array<TaskView>, 
+born: Array<TaskView>,
 /**
  * The uids of the tasks that left it.
  */
-removed: Array<string>, 
+removed: Array<string>,
 /**
  * Each team whose facts changed, or that came onto the board.
  */
-teams: { [key in string]: TeamFacts }, 
+teams: { [key in string]: TeamFacts },
 /**
  * The teams with no task on the board any more.
  */
-teamsGone: Array<string>, 
+teamsGone: Array<string>,
 /**
  * Each task's log, from the place it starts to differ — what the
  * notifications are raised from.
  */
-log: Array<Tail<TaskLogEntry>>, 
+log: Array<Tail<TaskLogEntry>>,
 /**
  * Each task's brief, comments and earlier briefs that changed — what an
  * open task shows.
  */
-details: Array<Details>, 
+details: Array<Details>,
 /**
  * How the board stands with its store, when that changed.
  */

@@ -10,7 +10,7 @@ import type { TaskStatus } from "./TaskStatus";
  * brief or thread. What only some tasks have is said only where it is: an
  * epic says so, with its progress; a task under an epic names it.
  */
-export type Row = { id: string, title: string, kind?: TaskKind, progress?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>, issuable: boolean, 
+export type Row = { id: string, title: string, kind?: TaskKind, progress?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>, issuable: boolean,
 /**
  * How many artifacts it carries.
  */

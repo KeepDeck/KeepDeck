@@ -5,23 +5,23 @@ import type { StatusCounts } from "./StatusCounts";
  * What the board's rules know about a team's tasks taken together. Tasks
  * are named by their keys.
  */
-export type TeamFacts = { 
+export type TeamFacts = {
 /**
  * How many of its tasks stand in each status.
  */
-counts: StatusCounts, 
+counts: StatusCounts,
 /**
  * Its tasks in the order work is handed out in.
  */
-queue: Array<string>, 
+queue: Array<string>,
 /**
  * What waits on whoever hands out its work, most urgent first.
  */
-awaiting: Array<string>, 
+awaiting: Array<string>,
 /**
  * The labels its tasks carry, most used first.
  */
-labels: Array<string>, 
+labels: Array<string>,
 /**
  * The epics a task it makes now could go under, in board order.
  */
