@@ -8,7 +8,7 @@ import {
 } from "../../domain/commands";
 import { renameTeam, settleRoster, type AgentDown, type AgentReach, type Pane, type Team, type Workspace } from "../../domain/deck";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { WHEN_MAIL_LANDS } from "../../domain/mail";
+import { WHEN_MAIL_LANDS, configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { sendRefusalWords } from "../../presentation/mailWords";
 import { registerMailCommands, unreachableText } from "./mailCommands";
@@ -546,6 +546,24 @@ describe("team.role", () => {
   // as lead and pane-2 as impl-1: a team is born empty (team.create) and
   // takes agents by team.add, never by this command, which only settles a
   // role on the caller's own team.
+  it("tells the caller where each role it may take is written to, a role that heads the team at the head's address", () => {
+    // Composed when the command is registered, of the catalog as it stands:
+    // an agent that read `chief` as an address would write to nobody.
+    const shipped = teamRoles();
+    const head = headAddress();
+    const chief: TeamRole = { id: "chief", label: "Chief", summary: "runs it", charter: ["You RUN it."], repeatable: false, standing: "leads", grants: [] };
+    configureRoleCatalog([...shipped, chief], "top");
+    try {
+      const { registry } = setup(true);
+      const role = registry.list().find((command) => command.id === "team.role")?.args.find((arg) => arg.name === "role")?.description ?? "";
+      expect(role).toContain("chief (heads the team, written to at top)");
+      expect(role).toContain("impl-<n>");
+      expect(role).not.toMatch(/(^|[ ,—])chief(,|$)/);
+    } finally {
+      configureRoleCatalog(shipped, head);
+    }
+  });
+
   it("changes a teammate's role by its old address, and a teammate reaches it by the new one", async () => {
     const { registry, mail, workspaces } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");

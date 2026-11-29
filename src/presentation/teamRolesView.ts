@@ -4,7 +4,6 @@
  * and what an open editor offers. Read off the catalog Rust tells the page —
  * nothing here judges a role.
  */
-import { leadRole, peerRole } from "../domain/mail";
 import type { OwnStanding } from "../ipc/generated/roles/OwnStanding";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
@@ -61,14 +60,20 @@ export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
 }
 
 /** A led team has one head, at the head's address, and the role on it may
- * be the built-in or one of the person's own; a flat team is peers only. */
+ * be the built-in or one of the person's own; a flat team is peers only.
+ * Said of `catalog` alone: the built-ins are named as it labels them. */
 function teamHint(catalog: RoleCatalog): string {
   const roles = catalog.roles.map((role) => role.label).join(", ");
+  const builtIn = (standing: Role["standing"]) => {
+    const role = catalog.roles.find((candidate) => candidate.origin !== "own" && candidate.standing === standing);
+    if (!role) throw new Error(`the role catalog has no built-in role that stands as ${standing}`);
+    return role.label.toLowerCase();
+  };
   return (
     `To build a team: use the team button in the workspace bar. Name the team, put agents on it, and give each a role — ${roles}. ` +
-    "The role says what a member is for AND is the address teammates write to. " +
-    `A led team needs exactly one head, at the address ${catalog.head}: the built-in ${leadRole().label.toLowerCase()}, or a role of yours that heads the team. ` +
-    `Or make everyone a ${peerRole().label.toLowerCase()} for a flat team, where agents work as equals and nobody assigns.`
+    `The role says what a member is for AND is the address teammates write to — but for a role that heads the team, whose holder is always at ${catalog.head}. ` +
+    `A led team needs exactly one head: the built-in ${builtIn("leads")}, or a role of yours that heads the team. ` +
+    `Or make everyone a ${builtIn("peer")} for a flat team, where agents work as equals and nobody assigns.`
   );
 }
 

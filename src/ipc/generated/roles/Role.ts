@@ -8,8 +8,10 @@ import type { Standing } from "./Standing";
  */
 export type Role = { 
 /**
- * The address teammates type, and the catalog's key. A repeatable role
- * numbers its holders (`impl-1`), a singleton stands alone (`lead`).
+ * The catalog's key, and the address teammates type — but for a role
+ * that heads the team, whose holder sits at the head's address
+ * ([`crate::domain::roster::HEAD`]). A repeatable role numbers its
+ * holders (`impl-1`), a singleton stands alone (`reviewer`).
  */
 id: string, repeatable: boolean, standing: Standing, grants: Grants, origin: Origin, 
 /**

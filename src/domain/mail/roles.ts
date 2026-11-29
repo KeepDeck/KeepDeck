@@ -37,8 +37,10 @@ export type RoleStanding =
 
 /** One role a team member can hold, as the page's rules read it. */
 export interface TeamRole {
-  /** The address teammates type, and the catalog's key. A repeatable role
-   * numbers its holders (`impl-1`), a singleton stands alone (`lead`). */
+  /** The catalog's key, and the address teammates type — but for a role
+   * that heads the team, whose holder sits at the head's address. A
+   * repeatable role numbers its holders (`impl-1`), a singleton stands
+   * alone (`reviewer`). */
   id: string;
   /** How a person picks it. */
   label: string;

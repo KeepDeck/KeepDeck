@@ -28,7 +28,7 @@ const ROLE_ARG = {
   type: "string",
   required: true,
   description:
-    "The role it takes on its team — how teammates address it; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address. A team with nobody on it takes lead or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have",
+    "The role it takes on its team, and the address teammates write to; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — a role that heads the team is held at the head's address. A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have",
 } as const;
 
 /** The agent the pane runs. No ids are listed: the installed plugins are

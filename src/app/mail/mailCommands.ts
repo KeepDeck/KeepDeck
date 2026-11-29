@@ -31,6 +31,7 @@ import type { WriteSource } from "../../domain/lifecycle";
 import {
   SENDABLE_KINDS,
   WHEN_MAIL_LANDS,
+  headAddress,
   isMessageId,
   kindGuidance,
   resolveMailRecipient,
@@ -397,8 +398,10 @@ export function registerMailCommands(
           // Composed at REGISTRATION, so the enumeration is a snapshot; the
           // trailing clause is what keeps the sentence true after the user
           // edits the catalog mid-session.
-          description: `The role it takes from now on, which is also how teammates address it — one of ${teamRoles()
-            .map((role) => (role.repeatable ? `${role.id}-<n>` : role.id))
+          // A role that heads the team is held at the head's address, not
+          // at its own id: an agent that wrote to `chief` would be refused.
+          description: `The role it takes from now on, and the address teammates then write to — one of ${teamRoles()
+            .map((role) => (role.standing === "leads" ? `${role.id} (heads the team, written to at ${headAddress()})` : role.repeatable ? `${role.id}-<n>` : role.id))
             .join(", ")}, plus any role added in Settings → Team roles`,
         },
       ],

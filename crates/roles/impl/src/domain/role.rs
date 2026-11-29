@@ -165,8 +165,10 @@ pub enum Origin {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct Role {
-    /// The address teammates type, and the catalog's key. A repeatable role
-    /// numbers its holders (`impl-1`), a singleton stands alone (`lead`).
+    /// The catalog's key, and the address teammates type — but for a role
+    /// that heads the team, whose holder sits at the head's address
+    /// ([`crate::domain::roster::HEAD`]). A repeatable role numbers its
+    /// holders (`impl-1`), a singleton stands alone (`reviewer`).
     pub id: String,
     #[serde(flatten)]
     #[ts(flatten)]
