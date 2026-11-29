@@ -39,14 +39,16 @@ describe("who may start an agent", () => {
     const { registry, judgeSpawn, createTeam } = setup([teamed()]);
     const made = await registry.execute("team.create", { workspace: "web", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(true);
-    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, "lead");
+    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, [], "lead");
     expect(createTeam).toHaveBeenCalledOnce();
   });
 
   it("asks it of a plugin as the person, who acts through it", async () => {
     const { registry, judgeSpawn } = setup([teamed()]);
     await registry.execute("team.add", { workspace: "web", team: "team-1", role: "impl-1" }, PERSON);
-    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "user" }, "team-1", "impl-1");
+    // The team's seats as they stand: the judge reads the role asked as the
+    // team's admission does.
+    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "user" }, "team-1", [{ address: "lead", roleId: null }], "impl-1");
   });
 
   it("says the judge's refusal in its words, and lands no team", async () => {
@@ -359,7 +361,7 @@ describe("team.add", () => {
     const { registry, deck, createPane, judgeSpawn } = setup([teamed()]);
     judgeSpawn.mockResolvedValueOnce({ kind: "otherTeam" });
     const refused = await registry.execute("team.add", { workspace: "web", team: "api", role: "impl-1" }, FROM_LEAD);
-    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, "team-1", "impl-1");
+    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, "team-1", [{ address: "lead", roleId: null }], "impl-1");
     expect(refused.ok).toBe(false);
     expect(message(refused)).toBe(spawnRefusalWords({ kind: "otherTeam" }));
     expect(createPane).not.toHaveBeenCalled();

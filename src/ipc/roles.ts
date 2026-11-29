@@ -26,11 +26,11 @@ export async function rolesChange(change: ChangeForm): Promise<Asked> {
   return await invoke<Asked>("roles_change", { change });
 }
 
-/** Whether `asker` may start an agent under `role` onto team `onto` — as
- * the first of a new team, for null: the catalog's refusal, or null when it
- * may. */
-export async function rolesSpawn(asker: Asker, onto: string | null, role: string): Promise<SpawnRefusal | null> {
-  return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, role })).verdict;
+/** Whether `asker` may start an agent under `role` onto team `onto`, which
+ * holds `held` — as the first of a new team, for null: the catalog's
+ * refusal, or null when it may. */
+export async function rolesSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null> {
+  return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, held, role })).verdict;
 }
 
 /** A brief with the catalog of `fingerprint` reached someone. */

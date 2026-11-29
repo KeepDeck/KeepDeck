@@ -2,6 +2,7 @@ import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { findPane, findTeam, findWorkspaceByRef, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
 import type { AgentDraft, IntentOutcome, Site } from "../../domain/lifecycle";
+import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
 import { commandAsker } from "../asker";
@@ -50,16 +51,17 @@ export function registerSpawnCommands(
   deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "judgeSpawn" | "teamsIn">,
 ): (() => void)[] {
   /**
-   * That whoever calls may start an agent under `role` onto team `onto` —
-   * a new team's first, for null — or the catalog's refusal, in its words.
-   * Asked before anything of the machine, so a refused ask leaves nothing
-   * behind: by the role on the caller's seat, read in Rust. A plugin acts
-   * for the person; an outside call no pane holds starts nothing.
+   * That whoever calls may start an agent under `role` onto team `onto`,
+   * which holds `held` — a new team's first, for null — or the catalog's
+   * refusal, in its words. Asked before anything of the machine, so a
+   * refused ask leaves nothing behind: by the role on the caller's seat,
+   * read in Rust, beside the team's seats as they stand. A plugin acts for
+   * the person; an outside call no pane holds starts nothing.
    */
-  async function judged(source: CommandSource, onto: string | null, role: string): Promise<void> {
+  async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<void> {
     const asker = commandAsker(source, deps.deck().workspaces);
     if (asker === null) throw new Error(NOT_A_PANE);
-    const refusal = await deps.judgeSpawn(asker, onto, role);
+    const refusal = await deps.judgeSpawn(asker, onto, held, role);
     if (refusal !== null) throw new Error(spawnRefusalWords(refusal));
   }
 
@@ -205,7 +207,8 @@ export function registerSpawnCommands(
         const name = str(args, "name");
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
-        await judged(source, null, role);
+        // A new team holds nobody.
+        await judged(source, null, [], role);
         const answer = await recruit(args, str(args, "paneName"), async ({ current, workspace, pane, live }) => {
           // Where a team goes when nobody names a folder is the host's
           // rule, the dialog's defaults: a new worktree where one can be
@@ -262,8 +265,9 @@ export function registerSpawnCommands(
        * Sixteen on one team is the cap. */
       run: async (args, source) => {
         const role = requiredStr(args, "role");
-        const team = targetTeam(targetWorkspace(deps.deck(), requiredStr(args, "workspace")), requiredStr(args, "team")).id;
-        await judged(source, team, role);
+        const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
+        const team = targetTeam(ws, requiredStr(args, "team")).id;
+        await judged(source, team, seatsOnTeam(ws, team), role);
         return recruit(args, str(args, "name"), async ({ workspace, pane }) => ({
           landed: await deps.createPane({ workspace, pane, team, role }),
           joined: team,

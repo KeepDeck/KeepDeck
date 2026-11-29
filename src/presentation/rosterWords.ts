@@ -81,6 +81,8 @@ export function spawnRefusalWords(refusal: SpawnRefusal): string {
       return powerRefusalWords(refusal.refusal);
     case "otherTeam":
       return "an agent adds agents to its own team only";
+    case "refused":
+      return roleRefusalOf(refusal.refusal);
     case "otherStanding":
       return `a role that does not lead starts only roles that stand as it does — yours ${STANDS[refusal.own]}, and the one asked ${STANDS[refusal.asked]}`;
   }

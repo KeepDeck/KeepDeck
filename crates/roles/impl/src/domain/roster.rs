@@ -298,8 +298,14 @@ pub enum Seating {
     Refused { refusal: RoleRefusal },
 }
 
+/// Why a member was not taken under `address` onto a team holding `held`,
+/// with what the team would take instead.
+fn refusal(roles: &[Role], why: RoleRefused, address: String, held: &[Seat]) -> RoleRefusal {
+    RoleRefusal { why, address, open: open_to(roles, held) }
+}
+
 fn refused(roles: &[Role], why: RoleRefused, address: String, held: &[Seat]) -> Admission {
-    Admission::Refused { refusal: RoleRefusal { why, address, open: open_to(roles, held) } }
+    Admission::Refused { refusal: refusal(roles, why, address, held) }
 }
 
 fn with(held: &[Seat], seat: &Seat) -> Vec<Seat> {
@@ -446,11 +452,11 @@ pub enum Spawner<'a> {
     Agent { seat: &'a Seat, team: &'a str },
 }
 
-/// Where a new agent goes: onto a team that stands, by id, or as the first
-/// of a team made with it.
+/// Where a new agent goes: onto a team that stands, by id, holding `held`;
+/// or as the first of a team made with it, which holds nobody.
 #[derive(Clone, Copy, Debug)]
 pub enum Onto<'a> {
-    Team(&'a str),
+    Team { team: &'a str, held: &'a [Seat] },
     NewTeam,
 }
 
@@ -464,49 +470,54 @@ pub enum SpawnRefusal {
     Power { refusal: PowerRefusal },
     /// Onto a team other than its own: an agent adds to its own team only.
     OtherTeam,
+    /// The team does not take the role asked, as its admission says.
+    Refused { refusal: RoleRefusal },
     /// A role standing `asked`, asked by one whose own role stands `own` and
     /// does not lead: only a role that leads starts roles that stand
     /// elsewhere.
     OtherStanding { own: Standing, asked: Standing },
 }
 
-/// The role `asked` names — its id, or an address one of its holders
-/// takes — as the team's admission reads it.
-fn asked_role<'a>(roles: &'a [Role], asked: &str) -> Option<&'a Role> {
-    let asked = typed(asked);
-    role_by_id(roles, &asked).or_else(|| seat_role(roles, &Seat::at(asked)))
-}
-
 /// Whether `spawner` may start an agent under the role `asked` — its id, or
 /// an address — `onto` a team, by the role on its seat: none when it may.
 /// The person starts any. An agent needs a role that grants starting
-/// agents; it adds onto its own team only; one whose role does not lead
-/// asks only roles of its own standing — a peer starts peers, and a working
-/// role cannot make a team headed by another; and the role asked grants no
-/// more than its own. Judged in that order, so a refusal names the first
-/// thing that stands in the way.
+/// agents; it adds onto its own team only; the team must take the role
+/// asked; one whose role does not lead asks only roles of its own standing
+/// — a peer starts peers, and a working role cannot make a team headed by
+/// another; and the role asked grants no more than its own. Judged in that
+/// order, so a refusal names the first thing that stands in the way.
 ///
-/// A role the catalog cannot account for is not this judge's to refuse: the
-/// team's admission says so, with the roles the team takes instead.
+/// The role asked is read by the team's own admission, [`admit`] — so an
+/// agent lands only a role this judge read, and a role it cannot read, one
+/// the catalog had not made yet among them, is refused in the admission's
+/// words, with the roles the team takes instead. The admission is asked
+/// again where the agent lands; the two read the same.
 pub fn judge_spawn(roles: &[Role], spawner: Spawner, onto: Onto, asked: &str) -> Option<SpawnRefusal> {
     let Spawner::Agent { seat, team } = spawner else {
         return None;
     };
-    let grants = seat_grants(roles, seat);
-    if let Err(refusal) = grants.require(Capability::SpawnAgents) {
-        return Some(SpawnRefusal::Power { refusal });
-    }
-    if matches!(onto, Onto::Team(target) if target != team) {
-        return Some(SpawnRefusal::OtherTeam);
-    }
-    // A seat that grants a power holds a role the catalog accounts for.
-    let (Some(own), Some(role)) = (seat_role(roles, seat), asked_role(roles, asked)) else {
-        return None;
+    // A seat the catalog cannot account for holds no role, and grants
+    // nothing.
+    let Some(own) = seat_role(roles, seat).filter(|role| role.grants.may(Capability::SpawnAgents)) else {
+        return Some(SpawnRefusal::Power { refusal: PowerRefusal::MayNot { power: Capability::SpawnAgents } });
+    };
+    let held = match onto {
+        Onto::Team { team: target, .. } if target != team => return Some(SpawnRefusal::OtherTeam),
+        Onto::Team { held, .. } => held,
+        Onto::NewTeam => &[],
+    };
+    let at = match admit(roles, held, Some(asked)) {
+        Admission::Admitted { seat } => seat,
+        Admission::Refused { refusal } => return Some(SpawnRefusal::Refused { refusal }),
+    };
+    // A seat the admission takes holds a role the catalog accounts for.
+    let Some(role) = seat_role(roles, &at) else {
+        return Some(SpawnRefusal::Refused { refusal: refusal(roles, RoleRefused::Unknown, name_of(&at), held) });
     };
     if own.standing != Standing::Leads && role.standing != own.standing {
         return Some(SpawnRefusal::OtherStanding { own: own.standing, asked: role.standing });
     }
-    grants.hand_on(&role.grants).err().map(|refusal| SpawnRefusal::Power { refusal })
+    own.grants.hand_on(&role.grants).err().map(|refusal| SpawnRefusal::Power { refusal })
 }
 
 #[cfg(test)]
@@ -935,11 +946,38 @@ mod tests {
         Some(SpawnRefusal::OtherStanding { own, asked })
     }
 
+    fn on<'a>(team: &'a str, held: &'a [Seat]) -> Onto<'a> {
+        Onto::Team { team, held }
+    }
+
+    /// `team-1` led by the built-in lead, with a hand and a working role on
+    /// it; a flat one of a peer; and one headed by `starter`.
+    fn led() -> Vec<Seat> {
+        seats(&["lead", "hand-1", "impl-1"])
+    }
+
+    fn flat() -> Vec<Seat> {
+        seats(&["peer-1"])
+    }
+
+    fn starter() -> Seat {
+        Seat { address: "lead".into(), role_id: Some("starter".into()) }
+    }
+
+    /// What the team's admission says of `asked` onto `held`, as the judge
+    /// answers it.
+    fn admitting(roles: &[Role], held: &[Seat], asked: &str) -> Option<SpawnRefusal> {
+        match admit(roles, held, Some(asked)) {
+            Admission::Admitted { .. } => None,
+            Admission::Refused { refusal } => Some(SpawnRefusal::Refused { refusal }),
+        }
+    }
+
     #[test]
     fn the_person_starts_any_agent_anywhere() {
         let roles = spawning();
-        for asked in ["lead", "elder", "chief", "impl", "gone"] {
-            assert_eq!(judge_spawn(&roles, Spawner::Person, Onto::Team("team-2"), asked), None, "{asked}");
+        for asked in ["lead", "elder", "chief", "impl", "gone", ""] {
+            assert_eq!(judge_spawn(&roles, Spawner::Person, on("team-2", &led()), asked), None, "{asked}");
             assert_eq!(judge_spawn(&roles, Spawner::Person, Onto::NewTeam, asked), None, "{asked}");
         }
     }
@@ -948,12 +986,12 @@ mod tests {
     fn an_agent_starts_one_only_with_a_role_that_grants_it() {
         let roles = spawning();
         let lost = Seat { address: "lead".into(), role_id: Some("gone".into()) };
-        for seat in [Seat::at("impl-1"), Seat::at("reviewer-1"), Seat { address: "lead".into(), role_id: Some("chief".into()) }, lost] {
-            assert_eq!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::Team("team-1"), "impl"), may_not(Capability::SpawnAgents), "{seat:?}");
-            assert_eq!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::NewTeam, "impl"), may_not(Capability::SpawnAgents), "{seat:?}");
+        for seat in [Seat::at("impl-1"), Seat::at("reviewer-1"), chief(), lost] {
+            assert_eq!(judge_spawn(&roles, agent(&seat, "team-1"), on("team-1", &led()), "impl"), may_not(Capability::SpawnAgents), "{seat:?}");
+            assert_eq!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::NewTeam, "lead"), may_not(Capability::SpawnAgents), "{seat:?}");
         }
-        for seat in [Seat::at("lead"), Seat::at("peer-1"), Seat::at("hand-2"), Seat { address: "lead".into(), role_id: Some("starter".into()) }] {
-            assert_ne!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::NewTeam, "impl"), may_not(Capability::SpawnAgents), "{seat:?}");
+        for seat in [Seat::at("lead"), Seat::at("peer-1"), Seat::at("hand-2"), starter()] {
+            assert_ne!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::NewTeam, "lead"), may_not(Capability::SpawnAgents), "{seat:?}");
         }
     }
 
@@ -961,8 +999,8 @@ mod tests {
     fn an_agent_adds_onto_its_own_team_only_and_makes_new_ones() {
         let roles = spawning();
         let lead = Seat::at("lead");
-        assert_eq!(judge_spawn(&roles, agent(&lead, "team-1"), Onto::Team("team-2"), "impl"), Some(SpawnRefusal::OtherTeam));
-        assert_eq!(judge_spawn(&roles, agent(&lead, "team-1"), Onto::Team("team-1"), "impl"), None);
+        assert_eq!(judge_spawn(&roles, agent(&lead, "team-1"), on("team-2", &led()), "impl"), Some(SpawnRefusal::OtherTeam));
+        assert_eq!(judge_spawn(&roles, agent(&lead, "team-1"), on("team-1", &led()), "impl"), None);
         assert_eq!(judge_spawn(&roles, agent(&lead, "team-1"), Onto::NewTeam, "lead"), None);
     }
 
@@ -972,18 +1010,18 @@ mod tests {
         let hand = Seat::at("hand-1");
         let peer = Seat::at("peer-1");
         // A working role that starts agents cannot make a team headed by a
-        // role granting nothing — nor a peer.
+        // role granting nothing — nor a flat one.
         assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), Onto::NewTeam, "boss"), other_standing(Standing::Reports, Standing::Leads));
-        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), Onto::Team("team-1"), "peer"), other_standing(Standing::Reports, Standing::Peer));
-        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), Onto::Team("team-1"), "impl"), None);
-        // A peer starts peers, never a head or a working role.
+        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), Onto::NewTeam, "peer-2"), other_standing(Standing::Reports, Standing::Peer), "an address names its role");
+        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), on("team-1", &led()), "impl"), None);
+        // A peer starts peers, never a head.
         assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::NewTeam, "lead"), other_standing(Standing::Peer, Standing::Leads));
-        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "impl-2"), other_standing(Standing::Peer, Standing::Reports), "an address names its role");
-        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), " Peer "), None, "a role as it is typed");
+        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), on("team-1", &flat()), " Peer "), None, "a role as it is typed");
         // A role that leads asks any standing its grants reach.
-        let starter = Seat { address: "lead".into(), role_id: Some("starter".into()) };
-        for asked in ["boss", "impl", "hand"] {
-            assert_eq!(judge_spawn(&roles, agent(&starter, "team-1"), Onto::NewTeam, asked), None, "{asked}");
+        let headed = [starter()];
+        assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), Onto::NewTeam, "boss"), None);
+        for asked in ["impl", "hand"] {
+            assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), on("team-1", &headed), asked), None, "{asked}");
         }
         assert_eq!(judge_spawn(&roles, agent(&Seat::at("lead"), "team-1"), Onto::NewTeam, "peer"), None);
     }
@@ -993,12 +1031,11 @@ mod tests {
         use Capability::{AssignWork, CreateRoles, ManageBoard, ManageRoster};
         let roles = spawning();
         let peer = Seat::at("peer-1");
-        let starter = Seat { address: "lead".into(), role_id: Some("starter".into()) };
         // What is beyond is named, and only that.
-        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "elder"), beyond_own(&[AssignWork]));
-        assert_eq!(judge_spawn(&roles, agent(&starter, "team-1"), Onto::NewTeam, "chief"), beyond_own(&[AssignWork, ManageBoard]));
-        assert_eq!(judge_spawn(&roles, agent(&starter, "team-1"), Onto::NewTeam, "lead"), beyond_own(&[AssignWork, ManageRoster, CreateRoles, ManageBoard]));
-        assert_eq!(judge_spawn(&roles, agent(&starter, "team-1"), Onto::NewTeam, "starter"), None, "its own grants, no more");
+        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), on("team-1", &flat()), "elder"), beyond_own(&[AssignWork]));
+        assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), Onto::NewTeam, "chief"), beyond_own(&[AssignWork, ManageBoard]));
+        assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), Onto::NewTeam, "lead"), beyond_own(&[AssignWork, ManageRoster, CreateRoles, ManageBoard]));
+        assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), Onto::NewTeam, "starter"), None, "its own grants, no more");
         let lead = Seat::at("lead");
         assert_eq!(judge_spawn(&roles, agent(&lead, "team-1"), Onto::NewTeam, "elder"), None);
     }
@@ -1011,19 +1048,47 @@ mod tests {
         let hand = Seat::at("hand-1");
         let peer = Seat::at("peer-1");
         // The power before the team; the team before the role asked; the
-        // standing before what the role would hand on.
-        assert_eq!(judge_spawn(&roles, agent(&impl1, "team-1"), Onto::Team("team-2"), "lead"), may_not(Capability::SpawnAgents));
-        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), Onto::Team("team-2"), "lead"), Some(SpawnRefusal::OtherTeam));
+        // team's admission before the standing; the standing before what
+        // the role would hand on.
+        assert_eq!(judge_spawn(&roles, agent(&impl1, "team-1"), on("team-2", &led()), "gone"), may_not(Capability::SpawnAgents));
+        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), on("team-2", &led()), "gone"), Some(SpawnRefusal::OtherTeam));
+        assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), on("team-1", &led()), "lead"), admitting(&roles, &led(), "lead"), "a second head");
         assert_eq!(judge_spawn(&roles, agent(&hand, "team-1"), Onto::NewTeam, "lead"), other_standing(Standing::Reports, Standing::Leads));
-        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "elder"), beyond_own(&[AssignWork]));
+        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), on("team-1", &flat()), "elder"), beyond_own(&[AssignWork]));
     }
 
     #[test]
-    fn a_role_the_catalog_cannot_account_for_is_the_admissions_to_refuse() {
+    fn a_role_the_judge_cannot_read_is_refused_in_the_admissions_words() {
         let roles = spawning();
         let peer = Seat::at("peer-1");
-        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "gone"), None);
-        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "lead-2"), None, "the head is never numbered");
+        // Not passed on to be refused later: a role made in between would
+        // then land unjudged.
+        for asked in ["gone", "lead-2", "elder-x", ""] {
+            let said = judge_spawn(&roles, agent(&peer, "team-1"), on("team-1", &flat()), asked);
+            assert!(matches!(said, Some(SpawnRefusal::Refused { .. })), "{asked:?}");
+            assert_eq!(said, admitting(&roles, &flat(), asked), "{asked:?}");
+        }
+        assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::NewTeam, "gone"), admitting(&roles, &[], "gone"), "a new team holds nobody");
+    }
+
+    #[test]
+    fn the_judge_reads_the_role_asked_as_the_admission_does() {
+        // For one whose powers reach every role, the judge says exactly what
+        // the admission says: one reading of the role asked, not two.
+        let roles = spawning();
+        let lead = Seat::at("lead");
+        let headed = [starter()];
+        for held in [led(), flat(), headed.to_vec(), Vec::new()] {
+            for asked in ["impl", "impl-3", " IMPL ", "lead", "chief", "boss", "peer", "peer-1", "hand", "elder", "starter", "gone", "lead-2", "", "reviewer", "reviewer-2"] {
+                let judged = judge_spawn(&roles, agent(&lead, "team-1"), on("team-1", &held), asked);
+                if let Some(refused @ SpawnRefusal::Refused { .. }) = &judged {
+                    assert_eq!(Some(refused.clone()), admitting(&roles, &held, asked), "{held:?} {asked:?}");
+                } else {
+                    assert_eq!(judged, None, "{held:?} {asked:?}");
+                    assert_eq!(admitting(&roles, &held, asked), None, "{held:?} {asked:?}");
+                }
+            }
+        }
     }
 
     /// The built-ins, and roles of the user's own a role change meets:

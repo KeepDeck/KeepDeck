@@ -244,7 +244,7 @@ export function setup(workspaces: Workspace[]) {
   /** The spawn judge, as the catalog would answer: by default nothing in
    * the way. Who may start what is the catalog's, tested in
    * `keepdeck-roles`; a test that needs a refusal says which one it gives. */
-  const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _role: string): Promise<SpawnRefusal | null> => null);
+  const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _held: readonly TeamSeat[], _role: string): Promise<SpawnRefusal | null> => null);
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
   const teamsIn = vi.fn(async (path: string) =>

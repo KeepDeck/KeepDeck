@@ -75,10 +75,13 @@ describe("rosterWords", () => {
     expect(spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "reports" })).toBe(
       "a role that does not lead starts only roles that stand as it does — yours is a peer, and the one asked works under the lead",
     );
+    const unknown = { why: { kind: "unknown" as const }, address: "wizard", open: [{ role: "impl", address: "impl-1" }] };
+    expect(spawnRefusalWords({ kind: "refused", refusal: unknown })).toBe(roleRefusalOf(unknown));
     const every: SpawnRefusal[] = [
       { kind: "power", refusal: power },
       { kind: "power", refusal: { kind: "beyondOwn", excess: ["manageBoard"] } },
       { kind: "otherTeam" },
+      { kind: "refused", refusal: unknown },
       { kind: "otherStanding", own: "reports", asked: "peer" },
       { kind: "otherStanding", own: "peer", asked: "leads" },
     ];

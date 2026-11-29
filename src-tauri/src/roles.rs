@@ -106,17 +106,19 @@ pub async fn roles_reassign(state: State<'_, RolesState>, caller: Seat, others: 
     Ok(judged(&state, |roles| roster::reassign(roles, &caller, &others, &current, &asked)).await)
 }
 
-/// Whether `asker` may start an agent under `role` onto the team `onto` —
-/// as the first of a new team, for none: the refusal, or none when it may.
-/// Every door that starts an agent asks it before the lifecycle is asked.
+/// Whether `asker` may start an agent under `role` onto the team `onto`,
+/// which holds `held` — as the first of a new team, for none: the refusal,
+/// or none when it may. Every door an agent can start one through asks it
+/// before the lifecycle is asked; the person's dialog does not, as the
+/// person starts any.
 #[tauri::command]
-pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Option<String>, role: String) -> Result<Judged<Option<SpawnRefusal>>, ()> {
+pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Option<String>, held: Vec<Seat>, role: String) -> Result<Judged<Option<SpawnRefusal>>, ()> {
     Ok(judged(&state, |roles| {
         let spawner = match &asker {
             Asker::User => Spawner::Person,
             Asker::Agent { seat, team_id } => Spawner::Agent { seat, team: team_id },
         };
-        let onto = onto.as_deref().map_or(Onto::NewTeam, Onto::Team);
+        let onto = onto.as_deref().map_or(Onto::NewTeam, |team| Onto::Team { team, held: &held });
         roster::judge_spawn(roles, spawner, onto, &role)
     })
     .await)
