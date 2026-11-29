@@ -190,7 +190,7 @@ async fn a_door_s_question_waits_for_the_read_and_names_the_catalog_the_page_is_
     }
     assert!(!asked.is_finished(), "nothing to judge against while the folder is read");
     open.send(()).unwrap();
-    let Judged::Judged { catalog: name, verdict } = asked.await.unwrap() else { panic!("gone") };
+    let Judged { catalog: name, verdict } = asked.await.unwrap();
     let mut told = subscribed(&catalog);
     let shown = told_until(&mut told, |_| true).await;
     assert_eq!(name, Fingerprint::of(&shown.roles));
@@ -312,17 +312,18 @@ async fn the_catalog_keeps_its_files_and_what_the_teams_were_briefed_with_in_the
     assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(&peer)));
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
     assert_eq!(shown.roles.iter().find(|role| role.id == "docs").map(|role| &role.grants), Some(&peer.grants), "its grants read back");
-    let owed = shown.rebrief.expect("a new role owes the teams a brief");
+    assert!(shown.brief_owed, "a new role owes the teams a brief");
+    let owed = shown.fingerprint.clone();
     until("the first launch's fingerprint is stored", || stored().is_some_and(|stored| stored != owed)).await;
 
     assert!(!catalog.rebriefed("not a fingerprint"));
     assert!(catalog.rebriefed(owed.as_str()));
     until("the brief's fingerprint is stored", || stored() == Some(owed.clone())).await;
-    told_until(&mut told, |catalog| catalog.rebrief.is_none()).await;
+    told_until(&mut told, |catalog| !catalog.brief_owed).await;
 
     let relaunched = Catalog::start_at(&root);
     let mut told = subscribed(&relaunched);
     let shown = told_until(&mut told, |_| true).await;
-    assert_eq!(shown.rebrief, None, "a launch is not a change");
+    assert!(!shown.brief_owed, "a launch is not a change");
     assert!(shown.roles.iter().any(|role| role.id == "docs"));
 }

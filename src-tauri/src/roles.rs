@@ -10,9 +10,10 @@ use std::sync::Arc;
 
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
 use keepdeck_roles::domain::role::Role;
-use keepdeck_roles::domain::roster::{self, Admission, OpenRole, RosterProblem, Seating};
+use keepdeck_roles::domain::roster::{self, Admission, OpenRole, Roster, Seating};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
-use keepdeck_roles::infrastructure::{Asked, Catalog, Judged};
+use keepdeck_roles::infrastructure::reader::{self, Judged};
+use keepdeck_roles::infrastructure::{Asked, Catalog};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -59,12 +60,12 @@ pub async fn roles_change(state: State<'_, RolesState>, change: ChangeForm) -> R
     })
 }
 
-/// `judgement` against the catalog as it stands — nothing to judge against
-/// with no catalog this run.
+/// `judgement` against the catalog as it stands — the roles the page is
+/// told with no catalog this run.
 async fn judged<T>(state: &RolesState, judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
     match &state.catalog {
         Some(catalog) => catalog.judge(judgement).await,
-        None => Judged::Gone,
+        None => reader::without_catalog(judgement),
     }
 }
 
@@ -87,10 +88,11 @@ pub async fn roles_open(state: State<'_, RolesState>, held: Vec<String>) -> Resu
     Ok(judged(&state, |roles| roster::open_to(roles, &held)).await)
 }
 
-/// Why `addresses` make no team, or none.
+/// What a team's `addresses` come to: the team under them as they are
+/// written, or why they make none.
 #[tauri::command]
-pub async fn roles_shape(state: State<'_, RolesState>, addresses: Vec<String>) -> Result<Judged<Option<RosterProblem>>, ()> {
-    Ok(judged(&state, |roles| roster::roster_problem(roles, &addresses)).await)
+pub async fn roles_shape(state: State<'_, RolesState>, addresses: Vec<String>) -> Result<Judged<Roster>, ()> {
+    Ok(judged(&state, |roles| roster::roster(roles, &addresses)).await)
 }
 
 /// A brief with the catalog of `fingerprint` reached someone.

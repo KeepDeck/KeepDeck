@@ -2,6 +2,7 @@
 import type { Fingerprint } from "./Fingerprint";
 
 /**
- * A door's question, judged against the catalog as it stands.
+ * A door's verdict, and the catalog it was reached against, by its
+ * fingerprint — the name a caller compares with the one it was told.
  */
-export type Judged<T> = { "kind": "judged", catalog: Fingerprint, verdict: T, } | { "kind": "gone" };
+export type Judged<T> = { catalog: Fingerprint, verdict: T, };

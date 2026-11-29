@@ -33,7 +33,7 @@ describe("the role catalog on the app", () => {
     const told = await subscribed(host());
     expect(roles(told())).toEqual(["lead", "impl", "reviewer", "tester", "analyst", "peer"]);
     expect(told().writable).toBe(true);
-    expect(told().rebrief).toBeNull();
+    expect(told().briefOwed).toBe(false);
   });
 
   it("lands a role made through it in the folder, tells the page, and keeps it across a launch", async () => {
@@ -46,11 +46,11 @@ describe("the role catalog on the app", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ label: "Docs", charter: ["You DOCUMENT.", "You do not edit code."], grants: ["manageBoard"] });
     await at.until("the page is told the new role", () => roles(told()).includes("docs"));
     expect(told().roles.find((role) => role.id === "docs")?.grants).toEqual(["manageBoard"]);
-    const owed = told().rebrief;
-    expect(owed).not.toBeNull();
+    expect(told().briefOwed).toBe(true);
+    const owed = told().fingerprint;
 
-    await rolesRebriefed(owed ?? "");
-    await at.until("the brief is said reached", () => told().rebrief === null);
+    await rolesRebriefed(owed);
+    await at.until("the brief is said reached", () => !told().briefOwed);
     // The page hears "reached" as the state moves, before the fingerprint's
     // save — run after it — has landed; a quit in between costs one brief at
     // the next launch, which is not what this asks.
@@ -60,7 +60,7 @@ describe("the role catalog on the app", () => {
     await at.relaunch("quit");
     const again = await subscribed(at);
     expect(roles(again())).toContain("docs");
-    expect(again().rebrief).toBeNull();
+    expect(again().briefOwed).toBe(false);
   });
 
   it("refuses a change it would not make, and writes nothing", async () => {

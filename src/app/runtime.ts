@@ -420,7 +420,10 @@ export function createAppRuntime(
       // The brief owed is the catalog's: a launch is no change, so none is
       // owed for one, and one owed waits until a brief reaches someone.
       roleCatalog: {
-        rebriefOwed: () => getRoleCatalog()?.rebrief ?? null,
+        rebriefOwed: () => {
+          const catalog = getRoleCatalog();
+          return catalog?.briefOwed ? catalog.fingerprint : null;
+        },
         subscribe: subscribeRoleCatalog,
         rebriefed: roleCatalogRebriefed,
       },

@@ -10,20 +10,37 @@ use ts_rs::TS;
 use super::{Change, Folder, State};
 use crate::domain::catalog::{merge, Fingerprint, Problem};
 use crate::domain::role::{Role, RoleTexts, Shape};
+use crate::domain::roster::{open_to, OpenRole};
 
 /// The catalog, once the folder was read or could not be: what every reader
 /// of roles reads, what the Settings form shows, and the brief the teams
 /// are owed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub struct RoleCatalog {
     pub roles: Vec<Role>,
     pub problems: Vec<Problem>,
     /// A change can be asked: false when the folder could not be read.
     pub writable: bool,
-    /// The fingerprint of the catalog the teams are owed a brief with; the
-    /// page hands it back once a brief with it reached someone.
-    pub rebrief: Option<Fingerprint>,
+    /// The catalog's name: the fingerprint of its roles. A door's verdict
+    /// names the catalog it was reached against the same way; the page
+    /// hands it back once a brief with it reached someone.
+    pub fingerprint: Fingerprint,
+    /// The teams are owed a brief with this catalog.
+    pub brief_owed: bool,
+    /// The roles a team with nobody on it takes, with the address each
+    /// would take: a fact of the catalog alone.
+    pub open_to_new: Vec<OpenRole>,
+}
+
+impl RoleCatalog {
+    /// `roles` and what they make: their name, and what an empty team takes.
+    pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool, brief_owed: bool) -> RoleCatalog {
+        let fingerprint = Fingerprint::of(&roles);
+        let open_to_new = open_to(&roles, &[]);
+        RoleCatalog { roles, problems, writable, fingerprint, brief_owed, open_to_new }
+    }
 }
 
 impl State {
@@ -31,7 +48,7 @@ impl State {
     pub fn snapshot(&self) -> Option<RoleCatalog> {
         let catalog = self.catalog()?;
         let writable = !matches!(self.folder, Folder::Unreadable { .. });
-        Some(RoleCatalog { roles: catalog.roles, problems: catalog.problems, writable, rebrief: self.rebrief() })
+        Some(RoleCatalog::of(catalog.roles, catalog.problems, writable, self.rebrief().is_some()))
     }
 }
 
@@ -46,7 +63,7 @@ impl RoleCatalog {
             None => (merge(&BTreeMap::new()).roles, Vec::new()),
         };
         problems.push(Problem::CatalogStopped);
-        RoleCatalog { roles, problems, writable: false, rebrief: None }
+        RoleCatalog::of(roles, problems, false, false)
     }
 }
 
@@ -105,10 +122,13 @@ mod tests {
         let state = loaded(files, Some(shipped()));
         let snapshot = state.snapshot().unwrap();
         let catalog = state.catalog().unwrap();
+        assert_eq!(snapshot.fingerprint, Fingerprint::of(&catalog.roles), "named by its roles");
+        assert_eq!(snapshot.open_to_new, open_to(&catalog.roles, &[]));
         assert_eq!((snapshot.roles, snapshot.problems), (catalog.roles, catalog.problems));
         assert!(snapshot.writable);
-        assert_eq!(snapshot.rebrief, state.rebrief());
+        assert_eq!(snapshot.brief_owed.then_some(snapshot.fingerprint), state.rebrief());
         assert!(state.rebrief().is_some(), "the lead's texts changed while closed");
+        assert!(!loaded(vec![], Some(shipped())).snapshot().unwrap().brief_owed, "briefed with it already");
     }
 
     #[test]
@@ -117,7 +137,7 @@ mod tests {
         let state = update(&State::default(), Event::Loaded { files: Err(denied.clone()), briefed: None }).state.unwrap();
         let snapshot = state.snapshot().unwrap();
         assert!(!snapshot.writable);
-        assert_eq!(snapshot.rebrief, None);
+        assert!(!snapshot.brief_owed);
         assert_eq!(snapshot.problems, [Problem::FolderUnreadable { fault: denied }]);
     }
 
@@ -127,7 +147,8 @@ mod tests {
         assert_eq!(stopped.roles, merge(&BTreeMap::new()).roles);
         assert_eq!(stopped.problems, [Problem::CatalogStopped]);
         assert!(!stopped.writable);
-        assert_eq!(stopped.rebrief, None);
+        assert!(!stopped.brief_owed);
+        assert_eq!(stopped.fingerprint, Fingerprint::of(&stopped.roles));
     }
 
     #[test]
@@ -138,7 +159,8 @@ mod tests {
         assert_eq!(stopped.roles, last.roles, "the roles shown stay the ones the readers hold");
         assert_eq!(stopped.problems, [last.problems, vec![Problem::CatalogStopped]].concat());
         assert!(!stopped.writable);
-        assert_eq!(stopped.rebrief, None, "no brief is owed for a catalog nobody can change");
+        assert!(!stopped.brief_owed, "no brief is owed for a catalog nobody can change");
+        assert_eq!((stopped.fingerprint, stopped.open_to_new), (last.fingerprint, last.open_to_new), "the same catalog, named the same");
     }
 
     #[test]

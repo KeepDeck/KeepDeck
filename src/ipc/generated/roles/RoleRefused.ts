@@ -3,4 +3,4 @@
 /**
  * Why a role cannot be taken.
  */
-export type Why = "missing" | "taken" | "unknown" | "misfit";
+export type RoleRefused = "missing" | "taken" | "unknown" | "misfit";

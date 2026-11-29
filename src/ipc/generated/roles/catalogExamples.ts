@@ -113,5 +113,16 @@ export const shipped: RoleCatalog = {
   ],
   "problems": [],
   "writable": true,
-  "rebrief": null
+  "fingerprint": "5da6e7b18db3e0ee9dba32cebd79bbc51c7df411418cdcfc655fd98a232aae04",
+  "briefOwed": false,
+  "openToNew": [
+    {
+      "role": "lead",
+      "address": "lead"
+    },
+    {
+      "role": "peer",
+      "address": "peer-1"
+    }
+  ]
 };

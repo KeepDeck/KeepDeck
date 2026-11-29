@@ -138,7 +138,7 @@ mod tests {
     }
 
     fn catalog(problems: Vec<Problem>) -> RoleCatalog {
-        RoleCatalog { roles: Vec::new(), problems, writable: true, rebrief: None }
+        RoleCatalog::of(Vec::new(), problems, true, false)
     }
 
     #[test]

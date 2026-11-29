@@ -1,5 +1,11 @@
 //! The catalog as a door reads it: from the states the machine publishes,
 //! never from a copy the page holds.
+//!
+//! A door always judges against the catalog the page holds, so what a
+//! picker offers is what a door admits. The page is always told one: the
+//! folder as read, the built-ins when it could not be read, and the last
+//! catalog told — the built-ins when none was — once the machine is gone.
+//! So is a door, and it never answers "no catalog".
 
 use keepdeck_fsm_runtime::At;
 use serde::Serialize;
@@ -7,38 +13,41 @@ use tokio::sync::watch;
 use ts_rs::TS;
 
 use crate::domain::catalog::Fingerprint;
-use crate::domain::machine::State;
+use crate::domain::machine::{RoleCatalog, State};
 use crate::domain::role::Role;
 
-/// A door's question, judged against the catalog as it stands.
+/// A door's verdict, and the catalog it was reached against, by its
+/// fingerprint — the name a caller compares with the one it was told.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
-pub enum Judged<T> {
-    /// The verdict, and the catalog it was reached against, by its
-    /// fingerprint — the name a caller compares with the one it was told.
-    Judged { catalog: Fingerprint, verdict: T },
-    /// The catalog was gone before it read the folder: there is nothing to
-    /// judge against.
-    Gone,
+pub struct Judged<T> {
+    pub catalog: Fingerprint,
+    pub verdict: T,
 }
 
-/// `judgement` of the catalog's roles in `states` — waiting while the
-/// folder is still being read, which its read bounds in time; on the
-/// built-ins when it could not be read. A catalog whose machine went after
-/// it was read is judged as it was last: what every reader of roles holds
-/// then, and what the page is told it is.
+fn judged<T>(roles: &[Role], judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
+    Judged { catalog: Fingerprint::of(roles), verdict: judgement(roles) }
+}
+
+/// `judgement` of the catalog's roles in `states`, waiting while the folder
+/// is still being read — which its read bounds in time.
 pub async fn judge<T>(mut states: watch::Receiver<At<State>>, judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
     loop {
         // Taken out of the borrow before any await.
         let catalog = states.borrow_and_update().value.catalog();
         if let Some(catalog) = catalog {
-            return Judged::Judged { catalog: Fingerprint::of(&catalog.roles), verdict: judgement(&catalog.roles) };
+            return judged(&catalog.roles, judgement);
         }
         if states.changed().await.is_err() {
-            return Judged::Gone;
+            return without_catalog(judgement);
         }
     }
+}
+
+/// `judgement` where no catalog read the folder: on the roles the page is
+/// told then — the built-ins.
+pub fn without_catalog<T>(judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
+    judged(&RoleCatalog::stopped(None).roles, judgement)
 }
 
 #[cfg(test)]
@@ -66,19 +75,22 @@ mod tests {
         roles.iter().map(|role| role.id.clone()).collect()
     }
 
+    fn built_ins() -> Judged<Vec<String>> {
+        let roles = merge(&BTreeMap::new()).roles;
+        Judged { catalog: Fingerprint::of(&roles), verdict: ids(&roles) }
+    }
+
     #[tokio::test]
     async fn a_folder_read_is_judged_as_it_stands_and_named_by_its_fingerprint() {
         let (_machine, states) = watch::channel(at(known(&[("docs", DOCS)])));
-        let Judged::Judged { catalog, verdict } = judge(states, ids).await else { panic!("gone") };
         let roles = merge(&BTreeMap::from([("docs".to_string(), read_entry(DOCS.as_bytes()))])).roles;
-        assert_eq!((catalog, verdict), (Fingerprint::of(&roles), ids(&roles)));
+        assert_eq!(judge(states, ids).await, Judged { catalog: Fingerprint::of(&roles), verdict: ids(&roles) });
     }
 
     #[tokio::test]
     async fn a_folder_that_could_not_be_read_is_judged_on_the_built_ins() {
         let (_machine, states) = watch::channel(at(Folder::Unreadable { fault: FolderFault::NoAnswer }));
-        let built_ins = merge(&BTreeMap::new()).roles;
-        assert_eq!(judge(states, ids).await, Judged::Judged { catalog: Fingerprint::of(&built_ins), verdict: ids(&built_ins) });
+        assert_eq!(judge(states, ids).await, built_ins());
     }
 
     #[tokio::test]
@@ -88,22 +100,22 @@ mod tests {
         tokio::task::yield_now().await;
         assert!(!asked.is_finished(), "nothing to judge against yet");
         machine.send(at(known(&[("docs", DOCS)]))).unwrap();
-        let Judged::Judged { verdict, .. } = asked.await.unwrap() else { panic!("gone") };
-        assert!(verdict.contains(&"docs".to_string()));
+        assert!(asked.await.unwrap().verdict.contains(&"docs".to_string()));
     }
 
     #[tokio::test]
-    async fn a_catalog_gone_before_its_read_judges_nothing() {
+    async fn a_catalog_gone_before_its_read_is_judged_on_the_built_ins_the_page_is_told() {
         let (machine, states) = watch::channel(at(Folder::Unread));
         drop(machine);
-        assert_eq!(judge(states, ids).await, Judged::Gone);
+        assert_eq!(judge(states, ids).await, built_ins());
+        assert_eq!(built_ins().verdict, ids(&RoleCatalog::stopped(None).roles));
+        assert_eq!(without_catalog(ids), built_ins());
     }
 
     #[tokio::test]
     async fn a_catalog_gone_after_its_read_is_judged_as_it_was_last() {
         let (machine, states) = watch::channel(at(known(&[("docs", DOCS)])));
         drop(machine);
-        let Judged::Judged { verdict, .. } = judge(states, ids).await else { panic!("gone") };
-        assert!(verdict.contains(&"docs".to_string()));
+        assert!(judge(states, ids).await.verdict.contains(&"docs".to_string()));
     }
 }
