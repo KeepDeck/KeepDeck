@@ -19,11 +19,13 @@ const ws: Workspace = {
       name: "making",
       location: { kind: "provisioning", intent: { repo: "/repo", path: "/repo/wt3", branch: "kd/z", index: 3 } },
     },
+    // The workspace's root team, in its own folder: no worktree of its own.
+    { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
   ],
   panes: [
     { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "p2", agentType: "codex", autoTitle: "vitest --watch" },
-    { id: "p3", agentType: "kimi", name: "Named", autoTitle: "ignored" },
+    { id: "p2", agentType: "codex", team: { teamId: "team-r", role: "lead" }, autoTitle: "vitest --watch" },
+    { id: "p3", agentType: "kimi", team: { teamId: "team-r", role: "impl-1" }, name: "Named", autoTitle: "ignored" },
   ],
 };
 
@@ -36,13 +38,14 @@ describe("toWorkspaceSnapshot", () => {
       cwd: "/repo",
       panes: [
         { id: "p1", name: "p1", cwd: "/repo/wt", branch: "kd/x", agentType: "claude", team: "team-1" },
-        { id: "p2", name: "vitest --watch", agentType: "codex" },
-        { id: "p3", name: "Named", agentType: "kimi" },
+        { id: "p2", name: "vitest --watch", agentType: "codex", team: "team-r" },
+        { id: "p3", name: "Named", agentType: "kimi", team: "team-r" },
       ],
       teams: [
         { id: "team-1", name: "x", cwd: "/repo/wt", branch: "kd/x" },
         { id: "team-2", name: "empty", cwd: "/repo/wt2", branch: "kd/y" },
         { id: "team-3", name: "making", branch: "kd/z" },
+        { id: "team-r", name: "deck", cwd: "/repo" },
       ],
     });
   });

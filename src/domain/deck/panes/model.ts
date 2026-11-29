@@ -149,11 +149,12 @@ export interface Pane {
   idle?: PaneIdle;
   /** The recorded agent session this pane resumes on revive ([F7]/[F8]). */
   session?: PaneSession;
-  /** Which team this agent belongs to, and under what role. Durable: a team
-   * describes a piece of work in progress, and a deck restored tomorrow
-   * should come back with the same one. Absent = not in a team, which is
-   * every pane until somebody says otherwise. */
-  team?: PaneTeam;
+  /** Which team this agent belongs to, and under what role. Every agent is on
+   * a team — the workspace's root team when it runs in the workspace's own
+   * folder — so there is no pane without one: a deck that holds one is
+   * damaged. Durable: a team describes a piece of work in progress, and a
+   * deck restored tomorrow comes back with the same one. */
+  team: PaneTeam;
   /** Persisted keys this build doesn't know (written by a newer revision) —
    * carried verbatim so a save round-trip never strips them. */
   extras?: Record<string, unknown>;

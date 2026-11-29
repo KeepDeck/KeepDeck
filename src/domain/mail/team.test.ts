@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Workspace } from "../deck";
-import { resolveNamedPanes } from "../deck/teams/testSupport";
+import { resolveNamedPanes, type NamedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { resolveMailRecipient, resolveMailTarget, teamNameKey, teamOf } from "./team";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -8,11 +8,15 @@ import { present } from "@keepdeck/plugin-api/testing";
 const AGENTS = [{ id: "claude", label: "Claude" }];
 
 /** Membership spoken by name, the way a fixture says it; `workspace`
- * resolves it into the team the pane then holds by id. */
-const pane = (id: string, named?: { name: string; role: string }): Pane =>
-  ({ id, agentType: "claude", ...(named ? { named } : {}) }) as Pane;
+ * resolves it into the team the pane then holds by id — the root team for
+ * a pane that names none. */
+const pane = (id: string, named?: { name: string; role: string }): NamedPane => ({
+  id,
+  agentType: "claude",
+  ...(named ? { named } : {}),
+});
 
-const workspace = (panes: Pane[]): Workspace =>
+const workspace = (panes: NamedPane[]): Workspace =>
   resolveNamedPanes({
     id: "ws-1",
     instance: createWorkspaceInstance(),
@@ -128,9 +132,9 @@ describe("resolveMailTarget", () => {
 });
 
 describe("teamOf", () => {
-  it("reports null rather than dropping the field", () => {
+  it("names the team the pane is on — the workspace's root team like any other", () => {
     const ws = workspace([pane("pane-1"), pane("pane-2", { name: "api", role: "lead" })]);
-    expect(teamOf(ws, held(ws, "pane-1"))).toBeNull();
+    expect(teamOf(ws, held(ws, "pane-1"))).toEqual({ id: "root-ws-1", name: "web", role: "pane-1" });
     // The id is what a caller hands back to `team.add`; the name is what it
     // says out loud.
     expect(teamOf(ws, held(ws, "pane-2"))).toEqual({
@@ -152,13 +156,13 @@ describe("teamOf", () => {
 describe("resolveMailRecipient", () => {
   /** Another project: its teams keep ids of their own (`far-…`), since a
    * fixture's `team-N` restarts per workspace and the deck's never do. */
-  const other = (panes: Pane[]): Workspace => {
+  const other = (panes: NamedPane[]): Workspace => {
     const ws = resolveNamedPanes({ id: "ws-2", instance: createWorkspaceInstance(), name: "mocha", cwd: "/m", worktreeBaseDir: null, panes });
     const far = (id: string) => `far-${id}`;
     return {
       ...ws,
       teams: present(ws.teams, "the workspace's teams").map((t) => ({ ...t, id: far(t.id) })),
-      panes: ws.panes.map((p) => (p.team ? { ...p, team: { ...p.team, teamId: far(p.team.teamId) } } : p)),
+      panes: ws.panes.map((p) => ({ ...p, team: { ...p.team, teamId: far(p.team.teamId) } })),
     };
   };
 
@@ -178,13 +182,5 @@ describe("resolveMailRecipient", () => {
     expect(reached.ok && reached.value.id).toBe("pane-9");
     const byName = resolveMailRecipient([ws, far], ws, AGENTS, held(ws, "pane-1"), "lead@android");
     expect(byName).toEqual(resolveMailTarget(ws, AGENTS, held(ws, "pane-1"), "lead@android"));
-  });
-
-  it("refuses a sender on no team across workspaces, and names the refusal", () => {
-    const ws = workspace([pane("pane-7")]);
-    const far = other([pane("pane-9", { name: "android", role: "lead" })]);
-    const result = resolveMailRecipient([ws, far], ws, AGENTS, held(ws, "pane-7"), `lead@${present(far.teams, "the far workspace's teams")[0].id}`);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("on no team");
   });
 });

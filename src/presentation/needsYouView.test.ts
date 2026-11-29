@@ -31,8 +31,6 @@ const LOOSE: Workspace = {
   panes: [
     { id: "p5", agentType: "claude", name: "scout", team: { teamId: "t-b", role: "lead" } },
     { id: "p6", agentType: "claude", idle: { reason: "suspended", at: "x" }, team: { teamId: "t-b", role: "impl-1" } },
-    // Legacy: a pane outside every team has no card to be reached from.
-    { id: "p7", agentType: "claude" },
   ],
 };
 
@@ -55,8 +53,8 @@ describe("needsYouRows", () => {
     expect(found.map((r) => r.paneId)).toEqual(["p4", "p2", "p3", "p1"]);
   });
 
-  it("skips an idle pane whatever its last activity said, and a pane outside every team", () => {
-    expect(rows({ p6: waiting(3), p7: failed(2) })).toEqual([]);
+  it("skips an idle pane whatever its last activity said", () => {
+    expect(rows({ p6: waiting(3) })).toEqual([]);
   });
 
   it("names the agent, where it is, why and for how long", () => {

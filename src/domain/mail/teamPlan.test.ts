@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SENDABLE_KINDS } from "./message";
 import { awaitsAnswer, sendRefusal, WHEN_MAIL_LANDS } from "./policy";
 import type { Pane, Team, Workspace } from "../deck";
-import { resolveNamedPanes } from "../deck/teams/testSupport";
+import { resolveNamedPanes, type NamedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { roleById } from "./roles";
 import {
@@ -15,10 +15,13 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 /** Membership spoken by name, the way the dialog says it; `workspace`
  * resolves it into the team the pane then holds by id. */
-const pane = (id: string, named?: { name: string; role: string }): Pane =>
-  ({ id, agentType: "claude", ...(named ? { named } : {}) }) as Pane;
+const pane = (id: string, named?: { name: string; role: string }): NamedPane => ({
+  id,
+  agentType: "claude",
+  ...(named ? { named } : {}),
+});
 
-const workspace = (panes: Pane[]): Workspace =>
+const workspace = (panes: NamedPane[]): Workspace =>
   resolveNamedPanes({
     id: "ws-1",
     instance: createWorkspaceInstance(),
@@ -275,7 +278,7 @@ describe("teamNamesIn", () => {
   });
 
   it("answers with nothing for a workspace running none", () => {
-    expect(teamNamesIn(workspace([pane("pane-1")]))).toEqual([]);
+    expect(teamNamesIn(workspace([]))).toEqual([]);
   });
 });
 

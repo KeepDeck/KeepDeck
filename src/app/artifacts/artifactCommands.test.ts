@@ -27,12 +27,15 @@ const ws = (panes: Workspace["panes"]): Workspace => ({
   name: "KeepDeck",
   cwd: "/repo",
   worktreeBaseDir: null,
+  teams: [{ id: "team-r", name: "KeepDeck", location: { kind: "attached", cwd: "/repo" } }],
   panes,
 });
 
+/** An agent on the workspace's root team, unless the case seats it. */
 const pane = (over: Partial<Workspace["panes"][number]> = {}) => ({
   id: "pane-1",
   agentType: "claude",
+  team: { teamId: "team-r", role: "lead" },
   title: "support 1",
   ...over,
 });
@@ -131,7 +134,7 @@ describe("registerArtifactCommands", () => {
     expect(artifactPublish).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: "ws-1",
-        team: null,
+        team: "team-r",
         pane: "pane-1",
         cwd: "/repo",
         slug: "auth-flow",
@@ -320,7 +323,7 @@ describe("registerArtifactCommands", () => {
     // The agent's pane rides beside the workspace, for the store's gate.
     expect(artifactDelete).toHaveBeenCalledWith({
       workspaceId: "ws-1",
-      team: null,
+      team: "team-r",
       pane: "pane-1",
       slug: "x",
     });

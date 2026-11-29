@@ -13,7 +13,6 @@ import {
   type WorkspaceArchived,
 } from "./workspaces";
 import {
-  findTeam,
   placementFromFields,
   placementToFields,
   teamIdsAreUnique,
@@ -130,14 +129,7 @@ export function serializeDeck(
             };
           }),
         }),
-      panes: ws.panes
-        .map((p) => {
-          // Membership goes to disk by ID. A pane whose id names no team
-          // here is written as on no team: a membership nobody can resolve
-          // is not one worth keeping, and the reader would drop it anyway.
-          const team =
-            p.team !== undefined && findTeam(ws, p.team.teamId) ? p.team : undefined;
-          return {
+      panes: ws.panes.map((p) => ({
           ...p.extras,
           id: p.id,
           agentType: p.agentType,
@@ -148,18 +140,16 @@ export function serializeDeck(
           ...(p.location !== undefined && { remoteEndpoint: p.location.endpoint }),
           ...(p.name !== undefined && { name: p.name }),
           ...(p.autoTitle !== undefined && { autoTitle: p.autoTitle }),
-          // A team describes a piece of work in progress, so it outlives a
-          // restart: a deck that came back with everyone anonymous would
-          // have silently disbanded a team nobody dismissed, and the roles
-          // teammates address each other by would be gone with it.
-          ...(team !== undefined && { team }),
+          // Membership goes to disk by ID, always: every agent is on a team,
+          // and the reader takes a pane without one as damage. A team
+          // describes a piece of work in progress, so it outlives a restart.
+          team: p.team,
           ...(p.session !== undefined && { session: p.session }),
           // Sparse, and only the durable reason: `waking`/`parked` describe
           // a launch, so writing them would make every ordinary restart look
           // like a deliberate suspend on the NEXT one.
           ...(paneIdleIsDurable(p.idle) && { idle: p.idle }),
-          };
-        }),
+        })),
       };
     }),
   };
@@ -411,7 +401,7 @@ function readWorkspace(value: unknown): Workspace | null {
   if (value.teams !== undefined && !Array.isArray(value.teams)) return null;
 
   // Teams first: a pane's membership names one by id, and an id that names
-  // no team here reads as no membership.
+  // no team here is damage.
   const teams: Team[] = [];
   const teamIds = new Set<string>();
   for (const t of value.teams ?? []) {
@@ -429,13 +419,11 @@ function readWorkspace(value: unknown): Workspace | null {
   }
   // Every creation path clamps a TEAM to MAX_PANES and the grid renderer
   // throws past it — the grid is the team's. An oversized (hand-edited)
-  // roster, or an oversized pool of panes on no team, is an unusable
-  // document, so it quarantines like any other malformed shape instead of
-  // blanking the app on every launch.
+  // roster is an unusable document, so it quarantines like any other
+  // malformed shape instead of blanking the app on every launch.
   const rosterSizes = new Map<string, number>();
   for (const pane of panes) {
-    const key = pane.team?.teamId ?? "";
-    rosterSizes.set(key, (rosterSizes.get(key) ?? 0) + 1);
+    rosterSizes.set(pane.team.teamId, (rosterSizes.get(pane.team.teamId) ?? 0) + 1);
   }
   for (const size of rosterSizes.values()) {
     if (size > MAX_PANES) return null;
@@ -526,7 +514,7 @@ function readTeam(value: unknown): Team | null {
 function readPane(
   value: unknown,
   /** The ids of the workspace's teams: a membership naming any other id is
-   * read as no membership, never as a member of nothing. */
+   * damage. */
   teamIds: ReadonlySet<string>,
 ): Pane | null {
   if (!isJsonRecord(value)) return null;
@@ -539,7 +527,17 @@ function readPane(
   // pane that names no agent at all is not one this reader can run: the
   // ladder gave every stored pane its agent (v14), so it was written so.
   if (typeof value.agentType !== "string" || !value.agentType) return null;
-  const pane: Pane = { id: value.id, agentType: value.agentType, idle: readIdle(value.idle) };
+  // Every agent is on a team (v11 seated every stored pane on one, and no
+  // path since writes one off it), so a membership is required, and it is
+  // whole: an id this workspace holds and a role that is not blank. A pane
+  // with no team, one whose team is not here, or one with no role is not one
+  // this deck could have written — the document is damaged. The role is
+  // trimmed on the way in, as planTeam trims on the way out.
+  const team = value.team;
+  if (!isJsonRecord(team) || typeof team.teamId !== "string" || typeof team.role !== "string") return null;
+  const role = team.role.trim();
+  if (!teamIds.has(team.teamId) || !role) return null;
+  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role }, idle: readIdle(value.idle) };
   // Strictly `true` — any other value degrades to the safe default (off),
   // matching the sparse write above.
   if (value.yolo === true) pane.yolo = true;
@@ -553,17 +551,6 @@ function readPane(
   }
   if (typeof value.name === "string") pane.name = value.name;
   if (typeof value.autoTitle === "string") pane.autoTitle = value.autoTitle;
-  // BOTH halves or neither: a role with no team cannot be addressed and a
-  // team with no role gives its holder no name, so a half-written entry is
-  // read as no membership rather than as a member nobody can reach — and so
-  // is an id that names no team this workspace holds. The role is trimmed
-  // on the way in, as planTeam trims on the way out, and a role that is only
-  // space is no role.
-  const team = value.team;
-  if (isJsonRecord(team) && typeof team.teamId === "string" && typeof team.role === "string") {
-    const role = team.role.trim();
-    if (teamIds.has(team.teamId) && role) pane.team = { teamId: team.teamId, role };
-  }
   const session = value.session;
   if (
     isJsonRecord(session) &&

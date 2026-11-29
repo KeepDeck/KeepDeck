@@ -65,7 +65,8 @@ pub enum TeamAtFacts {
 #[ts(export, export_to = "lifecycle/")]
 pub struct PaneFacts {
     pub id: PaneId,
-    pub team: Option<TeamId>,
+    /// Every agent is on a team: the deck holds no pane without one.
+    pub team: TeamId,
     /// A remote pane runs on an endpoint, in no folder of ours.
     pub remote: bool,
     pub suspended: bool,
@@ -111,7 +112,7 @@ pub struct Team {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
     pub workspace: WorkspaceId,
-    pub team: Option<TeamId>,
+    pub team: TeamId,
     pub remote: bool,
     pub suspended: bool,
 }
@@ -163,20 +164,17 @@ impl World {
         }
     }
 
-    /// The folder a pane runs in; none for a remote pane.
+    /// The folder a pane runs in — its team's; none for a remote pane.
     pub fn pane_cwd(&self, pane: &PaneId) -> Option<Dir> {
         let pane = self.panes.get(pane)?;
         if pane.remote {
             return None;
         }
-        match &pane.team {
-            Some(team) => self.team_cwd(team),
-            None => self.workspaces.get(&pane.workspace).map(|ws| ws.cwd.clone()),
-        }
+        self.team_cwd(&pane.team)
     }
 
     pub fn members(&self, team: &TeamId) -> Vec<PaneId> {
-        self.panes.iter().filter(|(_, pane)| pane.team.as_ref() == Some(team)).map(|(&id, _)| id).collect()
+        self.panes.iter().filter(|(_, pane)| &pane.team == team).map(|(&id, _)| id).collect()
     }
 
     pub fn teams_of(&self, workspace: &WorkspaceId) -> Vec<TeamId> {
@@ -219,9 +217,9 @@ mod tests {
                     },
                 ],
                 panes: vec![
-                    PaneFacts { id: PaneId(4), team: Some(TeamId("team-1".into())), remote: false, suspended: false },
-                    PaneFacts { id: PaneId(9), team: Some(TeamId("team-2".into())), remote: false, suspended: true },
-                    PaneFacts { id: PaneId(2), team: None, remote: true, suspended: false },
+                    PaneFacts { id: PaneId(4), team: TeamId("team-1".into()), remote: false, suspended: false },
+                    PaneFacts { id: PaneId(9), team: TeamId("team-2".into()), remote: false, suspended: true },
+                    PaneFacts { id: PaneId(2), team: TeamId("team-1".into()), remote: true, suspended: false },
                 ],
             }],
         }
@@ -232,8 +230,8 @@ mod tests {
         let world = World::from_facts(&facts());
         assert_eq!(world.pane_cwd(&PaneId(4)), Some(Dir::new("/wt/kd-app-1")));
         assert_eq!(world.pane_cwd(&PaneId(9)), Some(Dir::new("/repo")), "an unplaced team runs in the root");
-        assert_eq!(world.pane_cwd(&PaneId(2)), None, "a remote pane is in no folder of ours");
-        assert_eq!(world.members(&TeamId("team-1".into())), [PaneId(4)]);
+        assert_eq!(world.pane_cwd(&PaneId(2)), None, "a remote pane is in no folder of ours, even on a team with one");
+        assert_eq!(world.members(&TeamId("team-1".into())), [PaneId(2), PaneId(4)]);
     }
 
     #[test]

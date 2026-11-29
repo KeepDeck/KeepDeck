@@ -507,7 +507,7 @@ describe("deckReducer selection", () => {
     const full = Array.from({ length: 16 }, (_, i) => `a-${i}`);
     const next = deckReducer(
       state({ workspaces: [ws("a", full)], activeId: "a" }),
-      { type: "addAgentPane", id: "a", pane: { id: "overflow", agentType: "claude" } },
+      { type: "addAgentPane", id: "a", pane: { id: "overflow", agentType: "claude", team: { teamId: "team-a", role: "overflow" } } },
     );
     expect(next.workspaces[0].panes).toHaveLength(17);
   });
@@ -519,7 +519,7 @@ describe("deckReducer pane naming", () => {
       state({ workspaces: [ws("a", ["a-1"])], activeId: "a" }),
       { type: "renamePane", wsId: "a", paneId: "a-1", name: "Build" },
     );
-    expect(next.workspaces[0].panes[0]).toEqual({ id: "a-1", agentType: "claude", name: "Build" });
+    expect(next.workspaces[0].panes[0]).toEqual({ id: "a-1", agentType: "claude", team: { teamId: "team-a", role: "a-1" }, name: "Build" });
   });
 
   it("setPaneAutoTitle sets the auto title", () => {
@@ -527,7 +527,7 @@ describe("deckReducer pane naming", () => {
       state({ workspaces: [ws("a", ["a-1"])], activeId: "a" }),
       { type: "setPaneAutoTitle", wsId: "a", paneId: "a-1", title: "~/x" },
     );
-    expect(next.workspaces[0].panes[0]).toEqual({ id: "a-1", agentType: "claude", autoTitle: "~/x" });
+    expect(next.workspaces[0].panes[0]).toEqual({ id: "a-1", agentType: "claude", team: { teamId: "team-a", role: "a-1" }, autoTitle: "~/x" });
   });
 
   it("setPaneAutoTitle returns the SAME state when the title is unchanged", () => {
@@ -539,7 +539,8 @@ describe("deckReducer pane naming", () => {
           name: "a",
           cwd: "/tmp",
           worktreeBaseDir: null,
-          panes: [{ id: "a-1", agentType: "claude", autoTitle: "same" }],
+          teams: [team("team-a")],
+          panes: [{ id: "a-1", agentType: "claude", team: { teamId: "team-a", role: "a-1" }, autoTitle: "same" }],
         },
       ],
       activeId: "a",

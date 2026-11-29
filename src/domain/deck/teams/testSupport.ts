@@ -12,36 +12,46 @@
 import type { Pane } from "../panes/model";
 import type { Workspace } from "../workspaces";
 import { findTeamByName, teamIdsOf } from "./collection";
-import type { Team, TeamAssignment } from "./model";
-import { mapWorkspaceTeams, setMembership } from "./transforms";
+import type { Team } from "./model";
 
-/** A pane as a fixture spells it: membership by name, resolved later. */
-export type NamedPane = Pane & { named?: TeamAssignment };
+/** A pane as a fixture spells it: membership by name, resolved later — or
+ * none, for a pane on the workspace's root team. */
+export type NamedPane = SeatedPane & { named?: { name: string; role: string } };
 
 /** The workspace with every `named` membership applied in pane order and
- * the fixture-only field stripped — the shape the deck actually holds. */
-export function resolveNamedPanes(ws: Workspace): Workspace {
-  const memberships: [string, TeamAssignment][] = [];
-  const panes = ws.panes.map((pane) => {
-    const { named, ...rest } = pane as NamedPane;
-    if (named) memberships.push([pane.id, named]);
-    return rest as Pane;
-  });
-  let list: Workspace[] = [{ ...ws, panes }];
-  for (const [paneId, assignment] of memberships) {
-    let team = findTeamByName(list[0], assignment.name);
+ * the fixture-only field stripped — the shape the deck actually holds; a
+ * pane that names none sits on the root team (`seatOnRoot`). */
+export function resolveNamedPanes(ws: Omit<Workspace, "panes"> & { panes: readonly NamedPane[] }): Workspace {
+  const teams = [...(ws.teams ?? [])];
+  const panes = ws.panes.map(({ named, ...pane }): SeatedPane => {
+    if (!named) return pane;
+    let team = findTeamByName({ teams }, named.name);
     if (!team) {
-      const minted: Team = {
-        id: testTeamId(teamIdsOf(list)),
-        name: assignment.name,
-        location: { kind: "attached", cwd: ws.cwd },
-      };
-      list = mapWorkspaceTeams(list, ws.id, (teams) => [...teams, minted]);
-      team = minted;
+      team = { id: testTeamId(teamIdsOf([{ teams }])), name: named.name, location: { kind: "attached", cwd: ws.cwd } };
+      teams.push(team);
     }
-    list = setMembership(list, ws.id, paneId, { teamId: team.id, role: assignment.role });
-  }
-  return list[0];
+    return { ...pane, team: { teamId: team.id, role: named.role } };
+  });
+  return seatOnRoot({ ...ws, ...(teams.length > 0 && { teams }), panes });
+}
+
+/** A pane as a fixture spells it: a seat of its own, or none to mean its
+ * workspace's root team. */
+export type SeatedPane = Omit<Pane, "team"> & Partial<Pick<Pane, "team">>;
+
+/** The fixture's workspace in the shape every deck holds — every agent on a
+ * team: a pane that names no seat sits on the workspace's root team,
+ * `root-<id>` in its own folder, under the pane's own id. The root team is
+ * added only when a pane needs it, so a case that counts teams counts its
+ * own. */
+export function seatOnRoot(ws: Omit<Workspace, "panes"> & { panes: readonly SeatedPane[] }): Workspace {
+  const root: Team = { id: `root-${ws.id}`, name: ws.name, location: { kind: "attached", cwd: ws.cwd } };
+  const unseated = ws.panes.some((pane) => pane.team === undefined);
+  return {
+    ...ws,
+    ...(unseated && { teams: [root, ...(ws.teams ?? [])] }),
+    panes: ws.panes.map((pane) => ({ ...pane, team: pane.team ?? { teamId: root.id, role: pane.id } })),
+  };
 }
 
 /** A predictable team id for tests: the first `team-N` the deck does not

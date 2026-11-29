@@ -35,6 +35,7 @@ const state: DeckState = {
           name: "auth",
           location: { kind: "attached", cwd: "/repo/wt-3", branch: "kd/ws/3" },
         },
+        { id: "team-r", name: "KeepDeck", location: { kind: "attached", cwd: "/repo" } },
       ],
       panes: [
         {
@@ -47,6 +48,7 @@ const state: DeckState = {
         {
           id: "pane-7",
           agentType: "codex",
+          team: { teamId: "team-r", role: "lead" },
           location: { kind: "remote", endpoint: "ws://vps:4500" },
         },
       ],
@@ -104,6 +106,7 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
             ...own.map((location, i) => ({
               id: `pane-own-${i}`,
               agentType: "claude",
+              team: { teamId: "team-0", role: `own-${i}` },
               ...(location !== undefined && { location }),
             })),
           ],
@@ -186,7 +189,8 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
           name: "a",
           cwd: "/r",
           worktreeBaseDir: null,
-          panes: [{ id: "pane-1", agentType: "claude" }],
+          teams: [{ id: "team-r", name: "a", location: { kind: "attached", cwd: "/r" } }],
+          panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-r", role: "lead" } }],
         },
       ],
       activeId: "ws-1",
@@ -339,9 +343,10 @@ describe("pane YOLO mode across a restart", () => {
         name: "a",
         cwd: "/r",
         worktreeBaseDir: null,
+        teams: [{ id: "team-r", name: "a", location: { kind: "attached", cwd: "/r" } }],
         panes: [
-          { id: "pane-1", agentType: "claude", yolo: true },
-          { id: "pane-2", agentType: "claude" },
+          { id: "pane-1", agentType: "claude", team: { teamId: "team-r", role: "lead" }, yolo: true },
+          { id: "pane-2", agentType: "claude", team: { teamId: "team-r", role: "impl-1" } },
         ],
       },
     ],
@@ -378,7 +383,7 @@ describe("team membership across a restart", () => {
         worktreeBaseDir: null,
         panes: [
           { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "claude" },
+          { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
         ],
         teams: [{ id: "team-1", name: "api" }],
       },
@@ -393,9 +398,9 @@ describe("team membership across a restart", () => {
     // disbanded a team the user never disbanded — and taken the roles
     // teammates address each other by with it.
     const restored = okDeck(serializeDeck(teamState)).state.workspaces[0];
-    const [member, outsider] = restored.panes;
-    expect(member.team).toEqual({ teamId: "team-1", role: "lead" });
-    expect(outsider.team).toBeUndefined();
+    const [lead, impl] = restored.panes;
+    expect(lead.team).toEqual({ teamId: "team-1", role: "lead" });
+    expect(impl.team).toEqual({ teamId: "team-1", role: "impl-1" });
     expect(restored.teams).toEqual([{ id: "team-1", name: "api" }]);
   });
 
@@ -403,7 +408,7 @@ describe("team membership across a restart", () => {
     const json = serializeDeck(teamState);
     expect(json).toContain('"teams":[{"id":"team-1","name":"api"}]');
     expect(json).toContain('"team":{"teamId":"team-1","role":"lead"}');
-    expect(json.match(/"team"/g)).toHaveLength(1);
+    expect(json.match(/"team"/g)).toHaveLength(2);
     // Round-trips byte for byte: the reader's field order is the writer's.
     expect(serializeDeck(okDeck(json).state)).toBe(json);
   });
@@ -496,10 +501,10 @@ describe("team membership across a restart", () => {
     expect(hydrateDeck(oneOver).kind).toBe("corrupt");
   });
 
-  it("a membership naming another workspace's team is no membership here", () => {
+  it("a membership naming another workspace's team makes the deck damaged", () => {
     // A team never spans workspaces: an id the OTHER workspace holds is a
-    // dangling id in this one, read as none rather than as a cross-workspace
-    // member nobody could address.
+    // dangling id in this one — no deck writes that, so the file is not one
+    // this deck wrote, and it is set aside whole.
     const json = serializeDeck({
       ...teamState,
       workspaces: [
@@ -512,14 +517,13 @@ describe("team membership across a restart", () => {
         },
       ],
     }).replace('"pane-9","agentType":"claude","team":{"teamId":"team-2"', '"pane-9","agentType":"claude","team":{"teamId":"team-1"');
-    const [, second] = okDeck(json).state.workspaces;
-    expect(second.panes[0].team).toBeUndefined();
+    expect(hydrateDeck(json).kind).toBe("corrupt");
   });
 
-  it("drops a membership whose id names no team here", () => {
-    // A pane pointing at a team the workspace does not hold is on no team
-    // to anyone reading it; writing the dangling id would make the next
-    // launch invent a member of nothing.
+  it("writes every membership as the deck holds it — a dangling one is caught where it is read", () => {
+    // The writer keeps no fallback that would quietly take a pane off its
+    // team: a membership nobody can resolve is damage, and the reader is
+    // where damage is told apart.
     const json = serializeDeck({
       ...teamState,
       workspaces: [
@@ -529,27 +533,34 @@ describe("team membership across a restart", () => {
         },
       ],
     });
-    expect(json).not.toContain('"team"');
+    expect(json).toContain('"team":{"teamId":"team-9","role":"lead"}');
+    expect(hydrateDeck(json).kind).toBe("corrupt");
   });
 
-  it("reads a half-written entry as no membership at all", () => {
-    // A role with no team cannot be addressed, and a team with no role
-    // gives its holder no name — either way the pane is better off plainly
-    // outside than present-but-unreachable.
+  it("takes a pane with no team, or with half of one, as damage — every agent is on a team", () => {
+    // v11 seated every stored pane on a team and nothing since writes one
+    // off it, so a pane without a whole membership is not one this deck
+    // wrote: the file is set aside, as for any other malformed shape.
     for (const broken of [
       '{"teamId":"team-1"}',
       '{"role":"lead"}',
-      // An id that names no team here is a member of nothing — no member.
+      // An id that names no team here is a member of nothing.
       '{"teamId":"team-9","role":"lead"}',
-      // Only space is no role: both halves or neither.
+      // Only space is no role.
       '{"teamId":"team-1","role":" "}',
+      "null",
     ]) {
       const json = serializeDeck(teamState).replace(
         '{"teamId":"team-1","role":"lead"}',
         broken,
       );
-      expect(okDeck(json).state.workspaces[0].panes[0].team).toBeUndefined();
+      expect(hydrateDeck(json).kind, broken).toBe("corrupt");
     }
+    const doc = JSON.parse(serializeDeck(teamState));
+    delete doc.workspaces[0].panes[0].team;
+    expect(hydrateDeck(JSON.stringify(doc)).kind).toBe("corrupt");
+    // The same deck whole reads, so it is the membership that set it aside.
+    expect(hydrateDeck(serializeDeck(teamState)).kind).toBe("ok");
   });
 
   it("trims a hand-edited name and role on the way in, and saves them trimmed", () => {
@@ -656,13 +667,15 @@ describe("pane remote endpoint across a restart", () => {
         name: "a",
         cwd: "/r",
         worktreeBaseDir: null,
+        teams: [{ id: "team-r", name: "a", location: { kind: "attached", cwd: "/r" } }],
         panes: [
           {
             id: "pane-1",
             agentType: "codex",
+            team: { teamId: "team-r", role: "lead" },
             location: { kind: "remote", endpoint: "ws://vps:4500" },
           },
-          { id: "pane-2", agentType: "claude" },
+          { id: "pane-2", agentType: "claude", team: { teamId: "team-r", role: "impl-1" } },
         ],
       },
     ],
@@ -787,11 +800,22 @@ describe("hydrateDeck — unusable input", () => {
     }
   });
 
-  const deckOf = (version: number, panes: unknown[]) =>
+  /** A document of `version` whose panes sit on its root team, as every
+   * build from v11 on wrote them. */
+  const deckOf = (version: number, panes: Record<string, unknown>[]) =>
     JSON.stringify({
       version,
       activeId: "ws-1",
-      workspaces: [{ id: "ws-1", name: "x", cwd: "/x", worktreeBaseDir: null, panes }],
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "x",
+          cwd: "/x",
+          worktreeBaseDir: null,
+          teams: [{ id: "team-r", name: "x", cwd: "/x" }],
+          panes: panes.map((pane, i) => ({ team: { teamId: "team-r", role: `r${i}` }, ...pane })),
+        },
+      ],
     });
 
   it("restores a pane an older build wrote without an agent as the one it meant", () => {
@@ -922,7 +946,10 @@ describe("a workspace's view, inside it (v12)", () => {
       "ws-1": { select: "pane-ws-1-a" },
       "ws-2": { teamOpen: "team-ws-2", focus: ["pane-ws-2-b"] },
     });
-    const solo = okDeck(doc([{ ...ws("ws-1", { focus: ["pane-ws-1-a"] }), panes: [{ id: "pane-ws-1-a", agentType: "claude" }], teams: undefined }]));
+    // A spotlight on a team of one never maximizes, so it is read as none.
+    const solo = okDeck(
+      doc([{ ...ws("ws-1", { focus: ["pane-ws-1-a"] }), panes: [{ id: "pane-ws-1-a", agentType: "claude", team: { teamId: "team-ws-1", role: "lead" } }] }]),
+    );
     expect(solo.state.viewByWs).toEqual({});
   });
 
@@ -1154,7 +1181,8 @@ describe("workspace plugin slots round-trip", () => {
             nested: { branches: ["main", "dev"], count: 2 },
           },
         },
-        panes: [{ id: "pane-1", agentType: "claude" }],
+        teams: [{ id: "team-r", name: "app", location: { kind: "attached", cwd: "/repo" } }],
+        panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-r", role: "lead" } }],
       },
     ],
     activeId: "ws-1",
@@ -1349,7 +1377,8 @@ describe("deck v5 — Workspace.run retirement", () => {
           cwd: "/repo",
           worktreeBaseDir: null,
           setup: "pnpm i",
-          panes: [{ id: "pane-1", agentType: "claude" }],
+          teams: [{ id: "team-a", name: "app", cwd: "/repo" }],
+          panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-a", role: "lead" } }],
         },
         {
           id: "ws-2",
@@ -1357,7 +1386,8 @@ describe("deck v5 — Workspace.run retirement", () => {
           cwd: "/site",
           worktreeBaseDir: null,
           setup: 42,
-          panes: [{ id: "pane-2", agentType: "claude" }],
+          teams: [{ id: "team-s", name: "site", cwd: "/site" }],
+          panes: [{ id: "pane-2", agentType: "claude", team: { teamId: "team-s", role: "lead" } }],
         },
       ],
     };
@@ -1520,10 +1550,11 @@ describe("the launch policy never reaches disk", () => {
     // `parked` says what THIS launch decided, not what is true of the pane.
     // Writing it would make the decision durable, and turning the setting off
     // could never bring the pane back.
+    const seat = { teamId: "team-r", role: "lead" };
     const restored = deckWith([
-      { id: "pane-1", agentType: "claude", idle: { reason: "waking", origin: "restore" } },
+      { id: "pane-1", agentType: "claude", team: seat, idle: { reason: "waking", origin: "restore" } },
     ]);
-    const parked = deckWith([{ id: "pane-1", agentType: "claude", idle: { reason: "parked" } }]);
+    const parked = deckWith([{ id: "pane-1", agentType: "claude", team: seat, idle: { reason: "parked" } }]);
     expect(serializeDeck(parked)).toBe(serializeDeck(restored));
   });
 });
@@ -1539,6 +1570,7 @@ describe("what reaches disk is decided by the REASON, not by the stamp", () => {
           {
             id: "pane-3",
             agentType: "claude",
+            team: { teamId: "team-1", role: "lead" },
             idle: {
               reason: "waking",
               origin: "manual",
@@ -1578,7 +1610,12 @@ describe("the retired rail expansion map", () => {
 });
 
 describe("deckImmediateKey", () => {
-  const pane = (over: Partial<Pane> = {}): Pane => ({ id: "pane-1", agentType: "claude", ...over });
+  const pane = (over: Partial<Pane> = {}): Pane => ({
+    id: "pane-1",
+    agentType: "claude",
+    team: { teamId: "team-r", role: "lead" },
+    ...over,
+  });
   const deckOf = (panes: Pane[], over: Partial<DeckState["workspaces"][number]> = {}) => ({
     workspaces: [
       {
@@ -1587,6 +1624,7 @@ describe("deckImmediateKey", () => {
         name: "keepdeck",
         cwd: "/repo",
         worktreeBaseDir: null,
+        teams: [{ id: "team-r", name: "keepdeck", location: { kind: "attached" as const, cwd: "/repo" } }],
         panes,
         ...over,
       },

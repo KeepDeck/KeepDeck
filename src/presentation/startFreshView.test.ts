@@ -5,15 +5,15 @@ import { roleChoiceView } from "./roleChoiceView";
 import { startFreshPick, startFreshRoles } from "./startFreshView";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const pane = (id: string, teamId: string, role?: string): Pane => ({
+const pane = (id: string, teamId: string, role: string): Pane => ({
   id,
   agentType: "claude",
-  ...(role ? { team: { teamId, role } } : {}),
+  team: { teamId, role },
 });
 
 /** A pane blocked on a lost worktree team, and — when `rootRoles` is given
  * — a team on the workspace root holding those roles. */
-const deck = (role: string | undefined, rootRoles?: string[]): Workspace => ({
+const deck = (role: string, rootRoles?: string[]): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "ws",
@@ -42,7 +42,6 @@ describe("startFreshRoles — what the folder-gone card asks before the move", (
 
   it("offers a team the move would mint a lead or a peer — a working role alone is no team", () => {
     expect(offered(deck("impl-1"))).toEqual(["lead", "peer"]);
-    expect(offered(deck(undefined))).toEqual(["lead", "peer"]);
   });
 });
 

@@ -489,7 +489,7 @@ impl World {
 
 fn facts(rng: &mut Rng) -> DeckFacts {
     let panes = (1..=4u64)
-        .map(|n| PaneFacts { id: PaneId(n), team: if n < 4 { Some(team(1 + n % 2)) } else { None }, remote: n == 3, suspended: rng.chance(20) })
+        .map(|n| PaneFacts { id: PaneId(n), team: team(1 + n % 2), remote: n == 3, suspended: rng.chance(20) })
         .collect();
     let second = if rng.chance(30) { TeamAtFacts::Provisioning { path: dir("/repo/wt/w-2"), branch: None } } else { TeamAtFacts::Unplaced };
     DeckFacts {
@@ -609,7 +609,7 @@ fn booted() -> World {
             archived: false,
             archiving: false,
             teams: vec![TeamFacts { id: team(1), at: TeamAtFacts::Attached { cwd: dir("/repo/wt/w-1"), branch: Some("kd/w/1".into()) } }],
-            panes: vec![PaneFacts { id: PaneId(1), team: Some(team(1)), remote: false, suspended: false }],
+            panes: vec![PaneFacts { id: PaneId(1), team: team(1), remote: false, suspended: false }],
             repo: Some(dir("/repo/.git")),
         }],
     };

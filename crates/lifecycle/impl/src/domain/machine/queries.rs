@@ -182,7 +182,7 @@ pub fn preview(state: &State, intent: &Intent) -> Preview {
             if refusal == Some(Refusal::NotFound) {
                 return empty(refusal);
             }
-            let team = state.world.panes.get(pane).and_then(|row| row.team.clone());
+            let team = state.world.panes.get(pane).map(|row| row.team.clone());
             let last_of = team.filter(|team| state.world.members(team) == [*pane]).map(|team| {
                 let disband = Intent::Disband { workspace: workspace.clone(), team: team.clone(), consent: Default::default() };
                 (team, Box::new(preview(state, &disband)))
@@ -327,7 +327,7 @@ mod tests {
     /// /wt/shared, each with one pane; team-r in the root with pane 4.
     fn booted() -> State {
         let attached = |cwd: &str, branch: Option<&str>| TeamAtFacts::Attached { cwd: Dir::new(cwd), branch: branch.map(str::to_owned) };
-        let pane = |n: u64, name: &str| PaneFacts { id: PaneId(n), team: Some(team(name)), remote: false, suspended: false };
+        let pane = |n: u64, name: &str| PaneFacts { id: PaneId(n), team: team(name), remote: false, suspended: false };
         let deck = DeckFacts {
             workspaces: vec![WorkspaceFacts {
                 id: ws(),

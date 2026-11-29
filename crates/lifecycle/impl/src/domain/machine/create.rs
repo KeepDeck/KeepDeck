@@ -154,7 +154,7 @@ impl Seat {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Relocate {
     pub pane: PaneId,
-    pub from: Option<TeamId>,
+    pub from: TeamId,
     pub to: TeamId,
     pub new_root: bool,
     #[serde(default)]
@@ -162,7 +162,7 @@ pub struct Relocate {
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: Option<TeamId>, to: TeamId, new_root: bool, role: Option<String>) -> Relocate {
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>) -> Relocate {
         Relocate { pane, from, to, new_root, role }
     }
 }
@@ -303,7 +303,7 @@ pub fn touched_teams(op: &Op) -> Vec<TeamId> {
     match &op.kind {
         Kind::Seat(seat) => vec![seat.team.clone()],
         Kind::Fork(fork) => fork.team.iter().cloned().collect(),
-        Kind::Relocate(relocate) => relocate.from.iter().cloned().chain([relocate.to.clone()]).collect(),
+        Kind::Relocate(relocate) => vec![relocate.from.clone(), relocate.to.clone()],
         _ => Vec::new(),
     }
 }
@@ -751,7 +751,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
             answer_op(op, fx, Answer::Accepted { op: id, minted });
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
             for member in &create.members {
-                state.world.panes.insert(member.pane, Pane { workspace: workspace.clone(), team: Some(create.team.clone()), remote: false, suspended: false });
+                state.world.panes.insert(member.pane, Pane { workspace: workspace.clone(), team: create.team.clone(), remote: false, suspended: false });
             }
             let op = state.ops.get_mut(&id).expect("the op");
             let Kind::Create(create) = &mut op.kind else { return };
@@ -924,7 +924,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
-                state.world.panes.insert(seat.pane, Pane { workspace, team: Some(seat.team.clone()), remote: false, suspended: false });
+                state.world.panes.insert(seat.pane, Pane { workspace, team: seat.team.clone(), remote: false, suspended: false });
             }
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);
@@ -965,7 +965,7 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                     state.world.teams.insert(relocate.to.clone(), Team { workspace: workspace.clone(), at: TeamAt::Attached { cwd, branch: None } });
                 }
                 if let Some(row) = state.world.panes.get_mut(&relocate.pane) {
-                    row.team = Some(relocate.to.clone());
+                    row.team = relocate.to.clone();
                 }
             }
             if state.ops[&id].all_settled(saved) {
@@ -1245,7 +1245,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
                 state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-                state.world.panes.insert(pane, Pane { workspace, team: Some(create.team.clone()), remote: false, suspended: false });
+                state.world.panes.insert(pane, Pane { workspace, team: create.team.clone(), remote: false, suspended: false });
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
@@ -1291,17 +1291,17 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         return;
     }
+    // Only a fork restored after its pane went knows no team, and it is only
+    // ever taken back: it sends no AddPane.
+    let Some(landing) = team else {
+        answer_op(op, fx, Answer::refused(Refusal::NotFound));
+        if let Some(fork) = fork_mut(op) {
+            fork.stage = ForkStage::Undoing;
+        }
+        return;
+    };
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })).map(|outcome| outcome.cloned()) {
         None => {
-            // Only a fork restored after its pane went knows no team, and it
-            // is only ever taken back.
-            let Some(landing) = team else {
-                answer_op(op, fx, Answer::refused(Refusal::NotFound));
-                if let Some(fork) = fork_mut(op) {
-                    fork.stage = ForkStage::Undoing;
-                }
-                return;
-            };
             op.send(Cmd::AddPane { workspace, team: landing, pane, draft });
         }
         Some(None) => {}
@@ -1314,7 +1314,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                 return;
             }
             answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![pane], ..Minted::default() } });
-            state.world.panes.insert(pane, Pane { workspace, team, remote: false, suspended: false });
+            state.world.panes.insert(pane, Pane { workspace, team: landing, remote: false, suspended: false });
             let op = state.ops.get_mut(&id).expect("the op");
             if let Some(fork) = fork_mut(op) {
                 fork.added = true;

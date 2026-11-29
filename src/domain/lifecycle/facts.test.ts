@@ -34,21 +34,26 @@ describe("deckFactsOf", () => {
   });
 
   it("hands every pane with its team, whether it is remote, and whether it was suspended", () => {
+    const seat = (role: string) => ({ teamId: "team-r", role });
     const facts = deckFactsOf([
       ws({
+        teams: [
+          { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/a" } },
+          { id: "team-r", name: "web", location: { kind: "attached", cwd: "/repo" } },
+        ],
         panes: [
           { id: "pane-1", agentType: "a", team: { teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "a", location: { kind: "remote", endpoint: "ws://vps" } },
-          { id: "pane-3", agentType: "a", idle: { reason: "suspended", at: "t" } },
-          { id: "pane-4", agentType: "a", idle: { reason: "parked" } },
+          { id: "pane-2", agentType: "a", team: seat("lead"), location: { kind: "remote", endpoint: "ws://vps" } },
+          { id: "pane-3", agentType: "a", team: seat("impl-1"), idle: { reason: "suspended", at: "t" } },
+          { id: "pane-4", agentType: "a", team: seat("impl-2"), idle: { reason: "parked" } },
         ],
       }),
     ]);
     expect(facts.workspaces[0].panes).toEqual([
       { id: "pane-1", team: "team-1", remote: false, suspended: false },
-      { id: "pane-2", team: null, remote: true, suspended: false },
-      { id: "pane-3", team: null, remote: false, suspended: true },
-      { id: "pane-4", team: null, remote: false, suspended: false },
+      { id: "pane-2", team: "team-r", remote: true, suspended: false },
+      { id: "pane-3", team: "team-r", remote: false, suspended: true },
+      { id: "pane-4", team: "team-r", remote: false, suspended: false },
     ]);
   });
 

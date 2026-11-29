@@ -28,7 +28,11 @@ const workspace = (): Workspace => ({
   name: "Workspace",
   cwd: "/repo",
   worktreeBaseDir: null,
-  panes: [{ id: "pane-1", agentType: "claude" }, { id: "pane-2", agentType: "claude" }],
+  teams: [{ id: "team-1", name: "Workspace", location: { kind: "attached", cwd: "/repo" } }],
+  panes: [
+    { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
+    { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+  ],
 });
 
 function dependencies() {
@@ -212,8 +216,10 @@ describe("application controller", () => {
 
     controller.openNotification(notification);
 
+    // The pane is on a team: reaching it opens that team's grid.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       select: "pane-2",
+      teamOpen: "team-1",
     });
     expect(view.setCreating).toHaveBeenCalledWith(false);
     expect(revealPane).toHaveBeenCalledWith("ws-1", "pane-2");

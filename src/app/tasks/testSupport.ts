@@ -12,10 +12,10 @@ import { publishedFacts } from "../../presentation/tasks/published.test-support"
 import { createBoardFeed, type BoardFeed } from "./boardFeed";
 import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
-export const pane = (id: string, team?: { teamId: string; role: string }): Pane => ({
+export const pane = (id: string, team: { teamId: string; role: string }): Pane => ({
   id,
   agentType: "claude",
-  ...(team && { team }),
+  team,
 });
 
 export const workspace = (id: string, name: string, panes: Pane[], teams?: Team[]): Workspace =>
@@ -35,7 +35,8 @@ export const TEAMS: Team[] = [
 ];
 
 /** ws-1: team api = pane-1 lead, pane-2 impl-1, pane-3 impl-2; team web =
- * pane-5 lead; pane-7 on no team. ws-2 holds pane-9 alone. */
+ * pane-5 lead; its root team keepdeck = pane-7 lead. ws-2 holds pane-9
+ * alone, on its root team site. */
 export function teamedWorkspaces(): Workspace[] {
   return [
     workspace(
@@ -46,11 +47,13 @@ export function teamedWorkspaces(): Workspace[] {
         pane("pane-2", { teamId: "team-1", role: "impl-1" }),
         pane("pane-3", { teamId: "team-1", role: "impl-2" }),
         pane("pane-5", { teamId: "team-2", role: "lead" }),
-        pane("pane-7"),
+        pane("pane-7", { teamId: "team-r", role: "lead" }),
       ],
-      TEAMS,
+      [...TEAMS, { id: "team-r", name: "keepdeck", location: { kind: "attached", cwd: "/repo" } }],
     ),
-    workspace("ws-2", "site", [pane("pane-9")]),
+    workspace("ws-2", "site", [pane("pane-9", { teamId: "team-s", role: "lead" })], [
+      { id: "team-s", name: "site", location: { kind: "attached", cwd: "/repo" } },
+    ]),
   ];
 }
 

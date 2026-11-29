@@ -119,8 +119,8 @@ mod tests {
                 repo: None,
                 teams: vec![TeamFacts { id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
                 panes: vec![
-                    PaneFacts { id: PaneId(1), team: Some(TeamId("team-r".into())), remote: false, suspended: false },
-                    PaneFacts { id: PaneId(2), team: Some(TeamId("team-r".into())), remote: false, suspended: false },
+                    PaneFacts { id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
+                    PaneFacts { id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
                 ],
             }],
         }

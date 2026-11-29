@@ -7,6 +7,7 @@ vi.mock("./settingsManager", () => ({ getSettings: () => settings.current }));
 
 import type { AgentInfo } from "../domain/agents";
 import type { Workspace } from "../domain/deck";
+import { seatOnRoot, type SeatedPane } from "../domain/deck/teams/testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { nextAgentType, nextYolo } from "./newAgentDefaults";
 
@@ -20,15 +21,8 @@ const agent = (id: string): AgentInfo => ({
 });
 const AGENTS = [agent("claude"), agent("codex")];
 
-const ws = (over: Partial<Workspace> = {}): Workspace => ({
-  id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "deck",
-  cwd: "/repo",
-  worktreeBaseDir: null,
-  panes: [],
-  ...over,
-});
+const ws = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] } = {}): Workspace =>
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "deck", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
 
 beforeEach(() => {
   settings.current = null;

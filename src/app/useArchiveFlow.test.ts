@@ -5,20 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import { createWorkspaceInstance, type WorkspaceRef } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../ipc/generated/lifecycle/Preview";
 import { useArchiveFlow, type ArchiveFlow } from "./useArchiveFlow";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const ws = (id: string, over: Partial<Workspace> = {}): Workspace => ({
-  id,
-  instance: createWorkspaceInstance(),
-  name: id === "ws-1" ? "Web" : "Site",
-  cwd: `/${id}`,
-  worktreeBaseDir: null,
-  panes: [{ id: `${id}-p`, agentType: "claude" }],
-  ...over,
-});
+const ws = (id: string, over: Partial<Workspace> = {}): Workspace =>
+  seatOnRoot({
+    id,
+    instance: createWorkspaceInstance(),
+    name: id === "ws-1" ? "Web" : "Site",
+    cwd: `/${id}`,
+    worktreeBaseDir: null,
+    panes: [{ id: `${id}-p`, agentType: "claude" }],
+    ...over,
+  });
 const offer = (stops: string[]): Preview => ({ refusal: null, stops, folders: [], creations: [], lastOf: null });
 
 describe("useArchiveFlow", () => {

@@ -27,11 +27,15 @@ const idOf = (result: { value: unknown }) =>
 
 const READY: PaneActivity = { state: "done", at: 1, interrupted: false };
 
-const pane = (id: string, team?: { teamId: string; role: string }): Pane => ({
+const pane = (id: string, team: { teamId: string; role: string }): Pane => ({
   id,
   agentType: "claude",
-  ...(team && { team }),
+  team,
 });
+
+/** A workspace's root team: where its agents run in its own folder. */
+const rootTeam = (wsId: string, name: string): Team => ({ id: `root-${wsId}`, name, location: { kind: "attached", cwd: "/repo" } });
+const onRoot = (wsId: string, role: string) => ({ teamId: `root-${wsId}`, role });
 
 const workspace = (id: string, name: string, panes: Pane[], teams?: Team[]): Workspace => ({
   id,
@@ -77,11 +81,11 @@ function setup(teamed = false) {
           ],
           TEAMED,
         ),
-        workspace("ws-2", "api", [pane("pane-9")]),
+        workspace("ws-2", "api", [pane("pane-9", onRoot("ws-2", "lead"))], [rootTeam("ws-2", "api")]),
       ]
     : [
-        workspace("ws-1", "web", [pane("pane-1"), pane("pane-2")]),
-        workspace("ws-2", "api", [pane("pane-9")]),
+        workspace("ws-1", "web", [pane("pane-1", onRoot("ws-1", "lead")), pane("pane-2", onRoot("ws-1", "impl-1"))], [rootTeam("ws-1", "web")]),
+        workspace("ws-2", "api", [pane("pane-9", onRoot("ws-2", "lead"))], [rootTeam("ws-2", "api")]),
       ];
   const mail = createMailManager({
     activityOf: () => READY,
@@ -316,10 +320,8 @@ describe("mail.inbox", () => {
       expect(stringOf(recordOf(messages[0], "message").body, "body")).toBe("which port?");
       expect(senderOf(messages[0])).toEqual({
         kind: "pane",
-        // On no team there is no role, so the title is the only address
-        // there is — and it is the fallback rather than `paneId` because it
-        // fails with a refusal instead of reaching an inherited slot.
-        address: "Agent 1",
+        // A teammate on the root team: shown by its bare role.
+        address: "lead",
         label: "Agent 1",
         paneId: "pane-1",
       });
@@ -484,24 +486,6 @@ describe("mail between two teams of one workspace", () => {
     expect(crossed.ok).toBe(false);
   });
 
-  it("shows a teamed sender as role@team to a reader on no team", async () => {
-    // A reader outside every team is outside the sender's, so it is shown
-    // the form that reaches back — through the command, not only the rule.
-    const { registry, workspaces } = twoTeams();
-    workspaces[0].panes.push(pane("pane-4"));
-    await run(
-      registry,
-      "mail.send",
-      { to: "pane-4", kind: "note", body: "hi" },
-      from("pane-1", "ws-1", "Agent 1"),
-    );
-    const read = await run(registry, "mail.inbox", {}, from("pane-4", "ws-1", "Agent 4"));
-    expect(read.ok).toBe(true);
-    if (!read.ok) return;
-    const messages = messagesOf(read);
-    expect(addressOf(messages[0])).toBe("lead@team-1");
-  });
-
   it("a reply copying the shown address reaches the sender even after its team was renamed", async () => {
     const { registry, mail, workspaces } = twoTeams();
     await run(registry, "mail.send", { to: "lead@web", kind: "question", body: "which port?" }, from("pane-1", "ws-1", "Agent 1"));
@@ -645,18 +629,6 @@ describe("team.role", () => {
     expect(foreign.ok).toBe(false);
     if (!foreign.ok) expect(foreign.error.message).toContain('on team "web"');
     expect(workspaces[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead" });
-  });
-
-  it("refuses a caller on no team, which has no roster to change", async () => {
-    const { registry } = setup(true);
-    const alone = await run(
-      registry,
-      "team.role",
-      { agent: "pane-9", role: "lead" },
-      from("pane-9", "ws-2", "Agent 9"),
-    );
-    expect(alone.ok).toBe(false);
-    if (!alone.ok) expect(alone.error.message).toContain("on no team");
   });
 
   it("cannot reach a pane in another workspace", async () => {
@@ -832,15 +804,15 @@ describe("mail.cancel", () => {
 });
 
 describe("mail between workspaces", () => {
-  /** Two projects: ws-1 holds api (team-1, lead pane-1) and a stray pane-7
-   * on no team; ws-2 holds team-x (lead pane-9) — and a team NAMED "api"
-   * too (team-y, lead pane-8), the collision a name-shown reply fell into. */
+  /** Two projects: ws-1 holds api (team-1, lead pane-1); ws-2 holds team-x
+   * (lead pane-9) — and a team NAMED "api" too (team-y, lead pane-8), the
+   * collision a name-shown reply fell into. */
   const projects = () => {
     const workspaces = [
       workspace(
         "ws-1",
         "keepdeck",
-        [pane("pane-1", { teamId: "team-1", role: "lead" }), pane("pane-7")],
+        [pane("pane-1", { teamId: "team-1", role: "lead" })],
         [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/a" } }],
       ),
       workspace(
@@ -895,14 +867,6 @@ describe("mail between workspaces", () => {
     const { registry, mail } = projects();
     const result = await run(registry, "mail.send", { to: "lead@android", kind: "note", body: "hi" }, keepdeckLead);
     expect(result.ok).toBe(false);
-    expect(mail.takeAtTurnEnd("pane-9")).toEqual([]);
-  });
-
-  it("a sender on no team cannot write across — nobody there could answer it", async () => {
-    const { registry, mail } = projects();
-    const result = await run(registry, "mail.send", { to: "lead@team-x", kind: "note", body: "hi" }, from("pane-7", "ws-1", "Agent 7"));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toContain("on no team");
     expect(mail.takeAtTurnEnd("pane-9")).toEqual([]);
   });
 

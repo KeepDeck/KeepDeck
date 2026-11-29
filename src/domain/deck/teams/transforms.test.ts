@@ -5,7 +5,8 @@ import type { Workspace } from "../workspaces";
 import { findTeamByName, teamOfPane } from "./collection";
 import { mapWorkspaceTeams, setMembership } from "./transforms";
 
-const pane = (id: string): Pane => ({ id, agentType: "claude" });
+/** Agent `id` on the root team of the workspace `base` builds. */
+const pane = (id: string): Pane => ({ id, agentType: "claude", team: { teamId: "team-r", role: id } });
 
 const workspace = (id: string, panes: Pane[], over: Partial<Workspace> = {}): Workspace => ({
   id,
@@ -18,24 +19,25 @@ const workspace = (id: string, panes: Pane[], over: Partial<Workspace> = {}): Wo
 });
 
 describe("setMembership", () => {
-  const base = () => [workspace("ws-1", [pane("pane-1"), pane("pane-2")])];
+  const base = () => [
+    workspace("ws-1", [pane("pane-1"), pane("pane-2")], {
+      teams: [
+        { id: "team-r", name: "ws-1", location: { kind: "attached", cwd: "/ws-1" } },
+        { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } },
+      ],
+    }),
+  ];
 
-  it("writes a membership by team id, and touches no other pane", () => {
+  it("moves a membership to another team by id, and touches no other pane", () => {
     const start = base();
     const next = setMembership(start, "ws-1", "pane-1", { teamId: "team-1", role: "lead" });
     expect(next[0].panes[0].team).toEqual({ teamId: "team-1", role: "lead" });
     expect(next[0].panes[1]).toBe(start[0].panes[1]);
   });
 
-  it("deletes the key rather than leaving it undefined — the pane is serialized", () => {
-    const on = setMembership(base(), "ws-1", "pane-1", { teamId: "team-1", role: "lead" });
-    const off = setMembership(on, "ws-1", "pane-1", undefined);
-    expect("team" in off[0].panes[0]).toBe(false);
-  });
-
   it("returns the SAME array for a no-op, in every direction", () => {
     const start = base();
-    expect(setMembership(start, "ws-1", "pane-1", undefined)).toBe(start);
+    expect(setMembership(start, "ws-1", "pane-1", { teamId: "team-r", role: "pane-1" })).toBe(start);
     expect(setMembership(start, "ws-9", "pane-1", { teamId: "team-1", role: "lead" })).toBe(start);
     expect(setMembership(start, "ws-1", "pane-9", { teamId: "team-1", role: "lead" })).toBe(start);
     const on = setMembership(start, "ws-1", "pane-1", { teamId: "team-1", role: "lead" });
@@ -44,10 +46,11 @@ describe("setMembership", () => {
 
   it("neither finds nor makes a team: an id names whatever the workspace holds, or nothing", () => {
     // The one thing the primitive does not do. A name-keyed write used to
-    // mint a roster-only team here; a pane can now hold an id the workspace
-    // has no team for, and every reader treats that as no membership.
-    const next = setMembership(base(), "ws-1", "pane-1", { teamId: "team-9", role: "lead" });
-    expect(next[0].teams).toBeUndefined();
+    // mint a roster-only team here; whether the id names a team is
+    // `joinTeam`'s question, asked before this is reached.
+    const start = base();
+    const next = setMembership(start, "ws-1", "pane-1", { teamId: "team-9", role: "lead" });
+    expect(next[0].teams).toBe(start[0].teams);
     expect(teamOfPane(next[0], next[0].panes[0])).toBeUndefined();
   });
 });

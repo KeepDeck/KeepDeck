@@ -22,7 +22,7 @@ import {
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
-import { testTeamId } from "../../domain/deck/teams/testSupport";
+import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
 import { memberDraft, roleRefused, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
 import { admitRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
@@ -115,15 +115,10 @@ export const AGENTS: AgentInfo[] = [
   },
 ];
 
-export const workspace = (over: Partial<Workspace>): Workspace => ({
-  id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "web",
-  cwd: "/repo",
-  worktreeBaseDir: null,
-  panes: [],
-  ...over,
-});
+/** A workspace as a case writes it — a pane that names no seat on its root
+ * team (`seatOnRoot`). */
+export const workspace = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] }): Workspace =>
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
 
 /** Two workspaces, ws-1 active and ws-2 not — what every case about addressing
  * one workspace rather than another needs. Beside `workspace` because three

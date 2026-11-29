@@ -2,7 +2,11 @@
 import type { PaneId } from "./PaneId";
 import type { TeamId } from "./TeamId";
 
-export type PaneFacts = { id: PaneId, team: TeamId | null, 
+export type PaneFacts = { id: PaneId, 
+/**
+ * Every agent is on a team: the deck holds no pane without one.
+ */
+team: TeamId, 
 /**
  * A remote pane runs on an endpoint, in no folder of ours.
  */

@@ -3,15 +3,6 @@ import { initialDeckState, type DeckState } from "./reducer";
 import { findTeam, teamActsOf, type Team, type TeamActFacts, type TeamActs } from "./teams";
 import type { Workspace } from "./workspaces";
 
-export const workspace = (id: string, paneIds: string[]): Workspace => ({
-  id,
-  instance: createWorkspaceInstance(),
-  name: id,
-  cwd: "/tmp",
-  worktreeBaseDir: null,
-  panes: paneIds.map((paneId) => ({ id: paneId, agentType: "claude" })),
-});
-
 /** A team on the workspace root, named after its id. */
 export const team = (id: string): Team => ({
   id,
@@ -19,16 +10,21 @@ export const team = (id: string): Team => ({
   location: { kind: "attached", cwd: "/tmp" },
 });
 
-/** A workspace whose panes are all on ONE team — the shape most of the
- * view's transitions are asked about, since a highlight only ever lives
- * inside an open team. Each pane's role is its own id: unique, which is
- * all the reducer asks of a role. */
+/** A workspace whose panes are all on ONE team, on its root — every agent
+ * is on a team, and this is the shape most of the view's transitions are
+ * asked about, since a highlight only ever lives inside an open team. Each
+ * pane's role is its own id: unique, which is all the reducer asks of a
+ * role. */
 export const teamedWorkspace = (
   id: string,
   paneIds: string[],
   teamId = "team-1",
 ): Workspace => ({
-  ...workspace(id, paneIds),
+  id,
+  instance: createWorkspaceInstance(),
+  name: id,
+  cwd: "/tmp",
+  worktreeBaseDir: null,
   teams: [team(teamId)],
   panes: paneIds.map((paneId) => ({
     id: paneId,
@@ -36,6 +32,10 @@ export const teamedWorkspace = (
     team: { teamId, role: paneId },
   })),
 });
+
+/** The same workspace on its root team, named after the workspace. */
+export const workspace = (id: string, paneIds: string[]): Workspace =>
+  teamedWorkspace(id, paneIds, `team-${id}`);
 
 export const deckState = (partial: Partial<DeckState>): DeckState => ({
   ...initialDeckState,

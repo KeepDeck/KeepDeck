@@ -22,7 +22,11 @@ import { createFailed, createIsOut } from "./placement";
 import type { Team, TeamLocation } from "./model";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const pane = (id: string): Pane => ({ id, agentType: "claude" });
+/** The workspace's root team, in its own folder: where a pane runs until it
+ * joins another. */
+const ROOT: Team = { id: "team-r", name: "root", location: { kind: "attached", cwd: "/ws-1" } };
+/** Agent `id` on ROOT, under its own id. */
+const pane = (id: string): Pane => ({ id, agentType: "claude", team: { teamId: ROOT.id, role: id } });
 
 describe("settleRoster", () => {
   const api: Team = { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } };
@@ -233,7 +237,7 @@ describe("provisioning on the team", () => {
 
 describe("renameTeam", () => {
   const base = () =>
-    createTeam([workspace("ws-1", [pane("pane-1")])], "ws-1", {
+    createTeam([workspace("ws-1", [pane("pane-1")], [ROOT])], "ws-1", {
       id: "team-3",
       name: "api",
       location: attached("/wt/3"),
@@ -249,8 +253,9 @@ describe("renameTeam", () => {
   it("reverts an empty name to the auto name, and refuses a taken one", () => {
     let list = createTeam(base(), "ws-1", { id: "team-4", name: "web", location: attached("/wt/4") });
     // The auto name is read from the names the workspace holds, never from
-    // the id — an id is a random token. One other team here: "Team 2".
-    expect(findTeam(renameTeam(list, "ws-1", "team-3", "  ")[0], "team-3")?.name).toBe("Team 2");
+    // the id — an id is a random token. Two other teams here, the root and
+    // web: "Team 3".
+    expect(findTeam(renameTeam(list, "ws-1", "team-3", "  ")[0], "team-3")?.name).toBe("Team 3");
     expect(renameTeam(list, "ws-1", "team-3", "WEB")).toBe(list);
     // Re-spelling its own name is a rename, not a collision.
     list = renameTeam(list, "ws-1", "team-3", "API");
@@ -260,7 +265,7 @@ describe("renameTeam", () => {
 
 describe("joinTeam", () => {
   const base = () =>
-    createTeam([workspace("ws-1", [pane("pane-1"), pane("pane-2")])], "ws-1", {
+    createTeam([workspace("ws-1", [pane("pane-1"), pane("pane-2")], [ROOT])], "ws-1", {
       id: "team-1",
       name: "api",
       location: attached("/wt/1"),
@@ -284,7 +289,7 @@ describe("joinTeam", () => {
 
   it("caps a team at MAX_PANES — the grid its panes lay out on", () => {
     const many = Array.from({ length: MAX_PANES + 1 }, (_, i) => pane(`pane-${i + 1}`));
-    let list = createTeam([workspace("ws-1", many)], "ws-1", {
+    let list = createTeam([workspace("ws-1", many, [ROOT])], "ws-1", {
       id: "team-1",
       name: "api",
       location: attached("/wt/1"),
@@ -307,14 +312,14 @@ describe("dissolveTeam", () => {
   it("removes a team with nobody on it, and refuses one with members", () => {
     // A team is dissolved empty: its members come off it only by closing,
     // which is the close flow's, not a transform here.
-    const base = createTeam([workspace("ws-1", [pane("pane-1")])], "ws-1", {
+    const base = createTeam([workspace("ws-1", [pane("pane-1")], [ROOT])], "ws-1", {
       id: "team-1",
       name: "api",
       location: attached("/wt/1"),
     });
     const on = joinTeam(base, "ws-1", "pane-1", "team-1", "lead");
     expect(dissolveTeam(on, "ws-1", "team-1")).toBe(on);
-    expect(dissolveTeam(base, "ws-1", "team-1")[0].teams).toBeUndefined();
+    expect(dissolveTeam(base, "ws-1", "team-1")[0].teams).toEqual([ROOT]);
     expect(dissolveTeam(base, "ws-1", "team-9")).toBe(base);
   });
 });

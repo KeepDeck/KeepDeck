@@ -20,13 +20,14 @@ const on = (id: string, teamId: string, role: string): Pane => ({
 });
 
 describe("rosterOf", () => {
-  it("reads every teamed pane and skips the rest", () => {
+  it("reads every pane's seat, across workspaces", () => {
     const roster = rosterOf([
-      workspace("ws-1", [on("pane-1", "team-1", "lead"), { id: "pane-2", agentType: "claude" }]),
+      workspace("ws-1", [on("pane-1", "team-1", "lead"), on("pane-2", "team-r", "lead")]),
       workspace("ws-2", [on("pane-3", "team-2", "impl-1")]),
     ]);
     expect([...roster.entries()]).toEqual([
       ["pane-1", { workspaceId: "ws-1", teamId: "team-1", role: "lead" }],
+      ["pane-2", { workspaceId: "ws-1", teamId: "team-r", role: "lead" }],
       ["pane-3", { workspaceId: "ws-2", teamId: "team-2", role: "impl-1" }],
     ]);
   });

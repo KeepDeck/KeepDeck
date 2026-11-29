@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentInfo } from "../agents";
 import type { Workspace } from "../deck";
+import { seatOnRoot, type SeatedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { resolvePaneRef, resolveWorkspaceRef } from "./resolve";
 
@@ -9,15 +10,8 @@ const AGENTS: AgentInfo[] = [
   { id: "codex", label: "Codex", command: "codex", features: [], installed: true, path: "/x" },
 ];
 
-const ws = (over: Partial<Workspace>): Workspace => ({
-  id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "KeepDeck",
-  cwd: "/repo",
-  worktreeBaseDir: null,
-  panes: [],
-  ...over,
-});
+const ws = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] }): Workspace =>
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "KeepDeck", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
 
 describe("resolveWorkspaceRef", () => {
   const workspaces = [

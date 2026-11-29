@@ -295,7 +295,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 create.abandoned = closing.covers_team(entry, team) || closing.panes.contains(pane);
                 create
             });
-            let landing = team.clone().or_else(|| state.world.panes.get(pane).and_then(|row| row.team.clone()));
+            let landing = team.clone().or_else(|| state.world.panes.get(pane).map(|row| row.team.clone()));
             let mut fork = Fork::new(landing, *pane, Draft(serde_json::Value::Null), source.clone(), made);
             fork.discard = discard.clone();
             fork.done = entry.done.clone();

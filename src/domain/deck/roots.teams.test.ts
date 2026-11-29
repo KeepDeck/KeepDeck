@@ -66,16 +66,15 @@ describe("panePlacement is the team's", () => {
     expect(skillRootsOf(ws({ teams: [creating], panes: [member("team-2")] }))).toEqual([]);
   });
 
-  it("a member of a roster-only team, and a pane on no team, run in the workspace root", () => {
+  it("a member of a roster-only team runs in the workspace root", () => {
     // The transition's leftover: a team the mail minted by name holds no
-    // directory; its members answer as the root, like a pane on no team.
+    // directory; its members answer as the root.
     const workspace = ws({ teams: [rosterOnly] });
     expect(panePlacement(workspace, member("team-3"))).toEqual({ kind: "root" });
     expect(paneExecutionCwd(workspace, member("team-3"))).toBe("/repo");
     expect(paneBranch(workspace, member("team-3"))).toBeUndefined();
-    expect(paneExecutionCwd(workspace, { id: "pane-9", agentType: "claude" })).toBe("/repo");
     expect(paneExecutionCwd(ws(), member("team-404"))).toBe("/repo");
-    expect(paneBranch(workspace, { id: "pane-9", agentType: "claude", location: { kind: "remote", endpoint: "e" } })).toBeUndefined();
+    expect(paneBranch(workspace, { ...member("team-3"), location: { kind: "remote", endpoint: "e" } })).toBeUndefined();
   });
 
   it("paneWorktree names a team's directory apart from the root, and nothing for the root", () => {
@@ -85,7 +84,6 @@ describe("panePlacement is the team's", () => {
     expect(paneBranch(workspace, member("team-4"))).toBe("main");
     expect(paneWorktree(workspace, member("team-4"))).toBeNull();
     expect(paneWorktree(ws({ cwd: "/repo/" , teams: [onRoot] }), member("team-4"))).toBeNull();
-    expect(paneWorktree(workspace, { id: "pane-9", agentType: "claude" })).toBeNull();
   });
 });
 

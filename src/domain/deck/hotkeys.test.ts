@@ -21,9 +21,9 @@ const agents: AgentInfo[] = [
   },
 ];
 
-/** A pane literal as the cases write it: the agent defaults to claude here,
- * once, rather than at every call site. */
-type PaneSeed = Omit<Pane, "agentType"> & Partial<Pick<Pane, "agentType">>;
+/** A pane literal as the cases write it: the agent defaults to claude and
+ * the seat to team-1 here, once, rather than at every call site. */
+type PaneSeed = Omit<Pane, "agentType" | "team"> & Partial<Pick<Pane, "agentType" | "team">>;
 
 const team = (id: string): Team => ({
   id,

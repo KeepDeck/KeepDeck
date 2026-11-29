@@ -136,7 +136,7 @@ describe("carryRole — the role a moved member keeps", () => {
   const moving = (role: string | undefined, onTeam: string[]) =>
     carryRole(
       workspace([
-        { id: "mover", agentType: "claude", ...(role ? { team: { teamId: "team-9", role } } : {}) },
+        { id: "mover", agentType: "claude", team: { teamId: "team-9", role: role ?? "lead" } },
         ...onTeam.map((held, i) => on(`p${i}`, held)),
       ]),
       "team-1",

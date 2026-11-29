@@ -73,14 +73,15 @@ describe("workspace commands", () => {
           cwd: "/repo",
           active: true,
           archived: false,
-          teams: [],
+          // Its agent runs on the workspace's root team, in its own folder.
+          teams: [{ id: "root-ws-1", name: "web", status: "ready", cwd: "/repo", branch: null, members: ["p1"] }],
           panes: [
             {
               id: "p1",
               title: "Claude 1",
               agentType: "claude",
               activity: null,
-              team: null,
+              team: { id: "root-ws-1", name: "web", role: "p1" },
             },
           ],
         },
@@ -262,7 +263,7 @@ describe("workspace commands", () => {
     const selected = await registry.execute("pane.target", {}, HOST);
     expect(selected).toEqual({
       ok: true,
-      value: { workspaceId: "ws-1", paneId: "p2", teamId: null },
+      value: { workspaceId: "ws-1", paneId: "p2", teamId: "root-ws-1" },
     });
 
     vi.mocked(deck.viewOf).mockReturnValue({});

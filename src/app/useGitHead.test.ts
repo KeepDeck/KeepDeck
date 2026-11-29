@@ -44,8 +44,14 @@ const restored = (): DeckState => ({
       name: "ws",
       cwd: "/repo",
       worktreeBaseDir: null,
-      teams: [{ id: "team-1", name: "one", location: { kind: "attached", cwd: "/wt/one", branch: "kd/ws/1" } }],
-      panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }, { id: "pane-2", agentType: "claude" }],
+      teams: [
+        { id: "team-1", name: "one", location: { kind: "attached", cwd: "/wt/one", branch: "kd/ws/1" } },
+        { id: "team-r", name: "ws", location: { kind: "attached", cwd: "/repo" } },
+      ],
+      panes: [
+        { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
+        { id: "pane-2", agentType: "claude", team: { teamId: "team-r", role: "lead" } },
+      ],
     },
   ],
   activeId: "ws-1",

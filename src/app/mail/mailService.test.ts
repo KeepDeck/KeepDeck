@@ -25,10 +25,12 @@ function setup(
     forgotten = (_source: WriteSource): boolean => false,
   }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean } = {},
 ) {
-  // pane-1 is on a team, so the standing-presence has something to re-state.
+  // pane-1 is on a team of its own, so the standing-presence has something
+  // to re-state; pane-2 runs on the workspace's root team, so a join is a
+  // move onto team-1.
   let panes: Pane[] = [
     { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "pane-2", agentType: "claude" },
+    { id: "pane-2", agentType: "claude", team: { teamId: "team-r", role: "lead" } },
   ];
   const agentTypes: Record<string, string> = {
     "pane-1": "claude",
@@ -60,7 +62,7 @@ function setup(
       cwd: "/repo",
       worktreeBaseDir: null,
       panes,
-      teams: [{ id: "team-1", name: "api" }],
+      teams: [{ id: "team-1", name: "api" }, { id: "team-r", name: "web", location: { kind: "attached", cwd: "/repo" } }],
     },
   ];
 
@@ -240,7 +242,7 @@ describe("createMailService", () => {
 
     // pane-2 closes. `pane-N` is a REUSABLE slot, so the next pane can be
     // handed the same id — and must not inherit a conversation.
-    h.closePanes([{ id: "pane-1", agentType: "claude" }]);
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }]);
     const after = await h.registry.execute("mail.inbox", {}, {
       kind: "external",
       client: "mcp",
@@ -307,12 +309,13 @@ describe("createMailService", () => {
     const h = setup();
     h.learned.length = 0;
 
-    h.closePanes([{ id: "pane-1", agentType: "claude" }, { id: "pane-2", agentType: "claude" }]);
+    const seat = (role: string) => ({ teamId: "team-1", role });
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-2", agentType: "claude", team: seat("impl-1") }]);
     expect(h.learned).toEqual(["claude", "codex"]);
 
     // And a pane running something new is asked about along with the rest.
     h.learned.length = 0;
-    h.closePanes([{ id: "pane-1", agentType: "claude" }, { id: "pane-9", agentType: "claude" }]);
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-9", agentType: "claude", team: seat("impl-2") }]);
     expect(h.learned).toEqual(["claude", "kimi"]);
   });
 

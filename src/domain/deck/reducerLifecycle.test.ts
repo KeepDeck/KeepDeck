@@ -432,7 +432,7 @@ describe("deckReducer restore actions ([F7])", () => {
           team: { teamId: "team-1", role: "lead" },
           session: { id: "s", boundAt: "2026-07-02T00:00:00Z" },
         },
-        { id: "pane-2", agentType: "claude" },
+        { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
       ],
     };
     const start = state({ workspaces: [wtWs], activeId: "ws-1" });

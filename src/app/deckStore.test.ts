@@ -20,7 +20,11 @@ describe("the sealed journal title", () => {
     const actions = createDeckActions(store);
     store.dispatch({
       type: "createWorkspace",
-      workspace: { ...workspace("ws-1"), panes: [{ id: "pane-1", agentType: "glyphs", autoTitle: "✶ fixing auth" }] },
+      workspace: {
+        ...workspace("ws-1"),
+        teams: [{ id: "team-1", name: "ws-1", location: { kind: "attached", cwd: "/repo" } }],
+        panes: [{ id: "pane-1", agentType: "glyphs", team: { teamId: "team-1", role: "lead" }, autoTitle: "✶ fixing auth" }],
+      },
       at: "2026-01-01T00:00:00.000Z",
     });
     actions.setPaneSession("ws-1", "pane-1", { id: "s-1", boundAt: "2026-01-01T00:00:00.000Z" });
@@ -143,15 +147,21 @@ describe("updateWorkspace", () => {
   });
 
   it("hands a refusal back and publishes nothing", () => {
-    const { store, actions, ws } = seeded();
-    actions.addAgentPane(ws.id, { id: "p1", agentType: "claude" });
+    const store = createDeckStore();
+    const actions = createDeckActions(store);
+    const ws: Workspace = {
+      ...workspace("ws-1"),
+      teams: [{ id: "team-1", name: "web", location: { kind: "attached", cwd: "/repo" } }],
+    };
+    actions.createWorkspace(ws);
+    actions.addAgentPane(ws.id, { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } });
     const listener = vi.fn();
     store.subscribe(listener);
     const before = store.getSnapshot();
 
     const result = actions.updateWorkspace(ws, { cwd: "/elsewhere" });
 
-    expect(result).toEqual({ ok: false, refusal: { kind: "cwd-not-empty", teams: 0, panes: 1 } });
+    expect(result).toEqual({ ok: false, refusal: { kind: "cwd-not-empty", teams: 1, panes: 1 } });
     expect(store.getSnapshot()).toBe(before);
     expect(listener).not.toHaveBeenCalled();
   });

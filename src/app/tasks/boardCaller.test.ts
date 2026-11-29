@@ -3,7 +3,7 @@ import { agentCaller, personCaller, teamRoster } from "./boardCaller";
 import { pane, teamedWorkspaces, workspace } from "./testSupport";
 
 // ws-1: team-1 = pane-1 lead, pane-2 impl-1, pane-3 impl-2; team-2 =
-// pane-5 lead; pane-7 on no team. ws-2 holds pane-9 alone.
+// pane-5 lead; root team-r = pane-7 lead. ws-2 holds pane-9 alone.
 
 describe("who asks a board", () => {
   it("an agent asks as its pane, its role's standing and its team, with its team's roster", () => {
@@ -16,12 +16,12 @@ describe("who asks a board", () => {
     expect(agentCaller(teamedWorkspaces(), "pane-5")?.actor).toMatchObject({ role: "lead", standing: "leads", teamId: "team-2" });
   });
 
-  it("an agent on no team asks with no role, no standing and nobody on its roster", () => {
+  it("an agent on its workspace's root team asks as that team, like any other", () => {
     const placed = agentCaller(teamedWorkspaces(), "pane-7");
     expect(placed && { source: placed.source, actor: placed.actor, roster: placed.roster }).toEqual({
-      source: { workspace: "ws-1", team: null, pane: "pane-7" },
-      actor: { kind: "agent", pane: "pane-7", role: null, standing: null, teamId: null },
-      roster: [],
+      source: { workspace: "ws-1", team: "team-r", pane: "pane-7" },
+      actor: { kind: "agent", pane: "pane-7", role: "lead", standing: "leads", teamId: "team-r" },
+      roster: ["lead"],
     });
   });
 

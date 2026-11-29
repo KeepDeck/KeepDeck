@@ -46,6 +46,8 @@ const STORED = JSON.stringify({
     },
   ],
 });
+/** A new agent on the team the ladder seated STORED's pane on. */
+const NEW_AGENT = { id: "pane-9", agentType: "codex", team: { teamId: "team-1", role: "impl-1" } };
 
 let deck: Deck;
 let persistence: DeckPersistence;
@@ -185,7 +187,7 @@ describe("usePersistence", () => {
     ipc.saveDeckState.mockClear(); // drop the boot save
 
     act(() =>
-      deck.addAgentPane("ws-1", { id: "pane-9", agentType: "codex" }),
+      deck.addAgentPane("ws-1", NEW_AGENT),
     );
     // No timer advance: the save must not wait for any debounce.
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
@@ -341,7 +343,7 @@ describe("usePersistence", () => {
 
     ipc.saveDeckState.mockRejectedValueOnce(new Error("disk full"));
     act(() =>
-      deck.addAgentPane("ws-1", { id: "pane-9", agentType: "codex" }),
+      deck.addAgentPane("ws-1", NEW_AGENT),
     );
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1); // the failed attempt
     await act(async () => {}); // let the rejection settle → retry scheduled
@@ -372,7 +374,7 @@ describe("usePersistence", () => {
       }),
     );
     act(() =>
-      deck.addAgentPane("ws-1", { id: "pane-9", agentType: "codex" }),
+      deck.addAgentPane("ws-1", NEW_AGENT),
     );
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1); // in flight
 
@@ -425,7 +427,8 @@ describe("usePersistence", () => {
         name: "unsaved",
         cwd: "/repo",
         worktreeBaseDir: null,
-        panes: [{ id: "pane-9", agentType: "claude" }],
+        teams: [{ id: "team-9", name: "unsaved", location: { kind: "attached", cwd: "/repo" } }],
+        panes: [{ id: "pane-9", agentType: "claude", team: { teamId: "team-9", role: "lead" } }],
       }),
     );
     await act(async () => vi.runOnlyPendingTimers());
@@ -476,7 +479,8 @@ describe("usePersistence", () => {
             cwd: "/repo",
             worktreeBaseDir: null,
             futureWsField: 7,
-            panes: [{ id: "pane-1", agentType: "claude", futurePaneField: "x" }],
+            teams: [{ id: "team-1", name: "restored", cwd: "/repo" }],
+            panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, futurePaneField: "x" }],
           },
         ],
       }),

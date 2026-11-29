@@ -9,28 +9,26 @@ import {
   type Pane,
 } from ".";
 
-const seed = (n: number): Pane[] =>
-  Array.from({ length: n }, (_, i) => ({ id: `pane-${i + 1}`, agentType: "claude" }));
+/** Agent `id` on the root team, under its own id. */
+const agent = (id: string): Pane => ({ id, agentType: "claude", team: { teamId: "team-r", role: id } });
+const seed = (n: number): Pane[] => Array.from({ length: n }, (_, i) => agent(`pane-${i + 1}`));
 
 describe("appendPane", () => {
-  it("appends an already-formed pane (worktree fields preserved)", () => {
-    const pane = { id: "pane-2", agentType: "claude", cwd: "/wt/2", branch: "kd/ws/2" };
-    expect(appendPane(seed(1), pane)).toEqual([{ id: "pane-1", agentType: "claude" }, pane]);
+  it("appends an already-formed pane (its fields preserved)", () => {
+    const pane = { ...agent("pane-2"), name: "docs" };
+    expect(appendPane(seed(1), pane)).toEqual([agent("pane-1"), pane]);
   });
 
   it("appends past MAX_PANES — the cap is the team's, enforced where a pane joins one", () => {
     const full = seed(MAX_PANES);
-    expect(appendPane(full, { id: "overflow", agentType: "claude" })).toHaveLength(MAX_PANES + 1);
+    expect(appendPane(full, agent("overflow"))).toHaveLength(MAX_PANES + 1);
   });
 });
 
 
 describe("removePane", () => {
   it("removes by id and keeps the rest", () => {
-    expect(removePane(seed(3), "pane-2")).toEqual([
-      { id: "pane-1", agentType: "claude" },
-      { id: "pane-3", agentType: "claude" },
-    ]);
+    expect(removePane(seed(3), "pane-2")).toEqual([agent("pane-1"), agent("pane-3")]);
   });
 
   it("is a no-op for an unknown id", () => {
@@ -80,7 +78,7 @@ describe("paneDisplayTitle", () => {
   ];
 
   it("prefers the manual name, then the auto title, then the derived label", () => {
-    const pane: Pane = { id: "pane-1", agentType: "claude" };
+    const pane = agent("pane-1");
     expect(
       paneDisplayTitle({ ...pane, name: "api", autoTitle: "vim" }, 0, agents),
     ).toBe("api");
@@ -96,7 +94,7 @@ describe("paneDisplayTitle", () => {
       { id: "plain", label: "Plain" },
     ];
     const title = (agentType: string, autoTitle: string) =>
-      paneDisplayTitle({ id: "pane-1", agentType, autoTitle }, 0, decorated);
+      paneDisplayTitle({ ...agent("pane-1"), agentType, autoTitle }, 0, decorated);
 
     it("strips a glyph only for the agent that declares it, followed by whitespace", () => {
       expect(title("glyphs", "✶ Glyphs")).toBe("Glyphs");
@@ -114,16 +112,16 @@ describe("paneDisplayTitle", () => {
     });
 
     it("freezes the same cleaned title the header shows, and nothing positional", () => {
-      const pane = { id: "pane-1", agentType: "glyphs", autoTitle: "✶ sealed" };
+      const pane = { ...agent("pane-1"), agentType: "glyphs", autoTitle: "✶ sealed" };
       expect(paneFrozenTitle(pane, decorated)).toBe("sealed");
-      expect(paneFrozenTitle({ id: "pane-1", agentType: "glyphs" }, decorated)).toBeUndefined();
+      expect(paneFrozenTitle({ ...agent("pane-1"), agentType: "glyphs" }, decorated)).toBeUndefined();
       expect(paneFrozenTitle({ ...pane, name: "named" }, decorated)).toBe("named");
     });
   });
 
   it("falls back to the raw agent id while the catalog has no entry", () => {
     expect(
-      paneDisplayTitle({ id: "pane-1", agentType: "codex" }, 0, agents),
+      paneDisplayTitle({ ...agent("pane-1"), agentType: "codex" }, 0, agents),
     ).toBe("codex 1");
   });
 });

@@ -110,14 +110,19 @@ function PaneUnderTest(
         props.body ??
         paneBody(
           // The card is the pane's TEAM's: a provisioning prop stands for a
-          // team still creating its directory, with this pane on it.
-          props.provisioning
-            ? { teams: [{ id: "team-1", name: "making", location: props.provisioning }] }
-            : {},
+          // team still creating its directory, with this pane on it; without
+          // one the pane is on a team in a directory that stands.
+          {
+            teams: [
+              props.provisioning
+                ? { id: "team-1", name: "making", location: props.provisioning }
+                : { id: "team-1", name: "root", location: { kind: "attached", cwd: "/repo" } },
+            ],
+          },
           {
             id: props.paneId,
             agentType: "claude",
-            ...(props.provisioning ? { team: { teamId: "team-1", role: "lead" } } : {}),
+            team: { teamId: "team-1", role: "lead" },
             ...(props.idle ? { idle: props.idle } : {}),
           },
           {

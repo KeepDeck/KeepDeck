@@ -12,8 +12,7 @@ import type {
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
 import { rejectedResumeNext } from "../../domain/agents";
 import type { Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { createSpawnPluginsFake, installedPlugin } from "./planTestSupport";
+import { createSpawnPluginsFake, installedPlugin, ws } from "./planTestSupport";
 import {
   bindPaneSpawnSpecSession,
   buildForkSpec,
@@ -71,18 +70,6 @@ const adopting: AgentContribution = {
     },
   },
 };
-
-const ws = (panes: Workspace["panes"], teams?: Workspace["teams"]): Workspace[] => [
-  {
-    id: "ws-1",
-    instance: createWorkspaceInstance(),
-    name: "ws",
-    cwd: "/repo",
-    worktreeBaseDir: null,
-    panes,
-    ...(teams && { teams }),
-  },
-];
 
 let seen: Record<string, SpawnPlan>;
 

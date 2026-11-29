@@ -13,7 +13,7 @@ import { WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
-import { notAppliedWords, refusalWords, taskRefusalWords } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { STATUS_ARG, registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
 import { recordOf } from "../../testing/values.test-support";
@@ -112,7 +112,8 @@ function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<neve
 
 const LEAD = from("pane-1");
 const IMPL1 = from("pane-2");
-const LONER = from("pane-7");
+/** The lead of ws-1's root team. */
+const ROOT_LEAD = from("pane-7");
 
 describe("task.update's status words", () => {
   it("name every step the board gives an assignee, read off the same table", () => {
@@ -144,8 +145,6 @@ describe("task commands", () => {
   it("asks nothing for a caller it cannot place, nor for a call it cannot read", async () => {
     const { refused, calls } = setup();
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
-    // A hand-over names the team it leaves: one on no team has none.
-    expect(await refused("task.transfer", { id: "task-1", to: "web" }, LONER)).toBe(taskRefusalWords({ kind: "not-an-agent-on-a-team" }));
     expect(await refused("task.list", { status: "todo", team: "nowhere" }, LEAD)).toContain('no team "nowhere"');
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("neither a rev nor a time");
@@ -159,7 +158,7 @@ describe("task commands", () => {
     await run("task.list", { status: "todo" }, LEAD);
     await run("task.list", { status: "todo", team: "web" }, LEAD);
     await run("task.search", { query: "x", team: "web" }, LEAD);
-    await run("task.list", { status: "todo" }, LONER);
+    await run("task.list", { status: "todo" }, ROOT_LEAD);
     expect(calls.reads.map((one) => one.team)).toEqual([null, "team-2", null]);
     expect(calls.findTeams).toEqual(["team-2"]);
   });
@@ -193,8 +192,8 @@ describe("the writes", () => {
     expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) });
     await run("task.create", { title: "Again", team: "web" }, LEAD);
     expect(calls.intents[1]?.op).toMatchObject({ task: { teamId: "team-2" } });
-    // One on no team asks as well: whether it may is the board's to say.
-    await run("task.create", { title: "Mine" }, LONER);
+    // One on the root team asks as well: whether it may is the board's to say.
+    await run("task.create", { title: "Mine" }, ROOT_LEAD);
     expect(calls.intents[2]?.op).toMatchObject({ kind: "create", task: { title: "Mine" } });
     const [first, again] = calls.intents.map(({ op }) => (op.kind === "create" ? op.uid : null));
     expect(again).not.toBe(first);

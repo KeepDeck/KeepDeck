@@ -8,7 +8,7 @@ import {
 } from "./spotlights";
 import type { Pane } from "./panes";
 
-/** team-1: a-1, a-2; team-2: b-1, b-2; team-3: c-1 alone; x on no team. */
+/** team-1: a-1, a-2; team-2: b-1, b-2; team-3: c-1 alone. */
 const ws: { panes: Pane[] } = {
   panes: [
     { id: "a-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
@@ -16,7 +16,6 @@ const ws: { panes: Pane[] } = {
     { id: "b-1", agentType: "claude", team: { teamId: "team-2", role: "lead" } },
     { id: "b-2", agentType: "claude", team: { teamId: "team-2", role: "impl-1" } },
     { id: "c-1", agentType: "claude", team: { teamId: "team-3", role: "lead" } },
-    { id: "x", agentType: "claude" },
   ],
 };
 
@@ -26,10 +25,9 @@ describe("spotlightOn", () => {
     expect(spotlightOn(ws, ["a-2", "b-1"], "b-2")).toBe("b-1");
   });
 
-  it("is null for a team with no spotlight, a team of one, a pane on no team and a pane not there", () => {
+  it("is null for a team with no spotlight, a team of one and a pane not there", () => {
     expect(spotlightOn(ws, ["b-1"], "a-1")).toBeNull();
     expect(spotlightOn(ws, ["c-1"], "c-1")).toBeNull();
-    expect(spotlightOn(ws, ["x"], "x")).toBeNull();
     expect(spotlightOn(ws, ["a-1"], "gone")).toBeNull();
   });
 });
@@ -44,10 +42,9 @@ describe("withSpotlight", () => {
     expect(withSpotlight(ws, ["a-1"], "a-2")).toBeUndefined();
   });
 
-  it("gives back the same list for a no-op and for a pane on no grid", () => {
+  it("gives back the same list for a no-op and for a pane not there", () => {
     const focus = ["b-1", "a-1"];
     expect(withSpotlight(ws, focus, "a-1", "a-1")).toBe(focus);
-    expect(withSpotlight(ws, focus, "x", "x")).toBe(focus);
     expect(withSpotlight(ws, focus, "gone")).toBe(focus);
   });
 });
@@ -73,9 +70,9 @@ describe("withoutSpotlight", () => {
 });
 
 describe("liveSpotlights", () => {
-  it("keeps what resolves, once per team, and drops a team of one, a pane on no team and a pane not there", () => {
+  it("keeps what resolves, once per team, and drops a team of one and a pane not there", () => {
     // Two on team-1 (a hand edit): the one first in deck order stands.
-    expect(liveSpotlights(ws, ["a-2", "a-1", "b-1", "c-1", "x", "gone"])).toEqual(["a-1", "b-1"]);
+    expect(liveSpotlights(ws, ["a-2", "a-1", "b-1", "c-1", "gone"])).toEqual(["a-1", "b-1"]);
   });
 
   it("gives back the same list when all of it stands", () => {

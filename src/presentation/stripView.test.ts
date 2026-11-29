@@ -192,6 +192,7 @@ describe("a mark's teams, for the slid-open strip", () => {
   });
 
   it("has no teams to list for a workspace without any", () => {
-    expect(stripView([workspace("ws-e", [])], frames({}), "", {}).marks[0].teams).toEqual([]);
+    const empty: Workspace = { ...workspace("ws-e", []), teams: [] };
+    expect(stripView([empty], frames({}), "", {}).marks[0].teams).toEqual([]);
   });
 });

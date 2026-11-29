@@ -31,8 +31,8 @@ fn why(kind: &str) -> Why {
     Why(json!({ "kind": kind }))
 }
 
-fn pane_facts(n: u64, team_name: Option<&str>) -> PaneFacts {
-    PaneFacts { id: PaneId(n), team: team_name.map(team), remote: false, suspended: false }
+fn pane_facts(n: u64, team_name: &str) -> PaneFacts {
+    PaneFacts { id: PaneId(n), team: team(team_name), remote: false, suspended: false }
 }
 
 /// One workspace "app" on /repo, worktrees in /wt: team-1 in its own worktree
@@ -51,7 +51,7 @@ fn deck() -> DeckFacts {
                 TeamFacts { id: team("1"), at: TeamAtFacts::Attached { cwd: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()) } },
                 TeamFacts { id: team("r"), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } },
             ],
-            panes: vec![pane_facts(1, Some("1")), pane_facts(2, Some("1")), pane_facts(3, Some("r"))],
+            panes: vec![pane_facts(1, "1"), pane_facts(2, "1"), pane_facts(3, "r")],
         }],
     }
 }
@@ -1029,7 +1029,7 @@ fn a_taken_over_creation_git_refused_hands_its_close_nothing_to_delete() {
 fn a_folder_another_team_took_since_the_dialog_asked_is_neither_deleted_nor_emptied() {
     let mut facts = deck();
     facts.workspaces[0].teams.push(TeamFacts { id: team("b"), at: TeamAtFacts::Attached { cwd: Dir::new("/wt/kd-app-1"), branch: None } });
-    facts.workspaces[0].panes.push(pane_facts(5, Some("b")));
+    facts.workspaces[0].panes.push(pane_facts(5, "b"));
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();
     let theirs = sim.appear(LaunchOwner::Pane { pane: PaneId(5) }, None, Some("/wt/kd-app-1"));
@@ -1409,7 +1409,7 @@ impl Away {
         let mut facts = deck();
         if !root_team {
             facts.workspaces[0].teams.retain(|row| row.id != team("r"));
-            facts.workspaces[0].panes.retain(|row| row.team != Some(team("r")));
+            facts.workspaces[0].panes.retain(|row| row.team != team("r"));
         }
         // Saved as still being made, with no entry: it boots failed.
         facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
@@ -2622,7 +2622,7 @@ fn a_fork_is_finished_only_once_its_launch_is_bound() {
     assert_eq!(discard, Some(vec!["/c/scratch".to_string()]), "only the once-started scaffolding");
     sim.drive();
     assert!(sim.disk.is_empty());
-    assert!(sim.state.world.panes.values().any(|pane| pane.team == Some(team("r"))));
+    assert!(sim.state.world.panes.values().any(|pane| pane.team == team("r")));
 }
 
 #[test]
@@ -3233,7 +3233,7 @@ fn a_close_waits_for_a_relocate_begun_before_it_and_takes_the_membership_its_ans
     sim.save();
     assert_eq!(close_entry_panes(&sim), Some(vec![PaneId(1)]), "the moved member left with its answer");
     sim.drive();
-    assert_eq!(sim.state.world.panes[&PaneId(2)].team, Some(team("r")), "the moved member stays, on the root team");
+    assert_eq!(sim.state.world.panes[&PaneId(2)].team, team("r"), "the moved member stays, on the root team");
     assert_eq!(sim.carried.iter().filter(|cmd| matches!(cmd, Cmd::MovePane { .. })).count(), 1, "the move is not sent again");
 }
 
@@ -3244,7 +3244,7 @@ fn a_relocate_onto_a_team_being_closed_is_refused() {
     let moved = sim.intent(relocate_to_root(2));
     assert_eq!(sim.refusal(moved), Some(Refusal::TargetLeaving));
     sim.drive();
-    assert_eq!(sim.state.world.panes[&PaneId(2)].team, Some(team("1")), "it stays where it was");
+    assert_eq!(sim.state.world.panes[&PaneId(2)].team, team("1"), "it stays where it was");
 }
 
 #[test]
@@ -3400,7 +3400,7 @@ fn an_archive_names_the_agents_it_leaves_suspended_and_its_preview_says_the_same
     panes[0].suspended = true;
     panes[1].remote = true;
     facts.workspaces[0].teams.push(TeamFacts { id: team("f"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-9"), branch: Some("kd/app/9".into()) } });
-    facts.workspaces[0].panes.push(pane_facts(4, Some("f")));
+    facts.workspaces[0].panes.push(pane_facts(4, "f"));
     let mut sim = Sim::booted_with(facts, Vec::new());
     assert_eq!(sim.state.world.teams[&team("f")].at, crate::domain::world::TeamAt::Failed { ticket: crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-9"), branch: "kd/app/9".into(), base: None } });
 
@@ -3742,7 +3742,7 @@ fn a_planting_lease_is_granted_on_a_live_folder_and_refused_on_one_a_close_holds
 #[test]
 fn a_remote_pane_launches_with_no_folder_and_its_close_completes() {
     let mut facts = deck();
-    facts.workspaces[0].panes.push(PaneFacts { id: PaneId(4), team: Some(team("r")), remote: true, suspended: false });
+    facts.workspaces[0].panes.push(PaneFacts { id: PaneId(4), team: team("r"), remote: true, suspended: false });
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();
     let owner = LaunchOwner::Remote { pane: PaneId(4) };

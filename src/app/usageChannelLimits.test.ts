@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountUsage, AgentUsage } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import { createPaneAttribution } from "./paneAttribution";
@@ -27,14 +28,16 @@ describe("the limits lane's word on an answer that does not normalize", () => {
    * normalizes as `normalizes` says at the moment of each read. */
   function lane(normalizes: { now: boolean }) {
     const store = createDeckStore();
-    createDeckActions(store).createWorkspace({
-      id: "ws-1",
-      instance: createWorkspaceInstance(),
-      name: "ws",
-      cwd: "/repo",
-      worktreeBaseDir: null,
-      panes: [{ id: "pane-1", agentType: "kimi" }],
-    });
+    createDeckActions(store).createWorkspace(
+      seatOnRoot({
+        id: "ws-1",
+        instance: createWorkspaceInstance(),
+        name: "ws",
+        cwd: "/repo",
+        worktreeBaseDir: null,
+        panes: [{ id: "pane-1", agentType: "kimi" }],
+      }),
+    );
     const declaration: AgentUsage = {
       normalize: () => null,
       limits: {

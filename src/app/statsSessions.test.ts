@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Pane } from "../domain/deck";
 import { createStatsSessions } from "./statsSessions";
 
-const live: Pane = { id: "p1", agentType: "claude", session: { id: "s-1", boundAt: "t" } };
+const live: Pane = { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, session: { id: "s-1", boundAt: "t" } };
 const workspaces = [{ id: "ws-1", panes: [] as Pane[] }, { id: "ws-2", panes: [live] }];
 
 function door() {

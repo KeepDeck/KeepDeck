@@ -23,7 +23,8 @@ export interface TeamFacts {
 
 export interface PaneFacts {
   id: string;
-  team: string | null;
+  /** Every agent is on a team: the deck holds no pane without one. */
+  team: string;
   /** A remote pane runs on an endpoint, in no folder of ours. */
   remote: boolean;
   suspended: boolean;
@@ -57,7 +58,7 @@ function teamAt(team: Team): TeamAtFacts {
 function paneFacts(pane: Pane): PaneFacts {
   return {
     id: pane.id,
-    team: pane.team?.teamId ?? null,
+    team: pane.team.teamId,
     remote: remoteEndpointOf(pane) !== null,
     suspended: pane.idle?.reason === "suspended",
   };

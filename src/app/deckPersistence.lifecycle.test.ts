@@ -21,7 +21,16 @@ const STORED = JSON.stringify({
   activeId: "ws-1",
   focusByWs: {},
   selectByWs: {},
-  workspaces: [{ id: "ws-1", name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [{ id: "pane-1", agentType: "claude" }] }],
+  workspaces: [
+    {
+      id: "ws-1",
+      name: "web",
+      cwd: "/repo",
+      worktreeBaseDir: null,
+      teams: [{ id: "team-1", name: "web", cwd: "/repo" }],
+      panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+    },
+  ],
 });
 const NEWER = JSON.stringify({ version: 9_999, minVersion: 9_999, workspaces: [] });
 
@@ -110,7 +119,19 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.loadDeckState.mockResolvedValue(
       JSON.stringify({
         ...JSON.parse(STORED),
-        workspaces: [{ id: "ws-1", name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [{ id: "pane-1", agentType: "claude" }, { id: "pane-2", agentType: "claude" }] }],
+        workspaces: [
+          {
+            id: "ws-1",
+            name: "web",
+            cwd: "/repo",
+            worktreeBaseDir: null,
+            teams: [{ id: "team-1", name: "web", cwd: "/repo" }],
+            panes: [
+              { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
+              { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+            ],
+          },
+        ],
       }),
     );
     const store = createDeckStore();

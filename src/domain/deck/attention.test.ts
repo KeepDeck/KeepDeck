@@ -14,7 +14,6 @@ const B: Workspace = {
   panes: [
     { id: "b1", agentType: "claude", team: { teamId: "tb", role: "lead" } },
     { id: "b2", agentType: "claude", idle: { reason: "suspended", at: "x" }, team: { teamId: "tb", role: "r" } },
-    { id: "b3", agentType: "claude" },
   ],
 };
 
@@ -33,8 +32,8 @@ describe("blockedAgents", () => {
     ).toEqual(["a3", "b1", "a2"]);
   });
 
-  it("skips an idle pane and a pane outside every team — neither can be brought forward", () => {
-    expect(ids({ b2: failed(1), b3: failed(1) })).toEqual([]);
+  it("skips an idle pane — it cannot be brought forward", () => {
+    expect(ids({ b2: failed(1) })).toEqual([]);
   });
 
   it("carries the team and the moment it became blocked", () => {

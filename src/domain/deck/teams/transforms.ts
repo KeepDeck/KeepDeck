@@ -29,8 +29,9 @@ export function mapWorkspaceTeams(
 }
 
 /**
- * Write (or delete) one pane's membership — by team ID, and the ONE
- * primitive every membership write goes through.
+ * Write one pane's membership — by team ID, and the ONE primitive every
+ * membership write goes through. There is no delete: every agent is on a
+ * team.
  *
  * It neither finds nor makes a team. Whether `teamId` names a team the
  * workspace has, whether the role is free and whether the team has room are
@@ -40,33 +41,24 @@ export function mapWorkspaceTeams(
  * minted a roster with no directory — and a directory is what an agent
  * runs in.
  *
- * Deleted rather than set to undefined: the pane is serialized, and a key
- * holding `undefined` is a key the round-trip has to think about. The SAME
- * array for an unknown workspace or pane, and for a write of what is
- * already there.
+ * The SAME array for an unknown workspace or pane, and for a write of what
+ * is already there.
  */
 export function setMembership(
   workspaces: Workspace[],
   workspaceId: string,
   paneId: string,
-  team: { teamId: string; role: string } | undefined,
+  team: { teamId: string; role: string },
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const pane = ws?.panes.find((candidate) => candidate.id === paneId);
   if (!ws || !pane) return workspaces;
-  if (pane.team?.teamId === team?.teamId && pane.team?.role === team?.role) {
+  if (pane.team.teamId === team.teamId && pane.team.role === team.role) {
     return workspaces;
   }
   return workspaces.map((candidate) =>
     candidate.id !== workspaceId
       ? candidate
-      : {
-          ...candidate,
-          panes: candidate.panes.map((p) => {
-            if (p.id !== paneId) return p;
-            const { team: _dropped, ...rest } = p;
-            return team ? { ...rest, team } : rest;
-          }),
-        },
+      : { ...candidate, panes: candidate.panes.map((p) => (p.id === paneId ? { ...p, team } : p)) },
   );
 }

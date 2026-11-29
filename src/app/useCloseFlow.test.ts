@@ -368,7 +368,7 @@ describe("useCloseFlow", () => {
     // No binding, no conversation to be carried: the ask is skipped, not
     // defaulted — and the sentence stays the plain one.
     const wsId = seed();
-    act(() => deck.addAgentPane("ws-1", { id: "pane-3", agentType: "claude" }));
+    act(() => deck.addAgentPane("ws-1", { id: "pane-3", agentType: "claude", team: { teamId: "team-1", role: "impl-2" } }));
     await act(async () => flow.requestCloseAgent(wsId, "pane-3", "Agent 3"));
     expect(backgroundCarriers).not.toHaveBeenCalled();
     expect(flow.closeMessage).not.toContain("background");
@@ -678,10 +678,12 @@ describe("useCloseFlow", () => {
           name: "remote",
           cwd: "/repo",
           worktreeBaseDir: null,
+          teams: [{ id: "team-rr", name: "remote", location: { kind: "attached", cwd: "/repo" } }],
           panes: [
             {
               id: "pane-r",
               agentType: "codex",
+              team: { teamId: "team-rr", role: "lead" },
               location: { kind: "remote", endpoint: "ws://vps:4500" },
             },
           ],
@@ -820,6 +822,7 @@ describe("what the dialog promises is what confirming does", () => {
       deck.addAgentPane("ws-1", {
         id: "pane-remote",
         agentType: "claude",
+        team: { teamId: "team-1", role: "remote" },
         location: { kind: "remote", endpoint: "ws://vps:4500" },
       }),
     );

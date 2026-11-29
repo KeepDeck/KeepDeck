@@ -70,7 +70,7 @@ impl Forgotten {
             return true;
         }
         world.panes.get(pane).is_some_and(|row| {
-            self.workspaces.contains(&row.workspace) || row.team.as_ref().is_some_and(|team| self.teams.contains(team))
+            self.workspaces.contains(&row.workspace) || self.teams.contains(&row.team)
         })
     }
 }

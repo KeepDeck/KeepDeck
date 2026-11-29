@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import { paneBody, type PaneBodyEnv } from "./paneBody";
 import type { Pane } from "./panes";
 
+/** A workspace with its root team, in a directory that stands. */
+const ROOT = { teams: [{ id: "team-r", name: "root", location: { kind: "attached" as const, cwd: "/repo" } }] };
+/** An agent on ROOT's team. */
 const pane = (over: Partial<Pane> = {}): Pane => ({
   id: "pane-1",
   agentType: "claude",
+  team: { teamId: "team-r", role: "lead" },
   ...over,
 });
 
@@ -17,27 +21,27 @@ const env = (over: Partial<PaneBodyEnv> = {}): PaneBodyEnv => ({
 
 describe("paneBody", () => {
   it("mounts a terminal once a plan exists", () => {
-    expect(paneBody({}, pane(), env())).toBe("terminal");
+    expect(paneBody(ROOT,pane(), env())).toBe("terminal");
   });
 
   it("waits when there is no plan yet — the honest reading of not knowing", () => {
-    expect(paneBody({}, pane(), env({ hasPlan: false }))).toBe("waiting");
+    expect(paneBody(ROOT,pane(), env({ hasPlan: false }))).toBe("waiting");
   });
 
   it("shows the error tile when the build FAILED, not the waiting card", () => {
     // A permanent "Waking up…" hides a retry the user needs.
-    expect(paneBody({}, pane(), env({ hasPlan: false, planFailed: true }))).toBe(
+    expect(paneBody(ROOT,pane(), env({ hasPlan: false, planFailed: true }))).toBe(
       "plan-failed",
     );
   });
 
   it("lets a rebuilt plan outrank the failure it replaced", () => {
     // Otherwise a successful retry keeps offering to retry.
-    expect(paneBody({}, pane(), env({ planFailed: true }))).toBe("terminal");
+    expect(paneBody(ROOT,pane(), env({ planFailed: true }))).toBe("terminal");
   });
 
   it("reads a stopped pane by its marker, whatever its plan says", () => {
-    expect(paneBody({}, pane({ idle: { reason: "parked" } }), env())).toBe(
+    expect(paneBody(ROOT,pane({ idle: { reason: "parked" } }), env())).toBe(
       "stopped",
     );
   });
@@ -45,7 +49,7 @@ describe("paneBody", () => {
   it("names an absent agent over a stopped marker — the same order the run decision uses", () => {
     expect(
       paneBody(
-        {},
+        ROOT,
         pane({ idle: { reason: "suspended", at: "2026-07-26" } }),
         env({ agentAvailable: false }),
       ),
@@ -57,7 +61,7 @@ describe("paneBody", () => {
     // marker, whatever its plan did.
     expect(
       paneBody(
-        {},
+        ROOT,
         pane({ idle: { reason: "parked" } }),
         env({ hasPlan: false, planFailed: true }),
       ),
@@ -66,7 +70,7 @@ describe("paneBody", () => {
 
   it("reads a WAKING pane as stopped — the commonest marker there is", () => {
     expect(
-      paneBody({}, pane({ idle: { reason: "waking", origin: "restore" } }), env()),
+      paneBody(ROOT,pane({ idle: { reason: "waking", origin: "restore" } }), env()),
     ).toBe("stopped");
   });
 
