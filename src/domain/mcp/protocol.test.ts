@@ -169,6 +169,19 @@ describe("handleMcpLine — tools", () => {
     expect(p.execute).not.toHaveBeenCalled();
   });
 
+  it("offers no plugin's command, and refuses one called by name, saying whose it is", async () => {
+    const LISTEN: CommandInfo = { id: "keepdeck.voice.listen", title: "Start listening", args: [], plugin: "keepdeck.voice" };
+    const p = { ...port(), list: () => [SPAWN, LISTEN, CLOSE] };
+    const listed = await parse(answer(p, request(20, "tools/list")));
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["agent_spawn", "agent_close"]);
+    const called = await parse(answer(p, request(21, "tools/call", { name: "keepdeck_voice_listen" })));
+    expect(called.error.code).toBe(-32602);
+    expect(called.error.message).toBe(
+      '"keepdeck_voice_listen" is the keepdeck.voice plugin\'s command — a plugin\'s command acts for the person, and is not offered to agents',
+    );
+    expect(p.execute).not.toHaveBeenCalled();
+  });
+
   it("a throwing port is an internal error, not silence", async () => {
     const p = port();
     p.execute.mockImplementationOnce(() => {

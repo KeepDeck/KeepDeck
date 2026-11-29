@@ -89,7 +89,8 @@ function schemaOf(args: ArgSpec[]): Record<string, unknown> {
 /** The projected tool list plus the name→command index tools/call resolves
  * through. A name collision after dot-flattening keeps the FIRST command
  * (registration order) — deterministic, and the loser stays reachable
- * through every other invoker. */
+ * through every other invoker. The deck's own commands only: a plugin's
+ * acts for the person, and an agent is never lent the person's hand. */
 function projectTools(list: CommandInfo[]): {
   tools: Record<string, unknown>[];
   byName: Map<string, CommandInfo>;
@@ -97,6 +98,7 @@ function projectTools(list: CommandInfo[]): {
   const tools: Record<string, unknown>[] = [];
   const byName = new Map<string, CommandInfo>();
   for (const info of list) {
+    if (info.plugin !== undefined) continue;
     const name = toolNameOf(info.id);
     if (byName.has(name)) continue;
     byName.set(name, info);
@@ -180,9 +182,19 @@ export async function handleMcpLine(
       if (typeof name !== "string") {
         return errorReply(line, INVALID_PARAMS, "tools/call names no tool");
       }
-      const command = projectTools(port.list()).byName.get(name);
+      const listed = port.list();
+      const command = projectTools(listed).byName.get(name);
       if (!command) {
-        return errorReply(line, INVALID_PARAMS, `unknown tool "${name}"`);
+        // Called by name, a plugin's command is refused as such: it was
+        // never offered, and saying why spares a caller the guessing.
+        const plugin = listed.find((info) => info.plugin !== undefined && toolNameOf(info.id) === name)?.plugin;
+        return errorReply(
+          line,
+          INVALID_PARAMS,
+          plugin === undefined
+            ? `unknown tool "${name}"`
+            : `"${name}" is the ${plugin} plugin's command — a plugin's command acts for the person, and is not offered to agents`,
+        );
       }
       const rawArgs = params.arguments;
       if (rawArgs !== undefined && !isJsonRecord(rawArgs)) {

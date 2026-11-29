@@ -54,12 +54,25 @@ export interface PluginCommandSpec {
   run(args: CommandArgs): Promise<unknown> | unknown;
 }
 
+/**
+ * A plugin acts for the person who installed it: on the person's gesture,
+ * within what its manifest declares and the install consent showed.
+ *
+ * - The deck commands it executes (`commands` capability) run as the
+ *   person's, beyond the bounds the deck sets an agent's role.
+ * - The commands it registers are the person's too, so they are offered to
+ *   no agent: the deck's MCP server lists none of them, and refuses one
+ *   called by name. A plugin that wants an agent to reach something does it
+ *   through the deck's own commands, which judge the agent asking.
+ */
 export interface PluginCommands {
-  /** Register a declared command under the plugin's namespace. */
+  /** Register a declared command under the plugin's namespace — the
+   * person's to run, never an agent's. */
   register(spec: PluginCommandSpec): Disposable;
   /** Execute a command by FULL registry id (e.g. `workspace.list`, or a
-   * plugin's own `<plugin id>.<name>`). Never throws — refusals and failures
-   * come back as a `CommandResult` error, uniform across transports. */
+   * plugin's own `<plugin id>.<name>`), as the person. Never throws —
+   * refusals and failures come back as a `CommandResult` error, uniform
+   * across transports. */
   execute(id: string, args: CommandArgs): Promise<CommandResult>;
   /** Every registered command, for pickers and prompt-building. */
   list(): Promise<CommandInfo[]>;

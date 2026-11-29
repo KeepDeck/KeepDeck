@@ -27,6 +27,9 @@ describe("createPluginCommandsPort", () => {
       run: () => "ok",
     });
     expect(registry.has("keepdeck.voice.listen")).toBe(true);
+    // Marked the plugin's by the door it came through: it acts for the
+    // person, and no agent is offered it.
+    expect(registry.list()).toEqual([{ id: "keepdeck.voice.listen", title: "Start listening", args: [], plugin: "keepdeck.voice" }]);
     disposable.dispose();
     expect(registry.has("keepdeck.voice.listen")).toBe(false);
   });

@@ -11,8 +11,10 @@ import type { PluginCommandsPort } from "../host/deps";
  * capability model, mirroring what the gate does for services:
  *
  * - `register` DERIVES the registry id (`<pluginId>.<entryId>`), so a plugin
- *   can only ever contribute under its own namespace; the context has already
- *   checked the manifest declared the entry.
+ *   can only ever contribute under its own namespace, and marks the command
+ *   the plugin's: it acts for the person, so it is never offered to an agent
+ *   over MCP. The context has already checked the manifest declared the
+ *   entry.
  * - `execute` admits the plugin's own namespace unconditionally (registering
  *   implies invoking your own) and everything else only when the manifest's
  *   `commands` capability patterns cover it. A refusal is a RESULT, not a
@@ -33,6 +35,9 @@ export function createPluginCommandsPort(
         title: spec.title,
         args: spec.args,
         run: spec.run,
+        // Whose it is, said by the one door it came through: a plugin's
+        // command acts for the person and is never offered to an agent.
+        plugin: pluginId,
       });
       return { dispose: off };
     },

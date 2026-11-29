@@ -25,6 +25,11 @@ export interface CommandSpec {
    * value must be serializable — it crosses plugin RPC and external
    * transports verbatim. Throwing reports `failed`. */
   run(args: CommandArgs, source: CommandSource): Promise<unknown> | unknown;
+  /** The plugin that registered it, by id; absent for the deck's own. Set
+   * by the plugin's port, the one door a plugin registers through — never
+   * read off the id. A plugin's command acts for the person, so it is never
+   * offered to an agent. */
+  plugin?: string;
 }
 
 /** A command as invokers see it — the spec minus its handler. */
@@ -32,6 +37,8 @@ export interface CommandInfo {
   id: string;
   title: string;
   args: ArgSpec[];
+  /** The plugin that registered it; absent for the deck's own. */
+  plugin?: string;
 }
 
 /** Who asked. Journaled with every call — the voice history reads it, and
@@ -172,6 +179,7 @@ export function createCommandRegistry(
         id: s.id,
         title: s.title,
         args: s.args,
+        ...(s.plugin !== undefined && { plugin: s.plugin }),
       })),
 
     async execute(id, args, source) {
