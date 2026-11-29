@@ -384,7 +384,7 @@ export function registerMailCommands(
     }),
     registry.register({
       id: "team.role",
-      title: "Change a teammate's role on your own team",
+      title: "Change a teammate's role on your own team — it takes a role that grants changing roles, and the role given grants no more than yours",
       args: [
         {
           name: "agent",

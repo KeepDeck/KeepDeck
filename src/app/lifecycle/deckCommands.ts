@@ -41,6 +41,7 @@ import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { TeamPlace } from "../../ipc/generated/lifecycle/TeamPlace";
 import type { Admission } from "../../ipc/generated/roles/Admission";
+import type { PowerRefusal } from "../../ipc/generated/roles/PowerRefusal";
 import type { RoleRefusal } from "../../ipc/generated/roles/RoleRefusal";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { Seating } from "../../ipc/generated/roles/Seating";
@@ -56,7 +57,7 @@ type Member = { pane: string; draft: PaneDraft; roleId: string | null };
 
 export type Reassigned =
   | { ok: true; role: string; roleId: string | null; team: { id: string; name: string } }
-  | { ok: false; refusal: ReassignRefusal<RoleRefusal> };
+  | { ok: false; refusal: ReassignRefusal<RoleRefusal, PowerRefusal> };
 
 export interface DeckOwner extends CommandOwner {
   /** `target`, a member of `caller`'s team, takes `role` from now on, the
@@ -349,9 +350,12 @@ export function createDeckCommands(
     }
     const teamId = mine.team.teamId;
     const members = membersOf(ws, teamId);
-    const { verdict } = await doors.reassign(seatsOnTeam(ws, teamId, target), seatOf(theirs), role);
+    // Judged by the caller's seat as well: whether its role may change roles,
+    // and give the one asked.
+    const { verdict } = await doors.reassign(seatOf(mine), seatsOnTeam(ws, teamId, target), seatOf(theirs), role);
     live();
     if (verdict.kind === "refused") return { ok: false, refusal: { kind: "refused", refusal: verdict.refusal } };
+    if (verdict.kind === "power") return { ok: false, refusal: { kind: "power", refusal: verdict.refusal } };
     const team = findTeam(workspace(workspaceId) ?? ws, teamId);
     if (!team) return gone;
     // Only the target's seat is new; every other member keeps its own as it

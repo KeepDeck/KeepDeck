@@ -60,6 +60,9 @@ describe("rosterWords", () => {
     const refusal = { why: { kind: "taken" as const }, address: "lead", open: [] };
     expect(reassignRefusalWords({ kind: "refused", refusal }, "impl-1", "api")).toBe(roleRefusalOf(refusal));
     expect(reassignRefusalWords({ kind: "notTaken" }, "impl-1", "api")).toContain("impl-1");
+    // The caller's powers, in their own words.
+    const power = { kind: "mayNot", power: "manageRoster" } as const;
+    expect(reassignRefusalWords({ kind: "power", refusal: power }, "impl-1", "api")).toBe(powerRefusalWords(power));
   });
 
   it("says why an agent may not start one: its powers in their own words, a team not its own, a role standing elsewhere", () => {

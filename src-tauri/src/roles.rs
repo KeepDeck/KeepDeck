@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Role};
-use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Seat, Seating, SpawnRefusal, Spawner};
+use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
 use keepdeck_roles::infrastructure::{Asked, Catalog};
@@ -98,11 +98,12 @@ pub async fn roles_open(state: State<'_, RolesState>, held: Vec<Seat>) -> Result
     Ok(judged(&state, |roles| roster::open_to(roles, &held)).await)
 }
 
-/// The seat a member at `current` takes when its role is changed to
-/// `asked`, the rest of its team holding `others`.
+/// The seat a member at `current` takes when `caller`, a member of its team,
+/// changes its role to `asked` — the rest of its team holding `others` — or
+/// why not, the caller's powers among it.
 #[tauri::command]
-pub async fn roles_reassign(state: State<'_, RolesState>, others: Vec<Seat>, current: Seat, asked: String) -> Result<Judged<Admission>, ()> {
-    Ok(judged(&state, |roles| roster::reassign(roles, &others, &current, &asked)).await)
+pub async fn roles_reassign(state: State<'_, RolesState>, caller: Seat, others: Vec<Seat>, current: Seat, asked: String) -> Result<Judged<Reassignment>, ()> {
+    Ok(judged(&state, |roles| roster::reassign(roles, &caller, &others, &current, &asked)).await)
 }
 
 /// Whether `asker` may start an agent under `role` onto the team `onto` —

@@ -72,10 +72,12 @@ describe("the role catalog on the app", () => {
     // A roster kept under an older spelling reads, and takes its next member.
     const kept = [seat("lead"), seat("impl-1"), seat("impl-01")];
     expect((await rosterDoors.open(kept)).verdict.find((open) => open.role === "impl")?.address).toBe("impl-2");
-    // A role changed to the one held moves no address; to another, the
-    // member takes that role's place.
-    expect((await rosterDoors.reassign(kept.slice(0, 2), seat("impl-01"), "impl")).verdict).toEqual({ kind: "admitted", seat: seat("impl-01") });
-    expect((await rosterDoors.reassign(kept.slice(0, 2), seat("impl-01"), "reviewer")).verdict).toEqual({ kind: "admitted", seat: seat("reviewer-1") });
+    // A role changed by the lead to the one held moves no address; to
+    // another, the member takes that role's place.
+    expect((await rosterDoors.reassign(seat("lead"), kept.slice(0, 2), seat("impl-01"), "impl")).verdict).toEqual({ kind: "admitted", seat: seat("impl-01") });
+    expect((await rosterDoors.reassign(seat("lead"), kept.slice(0, 2), seat("impl-01"), "reviewer")).verdict).toEqual({ kind: "admitted", seat: seat("reviewer-1") });
+    // A working role changes none.
+    expect((await rosterDoors.reassign(seat("impl-1"), kept.slice(0, 2), seat("impl-01"), "reviewer")).verdict).toEqual({ kind: "power", refusal: { kind: "mayNot", power: "manageRoster" } });
   });
 
   it("makes a head of one's own, seats it at the head's address, and refuses one said to be repeatable", async () => {

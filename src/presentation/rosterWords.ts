@@ -7,6 +7,7 @@
  * reads the same whichever door it came through.
  */
 import { headAddress, peerRole, type ReassignRefusal } from "../domain/mail";
+import type { PowerRefusal } from "../ipc/generated/roles/PowerRefusal";
 import type { RoleRefusal } from "../ipc/generated/roles/RoleRefusal";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
 import type { RosterProblem } from "../ipc/generated/roles/RosterProblem";
@@ -86,7 +87,7 @@ export function spawnRefusalWords(refusal: SpawnRefusal): string {
 }
 
 /** Why `ref`, of team `teamName`, was not given its role. */
-export function reassignRefusalWords(refusal: ReassignRefusal<RoleRefusal>, ref: string, teamName: string): string {
+export function reassignRefusalWords(refusal: ReassignRefusal<RoleRefusal, PowerRefusal>, ref: string, teamName: string): string {
   switch (refusal.kind) {
     case "gone":
       return `${ref} is no longer on team "${teamName}"`;
@@ -94,6 +95,8 @@ export function reassignRefusalWords(refusal: ReassignRefusal<RoleRefusal>, ref:
       return `${ref} is on team "${refusal.team}", not on "${refusal.mine}" — a role is changed by the team that holds it`;
     case "refused":
       return roleRefusalOf(refusal.refusal);
+    case "power":
+      return powerRefusalWords(refusal.refusal);
     case "notTaken":
       return `the deck did not take ${ref}'s new role — nothing was changed`;
   }

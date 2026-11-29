@@ -4,6 +4,7 @@ import type { Asked } from "./generated/roles/Asked";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
+import type { Reassignment } from "./generated/roles/Reassignment";
 import type { RoleCatalog } from "./generated/roles/RoleCatalog";
 import type { Seat } from "./generated/roles/Seat";
 import type { Seating } from "./generated/roles/Seating";
@@ -47,14 +48,15 @@ export interface RosterDoors {
   carry(held: readonly Seat[], seat: Seat): Promise<Judged<Admission>>;
   /** The roles a team holding `held` takes its next member under. */
   open(held: readonly Seat[]): Promise<Judged<OpenRole[]>>;
-  /** The seat a member at `current` takes when its role is changed to
-   * `asked`, the rest of its team holding `others`. */
-  reassign(others: readonly Seat[], current: Seat, asked: string): Promise<Judged<Admission>>;
+  /** The seat a member at `current` takes when `caller`, a member of its
+   * team, changes its role to `asked` — the rest of its team holding
+   * `others` — or why not, the caller's powers among it. */
+  reassign(caller: Seat, others: readonly Seat[], current: Seat, asked: string): Promise<Judged<Reassignment>>;
 }
 
 export const rosterDoors: RosterDoors = {
   admit: async (held, asks) => await invoke<Judged<Seating>>("roles_admit", { held, asks }),
   carry: async (held, seat) => await invoke<Judged<Admission>>("roles_carry", { held, seat }),
   open: async (held) => await invoke<Judged<OpenRole[]>>("roles_open", { held }),
-  reassign: async (others, current, asked) => await invoke<Judged<Admission>>("roles_reassign", { others, current, asked }),
+  reassign: async (caller, others, current, asked) => await invoke<Judged<Reassignment>>("roles_reassign", { caller, others, current, asked }),
 };

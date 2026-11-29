@@ -10,12 +10,14 @@ import type { TeamSeat } from "./roles";
 
 /** Why a member's role was not changed: the member or the one asking is
  * gone; the member is on another team than the one asking (`team`, and
- * `mine`, by name); the role catalog refused the seat — its `Refusal`, which
- * the domain carries without reading; or the deck did not take the write. */
-export type ReassignRefusal<Refusal> =
+ * `mine`, by name); the role catalog refused the seat — its `Refusal` — or
+ * the one asking, by its powers — its `Power` — both of which the domain
+ * carries without reading; or the deck did not take the write. */
+export type ReassignRefusal<Refusal, Power> =
   | { kind: "gone" }
   | { kind: "elsewhere"; team: string; mine: string }
   | { kind: "refused"; refusal: Refusal }
+  | { kind: "power"; refusal: Power }
   | { kind: "notTaken" };
 
 /** The seat `pane` holds on its team. */

@@ -381,7 +381,7 @@ pub fn carry(roles: &[Role], held: &[Seat], seat: &Seat) -> Admission {
 /// changes nothing moves no address. Asked another, it takes that role's
 /// place as a newcomer would: a head of another role keeps the head's
 /// address, so its tasks and mail stay with it.
-pub fn reassign(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) -> Admission {
+fn reseat(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) -> Admission {
     let wanted = typed(asked);
     // A role's id before an address: `lead` asked of a head of another role
     // is the built-in, not the place it sits at already.
@@ -399,6 +399,43 @@ pub fn reassign(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) ->
         };
     }
     admit(roles, others, Some(&wanted))
+}
+
+/// What changing a member's role comes to: the seat it takes, why the team
+/// does not take it, or the powers of the one asking that do not reach it.
+/// The re-role door's own answer — a seat admitted or carried is never
+/// judged by an asker's powers, so this arm is no part of [`Admission`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum Reassignment {
+    /// Taken, at `seat`.
+    Admitted { seat: Seat },
+    Refused { refusal: RoleRefusal },
+    /// The asker's role does not grant changing roles, or the role the seat
+    /// would hold grants more than the asker's own.
+    Power { refusal: PowerRefusal },
+}
+
+/// The seat a member of a team takes when `caller`, a member of the same
+/// team, changes its role to `asked` — the rest of the team holding `others`
+/// as they stand — or why not. The caller needs a role that grants changing
+/// roles; the team must take the seat, as [`reseat`] judges it; and the role
+/// on that seat grants no more than the caller's own. Judged in that order,
+/// so a refusal names the first thing in the way.
+pub fn reassign(roles: &[Role], caller: &Seat, others: &[Seat], current: &Seat, asked: &str) -> Reassignment {
+    let grants = seat_grants(roles, caller);
+    if let Err(refusal) = grants.require(Capability::ManageRoster) {
+        return Reassignment::Power { refusal };
+    }
+    let seat = match reseat(roles, others, current, asked) {
+        Admission::Admitted { seat } => seat,
+        Admission::Refused { refusal } => return Reassignment::Refused { refusal },
+    };
+    match grants.hand_on(&seat_grants(roles, &seat)) {
+        Ok(()) => Reassignment::Admitted { seat },
+        Err(refusal) => Reassignment::Power { refusal },
+    }
 }
 
 /// Who asks to start an agent: the person, or an agent by the seat it holds
@@ -789,27 +826,27 @@ mod tests {
     fn a_role_changed_to_the_one_it_holds_keeps_its_seat() {
         let roles = roles();
         let others = seats(&["lead", "impl-3"]);
-        assert_eq!(reassign(&roles, &others, &Seat::at("impl-2"), "impl"), admitted(Seat::at("impl-2")), "not the first free number");
-        assert_eq!(reassign(&roles, &others, &Seat::at("impl-2"), " IMPL-2 "), admitted(Seat::at("impl-2")));
-        assert_eq!(reassign(&roles, &seats(&["impl-1"]), &chief(), "chief"), admitted(chief()));
+        assert_eq!(reseat(&roles,&others, &Seat::at("impl-2"), "impl"), admitted(Seat::at("impl-2")), "not the first free number");
+        assert_eq!(reseat(&roles,&others, &Seat::at("impl-2"), " IMPL-2 "), admitted(Seat::at("impl-2")));
+        assert_eq!(reseat(&roles,&seats(&["impl-1"]), &chief(), "chief"), admitted(chief()));
         // As it is held, spelling and all: the board and mail match it exactly.
-        assert_eq!(reassign(&roles, &others, &Seat::at("Impl-2"), "impl"), admitted(Seat::at("Impl-2")));
+        assert_eq!(reseat(&roles,&others, &Seat::at("Impl-2"), "impl"), admitted(Seat::at("Impl-2")));
         let held = Seat { address: "Lead".into(), role_id: Some("Chief".into()) };
-        assert_eq!(reassign(&roles, &seats(&["impl-1"]), &held, "chief"), admitted(held.clone()));
+        assert_eq!(reseat(&roles,&seats(&["impl-1"]), &held, "chief"), admitted(held.clone()));
         // A seat another member holds too — a deck edited by hand — is not
         // kept under a number it never had.
-        assert_eq!(why(&reassign(&roles, &seats(&["lead", "impl-2"]), &Seat::at("impl-2"), "impl")), Some((RoleRefused::Taken, "impl-2")));
+        assert_eq!(why(&reseat(&roles,&seats(&["lead", "impl-2"]), &Seat::at("impl-2"), "impl")), Some((RoleRefused::Taken, "impl-2")));
     }
 
     #[test]
     fn a_role_changed_to_another_takes_its_place_and_the_head_keeps_the_head_s_address() {
         let roles = roles();
         let team = seats(&["impl-1"]);
-        assert_eq!(reassign(&roles, &team, &Seat::at("lead"), "chief"), admitted(chief()), "the head of another role");
-        assert_eq!(reassign(&roles, &team, &chief(), "lead"), admitted(Seat::at("lead")), "back to the built-in, nothing named beside");
-        assert_eq!(reassign(&roles, &seats(&["lead"]), &Seat::at("impl-1"), "reviewer"), admitted(Seat::at("reviewer-1")));
-        assert_eq!(why(&reassign(&roles, &seats(&["lead"]), &Seat::at("impl-1"), "chief")), Some((RoleRefused::Taken, "lead")), "never a second head");
-        assert_eq!(why(&reassign(&roles, &team, &Seat::at("lead"), "reviewer")), Some((misfit(RosterProblem::Leaderless), "reviewer-1")));
+        assert_eq!(reseat(&roles,&team, &Seat::at("lead"), "chief"), admitted(chief()), "the head of another role");
+        assert_eq!(reseat(&roles,&team, &chief(), "lead"), admitted(Seat::at("lead")), "back to the built-in, nothing named beside");
+        assert_eq!(reseat(&roles,&seats(&["lead"]), &Seat::at("impl-1"), "reviewer"), admitted(Seat::at("reviewer-1")));
+        assert_eq!(why(&reseat(&roles,&seats(&["lead"]), &Seat::at("impl-1"), "chief")), Some((RoleRefused::Taken, "lead")), "never a second head");
+        assert_eq!(why(&reseat(&roles,&team, &Seat::at("lead"), "reviewer")), Some((misfit(RosterProblem::Leaderless), "reviewer-1")));
     }
 
     /// What the page's own reading of a seat must agree with while it keeps
@@ -987,6 +1024,77 @@ mod tests {
         let peer = Seat::at("peer-1");
         assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "gone"), None);
         assert_eq!(judge_spawn(&roles, agent(&peer, "team-1"), Onto::Team("team-1"), "lead-2"), None, "the head is never numbered");
+    }
+
+    /// The built-ins, and roles of the user's own a role change meets:
+    /// `keeper`, a head that changes roles and nothing else; `tool`, a
+    /// working role that runs the board; and `chief`, a head that hands out
+    /// work and runs the board.
+    fn re_roling() -> Vec<Role> {
+        let files = [
+            ("keeper", r#"{"label":"Keeper","summary":"keeps it","charter":["You KEEP it."],"standing":"leads","grants":["manageRoster"]}"#),
+            ("tool", r#"{"label":"Tool","summary":"tools","charter":["You TOOL."],"grants":["manageBoard"]}"#),
+            ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads","grants":["assignWork","manageBoard"]}"#),
+        ];
+        merge(&files.iter().map(|(id, json)| (id.to_string(), read_entry(json.as_bytes()))).collect::<BTreeMap<_, _>>()).roles
+    }
+
+    fn keeper() -> Seat {
+        Seat { address: "lead".into(), role_id: Some("keeper".into()) }
+    }
+
+    fn power(refusal: PowerRefusal) -> Reassignment {
+        Reassignment::Power { refusal }
+    }
+
+    #[test]
+    fn a_role_is_changed_only_by_one_whose_role_grants_it() {
+        let roles = re_roling();
+        let may_not = power(PowerRefusal::MayNot { power: Capability::ManageRoster });
+        let others = seats(&["lead"]);
+        for caller in [Seat::at("impl-1"), chief(), Seat::at("peer-1"), Seat { address: "lead".into(), role_id: Some("gone".into()) }] {
+            assert_eq!(reassign(&roles, &caller, &others, &Seat::at("impl-1"), "reviewer"), may_not, "{caller:?}");
+        }
+        for caller in [Seat::at("lead"), keeper()] {
+            assert_eq!(reassign(&roles, &caller, &others, &Seat::at("impl-1"), "reviewer"), Reassignment::Admitted { seat: Seat::at("reviewer-1") }, "{caller:?}");
+        }
+    }
+
+    #[test]
+    fn the_role_the_seat_would_hold_grants_no_more_than_the_callers_own() {
+        use Capability::{AssignWork, CreateRoles, ManageBoard, SpawnAgents};
+        let roles = re_roling();
+        let team = [keeper()];
+        // What is beyond is named, and only that.
+        assert_eq!(reassign(&roles, &keeper(), &team, &Seat::at("impl-1"), "tool"), power(PowerRefusal::BeyondOwn { excess: [ManageBoard].into_iter().collect() }));
+        assert_eq!(reassign(&roles, &Seat::at("lead"), &seats(&["lead"]), &Seat::at("impl-1"), "tool"), Reassignment::Admitted { seat: Seat::at("tool-1") });
+        // Its own seat as well: a head that only changes roles cannot make
+        // itself the lead.
+        assert_eq!(
+            reassign(&roles, &keeper(), &seats(&["impl-1"]), &keeper(), "lead"),
+            power(PowerRefusal::BeyondOwn { excess: [AssignWork, CreateRoles, SpawnAgents, ManageBoard].into_iter().collect() })
+        );
+    }
+
+    #[test]
+    fn a_role_change_names_the_first_thing_in_the_way() {
+        let roles = re_roling();
+        // The power before the seat: a role the catalog does not know is
+        // not what stops one that may change no role.
+        assert_eq!(reassign(&roles, &Seat::at("impl-1"), &seats(&["lead"]), &Seat::at("impl-2"), "gone"), power(PowerRefusal::MayNot { power: Capability::ManageRoster }));
+        // The seat before what it hands on: a second head is no seat, even
+        // one beyond the caller's own.
+        let Reassignment::Refused { refusal } = reassign(&roles, &keeper(), &[keeper()], &Seat::at("impl-1"), "chief") else { panic!("not refused by the team") };
+        assert_eq!((refusal.why, refusal.address.as_str()), (RoleRefused::Taken, "lead"));
+    }
+
+    #[test]
+    fn a_role_change_crosses_as_its_kind_and_data() {
+        assert_eq!(
+            serde_json::to_value(power(PowerRefusal::MayNot { power: Capability::ManageRoster })).unwrap(),
+            serde_json::json!({ "kind": "power", "refusal": { "kind": "mayNot", "power": "manageRoster" } })
+        );
+        assert_eq!(serde_json::to_value(Reassignment::Admitted { seat: Seat::at("impl-1") }).unwrap(), serde_json::json!({ "kind": "admitted", "seat": { "address": "impl-1", "roleId": null } }));
     }
 
     #[test]

@@ -8,7 +8,7 @@ import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
 import { rolesChange } from "../../ipc/roles";
-import { spawnRefusalWords } from "../../presentation/rosterWords";
+import { reassignRefusalWords, spawnRefusalWords } from "../../presentation/rosterWords";
 import type { useAppCloseFlow as UseAppCloseFlow } from "../useApplicationUi";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
@@ -279,6 +279,44 @@ describe("the agents' lifecycle commands, on the host", () => {
         spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
       );
       expect(untouched(d)).toEqual(before);
+    });
+  });
+
+  describe("who may change a role", () => {
+    /** The roles on the deck's first workspace, by pane. */
+    const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
+
+    it("refuses an agent whose role does not grant changing roles, and changes nothing", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      const before = roles(d);
+      expect(refused(await asAgent(d, member)("team.role", { agent: "lead", role: "reviewer" }))).toBe(
+        reassignRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "manageRoster" } }, "lead", ""),
+      );
+      expect(roles(d)).toEqual(before);
+    });
+
+    it("refuses a role that grants more than the asker's own, and gives one within it", async () => {
+      const d = await open();
+      // A head of the person's own that changes roles and nothing else, and
+      // a working role that runs the board.
+      const keeper: Shape = { repeatable: false, standing: "leads", grants: ["manageRoster"] };
+      const tool: Shape = { repeatable: true, standing: "reports", grants: ["manageBoard"] };
+      expect(await rolesChange({ kind: "create", id: "keeper", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done" });
+      expect(await rolesChange({ kind: "create", id: "tool", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done" });
+      await d.workspaceUp();
+      const head = await d.addAgent({ role: "keeper" });
+      await d.upAndBound(head);
+      const member = await d.memberUp(d.pane(head).team.teamId, "impl-1");
+      const ask = asAgent(d, head);
+      const before = roles(d);
+      expect(refused(await ask("team.role", { agent: "impl-1", role: "tool" }))).toBe(
+        reassignRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["manageBoard"] } }, "impl-1", ""),
+      );
+      expect(roles(d)).toEqual(before);
+      answered(await ask("team.role", { agent: "impl-1", role: "reviewer" }));
+      expect(d.pane(member).team.role).toBe("reviewer-1");
     });
   });
 
