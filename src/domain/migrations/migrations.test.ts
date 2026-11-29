@@ -189,6 +189,16 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     expect(out).toEqual({ kind: "ok", doc });
   });
 
+  it("parks a file whose kept floor is above this build, though the floor it declares admits it", () => {
+    // One floor for reading and for writing back: read under the declared
+    // one, this build would write the kept one above itself and park on its
+    // own file at the next launch.
+    const above = { version: DECK_STATE_VERSION + 1, minVersion: DECK_MIN_READER, newer: { version: DECK_STATE_VERSION + 21, minVersion: DECK_STATE_VERSION + 1 } };
+    expect(migrateDeck(above)).toEqual({ kind: "incompatible", version: DECK_STATE_VERSION + 1, minVersion: DECK_STATE_VERSION + 1 });
+    const within = { ...above, newer: { version: DECK_STATE_VERSION + 21, minVersion: DECK_ROLE_READER } };
+    expect(migrateDeck(within).kind).toBe("ok");
+  });
+
   it("parks a file whose floor is above this build — whatever revision it names", () => {
     expect(
       migrateDeck({ version: 9, minVersion: DECK_STATE_VERSION + 1 }),

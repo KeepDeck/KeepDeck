@@ -318,9 +318,14 @@ export const SETTINGS_MIN_READER = 1;
 
 /** The file's effective compatibility floor: what it declares, else its own
  * revision (files from before the floor existed can only promise "a reader
- * exactly as new as me"). */
+ * exactly as new as me") — and no lower than the floor a newer revision set
+ * it at, which a save kept under `newer` (v16). One floor, for whether the
+ * file is read at all and for what it is written back at: a file whose
+ * kept floor is above this build is parked before anything is written. */
 export function floorOf(raw: RawDoc, version: number): number {
-  return typeof raw.minVersion === "number" ? raw.minVersion : version;
+  const declared = typeof raw.minVersion === "number" ? raw.minVersion : version;
+  const kept = isJsonRecord(raw.newer) && typeof raw.newer.minVersion === "number" ? raw.newer.minVersion : declared;
+  return Math.max(declared, kept);
 }
 
 /**
