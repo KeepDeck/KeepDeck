@@ -63,15 +63,19 @@ describe("the role catalog on the app", () => {
     expect(again().briefOwed).toBe(false);
   });
 
-  it("judges a team's members through its doors: seated together, each with the ones before it", async () => {
+  it("judges a team's seats through its doors: seated together, each with the ones before it", async () => {
     const at = host();
     const told = await subscribed(at);
+    const seat = (address: string) => ({ address, roleId: null });
     const seated = await rosterDoors.admit([], ["lead", "impl", "impl"]);
-    expect(seated).toEqual({ catalog: told().fingerprint, verdict: { kind: "seated", addresses: ["lead", "impl-1", "impl-2"] } });
-    // A roster kept under an older spelling reads, keeps that spelling,
-    // and takes its next member.
-    expect((await rosterDoors.shape(["lead", "impl -1", "impl-01"])).verdict).toEqual({ kind: "team", addresses: ["lead", "impl -1", "impl-01"] });
-    expect((await rosterDoors.open(["lead", "impl-1", "impl-01"])).verdict.find((open) => open.role === "impl")?.address).toBe("impl-2");
+    expect(seated).toEqual({ catalog: told().fingerprint, verdict: { kind: "seated", seats: [seat("lead"), seat("impl-1"), seat("impl-2")] } });
+    // A roster kept under an older spelling reads, and takes its next member.
+    const kept = [seat("lead"), seat("impl-1"), seat("impl-01")];
+    expect((await rosterDoors.open(kept)).verdict.find((open) => open.role === "impl")?.address).toBe("impl-2");
+    // A role changed to the one held moves no address; to another, the
+    // member takes that role's place.
+    expect((await rosterDoors.reassign(kept.slice(0, 2), seat("impl-01"), "impl")).verdict).toEqual({ kind: "admitted", seat: seat("impl-01") });
+    expect((await rosterDoors.reassign(kept.slice(0, 2), seat("impl-01"), "reviewer")).verdict).toEqual({ kind: "admitted", seat: seat("reviewer-1") });
   });
 
   it("refuses a change it would not make, and writes nothing", async () => {

@@ -6,6 +6,7 @@ import type { Admission } from "../ipc/generated/roles/Admission";
 import type { Judged } from "../ipc/generated/roles/Judged";
 import type { OpenRole } from "../ipc/generated/roles/OpenRole";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import type { Seat } from "../ipc/generated/roles/Seat";
 import type { RoleChoice } from "../presentation/roleChoiceView";
 
 /** The role doors, as the feeds ask them: each ask held until the test
@@ -32,12 +33,15 @@ function pending<T>() {
 
 const LED: OpenRole[] = [{ role: "impl", address: "impl-2" }];
 
+const seat = (address: string): Seat => ({ address, roleId: null });
+const seats = (...addresses: string[]): Seat[] => addresses.map(seat);
+
 describe("the feeds of the role catalog's answers about a team", () => {
   let root: Root;
   let choice: RoleChoice | null = null;
   let carried: ReadonlyMap<string, Admission> = new Map();
 
-  function Choice({ held }: { held: readonly string[] }) {
+  function Choice({ held }: { held: readonly Seat[] }) {
     choice = useRoleChoice(held);
     return null;
   }
@@ -67,12 +71,12 @@ describe("the feeds of the role catalog's answers about a team", () => {
   it("says it is reading until the catalog answers, asks once, and then offers what it answered", async () => {
     const answer = pending<OpenRole[]>();
     doors.open.mockReturnValue(answer.promise);
-    act(() => root.render(createElement(Choice, { held: ["lead", "impl-1"] })));
+    act(() => root.render(createElement(Choice, { held: seats("lead", "impl-1") })));
     expect(choice?.unpickedHint).toBe("Reading which roles this team takes…");
     expect(offered()).toEqual([]);
-    act(() => root.render(createElement(Choice, { held: ["lead", "impl-1"] })));
+    act(() => root.render(createElement(Choice, { held: seats("lead", "impl-1") })));
     expect(doors.open).toHaveBeenCalledTimes(1);
-    expect(doors.open).toHaveBeenLastCalledWith(["lead", "impl-1"]);
+    expect(doors.open).toHaveBeenLastCalledWith(seats("lead", "impl-1"));
     await act(async () => answer.give({ catalog: "c-1", verdict: LED }));
     expect(offered()).toEqual(["impl"]);
     expect(choice?.addressFor("impl")).toBe("impl-2");
@@ -81,25 +85,25 @@ describe("the feeds of the role catalog's answers about a team", () => {
   it("holds back an answer reached against another catalog than the page holds, and shows it once the page holds that one", async () => {
     const newer = pending<OpenRole[]>();
     doors.open.mockReturnValueOnce(newer.promise);
-    act(() => root.render(createElement(Choice, { held: ["lead"] })));
+    act(() => root.render(createElement(Choice, { held: seats("lead") })));
     await act(async () => newer.give({ catalog: "c-2", verdict: LED }));
     expect(offered()).toEqual([]);
     // The page is told the catalog the answer named: asked again, and the
     // answer it already has is shown meanwhile.
     doors.open.mockReturnValueOnce(new Promise(() => {}));
     page.catalog = named("c-2");
-    act(() => root.render(createElement(Choice, { held: ["lead"] })));
+    act(() => root.render(createElement(Choice, { held: seats("lead") })));
     expect(offered()).toEqual(["impl"]);
   });
 
-  it("asks again when the team's addresses change, and shows no answer of the old ones for the new", async () => {
+  it("asks again when the team's seats change, and shows no answer of the old ones for the new", async () => {
     const first = pending<OpenRole[]>();
     doors.open.mockReturnValueOnce(first.promise);
-    act(() => root.render(createElement(Choice, { held: ["lead"] })));
+    act(() => root.render(createElement(Choice, { held: seats("lead") })));
     await act(async () => first.give({ catalog: "c-1", verdict: LED }));
     doors.open.mockReturnValueOnce(new Promise(() => {}));
-    act(() => root.render(createElement(Choice, { held: ["lead", "impl-2"] })));
-    expect(doors.open).toHaveBeenLastCalledWith(["lead", "impl-2"]);
+    act(() => root.render(createElement(Choice, { held: seats("lead", "impl-2") })));
+    expect(doors.open).toHaveBeenLastCalledWith(seats("lead", "impl-2"));
     expect(offered()).toEqual([]);
   });
 
@@ -108,16 +112,17 @@ describe("the feeds of the role catalog's answers about a team", () => {
     const other = pending<Admission>();
     doors.carry.mockReturnValueOnce(mine.promise).mockReturnValueOnce(other.promise);
     const asks = new Map<string, CarryAsk>([
-      ["pane-1", { held: ["lead"], address: "lead" }],
-      ["pane-2", { held: [], address: "impl-1" }],
+      ["pane-1", { held: seats("lead"), seat: seat("lead") }],
+      ["pane-2", { held: [], seat: seat("impl-1") }],
     ]);
     act(() => root.render(createElement(Carried, { asks })));
     expect(carried.size).toBe(0);
+    expect(doors.carry).toHaveBeenCalledWith(seats("lead"), seat("lead"));
     await act(async () => {
-      mine.give({ catalog: "c-1", verdict: { kind: "admitted", address: "lead" } });
-      other.give({ catalog: "c-9", verdict: { kind: "admitted", address: "impl-1" } });
+      mine.give({ catalog: "c-1", verdict: { kind: "admitted", seat: seat("lead") } });
+      other.give({ catalog: "c-9", verdict: { kind: "admitted", seat: seat("impl-1") } });
     });
     expect([...carried.keys()]).toEqual(["pane-1"]);
-    expect(carried.get("pane-1")).toEqual({ kind: "admitted", address: "lead" });
+    expect(carried.get("pane-1")).toEqual({ kind: "admitted", seat: seat("lead") });
   });
 });

@@ -27,7 +27,7 @@ import {
 } from "../domain/deck";
 import { handleFromHit, recordedYolo } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
-import { rolesOnTeam } from "../domain/mail";
+import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
 import { claimsOn, locationFor } from "../ipc/lifecycle";
@@ -98,13 +98,13 @@ export type AgentDialogOpening =
 
 /** Everything the agent dialog ("+ Team" / "Add member") needs to render,
  * captured at open time. */
-/** The addresses the dialog's team holds on the deck as it stands now —
- * none for a new team, or for a team gone: what the role catalog is asked
- * which roles the team takes, kept current while the dialog stands. */
-export function dialogHeld(spec: AgentDialogSpec, workspaces: Workspace[]): string[] {
+/** The seats the dialog's team holds on the deck as it stands now — none
+ * for a new team, or for a team gone: what the role catalog is asked which
+ * roles the team takes, kept current while the dialog stands. */
+export function dialogHeld(spec: AgentDialogSpec, workspaces: Workspace[]): TeamSeat[] {
   if (spec.target.kind !== "member") return [];
   const ws = findWorkspaceByRef(workspaces, spec.workspace);
-  return ws ? rolesOnTeam(ws, spec.target.teamId) : [];
+  return ws ? seatsOnTeam(ws, spec.target.teamId) : [];
 }
 
 export interface AgentDialogSpec {

@@ -5,7 +5,7 @@ import type { ChangeForm } from "./generated/roles/ChangeForm";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
 import type { RoleCatalog } from "./generated/roles/RoleCatalog";
-import type { Roster } from "./generated/roles/Roster";
+import type { Seat } from "./generated/roles/Seat";
 import type { Seating } from "./generated/roles/Seating";
 
 /** The role catalog, on one channel from now: as it stands once the folder
@@ -28,23 +28,24 @@ export async function rolesRebriefed(fingerprint: string): Promise<void> {
   await invoke("roles_rebriefed", { fingerprint });
 }
 
-/** The doors that judge a team, each given the team's addresses as they
- * stand and answered against the catalog it names. */
+/** The doors that judge a team, each given the team's seats as they stand
+ * and answered against the catalog it names. */
 export interface RosterDoors {
   /** Members asked onto a team holding `held`, together and in order —
    * each a role or an address, or none. */
-  admit(held: readonly string[], asks: readonly (string | null)[]): Promise<Judged<Seating>>;
-  /** The address a member moved onto a team holding `held` keeps. */
-  carry(held: readonly string[], address: string): Promise<Judged<Admission>>;
+  admit(held: readonly Seat[], asks: readonly (string | null)[]): Promise<Judged<Seating>>;
+  /** The seat a member moved onto a team holding `held` keeps. */
+  carry(held: readonly Seat[], seat: Seat): Promise<Judged<Admission>>;
   /** The roles a team holding `held` takes its next member under. */
-  open(held: readonly string[]): Promise<Judged<OpenRole[]>>;
-  /** What a team's `addresses` come to. */
-  shape(addresses: readonly string[]): Promise<Judged<Roster>>;
+  open(held: readonly Seat[]): Promise<Judged<OpenRole[]>>;
+  /** The seat a member at `current` takes when its role is changed to
+   * `asked`, the rest of its team holding `others`. */
+  reassign(others: readonly Seat[], current: Seat, asked: string): Promise<Judged<Admission>>;
 }
 
 export const rosterDoors: RosterDoors = {
   admit: async (held, asks) => await invoke<Judged<Seating>>("roles_admit", { held, asks }),
-  carry: async (held, address) => await invoke<Judged<Admission>>("roles_carry", { held, address }),
+  carry: async (held, seat) => await invoke<Judged<Admission>>("roles_carry", { held, seat }),
   open: async (held) => await invoke<Judged<OpenRole[]>>("roles_open", { held }),
-  shape: async (addresses) => await invoke<Judged<Roster>>("roles_shape", { addresses }),
+  reassign: async (others, current, asked) => await invoke<Judged<Admission>>("roles_reassign", { others, current, asked }),
 };

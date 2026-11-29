@@ -19,6 +19,7 @@ use crate::domain::catalog::{merge, own_role};
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{Capability, Grants, RoleTexts, Shape};
+use crate::domain::roster::{named, seat_role, Seat};
 
 /// Why an ask was not done.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -105,17 +106,18 @@ enum Verdict {
     Write(Write),
 }
 
-/// An agent that asks, as the files stand: what its own role grants, and
-/// the roles the deck's panes hold.
-struct Agent<'a> {
+/// An agent that asks, as the files stand: what its own seat's role grants,
+/// and the ids of the roles the deck's panes hold — read off their seats as
+/// text, so a role the catalog has lost is still named.
+struct Agent {
     grants: Grants,
-    held: &'a BTreeSet<String>,
+    held: BTreeSet<String>,
 }
 
 fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) -> Verdict {
     let agent = match caller {
         Caller::Person => None,
-        Caller::Agent { role, held } => Some(Agent { grants: granted(entries, role), held }),
+        Caller::Agent { seat, held } => Some(Agent { grants: granted(entries, seat), held: held.iter().map(|held| named(held).id).collect() }),
     };
     // What an agent may ask is named, not what it may not: a kind of change
     // added later is the person's until someone decides otherwise.
@@ -168,10 +170,10 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
     }
 }
 
-/// What the role of id `role` grants as the files stand — nothing when the
-/// catalog has no such role.
-fn granted(entries: &BTreeMap<String, Entry>, role: &str) -> Grants {
-    merge(entries).roles.into_iter().find(|held| held.id == role).map(|held| held.grants).unwrap_or_default()
+/// What the role on `seat` grants as the files stand — nothing when the
+/// seat holds no role the catalog has.
+fn granted(entries: &BTreeMap<String, Entry>, seat: &Seat) -> Grants {
+    seat_role(&merge(entries).roles, seat).map(|role| role.grants.clone()).unwrap_or_default()
 }
 
 /// The file of `id` with `texts`, tidied as a file is read — or why they

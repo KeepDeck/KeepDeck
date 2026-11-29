@@ -24,7 +24,7 @@ import {
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
 import { memberDraft, roleRefused, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
-import { rolesOnTeam } from "../../domain/mail";
+import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
@@ -187,7 +187,7 @@ export function setup(workspaces: Workspace[]) {
    * here; a test that needs a refusal says which one the catalog gives.
    */
   const roster = {
-    admit: vi.fn((_held: readonly string[], asks: readonly string[]): Seating => ({ kind: "seated", addresses: asks.map((asked) => asked.trim()) })),
+    admit: vi.fn((_held: readonly TeamSeat[], asks: readonly string[]): Seating => ({ kind: "seated", seats: asks.map((asked) => ({ address: asked.trim(), roleId: null })) })),
   };
   // The landing, as a double of the machine and the deck owner together: a
   // request naming a team joins it (a team not here refuses), any other
@@ -204,12 +204,12 @@ export function setup(workspaces: Workspace[]) {
     const fresh = team === undefined ? { id: teamId, name: teamName ?? nextAutoTeamName(ws), location: locationAt(ws, site ?? { kind: "root" }) } : null;
     const landing: Workspace = fresh ? { ...ws, teams: [...(ws.teams ?? []), fresh] } : ws;
     if (teamFull(landing, teamId)) return rejected({ kind: "teamFull" });
-    const seated = roster.admit(rolesOnTeam(landing, teamId), [role ?? ""]);
+    const seated = roster.admit(seatsOnTeam(landing, teamId), [role ?? ""]);
     if (seated.kind === "refused") {
       const { why, address, open } = seated.refusal;
-      return rejected(roleRefused(why, address, open.map((offered) => offered.address)));
+      return rejected(roleRefused(why.kind, address, open.map((offered) => offered.address)));
     }
-    const address = seated.addresses[0];
+    const address = seated.seats[0].address;
     const id = nextPaneId();
     ws.teams = landing.teams;
     // The member as the real door writes it — trimmed and sparse — under

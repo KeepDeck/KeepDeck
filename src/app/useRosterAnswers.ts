@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { log } from "../ipc/log";
 import type { Admission } from "../ipc/generated/roles/Admission";
 import type { Judged } from "../ipc/generated/roles/Judged";
+import type { Seat } from "../ipc/generated/roles/Seat";
 import { rosterDoors } from "../ipc/roles";
 import { roleChoiceReading, roleChoiceView, type RoleChoice } from "../presentation/roleChoiceView";
 import { errorMessage } from "@keepdeck/plugin-api";
@@ -9,7 +10,7 @@ import { useRoleCatalog } from "./useRoleCatalog";
 
 /**
  * The role catalog's answers about teams, for views that draw them: asked
- * through the role doors with a team's addresses as they stand, again
+ * through the role doors with a team's seats as they stand, again
  * whenever those or the catalog change. An answer is shown only while it
  * names the catalog the page holds — one reached against a newer catalog
  * could name a role the page has no label for yet — and until then a view
@@ -53,11 +54,11 @@ function useJudged<Q, T>(questions: ReadonlyMap<string, Q>, ask: (question: Q) =
 /** The role picker for a team holding `held`: a fact of the catalog when
  * the team holds nobody, else the catalog's answer — reading until it is
  * in. */
-export function useRoleChoice(held: readonly string[]): RoleChoice {
+export function useRoleChoice(held: readonly Seat[]): RoleChoice {
   const catalog = useRoleCatalog();
   const key = held.length > 0 ? JSON.stringify(held) : null;
   const questions = new Map(key === null ? [] : [[key, held]]);
-  const open = useJudged(questions, (team: readonly string[]) => rosterDoors.open(team));
+  const open = useJudged(questions, (team: readonly Seat[]) => rosterDoors.open(team));
   return useMemo(() => {
     if (!catalog) return roleChoiceReading();
     if (key === null) return roleChoiceView(catalog.openToNew, catalog.roles);
@@ -67,18 +68,18 @@ export function useRoleChoice(held: readonly string[]): RoleChoice {
 }
 
 /** A move asked of the catalog: onto a team holding `held`, carrying
- * `address`. */
+ * `seat`. */
 export interface CarryAsk {
-  held: readonly string[];
-  address: string;
+  held: readonly Seat[];
+  seat: Seat;
 }
 
 /** The catalog's answer to each carry in `asks`, by their key — none for
  * one not answered yet against the catalog the page holds. */
 export function useCarried(asks: ReadonlyMap<string, CarryAsk>): ReadonlyMap<string, Admission> {
-  const keyOf = (ask: CarryAsk) => JSON.stringify([ask.held, ask.address]);
+  const keyOf = (ask: CarryAsk) => JSON.stringify([ask.held, ask.seat]);
   const questions = new Map([...asks.values()].map((ask) => [keyOf(ask), ask]));
-  const carried = useJudged(questions, (ask: CarryAsk) => rosterDoors.carry(ask.held, ask.address));
+  const carried = useJudged(questions, (ask: CarryAsk) => rosterDoors.carry(ask.held, ask.seat));
   const byKey = new Map<string, Admission>();
   for (const [key, ask] of asks) {
     const answer = carried.get(keyOf(ask));

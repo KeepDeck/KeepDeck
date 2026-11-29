@@ -5,6 +5,7 @@ use crate::domain::catalog::{Fault, Problem};
 use crate::domain::check::{IdProblem, TextProblem};
 use crate::domain::file::{content_of, Unparsed};
 use crate::domain::role::{Capability, Grants, Origin, OwnStanding, Standing};
+use crate::domain::roster::Seat;
 
 const R1: RequestId = RequestId(1);
 const R2: RequestId = RequestId(2);
@@ -77,10 +78,10 @@ fn refused_by(state: &State, caller: Caller, change: Change, refusal: Refusal) {
     assert_eq!(after.writing, None);
 }
 
-/// An agent whose seat holds `role`, on a deck where no pane holds a role
-/// the catalog lost.
-fn agent(role: &str) -> Caller {
-    Caller::Agent { role: role.into(), held: BTreeSet::new() }
+/// An agent at `address`, on a deck where no pane holds a role the catalog
+/// lost.
+fn agent(address: &str) -> Caller {
+    Caller::Agent { seat: Seat::at(address), held: Vec::new() }
 }
 
 fn grants(capabilities: &[Capability]) -> Grants {
@@ -381,41 +382,53 @@ fn the_person_composes_any_role() {
 fn an_agent_makes_a_role_only_when_its_own_role_grants_making_roles() {
     let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker)]);
-    refused_by(&state, agent("impl"), create("docs"), Refusal::MayNotCreate);
-    refused_by(&state, agent("peer"), create("docs"), Refusal::MayNotCreate);
-    refused_by(&state, agent("gone"), create("docs"), Refusal::MayNotCreate);
-    for role in ["lead", "maker"] {
-        let (writing, _) = step(&state, ask_by(agent(role), R1, create("docs")));
-        assert!(matches!(written(&writing), Write::Put { id, .. } if id == "docs"), "{role}");
+    refused_by(&state, agent("impl-1"), create("docs"), Refusal::MayNotCreate);
+    refused_by(&state, agent("peer-1"), create("docs"), Refusal::MayNotCreate);
+    refused_by(&state, agent("gone-1"), create("docs"), Refusal::MayNotCreate);
+    for address in ["lead", "maker-1"] {
+        let (writing, _) = step(&state, ask_by(agent(address), R1, create("docs")));
+        assert!(matches!(written(&writing), Write::Put { id, .. } if id == "docs"), "{address}");
     }
+}
+
+#[test]
+fn a_seat_that_holds_no_role_grants_nothing_whatever_it_spells() {
+    // Its role is read through the one function that says a seat's role,
+    // place and form included — not off the id the seat spells.
+    let state = known(&[]);
+    refused_by(&state, agent("lead-2"), create("docs"), Refusal::MayNotCreate);
+    let beside = Caller::Agent { seat: Seat { address: "impl-2".into(), role_id: Some("lead".into()) }, held: Vec::new() };
+    refused_by(&state, beside, create("docs"), Refusal::MayNotCreate);
 }
 
 #[test]
 fn an_agent_grants_no_more_than_its_own_role_does() {
     let maker = Shape { grants: grants(&[Capability::CreateRoles, Capability::ManageBoard]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker)]);
-    refused_by(&state, agent("maker"), granting("docs", &[Capability::ManageBoard, Capability::SpawnAgents]), Refusal::BeyondOwn);
-    refused_by(&state, agent("maker"), granting("docs", &ALL), Refusal::BeyondOwn);
+    refused_by(&state, agent("maker-1"), granting("docs", &[Capability::ManageBoard, Capability::SpawnAgents]), Refusal::BeyondOwn);
+    refused_by(&state, agent("maker-1"), granting("docs", &ALL), Refusal::BeyondOwn);
     // What passes is written with the grants asked, not fewer.
     let put = |capabilities: &[Capability]| Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape { grants: grants(capabilities), ..Shape::DEFAULT })) };
-    let (within, _) = step(&state, ask_by(agent("maker"), R1, granting("docs", &[Capability::ManageBoard])));
+    let (within, _) = step(&state, ask_by(agent("maker-1"), R1, granting("docs", &[Capability::ManageBoard])));
     assert_eq!(written(&within), put(&[Capability::ManageBoard]));
     let (all, _) = step(&state, ask_by(agent("lead"), R1, granting("docs", &ALL)));
     assert_eq!(written(&all), put(&ALL));
 }
 
-/// An agent whose seat holds `role`, on a deck where a pane still holds a
-/// role `docs` the catalog lost.
-fn holding_docs(role: &str) -> Caller {
-    Caller::Agent { role: role.into(), held: ["docs".to_string()].into_iter().collect() }
+/// An agent at `address`, on a deck where a pane still holds a role `docs`
+/// the catalog lost.
+fn holding_docs(address: &str) -> Caller {
+    Caller::Agent { seat: Seat::at(address), held: vec![Seat::at("docs-1")] }
 }
 
 #[test]
 fn an_agent_does_not_make_a_role_again_under_an_id_a_pane_holds() {
     let state = known(&[]);
     refused_by(&state, holding_docs("lead"), create(" Docs "), Refusal::Held);
-    let spelled = Caller::Agent { role: "lead".into(), held: ["Docs".to_string()].into_iter().collect() };
+    let spelled = Caller::Agent { seat: Seat::at("lead"), held: vec![Seat::at("Docs-2")] };
     refused_by(&state, spelled, create("docs"), Refusal::Held);
+    let beside = Caller::Agent { seat: Seat::at("lead"), held: vec![Seat { address: "lead".into(), role_id: Some("chief".into()) }] };
+    refused_by(&state, beside, create("chief"), Refusal::Held);
     let (person, _) = step(&state, ask(R1, create("docs")));
     assert!(matches!(written(&person), Write::Put { id, .. } if id == "docs"), "the person may");
 }
@@ -427,15 +440,15 @@ fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
     // under it, `maker` a role that stands and that a pane holds.
     let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker), file("impl-2", "not json")]);
-    let by = |role: &str| Caller::Agent { role: role.into(), held: ["docs".to_string(), "maker".to_string()].into_iter().collect() };
+    let by = |address: &str| Caller::Agent { seat: Seat::at(address), held: vec![Seat::at("docs-1"), Seat::at("maker-1")] };
     let blank = |id: &str, capabilities: &[Capability]| Change::Create { id: id.into(), texts: texts(" "), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } };
     let beyond = [Capability::SpawnAgents];
-    refused_by(&state, by("impl"), blank("impl-2", &beyond), Refusal::MayNotCreate);
-    refused_by(&state, by("maker"), blank("impl-2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
-    refused_by(&state, by("maker"), blank("maker", &beyond), Refusal::Taken);
-    refused_by(&state, by("maker"), blank("docs", &beyond), Refusal::Held);
-    refused_by(&state, by("maker"), blank("zeta", &beyond), Refusal::BeyondOwn);
-    refused_by(&state, by("maker"), blank("zeta", &[]), Refusal::BadTexts(TextProblem::NoLabel));
+    refused_by(&state, by("impl-1"), blank("impl-2", &beyond), Refusal::MayNotCreate);
+    refused_by(&state, by("maker-1"), blank("impl-2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
+    refused_by(&state, by("maker-1"), blank("maker", &beyond), Refusal::Taken);
+    refused_by(&state, by("maker-1"), blank("docs", &beyond), Refusal::Held);
+    refused_by(&state, by("maker-1"), blank("zeta", &beyond), Refusal::BeyondOwn);
+    refused_by(&state, by("maker-1"), blank("zeta", &[]), Refusal::BadTexts(TextProblem::NoLabel));
 }
 
 #[test]
@@ -451,7 +464,7 @@ fn an_agent_edits_and_removes_no_role() {
 fn what_an_agent_s_role_grants_is_read_as_the_files_stand_at_the_head() {
     let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
     let (removing, _) = step(&known(&[own("maker", maker)]), ask(R1, Change::Remove { id: "maker".into() }));
-    let (both, effects) = step(&removing, ask_by(agent("maker"), R2, create("docs")));
+    let (both, effects) = step(&removing, ask_by(agent("maker-1"), R2, create("docs")));
     assert_eq!(effects, [], "it waits behind the removal");
     let (_, effects) = landed(&both, R1, &[]);
     assert_eq!(effects, [answer(R1, Ok(())), answer(R2, Err(Refusal::MayNotCreate))]);

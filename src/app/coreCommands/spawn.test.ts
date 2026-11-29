@@ -78,7 +78,7 @@ describe("agent.spawn", () => {
     // The facade holds team.add's contract: a role is an address some
     // roster reads, and "wizard" is one the catalog accounts for nobody by.
     const { registry, deck, roster } = setup([workspace({})]);
-    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: "unknown", address: "wizard", open: [] } });
+    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "unknown" }, address: "wizard", open: [] } });
     const result = await registry.execute(
       "agent.spawn",
       { workspace: "web", role: "wizard" },

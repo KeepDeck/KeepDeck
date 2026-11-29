@@ -1,32 +1,61 @@
-//! A team's addresses and its shape, judged against the catalog's roles —
-//! plain functions every door onto a team asks, so a shape one door refuses
-//! cannot come in through another.
+//! A team's seats and its shape, judged against the catalog's roles — plain
+//! functions every door onto a team asks, so a shape one door refuses cannot
+//! come in through another.
 //!
-//! An ADDRESS is what teammates type: a singleton's id (`lead`), or a
-//! repeatable role's id and its holder's number (`impl-2`). Its role is
-//! read leniently — the id trimmed of the spaces before its dash, the
-//! number of any length — as addresses were always read, so a roster kept
-//! from before reads still. An address IS its spelling, trimmed and in
-//! lowercase: that is what the deck, the board and mail hold a member by,
-//! so `impl-1` and `impl-01` are two addresses, as they always were. Making
-//! them one is a change of what is stored, and waits for a migration of
-//! everything that holds an address.
+//! A SEAT is where a member sits. Its ADDRESS is what teammates type: the
+//! head's [`HEAD`], a singleton's id (`architect`), or a repeatable role's
+//! id and its holder's number (`impl-2`). Beside it a seat names the role on
+//! it when the address spells another: the head is a PLACE, and the role
+//! that holds it — the built-in lead, or one of the user's own (`chief`) —
+//! gives the charter and the grants, never the address. So tasks and mail
+//! that say `lead` stay with the head whoever holds it.
 //!
-//! A team's SHAPE: no address twice, every address one the catalog can
-//! account for, peers only with peers, and working roles only under a role
-//! that leads. Empty is no shape at all, and takes a lead or a peer.
+//! The role of a seat is ONE function, [`seat_role`], and every rule that
+//! asks what a member is asks it. Its first half reads the seat as text —
+//! the role named beside the address, else the id the address spells, and
+//! whether the address numbers a holder; the catalog is not needed, since
+//! no id ends the way holders are numbered. Its second half asks the
+//! catalog for that role and holds it to the seat: a repeatable role's
+//! holder is numbered and a singleton's is not, a role that leads sits at
+//! the head and the head holds one that leads. A seat that fails either is
+//! no role: it grants nothing, and no team stands on it.
+//!
+//! An address is read leniently — the id trimmed of the spaces before its
+//! dash, the number of any length — as addresses were always read, so a
+//! roster kept from before reads still. An address IS its spelling, trimmed
+//! and in lowercase: that is what the deck, the board and mail hold a member
+//! by, so `impl-1` and `impl-01` are two addresses, as they always were.
+//!
+//! A team's SHAPE: one head, no address twice, every seat one the catalog
+//! can account for, peers only with peers, and working roles only under a
+//! role that leads. Empty is no shape at all, and takes a head or a peer.
 //!
 //! Each answer is a code and its data, never a sentence: the page words it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::role::{Role, Standing};
 
-/// The role an address names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Address<'a> {
-    pub role: &'a Role,
+/// The address of a team's head, whichever role holds the place: what
+/// charters, mail and the board say for it.
+pub const HEAD: &str = "lead";
+
+/// Where a member sits: its address, and the role on it when that is not the
+/// one the address spells — a head of the user's own, `chief` at `lead`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
+pub struct Seat {
+    pub address: String,
+    pub role_id: Option<String>,
+}
+
+impl Seat {
+    /// A seat that names no role beside its address.
+    pub fn at(address: impl Into<String>) -> Seat {
+        Seat { address: address.into(), role_id: None }
+    }
 }
 
 /// What an address is trimmed of: the blanks the page's reading trims too
@@ -45,57 +74,114 @@ fn role_by_id<'a>(roles: &'a [Role], id: &str) -> Option<&'a Role> {
     roles.iter().find(|role| role.id == id)
 }
 
-/// The role `address` names among `roles`, or none for an address they
-/// cannot account for — one typed before the role existed, or whose role
-/// has since gone. A bare id is a SINGLETON's address only: letting
-/// `reviewer` stand for `reviewer-1` would give one member two spellings.
-pub fn parse_address<'a>(roles: &'a [Role], address: &str) -> Option<Address<'a>> {
-    let address = typed(address);
-    if let Some(exact) = role_by_id(roles, &address) {
-        return (!exact.repeatable).then_some(Address { role: exact });
-    }
-    // Only a TRAILING number counts, so an id may hold a dash of its own.
-    let (id, number) = address.rsplit_once('-')?;
-    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let role = role_by_id(roles, id.trim_matches(blank)).filter(|role| role.repeatable)?;
-    Some(Address { role })
+/// A seat read as text, before any catalog is asked.
+pub(crate) struct Named {
+    /// The id of the role on the seat: the one named beside the address,
+    /// else the one the address spells.
+    pub id: String,
+    /// The id the address spells — `impl` in `impl-2`, `lead` in `lead`.
+    spelled: String,
+    /// The address numbers a holder: it ends in a dash and digits.
+    numbered: bool,
 }
 
-/// The address the `ordinal`th holder of `role` answers to: a singleton IS
-/// its id; a repeatable one carries the number, the only thing that tells
-/// two holders apart.
-fn address_of(role: &Role, ordinal: u64) -> String {
-    if role.repeatable {
-        format!("{}-{ordinal}", role.id)
+/// The first half of a seat's role: what the seat names, read as text. Only
+/// a TRAILING number counts, so an id may hold a dash of its own.
+pub(crate) fn named(seat: &Seat) -> Named {
+    let address = typed(&seat.address);
+    let (spelled, numbered) = match address.rsplit_once('-') {
+        Some((id, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => (id.trim_matches(blank).to_string(), true),
+        _ => (address, false),
+    };
+    let id = seat.role_id.as_deref().map(typed).unwrap_or_else(|| spelled.clone());
+    Named { id, spelled, numbered }
+}
+
+/// Whether `seat` is the head's place.
+fn at_head(seat: &Seat) -> bool {
+    typed(&seat.address) == HEAD
+}
+
+/// The role on `seat` among `roles`, or none for a seat they cannot account
+/// for — an address typed before the role existed, a role since gone, or a
+/// role the seat cannot hold. A bare id is a SINGLETON's address only:
+/// letting `reviewer` stand for `reviewer-1` would give one member two
+/// spellings.
+pub fn seat_role<'a>(roles: &'a [Role], seat: &Seat) -> Option<&'a Role> {
+    let named = named(seat);
+    let role = role_by_id(roles, &named.id)?;
+    if role.repeatable != named.numbered {
+        return None;
+    }
+    let head = named.spelled == HEAD && !named.numbered;
+    if (role.standing == Standing::Leads) != head {
+        return None;
+    }
+    // A role is named beside an address at the head only: the place whose
+    // address spells no role of its own.
+    if seat.role_id.is_some() && !head {
+        return None;
+    }
+    Some(role)
+}
+
+/// What a seat names, said where its role is not known: the role named
+/// beside the address, else the address.
+fn name_of(seat: &Seat) -> String {
+    seat.role_id.clone().unwrap_or_else(|| seat.address.clone())
+}
+
+/// The seat `role` takes at `address`: the role named beside it only when
+/// the address spells another.
+fn seat_at(role: &Role, address: String) -> Seat {
+    let spelled = named(&Seat::at(address.clone())).id;
+    Seat { role_id: (spelled != role.id).then(|| role.id.clone()), address }
+}
+
+/// The address the `ordinal`th holder of a repeatable `role` answers to:
+/// the number is the only thing that tells two holders apart.
+fn numbered(role: &Role, ordinal: u64) -> String {
+    format!("{}-{ordinal}", role.id)
+}
+
+/// Where a role held once per team sits: one that leads at the head's place,
+/// any other at its own id.
+fn home(role: &Role) -> String {
+    if role.standing == Standing::Leads {
+        HEAD.to_string()
     } else {
         role.id.clone()
     }
 }
 
-/// A free address for `role` beside `taken` — its first free number, not
-/// the next after the highest — or none for a singleton already held:
-/// never a second `lead`. Numbering is the deck's job, never the person's.
-pub fn mint_address(role: &Role, taken: &[String]) -> Option<String> {
-    let held: Vec<String> = taken.iter().map(|address| typed(address)).collect();
-    if !role.repeatable {
-        return (!held.contains(&role.id)).then(|| role.id.clone());
-    }
-    // One more candidate than there are taken addresses: one is free.
-    (1..=held.len() as u64 + 1).map(|ordinal| address_of(role, ordinal)).find(|address| !held.contains(address))
+/// A free seat for `role` beside `taken` — a repeatable role's first free
+/// number, not the next after the highest; a role held once its [`home`] —
+/// or none when that place is held: never a second head. Numbering is the
+/// deck's job, never the person's.
+fn mint(role: &Role, taken: &[Seat]) -> Option<Seat> {
+    let held: Vec<String> = taken.iter().map(|seat| typed(&seat.address)).collect();
+    let address = if role.repeatable {
+        // One more candidate than there are taken addresses: one is free.
+        (1..=held.len() as u64 + 1).map(|ordinal| numbered(role, ordinal)).find(|address| !held.contains(address))?
+    } else {
+        Some(home(role)).filter(|home| !held.contains(home))?
+    };
+    Some(seat_at(role, address))
 }
 
-/// Why a team's addresses make no team.
+/// Why a team's seats make no team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum RosterProblem {
+    /// Two members sit at the head's place: a team has one head.
+    TwoHeads,
     /// Two members share `address`: an address has to be unique to reach
     /// anyone.
     Repeated { address: String },
-    /// No role of the catalog answers to `address`.
-    Unknown { address: String },
+    /// No role of the catalog answers to `name` — what a seat names: the
+    /// role beside its address, else the address.
+    Unknown { name: String },
     /// Peers beside a lead or a working role: a team is either led or
     /// flat.
     Mixed,
@@ -104,48 +190,30 @@ pub enum RosterProblem {
     Leaderless,
 }
 
-/// What a team's addresses come to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-#[ts(export, export_to = "roles/")]
-pub enum Roster {
-    /// A team, under these addresses as they are written.
-    Team { addresses: Vec<String> },
-    /// No team, and why.
-    NoTeam { problem: RosterProblem },
-}
-
-/// What `addresses` come to as a team: the roster's own door — every member
-/// listed, as a change of who holds what is settled.
-pub fn roster(roles: &[Role], addresses: &[String]) -> Roster {
-    match roster_problem(roles, addresses) {
-        Some(problem) => Roster::NoTeam { problem },
-        None => Roster::Team { addresses: addresses.iter().map(|address| typed(address)).collect() },
+/// Why `seats` make no team, or none when they make one — the one grammar of
+/// a team's shape.
+pub fn roster_problem(roles: &[Role], seats: &[Seat]) -> Option<RosterProblem> {
+    // By place, and before the repeat: both heads spell the head's address.
+    if seats.iter().filter(|seat| at_head(seat)).count() > 1 {
+        return Some(RosterProblem::TwoHeads);
     }
-}
-
-/// Why `addresses` make no team, or none when they make one — the one
-/// grammar of a team's shape.
-pub fn roster_problem(roles: &[Role], addresses: &[String]) -> Option<RosterProblem> {
     let mut seen: Vec<String> = Vec::new();
     let (mut leads, mut reports, mut peers) = (0, 0, 0);
-    for address in addresses {
-        let key = typed(address);
+    for seat in seats {
+        let key = typed(&seat.address);
         if seen.contains(&key) {
-            return Some(RosterProblem::Repeated { address: address.clone() });
+            return Some(RosterProblem::Repeated { address: seat.address.clone() });
         }
         seen.push(key);
-        let Some(known) = parse_address(roles, address) else {
-            return Some(RosterProblem::Unknown { address: address.clone() });
+        let Some(role) = seat_role(roles, seat) else {
+            return Some(RosterProblem::Unknown { name: name_of(seat) });
         };
-        match known.role.standing {
+        match role.standing {
             Standing::Leads => leads += 1,
             Standing::Reports => reports += 1,
             Standing::Peer => peers += 1,
         }
     }
-    // No count of leads: the lead is a singleton, so a second one is the
-    // repeated address above.
     if peers > 0 && (leads > 0 || reports > 0) {
         return Some(RosterProblem::Mixed);
     }
@@ -167,19 +235,19 @@ pub struct OpenRole {
 /// catalog's order, each with the address it would be minted as — only
 /// what [`roster_problem`] accepts, so what a picker offers and what a
 /// landing admits are one answer.
-pub fn open_to(roles: &[Role], held: &[String]) -> Vec<OpenRole> {
+pub fn open_to(roles: &[Role], held: &[Seat]) -> Vec<OpenRole> {
     roles
         .iter()
         .filter_map(|role| {
-            let address = mint_address(role, held)?;
-            roster_problem(roles, &with(held, &address)).is_none().then(|| OpenRole { role: role.id.clone(), address })
+            let seat = mint(role, held)?;
+            roster_problem(roles, &with(held, &seat)).is_none().then(|| OpenRole { role: role.id.clone(), address: seat.address })
         })
         .collect()
 }
 
 /// Why a role cannot be taken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum RoleRefused {
     /// None was named.
@@ -188,12 +256,13 @@ pub enum RoleRefused {
     Taken,
     /// No role of the catalog answers to it.
     Unknown,
-    /// The team's shape cannot take it.
-    Misfit,
+    /// The team with the member on it would be no team, and why.
+    Misfit { problem: RosterProblem },
 }
 
-/// Why a member was not taken under `address`, and the roles the team
-/// would take instead — what a picker offers in its place.
+/// Why a member was not taken under `address` — for a role not known, what
+/// the seat names — and the roles the team would take instead: what a
+/// picker offers in its place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct RoleRefusal {
@@ -207,8 +276,8 @@ pub struct RoleRefusal {
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum Admission {
-    /// Taken, under `address`.
-    Admitted { address: String },
+    /// Taken, at `seat`.
+    Admitted { seat: Seat },
     Refused { refusal: RoleRefusal },
 }
 
@@ -217,81 +286,107 @@ pub enum Admission {
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum Seating {
-    /// Every one taken, under these addresses, in order.
-    Seated { addresses: Vec<String> },
+    /// Every one taken, at these seats, in order.
+    Seated { seats: Vec<Seat> },
     /// The first one refused, and why: none is taken.
     Refused { refusal: RoleRefusal },
 }
 
-fn refused(roles: &[Role], why: RoleRefused, address: String, held: &[String]) -> Admission {
+fn refused(roles: &[Role], why: RoleRefused, address: String, held: &[Seat]) -> Admission {
     Admission::Refused { refusal: RoleRefusal { why, address, open: open_to(roles, held) } }
 }
 
-fn with(held: &[String], address: &str) -> Vec<String> {
-    held.iter().cloned().chain([address.to_string()]).collect()
+fn with(held: &[Seat], seat: &Seat) -> Vec<Seat> {
+    held.iter().cloned().chain([seat.clone()]).collect()
+}
+
+/// `seat` onto a team holding `held`: refused while its role is not known,
+/// its address is held, or the team with it on would be none.
+fn seated(roles: &[Role], held: &[Seat], seat: Seat) -> Admission {
+    if seat_role(roles, &seat).is_none() {
+        return refused(roles, RoleRefused::Unknown, name_of(&seat), held);
+    }
+    let address = typed(&seat.address);
+    if held.iter().any(|other| typed(&other.address) == address) {
+        return refused(roles, RoleRefused::Taken, address, held);
+    }
+    if let Some(problem) = roster_problem(roles, &with(held, &seat)) {
+        return refused(roles, RoleRefused::Misfit { problem }, address, held);
+    }
+    Admission::Admitted { seat: Seat { address, role_id: seat.role_id } }
 }
 
 /// The member asked onto a team holding `held`: an address is honoured as
-/// it is; a repeatable ROLE's id asks for any holder of it, and takes its
-/// next free address; nothing asked is refused — a role is chosen, never
-/// defaulted into.
-pub fn admit(roles: &[Role], held: &[String], asked: Option<&str>) -> Admission {
+/// it is; a ROLE's id asks for its place — a repeatable role's next free
+/// number, the head's place for a role that leads; nothing asked is refused
+/// — a role is chosen, never defaulted into.
+pub fn admit(roles: &[Role], held: &[Seat], asked: Option<&str>) -> Admission {
     let asked = asked.map(typed).unwrap_or_default();
     if asked.is_empty() {
         return refused(roles, RoleRefused::Missing, asked, held);
     }
-    let wanted = match role_by_id(roles, &asked).filter(|role| role.repeatable) {
-        Some(repeatable) => mint_address(repeatable, held).unwrap_or(asked),
-        None => asked,
+    let seat = match role_by_id(roles, &asked) {
+        // Held already, a role held once is still asked at its home: the
+        // refusal names it.
+        Some(role) => mint(role, held).unwrap_or_else(|| seat_at(role, home(role))),
+        None => Seat::at(asked),
     };
-    if parse_address(roles, &wanted).is_none() {
-        return refused(roles, RoleRefused::Unknown, wanted, held);
-    }
-    if held.iter().any(|address| typed(address) == wanted) {
-        return refused(roles, RoleRefused::Taken, wanted, held);
-    }
-    // The team as it would be with the newcomer on it.
-    if roster_problem(roles, &with(held, &wanted)).is_some() {
-        return refused(roles, RoleRefused::Misfit, wanted, held);
-    }
-    Admission::Admitted { address: wanted }
+    seated(roles, held, seat)
 }
 
 /// `asks`, one after another, onto a team holding `held`: each judged with
 /// the ones before it on the team — so members landing together are judged
 /// against one catalog, as one team.
-pub fn admit_all(roles: &[Role], held: &[String], asks: &[Option<String>]) -> Seating {
+pub fn admit_all(roles: &[Role], held: &[Seat], asks: &[Option<String>]) -> Seating {
     let mut team = held.to_vec();
-    let mut addresses = Vec::new();
+    let mut seats = Vec::new();
     for asked in asks {
         match admit(roles, &team, asked.as_deref()) {
-            Admission::Admitted { address } => {
-                team.push(address.clone());
-                addresses.push(address);
+            Admission::Admitted { seat } => {
+                team.push(seat.clone());
+                seats.push(seat);
             }
             Admission::Refused { refusal } => return Seating::Refused { refusal },
         }
     }
-    Seating::Seated { addresses }
+    Seating::Seated { seats }
 }
 
-/// The address a member keeps when it is MOVED onto a team holding `held`
-/// — nobody is there to ask, so it is the one it had while that is free,
-/// else the next free number of the same role. A singleton held already, or
-/// a shape the team refuses, cannot be carried: the person picks.
-pub fn carry(roles: &[Role], held: &[String], address: &str) -> Admission {
-    let address = typed(address);
-    let Some(known) = parse_address(roles, &address) else {
-        return refused(roles, RoleRefused::Unknown, address, held);
+/// The seat a member keeps when it is MOVED onto a team holding `held` —
+/// nobody is there to ask, so it is the one it had while that is free, else
+/// the next free number of the same role. A singleton or a head whose place
+/// is held, or a shape the team refuses, cannot be carried: the person picks.
+pub fn carry(roles: &[Role], held: &[Seat], seat: &Seat) -> Admission {
+    let seat = Seat { address: typed(&seat.address), role_id: seat.role_id.as_deref().map(typed) };
+    let Some(role) = seat_role(roles, &seat) else {
+        return refused(roles, RoleRefused::Unknown, name_of(&seat), held);
     };
-    let carried = if held.iter().any(|other| typed(other) == address) { mint_address(known.role, held) } else { Some(address.clone()) };
+    let free = !held.iter().any(|other| typed(&other.address) == seat.address);
+    let carried = if free { Some(seat.clone()) } else { role.repeatable.then(|| mint(role, held)).flatten() };
     let Some(carried) = carried else {
-        return refused(roles, RoleRefused::Taken, address, held);
+        return refused(roles, RoleRefused::Taken, seat.address, held);
     };
-    if roster_problem(roles, &with(held, &carried)).is_some() {
-        return refused(roles, RoleRefused::Misfit, address, held);
+    seated(roles, held, carried)
+}
+
+/// The seat a member of a team takes when its role is changed to `asked`,
+/// the rest of the team holding `others` as they stand. Asked the role it
+/// holds — by its id or by its address — it keeps its seat, so a change that
+/// changes nothing moves no address. Asked another, it takes that role's
+/// place as a newcomer would: a head of another role keeps the head's
+/// address, so its tasks and mail stay with it.
+pub fn reassign(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) -> Admission {
+    let wanted = typed(asked);
+    // A role's id before an address: `lead` asked of a head of another role
+    // is the built-in, not the place it sits at already.
+    let holds = match role_by_id(roles, &wanted) {
+        Some(role) => seat_role(roles, current) == Some(role),
+        None => typed(&current.address) == wanted,
+    };
+    if holds {
+        return carry(roles, others, current);
     }
-    Admission::Admitted { address: carried }
+    admit(roles, others, Some(&wanted))
 }
 
 #[cfg(test)]
@@ -301,99 +396,149 @@ mod tests {
     use super::*;
     use crate::domain::catalog::merge;
     use crate::domain::file::read_entry;
+    use crate::domain::role::{Grants, Origin, RoleTexts};
 
-    /// The built-ins, and `docs-tools`: a repeatable working role whose id
-    /// holds a dash of its own.
+    /// The built-ins; `docs-tools`, a repeatable working role whose id holds
+    /// a dash of its own; `scribe`, a working role held once; and `chief`, a
+    /// head of the user's own, built by hand while no file can make one.
     fn roles() -> Vec<Role> {
         let docs = r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#;
-        merge(&BTreeMap::from([("docs-tools".to_string(), read_entry(docs.as_bytes()))])).roles
+        let scribe = r#"{"label":"Scribe","summary":"keeps notes","charter":["You NOTE."],"repeatable":false}"#;
+        let files = BTreeMap::from([("docs-tools".to_string(), read_entry(docs.as_bytes())), ("scribe".to_string(), read_entry(scribe.as_bytes()))]);
+        let mut roles = merge(&files).roles;
+        roles.push(Role {
+            id: "chief".into(),
+            texts: RoleTexts { label: "Chief".into(), summary: "runs it".into(), charter: vec!["You RUN it.".into()] },
+            repeatable: false,
+            standing: Standing::Leads,
+            grants: Grants::NONE,
+            origin: Origin::Own,
+            stored: true,
+        });
+        roles
     }
 
-    fn addresses(list: &[&str]) -> Vec<String> {
-        list.iter().map(|address| address.to_string()).collect()
+    fn seats(list: &[&str]) -> Vec<Seat> {
+        list.iter().map(|address| Seat::at(*address)).collect()
     }
 
-    fn parsed(address: &str) -> Option<String> {
+    fn chief() -> Seat {
+        Seat { address: "lead".into(), role_id: Some("chief".into()) }
+    }
+
+    fn parsed(seat: Seat) -> Option<String> {
         let roles = roles();
-        parse_address(&roles, address).map(|known| known.role.id.clone())
+        seat_role(&roles, &seat).map(|role| role.id.clone())
     }
 
     fn of(role: &str) -> Option<String> {
         Some(role.into())
     }
 
-    fn admitted(address: &str) -> Admission {
-        Admission::Admitted { address: address.into() }
+    fn admitted(seat: Seat) -> Admission {
+        Admission::Admitted { seat }
     }
 
     fn why(admission: &Admission) -> Option<(RoleRefused, &str)> {
         match admission {
-            Admission::Refused { refusal } => Some((refusal.why, refusal.address.as_str())),
+            Admission::Refused { refusal } => Some((refusal.why.clone(), refusal.address.as_str())),
             Admission::Admitted { .. } => None,
         }
     }
 
+    fn misfit(problem: RosterProblem) -> RoleRefused {
+        RoleRefused::Misfit { problem }
+    }
+
     fn seat_refused(seating: &Seating) -> Option<(RoleRefused, &str)> {
         match seating {
-            Seating::Refused { refusal } => Some((refusal.why, refusal.address.as_str())),
+            Seating::Refused { refusal } => Some((refusal.why.clone(), refusal.address.as_str())),
             Seating::Seated { .. } => None,
         }
     }
 
     #[test]
     fn an_address_names_its_role_however_it_was_typed() {
-        assert_eq!(parsed(" Lead "), of("lead"));
-        assert_eq!(parsed("IMPL-2"), of("impl"));
+        assert_eq!(parsed(Seat::at(" Lead ")), of("lead"));
+        assert_eq!(parsed(Seat::at("IMPL-2")), of("impl"));
         // As addresses were always read, so a roster kept from before
         // still reads.
-        assert_eq!(parsed("impl -1"), of("impl"));
-        assert_eq!(parsed("impl-01"), of("impl"));
-        assert_eq!(parsed("impl-0"), of("impl"));
-        assert_eq!(parsed("impl-99999999999999999999"), of("impl"), "a number of any length");
+        assert_eq!(parsed(Seat::at("impl -1")), of("impl"));
+        assert_eq!(parsed(Seat::at("impl-01")), of("impl"));
+        assert_eq!(parsed(Seat::at("impl-0")), of("impl"));
+        assert_eq!(parsed(Seat::at("impl-99999999999999999999")), of("impl"), "a number of any length");
     }
 
     #[test]
     fn a_bare_id_is_a_singleton_s_address_only() {
-        assert_eq!(parsed("lead"), of("lead"));
-        assert_eq!(parsed("impl"), None, "impl-1 has one spelling");
-        assert_eq!(parsed("lead-1"), None, "a singleton is never numbered");
+        assert_eq!(parsed(Seat::at("lead")), of("lead"));
+        assert_eq!(parsed(Seat::at("impl")), None, "impl-1 has one spelling");
+        assert_eq!(parsed(Seat::at("lead-1")), None, "a singleton is never numbered");
     }
 
     #[test]
     fn an_address_the_catalog_cannot_account_for_names_nobody() {
         for address in ["", "wizard-1", "impl-", "-1", "impl-x", "impl-1a", "impl 1", "impl- 1", "\u{85}lead"] {
-            assert_eq!(parsed(address), None, "{address:?}");
+            assert_eq!(parsed(Seat::at(address)), None, "{address:?}");
         }
     }
 
     #[test]
     fn an_address_is_trimmed_of_the_blanks_the_page_trims() {
         for (address, role) in [("peer\n-1", "peer"), ("impl\u{FEFF}-1", "impl"), ("\u{FEFF}lead", "lead"), ("\u{A0}lead\t", "lead")] {
-            assert_eq!(parsed(address), of(role), "{address:?}");
+            assert_eq!(parsed(Seat::at(address)), of(role), "{address:?}");
         }
     }
 
     #[test]
     fn only_a_trailing_number_counts_so_an_id_may_hold_a_dash() {
-        assert_eq!(parsed("docs-tools-3"), of("docs-tools"));
-        assert_eq!(parsed("docs-tools"), None);
+        assert_eq!(parsed(Seat::at("docs-tools-3")), of("docs-tools"));
+        assert_eq!(parsed(Seat::at("docs-tools")), None);
+    }
+
+    #[test]
+    fn the_head_is_a_place_held_by_a_role_that_leads() {
+        assert_eq!(parsed(chief()), of("chief"), "a head of one's own, at the head's address");
+        assert_eq!(parsed(Seat { address: " LEAD ".into(), role_id: Some("Chief".into()) }), of("chief"));
+        assert_eq!(parsed(Seat::at("chief")), None, "a role that leads is not held under its own id");
+        assert_eq!(parsed(Seat::at("scribe")), of("scribe"), "a working role held once is, under its id");
+        assert_eq!(parsed(Seat { address: "lead".into(), role_id: Some("scribe".into()) }), None, "the head holds a role that leads");
+        assert_eq!(parsed(Seat { address: "lead".into(), role_id: Some("impl".into()) }), None);
+        assert_eq!(parsed(Seat { address: "lead".into(), role_id: Some("gone".into()) }), None, "a role the catalog lost");
+    }
+
+    #[test]
+    fn a_role_is_named_beside_an_address_at_the_head_only() {
+        assert_eq!(parsed(Seat { address: "impl-2".into(), role_id: Some("chief".into()) }), None);
+        assert_eq!(parsed(Seat { address: "lead-2".into(), role_id: Some("chief".into()) }), None, "the head is never numbered");
+        assert_eq!(parsed(Seat { address: "reviewer-2".into(), role_id: Some("impl".into()) }), None);
+    }
+
+    #[test]
+    fn a_seat_read_as_text_names_its_role_without_the_catalog() {
+        for (seat, id) in [(Seat::at("impl-2"), "impl"), (Seat::at("lead"), "lead"), (chief(), "chief"), (Seat::at("docs-tools-3"), "docs-tools"), (Seat::at("gone-1"), "gone")] {
+            assert_eq!(named(&seat).id, id, "{seat:?}");
+        }
     }
 
     #[test]
     fn a_repeatable_role_takes_its_first_free_number() {
         let roles = roles();
         let impl_ = role_by_id(&roles, "impl").unwrap();
-        assert_eq!(mint_address(impl_, &addresses(&[])), Some("impl-1".into()));
-        assert_eq!(mint_address(impl_, &addresses(&["impl-2", "lead"])), Some("impl-1".into()), "not the next after the highest");
-        assert_eq!(mint_address(impl_, &addresses(&[" IMPL-1 ", "impl-2"])), Some("impl-3".into()), "held as typed");
+        assert_eq!(mint(impl_, &seats(&[])), Some(Seat::at("impl-1")));
+        assert_eq!(mint(impl_, &seats(&["impl-2", "lead"])), Some(Seat::at("impl-1")), "not the next after the highest");
+        assert_eq!(mint(impl_, &seats(&[" IMPL-1 ", "impl-2"])), Some(Seat::at("impl-3")), "held as typed");
     }
 
     #[test]
-    fn a_singleton_held_already_takes_no_second_address() {
+    fn a_head_takes_the_head_s_place_and_a_singleton_its_id_while_they_are_free() {
         let roles = roles();
         let lead = role_by_id(&roles, "lead").unwrap();
-        assert_eq!(mint_address(lead, &addresses(&["impl-1"])), Some("lead".into()));
-        assert_eq!(mint_address(lead, &addresses(&["Lead"])), None);
+        let chief_role = role_by_id(&roles, "chief").unwrap();
+        assert_eq!(mint(lead, &seats(&["impl-1"])), Some(Seat::at("lead")));
+        assert_eq!(mint(lead, &seats(&["Lead"])), None);
+        assert_eq!(mint(chief_role, &seats(&[])), Some(chief()), "named beside the head's address");
+        assert_eq!(mint(chief_role, &seats(&["lead"])), None, "never a second head");
     }
 
     #[test]
@@ -401,124 +546,167 @@ mod tests {
         // An address is its spelling: what the deck, the board and mail hold
         // a member by. `impl-1` and `impl-01` are two, as they were.
         let roles = roles();
-        let kept = addresses(&["lead", "impl -1", "impl-01", "impl-1"]);
+        let kept = seats(&["lead", "impl -1", "impl-01", "impl-1"]);
         assert_eq!(roster_problem(&roles, &kept), None);
-        assert_eq!(roster(&roles, &kept), Roster::Team { addresses: kept.clone() }, "each kept as it is held");
         assert_eq!(open_to(&roles, &kept)[0], OpenRole { role: "impl".into(), address: "impl-2".into() }, "and the team is joinable");
         assert_eq!(why(&admit(&roles, &kept, Some(" IMPL-01 "))), Some((RoleRefused::Taken, "impl-01")));
-        assert_eq!(carry(&roles, &kept, "impl-01"), admitted("impl-2"));
+        assert_eq!(carry(&roles, &kept, &Seat::at("impl-01")), admitted(Seat::at("impl-2")));
     }
 
     #[test]
     fn a_team_is_empty_led_or_flat() {
         let roles = roles();
         for team in [&[][..], &["lead"], &["lead", "impl-1", "reviewer-1"], &["peer-1", "peer-2"]] {
-            assert_eq!(roster_problem(&roles, &addresses(team)), None, "{team:?}");
+            assert_eq!(roster_problem(&roles, &seats(team)), None, "{team:?}");
         }
+        assert_eq!(roster_problem(&roles, &[chief(), Seat::at("impl-1")]), None, "led by a head of one's own");
+    }
+
+    #[test]
+    fn a_team_has_one_head_whoever_holds_the_place() {
+        let roles = roles();
+        assert_eq!(roster_problem(&roles, &seats(&["lead", " LEAD"])), Some(RosterProblem::TwoHeads));
+        assert_eq!(roster_problem(&roles, &[Seat::at("lead"), chief()]), Some(RosterProblem::TwoHeads));
+        assert_eq!(roster_problem(&roles, &[chief(), Seat::at("impl-1"), chief()]), Some(RosterProblem::TwoHeads), "said before the repeat");
     }
 
     #[test]
     fn a_team_holds_no_address_twice_and_none_the_catalog_lacks() {
         let roles = roles();
-        assert_eq!(roster_problem(&roles, &addresses(&["lead", " LEAD"])), Some(RosterProblem::Repeated { address: " LEAD".into() }));
-        assert_eq!(roster_problem(&roles, &addresses(&["lead", "wizard-1"])), Some(RosterProblem::Unknown { address: "wizard-1".into() }));
-        assert_eq!(roster_problem(&roles, &addresses(&["wizard-1", "wizard-1"])), Some(RosterProblem::Unknown { address: "wizard-1".into() }), "said for the first it meets");
+        assert_eq!(roster_problem(&roles, &seats(&["lead", "impl-1", " IMPL-1"])), Some(RosterProblem::Repeated { address: " IMPL-1".into() }));
+        assert_eq!(roster_problem(&roles, &seats(&["lead", "wizard-1"])), Some(RosterProblem::Unknown { name: "wizard-1".into() }));
+        assert_eq!(roster_problem(&roles, &seats(&["wizard-1", "wizard-1"])), Some(RosterProblem::Unknown { name: "wizard-1".into() }), "said for the first it meets");
+        let lost = Seat { address: "lead".into(), role_id: Some("gone".into()) };
+        assert_eq!(roster_problem(&roles, &[lost, Seat::at("impl-1")]), Some(RosterProblem::Unknown { name: "gone".into() }), "a head whose role the catalog lost");
     }
 
     #[test]
     fn peers_stand_only_with_peers_and_working_roles_only_under_a_lead() {
         let roles = roles();
-        assert_eq!(roster_problem(&roles, &addresses(&["peer-1", "lead"])), Some(RosterProblem::Mixed));
-        assert_eq!(roster_problem(&roles, &addresses(&["peer-1", "impl-1"])), Some(RosterProblem::Mixed));
-        assert_eq!(roster_problem(&roles, &addresses(&["impl-1", "reviewer-1"])), Some(RosterProblem::Leaderless));
+        assert_eq!(roster_problem(&roles, &seats(&["peer-1", "lead"])), Some(RosterProblem::Mixed));
+        assert_eq!(roster_problem(&roles, &[Seat::at("peer-1"), chief()]), Some(RosterProblem::Mixed));
+        assert_eq!(roster_problem(&roles, &seats(&["peer-1", "impl-1"])), Some(RosterProblem::Mixed));
+        assert_eq!(roster_problem(&roles, &seats(&["impl-1", "reviewer-1"])), Some(RosterProblem::Leaderless));
     }
 
     #[test]
-    fn an_empty_team_is_open_to_a_lead_or_a_peer() {
+    fn an_empty_team_is_open_to_a_head_or_a_peer() {
         let roles = roles();
         let open = open_to(&roles, &[]);
-        assert_eq!(open, [OpenRole { role: "lead".into(), address: "lead".into() }, OpenRole { role: "peer".into(), address: "peer-1".into() }]);
+        let lead = |role: &str| OpenRole { role: role.into(), address: "lead".into() };
+        assert_eq!(open, [lead("lead"), OpenRole { role: "peer".into(), address: "peer-1".into() }, lead("chief")]);
     }
 
     #[test]
     fn a_led_team_is_open_to_its_working_roles_at_their_next_address() {
         let roles = roles();
-        let open = open_to(&roles, &addresses(&["lead", "impl-1"]));
-        let ids: Vec<&str> = open.iter().map(|open| open.role.as_str()).collect();
-        assert_eq!(ids, ["impl", "reviewer", "tester", "analyst", "docs-tools"], "never a second lead, never a peer");
-        assert_eq!(open[0].address, "impl-2");
+        for head in [Seat::at("lead"), chief()] {
+            let open = open_to(&roles, &[head, Seat::at("impl-1")]);
+            let ids: Vec<&str> = open.iter().map(|open| open.role.as_str()).collect();
+            assert_eq!(ids, ["impl", "reviewer", "tester", "analyst", "docs-tools", "scribe"], "never a second head, never a peer");
+            assert_eq!(open[0].address, "impl-2");
+        }
     }
 
     #[test]
     fn a_flat_team_is_open_to_another_peer_and_a_team_it_cannot_read_to_none() {
         let roles = roles();
-        assert_eq!(open_to(&roles, &addresses(&["peer-1"])), [OpenRole { role: "peer".into(), address: "peer-2".into() }]);
-        assert_eq!(open_to(&roles, &addresses(&["lead", "gone-1"])), [], "a holder of a role the catalog lost");
+        assert_eq!(open_to(&roles, &seats(&["peer-1"])), [OpenRole { role: "peer".into(), address: "peer-2".into() }]);
+        assert_eq!(open_to(&roles, &seats(&["lead", "gone-1"])), [], "a holder of a role the catalog lost");
     }
 
     #[test]
     fn an_address_asked_for_is_honoured_when_free_known_and_fitting() {
         let roles = roles();
-        assert_eq!(admit(&roles, &addresses(&["lead"]), Some("reviewer-1")), admitted("reviewer-1"));
-        assert_eq!(admit(&roles, &addresses(&[]), Some(" Lead ")), admitted("lead"), "written as an address is typed");
-        assert_eq!(admit(&roles, &addresses(&[]), Some("peer-2")), admitted("peer-2"));
+        assert_eq!(admit(&roles, &seats(&["lead"]), Some("reviewer-1")), admitted(Seat::at("reviewer-1")));
+        assert_eq!(admit(&roles, &seats(&[]), Some(" Lead ")), admitted(Seat::at("lead")), "written as an address is typed");
+        assert_eq!(admit(&roles, &seats(&[]), Some("peer-2")), admitted(Seat::at("peer-2")));
     }
 
     #[test]
-    fn a_repeatable_role_asked_for_takes_its_next_free_address() {
+    fn a_role_asked_for_by_its_id_takes_its_place() {
         let roles = roles();
-        assert_eq!(admit(&roles, &addresses(&["lead", "impl-1"]), Some("Impl")), admitted("impl-2"));
-        assert_eq!(admit(&roles, &addresses(&[]), Some("peer")), admitted("peer-1"));
+        assert_eq!(admit(&roles, &seats(&["lead", "impl-1"]), Some("Impl")), admitted(Seat::at("impl-2")));
+        assert_eq!(admit(&roles, &seats(&[]), Some("peer")), admitted(Seat::at("peer-1")));
+        assert_eq!(admit(&roles, &seats(&[]), Some("chief")), admitted(chief()), "a head of one's own sits at the head's address");
     }
 
     #[test]
     fn a_member_asked_for_is_refused_for_the_first_thing_it_fails() {
         let roles = roles();
-        let lead = addresses(&["lead"]);
+        let lead = seats(&["lead"]);
         assert_eq!(why(&admit(&roles, &lead, None)), Some((RoleRefused::Missing, "")));
         assert_eq!(why(&admit(&roles, &lead, Some("  "))), Some((RoleRefused::Missing, "")), "blank is none");
         assert_eq!(why(&admit(&roles, &lead, Some("wizard-1"))), Some((RoleRefused::Unknown, "wizard-1")));
-        assert_eq!(why(&admit(&roles, &addresses(&["lead", "impl-1"]), Some(" Impl-1 "))), Some((RoleRefused::Taken, "impl-1")), "never substituted");
+        assert_eq!(why(&admit(&roles, &seats(&["lead", "impl-1"]), Some(" Impl-1 "))), Some((RoleRefused::Taken, "impl-1")), "never substituted");
         assert_eq!(why(&admit(&roles, &lead, Some("lead"))), Some((RoleRefused::Taken, "lead")));
-        assert_eq!(why(&admit(&roles, &lead, Some("peer"))), Some((RoleRefused::Misfit, "peer-1")));
-        assert_eq!(why(&admit(&roles, &addresses(&[]), Some("impl-1"))), Some((RoleRefused::Misfit, "impl-1")));
-        assert_eq!(why(&admit(&roles, &addresses(&["peer-1"]), Some("lead"))), Some((RoleRefused::Misfit, "lead")));
+        assert_eq!(why(&admit(&roles, &lead, Some("chief"))), Some((RoleRefused::Taken, "lead")), "the head's place is held");
+        assert_eq!(why(&admit(&roles, &lead, Some("peer"))), Some((misfit(RosterProblem::Mixed), "peer-1")));
+        assert_eq!(why(&admit(&roles, &seats(&[]), Some("impl-1"))), Some((misfit(RosterProblem::Leaderless), "impl-1")));
+        assert_eq!(why(&admit(&roles, &seats(&["peer-1"]), Some("lead"))), Some((misfit(RosterProblem::Mixed), "lead")));
+        let lost = [Seat { address: "lead".into(), role_id: Some("gone".into()) }];
+        assert_eq!(why(&admit(&roles, &lost, Some("impl"))), Some((misfit(RosterProblem::Unknown { name: "gone".into() }), "impl-1")), "the misfit says why");
     }
 
     #[test]
     fn a_refusal_says_what_the_team_would_take_instead() {
         let roles = roles();
-        let Admission::Refused { refusal } = admit(&roles, &addresses(&["lead"]), None) else { panic!("admitted") };
-        assert_eq!(refusal.open, open_to(&roles, &addresses(&["lead"])));
-        assert!(refusal.open.iter().any(|open| open.address == "impl-1") && !refusal.open.iter().any(|open| open.role == "lead"));
-    }
-
-    #[test]
-    fn a_team_s_addresses_come_back_as_they_are_written() {
-        let roles = roles();
-        assert_eq!(roster(&roles, &addresses(&[" Lead", "IMPL-2 "])), Roster::Team { addresses: addresses(&["lead", "impl-2"]) });
-        assert_eq!(roster(&roles, &addresses(&["impl-1"])), Roster::NoTeam { problem: RosterProblem::Leaderless });
+        let Admission::Refused { refusal } = admit(&roles, &seats(&["lead"]), None) else { panic!("admitted") };
+        assert_eq!(refusal.open, open_to(&roles, &seats(&["lead"])));
+        assert!(refusal.open.iter().any(|open| open.address == "impl-1") && !refusal.open.iter().any(|open| open.address == "lead"));
     }
 
     #[test]
     fn members_asked_together_are_judged_each_with_the_ones_before_it() {
         let roles = roles();
         let asks = [Some("lead".to_string()), Some("impl".to_string()), Some("impl".to_string())];
-        assert_eq!(admit_all(&roles, &[], &asks), Seating::Seated { addresses: addresses(&["lead", "impl-1", "impl-2"]) });
+        assert_eq!(admit_all(&roles, &[], &asks), Seating::Seated { seats: seats(&["lead", "impl-1", "impl-2"]) });
         let refused = admit_all(&roles, &[], &[Some("impl".into()), Some("lead".into())]);
-        assert_eq!(seat_refused(&refused), Some((RoleRefused::Misfit, "impl-1")), "a working role first has no lead yet");
-        let twice = admit_all(&roles, &[], &[Some("lead".into()), Some("lead".into())]);
+        assert_eq!(seat_refused(&refused), Some((misfit(RosterProblem::Leaderless), "impl-1")), "a working role first has no lead yet");
+        let twice = admit_all(&roles, &[], &[Some("chief".into()), Some("lead".into())]);
         assert_eq!(seat_refused(&twice), Some((RoleRefused::Taken, "lead")));
-        assert_eq!(admit_all(&roles, &addresses(&["lead"]), &[]), Seating::Seated { addresses: vec![] });
+        assert_eq!(admit_all(&roles, &seats(&["lead"]), &[]), Seating::Seated { seats: vec![] });
     }
 
     #[test]
-    fn a_moved_member_keeps_its_address_or_its_role_s_next_number() {
+    fn a_moved_member_keeps_its_seat_or_its_role_s_next_number() {
         let roles = roles();
-        assert_eq!(carry(&roles, &addresses(&["lead"]), "reviewer-2"), admitted("reviewer-2"));
-        assert_eq!(carry(&roles, &addresses(&["lead", "impl-1", "IMPL-2"]), "impl-1"), admitted("impl-3"));
-        assert_eq!(carry(&roles, &[], "lead"), admitted("lead"), "a team the move mints");
-        assert_eq!(carry(&roles, &[], " Peer-2 "), admitted("peer-2"));
+        assert_eq!(carry(&roles, &seats(&["lead"]), &Seat::at("reviewer-2")), admitted(Seat::at("reviewer-2")));
+        assert_eq!(carry(&roles, &seats(&["lead", "impl-1", "IMPL-2"]), &Seat::at("impl-1")), admitted(Seat::at("impl-3")));
+        assert_eq!(carry(&roles, &[], &Seat::at("lead")), admitted(Seat::at("lead")), "a team the move mints");
+        assert_eq!(carry(&roles, &[], &Seat::at(" Peer-2 ")), admitted(Seat::at("peer-2")));
+        assert_eq!(carry(&roles, &[], &chief()), admitted(chief()), "a head brings the role it holds");
+    }
+
+    #[test]
+    fn a_moved_member_whose_role_cannot_come_is_refused() {
+        let roles = roles();
+        assert_eq!(why(&carry(&roles, &seats(&["lead"]), &Seat::at("lead"))), Some((RoleRefused::Taken, "lead")));
+        assert_eq!(why(&carry(&roles, &seats(&["lead"]), &chief())), Some((RoleRefused::Taken, "lead")));
+        assert_eq!(why(&carry(&roles, &seats(&["lead"]), &Seat::at("peer-1"))), Some((misfit(RosterProblem::Mixed), "peer-1")));
+        assert_eq!(why(&carry(&roles, &seats(&["peer-1"]), &Seat::at("impl-1"))), Some((misfit(RosterProblem::Mixed), "impl-1")));
+        assert_eq!(why(&carry(&roles, &[], &Seat::at("impl-1"))), Some((misfit(RosterProblem::Leaderless), "impl-1")), "no lead to report to");
+        assert_eq!(why(&carry(&roles, &[], &Seat::at("gone-1"))), Some((RoleRefused::Unknown, "gone-1")));
+    }
+
+    #[test]
+    fn a_role_changed_to_the_one_it_holds_keeps_its_seat() {
+        let roles = roles();
+        let others = seats(&["lead", "impl-3"]);
+        assert_eq!(reassign(&roles, &others, &Seat::at("impl-2"), "impl"), admitted(Seat::at("impl-2")), "not the first free number");
+        assert_eq!(reassign(&roles, &others, &Seat::at("impl-2"), " IMPL-2 "), admitted(Seat::at("impl-2")));
+        assert_eq!(reassign(&roles, &seats(&["impl-1"]), &chief(), "chief"), admitted(chief()));
+    }
+
+    #[test]
+    fn a_role_changed_to_another_takes_its_place_and_the_head_keeps_the_head_s_address() {
+        let roles = roles();
+        let team = seats(&["impl-1"]);
+        assert_eq!(reassign(&roles, &team, &Seat::at("lead"), "chief"), admitted(chief()), "the head of another role");
+        assert_eq!(reassign(&roles, &team, &chief(), "lead"), admitted(Seat::at("lead")), "back to the built-in, nothing named beside");
+        assert_eq!(reassign(&roles, &seats(&["lead"]), &Seat::at("impl-1"), "reviewer"), admitted(Seat::at("reviewer-1")));
+        assert_eq!(why(&reassign(&roles, &seats(&["lead"]), &Seat::at("impl-1"), "chief")), Some((RoleRefused::Taken, "lead")), "never a second head");
+        assert_eq!(why(&reassign(&roles, &team, &Seat::at("lead"), "reviewer")), Some((misfit(RosterProblem::Leaderless), "reviewer-1")));
     }
 
     /// What the page's own reading of an address must agree with while it
@@ -527,7 +715,7 @@ mod tests {
     /// it — so the two readings cannot drift apart unseen.
     #[test]
     fn the_address_examples_are_written_beside_the_exported_types() {
-        let roles = roles();
+        let roles: Vec<Role> = roles().into_iter().filter(|role| role.id != "chief" && role.id != "scribe").collect();
         let typed = [
             "lead", " Lead ", "LEAD", "lead-1", "impl", "impl-1", "IMPL-2 ", "impl-01", "impl-0", "impl -1", "impl-99999999999999999999", "peer-3", "docs-tools",
             "docs-tools-3", "wizard-1", "gone-1", "", "impl-", "-1", "impl 1", "impl- 1", "peer\n-1", "impl\u{FEFF}-1", "\u{FEFF}lead", "\u{A0}lead\t",
@@ -536,11 +724,11 @@ mod tests {
         let examples: Vec<serde_json::Value> = typed
             .iter()
             .map(|address| {
-                let known = parse_address(&roles, address);
+                let known = seat_role(&roles, &Seat::at(*address));
                 serde_json::json!({
                     "address": address,
-                    "role": known.as_ref().map(|known| known.role.id.clone()),
-                    "leads": known.is_some_and(|known| known.role.standing == Standing::Leads),
+                    "role": known.map(|role| role.id.clone()),
+                    "leads": known.is_some_and(|role| role.standing == Standing::Leads),
                 })
             })
             .collect();
@@ -555,15 +743,5 @@ mod tests {
             std::fs::create_dir_all(&dir).expect("the folder");
             std::fs::write(&path, text).expect("written");
         }
-    }
-
-    #[test]
-    fn a_moved_member_whose_role_cannot_come_is_refused() {
-        let roles = roles();
-        assert_eq!(why(&carry(&roles, &addresses(&["lead"]), "lead")), Some((RoleRefused::Taken, "lead")));
-        assert_eq!(why(&carry(&roles, &addresses(&["lead"]), "peer-1")), Some((RoleRefused::Misfit, "peer-1")));
-        assert_eq!(why(&carry(&roles, &addresses(&["peer-1"]), "impl-1")), Some((RoleRefused::Misfit, "impl-1")));
-        assert_eq!(why(&carry(&roles, &[], "impl-1")), Some((RoleRefused::Misfit, "impl-1")), "no lead to report to");
-        assert_eq!(why(&carry(&roles, &[], "gone-1")), Some((RoleRefused::Unknown, "gone-1")));
     }
 }

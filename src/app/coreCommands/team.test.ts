@@ -252,13 +252,13 @@ describe("team.add", () => {
     const missing = await registry.execute("team.add", { workspace: "web", team: "nope", role: "impl-1" }, HOST);
     expect(missing.ok).toBe(false);
     expect(message(missing)).toContain('no team "nope"');
-    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } });
+    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open: [{ role: "impl", address: "impl-1" }] } });
     const taken = await registry.execute(
       "team.add",
       { workspace: "web", team: "team-1", role: "lead" },
       HOST,
     );
-    expect(roster.admit).toHaveBeenLastCalledWith(["lead"], ["lead"]);
+    expect(roster.admit).toHaveBeenLastCalledWith([{ address: "lead", roleId: null }], ["lead"]);
     expect(taken.ok).toBe(false);
     expect(message(taken)).toContain('role "lead" is taken');
     expect(message(taken)).toContain("open to impl-1");

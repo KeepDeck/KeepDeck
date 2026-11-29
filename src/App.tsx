@@ -18,6 +18,7 @@ import { StatsDialog } from "./components/stats/StatsDialog";
 import { AgentDialog, type AgentDialogProps } from "./components/workspace/AgentDialog";
 import { useRoleChoice } from "./app/useRosterAnswers";
 import { dialogHeld } from "./app/useAgentDialog";
+import type { TeamSeat } from "./domain/mail";
 import { WorkspaceStrip } from "./components/workspace/WorkspaceStrip";
 import { WorkspaceForm } from "./components/workspace/WorkspaceForm";
 import { WelcomeStage } from "./components/welcome/WelcomeStage";
@@ -50,7 +51,7 @@ const registryReads = artifactsRegistryReads();
 
 /** The agent dialog over a team holding `held`: its role picker the role
  * catalog's answer for that team, kept current while the dialog stands. */
-function AgentDialogOnTeam({ held, ...props }: Omit<AgentDialogProps, "roles"> & { held: readonly string[] }) {
+function AgentDialogOnTeam({ held, ...props }: Omit<AgentDialogProps, "roles"> & { held: readonly TeamSeat[] }) {
   const roles = useRoleChoice(held);
   return <AgentDialog {...props} roles={roles} />;
 }

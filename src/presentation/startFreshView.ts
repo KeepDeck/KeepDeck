@@ -7,7 +7,7 @@
  * failing.
  */
 import { teamWorkingIn, type Pane, type Workspace } from "../domain/deck";
-import { rolesOnTeam } from "../domain/mail";
+import { seatOf, seatsOnTeam, type TeamSeat } from "../domain/mail";
 import type { Admission } from "../ipc/generated/roles/Admission";
 import { roleChoiceView, type RoleChoice } from "./roleChoiceView";
 
@@ -21,12 +21,12 @@ export const START_FRESH_WORDS = {
  * not answered, nothing when the pane's role carries, else a pick. */
 export type StartFreshRoles = { kind: "reading" } | { kind: "carries" } | { kind: "pick"; roles: RoleChoice };
 
-/** What the catalog is asked for the move: the addresses the root's team
- * holds but the pane's own — a root no team here works on gets a team made
- * for the pane, with nobody on it — and the address the pane carries. */
-export function startFreshAsk(ws: Workspace, pane: Pane): { held: string[]; address: string } {
+/** What the catalog is asked for the move: the seats the root's team holds
+ * but the pane's own — a root no team here works on gets a team made for
+ * the pane, with nobody on it — and the seat the pane carries. */
+export function startFreshAsk(ws: Workspace, pane: Pane): { held: TeamSeat[]; seat: TeamSeat } {
   const root = teamWorkingIn(ws, ws.cwd);
-  return { held: root ? rolesOnTeam(ws, root.id, pane.id) : [], address: pane.team.role };
+  return { held: root ? seatsOnTeam(ws, root.id, pane.id) : [], seat: seatOf(pane) };
 }
 
 /** The asks for every pane of `workspaces` that `blocked` names — a pane
@@ -34,8 +34,8 @@ export function startFreshAsk(ws: Workspace, pane: Pane): { held: string[]; addr
 export function startFreshAsks(
   workspaces: readonly Workspace[],
   blocked: Readonly<Record<string, string>>,
-): Map<string, { held: string[]; address: string }> {
-  const asks = new Map<string, { held: string[]; address: string }>();
+): Map<string, { held: TeamSeat[]; seat: TeamSeat }> {
+  const asks = new Map<string, { held: TeamSeat[]; seat: TeamSeat }>();
   for (const ws of workspaces) {
     for (const pane of ws.panes) if (blocked[pane.id]) asks.set(pane.id, startFreshAsk(ws, pane));
   }

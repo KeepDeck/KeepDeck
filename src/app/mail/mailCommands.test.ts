@@ -556,14 +556,15 @@ describe("team.role", () => {
     expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-3" });
   });
 
-  it("asks the deck's owner for the member's team, and says the catalog's refusal of the roster", async () => {
+  it("asks the deck's owner for the member's team, and says the catalog's refusal of the seat", async () => {
     const { registry, reassign, workspaces } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
-    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "roster", problem: { kind: "repeated", address: "lead" } } });
+    const open = [{ role: "reviewer", address: "reviewer-1" }];
+    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open } } });
     const clash = await run(registry, "team.role", { agent: "pane-2", role: "lead" }, lead);
     expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-2", "lead");
     expect(clash.ok).toBe(false);
-    if (!clash.ok) expect(clash.error.message).toContain('share the role "lead" — a role is an address');
+    if (!clash.ok) expect(clash.error.message).toContain('role "lead" is taken on that team — a role is an address, so it has to be unique; this team is open to reviewer-1');
     expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1" });
   });
 
@@ -609,10 +610,11 @@ describe("team.role", () => {
     // team is one where sendRefusal would refuse every task with nobody
     // able to explain why.
     const { registry, reassign } = setup(true);
-    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "roster", problem: { kind: "leaderless" } } });
+    const leaderless = { why: { kind: "misfit" as const, problem: { kind: "leaderless" as const } }, address: "impl-2", open: [] };
+    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "refused", refusal: leaderless } });
     const headless = await run(registry, "team.role", { agent: "pane-1", role: "impl-2" }, from("pane-1", "ws-1", "Agent 1"));
     expect(headless.ok).toBe(false);
-    if (!headless.ok) expect(headless.error.message).toContain("a team needs one lead");
+    if (!headless.ok) expect(headless.error.message).toContain('role "impl-2" does not fit that team — a team needs one lead');
   });
 
   it("asks the deck's owner as the caller, and says by name whose team a member of another one is", async () => {

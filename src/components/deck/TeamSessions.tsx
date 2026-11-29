@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { AgentInfo } from "../../domain/agents";
 import type { JournalRecords, SessionHandle } from "../../domain/journal";
 import { teamJournalLanes, type Workspace } from "../../domain/deck";
+import type { TeamSeat } from "../../domain/mail";
 import type { BrowserSharedSeam } from "../../app/useSessionsBrowser";
 import { NO_ROLE, ROLE_WORDS } from "../../presentation/roleChoiceView";
 import { TEAM_SESSIONS_WORDS, teamSessionsHint } from "../../presentation/stageView";
@@ -10,7 +11,7 @@ import { useRoleChoice } from "../../app/useRosterAnswers";
 import { WorkspaceSessionsBrowser } from "../history/SessionsBrowser";
 
 /** The roster of a team with nobody on it. */
-const NOBODY: readonly string[] = [];
+const NOBODY: readonly TeamSeat[] = [];
 
 interface TeamSessionsProps {
   ws: Workspace;

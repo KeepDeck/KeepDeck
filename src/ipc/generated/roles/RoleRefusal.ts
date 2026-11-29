@@ -3,7 +3,8 @@ import type { OpenRole } from "./OpenRole";
 import type { RoleRefused } from "./RoleRefused";
 
 /**
- * Why a member was not taken under `address`, and the roles the team
- * would take instead — what a picker offers in its place.
+ * Why a member was not taken under `address` — for a role not known, what
+ * the seat names — and the roles the team would take instead: what a
+ * picker offers in its place.
  */
 export type RoleRefusal = { why: RoleRefused, address: string, open: Array<OpenRole>, };

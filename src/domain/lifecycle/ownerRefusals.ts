@@ -12,6 +12,16 @@ import { isObjectLike, isOneOf } from "../json";
  * shape cannot take it. */
 export type RoleRefusal = "missing" | "taken" | "unknown" | "misfit";
 
+/** Why the team with the member on it would be no team, as the machine
+ * journals a misfit's cause: the role catalog's roster problem, kept as its
+ * code and data. */
+export type TeamProblem =
+  | { kind: "twoHeads" }
+  | { kind: "repeated"; address: string }
+  | { kind: "unknown"; name: string }
+  | { kind: "mixed" }
+  | { kind: "leaderless" };
+
 export type OwnerRefusal =
   /** What the command changes is no longer on the deck. */
   | { kind: "gone"; what: "workspace" | "team" | "agent" }
@@ -21,9 +31,9 @@ export type OwnerRefusal =
   | { kind: "notTaken"; what: "team" | "agent" | "move" }
   /** The team already holds as many agents as a team may. */
   | { kind: "teamFull" }
-  /** The role rule: the role named for the member, and the roles still
-   * open on the team when it says them. */
-  | { kind: "role"; why: RoleRefusal; role: string; open?: readonly string[] }
+  /** The role rule: the role named for the member, the roles still open on
+   * the team when it says them, and a misfit's cause when it says it. */
+  | { kind: "role"; why: RoleRefusal; role: string; open?: readonly string[]; problem?: TeamProblem }
   /** The conversation it resumes is open in another agent. */
   | { kind: "sessionHeld" }
   /** A team's worktree settles only on its branch. */
@@ -39,15 +49,33 @@ export type OwnerRefusal =
   | { kind: "unknown" };
 
 /** The role catalog's no, as the owner answers it: the code the machine
- * journals, with the addresses the team is open to. */
-export function roleRefused(why: RoleRefusal, role: string, open: readonly string[]): OwnerRefusal {
-  return { kind: "role", why, role, open };
+ * journals, with the addresses the team is open to and a misfit's cause. */
+export function roleRefused(why: RoleRefusal, role: string, open: readonly string[], problem?: TeamProblem): OwnerRefusal {
+  return { kind: "role", why, role, open, ...(problem && { problem }) };
 }
 
 const WHATS = ["workspace", "team", "agent"] as const;
 const ROLE_REFUSALS: readonly RoleRefusal[] = ["missing", "taken", "unknown", "misfit"];
 const text = (value: unknown): value is string => typeof value === "string";
 const UNKNOWN: OwnerRefusal = { kind: "unknown" };
+
+/** A misfit's cause as it was journaled, or none for one this build cannot
+ * read — an entry from before causes were kept says the misfit alone. */
+function teamProblemOf(value: unknown): TeamProblem | undefined {
+  if (!isObjectLike(value)) return undefined;
+  switch (value.kind) {
+    case "twoHeads":
+    case "mixed":
+    case "leaderless":
+      return { kind: value.kind };
+    case "repeated":
+      return text(value.address) ? { kind: "repeated", address: value.address } : undefined;
+    case "unknown":
+      return text(value.name) ? { kind: "unknown", name: value.name } : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /** A refusal as the machine carried it back, read field by field: one this
  * build does not know is `unknown`, never a guess. */
@@ -62,8 +90,10 @@ export function ownerRefusalOf(why: unknown): OwnerRefusal {
     case "role": {
       if (!isOneOf(ROLE_REFUSALS, why.why) || !text(why.role)) return UNKNOWN;
       const open = why.open;
-      if (open === undefined) return { kind: "role", why: why.why, role: why.role };
-      return Array.isArray(open) && open.every(text) ? { kind: "role", why: why.why, role: why.role, open } : UNKNOWN;
+      const problem = why.why === "misfit" ? teamProblemOf(why.problem) : undefined;
+      const said = { kind: "role" as const, why: why.why, role: why.role, ...(problem && { problem }) };
+      if (open === undefined) return said;
+      return Array.isArray(open) && open.every(text) ? { ...said, open } : UNKNOWN;
     }
     case "wrongOwner":
       return text(why.command) ? { kind: "wrongOwner", command: why.command } : UNKNOWN;

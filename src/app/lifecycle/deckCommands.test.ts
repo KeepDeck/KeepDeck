@@ -4,7 +4,7 @@ import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { Admission } from "../../ipc/generated/roles/Admission";
 import type { Judged } from "../../ipc/generated/roles/Judged";
-import type { Roster } from "../../ipc/generated/roles/Roster";
+import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { RosterDoors } from "../../ipc/roles";
 import { createDeckActions } from "../deckActions";
@@ -13,19 +13,22 @@ import { createDeckCommands } from "./deckCommands";
 
 const judged = <T,>(verdict: T): Judged<T> => ({ catalog: "c-1", verdict });
 
+/** The seat at `address`, naming no role beside it. */
+const at = (address: string): Seat => ({ address, roleId: null });
+
 /**
  * The role catalog's doors, as the owner asks them: by default each member
- * seated under the address asked, a moved member keeping its own, and any
- * roster a team. Who may stand on a team is the catalog's, tested in
- * `keepdeck-roles`; these tests hold what the OWNER does with an answer —
- * what it asks, what it writes, and when.
+ * seated under the address asked, a moved member keeping its own seat, and a
+ * role change taking the role asked as its address. Who may stand on a team
+ * is the catalog's, tested in `keepdeck-roles`; these tests hold what the
+ * OWNER does with an answer — what it asks, what it writes, and when.
  */
 function doors() {
   return {
-    admit: vi.fn(async (_held: readonly string[], asks: readonly (string | null)[]) => judged<Seating>({ kind: "seated", addresses: asks.map((asked) => asked ?? "") })),
-    carry: vi.fn(async (_held: readonly string[], address: string) => judged<Admission>({ kind: "admitted", address })),
+    admit: vi.fn(async (_held: readonly Seat[], asks: readonly (string | null)[]) => judged<Seating>({ kind: "seated", seats: asks.map((asked) => at(asked ?? "")) })),
+    carry: vi.fn(async (_held: readonly Seat[], seat: Seat) => judged<Admission>({ kind: "admitted", seat })),
     open: vi.fn(async () => judged([])),
-    shape: vi.fn(async (addresses: readonly string[]) => judged<Roster>({ kind: "team", addresses: [...addresses] })),
+    reassign: vi.fn(async (_others: readonly Seat[], _current: Seat, asked: string) => judged<Admission>({ kind: "admitted", seat: at(asked.trim().toLowerCase()) })),
   } satisfies RosterDoors;
 }
 
@@ -49,7 +52,7 @@ function held<T>() {
   return { promise, give };
 }
 
-const refusal = (why: "taken" | "misfit", address: string): Seating => ({ kind: "refused", refusal: { why, address, open: [{ role: "impl", address: "impl-1" }] } });
+const refusal = (why: "taken", address: string): Seating => ({ kind: "refused", refusal: { why: { kind: why }, address, open: [{ role: "impl", address: "impl-1" }] } });
 
 const workspace: Cmd = { kind: "addWorkspace", workspace: "ws-a", draft: { name: "app", cwd: "/repo", worktreeBaseDir: null } };
 const member = (pane: string, role: string, extra: object = {}) => ({ pane, draft: { agentType: "claude", role, ...extra } });
@@ -100,7 +103,7 @@ describe("the deck's owner of lifecycle commands", () => {
   it("asks the catalog for a new team's first members together, on a team holding nobody, and writes the addresses it gives", async () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
-    roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", addresses: ["lead", "reviewer-1"] }));
+    roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [at("lead"), at("reviewer-1")] }));
     expect((await carry(team([member("pane-1", "lead"), member("pane-2", "reviewer")]))).kind).toBe("applied");
     expect(roster.admit).toHaveBeenLastCalledWith([], ["lead", "reviewer"]);
     expect(ws()?.panes.map((pane) => [pane.id, pane.team])).toEqual([
@@ -130,7 +133,7 @@ describe("the deck's owner of lifecycle commands", () => {
     await Promise.resolve();
     const before = ws();
     expect(before && findTeam(before, "team-n")).toBeUndefined();
-    answer.give(judged<Seating>({ kind: "seated", addresses: ["lead"] }));
+    answer.give(judged<Seating>({ kind: "seated", seats: [at("lead")] }));
     expect((await landing).kind).toBe("applied");
     const after = ws();
     expect(after && findTeam(after, "team-n")).toBeDefined();
@@ -165,7 +168,7 @@ describe("the deck's owner of lifecycle commands", () => {
     // writer of sessions that is not the owner's queue.
     await Promise.resolve();
     actions.setPaneSession("ws-a", "pane-1", { id: "s-1", boundAt: "now" });
-    answer.give(judged<Seating>({ kind: "seated", addresses: ["reviewer-1"] }));
+    answer.give(judged<Seating>({ kind: "seated", seats: [at("reviewer-1")] }));
     expect(await landing).toEqual({ kind: "rejected", why: { kind: "sessionHeld" } });
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
   });
@@ -207,7 +210,7 @@ describe("the deck's owner of lifecycle commands", () => {
       if (seated && !order.includes("seated")) order.push("seated");
     });
     armed = true;
-    answer.give(judged<Seating>({ kind: "seated", addresses: ["reviewer-1"] }));
+    answer.give(judged<Seating>({ kind: "seated", seats: [at("reviewer-1")] }));
     expect((await landing).kind).toBe("applied");
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     expect(order).toEqual(["seated", "bound"]);
@@ -220,7 +223,7 @@ describe("the deck's owner of lifecycle commands", () => {
     await carry(team([member("pane-1", "lead")]));
     const whole = team([member("pane-1", "lead"), member("pane-2", "reviewer-1")]);
     expect((await carry(whole)).kind).toBe("applied");
-    expect(roster.admit).toHaveBeenLastCalledWith(["lead"], ["reviewer-1"]);
+    expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["reviewer-1"]);
     expect(ws()?.panes.map((pane) => [pane.id, pane.team.teamId])).toEqual([
       ["pane-1", "team-n"],
       ["pane-2", "team-n"],
@@ -232,9 +235,9 @@ describe("the deck's owner of lifecycle commands", () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead")]));
-    roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", addresses: ["reviewer-1"] }));
+    roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [at("reviewer-1")] }));
     expect((await carry(seat("pane-2", "reviewer"))).kind).toBe("applied");
-    expect(roster.admit).toHaveBeenLastCalledWith(["lead"], ["reviewer"]);
+    expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["reviewer"]);
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.team.role).toBe("reviewer-1");
     expect((await carry(seat("pane-2", "reviewer"))).kind).toBe("unchanged");
     roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
@@ -247,7 +250,7 @@ describe("the deck's owner of lifecycle commands", () => {
     await carry(workspace);
     await carry(team([member("pane-1", "lead", { session: { id: "s-1" } }), member("pane-2", "reviewer-1")]));
     expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: true, role: null })).kind).toBe("applied");
-    expect(roster.carry).toHaveBeenLastCalledWith([], "lead");
+    expect(roster.carry).toHaveBeenLastCalledWith([], at("lead"));
     const moved = ws()?.panes.find((pane) => pane.id === "pane-1");
     expect(moved?.team).toEqual({ teamId: "team-root", role: "lead" });
     expect(moved?.session).toBeUndefined();
@@ -265,7 +268,7 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.team).toEqual({ teamId: "team-root", role: "lead" });
     roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
     const refused = await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: false, role: "lead" });
-    expect(roster.admit).toHaveBeenLastCalledWith(["lead"], ["lead"]);
+    expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["lead"]);
     expect(refused).toEqual({ kind: "rejected", why: { kind: "role", why: "taken", role: "lead", open: ["impl-1"] } });
     expect(ws()?.panes.find((pane) => pane.id === "pane-1")?.team.teamId).toBe("team-n");
   });
@@ -274,8 +277,12 @@ describe("the deck's owner of lifecycle commands", () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    roster.carry.mockResolvedValueOnce(judged<Admission>({ kind: "refused", refusal: { why: "misfit", address: "impl-1", open: [] } }));
-    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null })).kind).toBe("rejected");
+    const leaderless = { kind: "misfit" as const, problem: { kind: "leaderless" as const } };
+    roster.carry.mockResolvedValueOnce(judged<Admission>({ kind: "refused", refusal: { why: leaderless, address: "impl-1", open: [] } }));
+    expect(await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null })).toEqual({
+      kind: "rejected",
+      why: { kind: "role", why: "misfit", role: "impl-1", open: [], problem: { kind: "leaderless" } },
+    });
     const after = ws();
     expect(after && findTeam(after, "team-root")).toBeUndefined();
   });
@@ -365,7 +372,7 @@ describe("the owner's one queue", () => {
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
     const current = ws();
     expect(current && findTeam(current, "team-n")).toBeDefined();
-    first.give(judged<Seating>({ kind: "seated", addresses: ["impl-1"] }));
+    first.give(judged<Seating>({ kind: "seated", seats: [at("impl-1")] }));
     expect((await seating).kind).toBe("applied");
     expect((await removing).kind).toBe("applied");
     expect(ws()?.panes).toEqual([]);
@@ -389,7 +396,7 @@ describe("the owner's one queue", () => {
     const seating = carry(seat("pane-2", "impl-1"));
     await Promise.resolve();
     owner.dispose();
-    answer.give(judged<Seating>({ kind: "seated", addresses: ["impl-1"] }));
+    answer.give(judged<Seating>({ kind: "seated", seats: [at("impl-1")] }));
     await expect(seating).rejects.toThrow("gone");
     await expect(carry({ kind: "removeTeam", workspace: "ws-a", team: "team-n" })).rejects.toThrow("gone");
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
@@ -402,17 +409,17 @@ describe("the owner's one queue", () => {
       await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
       const before = ws();
       const moved = held<Judged<Admission>>();
-      const shaped = held<Judged<Roster>>();
+      const reseated = held<Judged<Admission>>();
       roster.carry.mockReturnValueOnce(moved.promise);
-      roster.shape.mockReturnValueOnce(shaped.promise);
+      roster.reassign.mockReturnValueOnce(reseated.promise);
       const step =
         asks === "move"
           ? carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null })
           : owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1");
       await Promise.resolve();
       owner.dispose();
-      moved.give(judged<Admission>({ kind: "admitted", address: "impl-1" }));
-      shaped.give(judged<Roster>({ kind: "team", addresses: ["lead", "reviewer-1"] }));
+      moved.give(judged<Admission>({ kind: "admitted", seat: at("impl-1") }));
+      reseated.give(judged<Admission>({ kind: "admitted", seat: at("reviewer-1") }));
       await expect(step).rejects.toThrow("gone");
       expect(ws(), asks).toEqual(before);
     }
@@ -422,29 +429,29 @@ describe("the owner's one queue", () => {
 describe("a member's new role, asked by an agent", () => {
   const ok = (role: string) => ({ ok: true, role, team: { id: "team-n", name: "api 1" } });
 
-  it("has the catalog judge the caller's team as it would be, writes the member's address as the catalog writes it, and every other as it is held", async () => {
+  it("asks the catalog for the member's seat beside every other as it sits, writes it, and every other as it is held", async () => {
     const { carry, roster, owner, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1"), member("pane-3", "impl-01")]));
-    // The catalog hands back every address as it would write it; a member
-    // the change is not about keeps its own spelling — the board and mail
-    // know it by that.
-    roster.shape.mockResolvedValueOnce(judged<Roster>({ kind: "team", addresses: ["lead", "reviewer-1", "impl-1"] }));
+    roster.reassign.mockResolvedValueOnce(judged<Admission>({ kind: "admitted", seat: at("reviewer-1") }));
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", " Reviewer-1 ")).toEqual(ok("reviewer-1"));
-    expect(roster.shape).toHaveBeenLastCalledWith(["lead", " Reviewer-1 ", "impl-01"]);
+    expect(roster.reassign).toHaveBeenLastCalledWith([at("lead"), at("impl-01")], at("impl-1"), " Reviewer-1 ");
+    // A member the change is not about keeps its own spelling — the board
+    // and mail know it by that.
     expect(ws()?.panes.map((pane) => pane.team.role)).toEqual(["lead", "reviewer-1", "impl-01"]);
   });
 
-  it("writes nothing when the catalog says the roster is no team, a member is gone, or the deck does not take it", async () => {
+  it("writes nothing when the catalog refuses the seat, a member is gone, or the deck does not take it", async () => {
     const { carry, roster, owner, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    roster.shape.mockResolvedValueOnce(judged<Roster>({ kind: "noTeam", problem: { kind: "mixed" } }));
-    expect(await owner.reassign("ws-a", "pane-1", "pane-2", "peer-1")).toEqual({ ok: false, refusal: { kind: "roster", problem: { kind: "mixed" } } });
+    const mixed = { why: { kind: "misfit" as const, problem: { kind: "mixed" as const } }, address: "peer-1", open: [] };
+    roster.reassign.mockResolvedValueOnce(judged<Admission>({ kind: "refused", refusal: mixed }));
+    expect(await owner.reassign("ws-a", "pane-1", "pane-2", "peer-1")).toEqual({ ok: false, refusal: { kind: "refused", refusal: mixed } });
     expect(await owner.reassign("ws-a", "pane-1", "pane-9", "impl-2")).toEqual({ ok: false, refusal: { kind: "gone" } });
     expect(await owner.reassign("ws-a", "pane-9", "pane-2", "impl-2")).toEqual({ ok: false, refusal: { kind: "gone" } });
     // An answer the deck refuses to write — a blank address — is no change.
-    roster.shape.mockResolvedValueOnce(judged<Roster>({ kind: "team", addresses: ["lead", " "] }));
+    roster.reassign.mockResolvedValueOnce(judged<Admission>({ kind: "admitted", seat: at(" ") }));
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", "impl-2")).toEqual({ ok: false, refusal: { kind: "notTaken" } });
     expect(ws()?.panes.map((pane) => pane.team.role)).toEqual(["lead", "impl-1"]);
   });
@@ -455,7 +462,7 @@ describe("a member's new role, asked by an agent", () => {
     await carry(team([member("pane-1", "lead")]));
     await carry(team([member("pane-2", "lead")], "team-m", 2));
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", "impl-1")).toEqual({ ok: false, refusal: { kind: "elsewhere", team: "api 2", mine: "api 1" } });
-    expect(roster.shape).not.toHaveBeenCalled();
+    expect(roster.reassign).not.toHaveBeenCalled();
   });
 
   it("waits its turn in the owner's queue, and reads the team — and whose it is — as they stand then", async () => {
@@ -468,8 +475,8 @@ describe("a member's new role, asked by an agent", () => {
     const moving = carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: true, role: null });
     const reassigning = owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1");
     await Promise.resolve();
-    expect(roster.shape).not.toHaveBeenCalled();
-    answer.give(judged<Admission>({ kind: "admitted", address: "lead" }));
+    expect(roster.reassign).not.toHaveBeenCalled();
+    answer.give(judged<Admission>({ kind: "admitted", seat: at("lead") }));
     await moving;
     expect(await reassigning).toMatchObject({ ok: false, refusal: { kind: "elsewhere" } });
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.team.role).toBe("impl-1");
@@ -479,12 +486,12 @@ describe("a member's new role, asked by an agent", () => {
     const { carry, roster, owner, actions, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    const answer = held<Judged<Roster>>();
-    roster.shape.mockReturnValueOnce(answer.promise);
+    const answer = held<Judged<Admission>>();
+    roster.reassign.mockReturnValueOnce(answer.promise);
     const reassigning = owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1");
     await Promise.resolve();
     actions.renameTeam("ws-a", "team-n", "platform");
-    answer.give(judged<Roster>({ kind: "team", addresses: ["lead", "reviewer-1"] }));
+    answer.give(judged<Admission>({ kind: "admitted", seat: at("reviewer-1") }));
     expect(await reassigning).toEqual({ ok: true, role: "reviewer-1", team: { id: "team-n", name: "platform" } });
     const after = ws();
     expect(after && findTeam(after, "team-n")?.name).toBe("platform");

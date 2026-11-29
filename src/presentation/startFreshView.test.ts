@@ -25,15 +25,17 @@ const deck = (role: string, rootRoles?: string[]): Workspace => ({
   panes: [pane("mover", "team-lost", role), ...(rootRoles ?? []).map((r, i) => pane(`r${i}`, "team-root", r))],
 });
 
+const seat = (address: string) => ({ address, roleId: null });
+
 describe("startFreshAsk — what the catalog is asked before the move", () => {
-  it("is the root team's addresses and the pane's own", () => {
+  it("is the root team's seats and the pane's own", () => {
     const ws = deck("impl-1", ["lead", "impl-1"]);
-    expect(startFreshAsk(ws, ws.panes[0])).toEqual({ held: ["lead", "impl-1"], address: "impl-1" });
+    expect(startFreshAsk(ws, ws.panes[0])).toEqual({ held: [seat("lead"), seat("impl-1")], seat: seat("impl-1") });
   });
 
   it("is a team holding nobody when no team works on the root — the move makes one", () => {
     const ws = deck("lead");
-    expect(startFreshAsk(ws, ws.panes[0])).toEqual({ held: [], address: "lead" });
+    expect(startFreshAsk(ws, ws.panes[0])).toEqual({ held: [], seat: seat("lead") });
   });
 
   it("is asked for every blocked pane, and no other", () => {
@@ -45,11 +47,11 @@ describe("startFreshAsk — what the catalog is asked before the move", () => {
 describe("startFreshRolesOf — what the card asks, from the catalog's answer", () => {
   it("asks nothing while the catalog has not answered, nor when the role carries", () => {
     expect(startFreshRolesOf(undefined, shipped.roles)).toEqual({ kind: "reading" });
-    expect(startFreshRolesOf({ kind: "admitted", address: "impl-2" }, shipped.roles)).toEqual({ kind: "carries" });
+    expect(startFreshRolesOf({ kind: "admitted", seat: seat("impl-2") }, shipped.roles)).toEqual({ kind: "carries" });
   });
 
   it("offers the roles the catalog says the team is open to when the pane's cannot come", () => {
-    const fresh = startFreshRolesOf({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
+    const fresh = startFreshRolesOf({ kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
     if (fresh.kind !== "pick") throw new Error(`asked ${fresh.kind}`);
     expect(fresh.roles.optionsFor("impl").map((option) => option.value)).toEqual(["impl"]);
   });
@@ -58,7 +60,7 @@ describe("startFreshRolesOf — what the card asks, from the catalog's answer", 
 describe("startFreshPickOf — the pick the card holds", () => {
   it("is kept while the catalog is asked, and let go once an answer excludes it", () => {
     expect(startFreshPickOf({ kind: "reading" }, "impl")).toBe("impl");
-    const open = startFreshRolesOf({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
+    const open = startFreshRolesOf({ kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
     expect(startFreshPickOf(open, "impl")).toBe("impl");
     expect(startFreshPickOf(open, "reviewer")).toBe("");
   });
@@ -68,7 +70,7 @@ describe("startFreshPick — when Start fresh may be pressed", () => {
   it("not while the catalog is asked; at once when the role carries; else once a role is picked, under its address", () => {
     expect(startFreshPick({ kind: "reading" }, "")).toEqual({ ready: false, role: undefined });
     expect(startFreshPick({ kind: "carries" }, "")).toEqual({ ready: true, role: undefined });
-    const pick: StartFreshRoles = startFreshRolesOf({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
+    const pick: StartFreshRoles = startFreshRolesOf({ kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
     expect(startFreshPick(pick, "")).toEqual({ ready: false, role: undefined });
     expect(startFreshPick(pick, "impl")).toEqual({ ready: true, role: "impl-1" });
   });

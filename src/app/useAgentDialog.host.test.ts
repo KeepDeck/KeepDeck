@@ -502,7 +502,7 @@ describe("the agent dialog, on the host", () => {
         preset: { mode: "fork", handle: { agent: "stub", sessionId: session, cwd: host().work } },
       });
       const dialog = flow().dialog;
-      expect(dialog && dialogHeld(dialog, [d.workspace()])).toEqual(["lead"]);
+      expect(dialog && dialogHeld(dialog, [d.workspace()])).toEqual([{ address: "lead", roleId: null }]);
     });
 
     it("opens a Fork carrying how its source pane ran: the toggle starts there, not at the global default", async () => {
@@ -542,7 +542,7 @@ describe("the agent dialog, on the host", () => {
       // catalog answers what it is open to.
       const dialog = flow().dialog;
       const held = dialog ? dialogHeld(dialog, [d.workspace()]) : [];
-      expect(held).toEqual(["lead"]);
+      expect(held).toEqual([{ address: "lead", roleId: null }]);
       const offered = (await rosterDoors.open(held)).verdict.map((role) => role.address);
       expect(offered).toContain("impl-1");
       expect(offered).not.toContain("lead");

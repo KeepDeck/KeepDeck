@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Workspace } from "../deck";
 import { createWorkspaceInstance } from "../workspaceInstance";
-import { rolesOnTeam } from "./admission";
+import { seatsOnTeam } from "./admission";
 
 const on = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { teamId, role } });
 
@@ -19,15 +19,17 @@ const workspace = (panes: Pane[]): Workspace => ({
 });
 
 // Who may join a team is the role catalog's, in Rust; what the page hands
-// it is the team's addresses, as the deck holds them.
-describe("rolesOnTeam", () => {
-  it("is the addresses the team's members hold, in deck order, and no other team's", () => {
+// it is the team's seats, as the deck holds them.
+describe("seatsOnTeam", () => {
+  const seat = (address: string) => ({ address, roleId: null });
+
+  it("is the seats the team's members hold, in deck order, and no other team's", () => {
     const ws = workspace([on("p1", "team-1", "lead"), on("p2", "team-2", "lead"), on("p3", "team-1", "impl-1")]);
-    expect(rolesOnTeam(ws, "team-1")).toEqual(["lead", "impl-1"]);
+    expect(seatsOnTeam(ws, "team-1")).toEqual([seat("lead"), seat("impl-1")]);
   });
 
-  it("leaves out the pane moving onto the team, which holds no address there yet", () => {
+  it("leaves out the pane moving onto the team, which holds no seat there yet", () => {
     const ws = workspace([on("p1", "team-1", "lead"), on("p3", "team-1", "impl-1")]);
-    expect(rolesOnTeam(ws, "team-1", "p1")).toEqual(["impl-1"]);
+    expect(seatsOnTeam(ws, "team-1", "p1")).toEqual([seat("impl-1")]);
   });
 });

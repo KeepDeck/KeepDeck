@@ -58,7 +58,7 @@ export function ownerRefusalText(refusal: OwnerRefusal): string {
     case "teamFull":
       return TEAM_FULL_MESSAGE;
     case "role":
-      return roleRefusalWords(refusal.why, refusal.role, refusal.open);
+      return roleRefusalWords(refusal.why, refusal.role, refusal.open, refusal.problem);
     case "sessionHeld":
       return sessionHeldText();
     case "noBranch":

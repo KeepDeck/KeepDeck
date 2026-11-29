@@ -31,13 +31,14 @@ mod port;
 mod tests;
 mod wire;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
 use super::catalog::{merge, Catalog, Fingerprint, Problem};
 use super::file::{read_entry, Entry, FolderFault, RoleFile};
 use super::role::{RoleTexts, Shape};
+use super::roster::Seat;
 
 pub use judge::{Refusal, Write};
 pub use port::{BriefedStore, RoleFolder};
@@ -90,11 +91,11 @@ pub enum Folder {
 pub enum Caller {
     /// The person, in Settings: any change, with any grants.
     Person,
-    /// An agent: by the id of the role its seat holds — what that role
-    /// grants is the catalog's to say, and a role the catalog has not
-    /// grants nothing — and the roles the deck's panes hold, by id, never
-    /// by address: the holder of `docs-2` holds `docs`.
-    Agent { role: String, held: BTreeSet<String> },
+    /// An agent: by its seat — what the role on it grants is the catalog's
+    /// to say, read at the head of the queue through the one function that
+    /// says a seat's role, and a seat with no role grants nothing — and the
+    /// seats the deck's panes hold, whose roles it may not make again.
+    Agent { seat: Seat, held: Vec<Seat> },
 }
 
 /// One ask in the queue.

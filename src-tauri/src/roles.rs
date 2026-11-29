@@ -1,16 +1,16 @@
 //! The role catalog's doors for the page: its catalog told down a channel,
 //! a change asked as a person typed it, the word that a brief reached
-//! someone, and a team's addresses judged — who may join it, under which
-//! address, and whether its roster is a team. The catalog — its machine,
-//! its folder `<keepdeck home>/roles`, every rule — is `keepdeck-roles`;
-//! these decode, call it, and encode. A team is given as its facts: the
-//! addresses its members hold.
+//! someone, and a team's seats judged — who may join it, at which seat, and
+//! which seat a member takes when its role changes. The catalog — its
+//! machine, its folder `<keepdeck home>/roles`, every rule — is
+//! `keepdeck-roles`; these decode, call it, and encode. A team is given as
+//! its facts: the seats its members hold.
 
 use std::sync::Arc;
 
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
 use keepdeck_roles::domain::role::Role;
-use keepdeck_roles::domain::roster::{self, Admission, OpenRole, Roster, Seating};
+use keepdeck_roles::domain::roster::{self, Admission, OpenRole, Seat, Seating};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
 use keepdeck_roles::infrastructure::{Asked, Catalog};
@@ -70,29 +70,29 @@ async fn judged<T>(state: &RolesState, judgement: impl FnOnce(&[Role]) -> T) -> 
 }
 
 /// Members asked onto a team holding `held`, together and in order: every
-/// address they take, or the first refusal.
+/// seat they take, or the first refusal.
 #[tauri::command]
-pub async fn roles_admit(state: State<'_, RolesState>, held: Vec<String>, asks: Vec<Option<String>>) -> Result<Judged<Seating>, ()> {
+pub async fn roles_admit(state: State<'_, RolesState>, held: Vec<Seat>, asks: Vec<Option<String>>) -> Result<Judged<Seating>, ()> {
     Ok(judged(&state, |roles| roster::admit_all(roles, &held, &asks)).await)
 }
 
-/// The address a member moved onto a team holding `held` keeps.
+/// The seat a member moved onto a team holding `held` keeps.
 #[tauri::command]
-pub async fn roles_carry(state: State<'_, RolesState>, held: Vec<String>, address: String) -> Result<Judged<Admission>, ()> {
-    Ok(judged(&state, |roles| roster::carry(roles, &held, &address)).await)
+pub async fn roles_carry(state: State<'_, RolesState>, held: Vec<Seat>, seat: Seat) -> Result<Judged<Admission>, ()> {
+    Ok(judged(&state, |roles| roster::carry(roles, &held, &seat)).await)
 }
 
 /// The roles a team holding `held` takes its next member under.
 #[tauri::command]
-pub async fn roles_open(state: State<'_, RolesState>, held: Vec<String>) -> Result<Judged<Vec<OpenRole>>, ()> {
+pub async fn roles_open(state: State<'_, RolesState>, held: Vec<Seat>) -> Result<Judged<Vec<OpenRole>>, ()> {
     Ok(judged(&state, |roles| roster::open_to(roles, &held)).await)
 }
 
-/// What a team's `addresses` come to: the team under them as they are
-/// written, or why they make none.
+/// The seat a member at `current` takes when its role is changed to
+/// `asked`, the rest of its team holding `others`.
 #[tauri::command]
-pub async fn roles_shape(state: State<'_, RolesState>, addresses: Vec<String>) -> Result<Judged<Roster>, ()> {
-    Ok(judged(&state, |roles| roster::roster(roles, &addresses)).await)
+pub async fn roles_reassign(state: State<'_, RolesState>, others: Vec<Seat>, current: Seat, asked: String) -> Result<Judged<Admission>, ()> {
+    Ok(judged(&state, |roles| roster::reassign(roles, &others, &current, &asked)).await)
 }
 
 /// A brief with the catalog of `fingerprint` reached someone.

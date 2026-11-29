@@ -13,7 +13,7 @@ use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
 use keepdeck_roles::domain::machine::{BriefedStore, Caller, ChangeForm, Refusal, RoleCatalog, RoleFolder};
 use keepdeck_roles::domain::role::{Capability, OwnStanding, RoleTexts, Shape};
-use keepdeck_roles::domain::roster;
+use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::{Asked, Catalog, Judged};
@@ -160,14 +160,14 @@ async fn an_ask_is_judged_as_the_caller_it_names() {
     let (fake, mut heard) = Fake::new();
     let catalog = started(&fake);
     let mut told = subscribed(&catalog);
-    let worker = Caller::Agent { role: "impl".into(), held: Default::default() };
+    let worker = Caller::Agent { seat: Seat::at("impl-1"), held: Vec::new() };
     assert_eq!(catalog.ask(worker, create("docs")).await, Asked::Refused { refusal: Refusal::MayNotCreate });
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed], "nothing is written");
     // What the deck's panes hold reaches the judge too.
-    let holding = Caller::Agent { role: "lead".into(), held: ["board".to_string()].into_iter().collect() };
+    let holding = Caller::Agent { seat: Seat::at("lead"), held: vec![Seat::at("board-1")] };
     assert_eq!(catalog.ask(holding, create("board")).await, Asked::Refused { refusal: Refusal::Held });
     // A lead's seat may make one, granting what it asks.
-    let lead = Caller::Agent { role: "lead".into(), held: Default::default() };
+    let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
     let shape = Shape { grants: [Capability::ManageBoard].into_iter().collect(), ..Shape::DEFAULT };
     let board = ChangeForm::Create { id: "board".into(), label: "Board".into(), summary: "runs the board".into(), charter: "You RUN it.".into(), shape: shape.clone() };
     assert_eq!(catalog.ask(lead, board).await, Asked::Done);

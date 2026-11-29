@@ -6,10 +6,11 @@
  * reads the same whichever door it came through.
  */
 import { leadRole, peerRole, type ReassignRefusal } from "../domain/mail";
+import type { RoleRefusal } from "../ipc/generated/roles/RoleRefusal";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
 import type { RosterProblem } from "../ipc/generated/roles/RosterProblem";
 
-function refusedWords(why: RoleRefused, role: string): string {
+function refusedWords(why: RoleRefused["kind"], role: string, problem?: RosterProblem): string {
   switch (why) {
     case "missing":
       return "a member joins a team under a role somebody names";
@@ -18,27 +19,32 @@ function refusedWords(why: RoleRefused, role: string): string {
     case "unknown":
       return `"${role}" is not a role this deck knows`;
     case "misfit":
-      return `role "${role}" does not fit that team — a team is led (one lead, the working roles under it) or flat (peers only)`;
+      return problem
+        ? `role "${role}" does not fit that team — ${rosterProblemWords(problem)}`
+        : `role "${role}" does not fit that team — a team is led (one lead, the working roles under it) or flat (peers only)`;
   }
 }
 
-/** Why a member was not taken under `role` and, given the addresses the
- * team is `open` to, what it would take instead. */
-export function roleRefusalWords(why: RoleRefused, role: string, open?: readonly string[]): string {
-  const base = refusedWords(why, role);
+/** Why a member was not taken under `role` — a misfit with its cause when
+ * that is known — and, given the addresses the team is `open` to, what it
+ * would take instead. */
+export function roleRefusalWords(why: RoleRefused["kind"], role: string, open?: readonly string[], problem?: RosterProblem): string {
+  const base = refusedWords(why, role, problem);
   if (open === undefined) return base;
   return open.length > 0
     ? `${base}; this team is open to ${open.join(", ")}`
     : `${base}; no role can join this team as its roster stands`;
 }
 
-/** Why a team's addresses make no team. */
+/** Why a team's seats make no team. */
 export function rosterProblemWords(problem: RosterProblem): string {
   switch (problem.kind) {
+    case "twoHeads":
+      return `a team has one head, at ${leadRole().id} — two members would sit there`;
     case "repeated":
       return `two members share the role "${problem.address}" — a role is an address, so it has to be unique`;
     case "unknown":
-      return refusedWords("unknown", problem.address);
+      return refusedWords("unknown", problem.name);
     case "mixed":
       return `a team is either led or flat: ${peerRole().id}s stand only with ${peerRole().id}s`;
     case "leaderless":
@@ -46,15 +52,22 @@ export function rosterProblemWords(problem: RosterProblem): string {
   }
 }
 
+/** Why the catalog did not take a member, with what the team would take
+ * instead. */
+export function roleRefusalOf(refusal: RoleRefusal): string {
+  const problem = refusal.why.kind === "misfit" ? refusal.why.problem : undefined;
+  return roleRefusalWords(refusal.why.kind, refusal.address, refusal.open.map((open) => open.address), problem);
+}
+
 /** Why `ref`, of team `teamName`, was not given its role. */
-export function reassignRefusalWords(refusal: ReassignRefusal<RosterProblem>, ref: string, teamName: string): string {
+export function reassignRefusalWords(refusal: ReassignRefusal<RoleRefusal>, ref: string, teamName: string): string {
   switch (refusal.kind) {
     case "gone":
       return `${ref} is no longer on team "${teamName}"`;
     case "elsewhere":
       return `${ref} is on team "${refusal.team}", not on "${refusal.mine}" — a role is changed by the team that holds it`;
-    case "roster":
-      return rosterProblemWords(refusal.problem);
+    case "refused":
+      return roleRefusalOf(refusal.refusal);
     case "notTaken":
       return `the deck did not take ${ref}'s new role — nothing was changed`;
   }
