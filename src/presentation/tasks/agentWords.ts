@@ -4,7 +4,7 @@
  * copy left at its default, and a write not saved yet. One home, so every
  * command says them the same.
  */
-import { listed } from "../../domain/mail";
+import { listed } from "../../domain/listed";
 import type { NotCarried } from "../../ipc/generated/tasks/NotCarried";
 
 /** A task made, or handed over, as its answer says where it went. */

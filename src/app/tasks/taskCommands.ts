@@ -33,6 +33,7 @@ import {
   type CommandSpec,
 } from "../../domain/commands";
 import { type Team, type Workspace } from "../../domain/deck";
+import { listed } from "../../domain/listed";
 import type { WriteSource } from "../../domain/lifecycle";
 import { formatAddress, holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
@@ -138,13 +139,10 @@ function ids(args: CommandArgs, name: string): string[] | undefined {
     .filter((id) => id !== "");
 }
 
-/** `words` as one choice among them: "high, normal or low". */
-const anyOf = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`);
-
 function priorityArg(args: CommandArgs): TaskPriority | undefined {
   const value = str(args, "priority");
   if (value === undefined) return undefined;
-  if (!isOneOf(TASK_PRIORITIES, value)) throw new Error(`priority must be ${anyOf(TASK_PRIORITIES)}, not "${value}"`);
+  if (!isOneOf(TASK_PRIORITIES, value)) throw new Error(`priority must be ${listed(TASK_PRIORITIES, "or")}, not "${value}"`);
   return value;
 }
 
@@ -163,7 +161,7 @@ function statusArg(args: CommandArgs): TaskStatus | undefined {
 function kindArg(args: CommandArgs): TaskKind | undefined {
   const value = str(args, "kind");
   if (value === undefined) return undefined;
-  if (!isOneOf(TASK_KINDS, value)) throw new Error(`kind must be ${anyOf(TASK_KINDS)}, not "${value}"`);
+  if (!isOneOf(TASK_KINDS, value)) throw new Error(`kind must be ${listed(TASK_KINDS, "or")}, not "${value}"`);
   return value;
 }
 

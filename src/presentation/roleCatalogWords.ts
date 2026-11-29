@@ -6,7 +6,7 @@
  * fail the same check read the same. The person reading them is the one who
  * can fix the file.
  */
-import { listed } from "../domain/mail/teamPlan";
+import { listed } from "../domain/listed";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";

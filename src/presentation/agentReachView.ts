@@ -1,4 +1,5 @@
 import { AGENT_FEATURE, agentsDeclaring, type AgentInfo } from "../domain/agents";
+import { listed } from "../domain/listed";
 
 /**
  * The words that say which agents a library item or a setting reaches —
@@ -9,9 +10,10 @@ import { AGENT_FEATURE, agentsDeclaring, type AgentInfo } from "../domain/agents
 
 /** "A", "A and B", "A, B and C" — the agents' own labels. */
 export function agentLabelList(agents: readonly Pick<AgentInfo, "label">[]): string {
-  const labels = agents.map((agent) => agent.label);
-  if (labels.length <= 1) return labels[0] ?? "";
-  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+  return listed(
+    agents.map((agent) => agent.label),
+    "and",
+  );
 }
 
 /** The MCP library's placeholder line. */

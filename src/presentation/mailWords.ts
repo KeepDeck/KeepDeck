@@ -3,7 +3,8 @@
  * gate hands over a code (`SendRefusal`), and this is the one place each is
  * worded — the honest next step for the sender.
  */
-import { listed, type SendRefusal } from "../domain/mail";
+import { listed } from "../domain/listed";
+import type { SendRefusal } from "../domain/mail";
 
 export function sendRefusalWords(refusal: SendRefusal): string {
   switch (refusal.kind) {
