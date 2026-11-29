@@ -6,6 +6,9 @@ import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
+import type { Shape } from "../../ipc/generated/roles/Shape";
+import { rolesChange } from "../../ipc/roles";
+import { spawnRefusalWords } from "../../presentation/rosterWords";
 import type { useAppCloseFlow as UseAppCloseFlow } from "../useApplicationUi";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
@@ -207,6 +210,76 @@ describe("the agents' lifecycle commands, on the host", () => {
     const members = both.map((result) => text(answered(result), "paneId"));
     await until("both are on the team", () => members.every((member) => d.workspace().panes.some((pane) => pane.id === member)));
     expect(members.map((member) => d.pane(member).team.role).sort()).toEqual(["impl-1", "impl-2"]);
+  });
+
+  describe("who may start an agent", () => {
+    /** What a refused start leaves as it found it: the panes, the teams,
+     * and every intent asked of the machine. */
+    const untouched = (d: Deck) => ({ panes: d.workspace().panes.length, teams: (d.workspace().teams ?? []).length, intents: d.intents().length });
+    /** A peer on a flat team in a folder of its own, up and bound. */
+    async function peerUp(d: Deck) {
+      const folder = join(host().work, "flat");
+      mkdirSync(folder, { recursive: true });
+      const peer = await d.addAgent({ role: "peer", site: { kind: "existing", cwd: folder } });
+      await d.upAndBound(peer);
+      return peer;
+    }
+
+    it("refuses an agent whose role does not grant starting agents, through either door, and asks nothing of the machine", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      const teamId = d.pane(lead).team.teamId;
+      await uiOn(d);
+      const ask = asAgent(d, await d.memberUp(teamId, "impl-1"));
+      const before = untouched(d);
+      const words = spawnRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } });
+      expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "reviewer-1" }))).toBe(words);
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, role: "lead" }))).toBe(words);
+      expect(untouched(d)).toEqual(before);
+    });
+
+    it("refuses a lead adding onto a team that is not its own", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      const folder = join(host().work, "other");
+      mkdirSync(folder, { recursive: true });
+      const other = await d.teamUp("other", { kind: "existing", cwd: folder });
+      await uiOn(d);
+      const before = untouched(d);
+      expect(refused(await asAgent(d, lead)("team.add", { workspace: ws.id, team: other, agentType: STUB_AGENT, role: "lead" }))).toBe(spawnRefusalWords({ kind: "otherTeam" }));
+      expect(untouched(d)).toEqual(before);
+    });
+
+    it("lets a peer start peers, and nothing that stands otherwise", async () => {
+      const d = await open();
+      const ws = await d.workspaceUp();
+      const peer = await peerUp(d);
+      await uiOn(d);
+      const ask = asAgent(d, peer);
+      const before = untouched(d);
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", agentType: STUB_AGENT, role: "lead" }))).toBe(
+        spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "leads" }),
+      );
+      expect(untouched(d)).toEqual(before);
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "peer" })), "paneId");
+      expect(d.pane(added).team).toMatchObject({ teamId: d.pane(peer).team.teamId, role: "peer-2" });
+    });
+
+    it("refuses a role that grants more than the asker's own, naming what is beyond", async () => {
+      const d = await open();
+      const ws = await d.workspaceUp();
+      const peer = await peerUp(d);
+      await uiOn(d);
+      // A peer of the person's own that hands out work as well: the built-in
+      // peer does not.
+      const elder: Shape = { repeatable: true, standing: "peer", grants: ["spawnAgents", "manageBoard", "assignWork"] };
+      expect(await rolesChange({ kind: "create", id: "elder", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done" });
+      const before = untouched(d);
+      expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
+        spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
+      );
+      expect(untouched(d)).toEqual(before);
+    });
   });
 
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {

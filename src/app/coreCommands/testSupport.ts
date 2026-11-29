@@ -27,6 +27,8 @@ import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type Min
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import type { Seating } from "../../ipc/generated/roles/Seating";
+import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import { fakeMcpLibrary } from "../mcpLibrary.fake";
@@ -239,6 +241,10 @@ export function setup(workspaces: Workspace[]) {
     ws.teams = landing.teams;
     return accepted({ team: id });
   });
+  /** The spawn judge, as the catalog would answer: by default nothing in
+   * the way. Who may start what is the catalog's, tested in
+   * `keepdeck-roles`; a test that needs a refusal says which one it gives. */
+  const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _role: string): Promise<SpawnRefusal | null> => null);
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
   const teamsIn = vi.fn(async (path: string) =>
@@ -273,6 +279,7 @@ export function setup(workspaces: Workspace[]) {
     updateWorkspace,
     createPane,
     createTeam,
+    judgeSpawn,
     teamsIn,
     activateTeam,
     requestDisbandTeam,
@@ -297,6 +304,7 @@ export function setup(workspaces: Workspace[]) {
     roster,
     createPane,
     createTeam,
+    judgeSpawn,
     teamsIn,
     activateTeam,
     requestDisbandTeam,

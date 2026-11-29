@@ -225,6 +225,7 @@ describe("a new agent, as a door starts it", () => {
     const { registry, createTeam } = setup(workspaces);
 
     const pending = registry.execute("team.create", { role: "lead", workspace: "web", agentType: "codex" }, PERSON);
+    await vi.waitFor(() => expect(finishInspect).toBeTypeOf("function"));
     workspaces[0] = { ...workspaces[0], archived: { at: "2026-11-16T00:00:00.000Z", phase: "archiving" } };
     finishInspect({ isRepo: false, head: "abc", branch: "main" });
 
@@ -253,6 +254,7 @@ describe("a new agent, as a door starts it", () => {
       { role: "lead", workspace: "web", agentType: "codex" },
       PERSON,
     );
+    await vi.waitFor(() => expect(finishInspect).toBeTypeOf("function"));
     const replacement = workspace({ name: "replacement", cwd: "/replacement" });
     workspaces.splice(0, 1, replacement);
     finishInspect({ isRepo: false, head: "abc", branch: "main" });

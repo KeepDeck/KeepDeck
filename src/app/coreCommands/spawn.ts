@@ -1,8 +1,10 @@
 import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
-import type { CommandArgs, CommandRegistry } from "../../domain/commands";
+import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { findPane, findTeam, findWorkspaceByRef, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
 import type { AgentDraft, IntentOutcome, Site } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import { spawnRefusalWords } from "../../presentation/rosterWords";
+import { commandAsker } from "../asker";
 import { sharedDirectoryRefusal } from "../sharedDirectoryMessage";
 import { teamBirthBlock } from "../teamBirth";
 import { log } from "../../ipc/log";
@@ -29,8 +31,10 @@ const ROLE_ARG = {
   type: "string",
   required: true,
   description:
-    "The role it takes on its team, and the address teammates write to; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — a role that heads the team is held at the head's address. A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have",
+    "The role it takes on its team, and the address teammates write to; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — a role that heads the team is held at the head's address. A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have — and when your own role may not start it: that takes a role that starts agents, one that does not lead the team starts only roles that stand as it does, and none grants more than yours",
 } as const;
+
+const NOT_A_PANE = "only an agent pane can start agents this way — this connection is not attached to one";
 
 /** The agent the pane runs. No ids are listed: the installed plugins are
  * the catalog, and a list written here would be the host naming agents. */
@@ -43,8 +47,22 @@ const AGENT_TYPE_ARG = {
 
 export function registerSpawnCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "teamsIn">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "judgeSpawn" | "teamsIn">,
 ): (() => void)[] {
+  /**
+   * That whoever calls may start an agent under `role` onto team `onto` —
+   * a new team's first, for null — or the catalog's refusal, in its words.
+   * Asked before anything of the machine, so a refused ask leaves nothing
+   * behind: by the role on the caller's seat, read in Rust. A plugin acts
+   * for the person; an outside call no pane holds starts nothing.
+   */
+  async function judged(source: CommandSource, onto: string | null, role: string): Promise<void> {
+    const asker = commandAsker(source, deps.deck().workspaces);
+    if (asker === null) throw new Error(NOT_A_PANE);
+    const refusal = await deps.judgeSpawn(asker, onto, role);
+    if (refusal !== null) throw new Error(spawnRefusalWords(refusal));
+  }
+
   /**
    * What every create shares — the agent and its mode, the pane and its
    * name, the task, the landing and its refusals, the selection — so the
@@ -183,10 +201,11 @@ export function registerSpawnCommands(
        * person and takes "create anyway" — so an agent that means it says
        * so with `shared`. A name a team here answers to is refused either
        * way. */
-      run: async (args) => {
+      run: async (args, source) => {
         const name = str(args, "name");
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
+        await judged(source, null, role);
         const answer = await recruit(args, str(args, "paneName"), async ({ current, workspace, pane, live }) => {
           // Where a team goes when nobody names a folder is the host's
           // rule, the dialog's defaults: a new worktree where one can be
@@ -227,7 +246,7 @@ export function registerSpawnCommands(
           name: "team",
           type: "string",
           required: true,
-          description: "Team id or name (see workspace.list teams)",
+          description: "Team id or name (see workspace.list teams) — an agent adds to its own team only",
         },
         AGENT_TYPE_ARG,
         { name: "name", type: "string", description: "Pane name" },
@@ -241,11 +260,15 @@ export function registerSpawnCommands(
       ],
       /** The agent runs where its team runs — a create still out included.
        * Sixteen on one team is the cap. */
-      run: (args) =>
-        recruit(args, str(args, "name"), async ({ current, workspace, pane }) => {
-          const team = targetTeam(current, requiredStr(args, "team")).id;
-          return { landed: await deps.createPane({ workspace, pane, team, role: requiredStr(args, "role") }), joined: team };
-        }),
+      run: async (args, source) => {
+        const role = requiredStr(args, "role");
+        const team = targetTeam(targetWorkspace(deps.deck(), requiredStr(args, "workspace")), requiredStr(args, "team")).id;
+        await judged(source, team, role);
+        return recruit(args, str(args, "name"), async ({ workspace, pane }) => ({
+          landed: await deps.createPane({ workspace, pane, team, role }),
+          joined: team,
+        }));
+      },
     }),
   ];
 }

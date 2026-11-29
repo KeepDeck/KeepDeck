@@ -9,8 +9,11 @@ import {
   workspace,
 } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { CommandSource } from "../../domain/commands";
 import type { Workspace } from "../../domain/deck";
+import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import { spawnRefusalWords } from "../../presentation/rosterWords";
 import { recordOf } from "../../testing/values.test-support";
 
 beforeEach(() => {
@@ -27,6 +30,50 @@ const teamed = (over: Partial<Workspace> = {}): Workspace =>
 
 const value = (result: { ok: boolean; value?: unknown }) => recordOf(result.value, "record");
 const message = (result: { ok: boolean; error?: { message: string } }) => result.error?.message ?? "";
+
+/** A call from the agent in `p1`, the lead of `team-1`. */
+const FROM_LEAD: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
+
+describe("who may start an agent", () => {
+  it("is the catalog's to judge, asked by the seat of the agent calling — for a new team, onto none", async () => {
+    const { registry, judgeSpawn, createTeam } = setup([teamed()]);
+    const made = await registry.execute("team.create", { workspace: "web", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
+    expect(made.ok).toBe(true);
+    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, "lead");
+    expect(createTeam).toHaveBeenCalledOnce();
+  });
+
+  it("asks it of a plugin as the person, who acts through it", async () => {
+    const { registry, judgeSpawn } = setup([teamed()]);
+    await registry.execute("team.add", { workspace: "web", team: "team-1", role: "impl-1" }, PERSON);
+    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "user" }, "team-1", "impl-1");
+  });
+
+  it("says the judge's refusal in its words, and lands no team", async () => {
+    const { registry, judgeSpawn, createTeam, deck } = setup([teamed()]);
+    const refusal: SpawnRefusal = { kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } };
+    judgeSpawn.mockResolvedValueOnce(refusal);
+    const made = await registry.execute("team.create", { workspace: "web", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
+    expect(made.ok).toBe(false);
+    expect(message(made)).toBe(spawnRefusalWords(refusal));
+    expect(createTeam).not.toHaveBeenCalled();
+    expect(deck.workspaces[0].teams).toHaveLength(1);
+  });
+
+  it("starts nothing for an outside call no pane on the deck holds, and asks nobody", async () => {
+    const { registry, judgeSpawn, createTeam, createPane } = setup([teamed()]);
+    const gone: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", workspaceId: "ws-1", label: "Claude" } };
+    const made = await registry.execute("team.create", { workspace: "web", directory: "/elsewhere", role: "lead" }, gone);
+    const added = await registry.execute("team.add", { workspace: "web", team: "team-1", role: "impl-1" }, gone);
+    for (const result of [made, added]) {
+      expect(result.ok).toBe(false);
+      expect(message(result)).toContain("only an agent pane can start agents");
+    }
+    expect(judgeSpawn).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
+    expect(createPane).not.toHaveBeenCalled();
+  });
+});
 
 describe("team.create", () => {
   it("is born with its first agent and its directory — a new worktree in a repo workspace, the agent under the role it asked for", async () => {
@@ -308,6 +355,17 @@ describe("team.add", () => {
     expect(message(result)).toContain("full");
     expect(deck.workspaces[0].panes).toHaveLength(16);
   });
+  it("asks the catalog's judge onto the team it named, and an agent onto another team is refused before anything is asked of the machine", async () => {
+    const { registry, deck, createPane, judgeSpawn } = setup([teamed()]);
+    judgeSpawn.mockResolvedValueOnce({ kind: "otherTeam" });
+    const refused = await registry.execute("team.add", { workspace: "web", team: "api", role: "impl-1" }, FROM_LEAD);
+    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, "team-1", "impl-1");
+    expect(refused.ok).toBe(false);
+    expect(message(refused)).toBe(spawnRefusalWords({ kind: "otherTeam" }));
+    expect(createPane).not.toHaveBeenCalled();
+    expect(deck.workspaces[0].panes).toHaveLength(1);
+  });
+
   it("refuses an agent nobody named a role for — through either door, and adds nobody", async () => {
     const { registry, deck } = setup([teamed()]);
     const added = await registry.execute("team.add", { workspace: "web", team: "team-1" }, PERSON);

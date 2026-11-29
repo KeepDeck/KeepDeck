@@ -8,8 +8,8 @@
  */
 import { findWorkspaceOfPane, membersOf, teamOfPane, type Pane, type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
-import { seatOf } from "../../domain/mail";
 import type { Asker } from "../../ipc/generated/shell/Asker";
+import { agentAsker } from "../asker";
 
 export interface BoardCaller {
   source: WriteSource;
@@ -49,9 +49,7 @@ export function agentCaller(workspaces: readonly Workspace[], paneId: string): A
     pane,
     team,
     source: { workspace: workspace.id, team: team.id, pane: pane.id },
-    // The seat whole — the role beside the address included — so the head
-    // of a role of one's own is judged as that role.
-    asker: { kind: "agent", seat: seatOf(pane), teamId: team.id },
+    asker: agentAsker(pane, team),
     roster: teamRoster(workspace, team.id),
   };
 }

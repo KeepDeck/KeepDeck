@@ -7,6 +7,8 @@ import type { OpenRole } from "./generated/roles/OpenRole";
 import type { RoleCatalog } from "./generated/roles/RoleCatalog";
 import type { Seat } from "./generated/roles/Seat";
 import type { Seating } from "./generated/roles/Seating";
+import type { SpawnRefusal } from "./generated/roles/SpawnRefusal";
+import type { Asker } from "./generated/shell/Asker";
 
 /** The role catalog, on one channel from now: as it stands once the folder
  * was read, and every change of it, in the order it was told. Once per page
@@ -21,6 +23,13 @@ export async function rolesSubscribe(onCatalog: (catalog: RoleCatalog) => void):
  * is written and read back, or refused with its code. */
 export async function rolesChange(change: ChangeForm): Promise<Asked> {
   return await invoke<Asked>("roles_change", { change });
+}
+
+/** Whether `asker` may start an agent under `role` onto team `onto` — as
+ * the first of a new team, for null: the catalog's refusal, or null when it
+ * may. */
+export async function rolesSpawn(asker: Asker, onto: string | null, role: string): Promise<SpawnRefusal | null> {
+  return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, role })).verdict;
 }
 
 /** A brief with the catalog of `fingerprint` reached someone. */

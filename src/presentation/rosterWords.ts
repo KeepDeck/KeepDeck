@@ -1,6 +1,7 @@
 /**
  * What the role catalog's judges of a team say, in words: why a member was
- * not taken, why a roster is no team, and why a role was not changed. The
+ * not taken, why a roster is no team, why a role was not changed, and why
+ * an agent may not start another. The
  * judges — `keepdeck-roles`'s roster functions — hand over codes and
  * addresses; every door that meets one says it through these, so a refusal
  * reads the same whichever door it came through.
@@ -9,6 +10,9 @@ import { headAddress, peerRole, type ReassignRefusal } from "../domain/mail";
 import type { RoleRefusal } from "../ipc/generated/roles/RoleRefusal";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
 import type { RosterProblem } from "../ipc/generated/roles/RosterProblem";
+import type { SpawnRefusal } from "../ipc/generated/roles/SpawnRefusal";
+import type { Standing } from "../ipc/generated/roles/Standing";
+import { powerRefusalWords } from "./roleCatalogWords";
 
 function refusedWords(why: RoleRefused["kind"], role: string, problem?: RosterProblem): string {
   switch (why) {
@@ -57,6 +61,28 @@ export function rosterProblemWords(problem: RosterProblem): string {
 export function roleRefusalOf(refusal: RoleRefusal): string {
   const problem = refusal.why.kind === "misfit" ? refusal.why.problem : undefined;
   return roleRefusalWords(refusal.why.kind, refusal.address, refusal.open.map((open) => open.address), problem);
+}
+
+/** Where a role stands, as a refusal says it of the asker's role and of
+ * the one asked — every standing, since the type demands each. */
+const STANDS: Record<Standing, string> = {
+  leads: "leads the team",
+  reports: "works under the lead",
+  peer: "is a peer",
+};
+
+/** Why an agent may not start the one it asked for: what its role does not
+ * grant or would hand on beyond its own, a team that is not its own, or a
+ * role standing elsewhere than its own does not lead to. */
+export function spawnRefusalWords(refusal: SpawnRefusal): string {
+  switch (refusal.kind) {
+    case "power":
+      return powerRefusalWords(refusal.refusal);
+    case "otherTeam":
+      return "an agent adds agents to its own team only";
+    case "otherStanding":
+      return `a role that does not lead starts only roles that stand as it does — yours ${STANDS[refusal.own]}, and the one asked ${STANDS[refusal.asked]}`;
+  }
 }
 
 /** Why `ref`, of team `teamName`, was not given its role. */

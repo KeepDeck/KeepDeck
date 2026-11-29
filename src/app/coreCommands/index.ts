@@ -4,6 +4,8 @@ import type { PaneActivity } from "../../domain/status";
 import type { AgentReach, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
+import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import type { McpLibrary } from "../mcpLibrary";
 import type { SkillsLibrary } from "../skillsLibrary";
@@ -71,6 +73,10 @@ export interface CoreCommandDeps {
    * for by hand is; asked for there, with its first member seated as it
    * lands. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
+  /** Whether `asker` may start an agent under `role` onto team `onto` — or
+   * as the first of a new team, for null: the role catalog's refusal, or
+   * null when it may. Asked before either door above is. */
+  judgeSpawn(asker: Asker, onto: string | null, role: string): Promise<SpawnRefusal | null>;
   /** The teams the lifecycle machine says work in a folder — what an
    * occupied directory is refused by, naming its team. */
   teamsIn(path: string): Promise<string[]>;

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
 import type { RosterProblem } from "../ipc/generated/roles/RosterProblem";
-import { reassignRefusalWords, roleRefusalOf, roleRefusalWords, rosterProblemWords } from "./rosterWords";
+import type { SpawnRefusal } from "../ipc/generated/roles/SpawnRefusal";
+import { powerRefusalWords } from "./roleCatalogWords";
+import { reassignRefusalWords, roleRefusalOf, roleRefusalWords, rosterProblemWords, spawnRefusalWords } from "./rosterWords";
 
 const REFUSED: RoleRefused["kind"][] = ["missing", "taken", "unknown", "misfit"];
 
@@ -58,5 +60,25 @@ describe("rosterWords", () => {
     const refusal = { why: { kind: "taken" as const }, address: "lead", open: [] };
     expect(reassignRefusalWords({ kind: "refused", refusal }, "impl-1", "api")).toBe(roleRefusalOf(refusal));
     expect(reassignRefusalWords({ kind: "notTaken" }, "impl-1", "api")).toContain("impl-1");
+  });
+
+  it("says why an agent may not start one: its powers in their own words, a team not its own, a role standing elsewhere", () => {
+    const power = { kind: "mayNot", power: "spawnAgents" } as const;
+    expect(spawnRefusalWords({ kind: "power", refusal: power })).toBe(powerRefusalWords(power));
+    expect(spawnRefusalWords({ kind: "otherTeam" })).toBe("an agent adds agents to its own team only");
+    expect(spawnRefusalWords({ kind: "otherStanding", own: "reports", asked: "leads" })).toBe(
+      "a role that does not lead starts only roles that stand as it does — yours works under the lead, and the one asked leads the team",
+    );
+    expect(spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "reports" })).toBe(
+      "a role that does not lead starts only roles that stand as it does — yours is a peer, and the one asked works under the lead",
+    );
+    const every: SpawnRefusal[] = [
+      { kind: "power", refusal: power },
+      { kind: "power", refusal: { kind: "beyondOwn", excess: ["manageBoard"] } },
+      { kind: "otherTeam" },
+      { kind: "otherStanding", own: "reports", asked: "peer" },
+      { kind: "otherStanding", own: "peer", asked: "leads" },
+    ];
+    expect(new Set(every.map(spawnRefusalWords)).size).toBe(every.length);
   });
 });

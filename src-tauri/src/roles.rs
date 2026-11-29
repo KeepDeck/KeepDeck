@@ -1,7 +1,8 @@
 //! The role catalog's doors for the page: its catalog told down a channel,
 //! a change asked as a person typed it, the word that a brief reached
-//! someone, and a team's seats judged — who may join it, at which seat, and
-//! which seat a member takes when its role changes. The catalog — its
+//! someone, a team's seats judged — who may join it, at which seat, and
+//! which seat a member takes when its role changes — and whether whoever
+//! asks may start an agent at all. The catalog — its
 //! machine, its folder `<keepdeck home>/roles`, every rule — is
 //! `keepdeck-roles`; these decode, call it, and encode. A team is given as
 //! its facts: the seats its members hold.
@@ -10,12 +11,14 @@ use std::sync::Arc;
 
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Role};
-use keepdeck_roles::domain::roster::{self, Admission, OpenRole, Seat, Seating};
+use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Seat, Seating, SpawnRefusal, Spawner};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
 use keepdeck_roles::infrastructure::{Asked, Catalog};
 use tauri::ipc::Channel;
 use tauri::State;
+
+use crate::asker::Asker;
 
 /// The role catalog of this run — none with no KeepDeck home to hold it,
 /// which a running app always has: it leaves before setup without one.
@@ -100,6 +103,22 @@ pub async fn roles_open(state: State<'_, RolesState>, held: Vec<Seat>) -> Result
 #[tauri::command]
 pub async fn roles_reassign(state: State<'_, RolesState>, others: Vec<Seat>, current: Seat, asked: String) -> Result<Judged<Admission>, ()> {
     Ok(judged(&state, |roles| roster::reassign(roles, &others, &current, &asked)).await)
+}
+
+/// Whether `asker` may start an agent under `role` onto the team `onto` —
+/// as the first of a new team, for none: the refusal, or none when it may.
+/// Every door that starts an agent asks it before the lifecycle is asked.
+#[tauri::command]
+pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Option<String>, role: String) -> Result<Judged<Option<SpawnRefusal>>, ()> {
+    Ok(judged(&state, |roles| {
+        let spawner = match &asker {
+            Asker::User => Spawner::Person,
+            Asker::Agent { seat, team_id } => Spawner::Agent { seat, team: team_id },
+        };
+        let onto = onto.as_deref().map_or(Onto::NewTeam, Onto::Team);
+        roster::judge_spawn(roles, spawner, onto, &role)
+    })
+    .await)
 }
 
 /// A brief with the catalog of `fingerprint` reached someone.

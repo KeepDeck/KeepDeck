@@ -97,6 +97,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -148,6 +149,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     controller.bindUi(ui());
@@ -198,6 +200,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -244,6 +247,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -290,6 +294,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -312,6 +317,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -343,6 +349,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -371,6 +378,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -409,6 +417,7 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
       teamsIn: async () => [],
     });
     const view = ui();

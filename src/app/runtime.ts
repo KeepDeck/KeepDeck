@@ -5,7 +5,7 @@ import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
-import { rosterDoors } from "../ipc/roles";
+import { rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import {
@@ -566,6 +566,7 @@ export function createAppRuntime(
     skills,
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+    judgeSpawn: rolesSpawn,
     teamsIn,
   });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);
