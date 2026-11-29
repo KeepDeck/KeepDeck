@@ -29,7 +29,7 @@ void initUsageHistory();
 void makeRuntimeOnRoles(() => createAppRuntime()).then(startApp, refuseToStart);
 
 function refuseToStart(e: unknown): void {
-  log.error("web:roles", `the role catalog could not be subscribed — KeepDeck does not start: ${errorMessage(e)}`);
+  log.error("web:boot", `KeepDeck does not start: ${errorMessage(e)}`);
   const boot = document.getElementById("boot");
   if (boot) {
     boot.classList.add("boot--said");

@@ -2,33 +2,21 @@
 //! that changes it — never one equal to the last told, since the state moves
 //! on every ask while the catalog does not — and the last one to a page
 //! that subscribes, so a page that came late, or came again, holds it at
-//! once. Each is numbered, higher than the one before: a channel need not
-//! deliver in the order it was handed (a large message travels apart), and
-//! the page holds the highest it was told.
+//! once. The order is the channel's to keep: Tauri numbers each message and
+//! the page's end hands them over in that order, a large one fetched apart
+//! included.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use keepdeck_fsm_runtime::At;
-use serde::Serialize;
 use tokio::sync::watch;
-use ts_rs::TS;
 
 use crate::domain::machine::{RoleCatalog, State};
-
-/// A catalog as the page is told it: numbered, so a page that holds a higher
-/// one keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[ts(export, export_to = "roles/")]
-pub struct CatalogTold {
-    #[ts(type = "number")]
-    pub version: u64,
-    pub catalog: RoleCatalog,
-}
 
 /// Where the catalog is told: the page's end of a channel. A page gone is
 /// no failure — the next one subscribes anew.
 pub trait CatalogSink: Send + Sync + 'static {
-    fn send(&self, told: CatalogTold);
+    fn send(&self, catalog: RoleCatalog);
 }
 
 /// The catalog last told, and the page it is told to.
@@ -39,7 +27,7 @@ pub struct Told {
 
 #[derive(Default)]
 struct Held {
-    last: Option<CatalogTold>,
+    last: Option<RoleCatalog>,
     page: Option<Arc<dyn CatalogSink>>,
 }
 
@@ -54,19 +42,18 @@ impl Told {
         held.page = Some(page);
     }
 
-    /// `catalog`, told the page under the next number unless it was the last
-    /// told. Under the same lock as a subscribe, so the numbers rise in the
-    /// order the page is handed them.
+    /// `catalog`, told the page unless it was the last told. Under the same
+    /// lock as a subscribe, so no page is told an older catalog after a
+    /// newer.
     fn tell(&self, catalog: RoleCatalog) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.last.as_ref().is_some_and(|last| last.catalog == catalog) {
+        if held.last.as_ref() == Some(&catalog) {
             return;
         }
-        let told = CatalogTold { version: held.last.as_ref().map_or(1, |last| last.version + 1), catalog };
         if let Some(page) = &held.page {
-            page.send(told.clone());
+            page.send(catalog.clone());
         }
-        held.last = Some(told);
+        held.last = Some(catalog);
     }
 
     fn told_nothing(&self) -> bool {
@@ -74,11 +61,25 @@ impl Told {
     }
 }
 
+/// When the publisher ends having told the page nothing — however it ends:
+/// its machine gone before it read the folder, or a snapshot that broke and
+/// took the publisher with it — the page is told the catalog of one that
+/// stopped. Every reader of roles waits for a first catalog: never nothing.
+struct NothingTold(Arc<Told>);
+
+impl Drop for NothingTold {
+    fn drop(&mut self) {
+        if self.0.told_nothing() {
+            log::error!("roles: the catalog stopped before it told the page a catalog; running on the built-in roles, writing nothing");
+            self.0.tell(RoleCatalog::stopped());
+        }
+    }
+}
+
 /// Tell `told` the catalog of each state `states` publishes, until the
-/// machine is gone. Every reader of roles waits for a first catalog, so a
-/// machine gone before it read the folder — broken, since nothing else ends
-/// it — leaves the page the catalog of one that stopped: never nothing.
+/// machine is gone.
 pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
+    let _stopped = NothingTold(Arc::clone(&told));
     loop {
         // Taken under the borrow, told outside it: the machine publishes its
         // next state meanwhile.
@@ -87,12 +88,8 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
             told.tell(snapshot);
         }
         if states.changed().await.is_err() {
-            break;
+            return;
         }
-    }
-    if told.told_nothing() {
-        log::error!("roles: the catalog stopped before it read its folder; running on the built-in roles, writing nothing");
-        told.tell(RoleCatalog::stopped());
     }
 }
 
@@ -102,21 +99,17 @@ mod tests {
     use crate::domain::catalog::Problem;
 
     #[derive(Default)]
-    struct Page(Mutex<Vec<CatalogTold>>);
+    struct Page(Mutex<Vec<RoleCatalog>>);
 
     impl CatalogSink for Page {
-        fn send(&self, told: CatalogTold) {
-            self.0.lock().unwrap().push(told);
+        fn send(&self, catalog: RoleCatalog) {
+            self.0.lock().unwrap().push(catalog);
         }
     }
 
     impl Page {
         fn catalogs(&self) -> Vec<RoleCatalog> {
-            self.0.lock().unwrap().iter().map(|told| told.catalog.clone()).collect()
-        }
-
-        fn versions(&self) -> Vec<u64> {
-            self.0.lock().unwrap().iter().map(|told| told.version).collect()
+            self.0.lock().unwrap().clone()
         }
     }
 
@@ -136,18 +129,6 @@ mod tests {
     }
 
     #[test]
-    fn each_catalog_told_is_numbered_above_the_one_before() {
-        let told = Told::default();
-        let page = Arc::new(Page::default());
-        told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
-        told.tell(catalog(vec![]));
-        told.tell(catalog(vec![]));
-        told.tell(catalog(vec![Problem::NotReadBack]));
-        told.tell(catalog(vec![]));
-        assert_eq!(page.versions(), [1, 2, 3]);
-    }
-
-    #[test]
     fn a_page_that_subscribes_late_is_told_the_catalog_as_it_stands_and_takes_the_old_page_s_place() {
         let told = Told::default();
         let first = Arc::new(Page::default());
@@ -158,7 +139,21 @@ mod tests {
         told.tell(catalog(vec![Problem::NotReadBack]));
         assert_eq!(first.catalogs(), [catalog(vec![])]);
         assert_eq!(second.catalogs(), [catalog(vec![]), catalog(vec![Problem::NotReadBack])]);
-        assert_eq!(second.versions(), [1, 2], "the catalog as it stands keeps its number");
+    }
+
+    #[test]
+    fn a_publisher_that_breaks_before_it_told_anything_leaves_the_page_a_catalog_all_the_same() {
+        // A snapshot that panics takes the publisher's task with it, the
+        // machine alive: what ends the task is an unwind, not the loop.
+        let told = Arc::new(Told::default());
+        let page = Arc::new(Page::default());
+        told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
+        let broke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _stopped = NothingTold(Arc::clone(&told));
+            panic!("a snapshot broke");
+        }));
+        assert!(broke.is_err());
+        assert_eq!(page.catalogs(), [RoleCatalog::stopped()]);
     }
 
     fn state(folder: crate::domain::machine::Folder) -> State {

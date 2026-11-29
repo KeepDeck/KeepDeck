@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureRoleCatalog, roleById, teamRoles } from "../domain/mail";
 import type { Asked } from "../ipc/generated/roles/Asked";
-import type { CatalogTold } from "../ipc/generated/roles/CatalogTold";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { createRoleCatalogManager, type RoleCatalogPorts } from "./roleCatalogManager";
@@ -9,24 +8,18 @@ import { createRoleCatalogManager, type RoleCatalogPorts } from "./roleCatalogMa
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../ipc/log", () => ({ log: { warn: logged.warn, info: vi.fn(), error: vi.fn() } }));
 
-/** Ports over a catalog channel the test tells, answering changes as told.
- * `tell` numbers each catalog above the last unless told the number. */
+/** Ports over a catalog channel the test tells, answering changes as told. */
 function ports(answer: Asked = { kind: "done" }) {
-  let onCatalog: (told: CatalogTold) => void = () => {};
-  let version = 0;
+  let tell: (catalog: RoleCatalog) => void = () => {};
   const fake = {
-    subscribe: vi.fn(async (listener: (told: CatalogTold) => void) => {
-      onCatalog = listener;
+    subscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
+      tell = onCatalog;
     }),
     change: vi.fn(async () => answer),
     rebriefed: vi.fn(async () => {}),
     forgetOldBaseline: vi.fn(),
   } satisfies RoleCatalogPorts;
-  const tell = (catalog: RoleCatalog, at: number = version + 1) => {
-    version = Math.max(version, at);
-    onCatalog({ version: at, catalog });
-  };
-  return { fake, tell };
+  return { fake, tell: (catalog: RoleCatalog) => tell(catalog) };
 }
 
 const withDocs: RoleCatalog = {
@@ -66,22 +59,6 @@ describe("createRoleCatalogManager", () => {
     expect(teamRoles()).toBe(withDocs.roles);
     expect(manager.get()).toBe(withDocs);
     expect(moved).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps the catalog numbered highest, whatever order the channel delivers in", async () => {
-    // A large message travels apart, so the channel need not deliver in the
-    // order it was handed.
-    const { fake, tell } = ports();
-    const manager = createRoleCatalogManager(fake);
-    const moved = vi.fn();
-    manager.subscribe(moved);
-    const init = manager.init();
-    tell(withDocs, 2);
-    await init;
-    tell(shipped, 1);
-    expect(manager.get()).toBe(withDocs);
-    expect(roleById("docs")).toBeDefined();
-    expect(moved).toHaveBeenCalledTimes(1);
   });
 
   it("subscribes once, and clears the page's old baseline once", async () => {

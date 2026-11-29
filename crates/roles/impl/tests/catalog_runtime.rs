@@ -14,7 +14,7 @@ use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
 use keepdeck_roles::domain::machine::{BriefedStore, ChangeForm, Refusal, RoleCatalog, RoleFolder};
 use keepdeck_roles::domain::role::{OwnStanding, RoleTexts, Shape};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
-use keepdeck_roles::infrastructure::publisher::{CatalogSink, CatalogTold};
+use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::{Asked, Catalog};
 use tokio::sync::{mpsc, watch};
 
@@ -105,7 +105,7 @@ impl BriefedStore for Fake {
 struct Page(watch::Sender<Option<RoleCatalog>>);
 
 impl CatalogSink for Page {
-    fn send(&self, CatalogTold { catalog, .. }: CatalogTold) {
+    fn send(&self, catalog: RoleCatalog) {
         self.0.send_replace(Some(catalog));
     }
 }

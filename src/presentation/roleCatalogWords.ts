@@ -37,7 +37,7 @@ function folderFaultWords(fault: FolderFault): string {
     case "failed":
       return `the system said: ${fault.detail}`;
     case "noAnswer":
-      return "it gave no answer in time";
+      return "it gave no answer";
   }
 }
 

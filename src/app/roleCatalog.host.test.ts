@@ -16,8 +16,8 @@ describe("the role catalog on the app", () => {
   /** Subscribe the page; the catalog it was last told, once it is. */
   async function subscribed(at: Host): Promise<() => RoleCatalog> {
     let last: RoleCatalog | null = null;
-    await rolesSubscribe((told) => {
-      last = told.catalog;
+    await rolesSubscribe((catalog) => {
+      last = catalog;
     });
     await at.until("the page is told the catalog", () => last !== null);
     return () => {

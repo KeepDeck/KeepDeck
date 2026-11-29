@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use keepdeck_roles::domain::machine::ChangeForm;
-use keepdeck_roles::infrastructure::publisher::{CatalogSink, CatalogTold};
+use keepdeck_roles::domain::machine::{ChangeForm, RoleCatalog};
+use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::{Asked, Catalog};
 use tauri::ipc::Channel;
 use tauri::State;
@@ -27,18 +27,18 @@ impl RolesState {
 
 /// The page's end of the catalog's channel. A page gone is no failure: the
 /// next page subscribes anew.
-struct PageChannel(Channel<CatalogTold>);
+struct PageChannel(Channel<RoleCatalog>);
 
 impl CatalogSink for PageChannel {
-    fn send(&self, told: CatalogTold) {
-        let _ = self.0.send(told);
+    fn send(&self, catalog: RoleCatalog) {
+        let _ = self.0.send(catalog);
     }
 }
 
 /// The page's channel for the catalog: told it as it stands, once the
 /// folder was read, and every change of it.
 #[tauri::command]
-pub fn roles_subscribe(state: State<RolesState>, on_catalog: Channel<CatalogTold>) {
+pub fn roles_subscribe(state: State<RolesState>, on_catalog: Channel<RoleCatalog>) {
     if let Some(catalog) = &state.catalog {
         catalog.subscribe(Arc::new(PageChannel(on_catalog)));
     }

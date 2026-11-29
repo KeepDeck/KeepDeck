@@ -3,7 +3,6 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Asked } from "../../ipc/generated/roles/Asked";
-import type { CatalogTold } from "../../ipc/generated/roles/CatalogTold";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
@@ -13,15 +12,11 @@ import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 // change is answered as Rust answers — what the form sends and what it says
 // is the section's; whether a change is right is the catalog's, tested there.
 const rolesIpc = vi.hoisted(() => {
-  let onCatalog: (told: CatalogTold) => void = () => {};
-  let version = 0;
-  // Numbered as Rust numbers them: the manager lives the whole file long and
-  // keeps the highest it was told.
-  const channel = { tell: (catalog: RoleCatalog) => onCatalog({ version: ++version, catalog }), answers: [] as Asked[] };
+  const channel = { tell: (_catalog: RoleCatalog) => {}, answers: [] as Asked[] };
   return {
     channel,
-    rolesSubscribe: vi.fn(async (listener: (told: CatalogTold) => void) => {
-      onCatalog = listener;
+    rolesSubscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
+      channel.tell = onCatalog;
     }),
     rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done" }),
     rolesRebriefed: vi.fn(async () => {}),
