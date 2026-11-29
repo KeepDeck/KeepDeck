@@ -143,12 +143,6 @@ export function holdersOf(seats: readonly TeamSeat[], power: RolePower): string[
   return seats.filter((seat) => seatMay(seat, power)).map((seat) => seat.address);
 }
 
-/** `addresses` as a sentence names them — `lead`, `lead or pm-1`, `lead,
- * pm-1 and docs-2` — for the sentences that say who holds a power. */
-export function listed(addresses: readonly string[], conjunction: "or" | "and"): string {
-  return addresses.length <= 1 ? addresses.join("") : `${addresses.slice(0, -1).join(", ")} ${conjunction} ${addresses[addresses.length - 1]}`;
-}
-
 /**
  * The role on a member's seat — the page's own reading, for mail, the
  * briefing and the board's caller, while the rules that judge a team are

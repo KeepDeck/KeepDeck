@@ -34,7 +34,7 @@ import {
 } from "../../domain/commands";
 import { type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
-import { holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
+import { formatAddress, holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
 import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
@@ -321,7 +321,9 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
       const moved = touched(applied);
       // The board delivers nothing — the new team hears of it only if told,
       // nor does whoever held it — so the answer names who runs that board.
-      const runners = holdersOf(seatsOnTeam(who.workspace, target.value.id), "manageBoard");
+      // Addressed from outside that team, as the mail's grammar spells it:
+      // by the team's id, which a rename does not move.
+      const runners = holdersOf(seatsOnTeam(who.workspace, target.value.id), "manageBoard").map((runner) => formatAddress(runner, target.value));
       return handedAnswer(moved.task, target.value.name, moved.heldBy, runners, savedFrom(applied), applied.storeRev);
     },
   };

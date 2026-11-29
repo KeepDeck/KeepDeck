@@ -9,7 +9,15 @@
 import { teamNameKey, teamNameOf, type Workspace } from "../deck";
 import { SENDABLE_KINDS } from "./message";
 import { kindGuidance, WHEN_MAIL_LANDS } from "./policy";
-import { holdersOf, listed, roleOfSeat, seatMay, type TeamSeat } from "./roles";
+import { holdersOf, roleOfSeat, seatMay, type TeamSeat } from "./roles";
+
+/** `addresses` as a sentence names them — `lead`, `lead or pm-1`, `lead,
+ * pm-1 and docs-2` — for the sentences that say who holds a power: the
+ * briefing's here, and the words of a refusal or a hand-over that name the
+ * same members. Beside the briefing's prose, which lives in this module. */
+export function listed(addresses: readonly string[], conjunction: "or" | "and"): string {
+  return addresses.length <= 1 ? addresses.join("") : `${addresses.slice(0, -1).join(", ")} ${conjunction} ${addresses[addresses.length - 1]}`;
+}
 
 /** One line of the roster: an address, and what that teammate is FOR — the
  * role its seat holds, so the head of `chief` is described as `chief`. A

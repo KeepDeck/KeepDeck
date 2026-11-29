@@ -5,7 +5,7 @@ import type { Workspace } from "../deck";
 import { resolveNamedPanes, type NamedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { configureRoleCatalog, headAddress, leadRole, roleById, teamRoles, type TeamRole } from "./roles";
-import { teamBriefing, teamNamesIn } from "./teamPlan";
+import { listed, teamBriefing, teamNamesIn } from "./teamPlan";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /** Membership spoken by name, the way the dialog says it; `workspace`
@@ -187,6 +187,15 @@ describe("teamBriefing — the board", () => {
     for (const promise of ["will reach", "next turn", "wakes", "delivered"]) {
       expect(board).not.toContain(promise);
     }
+  });
+});
+
+describe("the members a sentence names", () => {
+  it("lists them as a sentence names them", () => {
+    expect(listed([], "or")).toBe("");
+    expect(listed(["lead"], "or")).toBe("lead");
+    expect(listed(["lead", "pm-1"], "or")).toBe("lead or pm-1");
+    expect(listed(["lead", "pm-1", "docs-2"], "and")).toBe("lead, pm-1 and docs-2");
   });
 });
 

@@ -23,11 +23,12 @@ export function copiedNote(source: string, parked: boolean, left: readonly NotCa
 }
 
 /** A task handed to another team: on their board, unassigned, and nobody
- * told — not the members there who run that board, `runners`, nor whoever
- * held it. The asker was never briefed on that team, so they are named by
- * the address it writes to them at. */
+ * told — not the members there who run that board, nor whoever held it.
+ * The asker was never briefed on that team, so they are named by the
+ * addresses it writes to them at, `runners`, as the mail's grammar spells
+ * them. */
 export function handedNote(team: string, id: string, heldBy: string | null, runners: readonly string[]): string {
-  const tell = runners.length > 0 ? `tell ${listed(runners.map((runner) => `${runner}@${team}`), "or")} with mail.send` : `nobody on ${team} runs it right now, so tell your user`;
+  const tell = runners.length > 0 ? `tell ${listed(runners, "or")} with mail.send` : `nobody on ${team} runs it right now, so tell your user`;
   return (
     `on ${team}'s board now, unassigned — the board tells nobody; ${tell}, naming ${id}` +
     (heldBy !== null ? `, and ${heldBy}, who held it` : "")

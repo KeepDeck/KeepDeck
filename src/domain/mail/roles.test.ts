@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { headAddress, holdersOf, leadRole, listed, roleById, seatMay } from "./roles";
+import { headAddress, holdersOf, leadRole, roleById, seatMay } from "./roles";
 
 // What the built-in roles say and how they stand is the catalog's, tested in
 // `keepdeck-roles` (builtin.rs); these tests read the shipped catalog it
@@ -26,12 +26,5 @@ describe("who on a team holds a power", () => {
     expect(holdersOf(team, "manageBoard")).toEqual(["lead", "peer-2"]);
     expect(holdersOf([], "assignWork")).toEqual([]);
     expect(seatMay(at("impl-1"), "manageBoard")).toBe(false);
-  });
-
-  it("lists them as a sentence names them", () => {
-    expect(listed([], "or")).toBe("");
-    expect(listed(["lead"], "or")).toBe("lead");
-    expect(listed(["lead", "pm-1"], "or")).toBe("lead or pm-1");
-    expect(listed(["lead", "pm-1", "docs-2"], "and")).toBe("lead, pm-1 and docs-2");
   });
 });

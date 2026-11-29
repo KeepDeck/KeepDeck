@@ -19,9 +19,9 @@ describe("the words beside a write's answer to an agent", () => {
   });
 
   it("say who a handed task's new team and old holder are to be told by, at the addresses the asker writes to them at", () => {
-    expect(handedNote("web", "task-4", null, ["lead"])).toBe("on web's board now, unassigned — the board tells nobody; tell lead@web with mail.send, naming task-4");
-    expect(handedNote("web", "task-4", "impl-1", ["lead", "docs-1"])).toBe(
-      "on web's board now, unassigned — the board tells nobody; tell lead@web or docs-1@web with mail.send, naming task-4, and impl-1, who held it",
+    expect(handedNote("web", "task-4", null, ["lead@team-2"])).toBe("on web's board now, unassigned — the board tells nobody; tell lead@team-2 with mail.send, naming task-4");
+    expect(handedNote("web", "task-4", "impl-1", ["lead@team-2", "docs-1@team-2"])).toBe(
+      "on web's board now, unassigned — the board tells nobody; tell lead@team-2 or docs-1@team-2 with mail.send, naming task-4, and impl-1, who held it",
     );
     // Nobody there runs it: the asker's user is the one left to tell.
     expect(handedNote("web", "task-4", null, [])).toBe("on web's board now, unassigned — the board tells nobody; nobody on web runs it right now, so tell your user, naming task-4");
