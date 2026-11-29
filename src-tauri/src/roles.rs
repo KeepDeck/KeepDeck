@@ -43,3 +43,14 @@ fn folder() -> Result<RoleDir, String> {
     let home = crate::paths::keepdeck_home().ok_or("no home directory for roles")?;
     Ok(RoleDir::new(home.join("roles")))
 }
+
+#[cfg(test)]
+mod tests {
+    /// The two features meet here, so here their words are held apart: the
+    /// board signs the person with a name no role may take, or a role of
+    /// that id would be read as the person.
+    #[test]
+    fn no_role_takes_the_name_the_board_signs_the_person_with() {
+        assert!(keepdeck_roles::domain::check::RESERVED.contains(&keepdeck_tasks::domain::model::USER_NAME));
+    }
+}
