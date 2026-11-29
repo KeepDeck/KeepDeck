@@ -10,7 +10,7 @@ import type { Place } from "../ipc/generated/roles/Place";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { roleProblemWords } from "./roleCatalogWords";
-import { addressForm, FRESH_PLACE, placeOf } from "./rolePlaceView";
+import { addressForm, FRESH_PLACE, placeOf, STANDING_WORDS } from "./rolePlaceView";
 
 /** What the editor holds while the person types. The charter travels as ONE
  * text, a paragraph per line, as a textarea holds it; the catalog splits it.
@@ -34,6 +34,8 @@ export const ROLE_FORM_WORDS = {
   charter: "Told to the role's HOLDER, a paragraph per line. Say what it does not do as well — that is the half an agent invents when it is not said.",
   place: "Where its holders sit",
   grants: "What its holder may do",
+  /** The example a new role's empty label shows. */
+  labelExample: "e.g. Deep Reviewer",
 } as const;
 
 /** What is open in the editor: a role of the catalog, or a new one. */
@@ -61,6 +63,14 @@ export function roleChangeOf(selection: RoleSelection, draft: RoleDraft): Change
 
 export interface TeamRoleRow {
   role: Role;
+  /** The addresses its holders answer to. */
+  address: string;
+  /** Its id, where it is not its pseudonym — a role at a built-in's — so
+   * the person sees which file it is; none where the address already says
+   * it. */
+  id: string | null;
+  /** Where it stands, in the words the editor's places say it with. */
+  standing: string;
   /** Beside the row: what kind of role this is, or that its file briefs
    * nobody. */
   note: string | null;
@@ -88,7 +98,13 @@ function note(role: Role): string | null {
 
 export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
   return {
-    rows: catalog.roles.map((role) => ({ role, note: note(role) })),
+    rows: catalog.roles.map((role) => ({
+      role,
+      address: addressForm({ name: role.pseudonym, repeatable: role.repeatable }),
+      id: role.id === role.pseudonym ? null : role.id,
+      standing: STANDING_WORDS[role.standing],
+      note: note(role),
+    })),
     // A built-in's file that briefs nobody is a problem of its own kind,
     // shown on the built-in's row; every other one is a file no role stands
     // for.
@@ -122,13 +138,14 @@ function teamHint(catalog: RoleCatalog): string {
 
 /** What the editor offers for `role`, or for a new one when there is none:
  * the removal its file stands for, by its button's words, whether its
- * place is the person's to say, and what the box that asks for several
- * says — its holders' addresses, at the role's pseudonym, or by number
- * alone for a role whose address the catalog has not made yet: the
- * preview says that one. */
-export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean; several: string } {
-  const several = role === null ? "a team may hold several, each at a number of its own (1, 2, …)" : `a team may hold several (${addressForm({ name: role.pseudonym, repeatable: true })})`;
-  if (role === null) return { removal: null, ownShape: true, several };
-  if (role.origin === "own") return { removal: "Delete role", ownShape: true, several };
-  return { removal: role.stored ? "Reset to default" : null, ownShape: false, several };
+ * place is the person's to say, what the box that asks for several says —
+ * its holders' addresses, at the role's pseudonym, or by number alone for a
+ * role whose address the catalog has not made yet: the preview says that
+ * one — and, for a role made, that a new label moves no address. */
+export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean; several: string; addressStays: string | null } {
+  if (role === null) return { removal: null, ownShape: true, several: "a team may hold several, each at a number of its own (1, 2, …)", addressStays: null };
+  const several = `a team may hold several (${addressForm({ name: role.pseudonym, repeatable: true })})`;
+  const addressStays = `The address stays ${addressForm({ name: role.pseudonym, repeatable: role.repeatable })} — a label changes what people read, not where its holders sit.`;
+  if (role.origin === "own") return { removal: "Delete role", ownShape: true, several, addressStays };
+  return { removal: role.stored ? "Reset to default" : null, ownShape: false, several, addressStays };
 }

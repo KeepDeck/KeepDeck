@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import { STANDING_WORDS } from "./rolePlaceView";
 import { draftOf, FRESH_DRAFT, roleChangeOf, roleEditorView, teamRolesView } from "./teamRolesView";
 
 const role = (id: string): Role => {
@@ -29,6 +30,15 @@ describe("teamRolesView", () => {
     };
     const notes = Object.fromEntries(teamRolesView(catalog).rows.map((row) => [row.role.id, row.note]));
     expect(notes).toMatchObject({ lead: "edited", tester: "unreadable — see above", impl: null, docs: "yours" });
+  });
+
+  it("shows each role at the addresses its holders answer to, its id only where they do not say it", () => {
+    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer" };
+    const rows = Object.fromEntries(teamRolesView({ ...shipped, roles: [...shipped.roles, docs, deep] }).rows.map((row) => [row.role.id, row]));
+    expect(rows.lead).toMatchObject({ address: "lead", id: null, standing: STANDING_WORDS.leads });
+    expect(rows.impl).toMatchObject({ address: "impl-1, impl-2, …", id: null, standing: STANDING_WORDS.reports });
+    expect(rows.docs).toMatchObject({ address: "docs-1, docs-2, …", id: null });
+    expect(rows["deep-reviewer"]).toMatchObject({ address: "reviewer-1, reviewer-2, …", id: "deep-reviewer", standing: STANDING_WORDS.reports });
   });
 
   it("says a member sits at its role's pseudonym, a head always at the head's address, and names every role", () => {
@@ -91,6 +101,13 @@ describe("roleEditorView", () => {
     expect(roleEditorView(docs).several).toBe("a team may hold several (docs-1, docs-2, …)");
     // Its address is the catalog's to make, from a label not saved yet.
     expect(roleEditorView(null).several).toBe("a team may hold several, each at a number of its own (1, 2, …)");
+  });
+
+  it("says a new label moves no address, for a role made — built-in or one's own", () => {
+    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer" };
+    expect(roleEditorView(deep).addressStays).toBe("The address stays reviewer-1, reviewer-2, … — a label changes what people read, not where its holders sit.");
+    expect(roleEditorView(role("lead")).addressStays).toBe("The address stays lead — a label changes what people read, not where its holders sit.");
+    expect(roleEditorView(null).addressStays).toBeNull();
   });
 
 });

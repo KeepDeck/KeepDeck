@@ -59,6 +59,19 @@ describe("useRolePreview", () => {
     expect(shown).toBeNull();
   });
 
+  it("asks again when the place changes under one label, and shows nothing of the old place meanwhile", async () => {
+    const reviewer: Place = { kind: "implements", pseudonym: "reviewer" };
+    await render({ label: "Deep", place: OWN });
+    await act(async () => asked.calls[0].give(named("deep")));
+    expect(shown).toEqual(named("deep"));
+    await render({ label: "Deep", place: reviewer });
+    expect(shown).toBeNull();
+    expect(asked.calls.map((call) => call.place)).toEqual([OWN, reviewer]);
+    const atReviewer: Preview = { kind: "named", id: "deep", pseudonym: { name: "reviewer", standing: "reports", repeatable: true } };
+    await act(async () => asked.calls[1].give(atReviewer));
+    expect(shown).toEqual(atReviewer);
+  });
+
   it("asks nothing again for the same label and place, and nothing while no role is made", async () => {
     await render({ label: "Docs", place: OWN });
     await render({ label: "Docs", place: { ...OWN } });

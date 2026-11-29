@@ -53,6 +53,8 @@ describe("a role's place", () => {
     expect(placeOf(docs)).toEqual({ kind: "declares", standing: "reports", repeatable: false });
     expect(placeOf({ ...docs, id: "deep-reviewer", pseudonym: "reviewer" })).toEqual({ kind: "implements", pseudonym: "reviewer" });
     expect(placeOf({ ...role("lead"), id: "chief", origin: "own" })).toEqual({ kind: "implements", pseudonym: "lead" });
+    // The built-in head's id is its pseudonym, and no role declares a head.
+    expect(placeOf(role("lead"))).toEqual({ kind: "implements", pseudonym: "lead" });
   });
 
   it("asks for several only of a pseudonym of its own, and keeps the box as ticked when another of its own is picked", () => {

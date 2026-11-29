@@ -133,11 +133,23 @@ async function pickPlace(startsWith: string) {
 }
 
 describe("TeamRolesSection", () => {
-  it("lists the built-ins, and a role of the user's own as yours", async () => {
-    await mount(withOwn(own("docs", "Docs")));
+  it("lists the built-ins, and a role of the user's own as yours, each at the addresses its holders answer to", async () => {
+    await mount(withOwn(own("docs", "Docs"), { ...own("deep-reviewer", "Deep"), pseudonym: "reviewer" }));
     expect(row("Lead").textContent).not.toContain("edited");
+    expect(row("Lead").textContent).toContain(`lead${STANDING_WORDS.leads}`);
     expect(row("Peer")).toBeDefined();
     expect(row("Docs").textContent).toContain("yours");
+    // Where its holders sit, and which file it is where that does not say.
+    expect(row("Deep").textContent).toContain("reviewer-1, reviewer-2, …deep-reviewer");
+  });
+
+  it("says a new label moves no address while a role made is edited", async () => {
+    await mount();
+    await click(row("Lead"));
+    expect(document.querySelector(".roles__address-stays")?.textContent).toBe(roleEditorView(present(shipped.roles.find((candidate) => candidate.id === "lead"), "the lead")).addressStays);
+    await click(button("Close"));
+    await click(button("+ Add role"));
+    expect(document.querySelector(".roles__address-stays")).toBeNull();
   });
 
   it("sends a built-in's texts as typed, keeping what it is, and a reset removes its file", async () => {

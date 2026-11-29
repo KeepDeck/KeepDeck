@@ -113,7 +113,7 @@ export function TeamRolesSection() {
       <HintList title="Problems with the stored role files:" lines={view.problems} />
 
       <ul className="roles__list">
-        {view.rows.map(({ role, note }) => (
+        {view.rows.map(({ role, address, id, standing, note }) => (
           <li key={role.id}>
             <button
               type="button"
@@ -125,8 +125,9 @@ export function TeamRolesSection() {
               onClick={() => open(role)}
             >
               <span className="roles__row-label">{role.label}</span>
-              <span className="roles__row-id">{role.id}</span>
-              <span className="roles__row-standing">{role.standing}</span>
+              <span className="roles__row-id">{address}</span>
+              {id && <span className="roles__row-id">{id}</span>}
+              <span className="roles__row-standing">{standing}</span>
               {note && <span className="roles__row-note">{note}</span>}
             </button>
           </li>
@@ -164,10 +165,11 @@ export function TeamRolesSection() {
             className="form__input"
             value={draft.label}
             onChange={(e) => edit({ label: e.target.value })}
-            placeholder={creating ? "e.g. Deep Reviewer" : undefined}
+            placeholder={creating ? ROLE_FORM_WORDS.labelExample : undefined}
             aria-label="Role label"
           />
           {creating && <span className="settings__hint">{NEW_ROLE_LABEL_HINT}</span>}
+          {editor.addressStays && <span className="settings__hint roles__address-stays">{editor.addressStays}</span>}
           {previewLine && <span className="settings__hint roles__preview">{previewLine}</span>}
           <span className="form__label">Summary</span>
           <input
