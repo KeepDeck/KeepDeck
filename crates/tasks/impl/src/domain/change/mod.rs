@@ -2,10 +2,11 @@
 //! and the page alike. A refusal is a code;
 //! nothing here writes words.
 //!
-//! Authority is the actor's standing: a role that leads (or a peer on a flat
-//! team) hands work out and accepts it; a role that reports moves only its own
-//! task along the ladder; the person outranks everyone and walks no ladder at
-//! all. A prohibition binds the act, never the channel.
+//! Authority is one power, running the board, which the actor's role grants
+//! or not: whoever runs it sets the queue and accepts work; a member that
+//! does not moves only its own task along the ladder; the person runs every
+//! board and walks no ladder at all. A prohibition binds the act, never the
+//! channel.
 
 use std::sync::Arc;
 
@@ -183,7 +184,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
     match change {
         TaskChange::Claim => claim(board, task, actor, at),
         TaskChange::Assign { assignee } => {
-            manager_sets(actor,TaskField::Assignee)?;
+            manager_sets(actor, TaskField::Assignee)?;
             validate_assignee(assignee.as_ref(), ctx.roster)?;
             if *assignee == task.assignee {
                 return Ok(None);
@@ -199,7 +200,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             other => other,
         },
         TaskChange::Priority { to } => {
-            manager_sets(actor,TaskField::Priority)?;
+            manager_sets(actor, TaskField::Priority)?;
             if *to == task.priority {
                 return Ok(None);
             }
@@ -208,7 +209,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(next))
         }
         TaskChange::Title { to } => {
-            manager_sets(actor,TaskField::Title)?;
+            manager_sets(actor, TaskField::Title)?;
             if let Some(problem) = title_problem(to) {
                 return Err(problem);
             }
@@ -221,7 +222,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(next))
         }
         TaskChange::Body { to } => {
-            manager_sets(actor,TaskField::Body)?;
+            manager_sets(actor, TaskField::Body)?;
             if let Some(problem) = body_problem(to) {
                 return Err(problem);
             }
@@ -238,7 +239,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(next))
         }
         TaskChange::BlockedBy { to } => {
-            manager_sets(actor,TaskField::BlockedBy)?;
+            manager_sets(actor, TaskField::BlockedBy)?;
             let ids = normalize_ids(to);
             validate_blockers(board, Some(task), &task.team_id, &ids)?;
             let was = keys(board.blockers_of(task));
@@ -255,7 +256,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             Ok(Some(logged(task, [entry(at, by, TaskField::BlockedBy, joined(&was), joined(&now))], at)))
         }
         TaskChange::Parent { to } => {
-            manager_sets(actor,TaskField::Parent)?;
+            manager_sets(actor, TaskField::Parent)?;
             let id = to.as_deref().map(trimmed);
             let was = board.epic_of(task).map(|epic| epic.id.clone());
             if id == was.as_deref() {

@@ -45,12 +45,15 @@ pub enum TaskRefusal {
     NoTeamNamed,
     /// The agent's team is not the task's.
     NotOnTeam,
-    /// A working role moving a task that is somebody else's.
+    /// A member that does not run the board moving a task that is somebody
+    /// else's.
     NotYourTask { assignee: Option<String> },
-    /// A working role editing what only whoever hands out work sets.
+    /// A member that does not run the board editing what only whoever runs
+    /// it sets.
     NotYoursToAssign { field: TaskField },
-    /// A working role making a move that is whoever hands out work's:
-    /// accepting, reopening, cancelling, or moving a task off its ladder.
+    /// A member that does not run the board making a move only whoever runs
+    /// it makes: accepting, reopening, cancelling, or moving a task off its
+    /// ladder.
     NotYoursToMove,
     IllegalTransition {
         from: TaskStatus,
@@ -113,7 +116,8 @@ pub enum TaskRefusal {
         #[ts(type = "number")]
         max: usize,
     },
-    /// A working role labelling a task that is not its own.
+    /// A member that does not run the board labelling a task that is not
+    /// its own.
     NotYoursToLabel { assignee: Option<String> },
     Blank { field: BlankField },
     /// The key counter cannot mint another safe integer. Unreachable by

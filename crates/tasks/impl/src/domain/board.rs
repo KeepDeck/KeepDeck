@@ -203,7 +203,7 @@ impl Board {
         self.tasks.iter().filter(move |task| task.team_id == team_id)
     }
 
-    /// What waits on whoever hands out work, most urgent first: the team's
+    /// What waits on whoever runs the board, most urgent first: the team's
     /// tasks in review (to accept or send back) and the ones blocked (to
     /// unblock or rethink). Nothing else on the board needs that decision.
     pub fn awaiting_decision(&self, team_id: &str) -> Vec<&Arc<Task>> {

@@ -1,5 +1,5 @@
 //! What a board is read as: an agent's list, a task whole, its past, what
-//! changed since a mark, the brief of whoever hands out work, and the store's
+//! changed since a mark, the brief of whoever runs the board, and the store's
 //! search held to the caller's team; and, for the task a person has open, its
 //! details, what it could be linked to and the lists its pickers offer. Each
 //! answer is the rules' word on what may be seen of a task — never its uid by
@@ -320,7 +320,7 @@ impl Serialize for OpenCounts {
     }
 }
 
-/// For whoever hands out work: where the team's open work stands, and what
+/// For whoever runs the board: where the team's open work stands, and what
 /// waits on their decision, most urgent first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

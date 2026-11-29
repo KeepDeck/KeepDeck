@@ -3,7 +3,7 @@
 /**
  * The status ladder. `backlog` is work parked: on the board, never issuable,
  * until it is moved to `todo`. `review` is the assignee saying "finished —
- * look"; `done` is whoever hands out work agreeing; `cancelled` is a task
+ * look"; `done` is whoever runs the board agreeing; `cancelled` is a task
  * taken off the board without being done. Both closed states resolve a
  * blocker: a cancelled prerequisite holds nothing.
  */

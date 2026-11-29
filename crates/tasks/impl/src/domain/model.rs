@@ -1,5 +1,6 @@
 //! What a task is: a work order a team owns, with a status the board shows
-//! and an assignee the lead names. Nothing here reaches an agent on its own:
+//! and an assignee whoever runs the board names. Nothing here reaches an
+//! agent on its own:
 //! the board is a record, and telling an agent of its work is a letter
 //! somebody chooses to send. So the model carries no delivery state.
 //!
@@ -14,7 +15,7 @@ use ts_rs::TS;
 
 /// The status ladder. `backlog` is work parked: on the board, never issuable,
 /// until it is moved to `todo`. `review` is the assignee saying "finished —
-/// look"; `done` is whoever hands out work agreeing; `cancelled` is a task
+/// look"; `done` is whoever runs the board agreeing; `cancelled` is a task
 /// taken off the board without being done. Both closed states resolve a
 /// blocker: a cancelled prerequisite holds nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]

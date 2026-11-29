@@ -2,7 +2,7 @@
 import type { Row } from "./Row";
 
 /**
- * For whoever hands out work: where the team's open work stands, and what
+ * For whoever runs the board: where the team's open work stands, and what
  * waits on their decision, most urgent first.
  */
 export type Brief = { board: Record<string, number>, waitingOnYou: Array<Row>, };

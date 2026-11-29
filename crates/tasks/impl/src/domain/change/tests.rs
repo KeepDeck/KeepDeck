@@ -199,7 +199,7 @@ fn acceptance_waits_for_every_blocker_and_every_other_move_steps_away_unheld() {
     assert_eq!(apply(&mut resolved, "task-2", status(Done), &lead()).unwrap().status, Done);
 }
 
-/// Where whoever hands out work, and the assignee on its own task, may move
+/// Where whoever runs the board, and the assignee on its own task, may move
 /// a task from each status.
 fn the_table(from: TaskStatus) -> (Vec<TaskStatus>, Vec<TaskStatus>) {
     match from {
@@ -313,7 +313,7 @@ fn the_backlog_is_parked_and_unparked_by_the_assignee_on_its_own_task_and_by_the
     // Not another worker's task, nor a pool one: no one holds it to move.
     assert!(matches!(refused(held("task-1", Backlog, "impl-2"), status(Todo), &impl1()), TaskRefusal::NotYourTask { .. }));
     assert!(matches!(refused(in_status("task-1", Backlog), status(Todo), &impl1()), TaskRefusal::NotYourTask { .. }));
-    // Its assignee never starts it from the backlog: straight into work is the lead's move.
+    // Its assignee never starts it from the backlog: straight into work is a move for whoever runs the board.
     assert_eq!(refused(parked.clone(), status(InProgress), &impl1()), TaskRefusal::NotYoursToMove);
     assert_eq!(moved(parked, InProgress, &lead()).status, InProgress);
 }

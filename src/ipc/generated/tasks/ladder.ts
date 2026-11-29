@@ -12,5 +12,5 @@ export const TASK_PRIORITIES: readonly TaskPriority[] = ["high", "normal", "low"
 /** Every status, in ladder order. */
 export const TASK_STATUSES: readonly TaskStatus[] = ["backlog", "todo", "in-progress", "blocked", "review", "done", "cancelled"];
 
-/** The assignee's own steps: the lead's and the person's too. */
+/** The assignee's own steps: whoever runs the board's and the person's too. */
 export const WORKER_STEPS: readonly (readonly [TaskStatus, TaskStatus])[] = [["backlog", "todo"], ["todo", "backlog"], ["todo", "in-progress"], ["in-progress", "blocked"], ["blocked", "in-progress"], ["in-progress", "review"], ["review", "in-progress"]];

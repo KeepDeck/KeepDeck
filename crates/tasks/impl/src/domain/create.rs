@@ -66,9 +66,10 @@ pub struct NewTask {
 }
 
 /// Puts a task on the board, with `uid`, as `actor` asks — or says why not,
-/// and then the board is as it was. A working role makes a task for itself
-/// or for the pool, at the default priority: what to do next is its to say,
-/// whom it goes to and how urgently is whoever hands out work's.
+/// and then the board is as it was. A role that does not run the board
+/// makes a task for itself or for the pool, at the default priority: what
+/// to do next is its to say, whom it goes to and how urgently is whoever
+/// runs the board's.
 pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Arc<Task>, TaskRefusal> {
     let team_id = team_of(actor, input.team_id.as_deref())?;
     on_team(actor, team_id)?;
@@ -100,8 +101,8 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         return Err(TaskRefusal::BadCreateStatus { status: status_word.into(), allowed: CREATE_STATUSES.to_vec() });
     };
     let labels = normalize_labels(input.labels.as_deref().unwrap_or_default())?;
-    // The change's labelling rule: a working role labels only what it
-    // holds — never a pool task it could not touch again.
+    // The change's labelling rule: a member that does not run the board
+    // labels only what it holds — never a pool task it could not touch again.
     if !labels.is_empty() && !may_label(actor, assignee.as_deref()) {
         return Err(TaskRefusal::NotYoursToLabel { assignee });
     }
@@ -221,7 +222,7 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
     };
     let made = create_task(board, &input, actor, ctx, uid)?;
     let by = actor.name();
-    let copy =Arc::new(logged(&made, [entry(ctx.at, by, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
+    let copy = Arc::new(logged(&made, [entry(ctx.at, by, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
     let original = Arc::new(logged(source, [entry(ctx.at, by, LogLink::CopiedTo, None, Some(copy.id.clone()))], source.updated));
     board.replace_task(Arc::clone(&copy));
     board.replace_task(Arc::clone(&original));

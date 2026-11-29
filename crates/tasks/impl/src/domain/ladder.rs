@@ -10,7 +10,7 @@ use super::family::epic_move_problem;
 use super::model::{Actor, Task, TaskField, TaskStatus};
 use super::refusal::TaskRefusal;
 
-/// The assignee's own steps — the lead's and the person's too. A backlog task
+/// The assignee's own steps — whoever runs the board's and the person's too. A backlog task
 /// is no one's to start until it is moved to todo; one handed in for review
 /// is withdrawn by its own assignee to finish what review found missing.
 pub const WORKER_STEPS: [(TaskStatus, TaskStatus); 7] = [
@@ -26,16 +26,16 @@ pub const WORKER_STEPS: [(TaskStatus, TaskStatus); 7] = [
 /// Whose a move is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Who {
-    /// The assignee's, and whoever hands out work's.
+    /// The assignee's, and whoever runs the board's.
     Worker,
-    /// Whoever hands out work's only.
+    /// Whoever runs the board's only.
     Acceptor,
 }
 
 /// Whose the move from `from` to `to` is, or `None` when an agent has no such
-/// move. The worker's are [`WORKER_STEPS`]; whoever hands out work runs the
+/// move. The worker's are [`WORKER_STEPS`]; whoever runs the board runs the
 /// queue: any move between open statuses, acceptance from review only (done
-/// means accepted, a step of its own even on the lead's own task), cancelling
+/// means accepted, a step of its own even on its own task), cancelling
 /// anything open, and reopening a closed task into todo or the backlog.
 fn edge(from: TaskStatus, to: TaskStatus) -> Option<Who> {
     if from == to {
@@ -65,7 +65,7 @@ fn needs_blockers_resolved(from: TaskStatus, to: TaskStatus) -> bool {
 }
 
 /// Who holds a task after an agent's move: a pool task started is the
-/// starter's — a working role, a lead or a peer alike; work sent back to the
+/// starter's — whether its role runs the board or not; work sent back to the
 /// queue (todo or the backlog) goes back to the pool. Every other move leaves
 /// the holder as it was.
 fn holder_after(task: &Task, to: TaskStatus, role: Option<&str>) -> Option<String> {
@@ -91,8 +91,8 @@ fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<O
     if who == Who::Acceptor && !manages {
         return Err(TaskRefusal::NotYoursToMove);
     }
-    // A working role moves its own task — or a pool task waiting in todo,
-    // which it takes by starting it, and only so.
+    // A member that does not run the board moves its own task — or a pool
+    // task waiting in todo, which it takes by starting it, and only so.
     let takes_pool = task.assignee.is_none() && task.status == TaskStatus::Todo && enters_work(task.status, to);
     if !manages && task.assignee.as_deref() != Some(role.as_str()) && !takes_pool {
         return Err(TaskRefusal::NotYourTask { assignee: task.assignee.clone() });
@@ -166,7 +166,7 @@ mod written {
             "/** Every status, in ladder order. */".to_string(),
             format!("export const TASK_STATUSES: readonly TaskStatus[] = [{statuses}];"),
             String::new(),
-            "/** The assignee's own steps: the lead's and the person's too. */".to_string(),
+            "/** The assignee's own steps: whoever runs the board's and the person's too. */".to_string(),
             format!("export const WORKER_STEPS: readonly (readonly [TaskStatus, TaskStatus])[] = [{steps}];"),
             String::new(),
         ]
