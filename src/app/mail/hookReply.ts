@@ -43,9 +43,10 @@ export interface HookReplyDeps {
    * got there. The pane travels with it: the ANSWER is addressed by pane, so
    * an envelope naming another pane's correlation cannot reach that pane. */
   reply(paneId: string, correlation: string, body: string): Promise<boolean>;
-  /** The team the reading pane stands on — its id, or null on none. A
-   * sender is named relative to it: a teammate by its bare role, another
-   * team's member as `role@<team id>` — the form this reader can answer. */
+  /** The team the reading pane stands on — its id, or null for a pane the
+   * deck no longer holds. A sender is named relative to it: a teammate by
+   * its bare role, another team's member as `role@<team id>` — the form this
+   * reader can answer. */
   teamOf(paneId: string): string | null;
 }
 
