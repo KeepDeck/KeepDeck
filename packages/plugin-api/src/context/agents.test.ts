@@ -1,9 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { API_VERSION } from "../manifest/version.ts";
 import {
   ARM_CAPS,
   fitsArmCaps,
-  MCP_HTTP_API,
   mapMcpServers,
   mcpHttpHeaders,
   type CwdArm,
@@ -32,16 +30,6 @@ describe("ARM_CAPS", () => {
   it("counts UTF-8 bytes, the measure the native side uses, not characters", () => {
     expect(fits(file("é".repeat(ARM_CAPS.PATH_MAX_BYTES / 2), ""))).toBe(true);
     expect(fits(file("é".repeat(ARM_CAPS.PATH_MAX_BYTES / 2 + 1), ""))).toBe(false);
-  });
-});
-
-describe("MCP_HTTP_API", () => {
-  it("names a revision the current contract includes, and never moves past it", () => {
-    // A fact of history: the revision the arm appeared in. Bumping it with
-    // API_VERSION would withhold remote servers from every plugin built
-    // against a revision that already had them.
-    expect(MCP_HTTP_API).toBe(45);
-    expect(MCP_HTTP_API).toBeLessThanOrEqual(API_VERSION);
   });
 });
 

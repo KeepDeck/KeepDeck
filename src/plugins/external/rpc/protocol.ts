@@ -199,19 +199,19 @@ export interface WireSpawnPlanOutput {
   command: string | null;
   args: string[];
   env: [string, string][];
-  /** Env pairs applied only when not already inherited (plugin API 22) —
-   * a guest hook's additions must survive the copy-back. */
+  /** Env pairs applied only when not already inherited — a guest hook's
+   * additions must survive the copy-back. */
   envDefaults?: [string, string][];
-  /** The plan starts its CLI in YOLO (plugin API 77). */
+  /** The plan starts its CLI in YOLO. */
   yolo?: boolean;
-  /** A fork plan's scaffolding for the host to remove (plugin API 60). */
+  /** A fork plan's scaffolding for the host to remove. */
   discard?: { onceStarted?: string[]; ifNeverStarted?: string[] };
 }
 
 /** The payload of one `hook:<id>` push: which agent, which hook, and the
  * input/output pair (both plain data — the mutate-in-place contract crosses
  * the wire as "send both, return the mutated output"). */
-/** What `arm.plan` fills (plugin API 72): the cwd plantings, plain data. */
+/** What `arm.plan` fills: the cwd plantings, plain data. */
 export interface WireArmOutput {
   cwd: (
     | { kind: "file"; path: string; content: string }

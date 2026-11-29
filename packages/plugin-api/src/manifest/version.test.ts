@@ -53,10 +53,11 @@ describe("satisfiesApiFloor", () => {
     expect(satisfiesApiFloor(MIN_COMPATIBLE_API_VERSION - 1)).toBe(false);
   });
 
-  it("rejects pre-lifetime-ref plugins after the workspace API break", () => {
+  it("rejects every plugin built before the 86 floor: the host keeps no shim for one", () => {
     // Pinning API_VERSION itself belongs to no test: it moves on every
     // additive change, and the floor below is what this one is about.
     expect(satisfiesApiFloor(20)).toBe(false);
-    expect(MIN_COMPATIBLE_API_VERSION).toBe(30);
+    expect(satisfiesApiFloor(85)).toBe(false);
+    expect(MIN_COMPATIBLE_API_VERSION).toBe(86);
   });
 });

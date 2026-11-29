@@ -1,11 +1,11 @@
 /**
- * Publishing a directory a plugin builds for its CLI (API 71): the files are
+ * Publishing a directory a plugin builds for its CLI: the files are
  * written aside and the directory replaced whole, so a CLI starting while it
  * is rebuilt reads the old set or the new one, never half of each — and a
  * file the new set no longer has is gone with the old one.
  *
  * A directory that already holds what it would be made to hold is left as it
- * is (API 76), when the caller lets publishing read: the text of every file
+ * is, when the caller lets publishing read: the text of every file
  * written, and where each copy came from, are kept beside them in the
  * directory; what a copy of a staged skills view holds, it says itself — the
  * view's fingerprint file comes along with what it describes. So a skip
@@ -13,7 +13,7 @@
  */
 import type { PluginFs, PluginFsWrite } from "./services.ts";
 
-/** The file a staged skills view holds at its top (API 76): a digest of
+/** The file a staged skills view holds at its top: a digest of
  * everything else in it, written with it, so every copy of the view says
  * what it holds. Extensionless: no CLI reading the view takes it for a skill. */
 export const VIEW_FINGERPRINT_FILE = ".keepdeck-fingerprint";
@@ -24,7 +24,7 @@ export const VIEW_FINGERPRINT_FILE = ".keepdeck-fingerprint";
 const STAMP_FILE = ".keepdeck-published";
 
 /** What publishing reads of `services.fs` to tell a directory already holds
- * what it would be made to hold (API 76). */
+ * what it would be made to hold. */
 export type PublishingRead = Pick<PluginFs, "readFile">;
 
 /** One file of a published directory, by its path inside it. */
@@ -34,7 +34,7 @@ export interface PublishedFile {
   text: string;
 }
 
-/** A directory copied whole into a published one (API 74) — the staged
+/** A directory copied whole into a published one — the staged
  * skills, with every file beside each SKILL.md. */
 export interface PublishedCopy {
   /** Where the copy lands: relative to the directory, `/`-separated, never
@@ -54,7 +54,7 @@ export type PublishingFsWrite = Pick<PluginFsWrite, "writeFile" | "copyDir" | "r
  * concurrently order themselves ([`oneAtATime`]): two builds share the
  * build-aside directory.
  *
- * With `read` (API 76), a `dir` already published with the same `entries` is
+ * With `read`, a `dir` already published with the same `entries` is
  * left as it is — while each copy in it still says what its source says.
  */
 export async function publishFiles(
@@ -75,7 +75,7 @@ export async function publishFiles(
   });
 }
 
-/** Make `dir` a copy of the directory `from` (API 74), published like
+/** Make `dir` a copy of the directory `from`, published like
  * [`publishFiles`]. */
 export async function publishCopy(
   fsWrite: PublishingFsWrite,

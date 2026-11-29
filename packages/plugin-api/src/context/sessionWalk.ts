@@ -52,7 +52,7 @@ export interface SessionDialect<State, Item> {
   /** Whatever the dialect is still holding. */
   end(state: State): AgentTranscriptEntry[];
   /** Prose this CLI injects as a user turn that must not name a session
-   * (API 70) — a skill bootstrap, a local-command caveat. Exact prefixes;
+   * — a skill bootstrap, a local-command caveat. Exact prefixes;
    * markup and slash commands are skipped for every agent already. */
   titleSkipPrefixes?: readonly string[];
 }

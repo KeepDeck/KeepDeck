@@ -1,6 +1,6 @@
 /**
  * The SKILL.md CODEC: how a skill is written to a file and read back — ONE copy
- * for the host and every plugin (API 71). The host authors and stages skills
+ * for the host and every plugin. The host authors and stages skills
  * with it; a plugin that builds its CLI's own layout from a skill's content
  * reads it with the same rules, so the two can never disagree about what a
  * skill says.

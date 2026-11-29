@@ -38,8 +38,6 @@ export {
   ARM_CAPS,
   fitsArmCaps,
   isAgentPresentation,
-  MCP_HTTP_API,
-  PLAN_YOLO_API,
   mapMcpServers,
   mcpHttpHeaders,
 } from "./agents.ts";

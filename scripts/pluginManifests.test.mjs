@@ -51,6 +51,10 @@ describe("built-in plugin manifests", () => {
     expect(MANIFESTS.length).toBeGreaterThanOrEqual(BUILT_INS);
   });
 
+  // A floor inside the window is also high enough for whatever contract a
+  // built-in uses: the host loads nothing built before its own floor, and
+  // keeps no shim for anything older — so no surface a plugin reaches for
+  // predates a floor the host takes.
   it("declares a floor the shipped host can actually execute", () => {
     for (const path of MANIFESTS) {
       const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
@@ -58,41 +62,6 @@ describe("built-in plugin manifests", () => {
         satisfiesApiFloor(minApiVersion),
         `${path} (${id}) declares minApiVersion ${minApiVersion}, outside the host's [${MIN_COMPATIBLE_API_VERSION}, ${API_VERSION}]`,
       ).toBe(true);
-    }
-  });
-
-  it("declares a floor high enough for the contract it actually uses", () => {
-    // The floor is a DECLARATION, and `satisfiesApiFloor` checks only that —
-    // never what the code reaches for. Three plugins consumed the API-37 mail
-    // surface while declaring 31, 32 and 36; on a host at those revisions
-    // they would have loaded and silently lost the labelled channel, which is
-    // the exact class of quiet degradation the mail work exists to remove.
-    //
-    // Checked by SYMBOL rather than by a hand-kept list: a plugin that starts
-    // using one of these fails here until its floor moves.
-    //
-    // A directory copy (API 74) is the same class: an agent built on an older
-    // host would load and launch with no skills at all. So is the `ready`
-    // status edge (API 81): an older host's fold has no such case. And the
-    // usage calls (API 82): the usage contract broke there with no
-    // compatibility, so a plugin reporting calls on an older host would book
-    // nothing at all.
-    const SURFACES = [
-      { contract: "mail", symbols: /\b(renderMail|frameTeammateMail|cliVersion|\.standing\b|wake:)/, api: 37 },
-      { contract: "directory copy", symbols: /\b(copyDir|publishCopy|copyOf)\b/, api: 74 },
-      { contract: "ready status", symbols: /kind: "ready"/, api: 81 },
-      { contract: "usage calls", symbols: /\b(UsageCall|lane: "calls")/, api: 82 },
-    ];
-    for (const path of MANIFESTS) {
-      const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
-      const sources = pluginSources(path);
-      for (const { contract, symbols, api } of SURFACES) {
-        if (!sources.some((text) => symbols.test(text))) continue;
-        expect(
-          minApiVersion,
-          `${path} (${id}) uses the ${contract} contract but declares minApiVersion ${minApiVersion}`,
-        ).toBeGreaterThanOrEqual(api);
-      }
     }
   });
 

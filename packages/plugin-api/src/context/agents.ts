@@ -42,13 +42,13 @@ export interface AgentContribution {
    * status and its pane shows none. */
   status?: AgentStatus;
   /** How to read this agent's session bindings, where its words differ from
-   * the shared ones (API 63). Absent = the shared reading. */
+   * the shared ones. Absent = the shared reading. */
   binding?: AgentBinding;
   /** What this agent's in-process companion takes over once it announces
-   * itself from the pane's own process (API 61) — absent when the agent has
+   * itself from the pane's own process — absent when the agent has
    * none. */
   companion?: AgentCompanion;
-  /** How the host shows this agent where its CLI's habits matter (API 70):
+  /** How the host shows this agent where its CLI's habits matter:
    * decoration on its terminal titles, words for its own failure codes, its
    * colour in charts. Absent = the generic presentation. */
   presentation?: AgentPresentation;
@@ -191,7 +191,7 @@ export interface AgentHooks {
     input: ForkPlanInput,
     output: SpawnPlanOutput,
   ): void | Promise<void>;
-  /** The floor of a BARE launch (API 66): the arguments this CLI must still
+  /** The floor of a BARE launch: the arguments this CLI must still
    * carry when the host starts it without a plan — because `spawn.plan`
    * threw, or because an external plugin's plan named a program its `exec`
    * capability does not cover and the host clamped it to the agent's own
@@ -207,7 +207,7 @@ export interface AgentHooks {
     input: SpawnPlanInput,
     output: SpawnPlanOutput,
   ): void | Promise<void>;
-  /** What this CLI needs planted in the pane's cwd before it starts (API 72)
+  /** What this CLI needs planted in the pane's cwd before it starts
    * — for a CLI whose only door for something is a place in the directory it
    * starts in. Called for every launch that produces a plan (a fresh spawn,
    * a resume or fork that succeeded, the bare launch), never for one that
@@ -228,7 +228,7 @@ export interface AgentHooks {
   ): void | Promise<void>;
 }
 
-/** One thing a plugin wants in the pane's cwd (API 72). `path` is relative
+/** One thing a plugin wants in the pane's cwd. `path` is relative
  * to the cwd and stays inside it. */
 export type CwdArm =
   /** A file, written whole; KeepDeck's marker beside it claims it. */
@@ -242,7 +242,7 @@ export interface SpawnArmOutput {
   cwd: CwdArm[];
 }
 
-/** How much one `arm.plan` may plant (API 73), in UTF-8 bytes: room for any
+/** How much one `arm.plan` may plant, in UTF-8 bytes: room for any
  * CLI's few config files and a link per shared skill (`ENTRIES_MAX` 256 since
  * API 84; 32 before), and a bound on what a plugin's word writes into a
  * user's directory. The native engine plants the first `ENTRIES_MAX` entries
@@ -303,7 +303,7 @@ export interface SpawnPlanInput {
   cliVersion?: string;
 }
 
-/** One staged skill as text: its SKILL.md byte for byte (API 71), read — when
+/** One staged skill as text: its SKILL.md byte for byte, read — when
  * a plugin must — with this package's SKILL.md codec. The text is the SKILL.md
  * alone: a layout that carries the skills themselves, written from it, loses
  * every file beside it, so the part of a layout that carries them is built
@@ -323,7 +323,7 @@ export interface SpawnSkill {
  * that carries each skill's references, scripts and other files. */
 export interface SpawnSkillsInput {
   /** The bare standard layout: `<dir>/<name>/SKILL.md`. At its top it also
-   * holds `VIEW_FINGERPRINT_FILE` (API 76), what the view holds in one line —
+   * holds `VIEW_FINGERPRINT_FILE`, what the view holds in one line —
    * which `publishFiles` / `publishCopy` read to leave a copy as it is. */
   dir: string;
   /** The same skills as text, alphabetical by name. Never empty: with no
@@ -361,7 +361,7 @@ export interface McpStdioServerSpec {
    * anything to render; the others inherit and render nothing. */
   envPassthrough?: string[];
   /** KeepDeck's own server only: the socket it listens on, for a plugin that
-   * speaks to it itself instead of having the CLI spawn `command` (API 85).
+   * speaks to it itself instead of having the CLI spawn `command`.
    * A renderer that does not use it renders the server like any other. */
   deckSocket?: McpDeckSocket;
 }
@@ -396,20 +396,6 @@ export interface McpHttpServerSpec {
 }
 
 export type McpServerSpec = McpStdioServerSpec | McpHttpServerSpec;
-
-/** The contract revision that introduced the `http` arm. A host hands remote
- * servers only to a plugin whose floor reaches it: an older plugin's renderer
- * throws on the arm, and a throwing spawn hook costs the pane every server it
- * DID know how to render. A fact of history, NEVER moved with `API_VERSION`:
- * it names the revision the arm appeared in, and every later one includes it. */
-export const MCP_HTTP_API = 45;
-
-/** The contract revision that made a plan say whether it starts its CLI in
- * YOLO (`SpawnPlanOutput.yolo`). A plugin whose floor predates it never set
- * the field, so the host reads its launch as the YOLO it was asked for — what
- * every pane showed before. A fact of history, never moved with
- * `API_VERSION`. */
-export const PLAN_YOLO_API = 77;
 
 /**
  * Render each injected server by transport, in order.
@@ -639,13 +625,13 @@ export interface SpawnPlanOutput {
    * overrides. Prefilled `[]` on hosts of API 23+; push via
    * `(output.envDefaults ??= []).push(...)` to stay safe on older hosts. */
   envDefaults?: [string, string][];
-  /** This plan starts its CLI in YOLO (API 77): set it when the plan carries
+  /** This plan starts its CLI in YOLO: set it when the plan carries
    * the CLI's own switch for it — the host takes the pane's mode from here
    * until the agent reports its own (`permission-mode`), so asking for YOLO
    * (`input.yolo`) and starting with it are told apart. A `bare.plan` sets it
    * too when its floor carries the switch. Absent = not in YOLO. */
   yolo?: boolean;
-  /** What a `fork.plan`'s surgery made that only the start needs (API 60):
+  /** What a `fork.plan`'s surgery made that only the start needs:
    * paths the HOST removes through this plugin's `fsWrite` capability —
    * `onceStarted` when the forked session reports its id, `ifNeverStarted`
    * when the pane goes away before it does (closed, its plan dropped, the

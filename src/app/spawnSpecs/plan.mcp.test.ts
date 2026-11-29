@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MCP_HTTP_API, type SpawnMcpInput } from "@keepdeck/plugin-api";
+import { MIN_COMPATIBLE_API_VERSION, type SpawnMcpInput } from "@keepdeck/plugin-api";
 import { log } from "../../ipc/log";
 import { buildResumeSpec, dropPaneSpawnSpec } from ".";
 import {
@@ -21,7 +21,6 @@ import {
   settle,
   planHarness,
 } from "./planTestSupport";
-import { present } from "@keepdeck/plugin-api/testing";
 
 /**
  * MCP through the plan: what the hook is told, what the pane's environment
@@ -79,11 +78,7 @@ describe("MCP servers through the plan", () => {
     expect(inputs).toEqual([expected, expected]);
   });
 
-  it("withholds remote servers from an external plugin whose floor predates them", async () => {
-    // That plugin's renderer throws on the arm, and a throwing spawn hook
-    // costs the pane EVERY server — so the local ones still reach it, and
-    // only the remote one is held back. Held back WHOLE: a server the pane
-    // never hears of must not leave its token in the pane's environment.
+  it("hands an external plugin every server, the remote ones and their tokens included — the host loads none built before them", async () => {
     mcpState.entries = [local("keepdeck", "/bin/keepdeck"), github];
     const inputs: Array<SpawnMcpInput | undefined> = [];
     h.register({
@@ -101,18 +96,10 @@ describe("MCP servers through the plan", () => {
         capabilities: [{ kind: "exec", commands: ["claude"] }],
       });
 
-    hostState.installed = [external(MCP_HTTP_API - 1)];
+    hostState.installed = [external(MIN_COMPATIBLE_API_VERSION)];
     await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
     await settle();
-    expect(inputs).toEqual([{ servers: [present(mcpState.entries[0], "the first MCP entry").spec] }]);
-    expect(h.seen["pane-1"].env).not.toContainEqual(GH_TOKEN);
-
-    // A floor at the arm's revision, and everything reaches the hook.
-    dropPaneSpawnSpec("pane-1");
-    hostState.installed = [external(MCP_HTTP_API)];
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
-    await settle();
-    expect(inputs[1]).toEqual({ servers: specsOf(mcpState.entries) });
+    expect(inputs).toEqual([{ servers: specsOf(mcpState.entries) }]);
     expect(h.seen["pane-1"].env).toContainEqual(GH_TOKEN);
   });
 

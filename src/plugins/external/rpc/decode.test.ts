@@ -264,7 +264,7 @@ describe("isGitBlobAnswer", () => {
     expect(isGitBlobAnswer({ text: 1, isBinary: false, truncated: false })).toBe(false);
   });
 
-  it("passes an external plugin's read options through — inflate included (API 78) — and refuses a malformed one", () => {
+  it("passes an external plugin's read options through — inflate included — and refuses a malformed one", () => {
     expect(decodeReadFileOptions(undefined)).toBeUndefined();
     expect(decodeReadFileOptions({ maxBytes: 5, offset: 1, inflate: true })).toEqual({
       maxBytes: 5,
