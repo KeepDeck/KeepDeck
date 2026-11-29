@@ -425,6 +425,7 @@ fn compose<R: tauri::Runtime>(
             roles::roles_admit,
             roles::roles_carry,
             roles::roles_open,
+            roles::roles_preview,
             roles::roles_reassign,
             roles::roles_spawn,
             ports::ports_allocate,

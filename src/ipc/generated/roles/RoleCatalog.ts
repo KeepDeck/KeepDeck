@@ -2,6 +2,7 @@
 import type { Fingerprint } from "./Fingerprint";
 import type { OpenRole } from "./OpenRole";
 import type { Problem } from "./Problem";
+import type { Pseudonym } from "./Pseudonym";
 import type { Role } from "./Role";
 
 /**
@@ -33,4 +34,9 @@ openToNew: Array<OpenRole>,
  * The address of a team's head, whichever role holds the place — what
  * the page says for it, and reads a seat at.
  */
-head: string, };
+head: string, 
+/**
+ * The pseudonyms a role of the user's own may implement, each as it
+ * stands and numbers its holders — what the form offers to sit at.
+ */
+implementable: Array<Pseudonym>, };

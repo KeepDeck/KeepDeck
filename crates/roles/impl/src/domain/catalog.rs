@@ -90,11 +90,18 @@ pub enum Fault {
 
 /// A pseudonym as its holders sit at it: the address's stem, where it
 /// stands, and whether it numbers its holders.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "roles/")]
 pub struct Pseudonym {
     pub name: String,
     pub standing: Standing,
     pub repeatable: bool,
+}
+
+/// The pseudonyms a role of the user's own may implement, in the catalog's
+/// order: what [`pseudonym_of`] resolves — every built-in's, as it stands.
+pub fn implementable() -> Vec<Pseudonym> {
+    BUILT_INS.iter().filter_map(|shipped| pseudonym_of(shipped.id, &Place::Implements { pseudonym: shipped.id.to_string() })).collect()
 }
 
 /// The pseudonym `place` seats role `id`'s holders at — a built-in's, or

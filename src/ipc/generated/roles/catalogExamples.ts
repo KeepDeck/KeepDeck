@@ -131,5 +131,37 @@ export const shipped: RoleCatalog = {
       "address": "peer-1"
     }
   ],
-  "head": "lead"
+  "head": "lead",
+  "implementable": [
+    {
+      "name": "lead",
+      "standing": "leads",
+      "repeatable": false
+    },
+    {
+      "name": "impl",
+      "standing": "reports",
+      "repeatable": true
+    },
+    {
+      "name": "reviewer",
+      "standing": "reports",
+      "repeatable": true
+    },
+    {
+      "name": "tester",
+      "standing": "reports",
+      "repeatable": true
+    },
+    {
+      "name": "analyst",
+      "standing": "reports",
+      "repeatable": true
+    },
+    {
+      "name": "peer",
+      "standing": "peer",
+      "repeatable": true
+    }
+  ]
 };

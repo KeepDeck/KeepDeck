@@ -1,15 +1,17 @@
-//! What crosses to the page: the catalog as the machine knows it, and a
-//! change as a person typed it. Both are the machine's own words — codes and
-//! data; the page words them.
+//! What crosses to the page: the catalog as the machine knows it, a change
+//! as a person typed it, and what a new role would come to before it is
+//! made. All are the machine's own words — codes and data; the page words
+//! them.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Change, Folder, State};
-use crate::domain::catalog::{merge, Fingerprint, Problem};
-use crate::domain::role::{Grants, Role, RoleTexts, Shape};
+use super::judge::name_role;
+use super::{Change, Folder, Refusal, State};
+use crate::domain::catalog::{implementable, merge, Fingerprint, Problem, Pseudonym};
+use crate::domain::role::{Grants, Place, Role, RoleTexts, Shape};
 use crate::domain::roster::{open_to, OpenRole, HEAD};
 
 /// The catalog, once the folder was read or could not be: what every reader
@@ -35,6 +37,9 @@ pub struct RoleCatalog {
     /// The address of a team's head, whichever role holds the place — what
     /// the page says for it, and reads a seat at.
     pub head: String,
+    /// The pseudonyms a role of the user's own may implement, each as it
+    /// stands and numbers its holders — what the form offers to sit at.
+    pub implementable: Vec<Pseudonym>,
 }
 
 impl RoleCatalog {
@@ -42,8 +47,25 @@ impl RoleCatalog {
     pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool, brief_owed: bool) -> RoleCatalog {
         let fingerprint = Fingerprint::of(&roles);
         let open_to_new = open_to(&roles, &[]);
-        RoleCatalog { roles, problems, writable, fingerprint, brief_owed, open_to_new, head: HEAD.to_string() }
+        RoleCatalog { roles, problems, writable, fingerprint, brief_owed, open_to_new, head: HEAD.to_string(), implementable: implementable() }
     }
+}
+
+/// What a new role under a label at a place would come to, asked before it
+/// is made — judged as the create judges its name and place, against the
+/// folder as last read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum Preview {
+    /// It would be `id`, its holders sitting at `pseudonym` — numbered,
+    /// for one that numbers them.
+    Named { id: String, pseudonym: Pseudonym },
+    /// A create would be refused so — as the folder stands now; the save is
+    /// judged again.
+    Refused { refusal: Refusal },
+    /// The catalog stopped, and nothing can be made this run.
+    NotRunning,
 }
 
 impl State {
@@ -52,6 +74,23 @@ impl State {
         let catalog = self.catalog()?;
         let writable = !matches!(self.folder, Folder::Unreadable { .. });
         Some(RoleCatalog::of(catalog.roles, catalog.problems, writable, self.rebrief().is_some()))
+    }
+
+    /// What a create of a role under `label` at `place` would come to, by
+    /// the gate a create passes: none while the folder is unread, which a
+    /// create waits for too; refused when it could not be read; else its
+    /// name and place judged by the create's own step. The label is taken
+    /// as a create takes it, tidied.
+    pub fn preview(&self, label: &str, place: &Place) -> Option<Preview> {
+        let entries = match &self.folder {
+            Folder::Unread => return None,
+            Folder::Unreadable { .. } => return Some(Preview::Refused { refusal: Refusal::FolderUnreadable }),
+            Folder::Known { entries, .. } => entries,
+        };
+        Some(match name_role(entries, label.trim(), place) {
+            Ok(named) => Preview::Named { id: named.id, pseudonym: named.pseudonym },
+            Err(refusal) => Preview::Refused { refusal },
+        })
     }
 }
 

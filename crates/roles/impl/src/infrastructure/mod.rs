@@ -19,8 +19,8 @@ use tokio::sync::watch;
 use ts_rs::TS;
 
 use crate::domain::catalog::Fingerprint;
-use crate::domain::role::Role;
-use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, Event, Outcome, Refusal, RequestId, RoleFolder, State};
+use crate::domain::role::{Place, Role};
+use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, Event, Outcome, Preview, Refusal, RequestId, RoleFolder, State};
 use briefed::{BriefedFile, BRIEFED_FILE};
 use folder::RoleDir;
 use handler::Handler;
@@ -82,6 +82,12 @@ impl Catalog {
     /// `judgement` of the catalog's roles as they stand: [`reader::judge`].
     pub async fn judge<T>(&self, judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
         reader::judge(self.states.clone(), judgement).await
+    }
+
+    /// What a create under `label` at `place` would come to, as the folder
+    /// stands: [`reader::preview`].
+    pub async fn preview(&self, label: &str, place: &Place) -> Judged<Preview> {
+        reader::preview(self.states.clone(), label, place).await
     }
 
     /// [`Catalog::start`] on the role folder at `root`, with the fingerprint

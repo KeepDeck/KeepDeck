@@ -13,8 +13,8 @@ use tokio::sync::watch;
 use ts_rs::TS;
 
 use crate::domain::catalog::Fingerprint;
-use crate::domain::machine::{RoleCatalog, State};
-use crate::domain::role::Role;
+use crate::domain::machine::{Preview, RoleCatalog, State};
+use crate::domain::role::{Place, Role};
 
 /// A door's verdict, and the catalog it was reached against, by its
 /// fingerprint — the name a caller compares with the one it was told.
@@ -48,6 +48,26 @@ pub async fn judge<T>(mut states: watch::Receiver<At<State>>, judgement: impl Fn
 /// told then — the built-ins.
 pub fn without_catalog<T>(judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
     judged(&RoleCatalog::stopped(None).roles, judgement)
+}
+
+/// What a create of a role under `label` at `place` would come to, against
+/// the folder in `states` — its files that brief nobody included — waiting
+/// while it is still being read, as a create waits; and nothing can be
+/// made once the machine is gone.
+pub async fn preview(mut states: watch::Receiver<At<State>>, label: &str, place: &Place) -> Judged<Preview> {
+    loop {
+        // Taken out of the borrow before any await.
+        let answer = {
+            let state = &states.borrow_and_update().value;
+            state.preview(label, place).zip(state.catalog())
+        };
+        if let Some((preview, catalog)) = answer {
+            return judged(&catalog.roles, |_| preview);
+        }
+        if states.changed().await.is_err() {
+            return without_catalog(|_| Preview::NotRunning);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -117,5 +137,29 @@ mod tests {
         let (machine, states) = watch::channel(at(known(&[("docs", DOCS)])));
         drop(machine);
         assert!(judge(states, ids).await.verdict.contains(&"docs".to_string()));
+    }
+
+    fn declared() -> Place {
+        Place::Declares { standing: crate::domain::role::DeclaredStanding::Reports, repeatable: true }
+    }
+
+    #[tokio::test]
+    async fn a_preview_waits_for_the_folder_s_read_and_judges_its_files_as_they_stand() {
+        let (machine, states) = watch::channel(at(Folder::Unread));
+        let asked = tokio::spawn(async move { preview(states, "Blob", &declared()).await });
+        tokio::task::yield_now().await;
+        assert!(!asked.is_finished(), "as a create waits for the read");
+        // A file that briefs nobody holds its id all the same.
+        machine.send(at(known(&[("blob", "not json")]))).unwrap();
+        let answer = asked.await.unwrap();
+        assert_eq!(answer.verdict, Preview::Refused { refusal: crate::domain::machine::Refusal::Taken });
+        assert_eq!(answer.catalog, Fingerprint::of(&merge(&BTreeMap::from([("blob".to_string(), read_entry(b"not json"))])).roles));
+    }
+
+    #[tokio::test]
+    async fn nothing_can_be_previewed_once_the_machine_is_gone_before_its_read() {
+        let (machine, states) = watch::channel(at(Folder::Unread));
+        drop(machine);
+        assert_eq!(preview(states, "Docs", &declared()).await.verdict, Preview::NotRunning);
     }
 }

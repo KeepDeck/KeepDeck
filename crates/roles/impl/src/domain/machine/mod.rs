@@ -42,7 +42,7 @@ use super::roster::Seat;
 
 pub use judge::{Refusal, Write};
 pub use port::{BriefedStore, RoleFolder};
-pub use wire::{ChangeForm, RoleCatalog};
+pub use wire::{ChangeForm, Preview, RoleCatalog};
 
 /// A caller's ask, by the id its requester minted: what an answer names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

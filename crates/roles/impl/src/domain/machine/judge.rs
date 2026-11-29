@@ -15,10 +15,10 @@ use ts_rs::TS;
 
 use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
-use crate::domain::catalog::{merge, own_role, pseudonym_of};
+use crate::domain::catalog::{merge, own_role, pseudonym_of, Pseudonym};
 use crate::domain::check::{id_of, id_problem, label_fits, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
-use crate::domain::role::{Capability, Grants, PowerRefusal, RoleTexts, Shape};
+use crate::domain::role::{Capability, Grants, Place, PowerRefusal, RoleTexts, Shape};
 use crate::domain::roster::{named, seat_grants};
 
 /// Why an ask was not done.
@@ -138,21 +138,13 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             if let Some(Err(refusal)) = agent.as_ref().map(|agent| agent.grants.require(Capability::CreateRoles)) {
                 return Verdict::Answer(Err(Refusal::Power(refusal)));
             }
-            // The label first: it names the role, as a file's name is read
-            // before its bytes.
             let texts = texts.tidied();
-            if let Some(refusal) = label_refusal(&texts.label) {
-                return Verdict::Answer(Err(refusal));
-            }
-            let id = id_of(&texts.label);
-            if let Some(problem) = id_problem(&id) {
-                return Verdict::Answer(Err(Refusal::BadId(problem)));
-            }
-            if built_in(&id).is_some() || entries.keys().any(|held| held.eq_ignore_ascii_case(&id)) {
-                return Verdict::Answer(Err(Refusal::Taken));
-            }
+            let id = match name_role(entries, &texts.label, &shape.place) {
+                Ok(named) => named.id,
+                Err(refusal) => return Verdict::Answer(Err(refusal)),
+            };
             if let Some(agent) = &agent {
-                // In any spelling, as `Taken` is judged: an id is an address.
+                // In any spelling, as `Taken` is judged.
                 if agent.held.iter().any(|held| held.eq_ignore_ascii_case(&id)) {
                     return Verdict::Answer(Err(Refusal::Held));
                 }
@@ -200,13 +192,43 @@ fn label_refusal(label: &str) -> Option<Refusal> {
     (!label_fits(label)).then_some(Refusal::BadLabel)
 }
 
-/// The file of `id` with `texts`, tidied as a file is read — or why it
-/// could not be read back: a pseudonym no built-in has, or texts that
-/// cannot brief anyone, in the order a file is read.
-fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
-    if shape.is_some_and(|shape| pseudonym_of(&id, &shape.place).is_none()) {
-        return Verdict::Answer(Err(Refusal::UnknownPseudonym));
+/// What a new role is named and seated as, before it is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Named {
+    /// The id its label makes, free in the folder.
+    pub id: String,
+    /// Where its place seats its holders.
+    pub pseudonym: Pseudonym,
+}
+
+/// What a new role under `label` — tidied — at `place` is named and seated
+/// as, against the folder's `entries`, or why it cannot be: the label, the
+/// id it makes, that id free in any spelling, and a pseudonym to sit at —
+/// in that order, as a file is read: its name before its bytes. Asked by a
+/// create, after whether its asker may make roles at all, and by a preview
+/// of one — so what the form is shown and what the save is answered are
+/// one judgement.
+pub(super) fn name_role(entries: &BTreeMap<String, Entry>, label: &str, place: &Place) -> Result<Named, Refusal> {
+    if let Some(refusal) = label_refusal(label) {
+        return Err(refusal);
     }
+    let id = id_of(label);
+    if let Some(problem) = id_problem(&id) {
+        return Err(Refusal::BadId(problem));
+    }
+    if built_in(&id).is_some() || entries.keys().any(|held| held.eq_ignore_ascii_case(&id)) {
+        return Err(Refusal::Taken);
+    }
+    match pseudonym_of(&id, place) {
+        Some(pseudonym) => Ok(Named { id, pseudonym }),
+        None => Err(Refusal::UnknownPseudonym),
+    }
+}
+
+/// The file of `id` with `texts`, tidied as a file is read — or why it
+/// could not be read back: texts that cannot brief anyone. Its place is
+/// one the catalog resolves: a create's was named, an edit's is its file's.
+fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
     match texts_problem(texts) {
         Some(problem) => Verdict::Answer(Err(Refusal::BadTexts(problem))),
         None => Verdict::Write(Write::Put { id, content: content_of(texts, shape) }),

@@ -1,7 +1,7 @@
 //! The catalog's rules on plain `update` and `work`, one test per rule.
 
 use super::*;
-use crate::domain::catalog::{Fault, Problem};
+use crate::domain::catalog::{Fault, Problem, Pseudonym};
 use crate::domain::check::{IdProblem, TextProblem};
 use crate::domain::file::{content_of, Unparsed};
 use crate::domain::role::{Capability, DeclaredStanding, Grants, Origin, Place, PowerRefusal, Standing};
@@ -238,6 +238,57 @@ fn a_create_needs_an_id_nothing_holds_in_any_spelling() {
     refused(&state, create("pair"), Refusal::Taken);
     refused(&state, create("blob"), Refusal::Taken);
     refused(&state, create("docs"), Refusal::Taken);
+}
+
+#[test]
+fn a_preview_gives_the_id_and_the_refusal_a_create_would() {
+    // One judgement of a name and a place, asked before and on the save.
+    let state = known(&[file("blob", "not json"), own("docs", Shape::DEFAULT)]);
+    let reviewer = Place::Implements { pseudonym: "reviewer".into() };
+    let stray = Place::Implements { pseudonym: "stray".into() };
+    let own_place = Shape::DEFAULT.place;
+    let asks = [
+        (" Deep  Reviewer ", reviewer.clone()),
+        ("Zeta", own_place.clone()),
+        ("Docs", own_place.clone()),
+        ("Blob", own_place.clone()),
+        ("Lead", own_place.clone()),
+        ("Impl 2", own_place.clone()),
+        ("Доки", own_place.clone()),
+        ("  ", own_place.clone()),
+        ("Nobody", stray),
+    ];
+    for (label, place) in asks {
+        let create = Change::Create { texts: texts(label), shape: Shape { place: place.clone(), grants: Grants::NONE } };
+        let (after, effects) = step(&state, ask(R1, create));
+        match state.preview(label, &place) {
+            Some(Preview::Named { id, .. }) => assert!(matches!(written(&after), Write::Put { id: put, .. } if put == id), "{label:?}"),
+            Some(Preview::Refused { refusal }) => assert_eq!(effects, [answer(R1, Err(refusal))], "{label:?}"),
+            other => panic!("{label:?}: {other:?}"),
+        }
+    }
+    let deep = Pseudonym { name: "reviewer".into(), standing: Standing::Reports, repeatable: true };
+    assert_eq!(state.preview(" Deep  Reviewer ", &reviewer), Some(Preview::Named { id: "deep-reviewer".into(), pseudonym: deep }));
+}
+
+#[test]
+fn a_preview_passes_the_gate_a_create_passes() {
+    // Unread, it waits, as a create waits in the queue; unreadable, it is
+    // refused as a create is.
+    let place = Shape::DEFAULT.place;
+    assert_eq!(State::default().preview("Docs", &place), None);
+    let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")), briefed: None });
+    assert_eq!(unreadable.preview("Docs", &place), Some(Preview::Refused { refusal: Refusal::FolderUnreadable }));
+    refused(&unreadable, create("Docs"), Refusal::FolderUnreadable);
+}
+
+#[test]
+fn the_catalog_offers_every_built_in_s_pseudonym_to_implement_as_it_stands() {
+    let catalog = known(&[]).snapshot().unwrap();
+    let offered: Vec<(&str, Standing, bool)> = catalog.implementable.iter().map(|p| (p.name.as_str(), p.standing, p.repeatable)).collect();
+    let shipped: Vec<(&str, Standing, bool)> = catalog.roles.iter().filter(|role| role.origin != Origin::Own).map(|role| (role.pseudonym.as_str(), role.standing, role.repeatable)).collect();
+    assert_eq!(offered, shipped);
+    assert_eq!(offered.first(), Some(&("lead", Standing::Leads, false)), "the head's first");
 }
 
 #[test]
@@ -504,20 +555,25 @@ fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
     // Each ask fails the check it is refused for AND the one after it, so
     // two neighbours swapped turn it red: `Доки` is outside the grammar and
     // makes no address, `Impl 2` makes a bad id with a file under it,
-    // `Maker` a role that stands and that a pane holds — and every summary
-    // is blank.
+    // `Maker` a role that stands, at a pseudonym nobody has, `Docs` at one
+    // nobody has and a role a pane holds — and every summary is blank. The
+    // name and place are judged before what the asker may: a preview of
+    // them is the create's own.
     let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker), file("impl-2", "not json")]);
     let by = |address: &str| Caller::Agent { seat: Seat::at(address), held: vec![Seat::at("docs-1"), Seat::at("maker-1")] };
-    let blank = |label: &str, capabilities: &[Capability]| Change::Create { texts: RoleTexts { summary: " ".into(), ..texts(label) }, shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } };
+    let stray = Place::Implements { pseudonym: "stray".into() };
+    let blank = |label: &str, place: &Place, capabilities: &[Capability]| Change::Create { texts: RoleTexts { summary: " ".into(), ..texts(label) }, shape: Shape { place: place.clone(), grants: grants(capabilities) } };
     let beyond = [Capability::SpawnAgents];
-    refused_by(&state, by("impl-1"), blank("Доки", &beyond), MAY_NOT_CREATE);
-    refused_by(&state, by("maker-1"), blank("Доки", &beyond), Refusal::BadLabel);
-    refused_by(&state, by("maker-1"), blank("Impl 2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
-    refused_by(&state, by("maker-1"), blank("Maker", &beyond), Refusal::Taken);
-    refused_by(&state, by("maker-1"), blank("Docs", &beyond), Refusal::Held);
-    refused_by(&state, by("maker-1"), blank("Zeta", &beyond), beyond_own(&beyond));
-    refused_by(&state, by("maker-1"), blank("Zeta", &[]), Refusal::BadTexts(TextProblem::NoSummary));
+    let own_place = Shape::DEFAULT.place;
+    refused_by(&state, by("impl-1"), blank("Доки", &stray, &beyond), MAY_NOT_CREATE);
+    refused_by(&state, by("maker-1"), blank("Доки", &stray, &beyond), Refusal::BadLabel);
+    refused_by(&state, by("maker-1"), blank("Impl 2", &stray, &beyond), Refusal::BadId(IdProblem::NumberedTail));
+    refused_by(&state, by("maker-1"), blank("Maker", &stray, &beyond), Refusal::Taken);
+    refused_by(&state, by("maker-1"), blank("Docs", &stray, &beyond), Refusal::UnknownPseudonym);
+    refused_by(&state, by("maker-1"), blank("Docs", &own_place, &beyond), Refusal::Held);
+    refused_by(&state, by("maker-1"), blank("Zeta", &own_place, &beyond), beyond_own(&beyond));
+    refused_by(&state, by("maker-1"), blank("Zeta", &own_place, &[]), Refusal::BadTexts(TextProblem::NoSummary));
 }
 
 #[test]

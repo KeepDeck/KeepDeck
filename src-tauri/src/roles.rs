@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 
-use keepdeck_roles::domain::machine::{Caller, ChangeForm, RoleCatalog};
-use keepdeck_roles::domain::role::{Grants, Role};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, Preview, RoleCatalog};
+use keepdeck_roles::domain::role::{Grants, Place, Role};
 use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
@@ -96,6 +96,17 @@ pub async fn roles_carry(state: State<'_, RolesState>, held: Vec<Seat>, seat: Se
 #[tauri::command]
 pub async fn roles_open(state: State<'_, RolesState>, held: Vec<Seat>) -> Result<Judged<Vec<OpenRole>>, ()> {
     Ok(judged(&state, |roles| roster::open_to(roles, &held)).await)
+}
+
+/// What a role made under `label` at `place` would come to, as the folder
+/// stands: the id and pseudonym it would take, or the create's refusal —
+/// nothing with no catalog this run.
+#[tauri::command]
+pub async fn roles_preview(state: State<'_, RolesState>, label: String, place: Place) -> Result<Judged<Preview>, ()> {
+    Ok(match &state.catalog {
+        Some(catalog) => catalog.preview(&label, &place).await,
+        None => reader::without_catalog(|_| Preview::NotRunning),
+    })
 }
 
 /// The seat a member at `current` takes when `caller`, a member of its team,
