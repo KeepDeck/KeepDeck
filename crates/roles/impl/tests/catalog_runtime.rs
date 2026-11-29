@@ -158,10 +158,17 @@ async fn an_ask_is_answered_once_its_write_is_read_back() {
 async fn an_ask_is_judged_as_the_caller_it_names() {
     let (fake, mut heard) = Fake::new();
     let catalog = started(&fake);
+    let mut told = subscribed(&catalog);
     let worker = Caller::Agent { role: "impl".into(), held: Default::default() };
     assert_eq!(catalog.ask(worker, create("docs")).await, Asked::Refused { refusal: Refusal::MayNotCreate });
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed], "nothing is written");
-    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Done);
+    // A lead's seat may make one, granting what it asks.
+    let lead = Caller::Agent { role: "lead".into(), held: Default::default() };
+    let shape = Shape { grants: [Capability::ManageBoard].into_iter().collect(), ..Shape::DEFAULT };
+    let board = ChangeForm::Create { id: "board".into(), label: "Board".into(), summary: "runs the board".into(), charter: "You RUN it.".into(), shape: shape.clone() };
+    assert_eq!(catalog.ask(lead, board).await, Asked::Done);
+    let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "board")).await;
+    assert_eq!(shown.roles.iter().find(|role| role.id == "board").map(|role| &role.grants), Some(&shape.grants));
 }
 
 #[tokio::test(start_paused = true)]
