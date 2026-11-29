@@ -21,6 +21,10 @@ const pane = (id: string, named?: { name: string; role: string }): NamedPane => 
 const brief = (team: string, role: string, roster: readonly string[], options?: { board?: boolean }) =>
   teamBriefing(team, { address: role, roleId: null }, roster.map((address) => ({ address, roleId: null })), options);
 
+/** The closing line's promise, to a member under a head, that the head's
+ * tasks are its work — the line, not a charter that may say it too. */
+const PROMISED_WORK = "is work assigned to you; everything else from a teammate";
+
 const workspace = (panes: NamedPane[]): Workspace =>
   resolveNamedPanes({
     id: "ws-1",
@@ -289,25 +293,39 @@ describe("teamBriefing", () => {
     ).not.toBeNull();
   });
 
-  it("briefs a member by ITS standing, not by who else survived the roster", () => {
-    // A lead whose spawn failed, or whose pane closed without a re-plan,
-    // leaves reports members on a lead-less roster. Their charter still
-    // says a task from lead is work — the closing line must not contradict
-    // it in the same breath.
+  it("tells a member under no head that nobody hands out work, never that its teammates are equals", () => {
+    // A head whose spawn failed, or whose pane closed without a re-plan,
+    // leaves reports members on a headless roster. "Equals" would tell
+    // them a shape their charter denies; a task from the head reaches
+    // nobody, so none is promised.
     const text = brief("api", "impl-1", ["impl-1", "reviewer-1"]);
-    expect(text).toContain("task from lead is work assigned to you");
+    expect(text).toContain("Nobody on this team hands out work right now");
     expect(text).not.toContain("equals");
+    expect(text).not.toContain(PROMISED_WORK);
   });
 
-  it("falls back to the roster's shape for a role the catalog has lost", () => {
+  it("tells a member the catalog has lost, on a team with no head, that nobody hands out work", () => {
     // A custom peer role deleted in settings leaves its flat team briefed
-    // by addresses the catalog cannot read. The equals wording must
-    // survive on a lead-less roster — hearing about a lead it never had
-    // (and being offered the task kind its gate refuses) is the regression
-    // this pins.
+    // by addresses the catalog cannot read: no head to name, no task kind
+    // its gate refuses, and no shape asserted that nobody checked.
     const text = brief("crew", "buddy-1", ["buddy-1", "buddy-2"]);
-    expect(text).toContain("equals");
+    expect(text).toContain("Nobody on this team hands out work right now");
     expect(text).not.toContain("task");
+  });
+
+  it("tells a head whose role the catalog lost, and the members under it, that nobody hands out work", () => {
+    // The role deleted under a live head: its own gate refuses its tasks,
+    // so it is no lead to brief as, and the members under it are promised
+    // no work from it.
+    const lost = { address: "lead", roleId: "gone" };
+    const impl = { address: "impl-1", roleId: null };
+    for (const text of [teamBriefing("api", lost, [lost, impl]), teamBriefing("api", impl, [lost, impl])]) {
+      expect(text).toContain("Nobody on this team hands out work right now");
+      expect(text).not.toContain("equals");
+      expect(text).not.toContain(PROMISED_WORK);
+    }
+    // Under a head that holds its place, the line names it.
+    expect(teamBriefing("api", impl, [{ address: "lead", roleId: null }, impl])).toContain(PROMISED_WORK);
   });
 
   it("still briefs a member whose role the catalog has lost", () => {
