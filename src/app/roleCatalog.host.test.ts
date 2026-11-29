@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Shape } from "../ipc/generated/roles/Shape";
-import { rolesChange, rolesRebriefed, rolesSubscribe, rosterDoors } from "../ipc/roles";
+import { rolesChange, rolesPreview, rolesRebriefed, rolesSubscribe, rosterDoors } from "../ipc/roles";
 import { useHost, type Host } from "../testing/host/host";
 
 /**
@@ -123,6 +123,36 @@ describe("the role catalog on the app", () => {
     expect(await rolesChange({ kind: "remove", id: "Docs" })).toEqual({ kind: "done" });
     expect(existsSync(join(at.home, "roles", "Docs.json"))).toBe(false);
     await at.until("the page is told the file is gone", () => told().problems.length === 0);
+  });
+
+  it("previews a new role against the folder as it stands, makes it at a built-in's pseudonym with its powers, and changes them", async () => {
+    const at = host();
+    // A file that briefs nobody holds its id all the same.
+    await at.relaunch("quit", () => {
+      mkdirSync(join(at.home, "roles"), { recursive: true });
+      writeFileSync(join(at.home, "roles", "blob.json"), "not json");
+    });
+    const told = await subscribed(at);
+    expect(told().implementable.map((pseudonym) => pseudonym.name)).toEqual(["lead", "impl", "reviewer", "tester", "analyst", "peer"]);
+    const reviewer = { kind: "implements", pseudonym: "reviewer" } as const;
+    expect((await rolesPreview("Blob", reviewer)).verdict).toEqual({ kind: "refused", refusal: { kind: "taken" } });
+    const preview = await rolesPreview(" Deep Reviewer ", reviewer);
+    expect(preview.verdict).toEqual({ kind: "named", id: "deep-reviewer", pseudonym: { name: "reviewer", standing: "reports", repeatable: true } });
+    expect(preview.catalog).toBe(told().fingerprint);
+
+    const made = await rolesChange({ kind: "create", label: " Deep Reviewer ", summary: "reads deeply", charter: "You READ.", shape: { place: reviewer, grants: ["manageBoard"] } });
+    expect(made).toEqual({ kind: "done" });
+    await at.until("the page is told the new role", () => roles(told()).includes("deep-reviewer"));
+    expect(told().roles.find((role) => role.id === "deep-reviewer")).toMatchObject({ pseudonym: "reviewer", grants: ["manageBoard"] });
+    expect((await rolesPreview("Deep Reviewer", reviewer)).verdict).toEqual({ kind: "refused", refusal: { kind: "taken" } });
+
+    // Its powers change on an edit, its place stays; a built-in's do not.
+    const edit = { kind: "edit", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ." } as const;
+    expect(await rolesChange({ ...edit, grants: ["manageBoard", "assignWork"] })).toEqual({ kind: "done" });
+    await at.until("the page is told its powers", () => told().roles.find((role) => role.id === "deep-reviewer")?.grants.includes("assignWork") === true);
+    expect(JSON.parse(readFileSync(join(at.home, "roles", "deep-reviewer.json"), "utf8"))).toMatchObject({ implements: "reviewer", grants: ["assignWork", "manageBoard"] });
+    expect(await rolesChange({ kind: "edit", id: "reviewer", label: "Reviewer", summary: "s", charter: "c", grants: [] })).toEqual({ kind: "refused", refusal: { kind: "builtInShape" } });
+    expect(existsSync(join(at.home, "roles", "reviewer.json"))).toBe(false);
   });
 
   it("reads a file written by hand under a label outside the grammar, and refuses that label on a save, writing nothing", async () => {
