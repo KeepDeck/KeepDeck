@@ -423,8 +423,8 @@ export function registerMailCommands(
        * teammates; a member of another team in the same workspace is refused
        * by name rather than quietly re-roled. Nothing here moves an agent or
        * takes it off a team: an agent runs where its team runs, ending it is
-       * `agent.close`, and moving work between teams is starting an agent on
-       * the target team (team.add).
+       * `agent.close`, and an agent puts members on its own team only
+       * (team.add) — another team's are that team's, or the person's.
        */
       run: async (args, source) => {
         const caller = requireSender(source);

@@ -145,19 +145,35 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.intents().map(({ kind }) => kind)).toContain("createTeam");
   });
 
-  it("team.create makes an empty team at the root, and refuses a second there unless it is meant to share", async () => {
+  it("team.create makes a team at the root with its first agent seated, and refuses a second there unless it is meant to share", async () => {
     const d = await open();
     const ws = await d.workspaceUp();
+    await uiOn(d);
     const ask = await driver(d);
-    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one" }));
+    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one", agentType: STUB_AGENT, role: "lead" }));
     await until("one is made at the root", () => attachedAt(d, text(one, "teamId")) === host().work);
-    expect(panesOf(d.workspace(), text(one, "teamId"))).toEqual([]);
+    // Born with its member, under the role asked for: the team lands with
+    // it seated, or not at all.
+    const [member] = panesOf(d.workspace(), text(one, "teamId"));
+    expect(member?.id).toBe(text(one, "paneId"));
+    expect(member?.team.role).toBe("lead");
 
-    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two" }))).toContain("one");
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", agentType: STUB_AGENT, role: "lead" }))).toContain("one");
     expect(teamNamed(d.workspace(), "two")).toBeUndefined();
 
-    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true }));
+    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true, agentType: STUB_AGENT, role: "peer" }));
     await until("two shares the root", () => attachedAt(d, text(two, "teamId")) === host().work);
+  });
+
+  it("team.create lands no team when its first agent cannot be seated", async () => {
+    const d = await open();
+    const ws = await d.workspaceUp();
+    await uiOn(d);
+    const ask = await driver(d);
+    const teams = d.workspace().teams?.length ?? 0;
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "odd", agentType: STUB_AGENT, role: "wizard" }))).toContain("wizard");
+    expect(d.workspace().teams?.length ?? 0).toBe(teams);
+    expect(teamNamed(d.workspace(), "odd")).toBeUndefined();
   });
 
   it("team.add puts an agent on a team where the team runs, and refuses a role the team already has", async () => {
@@ -215,12 +231,13 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ws = await d.workspaceUp();
     const base = join(host().work, "..", "elsewhere");
     mkdirSync(base, { recursive: true });
+    await uiOn(d);
     const ask = await driver(d);
     const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));
     expect(updated).toMatchObject({ workspaceId: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base });
     expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R", worktreeBaseDir: base });
 
-    const team = answered(await ask("team.create", { workspace: ws.id, name: "next" }));
+    const team = answered(await ask("team.create", { workspace: ws.id, name: "next", agentType: STUB_AGENT, role: "lead" }));
     const worktree = worktreeIn(team);
     expect(worktree.path.startsWith(base)).toBe(true);
     await until("next is made under the new base", () => attachedAt(d, text(team, "teamId")) === worktree.path);
@@ -235,13 +252,14 @@ describe("the agents' lifecycle commands, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
+    await uiOn(d);
     const ask = await driver(d);
     mkdirSync(host().trees, { recursive: true });
     // git cannot make the worktree: its base folder takes no new entry.
     chmodSync(host().trees, 0o555);
     let teamId = "";
     try {
-      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked" }));
+      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked", agentType: STUB_AGENT, role: "lead" }));
       teamId = text(team, "teamId");
       // The create failed, and the machine has let it go: the team's Retry
       // is open, as its menu reads it.
@@ -287,11 +305,12 @@ describe("the agents' lifecycle commands, on the host", () => {
     const { flow } = await uiOn(d);
     const ask = await driver(d);
     const teamUp = async (name: string) => {
-      const made = answered(await ask("team.create", { workspace: ws.id, name }));
+      // Born with its lead, which rises once the worktree is made.
+      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, role: "lead" }));
       const teamId = text(made, "teamId");
       const worktree = worktreeIn(made);
       await until(`${name} is made`, () => attachedAt(d, teamId) === worktree.path);
-      await d.memberUp(teamId, "lead");
+      await d.upAndBound(text(made, "paneId"));
       return { teamId, worktree };
     };
     const disband = async (teamId: string, deleting: boolean) => {

@@ -158,7 +158,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     const name = request.name.trim() || nextAutoTeamName(ws);
-    return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members: [] });
+    const members = request.member ? [memberDraft(request.member.pane, request.member.role)] : [];
+    return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
   /** A journal session continued into a new pane of `wsId`. */

@@ -29,39 +29,62 @@ const value = (result: { ok: boolean; value?: unknown }) => recordOf(result.valu
 const message = (result: { ok: boolean; error?: { message: string } }) => result.error?.message ?? "";
 
 describe("team.create", () => {
-  it("is born EMPTY with its directory — a new worktree in a repo workspace, nobody on it", async () => {
+  it("is born with its first agent and its directory — a new worktree in a repo workspace, the agent under the role it asked for", async () => {
     repoMode.isRepo = true;
     const { registry, deck, createTeam } = setup([workspace({ worktreeBaseDir: "/wt" })]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", name: "api" },
+      { workspace: "web", name: "api", role: "lead", paneName: "planner" },
       HOST,
     );
     expect(result.ok).toBe(true);
+    const ws = deck.workspaces[0];
+    const [member] = ws.panes;
     expect(value(result)).toMatchObject({
       teamId: "team-1",
       workspaceId: "ws-1",
       name: "api",
+      paneId: member.id,
       // The worktree ahead is the team's, and the answer says so.
       worktree: { path: "/wt/kd-web-1", branch: "kd/web/1" },
     });
-    const ws = deck.workspaces[0];
-    // The same door "+ Team" goes through, and no agent behind it: the
-    // agents come through team.add, one at a time, each under its role.
-    // The place is the machine's next free one.
+    // The same door "+ Team" goes through, with the first member riding
+    // along: the team lands with it seated, or not at all. The place is
+    // the machine's next free one.
     expect(createTeam).toHaveBeenCalledExactlyOnceWith({
       workspace: { id: "ws-1", instance: ws.instance },
       name: "api",
       site: { kind: "new", place: null, base: null },
+      member: { pane: expect.objectContaining({ name: "planner" }), role: "lead" },
     });
-    expect(ws.panes).toEqual([]);
+    expect(ws.panes).toHaveLength(1);
+    expect(member).toMatchObject({ name: "planner", team: { teamId: "team-1", role: "lead" } });
+  });
+
+  it("asks for the first agent's role, and lands no team without one", async () => {
+    // An agent never makes an empty team; the person's "+ Team" door is
+    // the one way to one.
+    const { registry, deck, createTeam } = setup([workspace({})]);
+    const result = await registry.execute("team.create", { workspace: "web", directory: "root" }, HOST);
+    expect(result.ok).toBe(false);
+    expect(createTeam).not.toHaveBeenCalled();
+    expect(deck.workspaces[0].teams ?? []).toEqual([]);
+  });
+
+  it("lands nothing when its first agent cannot be seated", async () => {
+    const { registry, deck, roster } = setup([workspace({})]);
+    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "unknown" }, address: "wizard", open: [] } });
+    const result = await registry.execute("team.create", { workspace: "web", directory: "root", role: "wizard" }, HOST);
+    expect(result.ok).toBe(false);
+    expect(deck.workspaces[0].teams ?? []).toEqual([]);
+    expect(deck.workspaces[0].panes).toEqual([]);
   });
 
   it("runs in the workspace root, or in an existing directory, when told to — under an auto name when none is given", async () => {
     const { registry, deck } = setup([workspace({})]);
     const root = await registry.execute(
       "team.create",
-      { workspace: "web", directory: "root" },
+      { workspace: "web", directory: "root", role: "lead" },
       HOST,
     );
     expect(root.ok).toBe(true);
@@ -73,46 +96,49 @@ describe("team.create", () => {
 
     const elsewhere = await registry.execute(
       "team.create",
-      { workspace: "web", name: "docs", directory: "/elsewhere/docs" },
+      { workspace: "web", name: "docs", directory: "/elsewhere/docs", role: "peer" },
       HOST,
     );
     expect(elsewhere.ok).toBe(true);
     expect(deck.workspaces[0].teams?.[1].location).toEqual({ kind: "attached", cwd: "/elsewhere/docs" });
-    expect(deck.workspaces[0].panes).toEqual([]);
+    expect(deck.workspaces[0].panes.map((pane) => pane.team.teamId)).toEqual(["team-1", "team-2"]);
   });
 
   it("refuses a new worktree where none can be made, and says what to pass instead", async () => {
     const { registry, deck, createTeam } = setup([workspace({ worktreeBaseDir: null })]);
-    const result = await registry.execute("team.create", { workspace: "web", name: "api" }, HOST);
+    const result = await registry.execute("team.create", { workspace: "web", name: "api", role: "lead" }, HOST);
     expect(result.ok).toBe(false);
     expect(message(result)).toContain('directory: "root"');
     expect(createTeam).not.toHaveBeenCalled();
     expect(deck.workspaces[0].teams ?? []).toEqual([]);
   });
 
-  it("refuses a name a team here already holds, pointing at team.add", async () => {
+  it("refuses a name a team here already holds, and sends the agent to no other team", async () => {
+    // An agent puts members on its own team only: joining the holder of the
+    // name is not a step it can take.
     const { registry } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", name: " API ", directory: "root" },
+      { workspace: "web", name: " API ", directory: "root", role: "lead" },
       HOST,
     );
     expect(result.ok).toBe(false);
-    expect(message(result)).toContain("team.add");
+    expect(message(result)).toContain("name the new team otherwise");
+    expect(message(result)).not.toContain("team.add");
   });
 
   it("refuses a directory a team here works in unasked — naming the team, and the way to mean it", async () => {
     const { registry, createTeam, teamsIn } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", name: "second", directory: "/wt/api/" },
+      { workspace: "web", name: "second", directory: "/wt/api/", role: "lead" },
       HOST,
     );
     expect(result.ok).toBe(false);
     // The machine is asked about the folder as one spelling names it.
     expect(teamsIn).toHaveBeenCalledWith("/wt/api");
-    // Joining is what an agent usually means, so the refusal names the team
-    // team.add would put it on — and the flag for when it meant the other.
+    // The refusal names whose the directory is, and the flag for when the
+    // agent means a second team there.
     expect(message(result)).toContain("team-1");
     expect(message(result)).toContain("shared: true");
     expect(createTeam).not.toHaveBeenCalled();
@@ -124,29 +150,26 @@ describe("team.create", () => {
     createTeam.mockResolvedValueOnce(held);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", name: "second", directory: "/wt/pending", shared: true },
+      { workspace: "web", name: "second", directory: "/wt/pending", shared: true, role: "lead" },
       HOST,
     );
     expect(result.ok).toBe(false);
     expect(message(result)).toBe(intentOutcomeText(held));
   });
 
-  it("never points an agent at a team.add it cannot reach — a holder abroad is named as such", async () => {
-    // team.add resolves a team inside the CALLING workspace only. Saying
-    // "team.add puts an agent on it" about a team in another workspace sends
-    // the agent to an error; the two cases were two messages for that reason.
+  it("names a holder abroad as such, and sends the agent to no team there", async () => {
     const { registry } = setup([
       workspace({}),
       workspace({ id: "ws-2", name: "site", teams: [{ id: "team-9", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] }),
     ]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", name: "second", directory: "/wt/api" },
+      { workspace: "web", name: "second", directory: "/wt/api", role: "lead" },
       HOST,
     );
     expect(result.ok).toBe(false);
     expect(message(result)).toContain("workspace “site”");
-    expect(message(result)).not.toContain("team.add puts an agent on it");
+    expect(message(result)).not.toContain("team.add");
     // It still says the way to mean it.
     expect(message(result)).toContain("shared: true");
   });
@@ -155,7 +178,7 @@ describe("team.create", () => {
     const { registry, deck } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", name: "second", directory: "/wt/api/", shared: true },
+      { workspace: "web", name: "second", directory: "/wt/api/", shared: true, role: "lead" },
       HOST,
     );
     expect(result.ok).toBe(true);
@@ -182,7 +205,7 @@ describe("team.create", () => {
     ]);
     const abroad = await registry.execute(
       "team.create",
-      { workspace: "web", name: "mine", directory: "/wt/shared/" },
+      { workspace: "web", name: "mine", directory: "/wt/shared/", role: "lead" },
       HOST,
     );
     expect(abroad.ok).toBe(false);
@@ -194,13 +217,13 @@ describe("team.create", () => {
     // team on the root there.
     const rootThere = await registry.execute(
       "team.create",
-      { workspace: "site", name: "root", directory: "root" },
+      { workspace: "site", name: "root", directory: "root", role: "lead" },
       HOST,
     );
     expect(rootThere.ok).toBe(true);
     const rootHere = await registry.execute(
       "team.create",
-      { workspace: "web", name: "root", directory: "root" },
+      { workspace: "web", name: "root", directory: "root", role: "lead" },
       HOST,
     );
     expect(rootHere.ok).toBe(true);
@@ -215,7 +238,7 @@ describe("team.create", () => {
     createTeam.mockResolvedValueOnce(gone);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", directory: "root" },
+      { workspace: "web", directory: "root", role: "lead" },
       HOST,
     );
     expect(result.ok).toBe(false);

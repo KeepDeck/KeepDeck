@@ -39,19 +39,10 @@ export function sharedDirectoryAsk(
 
 /**
  * The same refusal for an agent, which has no dialog to answer: it names the
- * holder and the way to mean it.
- *
- * The advice differs by WHERE the holder is, and must: `team.add` resolves a
- * team inside the calling workspace only, so pointing an agent at a team in
- * another workspace would send it to an error. Saying both cases in one
- * sentence is exactly how that happened.
+ * holder and the way to mean it. It sends the agent to no other team: an
+ * agent puts members on its own team only, so joining the holder is not a
+ * step it can take.
  */
 export function sharedDirectoryRefusal(holder: DirectoryHolder): string {
-  const join = holder.workspace
-    ? "no team.add here can reach it"
-    : "team.add puts an agent on it";
-  return (
-    `that directory is already ${holderPhrase(holder)} — ${join}, ` +
-    "or pass shared: true for a second team in the same directory"
-  );
+  return `that directory is already ${holderPhrase(holder)} — pass shared: true for a second team in the same directory, or name another`;
 }

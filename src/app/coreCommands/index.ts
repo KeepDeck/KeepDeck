@@ -66,9 +66,10 @@ export interface CoreCommandDeps {
    * the agent dialog uses, so a spawn asked for by voice or MCP goes
    * through the same sequence as one asked for by hand. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
-  /** Make a team that holds a directory and nobody yet — the same door
-   * "+ Team" goes through, so a team asked for by voice or MCP is born the
-   * way one asked for by hand is: empty, agents to follow one at a time. */
+  /** Make a team that holds a directory — the same door "+ Team" goes
+   * through, so a team asked for by voice or MCP is born the way one asked
+   * for by hand is; asked for there, with its first member seated as it
+   * lands. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
   /** The teams the lifecycle machine says work in a folder — what an
    * occupied directory is refused by, naming its team. */

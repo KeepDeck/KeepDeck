@@ -41,7 +41,8 @@ export interface AgentOrchestrator {
   /** Seat a new agent: on the team it names, the team already working at the
    * place it asks for, or a new team made there. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
-  /** Make a team that holds a place and nobody yet — the "+ Team" door. */
+  /** Make a team that holds a place — with its first member, or nobody yet
+   * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
   /** Make a workspace, born empty. */
   createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
@@ -170,12 +171,16 @@ export interface CreatePaneRequest {
   teamName?: string;
 }
 
-/** A team born with its place and nobody on it — the "+ Team" door. */
+/** A team born with its place: with its first member — the team lands with
+ * it seated or not at all — or, from the person's "+ Team" door, nobody on
+ * it yet. */
 export interface CreateTeamRequest {
   workspace: WorkspaceRef;
   /** What the team is called; blank takes the deck's auto name. */
   name: string;
   site: Site;
+  /** The first member, under the role it asks for. */
+  member?: { pane: AgentDraft; role: string };
 }
 
 /** How a continued session lands: its name, mode and role in the new pane,

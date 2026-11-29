@@ -21,16 +21,14 @@ describe("sharedDirectoryAsk", () => {
 });
 
 describe("sharedDirectoryRefusal", () => {
-  it("points an agent at team.add for a team it can actually reach", () => {
-    const said = sharedDirectoryRefusal(here);
-    expect(said).toContain("team.add puts an agent on it");
-    expect(said).toContain("shared: true");
-  });
-
-  it("does NOT, for one in another workspace — team.add cannot resolve it there", () => {
-    const said = sharedDirectoryRefusal(abroad);
-    expect(said).toContain("workspace “site”");
-    expect(said).not.toContain("team.add puts an agent on it");
-    expect(said).toContain("shared: true");
+  it("names the holder and how to mean it, and sends the agent to no other team", () => {
+    // An agent puts members on its own team only: joining the holder is not
+    // a step it can take, here or in another workspace.
+    for (const holder of [here, abroad]) {
+      const said = sharedDirectoryRefusal(holder);
+      expect(said).toContain("shared: true");
+      expect(said).not.toContain("team.add");
+    }
+    expect(sharedDirectoryRefusal(abroad)).toContain("workspace “site”");
   });
 });
