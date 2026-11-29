@@ -1,16 +1,11 @@
-import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  commandsCover,
-  readManifest,
-  type PluginContext,
-  type SpeechCaptureOptions,
-  type SpeechTranscript,
+import { describe, expect, it, vi } from "vitest";
+import type {
+  PluginContext,
+  SpeechCaptureOptions,
+  SpeechTranscript,
 } from "@keepdeck/plugin-api";
-import {
-  createFakeHost,
-  type FakeHost,
-} from "../../../packages/plugin-guest/src/fakeHost";
+import type { FakeHost } from "../../../packages/plugin-guest/src/fakeHost";
+import { holdCommandsToTheManifest, shippedHost } from "./shippedHost.test-support";
 import { createVoiceController } from "./controller";
 import { MODEL_KEY } from "./modelChoice";
 import { MIC_KEY } from "./microphone";
@@ -22,30 +17,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 const installedModels = async (): Promise<VoiceModelInfo[]> =>
   MODEL_CATALOG.map((model) => ({ ...model, installed: true }));
 
-/** The manifest voice ships, read as the host reads it. */
-const SHIPPED = (() => {
-  const read = readManifest(JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")));
-  if (!read.ok) throw new Error(`voice's manifest does not read: ${read.errors.join("; ")}`);
-  return read.manifest;
-})();
-
-const hosts: FakeHost[] = [];
-
-/** A fake host holding the manifest voice ships. What a test made the
- * controller run is checked against it once the test is over. */
-function shippedHost(options: { settingsValues?: Record<string, unknown> } = {}): FakeHost {
-  const host = createFakeHost({ ...options, manifest: SHIPPED });
-  hosts.push(host);
-  return host;
-}
-
-// Every command voice runs is one its manifest lets it run: the host's gate
-// refuses any other, and the fake host here answers whatever it is asked.
-afterEach(() => {
-  const ran = hosts.flatMap((host) => host.executedCommands.map((command) => command.id));
-  hosts.length = 0;
-  for (const id of ran) expect(commandsCover(SHIPPED.capabilities, id), `${id} is not in voice's manifest`).toBe(true);
-});
+holdCommandsToTheManifest();
 
 /** A host holding persisted plugin values, with the model field declared just
  * as `activate` declares it: a plugin is handed a stored value only through a
