@@ -4,8 +4,9 @@
  * is held to Rust's on the examples Rust writes beside its exported types,
  * so the two cannot drift apart unseen.
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { configureRoleCatalog, grantsOfSeat, roleOfSeat, seatLeads } from "../domain/mail";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
+import { configureRoleCatalog, grantsOfSeat, roleOfSeat, seatLeads, type RolePower } from "../domain/mail";
+import type { Capability } from "../ipc/generated/roles/Capability";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import { seatCatalog, seatExamples, seatHead } from "../ipc/generated/roles/seatExamples";
 
@@ -18,6 +19,12 @@ describe("the page's reading of a seat", () => {
       const read = { seat: example.seat, role: roleOfSeat(example.seat)?.role.id ?? null, leads: seatLeads(example.seat), grants: grantsOfSeat(example.seat) };
       expect(read).toEqual(example);
     }
+  });
+
+  it("names the powers Rust grants, every one and no other", () => {
+    // Both ways, at compile time: a power Rust adds breaks the install as
+    // well, but one Rust drops would linger here, accepted, unread.
+    expectTypeOf<RolePower>().toEqualTypeOf<Capability>();
   });
 
   it("reads the head at the address the catalog it came with names", () => {
