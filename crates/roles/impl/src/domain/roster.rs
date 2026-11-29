@@ -79,8 +79,6 @@ pub(crate) struct Named {
     /// The id of the role on the seat: the one named beside the address,
     /// else the one the address spells.
     pub id: String,
-    /// The id the address spells — `impl` in `impl-2`, `lead` in `lead`.
-    spelled: String,
     /// The address numbers a holder: it ends in a dash and digits.
     numbered: bool,
 }
@@ -93,8 +91,8 @@ pub(crate) fn named(seat: &Seat) -> Named {
         Some((id, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => (id.trim_matches(blank).to_string(), true),
         _ => (address, false),
     };
-    let id = seat.role_id.as_deref().map(typed).unwrap_or_else(|| spelled.clone());
-    Named { id, spelled, numbered }
+    let id = seat.role_id.as_deref().map(typed).unwrap_or(spelled);
+    Named { id, numbered }
 }
 
 /// Whether `seat` is the head's place.
@@ -113,7 +111,7 @@ pub fn seat_role<'a>(roles: &'a [Role], seat: &Seat) -> Option<&'a Role> {
     if role.repeatable != named.numbered {
         return None;
     }
-    let head = named.spelled == HEAD && !named.numbered;
+    let head = at_head(seat);
     if (role.standing == Standing::Leads) != head {
         return None;
     }
@@ -384,7 +382,12 @@ pub fn reassign(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) ->
         None => typed(&current.address) == wanted,
     };
     if holds {
-        return carry(roles, others, current);
+        // Kept as it is held, spelling and all: the board and mail match it
+        // exactly.
+        return match carry(roles, others, current) {
+            Admission::Admitted { .. } => Admission::Admitted { seat: current.clone() },
+            refused => refused,
+        };
     }
     admit(roles, others, Some(&wanted))
 }
@@ -696,6 +699,10 @@ mod tests {
         assert_eq!(reassign(&roles, &others, &Seat::at("impl-2"), "impl"), admitted(Seat::at("impl-2")), "not the first free number");
         assert_eq!(reassign(&roles, &others, &Seat::at("impl-2"), " IMPL-2 "), admitted(Seat::at("impl-2")));
         assert_eq!(reassign(&roles, &seats(&["impl-1"]), &chief(), "chief"), admitted(chief()));
+        // As it is held, spelling and all: the board and mail match it exactly.
+        assert_eq!(reassign(&roles, &others, &Seat::at("Impl-2"), "impl"), admitted(Seat::at("Impl-2")));
+        let held = Seat { address: "Lead".into(), role_id: Some("Chief".into()) };
+        assert_eq!(reassign(&roles, &seats(&["impl-1"]), &held, "chief"), admitted(held.clone()));
     }
 
     #[test]
