@@ -9,7 +9,9 @@
 //! - [`catalog`] — the files merged over the built-ins, every refusal named,
 //!   and the fingerprint of what the teams are briefed with;
 //! - [`machine`] — the one owner of the folder: read before write, one write
-//!   at a time, and the brief the teams are owed.
+//!   at a time, and the brief the teams are owed;
+//! - [`roster`] — a team's addresses and its shape, judged against the
+//!   catalog's roles: what every door onto a team asks.
 
 pub mod builtin;
 pub mod catalog;
@@ -17,3 +19,4 @@ pub mod check;
 pub mod file;
 pub mod machine;
 pub mod role;
+pub mod roster;

@@ -7,21 +7,25 @@ pub mod briefed;
 pub mod folder;
 pub mod handler;
 pub mod publisher;
+pub mod reader;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use keepdeck_fsm_runtime::request::{self, Response};
-use keepdeck_fsm_runtime::Runtime;
+use keepdeck_fsm_runtime::{At, Runtime};
 use serde::Serialize;
+use tokio::sync::watch;
 use ts_rs::TS;
 
 use crate::domain::catalog::Fingerprint;
+use crate::domain::role::Role;
 use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, Event, Outcome, Refusal, RequestId, RoleFolder, State};
 use briefed::{BriefedFile, BRIEFED_FILE};
 use folder::RoleDir;
 use handler::Handler;
 use publisher::{publish, CatalogSink, Told};
+pub use reader::Judged;
 
 /// The running catalog's machine, for the asks it is put and the events it
 /// is told.
@@ -55,10 +59,11 @@ impl From<Response<Outcome>> for Asked {
     }
 }
 
-/// The catalog of this run: its machine, reading the folder at once, and
-/// the page it tells.
+/// The catalog of this run: its machine, reading the folder at once, the
+/// states it publishes, and the page it tells.
 pub struct Catalog {
     machine: Requester,
+    states: watch::Receiver<At<State>>,
     told: Arc<Told>,
 }
 
@@ -69,8 +74,14 @@ impl Catalog {
         let replies = PendingReplies::default();
         let runtime = Runtime::start(State::default(), update, work, Handler::new(folder, briefed, replies.clone()));
         let told = Arc::new(Told::default());
-        tokio::spawn(publish(runtime.state(), Arc::clone(&told)));
-        Catalog { machine: Requester::new(runtime, replies, RequestId), told }
+        let states = runtime.state();
+        tokio::spawn(publish(states.clone(), Arc::clone(&told)));
+        Catalog { machine: Requester::new(runtime, replies, RequestId), states, told }
+    }
+
+    /// `judgement` of the catalog's roles as they stand: [`reader::judge`].
+    pub async fn judge<T>(&self, judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
+        reader::judge(self.states.clone(), judgement).await
     }
 
     /// [`Catalog::start`] on the role folder at `root`, with the fingerprint
