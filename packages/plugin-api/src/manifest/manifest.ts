@@ -8,6 +8,7 @@ import {
   type NetDomain,
   type RpcServerDeclaration,
 } from "./capabilities.ts";
+import { isCommandPattern } from "./commandIds.ts";
 import { hasUnsafeText } from "./text.ts";
 import { isApiVersion, parseVersion } from "./version.ts";
 
@@ -241,13 +242,6 @@ const CONTRIB_ID = /^[a-zA-Z0-9_-]+$/;
  * under it. Deeper prefixes ("/Users", "/private") are a policy question
  * (which stores are legitimate?), deliberately not decided here. */
 const UNBOUNDED_PATH = /^~?\/*$/;
-
-/** A `commands` execute pattern: a full dotted registry id, or a namespace
- * with a trailing `.*`. Mirrors the registry's own id grammar (lowercase
- * first character per segment, hyphens allowed) so a declared pattern can
- * actually match something. */
-const COMMAND_PATTERN =
-  /^[a-z][a-zA-Z0-9-]*(\.[a-z][a-zA-Z0-9-]*)+$|^[a-z][a-zA-Z0-9-]*(\.[a-z][a-zA-Z0-9-]*)*\.\*$/;
 
 /**
  * Validate an untrusted manifest value. Collects EVERY problem instead of
@@ -483,7 +477,7 @@ function readCapabilities(value: unknown, errors: string[]): Capability[] {
       case "commands":
         if (!isStringArray(cap.execute) || cap.execute.length === 0)
           errors.push(`${at}: commands needs a non-empty "execute" string array`);
-        else if (cap.execute.some((p) => !COMMAND_PATTERN.test(p)))
+        else if (cap.execute.some((p) => !isCommandPattern(p)))
           errors.push(
             `${at}: commands execute patterns must be dotted ids like "team.create" or namespace wildcards like "agent.*" (a bare "*" is not allowed)`,
           );

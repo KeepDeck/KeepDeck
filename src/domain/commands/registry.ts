@@ -1,7 +1,6 @@
 import type { ArgSpec, CommandArgs, RawArgs } from "./args";
 import { checkedArgs, validateArgs } from "./args";
-import { isValidCommandId } from "./ids";
-import { errorMessage } from "@keepdeck/plugin-api";
+import { errorMessage, isCommandId } from "@keepdeck/plugin-api";
 
 /**
  * The command registry — the deck's single point of command execution.
@@ -154,7 +153,7 @@ export function createCommandRegistry(
 
   return {
     register(spec) {
-      if (!isValidCommandId(spec.id))
+      if (!isCommandId(spec.id))
         throw new Error(`invalid command id "${spec.id}"`);
       if (commands.has(spec.id))
         throw new Error(`command "${spec.id}" is already registered`);

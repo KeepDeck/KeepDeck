@@ -1,9 +1,9 @@
-import type {
-  Capability,
-  PluginLogger,
-  PluginManifest,
+import {
+  commandsCover,
+  type PluginLogger,
+  type PluginManifest,
 } from "@keepdeck/plugin-api";
-import { matchesAnyPattern, type CommandRegistry } from "../../domain/commands";
+import type { CommandRegistry } from "../../domain/commands";
 import type { PluginCommandsPort } from "../host/deps";
 
 /**
@@ -25,11 +25,6 @@ export function createPluginCommandsPort(
   log: PluginLogger,
 ): PluginCommandsPort {
   const pluginId = manifest.id;
-  const patterns =
-    manifest.capabilities.find(
-      (c): c is Extract<Capability, { kind: "commands" }> =>
-        c.kind === "commands",
-    )?.execute ?? [];
 
   return {
     register(spec) {
@@ -42,7 +37,7 @@ export function createPluginCommandsPort(
       return { dispose: off };
     },
     async execute(id, args) {
-      if (!id.startsWith(`${pluginId}.`) && !matchesAnyPattern(patterns, id)) {
+      if (!id.startsWith(`${pluginId}.`) && !commandsCover(manifest.capabilities, id)) {
         const message = `commands.execute: "${id}" requires a "commands" capability covering it, which the manifest does not declare`;
         log.warn(message);
         return { ok: false, error: { code: "not-permitted", message } };
