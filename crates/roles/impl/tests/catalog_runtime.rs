@@ -1,20 +1,22 @@
-//! The catalog's machine at work on the runtime: against fake ports under
-//! paused time — in what order the folder is asked, that an ask waits for
-//! the read, and that every call to a port comes back as an event, a panic
-//! included — and on a real role folder, where its files and its
-//! fingerprint land. The rules themselves are tested on plain `update` and
-//! `work`.
+//! The catalog at work on the runtime, through what the app's doors hold:
+//! against fake ports under paused time — in what order the folder is asked,
+//! that an ask waits for the read, that every call to a port comes back as
+//! an event, a panic included, and that a boot read with no answer leaves
+//! the folder unread rather than every reader waiting — and on a real role
+//! folder, where its files and its fingerprint land. The rules themselves
+//! are tested on plain `update` and `work`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use keepdeck_fsm_runtime::request::Response;
-use keepdeck_roles::domain::catalog::Fingerprint;
+use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, RoleFile};
-use keepdeck_roles::domain::machine::{Ask, BriefedStore, Change, Event, Folder, Outcome, Refusal, RoleFolder};
-use keepdeck_roles::domain::role::{RoleTexts, Shape};
-use keepdeck_roles::infrastructure::{start, start_at, Requester};
-use tokio::sync::mpsc;
+use keepdeck_roles::domain::machine::{BriefedStore, ChangeForm, Refusal, RoleCatalog, RoleFolder};
+use keepdeck_roles::domain::role::{OwnStanding, RoleTexts, Shape};
+use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
+use keepdeck_roles::infrastructure::publisher::CatalogSink;
+use keepdeck_roles::infrastructure::{Asked, Catalog};
+use tokio::sync::{mpsc, watch};
 
 /// What the catalog asked of its ports, in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +49,13 @@ impl Fake {
         if panics {
             panic!("the port panicked on {call:?}");
         }
+    }
+
+    /// The next read waits until the returned sender says so, or is dropped.
+    fn gated(&self) -> std::sync::mpsc::Sender<()> {
+        let (open, gate) = std::sync::mpsc::channel();
+        *self.gate.lock().unwrap() = Some(gate);
+        open
     }
 }
 
@@ -87,20 +96,33 @@ impl BriefedStore for Fake {
     }
 }
 
-fn started(fake: &Arc<Fake>) -> Requester {
-    start(Arc::clone(fake) as Arc<dyn RoleFolder>, Arc::clone(fake) as Arc<dyn BriefedStore>)
+/// The page: the catalog it was last told.
+struct Page(watch::Sender<Option<RoleCatalog>>);
+
+impl CatalogSink for Page {
+    fn send(&self, catalog: RoleCatalog) {
+        self.0.send_replace(Some(catalog));
+    }
 }
 
-fn texts() -> RoleTexts {
-    RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into()] }
+fn subscribed(catalog: &Catalog) -> watch::Receiver<Option<RoleCatalog>> {
+    let (page, told) = watch::channel(None);
+    catalog.subscribe(Arc::new(Page(page)));
+    told
 }
 
-fn create(id: &str) -> Change {
-    Change::Create { id: id.into(), texts: texts(), shape: Shape::DEFAULT }
+/// The first catalog the page is told that `holds`.
+async fn told_until(told: &mut watch::Receiver<Option<RoleCatalog>>, holds: impl Fn(&RoleCatalog) -> bool) -> RoleCatalog {
+    told.wait_for(|catalog| catalog.as_ref().is_some_and(&holds)).await.expect("the catalog").clone().unwrap()
 }
 
-async fn asked(catalog: &Requester, change: Change) -> Response<Outcome> {
-    catalog.request(|request| Event::Asked(Ask { request, change })).await
+fn started(fake: &Arc<Fake>) -> Catalog {
+    Catalog::start(Arc::clone(fake) as Arc<dyn RoleFolder>, Arc::clone(fake) as Arc<dyn BriefedStore>)
+}
+
+fn create(id: &str) -> ChangeForm {
+    let shape = Shape::DEFAULT;
+    ChangeForm::Create { id: id.into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.".into(), shape }
 }
 
 /// The calls heard so far, the fingerprint's save left out: it runs beside
@@ -119,30 +141,33 @@ fn drained(heard: &mut mpsc::UnboundedReceiver<Call>) -> Vec<Call> {
 async fn an_ask_is_answered_once_its_write_is_read_back() {
     let (fake, mut heard) = Fake::new();
     let catalog = started(&fake);
-    assert_eq!(asked(&catalog, create("docs")).await, Response::Replied(Ok(())));
+    let mut told = subscribed(&catalog);
+    assert_eq!(catalog.ask(create("docs")).await, Asked::Done);
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed, Call::Put("docs".into()), Call::Read]);
-    let state = catalog.machine().state().borrow().value.clone();
-    assert!(state.catalog().unwrap().roles.iter().any(|role| role.id == "docs"));
-    assert_eq!(asked(&catalog, Change::Remove { id: "docs".into() }).await, Response::Replied(Ok(())));
+    told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
+    assert_eq!(catalog.ask(ChangeForm::Remove { id: "docs".into() }).await, Asked::Done);
     assert_eq!(drained(&mut heard), [Call::Delete("docs".into()), Call::Read]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_ask_put_before_the_read_waits_for_it() {
     let (fake, mut heard) = Fake::new();
-    let (open, gate) = std::sync::mpsc::channel();
-    *fake.gate.lock().unwrap() = Some(gate);
-    let catalog = started(&fake);
+    let open = fake.gated();
+    let catalog = Arc::new(started(&fake));
     assert_eq!(heard.recv().await, Some(Call::Read));
     let answer = tokio::spawn({
-        let catalog = catalog.clone();
-        async move { asked(&catalog, create("docs")).await }
+        let catalog = Arc::clone(&catalog);
+        async move { catalog.ask(create("docs")).await }
     });
-    let mut states = catalog.machine().state();
-    states.wait_for(|at| at.value.waiting.len() == 1).await.expect("the ask queued");
+    // The ask reaches the machine's mailbox while the read is held — ahead
+    // of the read's answer — and nothing is written. (Paused time does not
+    // move while blocking work is under way, so no sleep could stand here.)
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
     assert_eq!(drained(&mut heard), [], "nothing is written before the read");
     open.send(()).unwrap();
-    assert_eq!(answer.await.unwrap(), Response::Replied(Ok(())));
+    assert_eq!(answer.await.unwrap(), Asked::Done);
     assert_eq!(drained(&mut heard), [Call::LoadBriefed, Call::Put("docs".into()), Call::Read]);
 }
 
@@ -151,9 +176,9 @@ async fn a_write_that_panicked_is_answered_as_failed() {
     let (fake, _heard) = Fake::new();
     *fake.panics.lock().unwrap() = Some(Call::Put("docs".into()));
     let catalog = started(&fake);
-    let refused = Response::Replied(Err(Refusal::WriteFailed { detail: "the work panicked".into() }));
-    assert_eq!(asked(&catalog, create("docs")).await, refused);
-    assert_eq!(asked(&catalog, create("zeta")).await, Response::Replied(Ok(())), "the queue goes on");
+    let refused = Asked::Refused { refusal: Refusal::WriteFailed { detail: "the work panicked".into() } };
+    assert_eq!(catalog.ask(create("docs")).await, refused);
+    assert_eq!(catalog.ask(create("zeta")).await, Asked::Done, "the queue goes on");
 }
 
 #[tokio::test(start_paused = true)]
@@ -161,9 +186,46 @@ async fn a_read_that_panicked_at_boot_leaves_the_folder_unreadable() {
     let (fake, _heard) = Fake::new();
     *fake.panics.lock().unwrap() = Some(Call::Read);
     let catalog = started(&fake);
-    assert_eq!(asked(&catalog, create("docs")).await, Response::Replied(Err(Refusal::FolderUnreadable)));
-    let folder = catalog.machine().state().borrow().value.folder.clone();
-    assert_eq!(folder, Folder::Unreadable { detail: "the work panicked".into() });
+    let mut told = subscribed(&catalog);
+    assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
+    let shown = told_until(&mut told, |_| true).await;
+    assert_eq!(shown.problems, [Problem::FolderUnreadable { detail: "the work panicked".into() }]);
+    assert!(!shown.writable);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting() {
+    let (fake, mut heard) = Fake::new();
+    let open = fake.gated();
+    let catalog = started(&fake);
+    let told = subscribed(&catalog);
+    assert_eq!(heard.recv().await, Some(Call::Read));
+    // Paused time does not move by itself while the read blocks: moved here.
+    tokio::time::advance(LOAD_LIMIT - Duration::from_secs(1)).await;
+    assert!(told.borrow().is_none(), "within the limit, the page still waits");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    let shown = told.borrow().clone().expect("the page is told once the limit passed");
+    let detail = format!("not read within {} s", LOAD_LIMIT.as_secs());
+    assert_eq!(shown.problems, [Problem::FolderUnreadable { detail }]);
+    assert!(!shown.writable, "nothing is written over a folder never seen");
+    assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
+    // The read answers late: the folder stays as it was counted.
+    open.send(()).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
+    assert_eq!(drained(&mut heard), [Call::LoadBriefed]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_subscribes_after_the_read_is_told_the_catalog_at_once() {
+    let (fake, _heard) = Fake::new();
+    let catalog = started(&fake);
+    assert_eq!(catalog.ask(ChangeForm::Remove { id: "nothing".into() }).await, Asked::Done);
+    let told = subscribed(&catalog);
+    assert!(told.borrow().as_ref().is_some_and(|catalog| catalog.writable));
 }
 
 /// Wait, in real time, until `holds`.
@@ -184,20 +246,25 @@ async fn the_catalog_keeps_its_files_and_what_the_teams_were_briefed_with_in_the
     let briefed = root.join(".briefed");
     let stored = || std::fs::read_to_string(&briefed).ok().and_then(|text| Fingerprint::parse(&text));
 
-    let catalog = start_at(&root);
-    assert_eq!(asked(&catalog, create("docs")).await, Response::Replied(Ok(())));
-    let written = std::fs::read_to_string(root.join("docs.json")).unwrap();
-    assert_eq!(written, content_of(&texts(), Some(Shape::DEFAULT)));
-    let state = catalog.machine().state().borrow().value.clone();
-    let owed = state.rebrief().expect("a new role owes the teams a brief");
+    let catalog = Catalog::start_at(&root);
+    let mut told = subscribed(&catalog);
+    let peer = Shape { repeatable: false, standing: OwnStanding::Peer };
+    let typed = ChangeForm::Create { id: " Docs ".into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer };
+    assert_eq!(catalog.ask(typed).await, Asked::Done);
+    let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
+    assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(peer)));
+    let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
+    let owed = shown.rebrief.expect("a new role owes the teams a brief");
     until("the first launch's fingerprint is stored", || stored().is_some_and(|stored| stored != owed)).await;
 
-    catalog.send(Event::Rebriefed { fingerprint: owed.clone() });
+    assert!(!catalog.rebriefed("not a fingerprint"));
+    assert!(catalog.rebriefed(owed.as_str()));
     until("the brief's fingerprint is stored", || stored() == Some(owed.clone())).await;
+    told_until(&mut told, |catalog| catalog.rebrief.is_none()).await;
 
-    let relaunched = start_at(&root);
-    let mut states = relaunched.machine().state();
-    let at = states.wait_for(|at| matches!(at.value.folder, Folder::Known { .. })).await.expect("read").clone();
-    assert_eq!(at.value.rebrief(), None, "a launch is not a change");
-    assert!(at.value.catalog().unwrap().roles.iter().any(|role| role.id == "docs"));
+    let relaunched = Catalog::start_at(&root);
+    let mut told = subscribed(&relaunched);
+    let shown = told_until(&mut told, |_| true).await;
+    assert_eq!(shown.rebrief, None, "a launch is not a change");
+    assert!(shown.roles.iter().any(|role| role.id == "docs"));
 }

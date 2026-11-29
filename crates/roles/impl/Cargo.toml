@@ -21,6 +21,9 @@ ts-rs = "12"
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-fs = { path = "../../keepdeck-fs" }
 log = "0.4"
+# The publisher runs as a task over the machine's states, and the boot read
+# is bounded in time.
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
 # The domain held pure, read from its source.

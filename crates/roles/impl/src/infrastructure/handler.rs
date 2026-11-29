@@ -5,11 +5,21 @@
 //! Answers go to whoever awaits them.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use keepdeck_fsm_runtime::{supervised, Effects, Events};
 
 use super::PendingReplies;
 use crate::domain::machine::{BriefedStore, Effect, Event, RoleFolder, Write};
+
+/// How long the boot read may take before it is counted as not had. Every
+/// reader of roles waits for the first catalog, so a folder that does not
+/// answer would keep them all waiting. The read is not stopped — blocking
+/// work cannot be — but its late answer meets a machine past its boot and
+/// changes nothing, and a folder counted unread takes no write this run, so
+/// nothing it holds is replaced unseen. A write and its read back have no
+/// limit: a write counted failed could still land.
+pub const LOAD_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct Handler {
     folder: Arc<dyn RoleFolder>,
@@ -66,7 +76,9 @@ impl Effects<Effect, Event> for Handler {
             Effect::Load => {
                 let (folder, briefed) = (Arc::clone(&self.folder), Arc::clone(&self.briefed));
                 events.spawn(async move {
-                    let loaded = match supervised(move || Ok((folder.read(), briefed.load()))).await {
+                    let read = tokio::time::timeout(LOAD_LIMIT, supervised(move || Ok((folder.read(), briefed.load()))));
+                    let read = read.await.unwrap_or_else(|_| Err(format!("not read within {} s", LOAD_LIMIT.as_secs())));
+                    let loaded = match read {
                         Ok((files, briefed)) => Event::Loaded { files: logged("the role folder's read", files), briefed },
                         Err(detail) => Event::Loaded { files: logged("the role folder's read", Err(detail)), briefed: None },
                     };
