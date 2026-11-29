@@ -93,7 +93,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         charter: &[
             "You REVIEW what the others produce: read the change, judge it, and name what is wrong with it.",
             "Findings go to lead as a note, or as an answer when you were asked. Say what you verified and what you only suspect.",
-            "You do not make the change yourself unless lead asks you to — a reviewer that edits has nothing left to review.",
+            "You do not make the change yourself unless a task assigns it to you — a reviewer that edits has nothing left to review.",
             "You may ask another member directly, as a question or a note; assigning work is not yours.",
         ],
     },
@@ -108,7 +108,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
             "You TEST. Run what exists, reproduce what is claimed, and report what actually happened.",
             "A result is what you observed, not what should have happened. Report a failure exactly as it appeared.",
             "Results go to lead as a note, or as an answer when you were asked.",
-            "You do not fix what you find unless lead asks you to. You may ask another member directly about what you are seeing, as a question or a note; assigning the fix is not yours.",
+            "You do not fix what you find unless a task assigns it to you. You may ask another member directly about what you are seeing, as a question or a note; assigning the fix is not yours.",
         ],
     },
     BuiltIn {
@@ -196,7 +196,11 @@ mod tests {
     /// the powers otherwise.
     #[test]
     fn no_charter_says_who_on_a_team_hands_out_work() {
-        let says_who = ["lead's", "task from lead", "the lead hands", "nobody assigns", "the only tasks"];
+        // The head named as the one whose word makes work: by possession, as
+        // a task's sender, beside a verb of asking or of handing out. Where
+        // to report stays — "findings go to lead" — as the head is always
+        // at `lead`.
+        let says_who = ["lead's", "task from lead", "the lead hands", "lead asks", "ask lead to", "lead, who", "nobody assigns", "the only tasks"];
         for role in BUILT_INS {
             for line in role.charter.iter().chain([&role.summary]) {
                 let lower = line.to_lowercase();

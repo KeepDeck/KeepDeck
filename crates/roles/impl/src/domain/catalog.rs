@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn the_shipped_catalog_has_the_fingerprint_it_had() {
         let shipped = Fingerprint::of(&merge(&BTreeMap::new()).roles);
-        assert_eq!(shipped.as_str(), "5fb944064be9aa1fe65269d4c9d765907158d9b450e06f8d7ddccf7fc7e3ecdd");
+        assert_eq!(shipped.as_str(), "0afe93641115dbc755f2dae10ad262fcd4e3e980f83fbfc0888d19c14b81ce5a");
     }
 
     #[test]
