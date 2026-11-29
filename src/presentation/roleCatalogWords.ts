@@ -6,6 +6,7 @@
  * fail the same check read the same. The person reading them is the one who
  * can fix the file.
  */
+import { listed } from "../domain/mail/teamPlan";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
@@ -44,25 +45,20 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   manageBoard: "runs the team's board",
 };
 
-/** Each power as what a refused holder was asking to do — "that takes the
- * power to …" — every power, since the type demands each. */
-const POWER_ACTS: Record<Capability, string> = {
-  assignWork: "hand out work",
-  manageRoster: "change the roles on its team",
-  createRoles: "make roles",
-  spawnAgents: "start agents",
-  manageBoard: "run the team's board",
-};
-
-/** Why a holder's powers did not reach what it asked — the one answer of
+/** Why an agent's powers did not reach what it asked — the one answer of
  * every judge that bounds it by them: making a role, starting an agent,
- * changing a member's role. Says what to drop when it asked for too much. */
+ * changing a member's role. A person is never bounded by a power, so these
+ * speak to an agent. Each power is said as the role that grants it, in
+ * the words a file's hint uses; too much asked names what to drop. */
 export function powerRefusalWords(refusal: PowerRefusal): string {
   switch (refusal.kind) {
     case "mayNot":
-      return `that takes the power to ${POWER_ACTS[refusal.power]}, which your role does not grant`;
+      return `that takes a role that ${CAPABILITY_WORDS[refusal.power]}, and yours does not`;
     case "beyondOwn":
-      return `that would hand on more than your own role grants — the power to ${refusal.excess.map((power) => POWER_ACTS[power]).join(", and to ")}`;
+      return `that would hand on more than your own role grants — a role that ${listed(
+        refusal.excess.map((power) => CAPABILITY_WORDS[power]),
+        "and",
+      )}`;
   }
 }
 

@@ -3,7 +3,7 @@ import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
-import { idProblemWords, powerRefusalWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
+import { CAPABILITY_WORDS, idProblemWords, powerRefusalWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
 
 const FAULTS: Fault[] = [
   { kind: "unparsed", code: "notText" },
@@ -80,12 +80,16 @@ describe("roleCatalogWords", () => {
   });
 
   it("says a power the asker's role does not grant by name, and what to drop when it asked for more than its own", () => {
-    expect(powerRefusalWords({ kind: "mayNot", power: "createRoles" })).toBe("that takes the power to make roles, which your role does not grant");
-    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["spawnAgents", "manageBoard"] })).toBe(
-      "that would hand on more than your own role grants — the power to start agents, and to run the team's board",
+    expect(powerRefusalWords({ kind: "mayNot", power: "createRoles" })).toBe("that takes a role that makes new roles, and yours does not");
+    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["spawnAgents"] })).toBe(
+      "that would hand on more than your own role grants — a role that starts agents onto a team",
     );
-    // Every power has its words.
+    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["assignWork", "spawnAgents", "manageBoard"] })).toBe(
+      "that would hand on more than your own role grants — a role that hands out work as mail tasks, starts agents onto a team and runs the team's board",
+    );
+    // Every power is said as a file's hint says it: one table of words.
     const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    for (const power of every) expect(powerRefusalWords({ kind: "mayNot", power })).toContain(CAPABILITY_WORDS[power]);
     expect(new Set(every.map((power) => powerRefusalWords({ kind: "mayNot", power }))).size).toBe(every.length);
     expect(roleRefusalWords({ kind: "power", code: { kind: "mayNot", power: "createRoles" } })).toBe(powerRefusalWords({ kind: "mayNot", power: "createRoles" }));
   });
