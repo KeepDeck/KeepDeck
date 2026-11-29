@@ -327,14 +327,20 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   };
 }
 
-/** The revision and floor a NEWER revision wrote the document at: its own,
- * for a document that revision wrote; the ones a save of this build kept,
- * while the revision they name is above this build's; else none. */
+/** The revision and floor a NEWER revision wrote the document at — the
+ * highest revision it has been under, so a floor set further up the line
+ * survives the builds between: for a document a newer revision wrote, the
+ * larger of its revision and the one it kept, under its own floor, which
+ * holds both; else the pair a save kept, while the revision it names is
+ * above this build's; else none. */
 function newerOf(raw: Record<string, unknown>): { version: number; floor: number } | null {
-  if (typeof raw.version === "number" && raw.version > DECK_STATE_VERSION) return { version: raw.version, floor: floorOf(raw, raw.version) };
-  const kept = raw.newer;
-  if (!isJsonRecord(kept) || typeof kept.version !== "number" || kept.version <= DECK_STATE_VERSION) return null;
-  return typeof kept.minVersion === "number" ? { version: kept.version, floor: kept.minVersion } : null;
+  const kept = isJsonRecord(raw.newer) && typeof raw.newer.version === "number" && typeof raw.newer.minVersion === "number"
+    ? { version: raw.newer.version, floor: raw.newer.minVersion }
+    : null;
+  if (typeof raw.version === "number" && raw.version > DECK_STATE_VERSION) {
+    return { version: Math.max(raw.version, kept?.version ?? raw.version), floor: floorOf(raw, raw.version) };
+  }
+  return kept !== null && kept.version > DECK_STATE_VERSION ? kept : null;
 }
 
 /** The top-level keys this build owns; everything else is a doc extra. */

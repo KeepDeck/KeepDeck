@@ -594,6 +594,10 @@ describe("team membership across a restart", () => {
     const second = okDeck(saved);
     expect(second.newer).toEqual({ version: later, floor: DECK_ROLE_READER });
     expect(JSON.parse(serializeDeck(second.state, second.docExtras, second.newer))).toMatchObject({ minVersion: DECK_ROLE_READER, newer: { version: later } });
+    // A newer document that itself kept a pair from further up the line
+    // names the highest revision it has been under.
+    const relayed = okDeck(JSON.stringify({ ...base, version: later, minVersion: DECK_ROLE_READER, newer: { version: later + 20, minVersion: DECK_ROLE_READER } }));
+    expect(relayed.newer).toEqual({ version: later + 20, floor: DECK_ROLE_READER });
     // Its own: a v16 file at floor 16 with no role beside an address left
     // goes back to 15 — the floor said what it held, not a requirement; and
     // a kept pair naming a revision this build knows is dropped.
