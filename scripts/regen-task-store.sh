@@ -10,7 +10,12 @@
 #   - src/ipc/generated/shell/*.ts and src/ipc/generated/artifacts/*.ts,
 #     the TS side of the answers the app shell's own doors give (ts-rs, run
 #     by the app crate's export tests) — the root claim's refusal, which the
-#     task board's toggle words too, and the artifacts' toggle.
+#     task board's toggle words too, and the artifacts' toggle;
+#   - src/ipc/generated/roles/*.ts, the role catalog's wire (ts-rs, run by
+#     the roles crate's export tests) and the shipped catalog the page's
+#     tests read (catalogExamples.ts). Cleared first, so a type renamed or
+#     removed leaves no file behind; kept as ts-rs writes them, as a plain
+#     test run writes them too (.gitattributes).
 # All are committed. CI runs this and fails when the tree changes.
 # Needs diesel_cli 2.3.13 (CI pins it):
 #   cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
@@ -30,16 +35,17 @@ db="$(mktemp -d)/schema.db"
   diesel print-schema --database-url "$db" > src/infrastructure/store/schema.rs
 )
 generated="$root/src/ipc/generated"
-rm -rf "$generated/tasks" "$generated/shell" "$generated/artifacts"
+rm -rf "$generated/tasks" "$generated/shell" "$generated/artifacts" "$generated/roles"
 (cd "$root" && cargo test -q -p keepdeck-tasks --lib -- export_bindings the_feed_s_examples_are_written_beside_the_exported_types the_ladder_is_written_beside_the_exported_types >/dev/null)
 (cd "$root" && cargo test -q -p keepdeck --lib -- export_bindings >/dev/null)
+(cd "$root" && cargo test -q -p keepdeck-roles --lib -- export_bindings the_shipped_catalog_is_written_beside_the_exported_types >/dev/null)
 written=("$generated/tasks/"*.ts "$generated/shell/"*.ts "$generated/artifacts/"*.ts)
 # ts-rs leaves a space at the end of some lines; the repo's diff check
 # refuses trailing whitespace, so the generated files are trimmed.
 perl -pi -e 's/[ \t]+$//' "${written[@]}"
 # Every integer crosses IPC as a JS number: an i64 left without
 # #[ts(type = "number")] would generate `bigint` and lie about the wire.
-if grep -l "bigint" "${written[@]}"; then
+if grep -l "bigint" "${written[@]}" "$generated/roles/"*.ts; then
   echo "error: a generated type says bigint — mark the field #[ts(type = \"number\")]" >&2
   exit 1
 fi
