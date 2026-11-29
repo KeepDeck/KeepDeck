@@ -1,6 +1,6 @@
 import type { ArgSpec, CommandArgs, RawArgs } from "./args";
 import { checkedArgs, validateArgs } from "./args";
-import { errorMessage, isCommandId } from "@keepdeck/plugin-api";
+import { errorMessage, isCommandId, type CommandError, type CommandInfo, type CommandResult } from "@keepdeck/plugin-api";
 
 /**
  * The command registry — the deck's single point of command execution.
@@ -32,14 +32,10 @@ export interface CommandSpec {
   plugin?: string;
 }
 
-/** A command as invokers see it — the spec minus its handler. */
-export interface CommandInfo {
-  id: string;
-  title: string;
-  args: ArgSpec[];
-  /** The plugin that registered it; absent for the deck's own. */
-  plugin?: string;
-}
+/** A command as invokers see it — the spec minus its handler; its result
+ * and its errors. Declared once, in the plugin contract, which every
+ * invoker — a plugin, the MCP projection — reads them by. */
+export type { CommandError, CommandInfo, CommandResult };
 
 /** Who asked. Journaled with every call — the voice history reads it, and
  * an audit trail needs it verbatim. A `plugin` asks on the person's
@@ -62,15 +58,6 @@ export type CommandSource =
        * closed. */
       pane: { id: string; workspaceId: string; label: string };
     };
-
-export type CommandError =
-  | { code: "unknown-command"; message: string }
-  | { code: "invalid-args"; message: string }
-  | { code: "failed"; message: string };
-
-export type CommandResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: CommandError };
 
 export interface JournalEntry {
   seq: number;

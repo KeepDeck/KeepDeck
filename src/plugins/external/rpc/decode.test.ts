@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ARM_CAPS, readManifest } from "@keepdeck/plugin-api";
+import { ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
 import {
   decodeAgentHistoryCall,
   isGitBlobAnswer,
@@ -18,6 +18,7 @@ import {
   decodeSessionEvent,
   decodeSpawnOptions,
   decodeReadFileOptions,
+  isCommandResult,
   isHttpAnswer,
   isRpcAnswer,
 } from "./decode";
@@ -178,6 +179,13 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       .toThrow("malformed command list[0].args[1]: expected an object");
     expect(() => decodeCommandInfos([{ ...command, args: "text" }], "command list"))
       .toThrow("malformed command list[0].args: expected an array");
+  });
+
+  it("reads a command's result by the contract's own codes, and no other", () => {
+    expect(isCommandResult({ ok: true, value: null })).toBe(true);
+    for (const code of COMMAND_ERROR_CODES) expect(isCommandResult({ ok: false, error: { code, message: "m" } }), code).toBe(true);
+    expect(isCommandResult({ ok: false, error: { code: "forbidden", message: "m" } })).toBe(false);
+    expect(isCommandResult({ ok: false, error: { code: "failed" } })).toBe(false);
   });
 
   const spawn = {

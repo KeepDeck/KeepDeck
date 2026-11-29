@@ -14,7 +14,11 @@ import type { Disposable } from "./disposable.ts";
  * capability whose patterns cover them; a plugin's own commands are always
  * executable by it.
  */
-export type CommandArgType = "string" | "boolean" | "number";
+/** The primitive types an argument takes — the list a decoder checks a
+ * declaration against, and the type below. */
+export const COMMAND_ARG_TYPES = ["string", "boolean", "number"] as const;
+
+export type CommandArgType = (typeof COMMAND_ARG_TYPES)[number];
 
 /** One declared argument — flat primitives only, exactly what the registry
  * validates a call against and what an external tool schema is built from. */
@@ -32,10 +36,20 @@ export interface CommandInfo {
   id: string;
   title: string;
   args: CommandArgSpec[];
+  /** The plugin that registered it, by id; absent for the deck's own. A
+   * plugin's command acts for the person, and no agent is offered it. */
+  plugin?: string;
 }
 
+/** Why a command did not run, or ran and failed: no command of that id;
+ * arguments its declaration does not take; a plugin's call its manifest
+ * does not cover (`not-permitted`, the plugin's door's own refusal); or
+ * the command itself failed. The list a decoder reads a result against,
+ * and the type below. */
+export const COMMAND_ERROR_CODES = ["unknown-command", "invalid-args", "not-permitted", "failed"] as const;
+
 export interface CommandError {
-  code: "unknown-command" | "invalid-args" | "not-permitted" | "failed";
+  code: (typeof COMMAND_ERROR_CODES)[number];
   message: string;
 }
 

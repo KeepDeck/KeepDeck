@@ -113,15 +113,17 @@ export {
   reportedLimits,
   tailWatches,
 } from "./usage.ts";
-export type {
-  CommandArgSpec,
-  CommandArgType,
-  CommandArgs,
-  CommandError,
-  CommandInfo,
-  CommandResult,
-  PluginCommandSpec,
-  PluginCommands,
+export {
+  COMMAND_ARG_TYPES,
+  COMMAND_ERROR_CODES,
+  type CommandArgSpec,
+  type CommandArgType,
+  type CommandArgs,
+  type CommandError,
+  type CommandInfo,
+  type CommandResult,
+  type PluginCommandSpec,
+  type PluginCommands,
 } from "./commands.ts";
 export { errorMessage, parseInstant, sha256Hex, shellQuote } from "./authoring.ts";
 export { launchPlans, yoloFloor, yoloSwitch, type ForkLaunch, type LaunchAdapter, type ResumeLaunch } from "./launchPlans.ts";
