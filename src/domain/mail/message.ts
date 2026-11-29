@@ -142,8 +142,8 @@ export function senderOf(source: CommandSource): MailCaller | null {
 /**
  * What a receiver puts in `to` to answer this sender.
  *
- * The ROLE, because a receiver answers to whatever it is shown and only a
- * role is an address. A pane title is not one: shown a title, an agent sent
+ * The ADDRESS, because a receiver answers to whatever it is shown and only
+ * an address reaches. A pane title is not one: shown a title, an agent sent
  * to the title and was refused.
  *
  * The third candidate — `paneId` — is deliberately NOT this. It always
@@ -152,8 +152,8 @@ export function senderOf(source: CommandSource): MailCaller | null {
  * inherited it, while a stale role or title comes back as a refusal. Naming
  * the wrong pane is worse than naming none.
  *
- * Read RELATIVE to the receiver, because a role is an address inside one
- * team: a teammate is shown the bare role, and a receiver on another team
+ * Read RELATIVE to the receiver, because an address is one member inside
+ * one team: a teammate is shown the bare address, and a receiver on another team
  * is shown `role@<team id>`, the form the resolver reads across teams.
  * Shown the bare role, a receiver on another team answered "lead" and
  * reached its own lead; shown the team's NAME, a reply broke the moment

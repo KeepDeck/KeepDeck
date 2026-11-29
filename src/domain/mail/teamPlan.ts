@@ -55,9 +55,10 @@ function boardLine(seat: TeamSeat, mates: readonly TeamSeat[]): string {
  * becomes true, it is a fact the agent carries for the rest of the session
  * — untold, the feature exists and nobody uses it.
  *
- * Roles, not pane ids or titles: the role IS the address, it is the only
- * name that stays put, and it is the thing the receiver will type back. It
- * is also, now, the only thing that says what a member is FOR — the charter
+ * Addresses, not pane ids or titles: the address is the only name that
+ * stays put, and it is the thing the receiver will type back — never a
+ * role's name, which for a role at a built-in's pseudonym reaches nobody.
+ * The role on it is, now, the only thing that says what a member is FOR — the charter
  * for the holder, the summary for everyone else. A briefing without those
  * produced a team that could address each other and had no idea who was
  * running it: the lead said "in charge is not quite the word".

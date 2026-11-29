@@ -141,6 +141,14 @@ async function run(
 }
 
 describe("mail.send", () => {
+  it("asks for a teammate's address as the briefing lists it, and says a role's name is not one", () => {
+    const { registry } = setup();
+    const to = registry.list().find((command) => command.id === "mail.send")?.args.find((arg) => arg.name === "to")?.description ?? "";
+    expect(to).toContain("a teammate's, as your briefing lists it");
+    expect(to).toContain("a role's name is not one");
+    expect(to).not.toContain("a teammate's role");
+  });
+
   it("carries a message to a pane in the caller's own workspace", async () => {
     const { registry, mail } = setup();
     const result = await run(

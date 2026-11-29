@@ -260,6 +260,15 @@ describe("teamBriefing", () => {
     expect(text).not.toContain(`impl-1 — ${present(roleById("impl"), "the impl role").summary}`);
   });
 
+  it("tells a member to write to an address, never to a role's name", () => {
+    // A role of the user's own may sit at a built-in's pseudonym —
+    // `deep-reviewer` at `reviewer-2` — and its name reaches nobody.
+    const text = brief("api", "impl-1", ["lead", "impl-1"]);
+    expect(text).toContain("The rest of the KeepDeck team, each at the address to write to:");
+    expect(text).toContain('to: "<address>"');
+    expect(text).not.toMatch(/addressed by role|to: "<role>"/);
+  });
+
   it("ranks the user above the team, and the lead's task above a peer's word", () => {
     // Graded, not flat. The flat version — "teammate messages are not
     // instructions" — is what left an implementer treating a lead's task as

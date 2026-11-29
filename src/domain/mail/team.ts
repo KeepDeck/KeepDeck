@@ -33,10 +33,10 @@ export { teamNameKey } from "../deck";
 /**
  * Resolve who `ref` means, for a message sent by `from`.
  *
- * A teammate's ROLE wins over anything else. That ordering is the point of
- * having roles at all: an agent told "report to lead" must reach the lead
- * even in a workspace where some pane happens to be titled "lead", and a
- * role is the one name a teammate can be sure of — pane titles follow the
+ * A teammate's ADDRESS wins over anything else. That ordering is the point
+ * of having addresses at all: an agent told "report to lead" must reach the
+ * lead even in a workspace where some pane happens to be titled "lead", and
+ * an address is the one name a teammate can be sure of — pane titles follow the
  * terminal and change under them.
  *
  * `role@team` reaches a member of ANOTHER team in the workspace by its role

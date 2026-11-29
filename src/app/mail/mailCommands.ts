@@ -221,7 +221,7 @@ export function registerMailCommands(
         // so the team rides along for a receiver on another one.
         const standing = teamOf(workspace, pane);
         const speaking: MailSender = { ...from, role: standing.role, team: { id: standing.id } };
-        // A teammate's ROLE outranks every other way to name a pane — see
+        // A teammate's ADDRESS outranks every other way to name a pane — see
         // `resolveMailTarget`.
         const resolved = resolveMailRecipient(
           deps.workspaces(),
