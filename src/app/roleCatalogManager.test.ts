@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { configureRoleCatalog, roleById, teamRoles } from "../domain/mail";
+import { configureRoleCatalog, headAddress, roleById, teamRoles } from "../domain/mail";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
@@ -59,6 +59,9 @@ describe("createRoleCatalogManager", () => {
     expect(teamRoles()).toBe(withDocs.roles);
     expect(manager.get()).toBe(withDocs);
     expect(moved).toHaveBeenCalledTimes(2);
+    // The head's address it came with, as Rust says it — never spelled here.
+    tell({ ...withDocs, head: "top" });
+    expect(headAddress()).toBe("top");
   });
 
   it("subscribes once, and clears the page's old baseline once", async () => {

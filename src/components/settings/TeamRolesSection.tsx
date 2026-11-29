@@ -4,7 +4,8 @@ import { leadRole, peerRole } from "../../domain/mail";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
-import { roleEditorView, teamRolesView } from "../../presentation/teamRolesView";
+import { roleEditorView, STANDING_OPTIONS, teamRolesView } from "../../presentation/teamRolesView";
+import type { OwnStanding } from "../../ipc/generated/roles/OwnStanding";
 
 import { noAutoCorrect } from "../../ui/inputProps";
 import { HintList } from "./HintList";
@@ -19,7 +20,7 @@ interface RoleDraft {
   summary: string;
   charter: string;
   repeatable: boolean;
-  standing: "reports" | "peer";
+  standing: OwnStanding;
 }
 
 type Selection = { kind: "edit"; id: string } | { kind: "create" };
@@ -30,7 +31,7 @@ const draftOf = (role: Role): RoleDraft => ({
   summary: role.summary,
   charter: role.charter.join("\n"),
   repeatable: role.repeatable,
-  standing: role.standing === "peer" ? "peer" : "reports",
+  standing: role.standing,
 });
 
 const FRESH: RoleDraft = {
@@ -261,10 +262,7 @@ export function TeamRolesSection() {
               <span className="form__label">Standing</span>
               <Segmented
                 ariaLabel="Standing"
-                options={[
-                  { value: "reports" as const, label: "Works under the lead" },
-                  { value: "peer" as const, label: "A peer — flat teams only" },
-                ]}
+                options={STANDING_OPTIONS}
                 value={draft.standing}
                 disabled={!creating}
                 onChange={(standing) => edit({ standing })}

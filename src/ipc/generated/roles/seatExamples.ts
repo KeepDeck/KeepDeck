@@ -111,6 +111,19 @@ export const seatCatalog: Role[] = [
     "stored": false
   },
   {
+    "id": "chief",
+    "label": "Chief",
+    "summary": "runs it",
+    "charter": [
+      "You RUN it."
+    ],
+    "repeatable": false,
+    "standing": "leads",
+    "grants": [],
+    "origin": "own",
+    "stored": true
+  },
+  {
     "id": "docs-tools",
     "label": "Docs",
     "summary": "writes",
@@ -132,19 +145,6 @@ export const seatCatalog: Role[] = [
     ],
     "repeatable": false,
     "standing": "reports",
-    "grants": [],
-    "origin": "own",
-    "stored": true
-  },
-  {
-    "id": "chief",
-    "label": "Chief",
-    "summary": "runs it",
-    "charter": [
-      "You RUN it."
-    ],
-    "repeatable": false,
-    "standing": "leads",
     "grants": [],
     "origin": "own",
     "stored": true

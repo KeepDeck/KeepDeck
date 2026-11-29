@@ -149,8 +149,3 @@ export function roleOfSeat(seat: TeamSeat): { role: TeamRole } | null {
   if (seat.roleId !== null && !head) return null;
   return { role };
 }
-
-/** The role an address names on its own — a seat with no role beside it. */
-export function parseRoleAddress(address: string): { role: TeamRole } | null {
-  return roleOfSeat({ address, roleId: null });
-}

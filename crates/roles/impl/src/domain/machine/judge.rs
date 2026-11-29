@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
-use crate::domain::catalog::{merge, own_role};
+use crate::domain::catalog::{merge, own_role, shape_fault};
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{Capability, Grants, RoleTexts, Shape};
@@ -43,6 +43,9 @@ pub enum Refusal {
     OtherSpelling { file: String },
     /// A built-in is edited in its texts only: what it IS stays the deck's.
     BuiltInShape,
+    /// A role that leads, asked to be repeatable: a team has one head, at
+    /// the head's address.
+    RepeatableHead,
     BadTexts(TextProblem),
     /// The folder did not take the write, and why.
     WriteFailed { fault: FolderFault },
@@ -176,9 +179,13 @@ fn granted(entries: &BTreeMap<String, Entry>, seat: &Seat) -> Grants {
     seat_role(&merge(entries).roles, seat).map(|role| role.grants.clone()).unwrap_or_default()
 }
 
-/// The file of `id` with `texts`, tidied as a file is read — or why they
-/// cannot brief anyone.
+/// The file of `id` with `texts`, tidied as a file is read — or why it
+/// could not be read back: a shape no role can have, or texts that cannot
+/// brief anyone, in the order a file is read.
 fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
+    if shape.and_then(|shape| shape_fault(shape.standing, shape.repeatable)).is_some() {
+        return Verdict::Answer(Err(Refusal::RepeatableHead));
+    }
     let texts = texts.tidied();
     match texts_problem(&texts) {
         Some(problem) => Verdict::Answer(Err(Refusal::BadTexts(problem))),

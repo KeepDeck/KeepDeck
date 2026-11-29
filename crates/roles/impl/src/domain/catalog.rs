@@ -21,7 +21,7 @@ use ts_rs::TS;
 use super::builtin::{built_in, BUILT_INS};
 use super::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use super::file::{Entry, Field, FolderFault, Unparsed};
-use super::role::{Capability, Origin, Role, RoleTexts, Shape, Standing};
+use super::role::{Capability, Origin, OwnStanding, Role, RoleTexts, Shape, Standing};
 
 /// The catalog the files make: the built-ins in their order, edited where a
 /// file names them, then the roles of the user's own by id — the order the
@@ -67,9 +67,11 @@ pub enum Fault {
     BadId(IdProblem),
     /// `repeatable` is not true or false.
     BadRepeatable,
-    /// `standing` is not "reports" or "peer": a team's lead stays the
-    /// built-in one.
+    /// `standing` is not "leads", "reports" or "peer".
     BadStanding,
+    /// A role that leads, said to be repeatable: a team has one head, at
+    /// the head's address.
+    RepeatableHead,
     /// `grants` is not a list of the powers' names.
     BadGrants,
     BadTexts(TextProblem),
@@ -83,8 +85,9 @@ pub struct OwnRole {
 }
 
 /// What the file under `id` — an id no built-in has — makes, or why it
-/// makes nothing. Absent fields read as [`Shape::DEFAULT`]: a file written
-/// before there were grants grants nothing.
+/// makes nothing. Absent fields read as [`Shape::DEFAULT`] — a file written
+/// before there were grants grants nothing — but for a role that leads,
+/// which is held once whatever a file leaves out.
 pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
     if let Some(problem) = id_problem(id) {
         return Err(Fault::BadId(problem));
@@ -93,16 +96,19 @@ pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
         Entry::Unparsed(why) => return Err(Fault::Unparsed(*why)),
         Entry::Record(record) => record,
     };
-    let repeatable = match record.repeatable {
-        Field::Absent => Shape::DEFAULT.repeatable,
-        Field::Valid(repeatable) => repeatable,
-        Field::Invalid => return Err(Fault::BadRepeatable),
-    };
     let standing = match record.standing {
         Field::Absent => Shape::DEFAULT.standing,
         Field::Valid(standing) => standing,
         Field::Invalid => return Err(Fault::BadStanding),
     };
+    let repeatable = match record.repeatable {
+        Field::Absent => standing != OwnStanding::Leads && Shape::DEFAULT.repeatable,
+        Field::Valid(repeatable) => repeatable,
+        Field::Invalid => return Err(Fault::BadRepeatable),
+    };
+    if let Some(fault) = shape_fault(standing, repeatable) {
+        return Err(fault);
+    }
     let grants = match &record.grants {
         Field::Absent => Shape::DEFAULT.grants,
         Field::Valid(grants) => grants.clone(),
@@ -112,6 +118,13 @@ pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
         return Err(Fault::BadTexts(problem));
     }
     Ok(OwnRole { texts: record.texts.clone(), shape: Shape { repeatable, standing, grants } })
+}
+
+/// Why a role of `standing` and `repeatable` cannot be, or none when it can:
+/// a role that leads is held once — a team has one head. Asked of a file
+/// and of a write alike.
+pub fn shape_fault(standing: OwnStanding, repeatable: bool) -> Option<Fault> {
+    (standing == OwnStanding::Leads && repeatable).then_some(Fault::RepeatableHead)
 }
 
 /// The catalog `entries` make, keyed by the id each file's name carries.
@@ -297,12 +310,25 @@ mod tests {
     }
 
     #[test]
+    fn a_role_of_one_s_own_may_lead_and_is_then_held_once() {
+        // Whatever the file leaves out: a team has one head.
+        let catalog = merge(&entries(&[("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads"}"#)]));
+        let chief = role(&catalog, "chief");
+        assert_eq!((chief.repeatable, chief.standing, chief.origin), (false, Standing::Leads, Origin::Own));
+        assert_eq!(catalog.problems, []);
+        assert_eq!(shape_fault(OwnStanding::Leads, true), Some(Fault::RepeatableHead));
+        assert_eq!(shape_fault(OwnStanding::Reports, true), None);
+        assert_eq!(shape_fault(OwnStanding::Leads, false), None);
+    }
+
+    #[test]
     fn a_file_of_one_s_own_that_briefs_nobody_is_left_out_and_says_why() {
         let catalog = merge(&entries(&[
             ("Docs", DOCS),
             ("blob", "[1]"),
             ("flag", r#"{"label":"F","summary":"s","charter":["c"],"repeatable":"yes"}"#),
-            ("boss", r#"{"label":"B","summary":"s","charter":["c"],"standing":"leads"}"#),
+            ("boss", r#"{"label":"B","summary":"s","charter":["c"],"standing":"boss"}"#),
+            ("many", r#"{"label":"M","summary":"s","charter":["c"],"standing":"leads","repeatable":true}"#),
             ("mute", r#"{"label":"M","summary":"s","charter":[]}"#),
         ]));
         assert_eq!(catalog.roles.len(), BUILT_INS.len(), "{:?}", catalog.roles);
@@ -313,6 +339,7 @@ mod tests {
                 unreadable("blob", Fault::Unparsed(Unparsed::NotObject)),
                 unreadable("boss", Fault::BadStanding),
                 unreadable("flag", Fault::BadRepeatable),
+                unreadable("many", Fault::RepeatableHead),
                 unreadable("mute", Fault::BadTexts(TextProblem::BlankCharter)),
             ]
         );

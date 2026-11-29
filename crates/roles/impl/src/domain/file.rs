@@ -69,7 +69,7 @@ pub struct Record {
 pub enum Field<T> {
     Absent,
     Valid(T),
-    /// Present, and not a value the field takes — `"standing": "leads"`
+    /// Present, and not a value the field takes — `"standing": "boss"`
     /// among them.
     Invalid,
 }
@@ -92,6 +92,7 @@ pub fn read_entry(bytes: &[u8]) -> Entry {
     };
     let standing = match fields.get("standing").map(Value::as_str) {
         None => Field::Absent,
+        Some(Some("leads")) => Field::Valid(OwnStanding::Leads),
         Some(Some("reports")) => Field::Valid(OwnStanding::Reports),
         Some(Some("peer")) => Field::Valid(OwnStanding::Peer),
         Some(_) => Field::Invalid,
@@ -140,6 +141,7 @@ pub fn content_of(texts: &RoleTexts, shape: Option<&Shape>) -> String {
         charter: &texts.charter,
         repeatable: shape.map(|shape| shape.repeatable),
         standing: shape.map(|shape| match shape.standing {
+            OwnStanding::Leads => "leads",
             OwnStanding::Reports => "reports",
             OwnStanding::Peer => "peer",
         }),
@@ -185,7 +187,8 @@ mod tests {
         let set = record(r#"{"repeatable":false,"standing":"peer"}"#);
         assert_eq!((set.repeatable, set.standing), (Field::Valid(false), Field::Valid(OwnStanding::Peer)));
         assert_eq!(record(r#"{"standing":"reports"}"#).standing, Field::Valid(OwnStanding::Reports));
-        let wrong = record(r#"{"repeatable":null,"standing":"leads"}"#);
+        assert_eq!(record(r#"{"standing":"leads"}"#).standing, Field::Valid(OwnStanding::Leads), "a head of one's own");
+        let wrong = record(r#"{"repeatable":null,"standing":"boss"}"#);
         assert_eq!((wrong.repeatable, wrong.standing), (Field::Invalid, Field::Invalid));
         assert_eq!(record(r#"{"repeatable":"yes","standing":1}"#).standing, Field::Invalid);
     }

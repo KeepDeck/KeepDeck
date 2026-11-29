@@ -127,6 +127,8 @@ mod tests {
         let catalog = state.catalog().unwrap();
         assert_eq!(snapshot.fingerprint, Fingerprint::of(&catalog.roles), "named by its roles");
         assert_eq!(snapshot.open_to_new, open_to(&catalog.roles, &[]));
+        assert_eq!(snapshot.head, HEAD, "the head's address, as the grammar says it");
+        assert_eq!(RoleCatalog::stopped(None).head, HEAD);
         assert_eq!((snapshot.roles, snapshot.problems), (catalog.roles, catalog.problems));
         assert!(snapshot.writable);
         assert_eq!(snapshot.brief_owed.then_some(snapshot.fingerprint), state.rebrief());
@@ -197,7 +199,9 @@ mod tests {
         assert_eq!((shape.standing, shape.grants), (OwnStanding::Peer, [Capability::ManageBoard].into_iter().collect()));
         let edit: ChangeForm = serde_json::from_str(r#"{"kind":"edit","id":"lead","label":"L","summary":"s","charter":"c","shape":null}"#).unwrap();
         assert!(matches!(edit, ChangeForm::Edit { shape: None, .. }));
-        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"leads","grants":[]}}"#).is_err(), "a role of one's own never leads");
+        let head: ChangeForm = serde_json::from_str(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":false,"standing":"leads","grants":[]}}"#).unwrap();
+        assert!(matches!(head, ChangeForm::Create { shape: Shape { standing: OwnStanding::Leads, .. }, .. }), "a head of one's own");
+        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":false,"standing":"boss","grants":[]}}"#).is_err(), "no other standing");
         assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"peer"}}"#).is_err(), "the page says what a role grants, none included");
     }
 

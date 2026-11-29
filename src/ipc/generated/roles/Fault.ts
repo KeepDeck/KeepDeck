@@ -6,4 +6,4 @@ import type { Unparsed } from "./Unparsed";
 /**
  * Why a file briefs nobody.
  */
-export type Fault = { "kind": "unparsed", "code": Unparsed } | { "kind": "badId", "code": IdProblem } | { "kind": "badRepeatable" } | { "kind": "badStanding" } | { "kind": "badGrants" } | { "kind": "badTexts", "code": TextProblem };
+export type Fault = { "kind": "unparsed", "code": Unparsed } | { "kind": "badId", "code": IdProblem } | { "kind": "badRepeatable" } | { "kind": "badStanding" } | { "kind": "repeatableHead" } | { "kind": "badGrants" } | { "kind": "badTexts", "code": TextProblem };

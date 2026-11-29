@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAIL_LIMITS, type MailSender } from "../../domain/mail";
+import { configureRoleCatalog, headAddress, leadRole, MAIL_LIMITS, teamRoles, type MailSender } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { createMailManager } from "./mailManager";
 
@@ -112,6 +112,23 @@ function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<str
 }
 
 describe("createMailManager", () => {
+  it("judges a task by the role beside the sender's address: a head of its own role hands one out, one whose role was lost does not", () => {
+    // The gate is handed the whole seat: both senders are at the head's
+    // address, and only the role beside it tells them apart.
+    const shipped = teamRoles();
+    configureRoleCatalog([...shipped, { ...leadRole(), id: "chief", label: "Chief" }], headAddress());
+    try {
+      const h = harness();
+      expect(h.manager.send({ roleId: "chief", from: A, toPaneId: B.paneId, kind: "task", body: "take it" }).ok).toBe(true);
+      expect(h.manager.send({ roleId: "gone", from: A, toPaneId: B.paneId, kind: "task", body: "take it" })).toEqual({
+        ok: false,
+        refusal: { kind: "not-yours-to-assign", sender: "unknown" },
+      });
+    } finally {
+      configureRoleCatalog(shipped, headAddress());
+    }
+  });
+
   it("wakes a pane that can take a nudge", () => {
     const h = harness();
     h.reports(B.paneId, done);

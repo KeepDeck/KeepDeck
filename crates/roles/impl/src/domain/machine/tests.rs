@@ -273,6 +273,18 @@ fn a_result_for_another_ask_or_another_step_changes_nothing() {
 }
 
 #[test]
+fn a_role_that_leads_is_made_and_kept_held_once_in_the_code_its_file_would_be_read_in() {
+    let head = Shape { repeatable: false, standing: OwnStanding::Leads, grants: Grants::NONE };
+    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "chief".into(), texts: texts("Chief"), shape: head.clone() }));
+    assert_eq!(written(&writing), Write::Put { id: "chief".into(), content: content_of(&texts("Chief"), Some(&head)) });
+    let many = Shape { repeatable: true, ..head.clone() };
+    refused(&known(&[]), Change::Create { id: "chief".into(), texts: texts("Chief"), shape: many.clone() }, Refusal::RepeatableHead);
+    refused(&known(&[own("chief", head)]), Change::Edit { id: "chief".into(), texts: texts("Chief"), shape: Some(many.clone()) }, Refusal::RepeatableHead);
+    // Before the texts, as a file is read: one that fails both says the shape.
+    refused(&known(&[]), Change::Create { id: "chief".into(), texts: texts(" "), shape: many }, Refusal::RepeatableHead);
+}
+
+#[test]
 fn an_edit_of_a_built_in_writes_its_texts_alone() {
     let state = known(&[]);
     let (writing, _) = step(&state, ask(R1, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }));

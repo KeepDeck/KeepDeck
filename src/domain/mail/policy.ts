@@ -497,12 +497,13 @@ function reportToSender(mail: Mail, id: string, at: number, body: string): Mail 
 /** Why a send was refused, carried as data so the command layer can render
  * it honestly. `not-yours-to-assign` says where the SENDER stands, because
  * the honest instruction differs: a working role is told to ask its lead,
- * a peer is told its team has nobody who assigns at all. Typed rather than
+ * a peer is told its team has nobody who assigns at all, and a seat whose
+ * role the catalog cannot place is told so. Typed rather than
  * prose: rendering for the calling agent is the command layer's job, the
  * same split `resumeRefusalText` already draws. */
 export type SendRefusal =
   | { kind: "self-addressed" }
-  | { kind: "not-yours-to-assign"; sender: "reports" | "peer" };
+  | { kind: "not-yours-to-assign"; sender: "reports" | "peer" | "unknown" };
 
 /**
  * Why this send is refused, or null when nothing stands in its way.
@@ -561,16 +562,15 @@ export function sendRefusal(
   // describe something: told-but-unenforced, it lasts until the first
   // agent decides it disagrees.
   if (kind === "task" && !seatLeads(seat)) {
-    // A peer is refused because its team is FLAT; anything else — a working
-    // role, or a role the catalog has since lost, the head's included — is
-    // refused toward its lead. The unknown role lands on the reports side
-    // deliberately: its standing cannot be read, and "ask the lead" at least
-    // names a next step, where "your team is flat" would assert a shape
-    // nobody checked.
+    // A peer is refused because its team is FLAT; a working role is
+    // refused toward its lead; a seat whose role the catalog cannot place —
+    // one since lost, the head's included — is told so, and sent to its
+    // user: "ask the lead" would send a head to ask itself, and "your team
+    // is flat" would assert a shape nobody checked.
     const standing = roleOfSeat(seat)?.role.standing;
     return {
       kind: "not-yours-to-assign",
-      sender: standing === "peer" ? "peer" : "reports",
+      sender: standing === undefined ? "unknown" : standing === "peer" ? "peer" : "reports",
     };
   }
   return null;

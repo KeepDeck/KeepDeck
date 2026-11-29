@@ -83,7 +83,9 @@ function faultWords(fault: Fault): string {
     case "badRepeatable":
       return "repeatable must be true or false";
     case "badStanding":
-      return 'standing can be "reports" or "peer" — a team\'s lead stays the built-in one';
+      return 'standing can be "leads", "reports" or "peer"';
+    case "repeatableHead":
+      return "a role that leads is held once — a team has one head — so it cannot be repeatable";
     case "badGrants":
       return `grants must be a list of these names: ${Object.entries(CAPABILITY_WORDS)
         .map(([name, does]) => `"${name}" (${does})`)
@@ -124,6 +126,8 @@ export function roleRefusalWords(refusal: Refusal): string {
       return `a file named "${refusal.code.file}" stands under another spelling of this id — delete it first, or the edit lands in that file and never applies`;
     case "builtInShape":
       return "a built-in role's standing, repeatability and grants are the deck's — an edit changes its texts";
+    case "repeatableHead":
+      return "a role that leads is held once — a team has one head — so it cannot be repeatable";
     case "badTexts":
       return textProblemWords(refusal.code);
     case "writeFailed":

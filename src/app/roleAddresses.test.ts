@@ -22,5 +22,9 @@ describe("the page's reading of a seat", () => {
 
   it("reads the head at the address the catalog it came with names", () => {
     expect(shipped.head).toBe(seatHead);
+    // Read off what the catalog said, never spelled on the page.
+    configureRoleCatalog(shipped.roles, "top");
+    expect(roleOfSeat({ address: "top", roleId: "lead" })?.role.id).toBe("lead");
+    expect(roleOfSeat({ address: "lead", roleId: null })).toBeNull();
   });
 });

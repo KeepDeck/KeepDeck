@@ -78,6 +78,24 @@ describe("the role catalog on the app", () => {
     expect((await rosterDoors.reassign(kept.slice(0, 2), seat("impl-01"), "reviewer")).verdict).toEqual({ kind: "admitted", seat: seat("reviewer-1") });
   });
 
+  it("makes a head of one's own, seats it at the head's address, and refuses one said to be repeatable", async () => {
+    const at = host();
+    const told = await subscribed(at);
+    const head = { repeatable: false, standing: "leads", grants: [] } as const satisfies Shape;
+    expect(await rolesChange({ kind: "create", id: "chief", label: "Chief", summary: "runs it", charter: "You RUN it.", shape: head })).toEqual({ kind: "done" });
+    await at.until("the page is told the head", () => roles(told()).includes("chief"));
+    expect(told().head).toBe("lead");
+    expect(told().openToNew).toContainEqual({ role: "chief", address: "lead" });
+    const seated = await rosterDoors.admit([], ["chief", "impl"]);
+    expect(seated.verdict).toEqual({ kind: "seated", seats: [{ address: "lead", roleId: "chief" }, { address: "impl-1", roleId: null }] });
+    const many = { ...head, repeatable: true };
+    expect(await rolesChange({ kind: "create", id: "boss", label: "Boss", summary: "s", charter: "c", shape: many })).toEqual({
+      kind: "refused",
+      refusal: { kind: "repeatableHead" },
+    });
+    expect(existsSync(join(at.home, "roles", "boss.json"))).toBe(false);
+  });
+
   it("refuses a change it would not make, and writes nothing", async () => {
     const at = host();
     await subscribed(at);

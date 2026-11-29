@@ -4,9 +4,19 @@
  * and what an open editor offers. Read off the catalog Rust tells the page —
  * nothing here judges a role.
  */
+import type { OwnStanding } from "../ipc/generated/roles/OwnStanding";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { roleProblemWords } from "./roleCatalogWords";
+
+/** Where a role of one's own may stand, as the editor offers it — every
+ * standing, so a head of one's own reads as one. Whether a shape can be is
+ * the catalog's to say when it is saved. */
+export const STANDING_OPTIONS: readonly { value: OwnStanding; label: string }[] = [
+  { value: "leads", label: "Heads the team — at the head's address, one per team" },
+  { value: "reports", label: "Works under the lead" },
+  { value: "peer", label: "A peer — flat teams only" },
+];
 
 export interface TeamRoleRow {
   role: Role;

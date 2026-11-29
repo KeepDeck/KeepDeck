@@ -6,4 +6,4 @@ import type { TextProblem } from "./TextProblem";
 /**
  * Why an ask was not done.
  */
-export type Refusal = { "kind": "folderUnreadable" } | { "kind": "badId", "code": IdProblem } | { "kind": "taken" } | { "kind": "noSuchRole" } | { "kind": "otherSpelling", "code": { file: string, } } | { "kind": "builtInShape" } | { "kind": "badTexts", "code": TextProblem } | { "kind": "writeFailed", "code": { fault: FolderFault, } } | { "kind": "mayNotCreate" } | { "kind": "beyondOwn" } | { "kind": "held" } | { "kind": "personOnly" };
+export type Refusal = { "kind": "folderUnreadable" } | { "kind": "badId", "code": IdProblem } | { "kind": "taken" } | { "kind": "noSuchRole" } | { "kind": "otherSpelling", "code": { file: string, } } | { "kind": "builtInShape" } | { "kind": "repeatableHead" } | { "kind": "badTexts", "code": TextProblem } | { "kind": "writeFailed", "code": { fault: FolderFault, } } | { "kind": "mayNotCreate" } | { "kind": "beyondOwn" } | { "kind": "held" } | { "kind": "personOnly" };

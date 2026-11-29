@@ -501,8 +501,13 @@ function refusalText(refusal: SendRefusal): string {
     case "not-yours-to-assign":
       // The honest next step differs by where the sender stands: a working
       // role has a lead to ask, a peer's team has nobody who assigns at all.
-      return refusal.sender === "peer"
-        ? "this team is flat: nobody assigns work here — say it as a question or a note"
-        : `only ${headAddress()} hands out work on a team — send a question or a note instead, or ask ${headAddress()} to assign it`;
+      switch (refusal.sender) {
+        case "peer":
+          return "this team is flat: nobody assigns work here — say it as a question or a note";
+        case "unknown":
+          return "your role is not one this deck knows any more, so no work is handed out from it — send a question or a note instead, and ask your user to give you a role";
+        case "reports":
+          return `only ${headAddress()} hands out work on a team — send a question or a note instead, or ask ${headAddress()} to assign it`;
+      }
   }
 }

@@ -79,12 +79,14 @@ pub enum Standing {
     Peer,
 }
 
-/// The standings a role of the user's own may take: a team's lead stays the
-/// built-in one.
+/// The standings a role of the user's own may take — every one: a role of
+/// one's own that leads holds the head's place, its address the head's,
+/// and is held once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "roles/")]
 pub enum OwnStanding {
+    Leads,
     Reports,
     Peer,
 }
@@ -92,6 +94,7 @@ pub enum OwnStanding {
 impl From<OwnStanding> for Standing {
     fn from(standing: OwnStanding) -> Standing {
         match standing {
+            OwnStanding::Leads => Standing::Leads,
             OwnStanding::Reports => Standing::Reports,
             OwnStanding::Peer => Standing::Peer,
         }

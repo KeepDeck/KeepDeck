@@ -400,26 +400,17 @@ mod tests {
     use super::*;
     use crate::domain::catalog::merge;
     use crate::domain::file::read_entry;
-    use crate::domain::role::{Grants, Origin, RoleTexts};
 
-    /// The built-ins; `docs-tools`, a repeatable working role whose id holds
-    /// a dash of its own; `scribe`, a working role held once; and `chief`, a
-    /// head of the user's own, built by hand while no file can make one.
+    /// The built-ins, and three roles of the user's own, from their files:
+    /// `docs-tools`, a repeatable working role whose id holds a dash of its
+    /// own; `scribe`, a working role held once; and `chief`, a head.
     fn roles() -> Vec<Role> {
-        let docs = r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#;
-        let scribe = r#"{"label":"Scribe","summary":"keeps notes","charter":["You NOTE."],"repeatable":false}"#;
-        let files = BTreeMap::from([("docs-tools".to_string(), read_entry(docs.as_bytes())), ("scribe".to_string(), read_entry(scribe.as_bytes()))]);
-        let mut roles = merge(&files).roles;
-        roles.push(Role {
-            id: "chief".into(),
-            texts: RoleTexts { label: "Chief".into(), summary: "runs it".into(), charter: vec!["You RUN it.".into()] },
-            repeatable: false,
-            standing: Standing::Leads,
-            grants: Grants::NONE,
-            origin: Origin::Own,
-            stored: true,
-        });
-        roles
+        let files = [
+            ("docs-tools", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#),
+            ("scribe", r#"{"label":"Scribe","summary":"keeps notes","charter":["You NOTE."],"repeatable":false}"#),
+            ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads"}"#),
+        ];
+        merge(&files.iter().map(|(id, json)| (id.to_string(), read_entry(json.as_bytes()))).collect::<BTreeMap<_, _>>()).roles
     }
 
     fn seats(list: &[&str]) -> Vec<Seat> {

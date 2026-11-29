@@ -380,7 +380,8 @@ describe("sendRefusal", () => {
     try {
       const head = { ...sender, role: "lead" };
       expect(sendRefusal(head, "chief", "pane-2", "task")).toBeNull();
-      expect(sendRefusal(head, "gone", "pane-2", "task")).toEqual({ kind: "not-yours-to-assign", sender: "reports" });
+      // Told its role is not known, not to ask the head — it is the head.
+      expect(sendRefusal(head, "gone", "pane-2", "task")).toEqual({ kind: "not-yours-to-assign", sender: "unknown" });
     } finally {
       configureRoleCatalog(shipped, headAddress());
     }
