@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Shape } from "../ipc/generated/roles/Shape";
 import { rolesChange, rolesPreview, rolesRebriefed, rolesSubscribe, rosterDoors } from "../ipc/roles";
@@ -138,13 +139,20 @@ describe("the role catalog on the app", () => {
     expect((await rolesPreview("Blob", reviewer)).verdict).toEqual({ kind: "refused", refusal: { kind: "taken" } });
     const preview = await rolesPreview(" Deep Reviewer ", reviewer);
     expect(preview.verdict).toEqual({ kind: "named", id: "deep-reviewer", pseudonym: { name: "reviewer", standing: "reports", repeatable: true } });
-    expect(preview.catalog).toBe(told().fingerprint);
+    // A pseudonym of its own crosses the door as well.
+    const own = { kind: "declares", standing: "peer", repeatable: false } as const;
+    expect((await rolesPreview("Zeta", own)).verdict).toEqual({ kind: "named", id: "zeta", pseudonym: { name: "zeta", standing: "peer", repeatable: false } });
 
     const made = await rolesChange({ kind: "create", label: " Deep Reviewer ", summary: "reads deeply", charter: "You READ.", shape: { place: reviewer, grants: ["manageBoard"] } });
     expect(made).toEqual({ kind: "done" });
     await at.until("the page is told the new role", () => roles(told()).includes("deep-reviewer"));
     expect(told().roles.find((role) => role.id === "deep-reviewer")).toMatchObject({ pseudonym: "reviewer", grants: ["manageBoard"] });
-    expect((await rolesPreview("Deep Reviewer", reviewer)).verdict).toEqual({ kind: "refused", refusal: { kind: "taken" } });
+    // Judged against the catalog the page is told — one holding a role of
+    // the user's own now, so no other catalog's name would do.
+    const again = await rolesPreview("Deep Reviewer", reviewer);
+    expect(again.verdict).toEqual({ kind: "refused", refusal: { kind: "taken" } });
+    expect(again.catalog).toBe(told().fingerprint);
+    expect(again.catalog).not.toBe(shipped.fingerprint);
 
     // Its powers change on an edit, its place stays; a built-in's do not.
     const edit = { kind: "edit", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ." } as const;
