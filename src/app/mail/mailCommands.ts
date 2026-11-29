@@ -40,7 +40,6 @@ import {
   senderAddress,
   senderOf,
   teamOf,
-  teamRoles,
   type Mail,
   type MailCaller,
   type MailSender,
@@ -397,14 +396,11 @@ export function registerMailCommands(
           name: "role",
           type: "string",
           required: true,
-          // Composed at REGISTRATION, so the enumeration is a snapshot; the
-          // trailing clause is what keeps the sentence true after the user
-          // edits the catalog mid-session.
-          // A role that heads the team is held at the head's address, not
-          // at its own id: an agent that wrote to `chief` would be refused.
-          description: `The role it takes from now on, and the address teammates then write to — one of ${teamRoles()
-            .map((role) => (role.standing === "leads" ? `${role.id} (heads the team, written to at ${headAddress()})` : role.repeatable ? `${role.id}-<n>` : role.id))
-            .join(", ")}, plus any role added in Settings → Team roles`,
+          // No list of the roles: one composed at registration is stale the
+          // moment the catalog changes, and the briefing names the roles an
+          // agent may ask. A role that heads the team is held at the head's
+          // address, not at its own id.
+          description: `The role it takes from now on, and the address teammates then write to: an address (impl-2) as it is, or a role (impl, reviewer) at its next free address — a role that heads the team is held at the head's address, ${headAddress()}. Refused when the team cannot take it, or when your own role may not give it`,
         },
       ],
       /**
