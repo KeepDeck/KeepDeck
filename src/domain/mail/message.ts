@@ -128,11 +128,10 @@ export interface Mail {
 /**
  * The pane behind a command call, or null when the caller cannot be named.
  *
- * Null is a REFUSAL, not a degradation. Two callers land here: the host (no
- * pane behind a palette or a hotkey) and a plugin. Neither can receive a
- * reply, so a message from either is a dead end the receiver would spend a
- * turn discovering. An external caller always has its pane: the socket door
- * refuses one that is no live pane's.
+ * Null is a REFUSAL, not a degradation. One caller lands here: a plugin,
+ * which has no pane and cannot receive a reply, so a message from it is a
+ * dead end the receiver would spend a turn discovering. An external caller
+ * always has its pane: the socket door refuses one that is no live pane's.
  */
 export function senderOf(source: CommandSource): MailCaller | null {
   if (source.kind !== "external") return null;
