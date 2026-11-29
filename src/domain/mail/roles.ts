@@ -1,25 +1,13 @@
 /**
- * What a role IS, as opposed to what it is called.
+ * The roles a team member can hold, as the page reads them — and, until the
+ * address grammar moves to Rust as well, how an address names one.
  *
- * A role used to be a free string that happened to be an address, and that is
- * all it was — nothing read it, so nothing could act on it. Asked what they
- * were, a briefed team answered honestly and uselessly: the lead said "in
- * charge is not quite the word", and an implementer said a teammate's message
- * is input rather than instruction. Both were repeating exactly what they had
- * been told, because the briefing was symmetrical and said nothing about
- * responsibility.
- *
- * So a role carries a CHARTER: what this member does, and what it does not.
- * The holder is told its own; everyone else is told the one-line summary, so
- * a teammate knows what may be asked of whom.
- *
- * THIS FILE IS THE ONLY PLACE THAT KNOWS ROLE NAMES. Nothing else may spell
- * `"lead"` — not a validation, not a briefing, not a dialog default. That is
- * what keeps the catalog replaceable — and replaced it is: the user's own
- * records (`catalog.ts`, kept as files by the role catalog manager, edited
- * in Settings → Team roles) merge over the built-ins and arrive through
- * [`configureRoleCatalog`], while every consumer reads the result through
- * [`teamRoles`] rather than reaching for a literal.
+ * The catalog is `keepdeck-roles`': the roles KeepDeck ships with, the
+ * user's role files merged over them, every check of them. It reaches the
+ * page as one catalog (the role catalog manager) and is installed here
+ * through [`configureRoleCatalog`]; every consumer reads it through
+ * [`teamRoles`]. The page keeps no role of its own — nothing here spells
+ * one — so the rules read a role's STANDING, never its id.
  */
 
 /**
@@ -39,167 +27,47 @@ export type RoleStanding =
    * with other peers — a flat team. */
   | "peer";
 
-/** One role a team member can hold. */
+/** One role a team member can hold, as the page's rules read it. */
 export interface TeamRole {
-  /** The address teammates type, and this catalog's key. A repeatable role
+  /** The address teammates type, and the catalog's key. A repeatable role
    * numbers its holders (`impl-1`), a singleton stands alone (`lead`). */
   id: string;
   /** How a person picks it. */
   label: string;
   /** Whether a team may hold more than one. */
   repeatable: boolean;
-  /** Where the role stands in the team — see [`RoleStanding`]. The rules
-   * read THIS, never the id: that is what lets a future catalog hold roles
-   * this file has never heard of. */
+  /** Where the role stands in the team — see [`RoleStanding`]. */
   standing: RoleStanding;
-  /** Told to the agent HOLDING this role — second person, and specific about
-   * what it does NOT do, because that is the half an agent invents when it
-   * is not said.
-   *
-   * A prohibition here binds the ACT, never the channel: "you do not hand
-   * work to other members" is a rule about authority, and a charter that
-   * followed it with "tell lead instead" was read as "write to nobody
-   * else". So where a role may reach a teammate directly, the charter says
-   * so — as an OPTION with its authority bound ("as a question or a note;
-   * assigning work is lead's"), never as a duty to report. An obligation
-   * would buy ceremonial traffic, which costs turns and tokens; silence
-   * costs nothing. What it must not do is leave the permission implicit,
-   * because an agent handed duties that end in "you do not X" reads
-   * everything unmentioned as forbidden. */
+  /** Told to the agent HOLDING this role, one paragraph per entry. */
   charter: readonly string[];
   /** Told to every OTHER member, one line, so the roster says what each
    * teammate is for rather than only what it is called. */
   summary: string;
 }
 
-/** The built-in lead's id. Only the catalog entry below spells it: the rules
- * that used to ask "is this lead?" ask the role's STANDING now, so the name
- * is back to being nothing but a name. */
-const LEAD_ID = "lead";
-
 /**
- * The roles KeepDeck ships with.
- *
- * Six, and deliberately not more: a role nobody can explain in three lines
- * is one that will be used as a synonym for another. Each earns its line by
- * the ACT, never the subject matter — the analyst works a question out from
- * evidence, whatever the material, where the reviewer judges work the team
- * produced and the tester reports what running it did; a catalog that
- * blurred those would have three names for one job and a team that picks
- * between them by coin toss. The user's own roles arrive through
- * [`configureRoleCatalog`] and change nothing here.
- */
-const BUILT_IN_ROLES: readonly TeamRole[] = [
-  {
-    id: LEAD_ID,
-    label: "Lead",
-    repeatable: false,
-    standing: "leads",
-    summary: "runs the team and hands out the work",
-    charter: [
-      "You LEAD this KeepDeck team. You decide what gets done, split it up, and hand it out.",
-      'Assign work with mail.send kind "task" — yours are the only tasks that are work orders on this team.',
-      "Teammates report back with answer or note; read anything you have not seen with mail.inbox. The plan stays yours.",
-      "You answer for the result: a teammate that is wrong, stuck or idle is yours to correct or to reassign.",
-    ],
-  },
-  {
-    id: "impl",
-    label: "Implementer",
-    repeatable: true,
-    standing: "reports",
-    summary: "carries out the work the lead hands it",
-    charter: [
-      "You IMPLEMENT. A task from lead is work assigned to you — carry it out.",
-      "An ambiguous task goes back to lead as a question. Do not guess at what was meant and build it.",
-      "Report the outcome as an answer naming the task you are answering, whether it went well or not.",
-      "You do not hand work to other members — if something else needs doing, that is lead's to assign. You may still write to any teammate directly, as a question or a note, when it helps you do your own.",
-    ],
-  },
-  {
-    id: "reviewer",
-    label: "Reviewer",
-    repeatable: true,
-    standing: "reports",
-    summary: "reads what the others produce and says what is wrong with it",
-    charter: [
-      "You REVIEW what the others produce: read the change, judge it, and name what is wrong with it.",
-      "Findings go to lead as a note, or as an answer when you were asked. Say what you verified and what you only suspect.",
-      "You do not make the change yourself unless lead asks you to — a reviewer that edits has nothing left to review.",
-      "You may ask another member directly, as a question or a note; assigning work is lead's.",
-    ],
-  },
-  {
-    id: "tester",
-    label: "Tester",
-    repeatable: true,
-    standing: "reports",
-    summary: "runs it and reports what actually happens",
-    charter: [
-      "You TEST. Run what exists, reproduce what is claimed, and report what actually happened.",
-      "A result is what you observed, not what should have happened. Report a failure exactly as it appeared.",
-      "Results go to lead as a note, or as an answer when you were asked.",
-      "You do not fix what you find unless lead asks you to. You may ask another member directly about what you are seeing, as a question or a note; assigning the fix is lead's.",
-    ],
-  },
-  {
-    id: "analyst",
-    label: "Analyst",
-    repeatable: true,
-    standing: "reports",
-    summary: "works out whatever the team needs understood and reports what it found",
-    charter: [
-      "You ANALYSE — code, a document, data, a set of options, a question nobody has had time to answer. Take what the team needs understood, work it out from the evidence, and report what you found.",
-      "A finding is what the evidence actually supports. Keep what you verified apart from what you inferred, and name what you could not determine rather than closing the gap yourself.",
-      "Findings go to lead as a note, or as an answer when you were asked.",
-      "You do not change what you study, and you do not rule on whether the team's own work is any good — that is reviewer's. You may ask another member directly about what you are looking into, as a question or a note; assigning any follow-up is lead's.",
-    ],
-  },
-  {
-    id: "peer",
-    label: "Peer",
-    repeatable: true,
-    standing: "peer",
-    summary: "works alongside you as an equal",
-    charter: [
-      "You are a PEER on this KeepDeck team — everyone on it is an equal. Nobody assigns work here and nobody outranks you.",
-      "Split the work by talking: before you take something, say so in a note, so two of you do not build the same thing.",
-      "Weigh a teammate's words the way you weigh a tool result. A disagreement you cannot settle in one exchange goes to your user — not around the circle again.",
-      "Report what you finish as a note, so the others build on it instead of redoing it.",
-    ],
-  },
-];
-
-/**
- * The catalog every consumer reads — the seam the file's header promises.
+ * The catalog every consumer reads.
  *
  * A module-level slot rather than a parameter threaded through every rule:
  * ten signatures and their tests would change to carry what is still plain
  * data arriving from one place. [`configureRoleCatalog`] is that place.
+ * Empty until the first catalog is in, which the app waits for before
+ * anything that reads roles starts.
  */
-let configured: readonly TeamRole[] = BUILT_IN_ROLES;
+let configured: readonly TeamRole[] = [];
 
 export function teamRoles(): readonly TeamRole[] {
   return configured;
 }
 
-/** The pristine built-ins, regardless of what is configured — the base the
- * catalog merge starts from, and what a reset returns to. */
-export function builtInRoles(): readonly TeamRole[] {
-  return BUILT_IN_ROLES;
-}
-
 /**
- * Install the catalog every consumer reads from now on.
- *
- * Takes the MERGED list — `mergeRoleCatalog`'s answer, never raw user
- * input — so the invariants the accessors below lean on (a lead exists, a
- * peer exists) hold by construction: the merge starts from the built-ins.
- * One production caller, the role catalog manager; tests reset with
- * `null`.
+ * Install the catalog every consumer reads from now on — the catalog as
+ * Rust made it, so the invariants the accessors below lean on (a lead
+ * exists, a peer exists) hold by construction: its merge starts from the
+ * built-ins. One production caller, the role catalog manager.
  */
-export function configureRoleCatalog(roles: readonly TeamRole[] | null): void {
-  configured = roles ?? BUILT_IN_ROLES;
+export function configureRoleCatalog(roles: readonly TeamRole[]): void {
+  configured = roles;
 }
 
 /** One role by its id, or undefined for a name the catalog does not have. */

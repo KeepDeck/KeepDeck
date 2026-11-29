@@ -132,59 +132,44 @@ pub const BUILT_INS: &[BuiltIn] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::check::texts_problem;
 
-    /// The JS string literals of `source`, in order, unescaped — enough for
-    /// the page's list of built-ins, which holds no comment and no template.
-    fn literals(source: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut chars = source.chars();
-        while let Some(c) = chars.next() {
-            if c != '"' && c != '\'' {
-                continue;
-            }
-            let mut literal = String::new();
-            while let Some(next) = chars.next() {
-                match next {
-                    '\\' => literal.extend(chars.next()),
-                    end if end == c => break,
-                    other => literal.push(other),
-                }
-            }
-            found.push(literal);
+    #[test]
+    fn every_working_role_is_told_a_teammate_is_reachable_directly() {
+        // A permission stated on one side is a permission nobody can use: the
+        // side that receives has only its own charter. Asserted on the BOUND
+        // rather than the invitation, the half that must survive a rewording:
+        // reachability is an option with its kinds named, never a duty to
+        // report — "tell lead when you are idle" would buy ceremonial traffic.
+        for role in BUILT_INS.iter().filter(|role| role.standing == Standing::Reports) {
+            assert!(role.charter.join(" ").contains("as a question or a note"), "{} charter", role.id);
         }
-        found
     }
 
-    /// Until the page takes its roles from here (task-1044), its own copy in
-    /// `roles.ts` must say the same — or an edit to one would brief from
-    /// texts the other does not hold.
     #[test]
-    fn the_page_s_copy_of_the_built_ins_says_the_same() {
-        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/domain/mail/roles.ts")).expect("roles.ts");
-        let list = page.split("const BUILT_IN_ROLES").nth(1).and_then(|rest| rest.split("\n];").next()).expect("the page's list");
-        assert!(page.contains("const LEAD_ID = \"lead\";"), "the page's lead is spelled through its constant");
-        let mut said = Vec::new();
-        let mut repeatable = Vec::new();
+    fn every_built_in_briefs_its_holder() {
         for role in BUILT_INS {
-            // The lead's id is the page's constant, never a literal there.
-            if role.id != "lead" {
-                said.push(role.id.to_string());
-            }
-            said.push(role.label.to_string());
-            said.push(
-                match role.standing {
-                    Standing::Leads => "leads",
-                    Standing::Reports => "reports",
-                    Standing::Peer => "peer",
-                }
-                .to_string(),
-            );
-            said.push(role.summary.to_string());
-            said.extend(role.charter.iter().map(|line| line.to_string()));
-            repeatable.push(format!("repeatable: {}", role.repeatable));
+            assert_eq!(texts_problem(&role.role(None, false).texts), None, "{}", role.id);
+            assert!(role.charter.len() >= 3, "{} charter", role.id);
         }
-        assert_eq!(literals(list), said);
-        let flags: Vec<String> = list.lines().map(str::trim).filter(|line| line.starts_with("repeatable:")).map(|line| line.trim_end_matches(',').to_string()).collect();
-        assert_eq!(flags, repeatable);
+    }
+
+    #[test]
+    fn one_role_leads_and_stands_alone_the_workers_report_and_the_peer_is_a_peer() {
+        let singletons: Vec<&str> = BUILT_INS.iter().filter(|role| !role.repeatable).map(|role| role.id).collect();
+        let leading: Vec<&str> = BUILT_INS.iter().filter(|role| role.standing == Standing::Leads).map(|role| role.id).collect();
+        assert_eq!((singletons, leading), (vec!["lead"], vec!["lead"]));
+        for id in ["impl", "reviewer", "tester", "analyst"] {
+            assert_eq!(built_in(id).map(|role| role.standing), Some(Standing::Reports), "{id}");
+        }
+        assert_eq!(built_in("peer").map(|role| role.standing), Some(Standing::Peer));
+    }
+
+    #[test]
+    fn no_two_built_ins_share_a_name() {
+        let mut ids: Vec<&str> = BUILT_INS.iter().map(|role| role.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), BUILT_INS.len());
     }
 }

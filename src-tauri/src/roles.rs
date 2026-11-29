@@ -1,47 +1,66 @@
-//! The role files' doors for the page, through the role folder of
-//! `keepdeck-roles` — the one place that reads and writes
-//! `<keepdeck_home>/roles/<id>.json`. What the bytes MEAN is still judged
-//! on the page (`src/domain/mail/catalog.ts`) until the page reads the
-//! catalog's machine; these doors move bytes and nothing more.
+//! The role catalog's doors for the page: its catalog told down a channel,
+//! a change asked as a person typed it, and the word that a brief reached
+//! someone. The catalog — its machine, its folder `<keepdeck home>/roles`,
+//! every rule — is `keepdeck-roles`; these decode, call it, and encode.
 
-use keepdeck_roles::domain::machine::RoleFolder;
-use keepdeck_roles::infrastructure::folder::RoleDir;
+use std::sync::Arc;
 
-/// One stored role on the wire: the id its file NAME carries — so a record
-/// cannot disagree with its own address — and the raw JSON content, parsed
-/// and judged on the TS side.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoleFileDto {
-    pub id: String,
-    pub content: String,
+use keepdeck_roles::domain::machine::{ChangeForm, RoleCatalog};
+use keepdeck_roles::infrastructure::publisher::CatalogSink;
+use keepdeck_roles::infrastructure::{Asked, Catalog};
+use tauri::ipc::Channel;
+use tauri::State;
+
+/// The role catalog of this run — none with no KeepDeck home to hold it,
+/// which a running app always has: it leaves before setup without one.
+pub struct RolesState {
+    catalog: Option<Catalog>,
 }
 
-/// Every stored role, ids alphabetical — a deterministic order the manager
-/// hands straight to the merge. Bytes that are not text arrive lossily, as
-/// a record that will not parse: named, and deletable from its row.
-#[tauri::command(async)]
-pub fn roles_list() -> Result<Vec<RoleFileDto>, String> {
-    let files = folder()?.read()?;
-    Ok(files.into_iter().map(|file| RoleFileDto { id: file.id, content: String::from_utf8_lossy(&file.bytes).into_owned() }).collect())
+impl RolesState {
+    /// The catalog of this run, reading its folder at once. Call where a
+    /// tokio runtime is entered.
+    pub fn start() -> RolesState {
+        RolesState { catalog: crate::paths::keepdeck_home().map(|home| Catalog::start_at(&home.join("roles"))) }
+    }
 }
 
-/// Write one role's file. Content is composed and validated by the
-/// webview; the folder refuses unsafe path segments.
-#[tauri::command(async)]
-pub fn roles_save(id: String, content: String) -> Result<(), String> {
-    folder()?.put(&id, &content)
+/// The page's end of the catalog's channel. A page gone is no failure: the
+/// next page subscribes anew.
+struct PageChannel(Channel<RoleCatalog>);
+
+impl CatalogSink for PageChannel {
+    fn send(&self, catalog: RoleCatalog) {
+        let _ = self.0.send(catalog);
+    }
 }
 
-/// Remove one role's file. Missing is fine — it is the outcome asked for.
-#[tauri::command(async)]
-pub fn roles_delete(id: String) -> Result<(), String> {
-    folder()?.delete(&id)
+/// The page's channel for the catalog: told it as it stands, once the
+/// folder was read, and every change of it.
+#[tauri::command]
+pub fn roles_subscribe(state: State<RolesState>, on_catalog: Channel<RoleCatalog>) {
+    if let Some(catalog) = &state.catalog {
+        catalog.subscribe(Arc::new(PageChannel(on_catalog)));
+    }
 }
 
-fn folder() -> Result<RoleDir, String> {
-    let home = crate::paths::keepdeck_home().ok_or("no home directory for roles")?;
-    Ok(RoleDir::new(home.join("roles")))
+/// A change of the role files, answered once it is written and read back.
+#[tauri::command]
+pub async fn roles_change(state: State<'_, RolesState>, change: ChangeForm) -> Result<Asked, ()> {
+    Ok(match &state.catalog {
+        Some(catalog) => catalog.ask(change).await,
+        None => Asked::NotSent,
+    })
+}
+
+/// A brief with the catalog of `fingerprint` reached someone.
+#[tauri::command]
+pub fn roles_rebriefed(state: State<RolesState>, fingerprint: String) {
+    if let Some(catalog) = &state.catalog {
+        if !catalog.rebriefed(&fingerprint) {
+            log::warn!("roles: a brief's word named no catalog: {fingerprint:?}");
+        }
+    }
 }
 
 #[cfg(test)]

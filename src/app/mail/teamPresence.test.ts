@@ -6,6 +6,8 @@ function setup(
   teamed: () => string[] = () => [],
 ) {
   const said: { paneId: string; body: string }[] = [];
+  const rebriefed: string[] = [];
+  const owed: { fingerprint: string | null } = { fingerprint: null };
   const sessions = new Set<(paneId: string) => void>();
   const rebuilds = new Set<(paneId: string) => void>();
   const catalog = new Set<() => void>();
@@ -28,10 +30,12 @@ function setup(
       moves.add(listener);
       return () => moves.delete(listener);
     },
-    onCatalogChanged: (listener) => {
+    rebriefOwed: () => owed.fingerprint,
+    onCatalog: (listener) => {
       catalog.add(listener);
       return () => catalog.delete(listener);
     },
+    rebriefed: (fingerprint) => rebriefed.push(fingerprint),
     boardOn: () => board.on,
     onBoardChanged: (listener) => {
       boardListeners.add(listener);
@@ -46,9 +50,15 @@ function setup(
   return {
     presence,
     said,
+    rebriefed,
     freshSession: (paneId: string) => sessions.forEach((l) => l(paneId)),
     compacted: (paneId: string) => rebuilds.forEach((l) => l(paneId)),
-    catalogChanged: () => catalog.forEach((l) => l()),
+    /** The catalog moved, owing the teams a brief with `fingerprint`, or
+     * none. */
+    catalogTold: (fingerprint: string | null) => {
+      owed.fingerprint = fingerprint;
+      catalog.forEach((l) => l());
+    },
     rosterChanged: () => roster.forEach((l) => l()),
     membershipMoved: (paneIds: string[]) => moves.forEach((l) => l(paneIds)),
     boardChanged: (on: boolean) => {
@@ -127,7 +137,7 @@ describe("createTeamPresence", () => {
     expect(h.said.map((s) => s.body.includes('as "impl-2"'))).toEqual([false, true]);
   });
 
-  it("re-briefs every teamed pane when the catalog changes, and nobody else", () => {
+  it("re-briefs every teamed pane when the catalog owes a brief, and says it reached them", () => {
     // A catalog edit rewrites the charters live briefings were built from,
     // and unlike the other two signals it names no pane — so the presence
     // walks the teamed ones itself. A pane whose standing has meanwhile
@@ -136,25 +146,47 @@ describe("createTeamPresence", () => {
       (paneId) => (paneId === "pane-3" ? null : ON_TEAM),
       () => ["pane-1", "pane-2", "pane-3"],
     );
-    h.catalogChanged();
+    h.catalogTold("f-1");
     expect(h.said.map((s) => s.paneId)).toEqual(["pane-1", "pane-2"]);
+    expect(h.rebriefed).toEqual(["f-1"]);
   });
 
-  it("owes a sweep that found nobody, and pays it when the roster lands", () => {
-    // At boot a cross-session catalog edit fires before the restored deck
-    // has hydrated. Consumed against an empty roster, the change is lost
-    // and every restored team keeps briefing from texts the disk no
-    // longer holds.
+  it("re-briefs nobody when the catalog owes no brief — a launch is no change", () => {
+    const h = setup(() => ON_TEAM, () => ["pane-1"]);
+    h.catalogTold(null);
+    h.rosterChanged();
+    expect(h.said).toEqual([]);
+    expect(h.rebriefed).toEqual([]);
+  });
+
+  it("leaves a brief that found nobody owed, and pays it when the roster lands", () => {
+    // At boot a catalog edited while KeepDeck was closed owes a brief
+    // before the restored deck has hydrated. Said reached against an empty
+    // roster, every restored team would keep briefing from texts the disk
+    // no longer holds.
     let teamed: string[] = [];
     const h = setup(() => ON_TEAM, () => teamed);
-    h.catalogChanged();
+    h.catalogTold("f-1");
     expect(h.said).toEqual([]);
+    // A brief that reached nobody is not said reached.
+    expect(h.rebriefed).toEqual([]);
     teamed = ["pane-1"];
     h.rosterChanged();
     expect(h.said).toHaveLength(1);
-    // Paid once: the next roster movement is not another sweep.
+    expect(h.rebriefed).toEqual(["f-1"]);
+  });
+
+  it("briefs once per catalog owed, while the catalog has not yet heard", () => {
+    // The word goes to Rust, and the next catalog says it was heard; until
+    // then every roster movement would sweep again.
+    const h = setup(() => ON_TEAM, () => ["pane-1"]);
+    h.catalogTold("f-1");
+    h.rosterChanged();
     h.rosterChanged();
     expect(h.said).toHaveLength(1);
+    h.catalogTold("f-2");
+    expect(h.said).toHaveLength(2);
+    expect(h.rebriefed).toEqual(["f-1", "f-2"]);
   });
 
   it("stops on dispose", () => {
@@ -162,7 +194,8 @@ describe("createTeamPresence", () => {
     h.presence.dispose();
     h.freshSession("pane-1");
     h.compacted("pane-1");
-    h.catalogChanged();
+    h.catalogTold("f-1");
+    h.rosterChanged();
     expect(h.said).toEqual([]);
   });
 });

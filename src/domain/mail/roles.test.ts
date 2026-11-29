@@ -1,75 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  builtInRoles,
   isLeadAddress,
   leadRole,
   mintRoleAddress,
   parseRoleAddress,
   roleAddress,
   roleById,
-  teamRoles,
 } from "./roles";
 import { present } from "@keepdeck/plugin-api/testing";
 
+// What the built-in roles say and how they stand is the catalog's, tested in
+// `keepdeck-roles` (builtin.rs); these tests read the shipped catalog it
+// writes, as every reader on the page does.
 describe("the role catalog", () => {
-  it("tells every working role that a teammate is reachable directly", () => {
-    // The catalog's one horizontal permission used to live in the
-    // reviewer's charter alone, and a charter is holder-only — so the
-    // implementer it named had never been told it may answer. A permission
-    // stated on one side is a permission nobody can use: the side that
-    // receives has only its own charter, which ended by routing everything
-    // to lead.
-    //
-    // Asserted on the BOUND rather than on the invitation, because that is
-    // the half that must survive a rewording: reachability is offered as an
-    // option with its kinds named, never as a duty to report. A charter
-    // that grew "tell lead when you are idle" would satisfy a test for the
-    // word "may" and buy exactly the ceremonial traffic this avoids.
-    for (const role of builtInRoles().filter((r) => r.standing === "reports")) {
-      expect(role.charter.join(" "), `${role.id} charter`).toContain(
-        "as a question or a note",
-      );
-    }
-  });
-
-  it("describes every role well enough to brief an agent with it", () => {
-    // The catalog is the ONLY source of role text, so an entry missing a
-    // charter would leave its holder with nothing said about it — which is
-    // exactly the state this whole file exists to end.
-    for (const role of teamRoles()) {
-      expect(role.id, "id is an address, so it takes no spaces").not.toMatch(/\s/);
-      expect(role.id).toBe(role.id.toLowerCase());
-      expect(role.label.length, role.id).toBeGreaterThan(0);
-      expect(role.summary.length, role.id).toBeGreaterThan(0);
-      expect(role.charter.length, `${role.id} charter`).toBeGreaterThanOrEqual(3);
-    }
-  });
-
-  it("has exactly one role that answers for a team, and it stands alone", () => {
-    const lead = leadRole();
-    expect(lead.repeatable, "two leads would be two answers to one question").toBe(
-      false,
-    );
-    expect(teamRoles().filter((role) => !role.repeatable)).toEqual([lead]);
-  });
-
-  it("puts exactly one role in charge, and the built-in workers under it", () => {
-    // The rules read standing, never the id — so the catalog must place
-    // every role, and put exactly one in the leading position.
-    expect(teamRoles().filter((role) => role.standing === "leads")).toEqual([
-      leadRole(),
-    ]);
-    for (const id of ["impl", "reviewer", "tester", "analyst"]) {
-      expect(roleById(id)?.standing, id).toBe("reports");
-    }
-    expect(roleById("peer")?.standing).toBe("peer");
-  });
-
-  it("has no two roles under one name", () => {
-    const ids = teamRoles().map((role) => role.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
   it("answers to a name however it was typed, and refuses one it lacks", () => {
     expect(roleById("  LEAD ")).toBe(leadRole());
     expect(roleById("architect")).toBeUndefined();

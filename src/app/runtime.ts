@@ -110,7 +110,7 @@ import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
-import { subscribeRoleCatalogChanges } from "./roleCatalogManager";
+import { getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
 import { createUsageChannel } from "./usageChannel";
@@ -417,10 +417,13 @@ export function createAppRuntime(
         sessionsBegun.add(listener);
         return () => sessionsBegun.delete(listener);
       },
-      // CHANGES only, never the boot load: an app start installs the same
-      // catalog the panes were last briefed from, and re-stating it would
-      // hand every teamed pane an unsolicited briefing per launch.
-      onRoleCatalogChanged: subscribeRoleCatalogChanges,
+      // The brief owed is the catalog's: a launch is no change, so none is
+      // owed for one, and one owed waits until a brief reaches someone.
+      roleCatalog: {
+        rebriefOwed: () => getRoleCatalog()?.rebrief ?? null,
+        subscribe: subscribeRoleCatalog,
+        rebriefed: roleCatalogRebriefed,
+      },
       board: {
         on: tasks.boards.on,
         onChanged: tasks.boards.subscribe,

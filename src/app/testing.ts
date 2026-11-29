@@ -31,7 +31,7 @@ export { artifactChanges } from "./artifacts/changes";
 
 // Singletons behind the view ports: seed, read back, reset.
 export { getSettings, initSettings, resetSettingsManager, updateSettings } from "./settingsManager";
-export { initRoleCatalog, resetRoleCatalogManager, saveStoredRole } from "./roleCatalogManager";
+export { initRoleCatalog } from "./roleCatalogManager";
 export { initUpdates, resetUpdateManager } from "./updateManager";
 export { tasksEnableStatus } from "./tasks/enableStatus";
 export { armRefusals } from "./armRefusals";

@@ -290,10 +290,14 @@ fn compose<R: tauri::Runtime>(
                 tasks.carry_lifecycle(states, answer);
                 tasks
             });
+            // The role catalog, read at once: the page waits for it before
+            // anything that reads roles starts.
+            let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
             app.manage(sessions);
+            app.manage(roles);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
             // so it opens only now. The lock and the door live as managed
@@ -414,9 +418,9 @@ fn compose<R: tauri::Runtime>(
             skills::skills_rename,
             exec_once::exec_run_once,
             skills::skills_stage,
-            roles::roles_list,
-            roles::roles_save,
-            roles::roles_delete,
+            roles::roles_subscribe,
+            roles::roles_change,
+            roles::roles_rebriefed,
             ports::ports_allocate,
             plugins_fs::plugins_scan,
             plugins_fs::plugins_resolve_dir,
@@ -613,6 +617,8 @@ mod tests {
         "Gate",
         // `let tasks = … tasks::TasksState::start(tasks_gate, states) …; app.manage(tasks);`
         "TasksState",
+        // `let roles = … roles::RolesState::start() …; app.manage(roles);`
+        "RolesState",
     ];
 
     /// The final path segment of a type expression: `crate::artifacts::

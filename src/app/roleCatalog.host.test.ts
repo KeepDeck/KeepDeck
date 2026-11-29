@@ -1,0 +1,82 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import { rolesChange, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
+import { useHost, type Host } from "../testing/host/host";
+
+/**
+ * The role catalog on the real app: the page's own role doors against the
+ * catalog's machine and its folder under the test's KeepDeck home — what
+ * the page is told, what lands on disk, and what a launch keeps.
+ */
+describe("the role catalog on the app", () => {
+  const host = useHost();
+
+  /** Subscribe the page; the catalog it was last told, once it is. */
+  async function subscribed(at: Host): Promise<() => RoleCatalog> {
+    let last: RoleCatalog | null = null;
+    await rolesSubscribe((catalog) => {
+      last = catalog;
+    });
+    await at.until("the page is told the catalog", () => last !== null);
+    return () => {
+      if (!last) throw new Error("no catalog told");
+      return last;
+    };
+  }
+
+  const roles = (catalog: RoleCatalog) => catalog.roles.map((role) => role.id);
+
+  it("tells the page the shipped catalog once the folder is read, owing no brief at a first launch", async () => {
+    const told = await subscribed(host());
+    expect(roles(told())).toEqual(["lead", "impl", "reviewer", "tester", "analyst", "peer"]);
+    expect(told().writable).toBe(true);
+    expect(told().rebrief).toBeNull();
+  });
+
+  it("lands a role made through it in the folder, tells the page, and keeps it across a launch", async () => {
+    const at = host();
+    const told = await subscribed(at);
+    const shape = { repeatable: true, standing: "reports" } as const;
+    const asked = await rolesChange({ kind: "create", id: " Docs ", label: "Docs", summary: "writes it down", charter: "You DOCUMENT.\n\nYou do not edit code.", shape });
+    expect(asked).toEqual({ kind: "done" });
+    const file = join(at.home, "roles", "docs.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ label: "Docs", charter: ["You DOCUMENT.", "You do not edit code."] });
+    await at.until("the page is told the new role", () => roles(told()).includes("docs"));
+    const owed = told().rebrief;
+    expect(owed).not.toBeNull();
+
+    await rolesRebriefed(owed ?? "");
+    await at.until("the brief is said reached", () => told().rebrief === null);
+
+    await at.relaunch("quit");
+    const again = await subscribed(at);
+    expect(roles(again())).toContain("docs");
+    expect(again().rebrief).toBeNull();
+  });
+
+  it("refuses a change it would not make, and writes nothing", async () => {
+    const at = host();
+    await subscribed(at);
+    const asked = await rolesChange({ kind: "create", id: "lead", label: "Lead", summary: "s", charter: "c", shape: { repeatable: false, standing: "peer" } });
+    expect(asked).toEqual({ kind: "refused", refusal: { kind: "taken" } });
+    expect(existsSync(join(at.home, "roles", "lead.json"))).toBe(false);
+  });
+
+  it("removes a file named with a capital as its name is spelled, so it is gone from the catalog", async () => {
+    // A hand-named file the grammar refuses briefs nobody; the one thing
+    // left to do with it is delete it, and the page passes its name as the
+    // folder spells it.
+    const at = host();
+    await at.relaunch("quit", () => {
+      mkdirSync(join(at.home, "roles"), { recursive: true });
+      writeFileSync(join(at.home, "roles", "Docs.json"), JSON.stringify({ label: "Docs", summary: "s", charter: ["c"] }));
+    });
+    const told = await subscribed(at);
+    expect(told().problems).toContainEqual({ kind: "unreadable", id: "Docs", fault: { kind: "badId", code: "notAnAddress" } });
+    expect(await rolesChange({ kind: "remove", id: "Docs" })).toEqual({ kind: "done" });
+    expect(existsSync(join(at.home, "roles", "Docs.json"))).toBe(false);
+    await at.until("the page is told the file is gone", () => told().problems.length === 0);
+  });
+});

@@ -92,9 +92,14 @@ export interface MailServiceDeps {
   subscribeChannels(listener: () => void): () => void;
   /** A pane whose agent started a conversation with no memory of the last. */
   onSessionBegan(listener: (paneId: string) => void): () => void;
-  /** The role catalog changed under every live team at once — the standing
+  /** The role catalog: the brief every live team is owed when it changed
+   * under them, and the word that a brief reached someone — the standing
    * presence re-states each member's briefing. */
-  onRoleCatalogChanged(listener: () => void): () => void;
+  roleCatalog: {
+    rebriefOwed(): string | null;
+    subscribe(listener: () => void): () => void;
+    rebriefed(fingerprint: string): void;
+  };
   /** The task board: whether the team has one right now, and when that
    * changes — a sentence of every briefing. */
   board: {
@@ -277,7 +282,9 @@ export function createMailService(deps: MailServiceDeps): MailService {
       onSessionBegan: deps.onSessionBegan,
       onContextRebuilt: deps.status.onContextRebuilt,
       onMembershipChanged: membership.onChanged,
-      onCatalogChanged: deps.onRoleCatalogChanged,
+      rebriefOwed: deps.roleCatalog.rebriefOwed,
+      onCatalog: deps.roleCatalog.subscribe,
+      rebriefed: deps.roleCatalog.rebriefed,
       boardOn: deps.board.on,
       onBoardChanged: deps.board.onChanged,
       onRosterChanged: deps.deck.subscribe,

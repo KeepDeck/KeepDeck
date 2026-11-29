@@ -1,0 +1,115 @@
+/**
+ * What the role catalog says: one sentence per thing it could not make of a
+ * role file, per refusal of a change, and per way a change came back with no
+ * answer. The catalog — `keepdeck-roles` — hands over codes and data, never
+ * English; the Settings form says these words, so a file and a form that
+ * fail the same check read the same. The person reading them is the one who
+ * can fix the file.
+ */
+import type { Asked } from "../ipc/generated/roles/Asked";
+import type { Fault } from "../ipc/generated/roles/Fault";
+import type { IdProblem } from "../ipc/generated/roles/IdProblem";
+import type { Problem } from "../ipc/generated/roles/Problem";
+import type { Refusal } from "../ipc/generated/roles/Refusal";
+import type { TextProblem } from "../ipc/generated/roles/TextProblem";
+import type { Unparsed } from "../ipc/generated/roles/Unparsed";
+
+export function idProblemWords(problem: IdProblem): string {
+  switch (problem) {
+    case "notAnAddress":
+      return "a role id is typed as an address: lowercase letters, digits and dashes, starting with a letter";
+    case "tooLong":
+      return "a role id that long is not an address anyone types";
+    case "numberedTail":
+      return "a role id cannot end in a dash and digits — that tail is how holders are numbered (impl-2 is the second impl)";
+    case "reserved":
+      return "a role id cannot be a word the deck reads as something else — pool is a task handed to no one, and user is you";
+  }
+}
+
+export function textProblemWords(problem: TextProblem): string {
+  switch (problem) {
+    case "noLabel":
+      return "label is missing or empty";
+    case "noSummary":
+      return "summary is missing or empty";
+    case "blankCharter":
+      return "charter must be a non-empty list of non-empty lines";
+  }
+}
+
+function unparsedWords(unparsed: Unparsed): string {
+  switch (unparsed) {
+    case "notText":
+      return "the file is not UTF-8 text";
+    case "notJson":
+      return "the file is not valid JSON";
+    case "notObject":
+      return "the record is not an object";
+  }
+}
+
+function faultWords(fault: Fault): string {
+  switch (fault.kind) {
+    case "unparsed":
+      return unparsedWords(fault.code);
+    case "badId":
+      return idProblemWords(fault.code);
+    case "badRepeatable":
+      return "repeatable must be true or false";
+    case "badStanding":
+      return 'standing can be "reports" or "peer" — a team\'s lead stays the built-in one';
+    case "badTexts":
+      return textProblemWords(fault.code);
+  }
+}
+
+/** One problem of the catalog. `builtIn` tells a built-in's id, whose file
+ * that briefs nobody leaves the shipped texts in place. */
+export function roleProblemWords(problem: Problem, builtIn: (id: string) => boolean): string {
+  switch (problem.kind) {
+    case "unreadable":
+      return `${problem.id}: ${faultWords(problem.fault)}${builtIn(problem.id) ? " — using the built-in texts" : ""}`;
+    case "shapeIgnored":
+      return `${problem.id}: repeatable and standing are the deck's to decide for a built-in role — a record edits the texts`;
+    case "notReadBack":
+      return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
+    case "folderUnreadable":
+      return `the stored role files could not be read (${problem.detail}) — running on the built-in roles, and NOT saving role edits this session: a save could overwrite records that were never seen. Restart to try again.`;
+  }
+}
+
+export function roleRefusalWords(refusal: Refusal): string {
+  switch (refusal.kind) {
+    case "folderUnreadable":
+      return "the stored role files could not be read when KeepDeck started — changing them now could overwrite records this session never saw. Restart to edit roles.";
+    case "badId":
+      return idProblemWords(refusal.code);
+    case "taken":
+      return "that id is taken already — by a role this deck knows, or by a file in the role folder";
+    case "noSuchRole":
+      return "the catalog has no role of that id any more";
+    case "otherSpelling":
+      return `a file named "${refusal.code.file}" stands under another spelling of this id — delete it first, or the edit lands in that file and never applies`;
+    case "builtInShape":
+      return "a built-in role's standing and repeatability are the deck's — an edit changes its texts";
+    case "badTexts":
+      return textProblemWords(refusal.code);
+    case "writeFailed":
+      return `the role file could not be written: ${refusal.code.detail}`;
+  }
+}
+
+/** What a change came back with, or null when it was done. */
+export function roleAskedWords(asked: Asked): string | null {
+  switch (asked.kind) {
+    case "done":
+      return null;
+    case "refused":
+      return roleRefusalWords(asked.refusal);
+    case "notSent":
+      return "the role catalog is not running — nothing was changed";
+    case "unanswered":
+      return "the role catalog stopped before it answered — whether the change landed shows in the list once it is read again";
+  }
+}

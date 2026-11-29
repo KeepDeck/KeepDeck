@@ -38,8 +38,23 @@ describe("one copy per settings folder, on the host", () => {
     return files;
   }
 
+  /** The tree under `root` once the first copy's own boot writes have landed
+   * — some come after it is up, the role catalog's fingerprint among them:
+   * the same twice, a beat apart. */
+  async function settled(root: string): Promise<Record<string, string>> {
+    let last = tree(root);
+    await host().until("the first copy's boot writes land", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const now = tree(root);
+      const same = JSON.stringify(now) === JSON.stringify(last);
+      last = now;
+      return same;
+    });
+    return last;
+  }
+
   it("refuses a second copy at once, names the first, and lets it write nothing", async () => {
-    const before = tree(host().home);
+    const before = await settled(host().home);
     const started = performance.now();
     const copy = second(host().home);
     const code = await copy.exited;

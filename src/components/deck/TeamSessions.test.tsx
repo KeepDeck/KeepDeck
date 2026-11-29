@@ -31,6 +31,7 @@ vi.mock("../../app/useRoleCatalog", () => ({ useRoleCatalog: () => liveCatalog.s
 import { TeamSessions } from "./TeamSessions";
 import { sharedOf } from "../../app/testing";
 import { configureRoleCatalog, teamRoles } from "../../domain/mail";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const record = { agent: "claude", sessionId: "s-1", cwd: "/repo/wt" } as SessionHandle;
@@ -70,7 +71,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
 
   afterEach(() => {
     act(() => root.unmount());
-    configureRoleCatalog(null);
+    configureRoleCatalog(shipped.roles);
   });
 
   const picker = () => present(document.querySelector<HTMLButtonElement>(".team-sessions__role .dropdown__button"), "the .team-sessions__role .dropdown__button element");
@@ -132,7 +133,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
     expect(onContinue).not.toHaveBeenCalled();
 
     // The role comes back: the pick that was dropped stays dropped.
-    configureRoleCatalog(null);
+    configureRoleCatalog(shipped.roles);
     liveCatalog.snapshot = {};
     render();
     expect(picker().textContent).toContain(ROLE_WORDS.prompt);

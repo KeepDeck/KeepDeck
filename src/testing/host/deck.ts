@@ -393,6 +393,8 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     ...told,
   };
   const registry = createCommandRegistry();
+  // As the app boots: what reads roles is made once the first catalog is in.
+  await (await import("../../app/roleCatalogManager")).initRoleCatalog();
   const runtime = createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)]));
   runtime.start();
   if (waitForOpen) await host.until("the machine opened its barrier", () => heardOpen(host), 15_000);

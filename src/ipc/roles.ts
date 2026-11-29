@@ -1,27 +1,23 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Asked } from "./generated/roles/Asked";
+import type { ChangeForm } from "./generated/roles/ChangeForm";
+import type { RoleCatalog } from "./generated/roles/RoleCatalog";
 
-/** One stored role file (mirrors the Rust `RoleFileDto`): the id its file
- * NAME carries, and raw JSON content — parsed and judged by the domain
- * (`mergeRoleCatalog`), never here. */
-export interface StoredRoleFile {
-  id: string;
-  content: string;
+/** The role catalog, on one channel from now: as it stands once the folder
+ * was read, and every change of it. Once per page life. */
+export async function rolesSubscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void> {
+  const channel = new Channel<RoleCatalog>();
+  channel.onmessage = onCatalog;
+  await invoke("roles_subscribe", { onCatalog: channel });
 }
 
-/** The raw library read — THROWS on a backend error, so the manager can
- * keep its last good catalog rather than install an empty lie. */
-export async function fetchRoleFiles(): Promise<StoredRoleFile[]> {
-  return await invoke<StoredRoleFile[]>("roles_list");
+/** Ask a change of the role files, as the person typed it: answered once it
+ * is written and read back, or refused with its code. */
+export async function rolesChange(change: ChangeForm): Promise<Asked> {
+  return await invoke<Asked>("roles_change", { change });
 }
 
-/** Write one role's file. Throws on failure — a save the user asked for
- * must not silently vanish. */
-export async function saveRoleFile(id: string, content: string): Promise<void> {
-  await invoke("roles_save", { id, content });
-}
-
-/** Remove one role's file; missing is the outcome asked for. Throws on a
- * real failure. */
-export async function deleteRoleFile(id: string): Promise<void> {
-  await invoke("roles_delete", { id });
+/** A brief with the catalog of `fingerprint` reached someone. */
+export async function rolesRebriefed(fingerprint: string): Promise<void> {
+  await invoke("roles_rebriefed", { fingerprint });
 }

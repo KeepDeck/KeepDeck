@@ -110,7 +110,7 @@ function setup(
         sessionListeners.add(listener);
         return () => sessionListeners.delete(listener);
       },
-      onRoleCatalogChanged: () => () => {},
+      roleCatalog: { rebriefOwed: () => null, subscribe: () => () => {}, rebriefed: () => {} },
       board: { on: () => false, onChanged: () => () => {} },
       terminal: {
         wake: (paneId: string) => {

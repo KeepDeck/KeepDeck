@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
 import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
-import {
-  builtInRoles,
-  leadRole,
-  peerRole,
-  roleIdProblem,
-  roleTextsProblem,
-  teamRoles,
-  type StoredRole,
-  type TeamRole,
-} from "../../domain/mail";
+import { leadRole, peerRole } from "../../domain/mail";
+import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
+import type { Role } from "../../ipc/generated/roles/Role";
+import { roleAskedWords } from "../../presentation/roleCatalogWords";
+import { roleEditorView, teamRolesView } from "../../presentation/teamRolesView";
 
 import { noAutoCorrect } from "../../ui/inputProps";
 import { HintList } from "./HintList";
@@ -17,8 +12,7 @@ import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /** What the form holds while the person types. The charter travels as ONE
- * text here — a paragraph per line — because that is what a textarea is;
- * it becomes the domain's list at the door. */
+ * text, a paragraph per line, as a textarea holds it; the catalog splits it. */
 interface RoleDraft {
   id: string;
   label: string;
@@ -30,7 +24,7 @@ interface RoleDraft {
 
 type Selection = { kind: "edit"; id: string } | { kind: "create" };
 
-const draftOf = (role: TeamRole): RoleDraft => ({
+const draftOf = (role: Role): RoleDraft => ({
   id: role.id,
   label: role.label,
   summary: role.summary,
@@ -48,15 +42,22 @@ const FRESH: RoleDraft = {
   standing: "reports",
 };
 
+/** The change the draft asks: a new role, or new texts for the open one —
+ * whose standing and repeatability stay what they are. */
+function changeOf(selection: Selection, draft: RoleDraft): ChangeForm {
+  const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
+  return selection.kind === "create"
+    ? { kind: "create", id: draft.id, ...texts, shape: { repeatable: draft.repeatable, standing: draft.standing } }
+    : { kind: "edit", id: selection.id, ...texts, shape: null };
+}
+
 /**
  * Team roles — the catalog behind the team dialog's picker and every
  * briefing, editable. A built-in role opens on its CURRENT texts (edits
  * included) and saves only texts; a role of the user's own carries its
- * standing and repeatability too. All rules are the domain's, asked
- * through `roleIdProblem` / `roleTextsProblem`, so this form refuses in
- * exactly the words the file merge would; the writes go through the
- * catalog manager, which re-installs the catalog and re-briefs live
- * teams — nothing here does either.
+ * standing and repeatability too, set at its creation. Every rule is the
+ * catalog's, in Rust: this form sends what the person typed and says the
+ * answer in the catalog's words — nothing here judges a role.
  */
 export function TeamRolesSection() {
   const catalog = useRoleCatalog();
@@ -64,22 +65,12 @@ export function TeamRolesSection() {
   const [selected, setSelected] = useState<Selection | null>(null);
   const [draft, setDraft] = useState<RoleDraft | null>(null);
   /** Whether the person has TYPED into the draft — the line between a seed
-   * that follows a late-loading catalog and words that are theirs. */
+   * that follows a catalog that moved and words that are theirs. */
   const [dirty, setDirty] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Fresh on every render: the catalog notification that re-rendered this
-  // section is the same one that re-installed the list.
-  const roles = teamRoles();
-  const builtinIds = new Set(builtInRoles().map((role) => role.id));
-  // Stored records the merge could not turn into a role — a broken custom
-  // file. Listed so the one thing left to do with it stays reachable.
-  const orphans = [...catalog.storedIds].filter(
-    (id) => !builtinIds.has(id) && !roles.some((role) => role.id === id),
-  );
-
-  const open = (role: TeamRole) => {
+  const open = (role: Role) => {
     setSelected({ kind: "edit", id: role.id });
     setDraft(draftOf(role));
     setDirty(false);
@@ -96,75 +87,53 @@ export function TeamRolesSection() {
     setDraft((current) => (current ? { ...current, ...patch } : current));
   };
 
-  // The catalog can land or change UNDER an open editor — the boot load
-  // resolving late, another surface saving. An UNTOUCHED draft follows it:
-  // seeded from the pre-load built-ins and saved, it would overwrite
-  // stored texts the user never saw. A draft they typed into is theirs and
-  // stays; a role deleted underneath closes the editor.
+  // The catalog can change UNDER an open editor — another surface saving, a
+  // file edited by hand. An UNTOUCHED draft follows it: saved, it would
+  // overwrite texts the user never saw. A draft they typed into is theirs and
+  // stays; a role gone underneath closes the editor.
   useEffect(() => {
-    if (dirty || selected?.kind !== "edit") return;
-    const role = teamRoles().find((candidate) => candidate.id === selected.id);
+    if (dirty || selected?.kind !== "edit" || !catalog) return;
+    const role = catalog.roles.find((candidate) => candidate.id === selected.id);
     if (role) setDraft(draftOf(role));
     else close();
   }, [catalog, dirty, selected]);
 
+  if (!catalog) return null;
+  const view = teamRolesView(catalog);
+  const selectedRole = selected?.kind === "edit" ? (catalog.roles.find((role) => role.id === selected.id) ?? null) : null;
+  const editor = roleEditorView(selectedRole);
   const creating = selected?.kind === "create";
-  const isCustom =
-    creating || (selected?.kind === "edit" && !builtinIds.has(selected.id));
 
-  const submit = async () => {
-    if (!draft || !selected || busy) return;
-    const id = selected.kind === "edit" ? selected.id : draft.id.trim().toLowerCase();
-    // The same demands the file merge makes, asked before anything is
-    // written — plus the one rule only this gesture has: a CREATE must not
-    // silently become an edit of a role that already exists.
-    const record: StoredRole = {
-      label: draft.label.trim(),
-      summary: draft.summary.trim(),
-      charter: draft.charter
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      ...(isCustom ? { repeatable: draft.repeatable, standing: draft.standing } : {}),
-    };
-    const refused =
-      (selected.kind === "create"
-        ? (roleIdProblem(id) ??
-          (roles.some((role) => role.id === id)
-            ? `"${id}" is already a role this deck knows`
-            : null))
-        : null) ?? roleTextsProblem(record);
-    if (refused) {
-      setProblem(refused);
-      return;
-    }
+  /** Ask `change` of the catalog; the answer's words, if it was not done. */
+  const ask = async (change: ChangeForm): Promise<string | null> => {
     setBusy(true);
     try {
-      await roleWrite.save(id, record);
-      close();
+      return roleAskedWords(await roleWrite.change(change));
     } catch (e) {
-      setProblem(errorMessage(e));
+      return errorMessage(e);
     } finally {
       setBusy(false);
     }
   };
 
-  /** One verb for both gestures the record's absence means: a built-in's
-   * reset to defaults, a custom role's removal. */
-  const removeRecord = async (id: string) => {
+  const submit = async () => {
+    if (!draft || !selected || busy) return;
+    const refused = await ask(changeOf(selected, draft));
+    if (refused) setProblem(refused);
+    else close();
+  };
+
+  /** One verb for every gesture a file's removal means: a built-in's reset
+   * to its shipped texts, a role of one's own removed, a file that briefs
+   * nobody cleared away. */
+  const removeFile = async (id: string) => {
     if (busy) return;
-    setBusy(true);
-    try {
-      await roleWrite.remove(id);
-      // Close only the editor this deletion is ABOUT: an orphan's Delete
-      // beside an open, unrelated draft must not discard that draft.
-      if (selected?.kind === "edit" && selected.id === id) close();
-      else setProblem(null);
-    } catch (e) {
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const refused = await ask({ kind: "remove", id });
+    if (refused) setProblem(refused);
+    // Close only the editor this removal is ABOUT: an orphan's Delete beside
+    // an open, unrelated draft must not discard that draft.
+    else if (selected?.kind === "edit" && selected.id === id) close();
+    else setProblem(null);
   };
 
   return (
@@ -182,7 +151,7 @@ export function TeamRolesSection() {
       <span className="settings__hint">
         To build a team: use the team button in the workspace bar. Name the
         team, put agents on it, and give each a role —{" "}
-        {roles.map((role) => role.label).join(", ")}. The role says what a
+        {view.rows.map((row) => row.role.label).join(", ")}. The role says what a
         member is for AND is the address teammates write to. A led team
         needs exactly one {leadRole().label.toLowerCase()}, the member that
         hands out the work — or make everyone a{" "}
@@ -190,15 +159,11 @@ export function TeamRolesSection() {
         as equals and nobody assigns.
       </span>
 
-      {/* The person reading this is the one who can fix the file, so the
-          refusals arrive verbatim — the same words the merge produced. */}
-      <HintList
-        title="Problems with the stored role files:"
-        lines={catalog.problems.map((refusal) => ({ key: refusal, text: refusal }))}
-      />
+      {/* The person reading this is the one who can fix the file. */}
+      <HintList title="Problems with the stored role files:" lines={view.problems} />
 
       <ul className="roles__list">
-        {roles.map((role) => (
+        {view.rows.map(({ role, note }) => (
           <li key={role.id}>
             <button
               type="button"
@@ -212,25 +177,19 @@ export function TeamRolesSection() {
               <span className="roles__row-label">{role.label}</span>
               <span className="roles__row-id">{role.id}</span>
               <span className="roles__row-standing">{role.standing}</span>
-              {builtinIds.has(role.id) ? (
-                catalog.storedIds.has(role.id) && (
-                  <span className="roles__row-note">edited</span>
-                )
-              ) : (
-                <span className="roles__row-note">yours</span>
-              )}
+              {note && <span className="roles__row-note">{note}</span>}
             </button>
           </li>
         ))}
-        {orphans.map((id) => (
+        {view.orphans.map((id) => (
           <li key={id} className="roles__orphan">
             <span className="roles__row-id">{id}</span>
             <span className="roles__row-note">unreadable — see above</span>
             <button
               type="button"
               className="form__cancel"
-              disabled={busy}
-              onClick={() => void removeRecord(id)}
+              disabled={busy || !view.writable}
+              onClick={() => void removeFile(id)}
             >
               Delete
             </button>
@@ -249,7 +208,7 @@ export function TeamRolesSection() {
 
       {draft && selected ? (
         <div className="roles__editor">
-          {selected.kind === "create" && (
+          {creating && (
             <>
               <span className="form__label">Id</span>
               <input
@@ -299,7 +258,7 @@ export function TeamRolesSection() {
             does not do as well — that is the half an agent invents when it
             is not said.
           </span>
-          {isCustom && (
+          {editor.ownShape && (
             <>
               <span className="form__label">Standing</span>
               <Segmented
@@ -336,26 +295,14 @@ export function TeamRolesSection() {
             </>
           )}
           <div className="form__actions roles__actions">
-            {selected.kind === "edit" &&
-              builtinIds.has(selected.id) &&
-              catalog.storedIds.has(selected.id) && (
-                <button
-                  type="button"
-                  className="form__cancel"
-                  disabled={busy}
-                  onClick={() => void removeRecord(selected.id)}
-                >
-                  Reset to default
-                </button>
-              )}
-            {selected.kind === "edit" && !builtinIds.has(selected.id) && (
+            {selected.kind === "edit" && editor.removal && (
               <button
                 type="button"
                 className="form__cancel"
-                disabled={busy}
-                onClick={() => void removeRecord(selected.id)}
+                disabled={busy || !view.writable}
+                onClick={() => void removeFile(selected.id)}
               >
-                Delete role
+                {editor.removal}
               </button>
             )}
             <button type="button" className="form__cancel" onClick={close}>
@@ -364,7 +311,7 @@ export function TeamRolesSection() {
             <button
               type="button"
               className="form__create"
-              disabled={busy || !catalog.writable}
+              disabled={busy || !view.writable}
               onClick={() => void submit()}
             >
               Save
@@ -379,7 +326,7 @@ export function TeamRolesSection() {
           <button
             type="button"
             className="form__type"
-            disabled={!catalog.writable}
+            disabled={!view.writable}
             onClick={() => {
               setSelected({ kind: "create" });
               setDraft(FRESH);

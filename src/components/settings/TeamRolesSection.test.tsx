@@ -2,54 +2,71 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Asked } from "../../ipc/generated/roles/Asked";
+import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
+import type { Role } from "../../ipc/generated/roles/Role";
+import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 
-// The section talks to the real catalog manager over a mocked disk — the
-// tests cover the whole loop: control → manager → domain → re-render.
+// The section talks to the real catalog manager over a channel the test
+// tells: the catalog is Rust's, so here it is told as Rust tells it, and a
+// change is answered as Rust answers — what the form sends and what it says
+// is the section's; whether a change is right is the catalog's, tested there.
 const rolesIpc = vi.hoisted(() => {
-  const disk = new Map<string, string>();
+  const channel = { tell: (_catalog: RoleCatalog) => {}, answers: [] as Asked[] };
   return {
-    disk,
-    fetchRoleFiles: vi.fn(async () =>
-      [...disk].map(([id, content]) => ({ id, content })),
-    ),
-    saveRoleFile: vi.fn(async (id: string, content: string) => {
-      disk.set(id, content);
+    channel,
+    rolesSubscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
+      channel.tell = onCatalog;
     }),
-    deleteRoleFile: vi.fn(async (id: string) => {
-      disk.delete(id);
-    }),
+    rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done" }),
+    rolesRebriefed: vi.fn(async () => {}),
   };
 });
 vi.mock("../../ipc/roles", () => rolesIpc);
 
-import {
-  initRoleCatalog,
-  resetRoleCatalogManager,
-  saveStoredRole,
-} from "../../app/testing";
-import { roleById } from "../../domain/mail";
+import { initRoleCatalog } from "../../app/testing";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { TeamRolesSection } from "./TeamRolesSection";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
 
 let root: Root;
 
+const own = (id: string, label: string): Role => ({
+  id,
+  label,
+  summary: "writes it down",
+  charter: ["You DOCUMENT."],
+  repeatable: true,
+  standing: "reports",
+  origin: "own",
+  stored: true,
+});
+
+/** The shipped catalog with `change` made to the role of `id`. */
+const withBuiltIn = (id: string, change: Partial<Role>): RoleCatalog => ({
+  ...shipped,
+  roles: shipped.roles.map((role) => (role.id === id ? { ...role, ...change } : role)),
+});
+
+const withOwn = (...roles: Role[]): RoleCatalog => ({ ...shipped, roles: [...shipped.roles, ...roles] });
+
+/** Tell the page `catalog`, as Rust does when it changes. */
+const tell = (catalog: RoleCatalog) => act(async () => rolesIpc.channel.tell(catalog));
+
 beforeEach(() => {
-  rolesIpc.disk.clear();
-  rolesIpc.saveRoleFile.mockClear();
-  rolesIpc.deleteRoleFile.mockClear();
+  rolesIpc.rolesChange.mockClear();
+  rolesIpc.channel.answers = [];
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
-  // The manager under test configured the DOMAIN's catalog — put the
-  // built-ins back so nothing leaks into the next suite.
-  resetRoleCatalogManager();
 });
 
-async function mount(): Promise<void> {
-  resetRoleCatalogManager();
-  await initRoleCatalog();
+async function mount(catalog: RoleCatalog = shipped): Promise<void> {
+  const init = initRoleCatalog();
+  rolesIpc.channel.tell(catalog);
+  await init;
   document.body.innerHTML = "<div id='host'></div>";
   root = createRoot(present(document.getElementById("host"), "element \"host\""));
   await act(async () => root.render(createElement(TeamRolesSection)));
@@ -58,20 +75,22 @@ async function mount(): Promise<void> {
 const button = (text: string) =>
   present(Array.from(document.querySelectorAll("button")).find(
     (candidate) => candidate.textContent === text,
-  ), "button matching text");
+  ), `button "${text}"`);
 
 const row = (contains: string) =>
   present(Array.from(document.querySelectorAll<HTMLButtonElement>(".roles__row")).find(
     (candidate) => present(candidate.textContent, "role row text").includes(contains),
-  ), "role row containing contains");
+  ), `role row containing "${contains}"`);
 
 const field = (label: string) =>
   present(document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
     `[aria-label="${label}"]`,
-  ), "element `[aria-label=\"${label}\"]`");
+  ), `element [aria-label="${label}"]`);
 
 const inputField = (label: string) =>
   instanceOf(field(label), HTMLInputElement, `input ${label}`);
+
+const alert = () => present(document.querySelector('[role="alert"]'), "the alert").textContent;
 
 /** Type into a controlled React input/textarea: set via the native setter
  * (bypassing React's value tracker) and fire a bubbling `input` event. */
@@ -90,132 +109,116 @@ function type(el: HTMLInputElement | HTMLTextAreaElement, text: string) {
 const click = (el: HTMLElement) => act(async () => el.click());
 
 describe("TeamRolesSection", () => {
-  it("lists the built-ins, and a stored role of the user's own as yours", async () => {
-    rolesIpc.disk.set(
-      "docs",
-      JSON.stringify({ label: "Docs", summary: "writes it down", charter: ["You DOCUMENT."] }),
-    );
-    await mount();
-    expect(row("Lead")).toBeDefined();
+  it("lists the built-ins, and a role of the user's own as yours", async () => {
+    await mount(withOwn(own("docs", "Docs")));
+    expect(row("Lead").textContent).not.toContain("edited");
     expect(row("Peer")).toBeDefined();
     expect(row("Docs").textContent).toContain("yours");
   });
 
-  it("edits a built-in's texts through its file, and reset deletes the file", async () => {
+  it("sends a built-in's texts as typed, keeping what it is, and a reset removes its file", async () => {
     await mount();
     await click(row("Lead"));
     type(inputField("Role label"), "Architect");
     await click(button("Save"));
-    // The record landed on disk and the catalog re-read it: the row now
-    // carries the new label and the provenance note.
-    expect(rolesIpc.disk.has("lead")).toBe(true);
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "edit", id: "lead", label: "Architect", shape: null }));
+    await tell(withBuiltIn("lead", { label: "Architect", origin: "edited", stored: true }));
     expect(row("Architect").textContent).toContain("edited");
 
     await click(row("Architect"));
     await click(button("Reset to default"));
-    expect(rolesIpc.disk.has("lead")).toBe(false);
-    expect(row("Lead").textContent).not.toContain("edited");
+    expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith({ kind: "remove", id: "lead" });
   });
 
-  it("refuses a creation the domain grammar refuses, and writes nothing", async () => {
+  it("sends a new role as the person typed it, and closes once it is done", async () => {
     await mount();
     await click(button("+ Add role"));
-    type(inputField("Role id"), "impl-2");
-    type(inputField("Role label"), "Impostor");
-    type(inputField("Role summary"), "pretends");
-    type(field("Role charter"), "You pretend.");
+    type(inputField("Role id"), " Docs ");
+    type(inputField("Role label"), "Docs");
+    type(inputField("Role summary"), "writes it down");
+    type(field("Role charter"), "You DOCUMENT.\nYou do not edit code.");
     await click(button("Save"));
-    expect(present(document.querySelector('[role="alert"]'), "element '[role=\"alert\"]'").textContent).toContain(
-      "numbered",
-    );
-    expect(rolesIpc.saveRoleFile).not.toHaveBeenCalled();
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith({
+      kind: "create",
+      id: " Docs ",
+      label: "Docs",
+      summary: "writes it down",
+      charter: "You DOCUMENT.\nYou do not edit code.",
+      shape: { repeatable: true, standing: "reports" },
+    });
+    expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
   });
 
-  it("lets a late-landing catalog re-seed an untouched editor", async () => {
+  it("says a refusal in the catalog's words and keeps the editor open", async () => {
+    await mount();
+    rolesIpc.channel.answers = [{ kind: "refused", refusal: { kind: "badId", code: "numberedTail" } }];
+    await click(button("+ Add role"));
+    type(inputField("Role id"), "impl-2");
+    await click(button("Save"));
+    expect(alert()).toContain("numbered");
+    expect(inputField("Role id").value).toBe("impl-2");
+  });
+
+  it("lets a catalog that moved re-seed an untouched editor, and leaves typed words alone", async () => {
     await mount();
     await click(row("Lead"));
-    expect((inputField("Role label")).value).toBe("Lead");
-    // The stored override lands AFTER the editor opened — a slow boot read
-    // resolving, another surface saving. Untouched, the draft follows it:
-    // saving the pre-load seed would overwrite texts the user never saw.
-    rolesIpc.disk.set(
-      "lead",
-      JSON.stringify({ label: "Captain", summary: "owns it", charter: ["You COMMAND."] }),
-    );
-    await act(async () => {
-      await saveStoredRole("docs", {
-        label: "Docs",
-        summary: "writes",
-        charter: ["You DOCUMENT."],
-      });
-    });
-    expect((inputField("Role label")).value).toBe("Captain");
+    expect(inputField("Role label").value).toBe("Lead");
+    // The lead's texts change AFTER the editor opened — another surface
+    // saving, a file edited by hand. Untouched, the draft follows it: saved,
+    // the old seed would overwrite texts the user never saw.
+    await tell(withBuiltIn("lead", { label: "Captain", origin: "edited", stored: true }));
+    expect(inputField("Role label").value).toBe("Captain");
     // Typed-into, the draft is the user's and stays through the next change.
     type(inputField("Role label"), "Chief");
-    await act(async () => {
-      await saveStoredRole("buddy", {
-        label: "Buddy",
-        summary: "helps",
-        charter: ["You HELP."],
-      });
-    });
-    expect((inputField("Role label")).value).toBe("Chief");
+    await tell(withBuiltIn("lead", { label: "Skipper", origin: "edited", stored: true }));
+    expect(inputField("Role label").value).toBe("Chief");
   });
 
-  it("shows an orphan deletion's failure even with no editor open", async () => {
+  it("lists a file that briefs nobody under no role, and says its deletion's failure with no editor open", async () => {
     // The error used to render only inside the editor — an orphan is
-    // deleted while browsing, and a refusal set into hidden state reads as
-    // a button that did nothing.
-    rolesIpc.disk.set("broken", "{oops");
-    await mount();
-    rolesIpc.deleteRoleFile.mockImplementationOnce(async () => {
-      throw new Error("disk said no");
-    });
+    // deleted while browsing, and a refusal set into hidden state reads as a
+    // button that did nothing.
+    await mount({ ...shipped, problems: [{ kind: "unreadable", id: "Broken", fault: { kind: "unparsed", code: "notJson" } }] });
+    rolesIpc.channel.answers = [{ kind: "refused", refusal: { kind: "writeFailed", code: { detail: "disk said no" } } }];
     await click(button("Delete"));
-    expect(present(document.querySelector('[role="alert"]'), "element '[role=\"alert\"]'").textContent).toContain(
-      "disk said no",
-    );
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith({ kind: "remove", id: "Broken" });
+    expect(alert()).toContain("disk said no");
   });
 
   it("keeps an unrelated open draft when an orphan is deleted", async () => {
-    rolesIpc.disk.set("broken", "{oops");
-    await mount();
+    await mount({ ...shipped, problems: [{ kind: "unreadable", id: "broken", fault: { kind: "unparsed", code: "notJson" } }] });
     await click(row("Peer"));
     type(inputField("Role label"), "Buddy");
     await click(button("Delete"));
-    expect(rolesIpc.disk.has("broken")).toBe(false);
-    expect((inputField("Role label")).value).toBe("Buddy");
+    expect(inputField("Role label").value).toBe("Buddy");
+  });
+
+  it("offers a reset for a built-in whose file briefs nobody, and says so on its row", async () => {
+    const broken = withBuiltIn("reviewer", { stored: true });
+    await mount({ ...broken, problems: [{ kind: "unreadable", id: "reviewer", fault: { kind: "unparsed", code: "notJson" } }] });
+    expect(row("Reviewer").textContent).toContain("unreadable");
+    expect(document.querySelector(".roles__orphan")).toBeNull();
+    await click(row("Reviewer"));
+    expect(button("Reset to default")).toBeDefined();
   });
 
   it("freezes a custom role's standing and repeatability after creation", async () => {
     // The team rules run on these, and live teams were planned against
     // them — flipped underneath, a led team's member would be refused as
     // "flat" while its briefing still names the lead.
-    rolesIpc.disk.set(
-      "docs",
-      JSON.stringify({ label: "Docs", summary: "writes it down", charter: ["You DOCUMENT."] }),
-    );
-    await mount();
+    await mount(withOwn(own("docs", "Docs")));
     await click(row("Docs"));
     expect(button("A peer — flat teams only").disabled).toBe(true);
     expect(
       present(document.querySelector<HTMLInputElement>(".roles__repeatable input"), "element \".roles__repeatable input\"")
         .disabled,
     ).toBe(true);
+    expect(button("Delete role")).toBeDefined();
   });
 
-  it("creates a role of the user's own that the whole catalog then knows", async () => {
-    await mount();
-    await click(button("+ Add role"));
-    type(inputField("Role id"), "docs");
-    type(inputField("Role label"), "Docs");
-    type(inputField("Role summary"), "writes it down");
-    type(field("Role charter"), "You DOCUMENT.\nYou do not edit code.");
-    await click(button("Save"));
-    // Not just rendered — the DOMAIN sees it, which is what the dialog's
-    // picker and the briefings read.
-    expect(roleById("docs")).toBeDefined();
-    expect(present(roleById("docs"), "roleById \"docs\"").charter).toHaveLength(2);
-    expect(row("Docs").textContent).toContain("yours");
+  it("declines every change while the folder could not be read, and says why", async () => {
+    await mount({ ...shipped, writable: false, problems: [{ kind: "folderUnreadable", detail: "denied" }] });
+    expect(button("+ Add role").disabled).toBe(true);
+    expect(document.body.textContent).toContain("could not be read (denied)");
   });
 });

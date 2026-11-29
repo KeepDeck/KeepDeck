@@ -1,33 +1,25 @@
 import { useSyncExternalStore } from "react";
-import type { StoredRole } from "../domain/mail";
-import {
-  getRoleCatalog,
-  removeStoredRole,
-  saveStoredRole,
-  subscribeRoleCatalog,
-  type RoleCatalogSnapshot,
-} from "./roleCatalogManager";
+import type { Asked } from "../ipc/generated/roles/Asked";
+import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
+import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import { changeRole, getRoleCatalog, subscribeRoleCatalog } from "./roleCatalogManager";
 
 /**
- * The live role catalog's stored half — a React bridge over the
+ * The role catalog as Rust last told it — a React bridge over the
  * `roleCatalogManager` singleton, the way `useSettings` bridges settings.
- * Read-only by design: writes go through `useRoleCatalogWrite` (they
- * aren't React state).
+ * Null before the first catalog, which the app waits for before it renders.
+ * Read-only by design: changes go through `useRoleCatalogWrite`.
  */
-export function useRoleCatalog(): RoleCatalogSnapshot {
+export function useRoleCatalog(): RoleCatalog | null {
   return useSyncExternalStore(subscribeRoleCatalog, getRoleCatalog);
 }
 
-/** How a view changes the stored roles: saved under an id, or removed. */
+/** How a view asks a change of the role files. */
 export interface RoleCatalogWrite {
-  save(id: string, record: StoredRole): Promise<void>;
-  remove(id: string): Promise<void>;
+  change(change: ChangeForm): Promise<Asked>;
 }
 
-const write: RoleCatalogWrite = {
-  save: (id, record) => saveStoredRole(id, record),
-  remove: (id) => removeStoredRole(id),
-};
+const write: RoleCatalogWrite = { change: (change) => changeRole(change) };
 
 /** The role catalog's write port. Stable across renders. */
 export function useRoleCatalogWrite(): RoleCatalogWrite {
