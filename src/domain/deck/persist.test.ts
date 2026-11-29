@@ -581,15 +581,16 @@ describe("team membership across a restart", () => {
     expect(serializeDeck(teamState)).not.toContain("roleId");
   });
 
-  it("takes a role beside an address written as anything but a role's id as damage", () => {
-    // Read as none, the place would sit as the built-in its address spells,
-    // with that role's powers.
-    for (const broken of ['"roleId":7', '"roleId":" "', '"roleId":null', '"roleId":["chief"]']) {
-      const json = serializeDeck(teamState).replace('{"teamId":"team-1","role":"lead"}', `{"teamId":"team-1","role":"lead",${broken}}`);
-      expect(hydrateDeck(json).kind, broken).toBe("corrupt");
+  it("takes a role beside an address written as anything but a role's id as damage, and null as none", () => {
+    // Nobody can say what such a value named, and read as none the place
+    // would sit as the built-in its address spells, with that role's powers.
+    const written = (roleId: string) => serializeDeck(teamState).replace('{"teamId":"team-1","role":"lead"}', `{"teamId":"team-1","role":"lead","roleId":${roleId}}`);
+    for (const broken of ["7", '" "', '["chief"]']) {
+      expect(hydrateDeck(written(broken)).kind, broken).toBe("corrupt");
     }
-    const trimmed = serializeDeck(teamState).replace('{"teamId":"team-1","role":"lead"}', '{"teamId":"team-1","role":"lead","roleId":" chief "}');
-    expect(okDeck(trimmed).state.workspaces[0].panes[0].team.roleId).toBe("chief");
+    // Null can only mean none — what the deck holds for such a place.
+    expect(okDeck(written("null")).state.workspaces[0].panes[0].team.roleId).toBeNull();
+    expect(okDeck(written('" chief "')).state.workspaces[0].panes[0].team.roleId).toBe("chief");
   });
 
   it("trims a hand-edited name and role on the way in, and saves them trimmed", () => {

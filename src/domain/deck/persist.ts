@@ -541,9 +541,12 @@ function readPane(
   if (!teamIds.has(team.teamId) || !role) return null;
   // The role on the place, when the deck named one beside its address —
   // read as written, whatever it names: whether the place can hold it is
-  // the role catalog's. One written as anything but a role's id is damage:
-  // read as none, the place would sit as the built-in its address spells.
-  const roleId = team.roleId === undefined ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
+  // the role catalog's. Absent or null is none, which is all either can
+  // mean. Anything else but a role's id is damage: nobody can say what it
+  // named, and read as none the place would sit as the built-in its
+  // address spells.
+  const roleId =
+    team.roleId === undefined || team.roleId === null ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
   if (roleId === undefined) return null;
   const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: readIdle(value.idle) };
   // Strictly `true` — any other value degrades to the safe default (off),
