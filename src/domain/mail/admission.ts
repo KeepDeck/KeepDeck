@@ -7,6 +7,17 @@
  */
 import { membersOf, type Workspace } from "../deck";
 
+/** Why a member's role was not changed: the member or the one asking is
+ * gone; the member is on another team than the one asking (`team`, and
+ * `mine`, by name); the roster it would make is no team — the role
+ * catalog's `Problem`, which the domain carries without reading; or the
+ * deck did not take the write. */
+export type ReassignRefusal<Problem> =
+  | { kind: "gone" }
+  | { kind: "elsewhere"; team: string; mine: string }
+  | { kind: "roster"; problem: Problem }
+  | { kind: "notTaken" };
+
 /** The addresses team `teamId` holds — but for `except`, a pane moving. */
 export function rolesOnTeam(workspace: Workspace, teamId: string, except?: string): string[] {
   return membersOf(workspace, teamId)

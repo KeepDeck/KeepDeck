@@ -3,9 +3,13 @@
 //! cannot come in through another.
 //!
 //! An ADDRESS is what teammates type: a singleton's id (`lead`), or a
-//! repeatable role's id and its holder's number (`impl-2`). Addresses are
-//! compared as typed addresses are — trimmed, and in lowercase — and a
-//! minted one is written so.
+//! repeatable role's id and its holder's number (`impl-2`). It is read
+//! leniently — trimmed, in lowercase, the id trimmed of the spaces before
+//! its dash, the number of any length — as addresses were always read, so a
+//! roster kept from before reads still. Two spellings of one holder are one
+//! address: every comparison is of the CANONICAL address (`impl-2`, the
+//! number without leading zeros), and every address handed back is written
+//! so.
 //!
 //! A team's SHAPE: no address twice, every address one the catalog can
 //! account for, peers only with peers, and working roles only under a role
@@ -18,14 +22,14 @@ use ts_rs::TS;
 
 use super::role::{Role, Standing};
 
-/// The role an address names, and which of its holders it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The role an address names, and the address as it is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address<'a> {
     pub role: &'a Role,
-    pub ordinal: u64,
+    pub canonical: String,
 }
 
-/// An address as typed addresses are compared.
+/// An address as typed addresses are taken before they are read.
 fn typed(address: &str) -> String {
     address.trim().to_lowercase()
 }
@@ -37,20 +41,26 @@ fn role_by_id<'a>(roles: &'a [Role], id: &str) -> Option<&'a Role> {
 /// The role `address` names among `roles`, or none for an address they
 /// cannot account for — one typed before the role existed, or whose role
 /// has since gone. A bare id is a SINGLETON's address only: letting
-/// `reviewer` stand for `reviewer-1` would give one member two spellings,
-/// and addresses are compared as strings.
+/// `reviewer` stand for `reviewer-1` would give one member two spellings.
 pub fn parse_address<'a>(roles: &'a [Role], address: &str) -> Option<Address<'a>> {
     let address = typed(address);
     if let Some(exact) = role_by_id(roles, &address) {
-        return (!exact.repeatable).then_some(Address { role: exact, ordinal: 1 });
+        return (!exact.repeatable).then(|| Address { role: exact, canonical: exact.id.clone() });
     }
     // Only a TRAILING number counts, so an id may hold a dash of its own.
     let (id, number) = address.rsplit_once('-')?;
-    if id.is_empty() || number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let role = role_by_id(roles, id).filter(|role| role.repeatable)?;
-    Some(Address { role, ordinal: number.parse().ok()? })
+    let role = role_by_id(roles, id.trim()).filter(|role| role.repeatable)?;
+    let number = number.trim_start_matches('0');
+    Some(Address { role, canonical: format!("{}-{}", role.id, if number.is_empty() { "0" } else { number }) })
+}
+
+/// What `address` is compared as: the canonical address, or — for one the
+/// catalog cannot account for — the address as typed.
+fn key(roles: &[Role], address: &str) -> String {
+    parse_address(roles, address).map_or_else(|| typed(address), |known| known.canonical)
 }
 
 /// The address the `ordinal`th holder of `role` answers to: a singleton IS
@@ -67,8 +77,8 @@ fn address_of(role: &Role, ordinal: u64) -> String {
 /// A free address for `role` beside `taken` — its first free number, not
 /// the next after the highest — or none for a singleton already held:
 /// never a second `lead`. Numbering is the deck's job, never the person's.
-pub fn mint_address(role: &Role, taken: &[String]) -> Option<String> {
-    let held: Vec<String> = taken.iter().map(|address| typed(address)).collect();
+pub fn mint_address(roles: &[Role], role: &Role, taken: &[String]) -> Option<String> {
+    let held: Vec<String> = taken.iter().map(|address| key(roles, address)).collect();
     if !role.repeatable {
         return (!held.contains(&role.id)).then(|| role.id.clone());
     }
@@ -99,8 +109,7 @@ pub enum RosterProblem {
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum Roster {
-    /// A team, under these addresses as they are written — each as typed
-    /// ones are taken.
+    /// A team, under these addresses as they are written.
     Team { addresses: Vec<String> },
     /// No team, and why.
     NoTeam { problem: RosterProblem },
@@ -111,7 +120,7 @@ pub enum Roster {
 pub fn roster(roles: &[Role], addresses: &[String]) -> Roster {
     match roster_problem(roles, addresses) {
         Some(problem) => Roster::NoTeam { problem },
-        None => Roster::Team { addresses: addresses.iter().map(|address| typed(address)).collect() },
+        None => Roster::Team { addresses: addresses.iter().map(|address| key(roles, address)).collect() },
     }
 }
 
@@ -121,7 +130,7 @@ pub fn roster_problem(roles: &[Role], addresses: &[String]) -> Option<RosterProb
     let mut seen: Vec<String> = Vec::new();
     let (mut leads, mut reports, mut peers) = (0, 0, 0);
     for address in addresses {
-        let key = typed(address);
+        let key = key(roles, address);
         if seen.contains(&key) {
             return Some(RosterProblem::Repeated { address: address.clone() });
         }
@@ -162,7 +171,7 @@ pub fn open_to(roles: &[Role], held: &[String]) -> Vec<OpenRole> {
     roles
         .iter()
         .filter_map(|role| {
-            let address = mint_address(role, held)?;
+            let address = mint_address(roles, role, held)?;
             roster_problem(roles, &with(held, &address)).is_none().then(|| OpenRole { role: role.id.clone(), address })
         })
         .collect()
@@ -232,13 +241,14 @@ pub fn admit(roles: &[Role], held: &[String], asked: Option<&str>) -> Admission 
         return refused(roles, RoleRefused::Missing, asked, held);
     }
     let wanted = match role_by_id(roles, &asked).filter(|role| role.repeatable) {
-        Some(repeatable) => mint_address(repeatable, held).unwrap_or(asked),
+        Some(repeatable) => mint_address(roles, repeatable, held).unwrap_or(asked),
         None => asked,
     };
-    if parse_address(roles, &wanted).is_none() {
+    let Some(known) = parse_address(roles, &wanted) else {
         return refused(roles, RoleRefused::Unknown, wanted, held);
-    }
-    if held.iter().any(|address| typed(address) == wanted) {
+    };
+    let wanted = known.canonical;
+    if held.iter().any(|address| key(roles, address) == wanted) {
         return refused(roles, RoleRefused::Taken, wanted, held);
     }
     // The team as it would be with the newcomer on it.
@@ -271,11 +281,11 @@ pub fn admit_all(roles: &[Role], held: &[String], asks: &[Option<String>]) -> Se
 /// else the next free number of the same role. A singleton held already, or
 /// a shape the team refuses, cannot be carried: the person picks.
 pub fn carry(roles: &[Role], held: &[String], address: &str) -> Admission {
-    let address = typed(address);
-    let Some(known) = parse_address(roles, &address) else {
-        return refused(roles, RoleRefused::Unknown, address, held);
+    let Some(known) = parse_address(roles, address) else {
+        return refused(roles, RoleRefused::Unknown, typed(address), held);
     };
-    let carried = if held.iter().any(|other| typed(other) == address) { mint_address(known.role, held) } else { Some(address.clone()) };
+    let address = known.canonical;
+    let carried = if held.iter().any(|other| key(roles, other) == address) { mint_address(roles, known.role, held) } else { Some(address.clone()) };
     let Some(carried) = carried else {
         return refused(roles, RoleRefused::Taken, address, held);
     };
@@ -304,9 +314,13 @@ mod tests {
         list.iter().map(|address| address.to_string()).collect()
     }
 
-    fn parsed(address: &str) -> Option<(String, u64)> {
+    fn parsed(address: &str) -> Option<(String, String)> {
         let roles = roles();
-        parse_address(&roles, address).map(|known| (known.role.id.clone(), known.ordinal))
+        parse_address(&roles, address).map(|known| (known.role.id.clone(), known.canonical))
+    }
+
+    fn of(role: &str, canonical: &str) -> Option<(String, String)> {
+        Some((role.into(), canonical.into()))
     }
 
     fn admitted(address: &str) -> Admission {
@@ -328,28 +342,34 @@ mod tests {
     }
 
     #[test]
-    fn an_address_answers_however_it_was_typed() {
-        assert_eq!(parsed(" Lead "), Some(("lead".into(), 1)));
-        assert_eq!(parsed("IMPL-2"), Some(("impl".into(), 2)));
+    fn an_address_answers_however_it_was_typed_and_is_written_one_way() {
+        assert_eq!(parsed(" Lead "), of("lead", "lead"));
+        assert_eq!(parsed("IMPL-2"), of("impl", "impl-2"));
+        // As addresses were always read, so a roster kept from before
+        // still reads — and names the holder it always named.
+        assert_eq!(parsed("impl -1"), of("impl", "impl-1"));
+        assert_eq!(parsed("impl-01"), of("impl", "impl-1"));
+        assert_eq!(parsed("impl-0"), of("impl", "impl-0"));
+        assert_eq!(parsed("impl-99999999999999999999"), of("impl", "impl-99999999999999999999"), "a number of any length");
     }
 
     #[test]
     fn a_bare_id_is_a_singleton_s_address_only() {
-        assert_eq!(parsed("lead"), Some(("lead".into(), 1)));
+        assert_eq!(parsed("lead"), of("lead", "lead"));
         assert_eq!(parsed("impl"), None, "impl-1 has one spelling");
         assert_eq!(parsed("lead-1"), None, "a singleton is never numbered");
     }
 
     #[test]
     fn an_address_the_catalog_cannot_account_for_names_nobody() {
-        for address in ["", "wizard-1", "impl-", "-1", "impl-x", "impl-1a", "impl 1"] {
+        for address in ["", "wizard-1", "impl-", "-1", "impl-x", "impl-1a", "impl 1", "impl- 1"] {
             assert_eq!(parsed(address), None, "{address:?}");
         }
     }
 
     #[test]
     fn only_a_trailing_number_counts_so_an_id_may_hold_a_dash() {
-        assert_eq!(parsed("docs-tools-3"), Some(("docs-tools".into(), 3)));
+        assert_eq!(parsed("docs-tools-3"), of("docs-tools", "docs-tools-3"));
         assert_eq!(parsed("docs-tools"), None);
     }
 
@@ -357,17 +377,29 @@ mod tests {
     fn a_repeatable_role_takes_its_first_free_number() {
         let roles = roles();
         let impl_ = role_by_id(&roles, "impl").unwrap();
-        assert_eq!(mint_address(impl_, &addresses(&[])), Some("impl-1".into()));
-        assert_eq!(mint_address(impl_, &addresses(&["impl-2", "lead"])), Some("impl-1".into()), "not the next after the highest");
-        assert_eq!(mint_address(impl_, &addresses(&[" IMPL-1 ", "impl-2"])), Some("impl-3".into()), "held as typed");
+        assert_eq!(mint_address(&roles, impl_, &addresses(&[])), Some("impl-1".into()));
+        assert_eq!(mint_address(&roles, impl_, &addresses(&["impl-2", "lead"])), Some("impl-1".into()), "not the next after the highest");
+        assert_eq!(mint_address(&roles, impl_, &addresses(&[" IMPL-1 ", "impl-2"])), Some("impl-3".into()), "held as typed");
+        assert_eq!(mint_address(&roles, impl_, &addresses(&["impl -1", "impl-02"])), Some("impl-3".into()), "held under another spelling");
     }
 
     #[test]
     fn a_singleton_held_already_takes_no_second_address() {
         let roles = roles();
         let lead = role_by_id(&roles, "lead").unwrap();
-        assert_eq!(mint_address(lead, &addresses(&["impl-1"])), Some("lead".into()));
-        assert_eq!(mint_address(lead, &addresses(&["Lead"])), None);
+        assert_eq!(mint_address(&roles, lead, &addresses(&["impl-1"])), Some("lead".into()));
+        assert_eq!(mint_address(&roles, lead, &addresses(&["Lead"])), None);
+    }
+
+    #[test]
+    fn two_spellings_of_one_holder_are_one_address() {
+        let roles = roles();
+        assert_eq!(roster_problem(&roles, &addresses(&["lead", "impl-1", "impl -1"])), Some(RosterProblem::Repeated { address: "impl -1".into() }));
+        assert_eq!(why(&admit(&roles, &addresses(&["lead", "impl -1"]), Some("impl-01"))), Some((RoleRefused::Taken, "impl-1")));
+        assert_eq!(carry(&roles, &addresses(&["lead", "impl-01"]), "impl-1"), admitted("impl-2"));
+        let kept = addresses(&["lead", "impl -1"]);
+        assert_eq!(open_to(&roles, &kept)[0], OpenRole { role: "impl".into(), address: "impl-2".into() }, "a roster kept from before is joinable");
+        assert_eq!(roster(&roles, &kept), Roster::Team { addresses: addresses(&["lead", "impl-1"]) }, "and written one way");
     }
 
     #[test]
@@ -490,8 +522,8 @@ mod tests {
     fn the_address_examples_are_written_beside_the_exported_types() {
         let roles = roles();
         let typed = [
-            "lead", " Lead ", "LEAD", "lead-1", "impl", "impl-1", "IMPL-2 ", "impl-01", "peer-3", "docs-tools", "docs-tools-3", "wizard-1", "gone-1", "",
-            "impl-", "-1", "impl 1",
+            "lead", " Lead ", "LEAD", "lead-1", "impl", "impl-1", "IMPL-2 ", "impl-01", "impl-0", "impl -1", "impl-99999999999999999999", "peer-3", "docs-tools",
+            "docs-tools-3", "wizard-1", "gone-1", "", "impl-", "-1", "impl 1", "impl- 1",
         ];
         let examples: Vec<serde_json::Value> = typed
             .iter()
@@ -499,14 +531,13 @@ mod tests {
                 let known = parse_address(&roles, address);
                 serde_json::json!({
                     "address": address,
-                    "role": known.map(|known| known.role.id.clone()),
-                    "ordinal": known.map(|known| known.ordinal),
+                    "role": known.as_ref().map(|known| known.role.id.clone()),
                     "leads": known.is_some_and(|known| known.role.standing == Standing::Leads),
                 })
             })
             .collect();
         let text = format!(
-            "// Written by the roles crate's test `the_address_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Role }} from \"./Role\";\n\n/** The catalog the examples are read against: the built-ins, and a repeatable role whose id holds a dash. */\nexport const addressCatalog: Role[] = {};\n\n/** Each address as typed, and the role and holder Rust reads in it — none for an address the catalog cannot account for. */\nexport const addressExamples: {{ address: string; role: string | null; ordinal: number | null; leads: boolean }}[] = {};\n",
+            "// Written by the roles crate's test `the_address_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Role }} from \"./Role\";\n\n/** The catalog the examples are read against: the built-ins, and a repeatable role whose id holds a dash. */\nexport const addressCatalog: Role[] = {};\n\n/** Each address as typed, and the role Rust reads in it — none for an address the catalog cannot account for. */\nexport const addressExamples: {{ address: string; role: string | null; leads: boolean }}[] = {};\n",
             serde_json::to_string_pretty(&roles).expect("json"),
             serde_json::to_string_pretty(&examples).expect("json")
         );

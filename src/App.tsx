@@ -17,6 +17,7 @@ import { McpDialog } from "./components/mcp/McpDialog";
 import { StatsDialog } from "./components/stats/StatsDialog";
 import { AgentDialog, type AgentDialogProps } from "./components/workspace/AgentDialog";
 import { useRoleChoice } from "./app/useRosterAnswers";
+import { dialogHeld } from "./app/useAgentDialog";
 import { WorkspaceStrip } from "./components/workspace/WorkspaceStrip";
 import { WorkspaceForm } from "./components/workspace/WorkspaceForm";
 import { WelcomeStage } from "./components/welcome/WelcomeStage";
@@ -302,7 +303,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           {agentFlow.dialog && (
             <AgentDialogOnTeam
               target={agentFlow.dialog.target}
-              held={agentFlow.dialog.held}
+              held={dialogHeld(agentFlow.dialog, deck.workspaces)}
               defaultAgentType={agentFlow.dialog.defaultAgentType}
               preset={agentFlow.dialog.preset}
               defaultYolo={agentFlow.dialog.defaultYolo}

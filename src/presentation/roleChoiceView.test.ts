@@ -37,6 +37,11 @@ describe("roleChoiceView", () => {
     expect(roleChoiceReading().optionsFor(NO_ROLE)).toEqual([{ value: NO_ROLE, label: ROLE_WORDS.prompt }]);
   });
 
+  it("keeps a pick while the catalog is still asked, with no address to take yet", () => {
+    expect(roleChoiceReading().pickOf("impl")).toBe("impl");
+    expect(roleChoiceReading().addressFor("impl")).toBeNull();
+  });
+
   it("keeps a pick only while the team is open to it", () => {
     expect(view(led).pickOf("impl")).toBe("impl");
     expect(view(led).pickOf("peer")).toBe(NO_ROLE);

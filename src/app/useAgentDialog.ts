@@ -98,14 +98,20 @@ export type AgentDialogOpening =
 
 /** Everything the agent dialog ("+ Team" / "Add member") needs to render,
  * captured at open time. */
+/** The addresses the dialog's team holds on the deck as it stands now —
+ * none for a new team, or for a team gone: what the role catalog is asked
+ * which roles the team takes, kept current while the dialog stands. */
+export function dialogHeld(spec: AgentDialogSpec, workspaces: Workspace[]): string[] {
+  if (spec.target.kind !== "member") return [];
+  const ws = findWorkspaceByRef(workspaces, spec.workspace);
+  return ws ? rolesOnTeam(ws, spec.target.teamId) : [];
+}
+
 export interface AgentDialogSpec {
   workspace: WorkspaceRef;
   /** What the dialog is for — a new team with a suggested name, or a member
    * of a team that exists, named so the title can say so. */
   target: AgentDialogTarget;
-  /** The addresses the target team holds — none for a new team: what the
-   * role catalog is asked which roles the team takes. */
-  held: string[];
   /** The agent the picker opens on — null when there is none to offer (the
    * catalog loading, or no agent plugin installed): the dialog says so. */
   defaultAgentType: AgentType | null;
@@ -191,7 +197,6 @@ export function useAgentDialog(
           // Null while the create is out: nothing to resume in or fork into.
           cwd: team.location.kind === "attached" ? team.location.cwd : null,
         },
-        held: rolesOnTeam(ws, team.id),
         // A preset session is one agent's: the dialog opens on that agent.
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
@@ -241,9 +246,6 @@ export function useAgentDialog(
         kind: "new-team",
         suggestedName: nextAutoTeamName(live),
       },
-      // "+ Team" lands no agent, so it shows no picker; a team with nobody
-      // on it is what the data describes.
-      held: [],
       defaultAgentType: defaultType,
       defaultYolo: nextYolo(),
       remoteEnabled: getSettings()?.remoteAgents === true,

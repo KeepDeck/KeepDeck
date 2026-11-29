@@ -51,9 +51,11 @@ export function reassignRefusalWords(refusal: ReassignRefusal<RosterProblem>, re
   switch (refusal.kind) {
     case "gone":
       return `${ref} is no longer on team "${teamName}"`;
-    case "plan":
-      return refusal.message;
+    case "elsewhere":
+      return `${ref} is on team "${refusal.team}", not on "${refusal.mine}" — a role is changed by the team that holds it`;
     case "roster":
       return rosterProblemWords(refusal.problem);
+    case "notTaken":
+      return `the deck did not take ${ref}'s new role — nothing was changed`;
   }
 }

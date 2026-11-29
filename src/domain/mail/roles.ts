@@ -119,19 +119,15 @@ export function isLeadAddress(address: string | undefined): boolean {
  * Null for anything the catalog does not have — an address a person typed
  * before the catalog existed, or a role that has since been removed.
  */
-export function parseRoleAddress(
-  address: string,
-): { role: TeamRole; ordinal: number } | null {
+export function parseRoleAddress(address: string): { role: TeamRole } | null {
   const trimmed = address.trim().toLowerCase();
   const exact = roleById(trimmed);
   // A bare id is the address of a SINGLETON only. Letting `reviewer` stand
-  // for `reviewer-1` would give one member two spellings, and addressing
-  // compares them as strings — a teammate told one of them would be writing
-  // to nobody.
-  if (exact) return exact.repeatable ? null : { role: exact, ordinal: 1 };
+  // for `reviewer-1` would give one member two spellings.
+  if (exact) return exact.repeatable ? null : { role: exact };
   const numbered = /^(.+)-(\d+)$/.exec(trimmed);
   if (!numbered) return null;
   const role = roleById(numbered[1]);
   if (!role || !role.repeatable) return null;
-  return { role, ordinal: Number.parseInt(numbered[2], 10) };
+  return { role };
 }

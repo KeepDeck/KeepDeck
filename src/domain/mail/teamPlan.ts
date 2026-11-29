@@ -1,31 +1,12 @@
 /**
- * A team as ONE thing to settle, rather than a pane at a time.
+ * What a team is told about itself: the briefing each member gets — its
+ * own charter, every teammate's address and what it is FOR, the kinds of
+ * mail it may send — and the names its workspace's teams answer to.
  *
- * Setting members one by one cannot answer the question that actually
- * matters — "are these roles a valid team?" — because it never sees the
- * whole. Two panes can each be assigned `impl-1` legitimately a second
- * apart, and only a view of the finished roster catches it. So the surface
- * collects a DRAFT, this settles it into a plan, and applying the plan is
- * mechanical — and atomic: the deck writes the whole roster in one step.
- *
- * The team is named by ID throughout. Its name is an address people say
- * and agents type, and a plan may change it; nothing here ever finds a
- * team by name, and nothing here ever makes one — a team is born empty,
- * with its directory (`team.create`, "+ Team"), never from a roster. An
- * agent runs where its team runs, so a plan never moves a pane between
- * teams and never takes one off: every member stays, and only its role and
- * the team's name can change. A plan starts nobody: an agent joins a team
- * when it starts (team.add).
+ * Who may stand on a team, and whether a roster is a team, are the role
+ * catalog's, in Rust; this reads a team as it stands.
  */
-import type { Resolved } from "../commands";
-import {
-  findTeam,
-  membersOf,
-  teamNameKey,
-  teamNameOf,
-  teamNameTaken,
-  type Workspace,
-} from "../deck";
+import { teamNameKey, teamNameOf, type Workspace } from "../deck";
 import { SENDABLE_KINDS } from "./message";
 import { kindGuidance, WHEN_MAIL_LANDS } from "./policy";
 import {
@@ -34,27 +15,6 @@ import {
   parseRoleAddress,
   type RoleStanding,
 } from "./roles";
-
-/** An existing member, and the role it takes. */
-export interface TeamMemberDraft {
-  paneId: string;
-  role: string;
-}
-
-/** The roster asked for: the team's name and every member's role. */
-export interface TeamDraft {
-  name: string;
-  members: TeamMemberDraft[];
-}
-
-/** A settled team: which team, what it is called, and who is on it under
- * which role — written by the deck as ONE change. */
-export interface TeamPlan {
-  /** The team settled — by id. The name below is an address, never a key. */
-  teamId: string;
-  name: string;
-  members: { paneId: string; role: string }[];
-}
 
 /** One line of the roster: an address, and what that teammate is FOR. A role
  * the catalog cannot account for still gets a line — the address works
@@ -217,93 +177,4 @@ export function teamNamesIn(workspace: Workspace): string[] {
     names.push(name);
   }
   return names;
-}
-
-const MOVES_WORK = "an agent runs where its team runs; to move work between teams, start an agent on the target team (team.add)";
-
-/** Why a member's role was not changed: it is not on that team any more;
- * the team as it would be does not stand its plan — in the plan's own
- * words; or the roster it would make is no team — the role catalog's
- * `Problem`, which the domain carries without reading. */
-export type ReassignRefusal<Problem> =
-  | { kind: "gone" }
-  | { kind: "plan"; message: string }
-  | { kind: "roster"; problem: Problem };
-
-/**
- * Settle a draft against the team `teamId` of the workspace, or say what is
- * wrong with it.
- *
- * Enforced HERE and not only where a dialog draws it: an agent driving
- * `team.role` reads no dialog, and every rule below is about teams, not
- * about a form.
- */
-export function planTeam(
-  workspace: Workspace,
-  draft: TeamDraft,
-  teamId: string,
-): Resolved<TeamPlan> {
-  const team = findTeam(workspace, teamId);
-  if (!team) {
-    return {
-      ok: false,
-      message: "that team is not here any more — make one with team.create",
-    };
-  }
-  const name = draft.name.trim();
-  if (!name) return { ok: false, message: "the team needs a name" };
-  // A name some OTHER team holds is refused: settled, it would leave two
-  // teams answering to one address. Judged by key, so " API " is the team
-  // called "api"; the team's own name, re-spelled, is no other team's.
-  if (teamNameTaken(workspace, name, teamId)) {
-    return {
-      ok: false,
-      message: `a team called “${name}” already exists here — pick another name`,
-    };
-  }
-
-  const members = draft.members.map((member) => ({
-    paneId: member.paneId,
-    role: member.role.trim(),
-  }));
-  if (members.some((entry) => !entry.role)) {
-    return {
-      ok: false,
-      message: "every member needs a role — it is the address teammates use",
-    };
-  }
-
-  // Every member listed is on THIS team, and every member of the team is
-  // listed. A pane holds one team, and the team is where it runs: taking
-  // one from another team would strand that team's roster on an address
-  // that reaches nobody, and taking one OFF this team would leave a pane
-  // running nowhere. Neither is a roster edit.
-  const seenPanes = new Set<string>();
-  for (const member of members) {
-    const pane = workspace.panes.find((candidate) => candidate.id === member.paneId);
-    if (!pane) {
-      return { ok: false, message: `no agent “${member.paneId}” is running here` };
-    }
-    if (seenPanes.has(pane.id)) {
-      return { ok: false, message: "an agent is listed twice on the roster" };
-    }
-    seenPanes.add(pane.id);
-    if (pane.team.teamId !== teamId) {
-      return {
-        ok: false,
-        message: `that agent is already ${pane.team.role} on team "${teamNameOf(workspace, pane)}" — ${MOVES_WORK}`,
-      };
-    }
-  }
-  if (membersOf(workspace, teamId).some((pane) => !seenPanes.has(pane.id))) {
-    return {
-      ok: false,
-      message: `every member of “${team.name}” stays on its roster — an agent runs where its team runs; to end one, close it`,
-    };
-  }
-
-  // The roster's shape — duplicates, unknown roles, led or flat — is not
-  // judged here: it is the catalog's, in Rust, asked by the deck's owner in
-  // the step that settles the plan.
-  return { ok: true, value: { teamId, name, members } };
 }

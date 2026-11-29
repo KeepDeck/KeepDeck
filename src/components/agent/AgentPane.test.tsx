@@ -1377,4 +1377,34 @@ describe("AgentPane — a refused resume explains itself", () => {
     act(() => startFresh().click());
     expect(onStartFresh).toHaveBeenCalledExactlyOnceWith("impl-1");
   });
+
+  it("keeps the pick through the catalog being asked again, and lets it go only when the answer excludes it", () => {
+    const onStartFresh = vi.fn();
+    const open = (roles: { role: string; address: string }[]) =>
+      act(() =>
+        root.render(
+          createElement(PaneUnderTest, {
+            ...baseProps,
+            idle: { reason: "suspended", at: new Date().toISOString() } as const,
+            blockedDir: "/gone/worktree",
+            startFreshRoles: roles.length > 0 ? { kind: "pick", roles: roleChoiceView(roles, shipped.roles) } : { kind: "reading" },
+            onStartFresh,
+          }),
+        ),
+      );
+    const startFresh = () =>
+      present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find((b) => b.textContent === START_FRESH_WORDS.action), "Start fresh");
+    open([{ role: "impl", address: "impl-1" }]);
+    act(() => present(document.querySelector<HTMLButtonElement>(".pane__card-role .dropdown__button"), "the role picker").click());
+    act(() => present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent === "Implementer"), "Implementer").click());
+    // The catalog is asked again — while it reads, Start fresh waits; once
+    // it answers the same, the pick stands without a second one.
+    open([]);
+    expect(startFresh().disabled).toBe(true);
+    open([{ role: "impl", address: "impl-1" }]);
+    expect(startFresh().disabled).toBe(false);
+    // An answer that excludes it is what lets it go.
+    open([{ role: "reviewer", address: "reviewer-1" }]);
+    expect(startFresh().disabled).toBe(true);
+  });
 });

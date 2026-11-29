@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { useAgentDialog as UseAgentDialog } from "./useAgentDialog";
+import { dialogHeld, type useAgentDialog as UseAgentDialog } from "./useAgentDialog";
 import { presetPick } from "../domain/agents";
 import { rosterDoors } from "../ipc/roles";
 import { callsOf, useHost } from "../testing/host/host";
@@ -501,7 +501,8 @@ describe("the agent dialog, on the host", () => {
         defaultAgentType: "stub",
         preset: { mode: "fork", handle: { agent: "stub", sessionId: session, cwd: host().work } },
       });
-      expect(flow().dialog?.held).toEqual(["lead"]);
+      const dialog = flow().dialog;
+      expect(dialog && dialogHeld(dialog, [d.workspace()])).toEqual(["lead"]);
     });
 
     it("opens a Fork carrying how its source pane ran: the toggle starts there, not at the global default", async () => {
@@ -539,7 +540,8 @@ describe("the agent dialog, on the host", () => {
       expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId, teamName, cwd: host().work }, repo: null, suggestedPath: "" });
       // The picker asks the catalog with the roster the team holds, and the
       // catalog answers what it is open to.
-      const held = flow().dialog?.held ?? [];
+      const dialog = flow().dialog;
+      const held = dialog ? dialogHeld(dialog, [d.workspace()]) : [];
       expect(held).toEqual(["lead"]);
       const offered = (await rosterDoors.open(held)).verdict.map((role) => role.address);
       expect(offered).toContain("impl-1");

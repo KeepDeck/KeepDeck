@@ -28,13 +28,14 @@ import {
   nextAutoTeamName,
   sessionClaimant,
   teamFull,
+  teamNameOf,
   teamTakes,
   type Pane,
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
 import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
-import { planTeam, rolesOnTeam, type ReassignRefusal } from "../../domain/mail";
+import { rolesOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
@@ -50,12 +51,15 @@ import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 
 type Member = { pane: string; draft: PaneDraft };
 
-export type Reassigned = { ok: true; role: string } | { ok: false; refusal: ReassignRefusal<RosterProblem> };
+export type Reassigned =
+  | { ok: true; role: string; team: { id: string; name: string } }
+  | { ok: false; refusal: ReassignRefusal<RosterProblem> };
 
 export interface DeckOwner extends CommandOwner {
-  /** `paneId` of team `teamId` takes `role` from now on, the team's roster
-   * settled in the same step — the team as it stands when the step runs. */
-  reassign(workspaceId: string, teamId: string, paneId: string, role: string): Promise<Reassigned>;
+  /** `target`, a member of `caller`'s team, takes `role` from now on, the
+   * team's roster settled in the same step — the team, and whose it is, as
+   * they stand when the step runs. */
+  reassign(workspaceId: string, caller: string, target: string, role: string): Promise<Reassigned>;
   /** The runtime is going: a step still waiting on the catalog writes
    * nothing, and no step runs after. */
   dispose(): void;
@@ -104,17 +108,23 @@ export function createDeckCommands(
     if (disposed) throw new Disposed();
   }
 
-  /** The catalog's seating of `members` on a team holding `held`, then the
-   * claim rule against the deck as it stands after the answer, with the
-   * members ahead of each on the team: the addresses they take, or why
-   * not. Writes nothing. */
-  async function admit(wsId: string, teamId: string, held: readonly string[], members: readonly Member[]): Promise<OwnerRefusal | null> {
-    const { verdict } = await doors.admit(held, members.map((member) => member.draft.role));
+  /** What the catalog seats `members` as, asked with the team's addresses. */
+  async function seating(held: readonly string[], members: readonly Member[]): Promise<Seating> {
+    return (await doors.admit(held, members.map((member) => member.draft.role))).verdict;
+  }
+
+  /**
+   * After the catalog's `seated` answer — called in the same synchronous run
+   * as the write that follows it, nothing awaited between: still the
+   * runtime's, the members under the addresses the catalog gave, and the
+   * claim rule asked against the deck as it stands now, with the members
+   * ahead of each on the team. Why not, or null. Writes nothing.
+   */
+  function settled(wsId: string, teamId: string, members: readonly Member[], seated: Seating): OwnerRefusal | null {
     live();
-    const seating: Seating = verdict;
-    if (seating.kind === "refused") return refusedFor(seating.refusal);
+    if (seated.kind === "refused") return refusedFor(seated.refusal);
     members.forEach((member, i) => {
-      member.draft.role = seating.addresses[i];
+      member.draft.role = seated.addresses[i];
     });
     const ws = workspace(wsId);
     if (!ws) return { kind: "gone", what: "workspace" };
@@ -172,7 +182,8 @@ export function createDeckCommands(
       const missing = members.filter((member) => !ws.panes.some((pane) => pane.id === member.pane));
       if (missing.length === 0) return answer("unchanged");
       if (!teamTakes(ws, cmd.team, missing.length)) return rejected({ kind: "teamFull" });
-      const refusal = await admit(cmd.workspace, cmd.team, rolesOnTeam(ws, cmd.team), missing);
+      const seated = await seating(rolesOnTeam(ws, cmd.team), missing);
+      const refusal = settled(cmd.workspace, cmd.team, missing, seated);
       if (refusal !== null) return rejected(refusal);
       const before = store.revision();
       return seat(cmd.workspace, cmd.team, missing) ? changed(before) : rejected({ kind: "notTaken", what: "agent" });
@@ -181,7 +192,8 @@ export function createDeckCommands(
     if (!team) return rejected({ kind: "unreadable", what: "team" });
     // Judged before the team is drawn: it holds nobody yet.
     if (!teamTakes({ panes: [] }, cmd.team, members.length)) return rejected({ kind: "teamFull" });
-    const refusal = await admit(cmd.workspace, cmd.team, [], members);
+    const seated = await seating([], members);
+    const refusal = settled(cmd.workspace, cmd.team, members, seated);
     if (refusal !== null) return rejected(refusal);
     const now = workspace(cmd.workspace);
     if (!now) return rejected({ kind: "gone", what: "workspace" });
@@ -205,7 +217,8 @@ export function createDeckCommands(
     // The team's own cap, before the role is asked.
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
     const member = { pane: cmd.pane, draft };
-    const refusal = await admit(cmd.workspace, cmd.team, rolesOnTeam(ws, cmd.team), [member]);
+    const seated = await seating(rolesOnTeam(ws, cmd.team), [member]);
+    const refusal = settled(cmd.workspace, cmd.team, [member], seated);
     if (refusal !== null) return rejected(refusal);
     const before = store.revision();
     return seat(cmd.workspace, cmd.team, [member]) ? changed(before) : rejected({ kind: "notTaken", what: "agent" });
@@ -229,9 +242,11 @@ export function createDeckCommands(
       cmd.role !== null ? admission((await doors.admit(held, [cmd.role])).verdict) : (await doors.carry(held, pane.team.role)).verdict;
     live();
     if (admitted.kind === "refused") return rejected(refusedFor(admitted.refusal));
+    const now = workspace(cmd.workspace);
+    if (!now) return rejected({ kind: "gone", what: "agent" });
     const before = store.revision();
     if (mints) {
-      actions.createTeam(cmd.workspace, { id: cmd.to, name: nextAutoTeamName(ws), location: { kind: "attached", cwd: ws.cwd } });
+      actions.createTeam(cmd.workspace, { id: cmd.to, name: nextAutoTeamName(now), location: { kind: "attached", cwd: now.cwd } });
     }
     actions.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.address);
     const moved = workspace(cmd.workspace)?.panes.find((candidate) => candidate.id === cmd.pane)?.team.teamId === cmd.to;
@@ -313,25 +328,39 @@ export function createDeckCommands(
     }
   }
 
-  async function reassign(workspaceId: string, teamId: string, paneId: string, role: string): Promise<Reassigned> {
+  /** The caller's team as it stands when the step runs, `target` under
+   * `role` and everyone else under their own: judged by the catalog as a
+   * whole roster, then written as one change — under the team's name as it
+   * is then, every address as the catalog writes it — and answered by what
+   * landed. */
+  async function reassign(workspaceId: string, caller: string, target: string, role: string): Promise<Reassigned> {
+    const gone: Reassigned = { ok: false, refusal: { kind: "gone" } };
     const ws = workspace(workspaceId);
-    const team = ws && findTeam(ws, teamId);
-    if (!ws || !team || !membersOf(ws, teamId).some((pane) => pane.id === paneId)) return { ok: false, refusal: { kind: "gone" } };
-    const asked = membersOf(ws, teamId).map((pane) => ({ paneId: pane.id, role: pane.id === paneId ? role : pane.team.role }));
-    const planned = planTeam(ws, { name: team.name, members: asked }, teamId);
-    if (!planned.ok) return { ok: false, refusal: { kind: "plan", message: planned.message } };
-    const { verdict } = await doors.shape(planned.value.members.map((member) => member.role));
+    const mine = ws?.panes.find((pane) => pane.id === caller);
+    const theirs = ws?.panes.find((pane) => pane.id === target);
+    if (!ws || !mine || !theirs) return gone;
+    // A role is an address inside one team: the caller's, as it stands now.
+    if (theirs.team.teamId !== mine.team.teamId) {
+      return { ok: false, refusal: { kind: "elsewhere", team: teamNameOf(ws, theirs), mine: teamNameOf(ws, mine) } };
+    }
+    const teamId = mine.team.teamId;
+    const members = membersOf(ws, teamId);
+    const { verdict } = await doors.shape(members.map((pane) => (pane.id === target ? role : pane.team.role)));
     live();
     if (verdict.kind === "noTeam") return { ok: false, refusal: { kind: "roster", problem: verdict.problem } };
-    // Written as the catalog writes an address.
-    const members = planned.value.members.map((member, i) => ({ paneId: member.paneId, role: verdict.addresses[i] }));
-    actions.settleRoster(workspaceId, teamId, planned.value.name, members);
-    return { ok: true, role: members.find((member) => member.paneId === paneId)?.role ?? role };
+    const team = findTeam(workspace(workspaceId) ?? ws, teamId);
+    if (!team) return gone;
+    const roster = members.map((pane, i) => ({ paneId: pane.id, role: verdict.addresses[i] }));
+    const written = roster.find((member) => member.paneId === target)?.role ?? role;
+    actions.settleRoster(workspaceId, teamId, team.name, roster);
+    const landed = workspace(workspaceId)?.panes.find((pane) => pane.id === target)?.team;
+    if (landed?.teamId !== teamId || landed.role !== written) return { ok: false, refusal: { kind: "notTaken" } };
+    return { ok: true, role: written, team: { id: teamId, name: team.name } };
   }
 
   return {
     carry: (due) => queued(() => carry(due.cmd)),
-    reassign: (workspaceId, teamId, paneId, role) => queued(() => reassign(workspaceId, teamId, paneId, role)),
+    reassign: (workspaceId, caller, target, role) => queued(() => reassign(workspaceId, caller, target, role)),
     dispose() {
       disposed = true;
     },

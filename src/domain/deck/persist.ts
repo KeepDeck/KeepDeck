@@ -526,7 +526,7 @@ function readPane(
   // whole: an id this workspace holds and a role that is not blank. A pane
   // with no team, one whose team is not here, or one with no role is not one
   // this deck could have written — the document is damaged. The role is
-  // trimmed on the way in, as planTeam trims on the way out.
+  // trimmed on the way in, as the role catalog writes it on the way out.
   const team = value.team;
   if (!isJsonRecord(team) || typeof team.teamId !== "string" || typeof team.role !== "string") return null;
   const role = team.role.trim();

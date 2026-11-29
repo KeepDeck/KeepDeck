@@ -57,7 +57,8 @@ export function roleChoiceView(open: readonly OpenRole[], roles: readonly { id: 
 }
 
 /** The picker while the catalog is still asked: nothing to pick yet, and
- * it says so. */
+ * it says so — and a pick made before is kept, not lost: whether the team
+ * is open to it is for the answer to say. */
 export function roleChoiceReading(): RoleChoice {
-  return { ...roleChoiceView([], []), unpickedHint: ROLE_WORDS.reading };
+  return { ...roleChoiceView([], []), pickOf: (picked) => picked, unpickedHint: ROLE_WORDS.reading };
 }

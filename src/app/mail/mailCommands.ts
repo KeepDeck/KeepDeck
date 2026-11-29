@@ -424,31 +424,27 @@ export function registerMailCommands(
       run: async (args, source) => {
         const caller = requireSender(source);
         const { workspace, pane: me } = callerWorkspace(deps, caller);
-        const mine = teamOfPane(workspace, me);
         const ref = str(args, "agent") ?? "";
         // The resolver mail uses: a role names a teammate first, and a title
-        // or id reaches any pane in the workspace — which the check after it
+        // or id reaches any pane in the workspace — which the deck's owner
         // keeps inside the caller's team.
         const target = resolveMailTarget(workspace, deps.agents(), me, ref);
         if (!target.ok) throw new Error(target.message);
-        const held = teamOfPane(workspace, target.value);
-        if (held.id !== mine.id) {
-          throw new Error(`${ref} is on team "${held.name}", not on "${mine.name}" — a role is changed by the team that holds it`);
-        }
-        // A member with no address is one no teammate can reach.
+        // A member with no address — none given, or a blank one — is one
+        // no teammate can reach.
         const role = str(args, "role");
-        if (role === undefined) {
+        if (role === undefined || role.trim() === "") {
           throw new Error(`${ref} needs a role — it is the address teammates use`);
         }
         const paneId = target.value.id;
         // The roster is one deck change, every role, so a handed-over
-        // address is free the moment its new holder takes it — planned,
-        // judged and written by the deck's owner against the team as it
-        // stands then. Whoever's roster changed hears about it off the deck,
-        // not from here.
-        const reassigned = await deps.reassign(workspace.id, held.id, paneId, role);
-        if (!reassigned.ok) throw new Error(reassignRefusalWords(reassigned.refusal, ref, held.name));
-        return { paneId, team: { id: held.id, name: held.name, role: reassigned.role } };
+        // address is free the moment its new holder takes it — and whose
+        // team it is, judged and written by the deck's owner against the
+        // deck as it stands then. Whoever's roster changed hears about it
+        // off the deck, not from here.
+        const reassigned = await deps.reassign(workspace.id, me.id, paneId, role);
+        if (!reassigned.ok) throw new Error(reassignRefusalWords(reassigned.refusal, ref, teamOfPane(workspace, target.value).name));
+        return { paneId, team: { ...reassigned.team, role: reassigned.role } };
       },
     }),
   ];

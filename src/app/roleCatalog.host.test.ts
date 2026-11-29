@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Shape } from "../ipc/generated/roles/Shape";
-import { rolesChange, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
+import { rolesChange, rolesRebriefed, rolesSubscribe, rosterDoors } from "../ipc/roles";
 import { useHost, type Host } from "../testing/host/host";
 
 /**
@@ -61,6 +61,16 @@ describe("the role catalog on the app", () => {
     const again = await subscribed(at);
     expect(roles(again())).toContain("docs");
     expect(again().briefOwed).toBe(false);
+  });
+
+  it("judges a team's members through its doors: seated together, each with the ones before it, every address written one way", async () => {
+    const at = host();
+    const told = await subscribed(at);
+    const seated = await rosterDoors.admit([], ["lead", "impl", "impl"]);
+    expect(seated).toEqual({ catalog: told().fingerprint, verdict: { kind: "seated", addresses: ["lead", "impl-1", "impl-2"] } });
+    // A roster kept under an older spelling reads, and is written one way.
+    expect((await rosterDoors.shape(["lead", "impl -1"])).verdict).toEqual({ kind: "team", addresses: ["lead", "impl-1"] });
+    expect((await rosterDoors.open(["lead", "impl-01"])).verdict.find((open) => open.role === "impl")?.address).toBe("impl-2");
   });
 
   it("refuses a change it would not make, and writes nothing", async () => {

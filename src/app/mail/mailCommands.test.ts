@@ -101,19 +101,21 @@ function setup(teamed = false) {
   // so a `team.role` followed by a `mail.send` reads what it just wrote.
   // The deck's own transform, in place: the array keeps its identity so the
   // `workspaces` closure below reads what was just written.
-  // The deck's owner, as the command asks it: by default the role written
-  // as asked, every member kept. Whether the roster is a team is the role
-  // catalog's — tested in `keepdeck-roles` and through the owner — so a
-  // test that needs a refusal says which one comes back.
-  const reassign = vi.fn(async (workspaceId: string, teamId: string, paneId: string, role: string): Promise<Reassigned> => {
+  // The deck's owner, as the command asks it: by default the target's role
+  // written as asked on its team, every member kept. Whose team it is and
+  // whether the roster is a team are the owner's and the role catalog's —
+  // tested through the owner and in `keepdeck-roles` — so a test that needs
+  // a refusal says which one comes back.
+  const reassign = vi.fn(async (workspaceId: string, _caller: string, target: string, role: string): Promise<Reassigned> => {
     const ws = workspaces.find((candidate) => candidate.id === workspaceId);
+    const teamId = ws?.panes.find((candidate) => candidate.id === target)?.team.teamId;
     const team = ws?.teams?.find((candidate) => candidate.id === teamId);
     if (!ws || !team) return { ok: false, refusal: { kind: "gone" } };
     const members = ws.panes
-      .filter((candidate) => candidate.team.teamId === teamId)
-      .map((candidate) => ({ paneId: candidate.id, role: candidate.id === paneId ? role.trim() : candidate.team.role }));
-    workspaces.splice(0, workspaces.length, ...settleRoster(workspaces, workspaceId, teamId, team.name, members));
-    return { ok: true, role: role.trim() };
+      .filter((candidate) => candidate.team.teamId === team.id)
+      .map((candidate) => ({ paneId: candidate.id, role: candidate.id === target ? role.trim() : candidate.team.role }));
+    workspaces.splice(0, workspaces.length, ...settleRoster(workspaces, workspaceId, team.id, team.name, members));
+    return { ok: true, role: role.trim(), team: { id: team.id, name: team.name } };
   });
   const dispose = registerMailCommands(registry, {
     mail,
@@ -559,7 +561,7 @@ describe("team.role", () => {
     const lead = from("pane-1", "ws-1", "Agent 1");
     reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "roster", problem: { kind: "repeated", address: "lead" } } });
     const clash = await run(registry, "team.role", { agent: "pane-2", role: "lead" }, lead);
-    expect(reassign).toHaveBeenLastCalledWith("ws-1", "team-1", "pane-2", "lead");
+    expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-2", "lead");
     expect(clash.ok).toBe(false);
     if (!clash.ok) expect(clash.error.message).toContain('share the role "lead" — a role is an address');
     expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1" });
@@ -567,7 +569,7 @@ describe("team.role", () => {
 
   it("answers the role as the deck's owner wrote it", async () => {
     const { registry, reassign } = setup(true);
-    reassign.mockResolvedValueOnce({ ok: true, role: "impl-2" });
+    reassign.mockResolvedValueOnce({ ok: true, role: "impl-2", team: { id: "team-1", name: "api" } });
     const reroled = await run(registry, "team.role", { agent: "pane-2", role: " IMPL-2 " }, from("pane-1", "ws-1", "Agent 1"));
     expect(reroled.ok && reroled.value).toMatchObject({ team: { role: "impl-2" } });
   });
@@ -613,14 +615,16 @@ describe("team.role", () => {
     if (!headless.ok) expect(headless.error.message).toContain("a team needs one lead");
   });
 
-  it("reaches only the caller's own team — a member of another team is refused by name", async () => {
-    // A role is an address inside one team. Two teams share this workspace;
-    // the lead of api may not rename what web's members are called, and the
-    // refusal says whose the member is rather than pretending it is nowhere.
-    const { registry, workspaces } = setup(true);
+  it("asks the deck's owner as the caller, and says by name whose team a member of another one is", async () => {
+    // A role is an address inside one team: whose team the member is is
+    // judged by the owner, in the step that writes it — the caller asking
+    // as itself — and the refusal says whose the member is rather than
+    // pretending it is nowhere.
+    const { registry, workspaces, reassign } = setup(true);
     workspaces[0].panes.push(pane("pane-3", { teamId: "team-2", role: "lead" }));
-    const lead = from("pane-1", "ws-1", "Agent 1");
-    const foreign = await run(registry, "team.role", { agent: "pane-3", role: "impl-1" }, lead);
+    reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "elsewhere", team: "web", mine: "api" } });
+    const foreign = await run(registry, "team.role", { agent: "pane-3", role: "impl-1" }, from("pane-1", "ws-1", "Agent 1"));
+    expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-3", "impl-1");
     expect(foreign.ok).toBe(false);
     if (!foreign.ok) {
       expect(foreign.error.message).toContain('on team "web"');
@@ -629,19 +633,16 @@ describe("team.role", () => {
     expect(workspaces[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead" });
   });
 
-  it("takes the role@team spelling for its own team only", async () => {
-    // The resolver reads the spelling for any team; the same-team check is
-    // what keeps this tool inside the caller's own.
-    const { registry, workspaces } = setup(true);
+  it("reads the role@team spelling for the member it names", async () => {
+    const { registry, workspaces, reassign } = setup(true);
     workspaces[0].panes.push(pane("pane-3", { teamId: "team-2", role: "lead" }));
     const lead = from("pane-1", "ws-1", "Agent 1");
     const own = await run(registry, "team.role", { agent: "impl-1@api", role: "impl-2" }, lead);
     expect(own.ok).toBe(true);
     expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2" });
-    const foreign = await run(registry, "team.role", { agent: "lead@web", role: "impl-1" }, lead);
-    expect(foreign.ok).toBe(false);
-    if (!foreign.ok) expect(foreign.error.message).toContain('on team "web"');
-    expect(workspaces[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead" });
+    reassign.mockClear();
+    await run(registry, "team.role", { agent: "lead@web", role: "impl-1" }, lead);
+    expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-3", "impl-1");
   });
 
   it("cannot reach a pane in another workspace", async () => {

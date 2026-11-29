@@ -16,12 +16,7 @@ describe("the page's reading of an address", () => {
     configureRoleCatalog(addressCatalog);
     for (const example of addressExamples) {
       const parsed = parseRoleAddress(example.address);
-      const read = {
-        address: example.address,
-        role: parsed?.role.id ?? null,
-        ordinal: parsed?.ordinal ?? null,
-        leads: isLeadAddress(example.address),
-      };
+      const read = { address: example.address, role: parsed?.role.id ?? null, leads: isLeadAddress(example.address) };
       expect(read).toEqual(example);
     }
   });

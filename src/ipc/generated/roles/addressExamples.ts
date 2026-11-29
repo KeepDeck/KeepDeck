@@ -124,108 +124,111 @@ export const addressCatalog: Role[] = [
   }
 ];
 
-/** Each address as typed, and the role and holder Rust reads in it — none for an address the catalog cannot account for. */
-export const addressExamples: { address: string; role: string | null; ordinal: number | null; leads: boolean }[] = [
+/** Each address as typed, and the role Rust reads in it — none for an address the catalog cannot account for. */
+export const addressExamples: { address: string; role: string | null; leads: boolean }[] = [
   {
     "address": "lead",
     "leads": true,
-    "ordinal": 1,
     "role": "lead"
   },
   {
     "address": " Lead ",
     "leads": true,
-    "ordinal": 1,
     "role": "lead"
   },
   {
     "address": "LEAD",
     "leads": true,
-    "ordinal": 1,
     "role": "lead"
   },
   {
     "address": "lead-1",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "impl",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "impl-1",
     "leads": false,
-    "ordinal": 1,
     "role": "impl"
   },
   {
     "address": "IMPL-2 ",
     "leads": false,
-    "ordinal": 2,
     "role": "impl"
   },
   {
     "address": "impl-01",
     "leads": false,
-    "ordinal": 1,
+    "role": "impl"
+  },
+  {
+    "address": "impl-0",
+    "leads": false,
+    "role": "impl"
+  },
+  {
+    "address": "impl -1",
+    "leads": false,
+    "role": "impl"
+  },
+  {
+    "address": "impl-99999999999999999999",
+    "leads": false,
     "role": "impl"
   },
   {
     "address": "peer-3",
     "leads": false,
-    "ordinal": 3,
     "role": "peer"
   },
   {
     "address": "docs-tools",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "docs-tools-3",
     "leads": false,
-    "ordinal": 3,
     "role": "docs-tools"
   },
   {
     "address": "wizard-1",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "gone-1",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "impl-",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "-1",
     "leads": false,
-    "ordinal": null,
     "role": null
   },
   {
     "address": "impl 1",
     "leads": false,
-    "ordinal": null,
+    "role": null
+  },
+  {
+    "address": "impl- 1",
+    "leads": false,
     "role": null
   }
 ];

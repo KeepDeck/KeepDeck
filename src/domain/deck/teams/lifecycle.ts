@@ -141,11 +141,11 @@ export function renameTeam(
 /**
  * Settle a team's roster in ONE step: its name, and each member's role.
  *
- * The one write the roster surfaces make — the dialog and `team.role`
- * both settle a whole roster through `planTeam` and apply it here — so two
- * members swapping roles never pass through a moment in which one address
- * is held twice, and a rename never goes through a pane: the name is an
- * address, the id is the key, and no member moves for it.
+ * The one write a roster change makes — `team.role`, through the deck's
+ * owner, settles a whole roster here — so two members swapping roles never
+ * pass through a moment in which one address is held twice, and a rename
+ * never goes through a pane: the name is an address, the id is the key,
+ * and no member moves for it.
  *
  * Refused, with the SAME array: a gone team; a blank name, or one another
  * team holds; a pane not on this team, listed twice, or one of the team's

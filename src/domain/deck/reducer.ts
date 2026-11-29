@@ -438,7 +438,8 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       );
     case "settleRoster":
       // Same no-op contract. Whether the roster is a valid shape is decided
-      // before the dispatch (`planTeam`) — this rung only applies it, whole.
+      // before the dispatch, by the role catalog — this rung only applies
+      // it, whole.
       return withWorkspaces(
         state,
         settleRoster(state.workspaces, action.wsId, action.teamId, action.name, action.members),

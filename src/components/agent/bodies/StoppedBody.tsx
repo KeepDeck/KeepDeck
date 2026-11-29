@@ -48,8 +48,9 @@ export function StoppedBody({
   const [picked, setRoleId] = useState(NO_ROLE);
   const fresh: StartFreshRoles = startFreshRoles ?? CARRIES;
   // The roster under the card can change while it stands: a pick the
-  // team is no longer open to is no pick.
-  const roleId = fresh.kind === "pick" ? fresh.roles.pickOf(picked) : NO_ROLE;
+  // team is no longer open to is no pick — said by an answer, so a pick
+  // is kept while the catalog is still asked.
+  const roleId = fresh.kind === "pick" ? fresh.roles.pickOf(picked) : picked;
   // A lost pick is discarded, not hidden: the role coming back later is
   // not somebody choosing it again.
   if (roleId !== picked) setRoleId(roleId);
