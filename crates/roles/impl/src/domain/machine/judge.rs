@@ -11,7 +11,7 @@ use super::{Ask, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
 use crate::domain::catalog::own_role;
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
-use crate::domain::file::{content_of, read_entry, Entry};
+use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{RoleTexts, Shape};
 
 /// Why an ask was not done.
@@ -37,8 +37,8 @@ pub enum Refusal {
     /// A built-in is edited in its texts only: what it IS stays the deck's.
     BuiltInShape,
     BadTexts(TextProblem),
-    /// The folder did not take the write, and why, as it said it.
-    WriteFailed { detail: String },
+    /// The folder did not take the write, and why.
+    WriteFailed { fault: FolderFault },
 }
 
 /// The write an ask that passed comes to.

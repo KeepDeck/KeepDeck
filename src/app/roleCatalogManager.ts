@@ -13,13 +13,14 @@
 import { configureRoleCatalog } from "../domain/mail";
 import { rolesChange, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
 import type { Asked } from "../ipc/generated/roles/Asked";
+import type { CatalogTold } from "../ipc/generated/roles/CatalogTold";
 import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { log } from "../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface RoleCatalogPorts {
-  subscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void>;
+  subscribe(onCatalog: (told: CatalogTold) => void): Promise<void>;
   change(change: ChangeForm): Promise<Asked>;
   rebriefed(fingerprint: string): Promise<void>;
   /** Where the page kept what the teams were briefed with before Rust kept
@@ -41,7 +42,7 @@ export interface RoleCatalogManager {
 }
 
 export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogManager {
-  let current: RoleCatalog | null = null;
+  let current: CatalogTold | null = null;
   let boot: Promise<void> | null = null;
   const listeners = new Set<() => void>();
   let arrive: () => void = () => {};
@@ -49,9 +50,12 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
     arrive = resolve;
   });
 
-  function install(catalog: RoleCatalog): void {
-    configureRoleCatalog(catalog.roles);
-    current = catalog;
+  /** A catalog told, kept unless one numbered higher is held: the channel
+   * need not deliver in the order it was handed. */
+  function install(told: CatalogTold): void {
+    if (current !== null && told.version <= current.version) return;
+    configureRoleCatalog(told.catalog.roles);
+    current = told;
     arrive();
     for (const listener of [...listeners]) listener();
   }
@@ -66,7 +70,7 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
       return boot;
     },
 
-    get: () => current,
+    get: () => current?.catalog ?? null,
 
     subscribe(listener: () => void): () => void {
       listeners.add(listener);

@@ -21,6 +21,17 @@ pub struct RoleFile {
     pub bytes: Vec<u8>,
 }
 
+/// Why the folder gave no files, or took no write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum FolderFault {
+    /// It said why — the system's own words, carried as data.
+    Failed { detail: String },
+    /// It gave no answer: none within its limit, or the work broke.
+    NoAnswer,
+}
+
 /// One file as the catalog holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {

@@ -9,6 +9,11 @@ use crate::domain::role::{Origin, OwnStanding, Standing};
 const R1: RequestId = RequestId(1);
 const R2: RequestId = RequestId(2);
 
+/// The folder's failure, as it said it.
+fn failed(detail: &str) -> FolderFault {
+    FolderFault::Failed { detail: detail.into() }
+}
+
 fn texts(label: &str) -> RoleTexts {
     RoleTexts { label: label.into(), summary: "does it".into(), charter: vec!["You DO.".into()] }
 }
@@ -118,12 +123,12 @@ fn files_changed_while_closed_owe_the_teams_a_brief() {
 fn a_folder_that_cannot_be_read_refuses_every_ask_and_owes_no_brief() {
     let (waiting, _) = step(&State::default(), ask(R1, create("docs")));
     let (waiting, _) = step(&waiting, ask(R2, Change::Remove { id: "lead".into() }));
-    let (state, effects) = step(&waiting, Event::Loaded { files: Err("denied".into()), briefed: None });
+    let (state, effects) = step(&waiting, Event::Loaded { files: Err(failed("denied")), briefed: None });
     assert_eq!(effects, [answer(R1, Err(Refusal::FolderUnreadable)), answer(R2, Err(Refusal::FolderUnreadable))]);
-    assert_eq!(state.folder, Folder::Unreadable { detail: "denied".into() });
+    assert_eq!(state.folder, Folder::Unreadable { fault: failed("denied") });
     refused(&state, create("zeta"), Refusal::FolderUnreadable);
     assert_eq!(state.rebrief(), None);
-    let alone = Catalog { roles: merge(&BTreeMap::new()).roles, problems: vec![Problem::FolderUnreadable { detail: "denied".into() }] };
+    let alone = Catalog { roles: merge(&BTreeMap::new()).roles, problems: vec![Problem::FolderUnreadable { fault: failed("denied") }] };
     assert_eq!(state.catalog(), Some(alone), "the built-ins stand alone, and it is said");
     assert_eq!(work(&state), Owed::nothing());
 }
@@ -197,8 +202,8 @@ fn two_creates_of_one_id_cannot_both_pass() {
 fn a_write_that_failed_is_answered_so_and_the_next_ask_is_judged() {
     let (first, _) = step(&known(&[]), ask(R1, create("docs")));
     let (both, _) = step(&first, ask(R2, create("zeta")));
-    let (next, effects) = step(&both, Event::Wrote { request: R1, result: Err("disk full".into()) });
-    assert_eq!(effects, [answer(R1, Err(Refusal::WriteFailed { detail: "disk full".into() }))]);
+    let (next, effects) = step(&both, Event::Wrote { request: R1, result: Err(failed("disk full")) });
+    assert_eq!(effects, [answer(R1, Err(Refusal::WriteFailed { fault: failed("disk full") }))]);
     assert!(matches!(written(&next), Write::Put { id, .. } if id == "zeta"), "not tried again, and not read back");
     assert_eq!(next.writing.as_ref().map(|writing| writing.request), Some(R2));
 }
@@ -207,7 +212,7 @@ fn a_write_that_failed_is_answered_so_and_the_next_ask_is_judged() {
 fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     let (writing, _) = step(&known(&[file("blob", "[]")]), ask(R1, create("docs")));
     let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
-    let (kept, effects) = step(&wrote, Event::Reread { request: R1, files: Err("busy".into()) });
+    let (kept, effects) = step(&wrote, Event::Reread { request: R1, files: Err(failed("busy")) });
     assert_eq!(effects, [answer(R1, Ok(()))], "the write landed");
     let Folder::Known { entries, reread_failed, .. } = &kept.folder else { panic!("{:?}", kept.folder) };
     assert!(*reread_failed);
@@ -218,7 +223,7 @@ fn a_read_back_that_failed_keeps_the_write_and_says_so() {
 
     let (removing, _) = step(&kept, ask(R2, Change::Remove { id: "blob".into() }));
     let (wrote, _) = step(&removing, Event::Wrote { request: R2, result: Ok(()) });
-    let (kept, _) = step(&wrote, Event::Reread { request: R2, files: Err("busy".into()) });
+    let (kept, _) = step(&wrote, Event::Reread { request: R2, files: Err(failed("busy")) });
     let Folder::Known { entries, .. } = &kept.folder else { panic!("{:?}", kept.folder) };
     assert_eq!(entries.keys().collect::<Vec<_>>(), ["docs"], "a delete applied too");
 
@@ -234,7 +239,7 @@ fn a_result_for_another_ask_or_another_step_changes_nothing() {
     stays(&writing, Event::Wrote { request: R2, result: Ok(()) });
     stays(&writing, Event::Reread { request: R1, files: Ok(vec![]) });
     let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
-    stays(&wrote, Event::Wrote { request: R1, result: Err("late".into()) });
+    stays(&wrote, Event::Wrote { request: R1, result: Err(FolderFault::NoAnswer) });
     stays(&wrote, Event::Reread { request: R2, files: Ok(vec![]) });
     stays(&known(&[]), Event::Wrote { request: R1, result: Ok(()) });
     stays(&known(&[]), Event::Loaded { files: Ok(vec![own("docs", Shape::DEFAULT)]), briefed: None });
@@ -330,7 +335,7 @@ fn a_brief_with_an_older_catalog_leaves_the_newer_one_owed() {
 fn a_brief_before_the_folder_is_known_changes_nothing() {
     let any = fingerprint(&[]);
     stays(&State::default(), Event::Rebriefed { fingerprint: any.clone() });
-    let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err("denied".into()), briefed: None });
+    let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")), briefed: None });
     stays(&unreadable, Event::Rebriefed { fingerprint: any });
 }
 

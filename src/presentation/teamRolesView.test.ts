@@ -35,7 +35,7 @@ describe("teamRolesView", () => {
     const catalog: RoleCatalog = {
       ...shipped,
       problems: [
-        { kind: "unreadable", id: "tester", fault: { kind: "unparsed", code: "notJson" } },
+        { kind: "builtInUnreadable", id: "tester", fault: { kind: "unparsed", code: "notJson" } },
         { kind: "unreadable", id: "Docs", fault: { kind: "badId", code: "notAnAddress" } },
         { kind: "notReadBack" },
       ],

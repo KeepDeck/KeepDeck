@@ -33,13 +33,13 @@ function note(role: Role): string | null {
 }
 
 export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
-  const ids = new Set(catalog.roles.map((role) => role.id));
-  const builtIn = (id: string) => catalog.roles.some((role) => role.id === id && role.origin !== "own");
-  const orphans = catalog.problems.flatMap((problem) => (problem.kind === "unreadable" && !ids.has(problem.id) ? [problem.id] : []));
   return {
     rows: catalog.roles.map((role) => ({ role, note: note(role) })),
-    orphans,
-    problems: catalog.problems.map((problem, index) => ({ key: `${index}:${problem.kind}`, text: roleProblemWords(problem, builtIn) })),
+    // A built-in's file that briefs nobody is a problem of its own kind,
+    // shown on the built-in's row; every other one is a file no role stands
+    // for.
+    orphans: catalog.problems.flatMap((problem) => (problem.kind === "unreadable" ? [problem.id] : [])),
+    problems: catalog.problems.map((problem, index) => ({ key: `${index}:${problem.kind}`, text: roleProblemWords(problem) })),
     writable: catalog.writable,
   };
 }

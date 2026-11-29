@@ -10,6 +10,7 @@ use std::time::Duration;
 use keepdeck_fsm_runtime::{supervised, Effects, Events};
 
 use super::PendingReplies;
+use crate::domain::file::FolderFault;
 use crate::domain::machine::{BriefedStore, Effect, Event, RoleFolder, Write};
 
 /// How long the boot read may take before it is counted as not had. Every
@@ -58,12 +59,21 @@ impl Latest {
     }
 }
 
-/// `result` as it goes to the machine, said in the log when it failed.
-fn logged<T>(what: &str, result: Result<T, String>) -> Result<T, String> {
-    if let Err(detail) = &result {
-        log::warn!("roles: {what} failed: {detail}");
+/// What the folder answered, as the machine reads it: its own failure as
+/// what it said, and work that broke or ran past its limit — `none`'s
+/// reason, for the log alone — as no answer. Said in the log when it failed.
+fn answered<T>(what: &str, answer: Result<Result<T, String>, String>) -> Result<T, FolderFault> {
+    match answer {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(detail)) => {
+            log::warn!("roles: {what} failed: {detail}");
+            Err(FolderFault::Failed { detail })
+        }
+        Err(none) => {
+            log::warn!("roles: {what} gave no answer: {none}");
+            Err(FolderFault::NoAnswer)
+        }
     }
-    result
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -77,30 +87,32 @@ impl Effects<Effect, Event> for Handler {
                 let (folder, briefed) = (Arc::clone(&self.folder), Arc::clone(&self.briefed));
                 events.spawn(async move {
                     let read = tokio::time::timeout(LOAD_LIMIT, supervised(move || Ok((folder.read(), briefed.load()))));
-                    let read = read.await.unwrap_or_else(|_| Err(format!("not read within {} s", LOAD_LIMIT.as_secs())));
-                    let loaded = match read {
-                        Ok((files, briefed)) => Event::Loaded { files: logged("the role folder's read", files), briefed },
-                        Err(detail) => Event::Loaded { files: logged("the role folder's read", Err(detail)), briefed: None },
+                    let read = read.await.unwrap_or_else(|_| Err(format!("not done within {} s", LOAD_LIMIT.as_secs())));
+                    let (files, briefed) = match read {
+                        Ok((files, briefed)) => (Ok(files), briefed),
+                        Err(none) => (Err(none), None),
                     };
-                    Some(loaded)
+                    Some(Event::Loaded { files: answered("the role folder's read", files), briefed })
                 });
             }
             Effect::Write { request, write } => {
                 let folder = Arc::clone(&self.folder);
                 events.spawn(async move {
-                    let result = supervised(move || match &write {
-                        Write::Put { id, content } => folder.put(id, content),
-                        Write::Delete { id } => folder.delete(id),
+                    let result = supervised(move || {
+                        Ok(match &write {
+                            Write::Put { id, content } => folder.put(id, content),
+                            Write::Delete { id } => folder.delete(id),
+                        })
                     })
                     .await;
-                    Some(Event::Wrote { request, result: logged("a role file's write", result) })
+                    Some(Event::Wrote { request, result: answered("a role file's write", result) })
                 });
             }
             Effect::Reread { request } => {
                 let folder = Arc::clone(&self.folder);
                 events.spawn(async move {
-                    let files = supervised(move || folder.read()).await;
-                    Some(Event::Reread { request, files: logged("the role folder's read after a write", files) })
+                    let files = supervised(move || Ok(folder.read())).await;
+                    Some(Event::Reread { request, files: answered("the role folder's read after a write", files) })
                 });
             }
             // A fingerprint that did not land costs one brief at the next
@@ -112,9 +124,9 @@ impl Effects<Effect, Event> for Handler {
                     let saved = supervised(move || {
                         let mut saved = Ok(());
                         saves.run(asked, || saved = briefed.save(&fingerprint));
-                        saved
+                        Ok(saved)
                     });
-                    let _ = logged("the briefed fingerprint's save", saved.await);
+                    let _ = answered("the briefed fingerprint's save", saved.await);
                     None
                 });
             }

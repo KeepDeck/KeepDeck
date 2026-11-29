@@ -8,11 +8,16 @@
  */
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Fault } from "../ipc/generated/roles/Fault";
+import type { FolderFault } from "../ipc/generated/roles/FolderFault";
 import type { IdProblem } from "../ipc/generated/roles/IdProblem";
 import type { Problem } from "../ipc/generated/roles/Problem";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
 import type { TextProblem } from "../ipc/generated/roles/TextProblem";
 import type { Unparsed } from "../ipc/generated/roles/Unparsed";
+
+/** What the form says under the id field before anything is typed: what an
+ * id is for. Which ids the catalog takes it says when one is refused. */
+export const ROLE_ID_HINT = "The address teammates write to, and how holders are counted (impl-1, impl-2).";
 
 export function idProblemWords(problem: IdProblem): string {
   switch (problem) {
@@ -23,7 +28,16 @@ export function idProblemWords(problem: IdProblem): string {
     case "numberedTail":
       return "a role id cannot end in a dash and digits — that tail is how holders are numbered (impl-2 is the second impl)";
     case "reserved":
-      return "a role id cannot be a word the deck reads as something else — pool is a task handed to no one, and user is you";
+      return "that id is a word the deck reads as something other than a role";
+  }
+}
+
+function folderFaultWords(fault: FolderFault): string {
+  switch (fault.kind) {
+    case "failed":
+      return `the system said: ${fault.detail}`;
+    case "noAnswer":
+      return "it gave no answer in time";
   }
 }
 
@@ -64,18 +78,20 @@ function faultWords(fault: Fault): string {
   }
 }
 
-/** One problem of the catalog. `builtIn` tells a built-in's id, whose file
- * that briefs nobody leaves the shipped texts in place. */
-export function roleProblemWords(problem: Problem, builtIn: (id: string) => boolean): string {
+export function roleProblemWords(problem: Problem): string {
   switch (problem.kind) {
     case "unreadable":
-      return `${problem.id}: ${faultWords(problem.fault)}${builtIn(problem.id) ? " — using the built-in texts" : ""}`;
+      return `${problem.id}: ${faultWords(problem.fault)}`;
+    case "builtInUnreadable":
+      return `${problem.id}: ${faultWords(problem.fault)} — using the built-in texts`;
     case "shapeIgnored":
       return `${problem.id}: repeatable and standing are the deck's to decide for a built-in role — a record edits the texts`;
     case "notReadBack":
       return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
     case "folderUnreadable":
-      return `the stored role files could not be read (${problem.detail}) — running on the built-in roles, and NOT saving role edits this session: a save could overwrite records that were never seen. Restart to try again.`;
+      return `the stored role files could not be read (${folderFaultWords(problem.fault)}) — running on the built-in roles, and NOT saving role edits this session: a save could overwrite records that were never seen. Restart to try again.`;
+    case "catalogStopped":
+      return "the role catalog stopped before it read the stored role files — running on the built-in roles, and NOT saving role edits this session. Restart to try again.";
   }
 }
 
@@ -96,7 +112,7 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "badTexts":
       return textProblemWords(refusal.code);
     case "writeFailed":
-      return `the role file could not be written: ${refusal.code.detail}`;
+      return `the role file could not be written — ${folderFaultWords(refusal.code.fault)}`;
   }
 }
 

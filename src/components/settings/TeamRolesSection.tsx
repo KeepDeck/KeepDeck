@@ -3,7 +3,7 @@ import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
 import { leadRole, peerRole } from "../../domain/mail";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
-import { roleAskedWords } from "../../presentation/roleCatalogWords";
+import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
 import { roleEditorView, teamRolesView } from "../../presentation/teamRolesView";
 
 import { noAutoCorrect } from "../../ui/inputProps";
@@ -219,10 +219,7 @@ export function TeamRolesSection() {
                 placeholder="e.g. docs"
                 aria-label="Role id"
               />
-              <span className="settings__hint">
-                The address teammates write to — lowercase, dashes allowed,
-                and no numbered tail (that is how holders are counted).
-              </span>
+              <span className="settings__hint">{ROLE_ID_HINT}</span>
             </>
           )}
           <span className="form__label">Label</span>

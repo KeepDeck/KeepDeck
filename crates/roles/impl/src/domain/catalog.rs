@@ -19,7 +19,7 @@ use ts_rs::TS;
 
 use super::builtin::{built_in, BUILT_INS};
 use super::check::{id_problem, texts_problem, IdProblem, TextProblem};
-use super::file::{Entry, Field, Unparsed};
+use super::file::{Entry, Field, FolderFault, Unparsed};
 use super::role::{Origin, Role, RoleTexts, Shape, Standing};
 
 /// The catalog the files make: the built-ins in their order, edited where a
@@ -37,18 +37,24 @@ pub struct Catalog {
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum Problem {
-    /// The file under `id` briefs nobody, and why. A built-in's keeps its
-    /// shipped texts.
+    /// The file under `id` — no built-in's — briefs nobody, and why: a file
+    /// no role stands for, left to be fixed or removed.
     Unreadable { id: String, fault: Fault },
+    /// A built-in's file briefs nobody, and why: the built-in keeps its
+    /// shipped texts.
+    BuiltInUnreadable { id: String, fault: Fault },
     /// A built-in's file also set what the deck decides for it — ignored,
     /// while its texts still apply.
     ShapeIgnored { id: String },
     /// The folder could not be read back after the last write: the catalog
     /// is the files as last read, with that write applied.
     NotReadBack,
-    /// The folder could not be read when the catalog started, and why: the
-    /// built-ins stand alone, and nothing is written.
-    FolderUnreadable { detail: String },
+    /// The folder could not be read when the catalog started: the built-ins
+    /// stand alone, and nothing is written.
+    FolderUnreadable { fault: FolderFault },
+    /// The catalog stopped before it read the folder: the built-ins stand
+    /// alone, and nothing is written.
+    CatalogStopped,
 }
 
 /// Why a file briefs nobody.
@@ -108,7 +114,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
         let texts = match entries.get(shipped.id) {
             None => None,
             Some(Entry::Unparsed(why)) => {
-                problems.push(Problem::Unreadable { id, fault: Fault::Unparsed(*why) });
+                problems.push(Problem::BuiltInUnreadable { id, fault: Fault::Unparsed(*why) });
                 None
             }
             Some(Entry::Record(record)) => {
@@ -121,7 +127,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                 }
                 match texts_problem(&record.texts) {
                     Some(problem) => {
-                        problems.push(Problem::Unreadable { id, fault: Fault::BadTexts(problem) });
+                        problems.push(Problem::BuiltInUnreadable { id, fault: Fault::BadTexts(problem) });
                         None
                     }
                     None => Some(record.texts.clone()),
@@ -245,8 +251,8 @@ mod tests {
             catalog.problems,
             [
                 Problem::ShapeIgnored { id: "reviewer".into() },
-                unreadable("reviewer", Fault::BadTexts(TextProblem::NoLabel)),
-                unreadable("tester", Fault::Unparsed(Unparsed::NotJson)),
+                Problem::BuiltInUnreadable { id: "reviewer".into(), fault: Fault::BadTexts(TextProblem::NoLabel) },
+                Problem::BuiltInUnreadable { id: "tester".into(), fault: Fault::Unparsed(Unparsed::NotJson) },
             ]
         );
     }

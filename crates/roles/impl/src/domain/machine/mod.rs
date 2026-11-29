@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, VecDeque};
 use keepdeck_fsm::{stay, to, Next, Owed};
 
 use super::catalog::{merge, Catalog, Fingerprint, Problem};
-use super::file::{read_entry, Entry, RoleFile};
+use super::file::{read_entry, Entry, FolderFault, RoleFile};
 use super::role::{RoleTexts, Shape};
 
 pub use judge::{Refusal, Write};
@@ -81,7 +81,7 @@ pub enum Folder {
     },
     /// The read at boot failed, and why: the built-ins stand alone, and
     /// nothing is written.
-    Unreadable { detail: String },
+    Unreadable { fault: FolderFault },
 }
 
 /// One ask in the queue.
@@ -122,7 +122,7 @@ impl State {
         let (mut catalog, said) = match &self.folder {
             Folder::Unread => return None,
             Folder::Known { entries, reread_failed, .. } => (merge(entries), reread_failed.then_some(Problem::NotReadBack)),
-            Folder::Unreadable { detail } => (merge(&BTreeMap::new()), Some(Problem::FolderUnreadable { detail: detail.clone() })),
+            Folder::Unreadable { fault } => (merge(&BTreeMap::new()), Some(Problem::FolderUnreadable { fault: fault.clone() })),
         };
         catalog.problems.extend(said);
         Some(catalog)
@@ -143,12 +143,12 @@ impl State {
 pub enum Event {
     /// The folder's read at boot, and the fingerprint stored for what the
     /// teams were last briefed with.
-    Loaded { files: Result<Vec<RoleFile>, String>, briefed: Option<Fingerprint> },
+    Loaded { files: Result<Vec<RoleFile>, FolderFault>, briefed: Option<Fingerprint> },
     Asked(Ask),
     /// The folder's answer to the write of `request`.
-    Wrote { request: RequestId, result: Result<(), String> },
+    Wrote { request: RequestId, result: Result<(), FolderFault> },
     /// The folder read back after the write of `request`.
-    Reread { request: RequestId, files: Result<Vec<RoleFile>, String> },
+    Reread { request: RequestId, files: Result<Vec<RoleFile>, FolderFault> },
     /// The teams were briefed with the catalog of `fingerprint`, and the
     /// brief reached someone.
     Rebriefed { fingerprint: Fingerprint },
@@ -184,7 +184,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                     });
                     Folder::Known { entries, briefed, reread_failed: false }
                 }
-                Err(detail) => Folder::Unreadable { detail },
+                Err(fault) => Folder::Unreadable { fault },
             };
         }
         Event::Asked(ask) => next.waiting.push_back(ask),
@@ -194,9 +194,9 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             };
             match result {
                 Ok(()) => next.writing = Some(Writing { written: true, ..writing.clone() }),
-                Err(detail) => {
+                Err(fault) => {
                     next.writing = None;
-                    effects.push(Effect::Answer { request, outcome: Err(Refusal::WriteFailed { detail }) });
+                    effects.push(Effect::Answer { request, outcome: Err(Refusal::WriteFailed { fault }) });
                 }
             }
         }

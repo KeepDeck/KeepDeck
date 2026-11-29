@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Asked } from "../../ipc/generated/roles/Asked";
+import type { CatalogTold } from "../../ipc/generated/roles/CatalogTold";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
@@ -12,11 +13,15 @@ import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 // change is answered as Rust answers — what the form sends and what it says
 // is the section's; whether a change is right is the catalog's, tested there.
 const rolesIpc = vi.hoisted(() => {
-  const channel = { tell: (_catalog: RoleCatalog) => {}, answers: [] as Asked[] };
+  let onCatalog: (told: CatalogTold) => void = () => {};
+  let version = 0;
+  // Numbered as Rust numbers them: the manager lives the whole file long and
+  // keeps the highest it was told.
+  const channel = { tell: (catalog: RoleCatalog) => onCatalog({ version: ++version, catalog }), answers: [] as Asked[] };
   return {
     channel,
-    rolesSubscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
-      channel.tell = onCatalog;
+    rolesSubscribe: vi.fn(async (listener: (told: CatalogTold) => void) => {
+      onCatalog = listener;
     }),
     rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done" }),
     rolesRebriefed: vi.fn(async () => {}),
@@ -179,7 +184,7 @@ describe("TeamRolesSection", () => {
     // deleted while browsing, and a refusal set into hidden state reads as a
     // button that did nothing.
     await mount({ ...shipped, problems: [{ kind: "unreadable", id: "Broken", fault: { kind: "unparsed", code: "notJson" } }] });
-    rolesIpc.channel.answers = [{ kind: "refused", refusal: { kind: "writeFailed", code: { detail: "disk said no" } } }];
+    rolesIpc.channel.answers = [{ kind: "refused", refusal: { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk said no" } } } }];
     await click(button("Delete"));
     expect(rolesIpc.rolesChange).toHaveBeenCalledWith({ kind: "remove", id: "Broken" });
     expect(alert()).toContain("disk said no");
@@ -195,7 +200,7 @@ describe("TeamRolesSection", () => {
 
   it("offers a reset for a built-in whose file briefs nobody, and says so on its row", async () => {
     const broken = withBuiltIn("reviewer", { stored: true });
-    await mount({ ...broken, problems: [{ kind: "unreadable", id: "reviewer", fault: { kind: "unparsed", code: "notJson" } }] });
+    await mount({ ...broken, problems: [{ kind: "builtInUnreadable", id: "reviewer", fault: { kind: "unparsed", code: "notJson" } }] });
     expect(row("Reviewer").textContent).toContain("unreadable");
     expect(document.querySelector(".roles__orphan")).toBeNull();
     await click(row("Reviewer"));
@@ -217,8 +222,8 @@ describe("TeamRolesSection", () => {
   });
 
   it("declines every change while the folder could not be read, and says why", async () => {
-    await mount({ ...shipped, writable: false, problems: [{ kind: "folderUnreadable", detail: "denied" }] });
+    await mount({ ...shipped, writable: false, problems: [{ kind: "folderUnreadable", fault: { kind: "failed", detail: "denied" } }] });
     expect(button("+ Add role").disabled).toBe(true);
-    expect(document.body.textContent).toContain("could not be read (denied)");
+    expect(document.body.textContent).toContain("could not be read (the system said: denied)");
   });
 });

@@ -2,11 +2,13 @@
 //! change as a person typed it. Both are the machine's own words — codes and
 //! data; the page words them.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Change, Folder, State};
-use crate::domain::catalog::{Fingerprint, Problem};
+use crate::domain::catalog::{merge, Fingerprint, Problem};
 use crate::domain::role::{Role, RoleTexts, Shape};
 
 /// The catalog, once the folder was read or could not be: what every reader
@@ -30,6 +32,15 @@ impl State {
         let catalog = self.catalog()?;
         let writable = !matches!(self.folder, Folder::Unreadable { .. });
         Some(RoleCatalog { roles: catalog.roles, problems: catalog.problems, writable, rebrief: self.rebrief() })
+    }
+}
+
+impl RoleCatalog {
+    /// The catalog of a machine that stopped before it read the folder: the
+    /// built-ins alone, nothing written — so every reader of roles, waiting
+    /// for a first catalog, still gets one.
+    pub fn stopped() -> RoleCatalog {
+        RoleCatalog { roles: merge(&BTreeMap::new()).roles, problems: vec![Problem::CatalogStopped], writable: false, rebrief: None }
     }
 }
 
@@ -60,8 +71,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::domain::catalog::{merge, Fault};
-    use crate::domain::file::{RoleFile, Unparsed};
+    use crate::domain::catalog::Fault;
+    use crate::domain::file::{FolderFault, RoleFile, Unparsed};
     use crate::domain::machine::{update, Event};
     use crate::domain::role::{Origin, OwnStanding};
 
@@ -96,11 +107,21 @@ mod tests {
 
     #[test]
     fn a_folder_that_could_not_be_read_takes_no_change_and_owes_no_brief() {
-        let state = update(&State::default(), Event::Loaded { files: Err("denied".into()), briefed: None }).state.unwrap();
+        let denied = FolderFault::Failed { detail: "denied".into() };
+        let state = update(&State::default(), Event::Loaded { files: Err(denied.clone()), briefed: None }).state.unwrap();
         let snapshot = state.snapshot().unwrap();
         assert!(!snapshot.writable);
         assert_eq!(snapshot.rebrief, None);
-        assert_eq!(snapshot.problems, [Problem::FolderUnreadable { detail: "denied".into() }]);
+        assert_eq!(snapshot.problems, [Problem::FolderUnreadable { fault: denied }]);
+    }
+
+    #[test]
+    fn a_catalog_that_stopped_is_the_built_ins_alone_and_takes_no_change() {
+        let stopped = RoleCatalog::stopped();
+        assert_eq!(stopped.roles, merge(&BTreeMap::new()).roles);
+        assert_eq!(stopped.problems, [Problem::CatalogStopped]);
+        assert!(!stopped.writable);
+        assert_eq!(stopped.rebrief, None);
     }
 
     #[test]
@@ -112,7 +133,7 @@ mod tests {
         assert_eq!(stored("reviewer"), Some((Origin::BuiltIn, true)), "a file that briefs nobody still stands — a reset removes it");
         assert_eq!(stored("tester"), Some((Origin::BuiltIn, false)));
         assert_eq!(stored("docs"), Some((Origin::Own, true)));
-        assert!(snapshot.problems.contains(&Problem::Unreadable { id: "reviewer".into(), fault: Fault::Unparsed(Unparsed::NotJson) }));
+        assert!(snapshot.problems.contains(&Problem::BuiltInUnreadable { id: "reviewer".into(), fault: Fault::Unparsed(Unparsed::NotJson) }));
     }
 
     #[test]

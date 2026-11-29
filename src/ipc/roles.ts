@@ -1,12 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Asked } from "./generated/roles/Asked";
+import type { CatalogTold } from "./generated/roles/CatalogTold";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
-import type { RoleCatalog } from "./generated/roles/RoleCatalog";
 
 /** The role catalog, on one channel from now: as it stands once the folder
- * was read, and every change of it. Once per page life. */
-export async function rolesSubscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void> {
-  const channel = new Channel<RoleCatalog>();
+ * was read, and every change of it, each numbered above the one before.
+ * Once per page life. */
+export async function rolesSubscribe(onCatalog: (told: CatalogTold) => void): Promise<void> {
+  const channel = new Channel<CatalogTold>();
   channel.onmessage = onCatalog;
   await invoke("roles_subscribe", { onCatalog: channel });
 }

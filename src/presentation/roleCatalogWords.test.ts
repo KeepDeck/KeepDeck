@@ -27,40 +27,45 @@ const REFUSALS: Refusal[] = [
   { kind: "otherSpelling", code: { file: "Lead" } },
   { kind: "builtInShape" },
   { kind: "badTexts", code: "noLabel" },
-  { kind: "writeFailed", code: { detail: "disk full" } },
+  { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
 ];
 
 describe("roleCatalogWords", () => {
   it("words every fault of a file, each its own sentence, naming the file", () => {
-    const said = FAULTS.map((fault) => roleProblemWords({ kind: "unreadable", id: "docs", fault }, () => false));
+    const said = FAULTS.map((fault) => roleProblemWords({ kind: "unreadable", id: "docs", fault }));
     expect(new Set(said).size).toBe(FAULTS.length);
     for (const line of said) expect(line).toMatch(/^docs: \S/);
   });
 
-  it("says a built-in's file that briefs nobody leaves the shipped texts", () => {
+  it("says a built-in's file that briefs nobody leaves the shipped texts, and no other file does", () => {
     const fault: Fault = { kind: "unparsed", code: "notJson" };
-    expect(roleProblemWords({ kind: "unreadable", id: "lead", fault }, (id) => id === "lead")).toBe(
-      "lead: the file is not valid JSON — using the built-in texts",
-    );
-    expect(roleProblemWords({ kind: "unreadable", id: "docs", fault }, (id) => id === "lead")).not.toContain("built-in");
+    expect(roleProblemWords({ kind: "builtInUnreadable", id: "lead", fault })).toBe("lead: the file is not valid JSON — using the built-in texts");
+    expect(roleProblemWords({ kind: "unreadable", id: "docs", fault })).toBe("docs: the file is not valid JSON");
   });
 
-  it("words what the folder could not do, with what it said", () => {
-    expect(roleProblemWords({ kind: "folderUnreadable", detail: "denied" }, () => false)).toContain("could not be read (denied)");
-    expect(roleProblemWords({ kind: "notReadBack" }, () => false)).toContain("could not be re-read");
-    expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" }, () => true)).toMatch(/^lead: repeatable and standing/);
+  it("words what the folder could not do, with what the system said or that it gave no answer", () => {
+    expect(roleProblemWords({ kind: "folderUnreadable", fault: { kind: "failed", detail: "denied" } })).toContain("could not be read (the system said: denied)");
+    expect(roleProblemWords({ kind: "folderUnreadable", fault: { kind: "noAnswer" } })).toContain("could not be read (it gave no answer in time)");
+    expect(roleProblemWords({ kind: "catalogStopped" })).toContain("stopped before it read");
+    expect(roleProblemWords({ kind: "notReadBack" })).toContain("could not be re-read");
+    expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: repeatable and standing/);
   });
 
   it("words every refusal, each its own sentence, with its data", () => {
     const said = REFUSALS.map(roleRefusalWords);
     expect(new Set(said).size).toBe(REFUSALS.length);
     expect(roleRefusalWords({ kind: "otherSpelling", code: { file: "Lead" } })).toContain('"Lead"');
-    expect(roleRefusalWords({ kind: "writeFailed", code: { detail: "disk full" } })).toContain("disk full");
+    expect(roleRefusalWords({ kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } })).toContain("disk full");
+    expect(roleRefusalWords({ kind: "writeFailed", code: { fault: { kind: "noAnswer" } } })).toContain("no answer");
   });
 
   it("words a refused id and texts as the file would be", () => {
     expect(roleRefusalWords({ kind: "badId", code: "reserved" })).toBe(idProblemWords("reserved"));
     expect(roleRefusalWords({ kind: "badTexts", code: "blankCharter" })).toBe(textProblemWords("blankCharter"));
+  });
+
+  it("names no reserved word: the catalog's list is its own", () => {
+    expect(idProblemWords("reserved")).not.toMatch(/\bpool\b|\buser\b/);
   });
 
   it("says nothing for a change that was done, and something for every other answer", () => {

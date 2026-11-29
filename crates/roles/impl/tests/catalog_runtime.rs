@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
-use keepdeck_roles::domain::file::{content_of, RoleFile};
+use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
 use keepdeck_roles::domain::machine::{BriefedStore, ChangeForm, Refusal, RoleCatalog, RoleFolder};
 use keepdeck_roles::domain::role::{OwnStanding, RoleTexts, Shape};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
-use keepdeck_roles::infrastructure::publisher::CatalogSink;
+use keepdeck_roles::infrastructure::publisher::{CatalogSink, CatalogTold};
 use keepdeck_roles::infrastructure::{Asked, Catalog};
 use tokio::sync::{mpsc, watch};
 
@@ -29,18 +29,20 @@ enum Call {
 }
 
 /// A folder in memory that says what it was asked. The next read waits for
-/// its word when a gate is set; a call named in `panics` panics.
+/// its word when a gate is set; a call named in `panics` panics, and a write
+/// named in `refuses` is refused.
 struct Fake {
     calls: mpsc::UnboundedSender<Call>,
     files: Mutex<Vec<RoleFile>>,
     gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     panics: Mutex<Option<Call>>,
+    refuses: Mutex<Option<Call>>,
 }
 
 impl Fake {
     fn new() -> (Arc<Fake>, mpsc::UnboundedReceiver<Call>) {
         let (calls, heard) = mpsc::unbounded_channel();
-        (Arc::new(Fake { calls, files: Mutex::default(), gate: Mutex::default(), panics: Mutex::default() }), heard)
+        (Arc::new(Fake { calls, files: Mutex::default(), gate: Mutex::default(), panics: Mutex::default(), refuses: Mutex::default() }), heard)
     }
 
     fn heard(&self, call: Call) {
@@ -71,6 +73,9 @@ impl RoleFolder for Fake {
 
     fn put(&self, id: &str, content: &str) -> Result<(), String> {
         self.heard(Call::Put(id.into()));
+        if self.refuses.lock().unwrap().as_ref() == Some(&Call::Put(id.into())) {
+            return Err("disk full".into());
+        }
         let mut files = self.files.lock().unwrap();
         files.retain(|file| file.id != id);
         files.push(RoleFile { id: id.into(), bytes: content.as_bytes().to_vec() });
@@ -100,7 +105,7 @@ impl BriefedStore for Fake {
 struct Page(watch::Sender<Option<RoleCatalog>>);
 
 impl CatalogSink for Page {
-    fn send(&self, catalog: RoleCatalog) {
+    fn send(&self, CatalogTold { catalog, .. }: CatalogTold) {
         self.0.send_replace(Some(catalog));
     }
 }
@@ -176,9 +181,18 @@ async fn a_write_that_panicked_is_answered_as_failed() {
     let (fake, _heard) = Fake::new();
     *fake.panics.lock().unwrap() = Some(Call::Put("docs".into()));
     let catalog = started(&fake);
-    let refused = Asked::Refused { refusal: Refusal::WriteFailed { detail: "the work panicked".into() } };
+    let refused = Asked::Refused { refusal: Refusal::WriteFailed { fault: FolderFault::NoAnswer } };
     assert_eq!(catalog.ask(create("docs")).await, refused);
     assert_eq!(catalog.ask(create("zeta")).await, Asked::Done, "the queue goes on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_the_folder_refused_is_answered_with_what_it_said() {
+    let (fake, _heard) = Fake::new();
+    *fake.refuses.lock().unwrap() = Some(Call::Put("docs".into()));
+    let catalog = started(&fake);
+    let refused = Asked::Refused { refusal: Refusal::WriteFailed { fault: FolderFault::Failed { detail: "disk full".into() } } };
+    assert_eq!(catalog.ask(create("docs")).await, refused);
 }
 
 #[tokio::test(start_paused = true)]
@@ -189,7 +203,7 @@ async fn a_read_that_panicked_at_boot_leaves_the_folder_unreadable() {
     let mut told = subscribed(&catalog);
     assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     let shown = told_until(&mut told, |_| true).await;
-    assert_eq!(shown.problems, [Problem::FolderUnreadable { detail: "the work panicked".into() }]);
+    assert_eq!(shown.problems, [Problem::FolderUnreadable { fault: FolderFault::NoAnswer }]);
     assert!(!shown.writable);
 }
 
@@ -208,8 +222,7 @@ async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting(
         tokio::task::yield_now().await;
     }
     let shown = told.borrow().clone().expect("the page is told once the limit passed");
-    let detail = format!("not read within {} s", LOAD_LIMIT.as_secs());
-    assert_eq!(shown.problems, [Problem::FolderUnreadable { detail }]);
+    assert_eq!(shown.problems, [Problem::FolderUnreadable { fault: FolderFault::NoAnswer }]);
     assert!(!shown.writable, "nothing is written over a folder never seen");
     assert_eq!(catalog.ask(create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     // The read answers late: the folder stays as it was counted.
