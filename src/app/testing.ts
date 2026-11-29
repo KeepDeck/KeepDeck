@@ -7,8 +7,10 @@
  *   AppRuntimeProvider: they are cheap and deterministic, and a typed fake
  *   of each would only drift from the real one.
  * - The seed and reset of the module singletons behind the view ports
- *   (settings, role catalog, updater, the tasks enable status), so a test
- *   starts from a known state and leaves none behind.
+ *   (settings, updater, the tasks enable status), so a test starts from a
+ *   known state and leaves none behind; and the role catalog's own boot,
+ *   which a test drives over a fake channel, as the app drives it over the
+ *   real one.
  * - The app's test doubles, and stand-ins for the view port hooks.
  */
 import { useSyncExternalStore } from "react";
