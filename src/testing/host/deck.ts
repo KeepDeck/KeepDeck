@@ -193,6 +193,9 @@ export interface Deck {
    * with its pane's secret — judged by the socket door, run by the page's
    * projection over its own registry. A refused caller fails the test. */
   ask(paneId: string, id: string, args: RawArgs): Promise<Answer>;
+  /** The tools the agent in `paneId` is offered: a tools/list line through
+   * the same socket, by the same door, the names as the deck answers them. */
+  tools(paneId: string): Promise<string[]>;
   /** What that registry ran, oldest first, with who asked for each. */
   journal(): readonly JournalEntry[];
   dispose(): void;
@@ -508,6 +511,18 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     const preview = await previewIntent(intent);
     return { stops: preview.stops, folders: deleting ? preview.folders : [], tickets: deleting ? preview.creations : [] };
   }
+  /** One MCP request from the stub agent in `paneId`, through the deck's
+   * socket greeted with its pane's secret, and the reply to it. */
+  async function mcpAsk(paneId: string, method: string, params: Record<string, unknown>, what: string): Promise<Record<string, unknown>> {
+    await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
+    const call = ++mcpCalls;
+    const line = JSON.stringify({ jsonrpc: "2.0", id: call, method, params });
+    sessions.writePane(paneId, `mcp ${runtime.mcp.status().socket ?? ""} ${line}\r`);
+    const heard: { reply: Record<string, unknown> | null } = { reply: null };
+    await host.until(`${paneId}'s ${what} is answered`, () => (heard.reply = mcpReplyTo(output(paneId), call)) !== null, 15_000);
+    if (heard.reply === null) throw new Error(`${what} was never answered`);
+    return heard.reply;
+  }
   async function addAgent({ endpoint, workspace: into, yolo, role, team, site }: AgentAsk): Promise<string> {
     const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
     const ref = into ?? (await workspaceUp());
@@ -638,14 +653,13 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
     },
     async ask(paneId, id, args) {
-      await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
-      const call = ++mcpCalls;
-      const line = JSON.stringify({ jsonrpc: "2.0", id: call, method: "tools/call", params: { name: toolNameOf(id), arguments: args } });
-      sessions.writePane(paneId, `mcp ${runtime.mcp.status().socket ?? ""} ${line}\r`);
-      const heard: { reply: Record<string, unknown> | null } = { reply: null };
-      await host.until(`${paneId}'s ${id} is answered`, () => (heard.reply = mcpReplyTo(output(paneId), call)) !== null, 15_000);
-      if (heard.reply === null) throw new Error(`${id} was never answered`);
-      return answerOf(heard.reply, id);
+      return answerOf(await mcpAsk(paneId, "tools/call", { name: toolNameOf(id), arguments: args }, id), id);
+    },
+    async tools(paneId) {
+      const reply = await mcpAsk(paneId, "tools/list", {}, "tools/list");
+      const tools = isJsonRecord(reply.result) && Array.isArray(reply.result.tools) ? reply.result.tools : null;
+      if (tools === null) throw new Error(`tools/list answered no tools: ${JSON.stringify(reply)}`);
+      return tools.map((tool: unknown) => (isJsonRecord(tool) && typeof tool.name === "string" ? tool.name : ""));
     },
     journal: () => registry.journal(),
     gitRepo() {

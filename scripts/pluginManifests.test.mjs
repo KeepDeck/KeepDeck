@@ -52,9 +52,11 @@ describe("built-in plugin manifests", () => {
   });
 
   // A floor inside the window is also high enough for whatever contract a
-  // built-in uses: the host loads nothing built before its own floor, and
-  // keeps no shim for anything older — so no surface a plugin reaches for
-  // predates a floor the host takes.
+  // built-in uses — for now: the floor is the current revision, so nothing a
+  // plugin reaches for is newer than the floor it declares. The danger is a
+  // surface NEWER than the declared floor (three plugins used the API-37 mail
+  // surface while declaring 31, 32 and 36): the first surface added above 86
+  // brings back a per-surface check, by symbol, beside this one.
   it("declares a floor the shipped host can actually execute", () => {
     for (const path of MANIFESTS) {
       const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));

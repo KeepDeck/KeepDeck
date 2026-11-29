@@ -24,6 +24,10 @@ describe("a plugin's command, on the host", () => {
     const d = (deck = await startDeck(host()));
     const id = `${STUB_PLUGIN_ID}.${STUB_COMMAND}`;
     const { paneId } = await d.agentUp();
+    // Not offered: the deck's own tools are, and not the plugin's.
+    const offered = await d.tools(paneId);
+    expect(offered).toContain(toolNameOf("team.add"));
+    expect(offered).not.toContain(toolNameOf(id));
     // Named as the plugin's: the registry holds it, registered through the
     // plugin's door — and the agent is not offered it.
     expect(await d.ask(paneId, id, {})).toEqual({

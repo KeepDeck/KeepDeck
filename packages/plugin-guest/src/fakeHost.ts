@@ -18,7 +18,7 @@ import type {
   TopBarActionContribution,
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
-import { createSessionStore, declaredKeys, mergeSectionValues } from "@keepdeck/plugin-api";
+import { API_VERSION, createSessionStore, declaredKeys, mergeSectionValues } from "@keepdeck/plugin-api";
 import { speechTranscript } from "@keepdeck/plugin-api/testing";
 
 /**
@@ -91,7 +91,9 @@ export function fakeManifest(
     id,
     name: id,
     version: "1.0.0",
-    minApiVersion: 1,
+    // The current contract: a fake manifest routed through the real gate
+    // is one the host loads.
+    minApiVersion: API_VERSION,
     category: "deck",
     capabilities: [],
     contributes: {},

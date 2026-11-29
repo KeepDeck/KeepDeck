@@ -87,10 +87,10 @@ function schemaOf(args: ArgSpec[]): Record<string, unknown> {
 }
 
 /** The projected tool list plus the name→command index tools/call resolves
- * through. A name collision after dot-flattening keeps the FIRST command
- * (registration order) — deterministic, and the loser stays reachable
- * through every other invoker. The deck's own commands only: a plugin's
- * acts for the person, and an agent is never lent the person's hand. */
+ * through. Two ids never flatten to one name: a segment holds neither a dot
+ * nor an underscore (`isCommandId`), and the registry holds an id once. The
+ * deck's own commands only: a plugin's acts for the person, and an agent is
+ * never lent the person's hand. */
 function projectTools(list: CommandInfo[]): {
   tools: Record<string, unknown>[];
   byName: Map<string, CommandInfo>;
@@ -100,7 +100,6 @@ function projectTools(list: CommandInfo[]): {
   for (const info of list) {
     if (info.plugin !== undefined) continue;
     const name = toolNameOf(info.id);
-    if (byName.has(name)) continue;
     byName.set(name, info);
     tools.push({
       name,
