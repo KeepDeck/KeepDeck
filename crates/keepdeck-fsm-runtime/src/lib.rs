@@ -134,14 +134,16 @@ where
         F: Clone + PartialEq + Send + 'static,
         X: Effects<F, E>,
     {
-        let (mailbox, mut mail) = mpsc::unbounded_channel();
+        let (mailbox, mail) = mpsc::unbounded_channel();
         let (publish, state) = watch::channel(At { version: 0, value: initial });
         let events = Events(mailbox.downgrade());
+        let mut ends = Ends { mail, publish };
         tokio::spawn(async move {
+            let publish = &ends.publish;
             let mut started = Started::none();
             let owed = work(&publish.borrow().value);
             started.reconcile(owed, &mut effects, &events);
-            while let Some(mail) = mail.recv().await {
+            while let Some(mail) = ends.mail.recv().await {
                 let Some(event) = started.event_of(mail) else {
                     continue;
                 };
@@ -189,6 +191,22 @@ where
     /// publish, and a one-thread runtime stops whole.
     pub fn state(&self) -> watch::Receiver<At<S>> {
         self.state.clone()
+    }
+}
+
+/// The machine's task's two ends: the mailbox it reads and the stream of
+/// states it publishes. However the task ends — its last handle dropped, or a
+/// panic — the mailbox closes BEFORE the stream does, so whoever sees the
+/// stream end finds every send refused: an event sent after the machine is
+/// gone reaches nobody and says so, never "sent, and not answered".
+struct Ends<S, E> {
+    mail: mpsc::UnboundedReceiver<Mail<E>>,
+    publish: watch::Sender<At<S>>,
+}
+
+impl<S, E> Drop for Ends<S, E> {
+    fn drop(&mut self) {
+        self.mail.close();
     }
 }
 

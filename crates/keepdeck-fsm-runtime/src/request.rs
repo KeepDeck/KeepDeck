@@ -245,10 +245,15 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_that_never_reached_the_machine_is_not_sent() {
-        let (requester, _) = probe();
-        dead(&requester).await;
-        assert!(!requester.send(Probe::Die), "the mailbox took an event after the machine was gone");
-        assert_eq!(requester.request(Probe::Reply).await, Response::NotSent);
+        // The machine dies on a worker thread while this one watches its
+        // states end: the window in which a mailbox could outlive them is a
+        // few instructions wide, so it is met many times over.
+        for _ in 0..2000 {
+            let (requester, _) = probe();
+            dead(&requester).await;
+            assert!(!requester.send(Probe::Die), "the mailbox took an event after the machine was gone");
+            assert_eq!(requester.request(Probe::Reply).await, Response::NotSent);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
