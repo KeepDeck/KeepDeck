@@ -384,7 +384,6 @@ fn an_agent_makes_a_role_only_when_its_own_role_grants_making_roles() {
     refused_by(&state, agent("impl"), create("docs"), Refusal::MayNotCreate);
     refused_by(&state, agent("peer"), create("docs"), Refusal::MayNotCreate);
     refused_by(&state, agent("gone"), create("docs"), Refusal::MayNotCreate);
-    refused_by(&state, agent("impl"), create("impl-2"), Refusal::MayNotCreate);
     for role in ["lead", "maker"] {
         let (writing, _) = step(&state, ask_by(agent(role), R1, create("docs")));
         assert!(matches!(written(&writing), Write::Put { id, .. } if id == "docs"), "{role}");
@@ -397,19 +396,40 @@ fn an_agent_grants_no_more_than_its_own_role_does() {
     let state = known(&[own("maker", maker)]);
     refused_by(&state, agent("maker"), granting("docs", &[Capability::ManageBoard, Capability::SpawnAgents]), Refusal::BeyondOwn);
     refused_by(&state, agent("maker"), granting("docs", &ALL), Refusal::BeyondOwn);
+    // What passes is written with the grants asked, not fewer.
+    let put = |capabilities: &[Capability]| Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape { grants: grants(capabilities), ..Shape::DEFAULT })) };
     let (within, _) = step(&state, ask_by(agent("maker"), R1, granting("docs", &[Capability::ManageBoard])));
-    assert!(matches!(written(&within), Write::Put { id, .. } if id == "docs"));
+    assert_eq!(written(&within), put(&[Capability::ManageBoard]));
     let (all, _) = step(&state, ask_by(agent("lead"), R1, granting("docs", &ALL)));
-    assert!(matches!(written(&all), Write::Put { id, .. } if id == "docs"));
+    assert_eq!(written(&all), put(&ALL));
+}
+
+/// An agent whose seat holds `role`, on a deck where a pane still holds a
+/// role `docs` the catalog lost.
+fn holding_docs(role: &str) -> Caller {
+    Caller::Agent { role: role.into(), held: ["docs".to_string()].into_iter().collect() }
 }
 
 #[test]
 fn an_agent_does_not_make_a_role_again_under_an_id_a_pane_holds() {
     let state = known(&[]);
-    let holding = Caller::Agent { role: "lead".into(), held: ["docs".to_string()].into_iter().collect() };
-    refused_by(&state, holding, create(" Docs "), Refusal::Held);
+    refused_by(&state, holding_docs("lead"), create(" Docs "), Refusal::Held);
     let (person, _) = step(&state, ask(R1, create("docs")));
     assert!(matches!(written(&person), Write::Put { id, .. } if id == "docs"), "the person may");
+}
+
+#[test]
+fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
+    let maker = Shape { grants: grants(&[Capability::CreateRoles]), ..Shape::DEFAULT };
+    let state = known(&[own("maker", maker)]);
+    let blank = |id: &str, capabilities: &[Capability]| Change::Create { id: id.into(), texts: texts(" "), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } };
+    let beyond = [Capability::SpawnAgents];
+    refused_by(&state, holding_docs("impl"), blank("impl-2", &beyond), Refusal::MayNotCreate);
+    refused_by(&state, holding_docs("maker"), blank("impl-2", &beyond), Refusal::BadId(IdProblem::NumberedTail));
+    refused_by(&state, holding_docs("maker"), blank("maker", &beyond), Refusal::Taken);
+    refused_by(&state, holding_docs("maker"), blank("docs", &beyond), Refusal::Held);
+    refused_by(&state, holding_docs("maker"), blank("zeta", &beyond), Refusal::BeyondOwn);
+    refused_by(&state, holding_docs("maker"), blank("zeta", &[]), Refusal::BadTexts(TextProblem::NoLabel));
 }
 
 #[test]

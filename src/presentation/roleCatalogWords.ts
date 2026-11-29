@@ -120,7 +120,7 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "beyondOwn":
       return "a role you make cannot grant a power your own role does not";
     case "held":
-      return "a teammate still holds a role of that id — only the person can make it again, in Settings";
+      return "a pane on the deck still holds a role of that id — only the person can make it again, in Settings";
     case "personOnly":
       return "only the person edits or removes a role, in Settings";
   }

@@ -155,6 +155,16 @@ async fn an_ask_is_answered_once_its_write_is_read_back() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_ask_is_judged_as_the_caller_it_names() {
+    let (fake, mut heard) = Fake::new();
+    let catalog = started(&fake);
+    let worker = Caller::Agent { role: "impl".into(), held: Default::default() };
+    assert_eq!(catalog.ask(worker, create("docs")).await, Asked::Refused { refusal: Refusal::MayNotCreate });
+    assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed], "nothing is written");
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Done);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_ask_put_before_the_read_waits_for_it() {
     let (fake, mut heard) = Fake::new();
     let open = fake.gated();
