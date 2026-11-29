@@ -55,9 +55,6 @@ export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
   };
 }
 
-/** What the editor offers for `role`, or for a new one when there is none:
- * the removal its file stands for, by its button's words, and whether its
- * standing and repeatability are the person's to say. */
 /** Whether the editor asks if a team may hold several of a role standing
  * so: never of one that leads, which is held once — the catalog refuses it
  * repeatable, and the standing picked already says one per team. */
@@ -72,6 +69,9 @@ export function newRoleShape(draft: { standing: OwnStanding; repeatable: boolean
   return { repeatable: offersRepeatable(draft.standing) && draft.repeatable, standing: draft.standing, grants: [] };
 }
 
+/** What the editor offers for `role`, or for a new one when there is none:
+ * the removal its file stands for, by its button's words, and whether its
+ * standing and repeatability are the person's to say. */
 export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean } {
   if (role === null) return { removal: null, ownShape: true };
   if (role.origin === "own") return { removal: "Delete role", ownShape: true };
