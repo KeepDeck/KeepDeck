@@ -63,11 +63,14 @@ pub fn id_problem(id: &str) -> Option<IdProblem> {
     None
 }
 
-/// The id a role made under `label` takes: its words in lowercase, a dash
-/// between each — `Deep Reviewer` makes `deep-reviewer`. The spaces around
-/// it make nothing, and a run of them between two words makes one dash.
+/// The id a role made under `label` takes: its words in lowercase, one dash
+/// between each — `Deep Reviewer` makes `deep-reviewer`. A word ends at a
+/// space or a hyphen, so a run of them makes one dash and one at either end
+/// makes none: `Code-Reviewer` and `Deep - Reviewer` make `code-reviewer`
+/// and `deep-reviewer`, and `Docs -` makes `docs` — never an address no
+/// one would type.
 pub fn id_of(label: &str) -> String {
-    label.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
+    label.split(|c: char| c.is_whitespace() || c == '-').filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-").to_lowercase()
 }
 
 /// Whether `label` is in the grammar every label is written in: Latin
@@ -163,7 +166,13 @@ mod tests {
         assert_eq!(id_of("Deep Reviewer"), "deep-reviewer");
         assert_eq!(id_of("  Deep   Reviewer  "), "deep-reviewer", "spaces around make nothing, a run between makes one dash");
         assert_eq!(id_of("DOCS"), "docs");
-        assert_eq!(id_of("Code-Reviewer 2b"), "code-reviewer-2b", "a hyphen stays as it is");
+        assert_eq!(id_of("Code-Reviewer 2b"), "code-reviewer-2b", "a hyphen ends a word as a space does");
+        // A run of either makes one dash, and one at an end makes none.
+        assert_eq!(id_of("Deep - Reviewer"), "deep-reviewer");
+        assert_eq!(id_of("Deep -- Reviewer"), "deep-reviewer");
+        assert_eq!(id_of("Docs -"), "docs");
+        assert_eq!(id_of("-Docs Tools-"), "docs-tools");
+        assert_eq!(id_of("-"), "", "no word at all makes no id, refused as any empty one");
         // What it makes is judged as any id is: a label that ends in a
         // number makes the tail that numbers holders.
         assert_eq!(id_problem(&id_of("Reviewer 2")), Some(IdProblem::NumberedTail));
@@ -173,7 +182,9 @@ mod tests {
 
     #[test]
     fn a_label_is_written_in_latin_letters_digits_spaces_and_hyphens() {
-        for fits in ["Docs", "Deep Reviewer", "Code-Reviewer 2b", "", "  "] {
+        // A blank label is no label, refused for that before the grammar is
+        // asked.
+        for fits in ["Docs", "Deep Reviewer", "Code-Reviewer 2b"] {
             assert!(label_fits(fits), "{fits:?}");
         }
         for not in ["Доки", "Dócs", "Docs!", "Docs_2", "Docs\tWriter", "Docs.", "Docs/Writer"] {
