@@ -22,7 +22,8 @@ export interface SessionRecordBase {
   /** The NAME of the team the pane was on when the session was bound — for
    * the row to show, and nothing else: a resume goes by `cwd`, never by
    * this, since a team can be renamed, dissolved, or spelled the same in
-   * two workspaces. Absent for a pane on no team. */
+   * two workspaces. Always written now that every agent is on a team;
+   * absent only on a record from before teams, which still reads. */
   team?: string;
   /** The pane ran with permission prompts disabled — a resume must too. */
   yolo?: boolean;

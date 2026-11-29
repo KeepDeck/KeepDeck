@@ -39,8 +39,9 @@ interface UsageRowBase {
     branch?: string;
     repo: string;
   };
-  /** The team the pane was on when the calls were booked — absent for a
-   * pane on no team, and for every row booked before teams were recorded. */
+  /** The team the pane was on when the calls were booked — absent for every
+   * row booked before teams were recorded. A row booked while a pane could
+   * still be on no team says so (`none`), and still reads. */
   team?: UsageTeam;
   /** In the canonical classes: fresh `input`, `output` with any reasoning
    * in it (`reasoning` is its share), and the cache classes beside them;
