@@ -347,6 +347,33 @@ mod tests {
         assert_eq!(started.event_of(firing), None);
     }
 
+    /// An event left in the mailbox when the machine ends, which says — as
+    /// the mailbox drops it — whether the stream of states had ended first.
+    struct Witness {
+        states: watch::Receiver<At<()>>,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<bool>>>,
+    }
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            self.seen.lock().unwrap().push(self.states.has_changed().is_err());
+        }
+    }
+
+    /// Whoever sees the stream of states end must find the mailbox gone:
+    /// an event still in it is dropped while the stream stands.
+    #[test]
+    fn the_mailbox_is_gone_before_the_stream_of_states_ends() {
+        let seen = std::sync::Arc::default();
+        let (publish, mut states) = watch::channel(At { version: 0, value: () });
+        states.borrow_and_update();
+        let (mailbox, mail) = mpsc::unbounded_channel();
+        assert!(mailbox.send(Mail::Event(Witness { states, seen: std::sync::Arc::clone(&seen) })).is_ok());
+        drop(Ends { mail, publish });
+        assert!(mailbox.is_closed());
+        assert_eq!(*seen.lock().unwrap(), [false], "the stream of states ended over a live mailbox");
+    }
+
     /// The machine's first timer is armed under 1, so its firing carries 1.
     #[tokio::test(start_paused = true)]
     async fn a_stale_timer_is_dropped_while_the_same_timer_is_needed_again() {
