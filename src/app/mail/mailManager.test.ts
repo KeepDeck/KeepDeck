@@ -117,7 +117,7 @@ describe("createMailManager", () => {
     // address, and only the role beside it tells them apart.
     const shipped = teamRoles();
     const head = headAddress();
-    const chief: TeamRole = { id: "chief", label: "Chief", summary: "runs it", charter: ["You RUN it."], repeatable: false, standing: "leads", grants: ["assignWork"] };
+    const chief: TeamRole = { id: "chief", pseudonym: head, label: "Chief", summary: "runs it", charter: ["You RUN it."], repeatable: false, standing: "leads", grants: ["assignWork"] };
     configureRoleCatalog([...shipped, chief], head);
     try {
       const h = harness();

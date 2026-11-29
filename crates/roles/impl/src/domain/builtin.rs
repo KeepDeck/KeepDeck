@@ -42,7 +42,8 @@ impl BuiltIn {
             charter: self.charter.iter().map(|line| line.to_string()).collect(),
         });
         let grants = self.grants.iter().copied().collect();
-        Role { id: self.id.to_string(), texts, repeatable: self.repeatable, standing: self.standing, grants, origin, stored }
+        // A built-in declares its own pseudonym.
+        Role { id: self.id.to_string(), pseudonym: self.id.to_string(), texts, repeatable: self.repeatable, standing: self.standing, grants, origin, stored }
     }
 }
 
@@ -146,6 +147,7 @@ mod tests {
     use super::*;
     use crate::domain::check::texts_problem;
     use crate::domain::role::Grants;
+    use crate::domain::roster::HEAD;
 
     #[test]
     fn every_working_role_is_told_a_teammate_is_reachable_directly() {
@@ -171,7 +173,9 @@ mod tests {
     fn one_role_leads_and_stands_alone_the_workers_report_and_the_peer_is_a_peer() {
         let singletons: Vec<&str> = BUILT_INS.iter().filter(|role| !role.repeatable).map(|role| role.id).collect();
         let leading: Vec<&str> = BUILT_INS.iter().filter(|role| role.standing == Standing::Leads).map(|role| role.id).collect();
-        assert_eq!((singletons, leading), (vec!["lead"], vec!["lead"]));
+        // The head's address is the pseudonym of the one that leads: a head
+        // of one's own implements it.
+        assert_eq!((singletons, leading), (vec![HEAD], vec![HEAD]));
         for id in ["impl", "reviewer", "tester", "analyst"] {
             assert_eq!(built_in(id).map(|role| role.standing), Some(Standing::Reports), "{id}");
         }

@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use super::{Change, Folder, State};
 use crate::domain::catalog::{merge, Fingerprint, Problem};
-use crate::domain::role::{Role, RoleTexts, Shape};
+use crate::domain::role::{Grants, Role, RoleTexts, Shape};
 use crate::domain::roster::{open_to, OpenRole, HEAD};
 
 /// The catalog, once the folder was read or could not be: what every reader
@@ -77,8 +77,8 @@ impl RoleCatalog {
 #[ts(export, export_to = "roles/")]
 pub enum ChangeForm {
     Create { id: String, label: String, summary: String, charter: String, shape: Shape },
-    /// `shape` only for a role of the user's own; none keeps what it is.
-    Edit { id: String, label: String, summary: String, charter: String, shape: Option<Shape> },
+    /// `grants` only for a role of the user's own; none keeps its own.
+    Edit { id: String, label: String, summary: String, charter: String, grants: Option<Grants> },
     Remove { id: String },
 }
 
@@ -86,7 +86,7 @@ impl From<ChangeForm> for Change {
     fn from(form: ChangeForm) -> Change {
         match form {
             ChangeForm::Create { id, label, summary, charter, shape } => Change::Create { id, texts: RoleTexts::typed(&label, &summary, &charter), shape },
-            ChangeForm::Edit { id, label, summary, charter, shape } => Change::Edit { id, texts: RoleTexts::typed(&label, &summary, &charter), shape },
+            ChangeForm::Edit { id, label, summary, charter, grants } => Change::Edit { id, texts: RoleTexts::typed(&label, &summary, &charter), grants },
             ChangeForm::Remove { id } => Change::Remove { id },
         }
     }
@@ -100,7 +100,7 @@ mod tests {
     use crate::domain::catalog::Fault;
     use crate::domain::file::{FolderFault, RoleFile, Unparsed};
     use crate::domain::machine::{update, Event};
-    use crate::domain::role::{Capability, Grants, Origin, OwnStanding};
+    use crate::domain::role::{Capability, DeclaredStanding, Grants, Origin, Place};
 
     fn loaded(files: Vec<RoleFile>, briefed: Option<Fingerprint>) -> State {
         update(&State::default(), Event::Loaded { files: Ok(files), briefed }).state.expect("read")
@@ -182,27 +182,32 @@ mod tests {
 
     #[test]
     fn a_typed_change_takes_its_charter_a_paragraph_per_line() {
-        let shape = Shape { repeatable: false, standing: OwnStanding::Peer, grants: Grants::NONE };
+        let shape = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: Grants::NONE };
         let typed = ChangeForm::Create { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: shape.clone() };
         let texts = RoleTexts { label: "Docs".into(), summary: "writes".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
         assert_eq!(Change::from(typed), Change::Create { id: "docs".into(), texts: texts.clone(), shape });
-        let edit = ChangeForm::Edit { id: "lead".into(), label: "Docs".into(), summary: "writes".into(), charter: " You WRITE. \nYou do not ship.".into(), shape: None };
-        assert_eq!(Change::from(edit), Change::Edit { id: "lead".into(), texts, shape: None });
+        let board: Grants = [Capability::ManageBoard].into_iter().collect();
+        let edit = ChangeForm::Edit { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), charter: " You WRITE. \nYou do not ship.".into(), grants: Some(board.clone()) };
+        assert_eq!(Change::from(edit), Change::Edit { id: "docs".into(), texts, grants: Some(board) });
         assert_eq!(Change::from(ChangeForm::Remove { id: "Docs".into() }), Change::Remove { id: "Docs".into() });
     }
 
     #[test]
     fn a_typed_change_reads_from_the_page_s_words() {
-        let json = r#"{"kind":"create","id":"docs","label":"Docs","summary":"writes","charter":"You WRITE.","shape":{"repeatable":true,"standing":"peer","grants":["manageBoard"]}}"#;
+        let json = r#"{"kind":"create","id":"docs","label":"Docs","summary":"writes","charter":"You WRITE.","shape":{"place":{"kind":"declares","standing":"peer","repeatable":true},"grants":["manageBoard"]}}"#;
         let form: ChangeForm = serde_json::from_str(json).unwrap();
         let ChangeForm::Create { shape, .. } = form else { panic!("{form:?}") };
-        assert_eq!((shape.standing, shape.grants), (OwnStanding::Peer, [Capability::ManageBoard].into_iter().collect()));
-        let edit: ChangeForm = serde_json::from_str(r#"{"kind":"edit","id":"lead","label":"L","summary":"s","charter":"c","shape":null}"#).unwrap();
-        assert!(matches!(edit, ChangeForm::Edit { shape: None, .. }));
-        let head: ChangeForm = serde_json::from_str(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":false,"standing":"leads","grants":[]}}"#).unwrap();
-        assert!(matches!(head, ChangeForm::Create { shape: Shape { standing: OwnStanding::Leads, .. }, .. }), "a head of one's own");
-        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":false,"standing":"boss","grants":[]}}"#).is_err(), "no other standing");
-        assert!(serde_json::from_str::<ChangeForm>(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"repeatable":true,"standing":"peer"}}"#).is_err(), "the page says what a role grants, none included");
+        let peer = Place::Declares { standing: DeclaredStanding::Peer, repeatable: true };
+        assert_eq!((shape.place, shape.grants), (peer, [Capability::ManageBoard].into_iter().collect()));
+        let edit: ChangeForm = serde_json::from_str(r#"{"kind":"edit","id":"lead","label":"L","summary":"s","charter":"c","grants":null}"#).unwrap();
+        assert!(matches!(edit, ChangeForm::Edit { grants: None, .. }));
+        let head: ChangeForm = serde_json::from_str(r#"{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{"place":{"kind":"implements","pseudonym":"lead"},"grants":[]}}"#).unwrap();
+        assert!(matches!(&head, ChangeForm::Create { shape: Shape { place: Place::Implements { pseudonym }, .. }, .. } if pseudonym == "lead"), "a head of one's own");
+        let create = |shape: &str| serde_json::from_str::<ChangeForm>(&format!(r#"{{"kind":"create","id":"x","label":"L","summary":"s","charter":"c","shape":{shape}}}"#));
+        assert!(create(r#"{"place":{"kind":"declares","standing":"leads","repeatable":false},"grants":[]}"#).is_err(), "a head implements the head's pseudonym, never declares one");
+        assert!(create(r#"{"place":{"kind":"declares","standing":"boss","repeatable":false},"grants":[]}"#).is_err(), "no other standing");
+        assert!(create(r#"{"place":{"kind":"declares","standing":"peer","repeatable":true}}"#).is_err(), "the page says what a role grants, none included");
+        assert!(create(r#"{"repeatable":true,"standing":"peer","grants":[]}"#).is_err(), "the shape before pseudonyms is not taken");
     }
 
     /// The catalog KeepDeck ships, as the page receives it — what the page's

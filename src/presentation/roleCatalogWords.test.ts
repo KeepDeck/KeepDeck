@@ -16,6 +16,9 @@ const FAULTS: Fault[] = [
   { kind: "badRepeatable" },
   { kind: "badStanding" },
   { kind: "repeatableHead" },
+  { kind: "badImplements" },
+  { kind: "unknownPseudonym" },
+  { kind: "implementsWithShape" },
   { kind: "badGrants" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "badTexts", code: "noSummary" },
@@ -29,7 +32,7 @@ const REFUSALS: Refusal[] = [
   { kind: "noSuchRole" },
   { kind: "otherSpelling", code: { file: "Lead" } },
   { kind: "builtInShape" },
-  { kind: "repeatableHead" },
+  { kind: "unknownPseudonym" },
   { kind: "badTexts", code: "noLabel" },
   { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
   { kind: "power", code: { kind: "mayNot", power: "createRoles" } },
@@ -56,7 +59,7 @@ describe("roleCatalogWords", () => {
     expect(roleProblemWords({ kind: "folderUnreadable", fault: { kind: "noAnswer" } })).toContain("could not be read (it gave no answer)");
     expect(roleProblemWords({ kind: "catalogStopped" })).toContain("the role catalog stopped");
     expect(roleProblemWords({ kind: "notReadBack" })).toContain("could not be re-read");
-    expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: repeatable, standing and grants/);
+    expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: implements, repeatable, standing and grants/);
   });
 
   it("words every refusal, each its own sentence, with its data", () => {
@@ -73,10 +76,10 @@ describe("roleCatalogWords", () => {
     for (const name of every) expect(said).toContain(`"${name}"`);
   });
 
-  it("says a head said to be repeatable as one rule, for a file and for a form alike", () => {
-    const said = roleRefusalWords({ kind: "repeatableHead" });
-    expect(said).toBe("a role that leads is held once — a team has one head — so it cannot be repeatable");
-    expect(roleProblemWords({ kind: "unreadable", id: "chief", fault: { kind: "repeatableHead" } })).toBe(`chief: ${said}`);
+  it("says a pseudonym no built-in has as one rule, for a file and for a form alike", () => {
+    const said = roleRefusalWords({ kind: "unknownPseudonym" });
+    expect(said).toBe("implements must name a built-in role — only a built-in's pseudonym is implemented, and a role of yours declares its own");
+    expect(roleProblemWords({ kind: "unreadable", id: "stray", fault: { kind: "unknownPseudonym" } })).toBe(`stray: ${said}`);
   });
 
   it("says a power the asker's role does not grant by name, and what to drop when it asked for more than its own", () => {

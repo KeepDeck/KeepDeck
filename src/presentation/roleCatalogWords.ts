@@ -93,9 +93,9 @@ function unparsedWords(unparsed: Unparsed): string {
   }
 }
 
-/** A role that leads, said to be repeatable — a file's fault and a write's
- * refusal alike, as one rule judges both. */
-const REPEATABLE_HEAD = "a role that leads is held once — a team has one head — so it cannot be repeatable";
+/** A pseudonym no built-in role has, asked to be implemented — a file's
+ * fault and a write's refusal alike, as one rule judges both. */
+const UNKNOWN_PSEUDONYM = "implements must name a built-in role — only a built-in's pseudonym is implemented, and a role of yours declares its own";
 
 function faultWords(fault: Fault): string {
   switch (fault.kind) {
@@ -108,7 +108,13 @@ function faultWords(fault: Fault): string {
     case "badStanding":
       return 'standing can be "leads", "reports" or "peer"';
     case "repeatableHead":
-      return REPEATABLE_HEAD;
+      return "a role that leads is held once — a team has one head — so it cannot be repeatable";
+    case "badImplements":
+      return "implements must be the name of a built-in role, as text";
+    case "unknownPseudonym":
+      return UNKNOWN_PSEUDONYM;
+    case "implementsWithShape":
+      return "a role that implements a pseudonym stands and is numbered as that one is — leave standing and repeatable out";
     case "badGrants":
       return `grants must be a list of these names: ${Object.entries(CAPABILITY_WORDS)
         .map(([name, does]) => `"${name}" (${does})`)
@@ -125,7 +131,7 @@ export function roleProblemWords(problem: Problem): string {
     case "builtInUnreadable":
       return `${problem.id}: ${faultWords(problem.fault)} — using the built-in texts`;
     case "shapeIgnored":
-      return `${problem.id}: repeatable, standing and grants are the deck's to decide for a built-in role — a record edits the texts`;
+      return `${problem.id}: implements, repeatable, standing and grants are the deck's to decide for a built-in role — a record edits the texts`;
     case "notReadBack":
       return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
     case "folderUnreadable":
@@ -148,9 +154,9 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "otherSpelling":
       return `a file named "${refusal.code.file}" stands under another spelling of this id — delete it first, or the edit lands in that file and never applies`;
     case "builtInShape":
-      return "a built-in role's standing, repeatability and grants are the deck's — an edit changes its texts";
-    case "repeatableHead":
-      return REPEATABLE_HEAD;
+      return "a built-in role's grants are the deck's — an edit changes its texts";
+    case "unknownPseudonym":
+      return UNKNOWN_PSEUDONYM;
     case "badTexts":
       return textProblemWords(refusal.code);
     case "writeFailed":

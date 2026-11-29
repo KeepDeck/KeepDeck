@@ -553,7 +553,7 @@ describe("team.role", () => {
     // changes — the briefing names the roles.
     const shipped = teamRoles();
     const head = headAddress();
-    const chief: TeamRole = { id: "chief", label: "Chief", summary: "runs it", charter: ["You RUN it."], repeatable: false, standing: "leads", grants: [] };
+    const chief: TeamRole = { id: "chief", pseudonym: head, label: "Chief", summary: "runs it", charter: ["You RUN it."], repeatable: false, standing: "leads", grants: [] };
     configureRoleCatalog([...shipped, chief], "top");
     try {
       const { registry } = setup(true);

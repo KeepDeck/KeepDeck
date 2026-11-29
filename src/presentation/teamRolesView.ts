@@ -4,16 +4,17 @@
  * and what an open editor offers. Read off the catalog Rust tells the page —
  * nothing here judges a role.
  */
-import type { OwnStanding } from "../ipc/generated/roles/OwnStanding";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Shape } from "../ipc/generated/roles/Shape";
+import type { Standing } from "../ipc/generated/roles/Standing";
 import { roleProblemWords } from "./roleCatalogWords";
 
 /** Where a role of one's own may stand, as the editor offers it — every
- * standing, so a head of one's own reads as one. Whether a shape can be is
- * the catalog's to say when it is saved. */
-export const STANDING_OPTIONS: readonly { value: OwnStanding; label: string }[] = [
+ * standing, so a head of one's own reads as one: it sits at the head's
+ * pseudonym, as [`newRoleShape`] asks. Whether a shape can be is the
+ * catalog's to say when it is saved. */
+export const STANDING_OPTIONS: readonly { value: Standing; label: string }[] = [
   { value: "leads", label: "Heads the team — at the head's address, one per team" },
   { value: "reports", label: "Works under the lead" },
   { value: "peer", label: "A peer — flat teams only" },
@@ -80,15 +81,18 @@ function teamHint(catalog: RoleCatalog): string {
 /** Whether the editor asks if a team may hold several of a role standing
  * so: never of one that leads, which is held once — the catalog refuses it
  * repeatable, and the standing picked already says one per team. */
-export function offersRepeatable(standing: OwnStanding): boolean {
+export function offersRepeatable(standing: Standing): boolean {
   return standing !== "leads";
 }
 
-/** The shape a new role is asked with, from what the editor holds: several
- * only where the editor asked, and no power — the form offers none to
- * tick. */
-export function newRoleShape(draft: { standing: OwnStanding; repeatable: boolean }): Shape {
-  return { repeatable: offersRepeatable(draft.standing) && draft.repeatable, standing: draft.standing, grants: [] };
+/** The shape a new role is asked with, from what the editor holds: a head
+ * of one's own at the head's pseudonym — `head`, the catalog's — any other
+ * at a pseudonym of its own, numbered only where the editor asked; and no
+ * power, the form offering none to tick. */
+export function newRoleShape(draft: { standing: Standing; repeatable: boolean }, head: string): Shape {
+  const grants: Shape["grants"] = [];
+  if (draft.standing === "leads") return { place: { kind: "implements", pseudonym: head }, grants };
+  return { place: { kind: "declares", standing: draft.standing, repeatable: draft.repeatable }, grants };
 }
 
 /** What the editor offers for `role`, or for a new one when there is none:

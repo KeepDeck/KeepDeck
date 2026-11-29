@@ -79,7 +79,7 @@ describe("teamBriefing — the head of a role of one's own", () => {
     // With the powers ITS file names — never a copy of the built-in lead.
     const shipped = teamRoles();
     const headAt = headAddress();
-    const chief: TeamRole = { id: "chief", label: "Chief", summary: "runs the crew", charter: ["You RUN the crew."], repeatable: false, standing: "leads", grants: ["assignWork"] };
+    const chief: TeamRole = { id: "chief", pseudonym: headAt, label: "Chief", summary: "runs the crew", charter: ["You RUN the crew."], repeatable: false, standing: "leads", grants: ["assignWork"] };
     configureRoleCatalog([...shipped, chief], headAt);
     try {
       const head = { address: "lead", roleId: "chief" };
@@ -146,6 +146,7 @@ describe("teamBriefing — the board", () => {
     const head = headAddress();
     const own = (id: string, standing: TeamRole["standing"], grants: TeamRole["grants"]): TeamRole => ({
       id,
+      pseudonym: standing === "leads" ? head : id,
       label: id,
       summary: `the ${id}`,
       charter: [`You ${id.toUpperCase()}.`],

@@ -218,7 +218,7 @@ describe("the writes", () => {
     // sender's own head runs its board. The note is web's.
     const shipped = teamRoles();
     const head = headAddress();
-    const boss: TeamRole = { id: "boss", label: "Boss", summary: "heads it", charter: ["You HEAD it."], repeatable: false, standing: "leads", grants: [] };
+    const boss: TeamRole = { id: "boss", pseudonym: head, label: "Boss", summary: "heads it", charter: ["You HEAD it."], repeatable: false, standing: "leads", grants: [] };
     configureRoleCatalog([...shipped, boss], head);
     try {
       const { run, workspaces } = setup({ intent: () => applied() });

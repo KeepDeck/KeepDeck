@@ -162,7 +162,7 @@ describe("the task board, on the host", () => {
     // page names where the agent sits and nothing about what it may do.
     const d = await open();
     const { teamId, lead, impl } = await team(d);
-    const shape: Shape = { repeatable: true, standing: "reports", grants: ["manageBoard"] };
+    const shape: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
     expect(await rolesChange({ kind: "create", id: "docs", label: "Docs", summary: "keeps the board", charter: "You KEEP the board.", shape })).toEqual({ kind: "done" });
     const docs = asAgent(d, await d.memberUp(teamId, "docs"));
     const id = await create(lead, { title: "Sort the queue" });

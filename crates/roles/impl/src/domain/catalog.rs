@@ -2,10 +2,11 @@
 //!
 //! One mechanism serves both wants. A file whose id names a BUILT-IN role is
 //! an edit of its texts — label, summary, charter — and nothing else:
-//! `repeatable`, `standing` and `grants` are what the rules run on, so a
-//! file may rewrite what a role SAYS but never what it IS. A file with a new
-//! id is a role of the user's own. Deleting the file is the reset, in both
-//! cases.
+//! `implements`, `repeatable`, `standing` and `grants` are what the rules
+//! run on, so a file may rewrite what a role SAYS but never what it IS. A
+//! file with a new id is a role of the user's own: it implements a
+//! built-in's pseudonym, or declares its own under its id. Deleting the file
+//! is the reset, in both cases.
 //!
 //! A bad file costs only itself: the merge always answers with a whole
 //! catalog, because a typo in one file must not take the teams down with it
@@ -21,7 +22,8 @@ use ts_rs::TS;
 use super::builtin::{built_in, BUILT_INS};
 use super::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use super::file::{Entry, Field, FolderFault, Unparsed};
-use super::role::{Capability, Origin, OwnStanding, Role, RoleTexts, Shape, Standing};
+use super::role::{Capability, DeclaredStanding, Origin, Place, Role, RoleTexts, Shape, Standing};
+use super::roster::HEAD;
 
 /// The catalog the files make: the built-ins in their order, edited where a
 /// file names them, then the roles of the user's own by id — the order the
@@ -72,22 +74,51 @@ pub enum Fault {
     /// A role that leads, said to be repeatable: a team has one head, at
     /// the head's address.
     RepeatableHead,
+    /// `implements` is not a pseudonym's name.
+    BadImplements,
+    /// `implements` names no built-in's pseudonym.
+    UnknownPseudonym,
+    /// A role that implements a pseudonym also says where it stands or
+    /// whether it is numbered — which is the pseudonym's, never a choice.
+    ImplementsWithShape,
     /// `grants` is not a list of the powers' names.
     BadGrants,
     BadTexts(TextProblem),
 }
 
-/// A role of the user's own, as its file makes it.
+/// A pseudonym as its holders sit at it: the address's stem, where it
+/// stands, and whether it numbers its holders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pseudonym {
+    pub name: String,
+    pub standing: Standing,
+    pub repeatable: bool,
+}
+
+/// The pseudonym `place` seats role `id`'s holders at — a built-in's, or
+/// one of its own under its id — or none for a pseudonym no built-in has:
+/// only a built-in's is implemented.
+pub fn pseudonym_of(id: &str, place: &Place) -> Option<Pseudonym> {
+    match place {
+        Place::Implements { pseudonym } => built_in(pseudonym).map(|shipped| Pseudonym { name: shipped.id.to_string(), standing: shipped.standing, repeatable: shipped.repeatable }),
+        Place::Declares { standing, repeatable } => Some(Pseudonym { name: id.to_string(), standing: (*standing).into(), repeatable: *repeatable }),
+    }
+}
+
+/// A role of the user's own, as its file makes it: what it says, its shape,
+/// and the pseudonym that shape seats it at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnRole {
     pub texts: RoleTexts,
     pub shape: Shape,
+    pub pseudonym: Pseudonym,
 }
 
 /// What the file under `id` — an id no built-in has — makes, or why it
 /// makes nothing. Absent fields read as [`Shape::DEFAULT`] — a file written
-/// before there were grants grants nothing — but for a role that leads,
-/// which is held once whatever a file leaves out.
+/// before pseudonyms declares its own, and one written before grants grants
+/// nothing. A file written before pseudonyms that leads implements the
+/// head's: the head of one's own it was, held once.
 pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
     if let Some(problem) = id_problem(id) {
         return Err(Fault::BadId(problem));
@@ -96,19 +127,15 @@ pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
         Entry::Unparsed(why) => return Err(Fault::Unparsed(*why)),
         Entry::Record(record) => record,
     };
-    let standing = match record.standing {
-        Field::Absent => Shape::DEFAULT.standing,
-        Field::Valid(standing) => standing,
-        Field::Invalid => return Err(Fault::BadStanding),
+    let place = match &record.implements {
+        Field::Invalid => return Err(Fault::BadImplements),
+        Field::Valid(_) if record.standing != Field::Absent || record.repeatable != Field::Absent => return Err(Fault::ImplementsWithShape),
+        Field::Valid(pseudonym) => Place::Implements { pseudonym: pseudonym.clone() },
+        Field::Absent => declared(record.standing, record.repeatable)?,
     };
-    let repeatable = match record.repeatable {
-        Field::Absent => standing != OwnStanding::Leads && Shape::DEFAULT.repeatable,
-        Field::Valid(repeatable) => repeatable,
-        Field::Invalid => return Err(Fault::BadRepeatable),
+    let Some(pseudonym) = pseudonym_of(id, &place) else {
+        return Err(Fault::UnknownPseudonym);
     };
-    if let Some(fault) = shape_fault(standing, repeatable) {
-        return Err(fault);
-    }
     let grants = match &record.grants {
         Field::Absent => Shape::DEFAULT.grants,
         Field::Valid(grants) => grants.clone(),
@@ -117,14 +144,29 @@ pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
     if let Some(problem) = texts_problem(&record.texts) {
         return Err(Fault::BadTexts(problem));
     }
-    Ok(OwnRole { texts: record.texts.clone(), shape: Shape { repeatable, standing, grants } })
+    Ok(OwnRole { texts: record.texts.clone(), shape: Shape { place, grants }, pseudonym })
 }
 
-/// Why a role of `standing` and `repeatable` cannot be, or none when it can:
-/// a role that leads is held once — a team has one head. Asked of a file
-/// and of a write alike.
-pub fn shape_fault(standing: OwnStanding, repeatable: bool) -> Option<Fault> {
-    (standing == OwnStanding::Leads && repeatable).then_some(Fault::RepeatableHead)
+/// The place a file that names no pseudonym gives: its own, standing and
+/// numbered as it says — or, for one that leads, the head's, which is held
+/// once whatever the file leaves out.
+fn declared(standing: Field<Standing>, repeatable: Field<bool>) -> Result<Place, Fault> {
+    let standing = match standing {
+        Field::Absent => Standing::from(Shape::DEFAULT_STANDING),
+        Field::Valid(standing) => standing,
+        Field::Invalid => return Err(Fault::BadStanding),
+    };
+    let repeatable = match repeatable {
+        Field::Absent => None,
+        Field::Valid(repeatable) => Some(repeatable),
+        Field::Invalid => return Err(Fault::BadRepeatable),
+    };
+    match standing {
+        Standing::Leads if repeatable == Some(true) => Err(Fault::RepeatableHead),
+        Standing::Leads => Ok(Place::Implements { pseudonym: HEAD.to_string() }),
+        Standing::Reports => Ok(Place::Declares { standing: DeclaredStanding::Reports, repeatable: repeatable.unwrap_or(Shape::DEFAULT_REPEATABLE) }),
+        Standing::Peer => Ok(Place::Declares { standing: DeclaredStanding::Peer, repeatable: repeatable.unwrap_or(Shape::DEFAULT_REPEATABLE) }),
+    }
 }
 
 /// The catalog `entries` make, keyed by the id each file's name carries.
@@ -144,7 +186,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                 // but these fields would otherwise hear only that its label
                 // is missing, and never that the one thing it did say was
                 // ignored.
-                if record.repeatable != Field::Absent || record.standing != Field::Absent || record.grants != Field::Absent {
+                if record.implements != Field::Absent || record.repeatable != Field::Absent || record.standing != Field::Absent || record.grants != Field::Absent {
                     problems.push(Problem::ShapeIgnored { id: id.clone() });
                 }
                 match texts_problem(&record.texts) {
@@ -162,9 +204,10 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
         match own_role(id, entry) {
             Ok(own) => roles.push(Role {
                 id: id.clone(),
+                pseudonym: own.pseudonym.name,
                 texts: own.texts,
-                repeatable: own.shape.repeatable,
-                standing: own.shape.standing.into(),
+                repeatable: own.pseudonym.repeatable,
+                standing: own.pseudonym.standing,
                 grants: own.shape.grants,
                 origin: Origin::Own,
                 stored: true,
@@ -176,7 +219,7 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
 }
 
 /// A stable digest of what a catalog briefs teams with: every role's id,
-/// texts, repeatability, standing and grants, in order — never where a role
+/// pseudonym, texts, repeatability, standing and grants, in order — never where a role
 /// came from, which no brief says. Grants are fed since what a holder is
 /// told it may do follows them. The same roles give the same fingerprint in
 /// every build, so one stored by an earlier launch still compares. On the
@@ -197,6 +240,8 @@ impl Fingerprint {
         text(&roles.len().to_string());
         for role in roles {
             text(&role.id);
+            // Where its holders sit, which every brief's addresses follow.
+            text(&role.pseudonym);
             text(&role.texts.label);
             text(&role.texts.summary);
             text(&role.texts.charter.len().to_string());
@@ -241,7 +286,7 @@ impl Fingerprint {
 mod tests {
     use super::*;
     use crate::domain::file::{read_entry, Record};
-    use crate::domain::role::{Grants, OwnStanding};
+    use crate::domain::role::Grants;
 
     const DOCS: &str = r#"{"label":"Docs","summary":"writes the docs","charter":["You WRITE."]}"#;
 
@@ -311,14 +356,67 @@ mod tests {
 
     #[test]
     fn a_role_of_one_s_own_may_lead_and_is_then_held_once() {
-        // Whatever the file leaves out: a team has one head.
-        let catalog = merge(&entries(&[("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads"}"#)]));
-        let chief = role(&catalog, "chief");
-        assert_eq!((chief.repeatable, chief.standing, chief.origin), (false, Standing::Leads, Origin::Own));
+        // Whatever the file leaves out: a team has one head, and its
+        // pseudonym is the head's — the file written before pseudonyms and
+        // the one that names it read alike.
+        let catalog = merge(&entries(&[
+            ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads"}"#),
+            ("boss", r#"{"label":"Boss","summary":"heads it","charter":["You HEAD it."],"implements":"lead"}"#),
+        ]));
+        for id in ["chief", "boss"] {
+            let head = role(&catalog, id);
+            assert_eq!((head.pseudonym.as_str(), head.repeatable, head.standing, head.origin), ("lead", false, Standing::Leads, Origin::Own), "{id}");
+        }
         assert_eq!(catalog.problems, []);
-        assert_eq!(shape_fault(OwnStanding::Leads, true), Some(Fault::RepeatableHead));
-        assert_eq!(shape_fault(OwnStanding::Reports, true), None);
-        assert_eq!(shape_fault(OwnStanding::Leads, false), None);
+    }
+
+    #[test]
+    fn a_role_of_one_s_own_declares_its_own_pseudonym_or_implements_a_built_in_s() {
+        let catalog = merge(&entries(&[
+            ("docs", DOCS),
+            ("deep-reviewer", r#"{"label":"Deep Reviewer","summary":"reads deeply","charter":["You READ."],"implements":"reviewer","grants":["manageBoard"]}"#),
+            ("elder", r#"{"label":"Elder","summary":"guides","charter":["You GUIDE."],"implements":"peer"}"#),
+        ]));
+        assert_eq!(role(&catalog, "docs").pseudonym, "docs", "declared: its own id, as every file before pseudonyms");
+        // Where it stands and whether it numbers are its pseudonym's; what
+        // it says and grants are its own.
+        let deep = role(&catalog, "deep-reviewer");
+        assert_eq!((deep.pseudonym.as_str(), deep.repeatable, deep.standing), ("reviewer", true, Standing::Reports));
+        assert_eq!((deep.texts.label.as_str(), deep.grants.clone()), ("Deep Reviewer", grants(&[Capability::ManageBoard])));
+        let elder = role(&catalog, "elder");
+        assert_eq!((elder.pseudonym.as_str(), elder.standing), ("peer", Standing::Peer));
+        assert_eq!(catalog.problems, []);
+        // A built-in declares its own.
+        for shipped in BUILT_INS {
+            assert_eq!(role(&catalog, shipped.id).pseudonym, shipped.id);
+        }
+    }
+
+    #[test]
+    fn a_file_that_implements_says_nothing_of_its_place_and_names_a_built_in_s() {
+        let catalog = merge(&entries(&[
+            ("placed", r#"{"label":"P","summary":"s","charter":["c"],"implements":"reviewer","standing":"reports"}"#),
+            ("numbered", r#"{"label":"N","summary":"s","charter":["c"],"implements":"reviewer","repeatable":false}"#),
+            ("stray", r#"{"label":"S","summary":"s","charter":["c"],"implements":"docs"}"#),
+            ("docs", DOCS),
+            ("typed", r#"{"label":"T","summary":"s","charter":["c"],"implements":7}"#),
+        ]));
+        assert_eq!(
+            catalog.problems,
+            [
+                unreadable("numbered", Fault::ImplementsWithShape),
+                unreadable("placed", Fault::ImplementsWithShape),
+                // Only a built-in's is implemented: a role of one's own is no
+                // pseudonym to sit at.
+                unreadable("stray", Fault::UnknownPseudonym),
+                unreadable("typed", Fault::BadImplements),
+            ]
+        );
+        // A built-in's file is its texts: a pseudonym in it is ignored, as
+        // its shape is.
+        let edited = merge(&entries(&[("reviewer", r#"{"label":"Rev","summary":"s","charter":["c"],"implements":"lead"}"#)]));
+        assert_eq!(role(&edited, "reviewer").pseudonym, "reviewer");
+        assert_eq!(edited.problems, [Problem::ShapeIgnored { id: "reviewer".into() }]);
     }
 
     #[test]
@@ -348,9 +446,10 @@ mod tests {
     #[test]
     fn an_own_role_is_judged_by_its_name_before_its_bytes() {
         assert_eq!(own_role("impl-2", &read_entry(b"not json")), Err(Fault::BadId(IdProblem::NumberedTail)));
-        let record = Entry::Record(Record { texts: read_texts(), repeatable: Field::Absent, standing: Field::Valid(OwnStanding::Peer), grants: Field::Absent });
-        let shape = Shape { repeatable: true, standing: OwnStanding::Peer, grants: Grants::NONE };
-        assert_eq!(own_role("docs", &record), Ok(OwnRole { texts: read_texts(), shape }));
+        let record = Entry::Record(Record { texts: read_texts(), implements: Field::Absent, repeatable: Field::Absent, standing: Field::Valid(Standing::Peer), grants: Field::Absent });
+        let shape = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: true }, grants: Grants::NONE };
+        let pseudonym = Pseudonym { name: "docs".into(), standing: Standing::Peer, repeatable: true };
+        assert_eq!(own_role("docs", &record), Ok(OwnRole { texts: read_texts(), shape, pseudonym }));
     }
 
     fn grants(capabilities: &[Capability]) -> Grants {
@@ -419,6 +518,7 @@ mod tests {
         };
         let before = Fingerprint::of(&base);
         assert_ne!(changed(|role| role.id = "doc".into()), before);
+        assert_ne!(changed(|role| role.pseudonym = "reviewer".into()), before, "its holders sit elsewhere");
         assert_ne!(changed(|role| role.texts.label = "Doc".into()), before);
         assert_ne!(changed(|role| role.texts.summary = "writes".into()), before);
         assert_ne!(changed(|role| role.texts.charter.push("More.".into())), before);
@@ -456,11 +556,13 @@ mod tests {
 
     /// The digest itself, pinned: a change to what is fed, or in what order,
     /// changes every stored fingerprint and briefs every team once more — so
-    /// it is a change made on purpose, here, or not at all.
+    /// it is a change made on purpose, here, or not at all. Last made when
+    /// the pseudonym was fed: a role moved to another one by hand in its file
+    /// seats its holders elsewhere, which every brief's roster says.
     #[test]
     fn the_shipped_catalog_has_the_fingerprint_it_had() {
         let shipped = Fingerprint::of(&merge(&BTreeMap::new()).roles);
-        assert_eq!(shipped.as_str(), "0afe93641115dbc755f2dae10ad262fcd4e3e980f83fbfc0888d19c14b81ce5a");
+        assert_eq!(shipped.as_str(), "a982ee07209ef062c10feeb9ee9be8c36800a3174267c7db5f44a0937735762f");
     }
 
     #[test]

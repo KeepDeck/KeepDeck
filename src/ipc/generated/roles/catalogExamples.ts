@@ -7,6 +7,7 @@ export const shipped: RoleCatalog = {
   "roles": [
     {
       "id": "lead",
+      "pseudonym": "lead",
       "label": "Lead",
       "summary": "runs the team and hands out the work",
       "charter": [
@@ -29,6 +30,7 @@ export const shipped: RoleCatalog = {
     },
     {
       "id": "impl",
+      "pseudonym": "impl",
       "label": "Implementer",
       "summary": "carries out the work it is handed",
       "charter": [
@@ -45,6 +47,7 @@ export const shipped: RoleCatalog = {
     },
     {
       "id": "reviewer",
+      "pseudonym": "reviewer",
       "label": "Reviewer",
       "summary": "reads what the others produce and says what is wrong with it",
       "charter": [
@@ -61,6 +64,7 @@ export const shipped: RoleCatalog = {
     },
     {
       "id": "tester",
+      "pseudonym": "tester",
       "label": "Tester",
       "summary": "runs it and reports what actually happens",
       "charter": [
@@ -77,6 +81,7 @@ export const shipped: RoleCatalog = {
     },
     {
       "id": "analyst",
+      "pseudonym": "analyst",
       "label": "Analyst",
       "summary": "works out whatever the team needs understood and reports what it found",
       "charter": [
@@ -93,6 +98,7 @@ export const shipped: RoleCatalog = {
     },
     {
       "id": "peer",
+      "pseudonym": "peer",
       "label": "Peer",
       "summary": "works alongside you as an equal",
       "charter": [
@@ -113,7 +119,7 @@ export const shipped: RoleCatalog = {
   ],
   "problems": [],
   "writable": true,
-  "fingerprint": "0afe93641115dbc755f2dae10ad262fcd4e3e980f83fbfc0888d19c14b81ce5a",
+  "fingerprint": "a982ee07209ef062c10feeb9ee9be8c36800a3174267c7db5f44a0937735762f",
   "briefOwed": false,
   "openToNew": [
     {

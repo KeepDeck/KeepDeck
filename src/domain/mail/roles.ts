@@ -37,14 +37,18 @@ export type RoleStanding =
 
 /** One role a team member can hold, as the page's rules read it. */
 export interface TeamRole {
-  /** The catalog's key, and the address teammates type — but for a role
-   * that heads the team, whose holder sits at the head's address. A
-   * repeatable role numbers its holders (`impl-1`), a singleton stands
-   * alone (`reviewer`). */
+  /** The catalog's key, never moved once the role is made. */
   id: string;
+  /** The pseudonym its holders sit at: the address teammates type — but
+   * for the head's, whose holder sits at the head's address. A repeatable
+   * one numbers its holders (`impl-1`), a singleton stands alone
+   * (`architect`). The role's own id when it declares its own, a
+   * built-in's when it implements one (`deep-reviewer` at `reviewer-N`). */
+  pseudonym: string;
   /** How a person picks it. */
   label: string;
-  /** Whether a team may hold more than one. */
+  /** Whether a team may hold more than one — its pseudonym's, as where it
+   * stands is. */
   repeatable: boolean;
   /** Where the role stands in the team — see [`RoleStanding`]. */
   standing: RoleStanding;

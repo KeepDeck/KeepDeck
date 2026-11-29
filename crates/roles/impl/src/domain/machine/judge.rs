@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
-use crate::domain::catalog::{merge, own_role, shape_fault};
+use crate::domain::catalog::{merge, own_role, pseudonym_of};
 use crate::domain::check::{id_problem, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{Capability, Grants, PowerRefusal, RoleTexts, Shape};
@@ -43,9 +43,9 @@ pub enum Refusal {
     OtherSpelling { file: String },
     /// A built-in is edited in its texts only: what it IS stays the deck's.
     BuiltInShape,
-    /// A role that leads, asked to be repeatable: a team has one head, at
-    /// the head's address.
-    RepeatableHead,
+    /// The role asked to implement a pseudonym no built-in has: only a
+    /// built-in's is implemented, any other declared.
+    UnknownPseudonym,
     BadTexts(TextProblem),
     /// The folder did not take the write, and why.
     WriteFailed { fault: FolderFault },
@@ -152,19 +152,20 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             }
             put(id, texts, Some(shape))
         }
-        Change::Edit { id, texts, shape } => {
+        Change::Edit { id, texts, grants } => {
             let id = address(id);
             if let Some(file) = entries.keys().find(|held| **held != id && held.eq_ignore_ascii_case(&id)) {
                 return Verdict::Answer(Err(Refusal::OtherSpelling { file: file.clone() }));
             }
             let shape = if built_in(&id).is_some() {
-                if shape.is_some() {
+                if grants.is_some() {
                     return Verdict::Answer(Err(Refusal::BuiltInShape));
                 }
                 None
             } else {
                 match entries.get(&id).map(|entry| own_role(&id, entry)) {
-                    Some(Ok(own)) => Some(shape.clone().unwrap_or(own.shape)),
+                    // Where it seats its holders stays as its file has it.
+                    Some(Ok(own)) => Some(Shape { place: own.shape.place, grants: grants.clone().unwrap_or(own.shape.grants) }),
                     _ => return Verdict::Answer(Err(Refusal::NoSuchRole)),
                 }
             };
@@ -176,11 +177,11 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
 }
 
 /// The file of `id` with `texts`, tidied as a file is read — or why it
-/// could not be read back: a shape no role can have, or texts that cannot
-/// brief anyone, in the order a file is read.
+/// could not be read back: a pseudonym no built-in has, or texts that
+/// cannot brief anyone, in the order a file is read.
 fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
-    if shape.and_then(|shape| shape_fault(shape.standing, shape.repeatable)).is_some() {
-        return Verdict::Answer(Err(Refusal::RepeatableHead));
+    if shape.is_some_and(|shape| pseudonym_of(&id, &shape.place).is_none()) {
+        return Verdict::Answer(Err(Refusal::UnknownPseudonym));
     }
     let texts = texts.tidied();
     match texts_problem(&texts) {

@@ -12,7 +12,7 @@ use std::time::Duration;
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
 use keepdeck_roles::domain::machine::{BriefedStore, Caller, ChangeForm, Refusal, RoleCatalog, RoleFolder};
-use keepdeck_roles::domain::role::{Capability, OwnStanding, PowerRefusal, RoleTexts, Shape};
+use keepdeck_roles::domain::role::{Capability, DeclaredStanding, Place, PowerRefusal, RoleTexts, Shape};
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
@@ -305,7 +305,7 @@ async fn the_catalog_keeps_its_files_and_what_the_teams_were_briefed_with_in_the
 
     let catalog = Catalog::start_at(&root);
     let mut told = subscribed(&catalog);
-    let peer = Shape { repeatable: false, standing: OwnStanding::Peer, grants: [Capability::ManageBoard].into_iter().collect() };
+    let peer = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: [Capability::ManageBoard].into_iter().collect() };
     let typed = ChangeForm::Create { id: " Docs ".into(), label: "Docs".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer.clone() };
     assert_eq!(catalog.ask(Caller::Person, typed).await, Asked::Done);
     let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };

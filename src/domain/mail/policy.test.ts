@@ -380,6 +380,7 @@ describe("sendRefusal", () => {
     const head = headAddress();
     const own = (id: string, standing: TeamRole["standing"], grants: TeamRole["grants"]): TeamRole => ({
       id,
+      pseudonym: standing === "leads" ? head : id,
       label: id,
       summary: "s",
       charter: ["c"],

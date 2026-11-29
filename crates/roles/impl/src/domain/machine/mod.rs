@@ -37,7 +37,7 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 
 use super::catalog::{merge, Catalog, Fingerprint, Problem};
 use super::file::{read_entry, Entry, FolderFault, RoleFile};
-use super::role::{RoleTexts, Shape};
+use super::role::{Grants, RoleTexts, Shape};
 use super::roster::Seat;
 
 pub use judge::{Refusal, Write};
@@ -55,9 +55,10 @@ pub enum Change {
     /// A role of the user's own, under an id nothing holds yet.
     Create { id: String, texts: RoleTexts, shape: Shape },
     /// New texts for a role the catalog has — a built-in's, which keeps what
-    /// it is, or one of the user's own, which takes `shape` too, or keeps
-    /// its own when there is none.
-    Edit { id: String, texts: RoleTexts, shape: Option<Shape> },
+    /// it is, or one of the user's own, which takes `grants` too, or keeps
+    /// its own when there are none. Where a role seats its holders is fixed
+    /// when it is made: an edit never moves an address.
+    Edit { id: String, texts: RoleTexts, grants: Option<Grants> },
     /// The file of `id`, exactly as its name is spelled, gone: a role of the
     /// user's own removed, a built-in back to its shipped texts, a file
     /// that briefs nobody cleared away. With no file there, it is done.

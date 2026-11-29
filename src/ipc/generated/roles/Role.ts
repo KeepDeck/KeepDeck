@@ -8,12 +8,23 @@ import type { Standing } from "./Standing";
  */
 export type Role = { 
 /**
- * The catalog's key, and the address teammates type — but for a role
- * that heads the team, whose holder sits at the head's address
- * ([`crate::domain::roster::HEAD`]). A repeatable role numbers its
- * holders (`impl-1`), a singleton stands alone (`reviewer`).
+ * The catalog's key, never moved once the role is made.
  */
-id: string, repeatable: boolean, standing: Standing, grants: Grants, origin: Origin, 
+id: string, 
+/**
+ * The pseudonym its holders sit at: the address teammates type — but
+ * for the head's, whose holder sits at the head's address
+ * ([`crate::domain::roster::HEAD`]) — numbered (`impl-1`) or standing
+ * alone (`architect`). Its own id for a role that declares it, a
+ * built-in's for one that implements it (`deep-reviewer` at
+ * `reviewer-N`).
+ */
+pseudonym: string, 
+/**
+ * Whether its pseudonym numbers its holders, and where it stands: the
+ * pseudonym's, whichever role holds it.
+ */
+repeatable: boolean, standing: Standing, grants: Grants, origin: Origin, 
 /**
  * A file stands under the id — one of the user's own always, a built-in
  * when a file edits it, or would and briefs nobody: what a removal

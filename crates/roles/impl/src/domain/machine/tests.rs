@@ -4,7 +4,7 @@ use super::*;
 use crate::domain::catalog::{Fault, Problem};
 use crate::domain::check::{IdProblem, TextProblem};
 use crate::domain::file::{content_of, Unparsed};
-use crate::domain::role::{Capability, Grants, Origin, OwnStanding, PowerRefusal, Standing};
+use crate::domain::role::{Capability, DeclaredStanding, Grants, Origin, Place, PowerRefusal, Standing};
 use crate::domain::roster::Seat;
 
 const R1: RequestId = RequestId(1);
@@ -281,65 +281,79 @@ fn a_result_for_another_ask_or_another_step_changes_nothing() {
 }
 
 #[test]
-fn a_role_that_leads_is_made_and_kept_held_once_in_the_code_its_file_would_be_read_in() {
-    let head = Shape { repeatable: false, standing: OwnStanding::Leads, grants: Grants::NONE };
+fn a_role_is_made_at_a_built_in_s_pseudonym_or_its_own_in_the_code_its_file_would_be_read_in() {
+    let head = Shape { place: Place::Implements { pseudonym: "lead".into() }, grants: Grants::NONE };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "chief".into(), texts: texts("Chief"), shape: head.clone() }));
     assert_eq!(written(&writing), Write::Put { id: "chief".into(), content: content_of(&texts("Chief"), Some(&head)) });
-    let many = Shape { repeatable: true, ..head.clone() };
-    refused(&known(&[]), Change::Create { id: "chief".into(), texts: texts("Chief"), shape: many.clone() }, Refusal::RepeatableHead);
-    refused(&known(&[own("chief", head)]), Change::Edit { id: "chief".into(), texts: texts("Chief"), shape: Some(many.clone()) }, Refusal::RepeatableHead);
-    // Before the texts, as a file is read: one that fails both says the shape.
-    refused(&known(&[]), Change::Create { id: "chief".into(), texts: texts(" "), shape: many }, Refusal::RepeatableHead);
+    let deep = Shape { place: Place::Implements { pseudonym: "reviewer".into() }, grants: Grants::NONE };
+    let (writing, _) = step(&known(&[]), ask(R1, Change::Create { id: "deep-reviewer".into(), texts: texts("Deep"), shape: deep.clone() }));
+    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), content: content_of(&texts("Deep"), Some(&deep)) });
+    // Only a built-in's is implemented — a role of one's own is no pseudonym
+    // to sit at, and the role's own id is not one before it is made.
+    let state = known(&[own("docs", Shape::DEFAULT)]);
+    for stray in ["docs", "stray", "nobody-yet"] {
+        let shape = Shape { place: Place::Implements { pseudonym: stray.into() }, grants: Grants::NONE };
+        refused(&state, Change::Create { id: "nobody-yet".into(), texts: texts("N"), shape }, Refusal::UnknownPseudonym);
+    }
+    // Before the texts, as a file is read: one that fails both says the
+    // pseudonym.
+    let stray = Shape { place: Place::Implements { pseudonym: "stray".into() }, grants: Grants::NONE };
+    refused(&known(&[]), Change::Create { id: "chief".into(), texts: texts(" "), shape: stray }, Refusal::UnknownPseudonym);
 }
 
 #[test]
 fn an_edit_of_a_built_in_writes_its_texts_alone() {
     let state = known(&[]);
-    let (writing, _) = step(&state, ask(R1, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }));
+    let (writing, _) = step(&state, ask(R1, Change::Edit { id: "lead".into(), texts: texts("Chief"), grants: None }));
     assert_eq!(written(&writing), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
-    refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: Some(Shape::DEFAULT) }, Refusal::BuiltInShape);
+    refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), grants: Some(Grants::NONE) }, Refusal::BuiltInShape);
 }
 
 #[test]
 fn an_edit_takes_its_id_as_an_address_is_typed() {
     let state = known(&[own("docs", Shape::DEFAULT)]);
-    let (built_in, _) = step(&state, ask(R1, Change::Edit { id: " Lead ".into(), texts: texts("Chief"), shape: None }));
+    let (built_in, _) = step(&state, ask(R1, Change::Edit { id: " Lead ".into(), texts: texts("Chief"), grants: None }));
     assert_eq!(written(&built_in), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
-    let (own, _) = step(&state, ask(R1, Change::Edit { id: "DOCS".into(), texts: texts("Docs"), shape: None }));
+    let (own, _) = step(&state, ask(R1, Change::Edit { id: "DOCS".into(), texts: texts("Docs"), grants: None }));
     assert_eq!(written(&own), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
 #[test]
 fn an_edit_beside_a_file_of_another_spelling_waits_for_that_file_to_go() {
     let state = known(&[file("Lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#)]);
-    refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }, Refusal::OtherSpelling { file: "Lead".into() });
+    refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), grants: None }, Refusal::OtherSpelling { file: "Lead".into() });
     let (removing, _) = step(&state, ask(R1, Change::Remove { id: "Lead".into() }));
     assert_eq!(written(&removing), Write::Delete { id: "Lead".into() });
 }
 
 #[test]
 fn an_edit_of_a_built_in_whose_file_briefs_nobody_rewrites_it() {
-    let (writing, _) = step(&known(&[file("reviewer", "not json")]), ask(R1, Change::Edit { id: "reviewer".into(), texts: texts("Critic"), shape: None }));
+    let (writing, _) = step(&known(&[file("reviewer", "not json")]), ask(R1, Change::Edit { id: "reviewer".into(), texts: texts("Critic"), grants: None }));
     assert_eq!(written(&writing), Write::Put { id: "reviewer".into(), content: content_of(&texts("Critic"), None) });
 }
 
 #[test]
-fn an_edit_of_one_s_own_keeps_its_shape_unless_given_one() {
-    let pair = Shape { repeatable: false, standing: OwnStanding::Peer, grants: grants(&[Capability::ManageBoard]) };
-    let state = known(&[own("docs", pair.clone())]);
-    let (kept, _) = step(&state, ask(R1, Change::Edit { id: "docs".into(), texts: texts("Docs"), shape: None }));
-    assert_eq!(written(&kept), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&pair)) }, "its grants too");
-    let (given, _) = step(&state, ask(R1, Change::Edit { id: "docs".into(), texts: texts("Docs"), shape: Some(Shape::DEFAULT) }));
-    assert_eq!(written(&given), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
+fn an_edit_of_one_s_own_keeps_its_place_and_its_grants_unless_given_them() {
+    let pair = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants(&[Capability::ManageBoard]) };
+    let deep = Shape { place: Place::Implements { pseudonym: "reviewer".into() }, grants: grants(&[Capability::ManageBoard]) };
+    let state = known(&[own("pair", pair.clone()), own("deep", deep.clone())]);
+    for (id, shape) in [("pair", &pair), ("deep", &deep)] {
+        let (kept, _) = step(&state, ask(R1, Change::Edit { id: id.into(), texts: texts("Docs"), grants: None }));
+        assert_eq!(written(&kept), Write::Put { id: id.into(), content: content_of(&texts("Docs"), Some(shape)) }, "{id}: its grants too");
+        // New grants move no address: the place stays as the file has it.
+        let (given, _) = step(&state, ask(R1, Change::Edit { id: id.into(), texts: texts("Docs"), grants: Some(Grants::NONE) }));
+        let moved = Shape { grants: Grants::NONE, ..shape.clone() };
+        assert_eq!(written(&given), Write::Put { id: id.into(), content: content_of(&texts("Docs"), Some(&moved)) }, "{id}");
+    }
 }
 
 #[test]
 fn an_edit_needs_a_role_the_catalog_has_and_texts_that_brief_someone() {
     let state = known(&[file("blob", "[]"), own("docs", Shape::DEFAULT)]);
-    refused(&state, Change::Edit { id: "nobody".into(), texts: texts("N"), shape: None }, Refusal::NoSuchRole);
-    refused(&state, Change::Edit { id: "blob".into(), texts: texts("B"), shape: None }, Refusal::NoSuchRole);
+    refused(&state, Change::Edit { id: "nobody".into(), texts: texts("N"), grants: None }, Refusal::NoSuchRole);
+    refused(&state, Change::Edit { id: "blob".into(), texts: texts("B"), grants: None }, Refusal::NoSuchRole);
     let blank = RoleTexts { summary: " ".into(), ..texts("Docs") };
-    refused(&state, Change::Edit { id: "docs".into(), texts: blank, shape: None }, Refusal::BadTexts(TextProblem::NoSummary));
+    refused(&state, Change::Edit { id: "docs".into(), texts: blank, grants: None }, Refusal::BadTexts(TextProblem::NoSummary));
 }
 
 #[test]
@@ -389,7 +403,7 @@ fn a_brief_before_the_folder_is_known_changes_nothing() {
 #[test]
 fn the_person_composes_any_role() {
     let state = known(&[]);
-    let pair = Shape { repeatable: false, standing: OwnStanding::Peer, grants: grants(&ALL) };
+    let pair = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants(&ALL) };
     let change = Change::Create { id: "pair".into(), texts: texts("Pair"), shape: pair.clone() };
     let (writing, _) = step(&state, ask(R1, change));
     assert_eq!(written(&writing), Write::Put { id: "pair".into(), content: content_of(&texts("Pair"), Some(&pair)) });
@@ -475,8 +489,8 @@ fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
 #[test]
 fn an_agent_edits_and_removes_no_role() {
     let state = known(&[own("docs", Shape::DEFAULT)]);
-    refused_by(&state, agent("lead"), Change::Edit { id: "docs".into(), texts: texts("Docs"), shape: None }, Refusal::PersonOnly);
-    refused_by(&state, agent("lead"), Change::Edit { id: "lead".into(), texts: texts("Chief"), shape: None }, Refusal::PersonOnly);
+    refused_by(&state, agent("lead"), Change::Edit { id: "docs".into(), texts: texts("Docs"), grants: None }, Refusal::PersonOnly);
+    refused_by(&state, agent("lead"), Change::Edit { id: "lead".into(), texts: texts("Chief"), grants: None }, Refusal::PersonOnly);
     refused_by(&state, agent("lead"), Change::Remove { id: "docs".into() }, Refusal::PersonOnly);
     refused_by(&state, agent("lead"), Change::Remove { id: "nothing".into() }, Refusal::PersonOnly);
 }

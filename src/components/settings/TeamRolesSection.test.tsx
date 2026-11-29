@@ -34,6 +34,7 @@ let root: Root;
 
 const own = (id: string, label: string): Role => ({
   id,
+  pseudonym: id,
   label,
   summary: "writes it down",
   charter: ["You DOCUMENT."],
@@ -122,7 +123,7 @@ describe("TeamRolesSection", () => {
     await click(row("Lead"));
     type(inputField("Role label"), "Architect");
     await click(button("Save"));
-    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "edit", id: "lead", label: "Architect", shape: null }));
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "edit", id: "lead", label: "Architect", grants: null }));
     await tell(withBuiltIn("lead", { label: "Architect", origin: "edited", stored: true }));
     expect(row("Architect").textContent).toContain("edited");
 
@@ -145,14 +146,14 @@ describe("TeamRolesSection", () => {
       label: "Docs",
       summary: "writes it down",
       charter: "You DOCUMENT.\nYou do not edit code.",
-      shape: { repeatable: true, standing: "reports", grants: [] },
+      shape: { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] },
     });
     expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
   });
 
-  it("makes a head held once, asking nothing about several", async () => {
+  it("makes a head at the head's pseudonym, asking nothing about several", async () => {
     // Picked to head the team, a role is one per team: the box that would
-    // say otherwise is gone, and what is sent says once.
+    // say otherwise is gone, and what is sent seats it where the head sits.
     await mount();
     await click(button("+ Add role"));
     type(inputField("Role id"), "chief");
@@ -163,7 +164,7 @@ describe("TeamRolesSection", () => {
     await click(present(head, "the head's standing"));
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
-    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", id: "chief", shape: { repeatable: false, standing: "leads", grants: [] } }));
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", id: "chief", shape: { place: { kind: "implements", pseudonym: "lead" }, grants: [] } }));
   });
 
   it("says a refusal in the catalog's words and keeps the editor open", async () => {

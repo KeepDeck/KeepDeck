@@ -272,7 +272,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       await uiOn(d);
       // A peer of the person's own that hands out work as well: the built-in
       // peer does not.
-      const elder: Shape = { repeatable: true, standing: "peer", grants: ["spawnAgents", "manageBoard", "assignWork"] };
+      const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
       expect(await rolesChange({ kind: "create", id: "elder", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done" });
       const before = untouched(d);
       expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
@@ -301,8 +301,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       const d = await open();
       // A head of the person's own that changes roles and nothing else, and
       // a working role that runs the board.
-      const keeper: Shape = { repeatable: false, standing: "leads", grants: ["manageRoster"] };
-      const tool: Shape = { repeatable: true, standing: "reports", grants: ["manageBoard"] };
+      const keeper: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["manageRoster"] };
+      const tool: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
       expect(await rolesChange({ kind: "create", id: "keeper", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done" });
       expect(await rolesChange({ kind: "create", id: "tool", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done" });
       await d.workspaceUp();

@@ -83,13 +83,14 @@ describe("roleEditorView", () => {
     expect(roleEditorView(null)).toEqual({ removal: null, ownShape: true });
   });
 
-  it("asks whether a team may hold several of a role only where it may, and asks a head held once", () => {
+  it("asks whether a team may hold several of a role only where it may, and seats a head at the head's pseudonym", () => {
     // The standing picked already says one per team: a box left ticked
-    // from before would be refused on save.
+    // from before says nothing of a head, which sits where the head does.
     expect(offersRepeatable("leads")).toBe(false);
     expect(offersRepeatable("reports")).toBe(true);
-    expect(newRoleShape({ standing: "leads", repeatable: true })).toEqual({ repeatable: false, standing: "leads", grants: [] });
-    expect(newRoleShape({ standing: "peer", repeatable: true })).toEqual({ repeatable: true, standing: "peer", grants: [] });
+    expect(newRoleShape({ standing: "leads", repeatable: true }, "top")).toEqual({ place: { kind: "implements", pseudonym: "top" }, grants: [] });
+    expect(newRoleShape({ standing: "peer", repeatable: true }, "top")).toEqual({ place: { kind: "declares", standing: "peer", repeatable: true }, grants: [] });
+    expect(newRoleShape({ standing: "reports", repeatable: false }, "top")).toEqual({ place: { kind: "declares", standing: "reports", repeatable: false }, grants: [] });
     expect(STANDING_OPTIONS.map((option) => option.value)).toEqual(["leads", "reports", "peer"]);
   });
 });

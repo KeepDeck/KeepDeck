@@ -4,7 +4,7 @@ import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
 import { newRoleShape, offersRepeatable, roleEditorView, STANDING_OPTIONS, teamRolesView } from "../../presentation/teamRolesView";
-import type { OwnStanding } from "../../ipc/generated/roles/OwnStanding";
+import type { Standing } from "../../ipc/generated/roles/Standing";
 
 import { noAutoCorrect } from "../../ui/inputProps";
 import { HintList } from "./HintList";
@@ -19,7 +19,7 @@ interface RoleDraft {
   summary: string;
   charter: string;
   repeatable: boolean;
-  standing: OwnStanding;
+  standing: Standing;
 }
 
 type Selection = { kind: "edit"; id: string } | { kind: "create" };
@@ -43,20 +43,20 @@ const FRESH: RoleDraft = {
 };
 
 /** The change the draft asks: a new role, or new texts for the open one —
- * whose standing, repeatability and grants stay what they are. The form
- * offers no powers to tick, so a role made here grants none. */
-function changeOf(selection: Selection, draft: RoleDraft): ChangeForm {
+ * whose place and grants stay what they are. The form offers no powers to
+ * tick, so a role made here grants none. `head` is the catalog's. */
+function changeOf(selection: Selection, draft: RoleDraft, head: string): ChangeForm {
   const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
   return selection.kind === "create"
-    ? { kind: "create", id: draft.id, ...texts, shape: newRoleShape(draft) }
-    : { kind: "edit", id: selection.id, ...texts, shape: null };
+    ? { kind: "create", id: draft.id, ...texts, shape: newRoleShape(draft, head) }
+    : { kind: "edit", id: selection.id, ...texts, grants: null };
 }
 
 /**
  * Team roles — the catalog behind the team dialog's picker and every
  * briefing, editable. A built-in role opens on its CURRENT texts (edits
- * included) and saves only texts; a role of the user's own carries its
- * standing and repeatability too, set at its creation. Every rule is the
+ * included) and saves only texts; a role of the user's own carries where
+ * its holders sit too, set at its creation and never moved. Every rule is the
  * catalog's, in Rust: this form sends what the person typed and says the
  * answer in the catalog's words — nothing here judges a role.
  */
@@ -119,7 +119,7 @@ export function TeamRolesSection() {
 
   const submit = async () => {
     if (!draft || !selected || busy) return;
-    const refused = await ask(changeOf(selected, draft));
+    const refused = await ask(changeOf(selected, draft, catalog.head));
     if (refused) setProblem(refused);
     else close();
   };

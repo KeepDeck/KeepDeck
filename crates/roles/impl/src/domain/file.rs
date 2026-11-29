@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use super::role::{Grants, OwnStanding, RoleTexts, Shape};
+use super::role::{DeclaredStanding, Grants, Place, RoleTexts, Shape, Standing};
 
 /// One file of the role folder: the id its name carries, and its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,8 +57,13 @@ pub enum Unparsed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub texts: RoleTexts,
+    /// The built-in pseudonym the role implements — none in a file that
+    /// declares its own, as every file written before pseudonyms does.
+    pub implements: Field<String>,
     pub repeatable: Field<bool>,
-    pub standing: Field<OwnStanding>,
+    /// "leads" among them: a file written before pseudonyms says a head of
+    /// one's own so.
+    pub standing: Field<Standing>,
     /// A list of powers by name — none in a file written before there were
     /// any.
     pub grants: Field<Grants>,
@@ -92,9 +97,14 @@ pub fn read_entry(bytes: &[u8]) -> Entry {
     };
     let standing = match fields.get("standing").map(Value::as_str) {
         None => Field::Absent,
-        Some(Some("leads")) => Field::Valid(OwnStanding::Leads),
-        Some(Some("reports")) => Field::Valid(OwnStanding::Reports),
-        Some(Some("peer")) => Field::Valid(OwnStanding::Peer),
+        Some(Some("leads")) => Field::Valid(Standing::Leads),
+        Some(Some("reports")) => Field::Valid(Standing::Reports),
+        Some(Some("peer")) => Field::Valid(Standing::Peer),
+        Some(_) => Field::Invalid,
+    };
+    let implements = match fields.get("implements") {
+        None => Field::Absent,
+        Some(Value::String(pseudonym)) => Field::Valid(pseudonym.clone()),
         Some(_) => Field::Invalid,
     };
     // Read by the names a write puts down, so the two cannot spell a power
@@ -105,7 +115,7 @@ pub fn read_entry(bytes: &[u8]) -> Entry {
         None => Field::Absent,
         Some(value) => serde_json::from_value::<Grants>(value.clone()).map_or(Field::Invalid, Field::Valid),
     };
-    Entry::Record(Record { texts: texts_of(&fields), repeatable, standing, grants })
+    Entry::Record(Record { texts: texts_of(&fields), implements, repeatable, standing, grants })
 }
 
 fn texts_of(fields: &Map<String, Value>) -> RoleTexts {
@@ -126,6 +136,11 @@ pub fn content_of(texts: &RoleTexts, shape: Option<&Shape>) -> String {
         label: &'a str,
         summary: &'a str,
         charter: &'a [String],
+        /// A role that implements a built-in's pseudonym names it, and
+        /// says nothing of where it stands or whether it is numbered —
+        /// that is the pseudonym's.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        implements: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         repeatable: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -135,15 +150,23 @@ pub fn content_of(texts: &RoleTexts, shape: Option<&Shape>) -> String {
         #[serde(skip_serializing_if = "Option::is_none")]
         grants: Option<&'a Grants>,
     }
+    let place = shape.map(|shape| &shape.place);
+    let declared = |place: &Place| match place {
+        Place::Declares { standing, repeatable } => Some((*standing, *repeatable)),
+        Place::Implements { .. } => None,
+    };
     let form = Form {
         label: &texts.label,
         summary: &texts.summary,
         charter: &texts.charter,
-        repeatable: shape.map(|shape| shape.repeatable),
-        standing: shape.map(|shape| match shape.standing {
-            OwnStanding::Leads => "leads",
-            OwnStanding::Reports => "reports",
-            OwnStanding::Peer => "peer",
+        implements: place.and_then(|place| match place {
+            Place::Implements { pseudonym } => Some(pseudonym.as_str()),
+            Place::Declares { .. } => None,
+        }),
+        repeatable: place.and_then(declared).map(|(_, repeatable)| repeatable),
+        standing: place.and_then(declared).map(|(standing, _)| match standing {
+            DeclaredStanding::Reports => "reports",
+            DeclaredStanding::Peer => "peer",
         }),
         grants: shape.map(|shape| &shape.grants),
     };
@@ -183,14 +206,20 @@ mod tests {
     #[test]
     fn the_shape_fields_read_absent_valid_or_invalid() {
         let bare = record(r#"{}"#);
-        assert_eq!((bare.repeatable, bare.standing), (Field::Absent, Field::Absent));
+        assert_eq!((bare.implements.clone(), bare.repeatable, bare.standing), (Field::Absent, Field::Absent, Field::Absent));
         let set = record(r#"{"repeatable":false,"standing":"peer"}"#);
-        assert_eq!((set.repeatable, set.standing), (Field::Valid(false), Field::Valid(OwnStanding::Peer)));
-        assert_eq!(record(r#"{"standing":"reports"}"#).standing, Field::Valid(OwnStanding::Reports));
-        assert_eq!(record(r#"{"standing":"leads"}"#).standing, Field::Valid(OwnStanding::Leads), "a head of one's own");
+        assert_eq!((set.repeatable, set.standing), (Field::Valid(false), Field::Valid(Standing::Peer)));
+        assert_eq!(record(r#"{"standing":"reports"}"#).standing, Field::Valid(Standing::Reports));
+        assert_eq!(record(r#"{"standing":"leads"}"#).standing, Field::Valid(Standing::Leads), "a head of one's own, written before pseudonyms");
         let wrong = record(r#"{"repeatable":null,"standing":"boss"}"#);
         assert_eq!((wrong.repeatable, wrong.standing), (Field::Invalid, Field::Invalid));
         assert_eq!(record(r#"{"repeatable":"yes","standing":1}"#).standing, Field::Invalid);
+        // A pseudonym is a name; what it names is the merge's to judge.
+        assert_eq!(record(r#"{"implements":"reviewer"}"#).implements, Field::Valid("reviewer".to_string()));
+        assert_eq!(record(r#"{"implements":"gone"}"#).implements, Field::Valid("gone".to_string()));
+        for wrong in ["null", "1", r#"["reviewer"]"#] {
+            assert_eq!(record(&format!(r#"{{"implements":{wrong}}}"#)).implements, Field::Invalid, "{wrong}");
+        }
     }
 
     #[test]
@@ -208,12 +237,16 @@ mod tests {
     fn what_a_write_puts_down_reads_back_as_written() {
         let written = texts("Docs", "writes the docs", &["You WRITE.", "You do not ship."]);
         let grants: Grants = [Capability::AssignWork, Capability::SpawnAgents].into_iter().collect();
-        let shape = Shape { repeatable: false, standing: OwnStanding::Peer, grants: grants.clone() };
-        let own = record(&content_of(&written, Some(&shape)));
-        let fields = Record { texts: written.clone(), repeatable: Field::Valid(false), standing: Field::Valid(OwnStanding::Peer), grants: Field::Valid(grants) };
+        let declares = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants.clone() };
+        let own = record(&content_of(&written, Some(&declares)));
+        let fields = Record { texts: written.clone(), implements: Field::Absent, repeatable: Field::Valid(false), standing: Field::Valid(Standing::Peer), grants: Field::Valid(grants.clone()) };
         assert_eq!(own, fields);
+        // One that implements names the pseudonym, and nothing of its place.
+        let implements = Shape { place: Place::Implements { pseudonym: "reviewer".into() }, grants: grants.clone() };
+        let deep = record(&content_of(&written, Some(&implements)));
+        assert_eq!(deep, Record { texts: written.clone(), implements: Field::Valid("reviewer".into()), repeatable: Field::Absent, standing: Field::Absent, grants: Field::Valid(grants) });
         let edit = record(&content_of(&written, None));
-        assert_eq!(edit, Record { texts: written, repeatable: Field::Absent, standing: Field::Absent, grants: Field::Absent });
+        assert_eq!(edit, Record { texts: written, implements: Field::Absent, repeatable: Field::Absent, standing: Field::Absent, grants: Field::Absent });
     }
 
     #[test]

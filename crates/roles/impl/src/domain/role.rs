@@ -109,26 +109,39 @@ pub enum Standing {
     Peer,
 }
 
-/// The standings a role of the user's own may take — every one: a role of
-/// one's own that leads holds the head's place, its address the head's,
-/// and is held once.
+/// Where a pseudonym of the user's own may stand: under a lead, or as a
+/// peer. A role of one's own that leads implements the head's pseudonym —
+/// the head's address is always [`crate::domain::roster::HEAD`] — and so
+/// never declares one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "roles/")]
-pub enum OwnStanding {
-    Leads,
+pub enum DeclaredStanding {
     Reports,
     Peer,
 }
 
-impl From<OwnStanding> for Standing {
-    fn from(standing: OwnStanding) -> Standing {
+impl From<DeclaredStanding> for Standing {
+    fn from(standing: DeclaredStanding) -> Standing {
         match standing {
-            OwnStanding::Leads => Standing::Leads,
-            OwnStanding::Reports => Standing::Reports,
-            OwnStanding::Peer => Standing::Peer,
+            DeclaredStanding::Reports => Standing::Reports,
+            DeclaredStanding::Peer => Standing::Peer,
         }
     }
+}
+
+/// Where a role of the user's own seats its holders — its pseudonym, fixed
+/// when the role is made. A pseudonym is the address its holders sit at,
+/// where it stands and whether its holders are numbered.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum Place {
+    /// At a built-in's pseudonym — `deep-reviewer` at `reviewer-N`, `chief`
+    /// at the head's place — standing and numbered as that one is.
+    Implements { pseudonym: String },
+    /// At a pseudonym of its own, its id, standing and numbered as said.
+    Declares { standing: DeclaredStanding, repeatable: bool },
 }
 
 /// What a role says: how a person picks it, the line every other member is
@@ -161,21 +174,25 @@ impl RoleTexts {
     }
 }
 
-/// What a role of the user's own is, beside what it says: whether a team may
-/// hold more than one, where it stands, and what its holder may do.
+/// What a role of the user's own is, beside what it says: where its holders
+/// sit, and what they may do.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct Shape {
-    pub repeatable: bool,
-    pub standing: OwnStanding,
+    pub place: Place,
     pub grants: Grants,
 }
 
 impl Shape {
-    /// A role file that says none of it: a repeatable working role, the
-    /// commonest kind, with no power — what a file written before grants
-    /// were reads as.
-    pub const DEFAULT: Shape = Shape { repeatable: true, standing: OwnStanding::Reports, grants: Grants::NONE };
+    /// Where a pseudonym of one's own stands when a file says nothing: under
+    /// a lead.
+    pub const DEFAULT_STANDING: DeclaredStanding = DeclaredStanding::Reports;
+    /// Whether it numbers its holders when a file says nothing: it does.
+    pub const DEFAULT_REPEATABLE: bool = true;
+    /// A role file that says none of it: a repeatable working role of its
+    /// own pseudonym, the commonest kind, with no power — what a file
+    /// written before grants were reads as.
+    pub const DEFAULT: Shape = Shape { place: Place::Declares { standing: Shape::DEFAULT_STANDING, repeatable: Shape::DEFAULT_REPEATABLE }, grants: Grants::NONE };
 }
 
 /// Where a role of the catalog comes from.
@@ -195,14 +212,20 @@ pub enum Origin {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct Role {
-    /// The catalog's key, and the address teammates type — but for a role
-    /// that heads the team, whose holder sits at the head's address
-    /// ([`crate::domain::roster::HEAD`]). A repeatable role numbers its
-    /// holders (`impl-1`), a singleton stands alone (`reviewer`).
+    /// The catalog's key, never moved once the role is made.
     pub id: String,
+    /// The pseudonym its holders sit at: the address teammates type — but
+    /// for the head's, whose holder sits at the head's address
+    /// ([`crate::domain::roster::HEAD`]) — numbered (`impl-1`) or standing
+    /// alone (`architect`). Its own id for a role that declares it, a
+    /// built-in's for one that implements it (`deep-reviewer` at
+    /// `reviewer-N`).
+    pub pseudonym: String,
     #[serde(flatten)]
     #[ts(flatten)]
     pub texts: RoleTexts,
+    /// Whether its pseudonym numbers its holders, and where it stands: the
+    /// pseudonym's, whichever role holds it.
     pub repeatable: bool,
     pub standing: Standing,
     pub grants: Grants,

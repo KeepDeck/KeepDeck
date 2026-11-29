@@ -8,6 +8,7 @@ import type { Seat } from "./Seat";
 export const seatCatalog: Role[] = [
   {
     "id": "lead",
+    "pseudonym": "lead",
     "label": "Lead",
     "summary": "runs the team and hands out the work",
     "charter": [
@@ -30,6 +31,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "impl",
+    "pseudonym": "impl",
     "label": "Implementer",
     "summary": "carries out the work it is handed",
     "charter": [
@@ -46,6 +48,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "reviewer",
+    "pseudonym": "reviewer",
     "label": "Reviewer",
     "summary": "reads what the others produce and says what is wrong with it",
     "charter": [
@@ -62,6 +65,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "tester",
+    "pseudonym": "tester",
     "label": "Tester",
     "summary": "runs it and reports what actually happens",
     "charter": [
@@ -78,6 +82,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "analyst",
+    "pseudonym": "analyst",
     "label": "Analyst",
     "summary": "works out whatever the team needs understood and reports what it found",
     "charter": [
@@ -94,6 +99,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "peer",
+    "pseudonym": "peer",
     "label": "Peer",
     "summary": "works alongside you as an equal",
     "charter": [
@@ -113,6 +119,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "chief",
+    "pseudonym": "lead",
     "label": "Chief",
     "summary": "runs it",
     "charter": [
@@ -129,6 +136,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "docs-tools",
+    "pseudonym": "docs-tools",
     "label": "Docs",
     "summary": "writes",
     "charter": [
@@ -144,6 +152,7 @@ export const seatCatalog: Role[] = [
   },
   {
     "id": "scribe",
+    "pseudonym": "scribe",
     "label": "Scribe",
     "summary": "keeps notes",
     "charter": [
