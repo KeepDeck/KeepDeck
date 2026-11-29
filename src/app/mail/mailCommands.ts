@@ -36,6 +36,7 @@ import {
   kindGuidance,
   resolveMailRecipient,
   resolveMailTarget,
+  seatsOnTeam,
   senderAddress,
   senderOf,
   teamOf,
@@ -255,6 +256,7 @@ export function registerMailCommands(
         const result = deps.mail.send({
           from: speaking,
           roleId: pane.team.roleId,
+          team: seatsOnTeam(workspace, standing.id),
           toPaneId: resolved.value.id,
           kind,
           body,
@@ -492,4 +494,3 @@ export function unreachableText(to: string, why: AgentDown): string {
   })();
   return `not sent: ${to} ${state}, so its agent is not running and would not read it — ${remedy}, or write to somebody else`;
 }
-

@@ -119,7 +119,7 @@ describe("an agent's answer from what the board's machine answers", () => {
       rev: 7,
     });
     expect(copiedAnswer(task, "task-9", [], saved, 7).note).toBe("copied from task-9, in the team's pool");
-    expect(handedAnswer(task, "web", "impl-1", saved, 7).note).toContain(", and impl-1, who held it");
+    expect(handedAnswer(task, "web", "impl-1", ["lead"], saved, 7).note).toContain(", and impl-1, who held it");
     const stuck = savedOf({ code: "forgotten" }, false);
     expect(stuck.saved).toBe(false);
     expect(changedAnswer(task, ["status"], stuck, 7).note).toBe(

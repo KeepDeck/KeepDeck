@@ -48,6 +48,7 @@ import {
   type MailLimits,
   type MailSender,
   type SendRefusal,
+  type TeamSeat,
 } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { log } from "../../ipc/log";
@@ -148,6 +149,9 @@ export interface MailSendRequest {
    * holds another than the address spells — read by the send gate, never
    * kept with the message: the address is what a reader replies to. */
   roleId: string | null;
+  /** The seats on the sender's team as it speaks — whom a sender refused a
+   * task is told to turn to. Read by the send gate, never kept. */
+  team: readonly TeamSeat[];
   toPaneId: string;
   kind: MailKind;
   body: string;
@@ -937,7 +941,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
 
   return {
     send(request) {
-      const refusal = sendRefusal(request.from, request.roleId, request.toPaneId, request.kind);
+      const refusal = sendRefusal(request.from, request.roleId, request.toPaneId, request.kind, request.team);
       if (refusal) return { ok: false, refusal };
       // Derived, never taken from the caller. An agent maintaining this by
       // hand cost two lines of briefing, was checked by nothing, and taught

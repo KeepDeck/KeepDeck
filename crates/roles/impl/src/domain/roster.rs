@@ -777,13 +777,12 @@ mod tests {
                 serde_json::json!({
                     "seat": seat,
                     "role": known.map(|role| role.id.clone()),
-                    "leads": known.is_some_and(|role| role.standing == Standing::Leads),
                     "grants": seat_grants(&roles, seat),
                 })
             })
             .collect();
         let text = format!(
-            "// Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Grants }} from \"./Grants\";\nimport type {{ Role }} from \"./Role\";\nimport type {{ Seat }} from \"./Seat\";\n\n/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash and runs the board, a working role held once that hands out work, and a head of the user's own that does both. */\nexport const seatCatalog: Role[] = {};\n\n/** The address of a team's head. */\nexport const seatHead = {};\n\n/** Each seat as spelled, the role Rust reads on it and what that role grants — none for a seat the catalog cannot account for. */\nexport const seatExamples: {{ seat: Seat; role: string | null; leads: boolean; grants: Grants }}[] = {};\n",
+            "// Written by the roles crate's test `the_seat_examples_are_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ Grants }} from \"./Grants\";\nimport type {{ Role }} from \"./Role\";\nimport type {{ Seat }} from \"./Seat\";\n\n/** The catalog the examples are read against: the built-ins, a repeatable role whose id holds a dash and runs the board, a working role held once that hands out work, and a head of the user's own that does both. */\nexport const seatCatalog: Role[] = {};\n\n/** The address of a team's head. */\nexport const seatHead = {};\n\n/** Each seat as spelled, the role Rust reads on it and what that role grants — none for a seat the catalog cannot account for. */\nexport const seatExamples: {{ seat: Seat; role: string | null; grants: Grants }}[] = {};\n",
             serde_json::to_string_pretty(&roles).expect("json"),
             serde_json::to_string(HEAD).expect("json"),
             serde_json::to_string_pretty(&examples).expect("json")

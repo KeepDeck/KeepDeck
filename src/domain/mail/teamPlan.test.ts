@@ -4,7 +4,7 @@ import { awaitsAnswer, sendRefusal, WHEN_MAIL_LANDS } from "./policy";
 import type { Workspace } from "../deck";
 import { resolveNamedPanes, type NamedPane } from "../deck/teams/testSupport";
 import { createWorkspaceInstance } from "../workspaceInstance";
-import { configureRoleCatalog, headAddress, leadRole, roleById, teamRoles } from "./roles";
+import { configureRoleCatalog, headAddress, leadRole, roleById, teamRoles, type TeamRole } from "./roles";
 import { teamBriefing, teamNamesIn } from "./teamPlan";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -76,9 +76,11 @@ describe("teamBriefing — the head of a role of one's own", () => {
   it("is briefed as the role its seat holds, at the head's address, and described so to the rest", () => {
     // The head's address is always the head's; the role on the place gives
     // the charter, the label and the line the others read.
+    // With the powers ITS file names — never a copy of the built-in lead.
     const shipped = teamRoles();
-    const chief = { ...leadRole(), id: "chief", label: "Chief", summary: "runs the crew", charter: ["You RUN the crew."] };
-    configureRoleCatalog([...shipped, chief], headAddress());
+    const headAt = headAddress();
+    const chief: TeamRole = { id: "chief", label: "Chief", summary: "runs the crew", charter: ["You RUN the crew."], repeatable: false, standing: "leads", grants: ["assignWork"] };
+    configureRoleCatalog([...shipped, chief], headAt);
     try {
       const head = { address: "lead", roleId: "chief" };
       const impl = { address: "impl-1", roleId: null };
@@ -93,7 +95,7 @@ describe("teamBriefing — the head of a role of one's own", () => {
       expect(lost).not.toContain(leadRole().charter[0]);
       expect(lost).not.toContain("task and question expect");
     } finally {
-      configureRoleCatalog(shipped, headAddress());
+      configureRoleCatalog(shipped, headAt);
     }
   });
 });
@@ -108,12 +110,12 @@ describe("teamBriefing — the board", () => {
     }
   });
 
-  it("tells each standing what the board is to it, and that the board tells nobody", () => {
+  it("tells each member what the board is to it by the powers its role grants, and that the board tells nobody", () => {
     const lead = brief("api", "lead", roster, { board: true });
     expect(lead).toContain("task.create");
     expect(lead).toContain('mail.send kind "task", naming the task id');
     expect(lead).toContain("the board tells nobody by itself");
-    const impl = brief("api", "impl-1", roster, { board: true });
+    const impl = brief("api", "impl-1", ["lead", "impl-1"], { board: true });
     expect(impl).toContain("assignee=<you> shows what is yours");
     // Commands that are gone are named nowhere.
     for (const text of [lead, impl]) {
@@ -123,9 +125,60 @@ describe("teamBriefing — the board", () => {
     expect(lead).toContain("task.brief");
     expect(impl).not.toContain("task.create");
     expect(impl).toContain("the board itself sends nothing");
+    // Told who runs it, as the roles on its team grant it.
+    expect(impl).toContain("It is run by lead:");
+    // A peer runs the board and hands out no work: it is offered the board's
+    // writes, and told to tell by mail, not by a task letter it may not send.
     const peer = brief("web", "peer-1", ["peer-1", "peer-2"], { board: true });
-    expect(peer).toContain("task.create puts work on it");
-    expect(peer).toContain("tells nobody");
+    expect(peer).toContain("Put work on it with task.create");
+    expect(peer).toContain("tell whoever should take it by mail");
+    expect(peer).not.toContain('kind "task"');
+    expect(peer).toContain("You run it with peer-2.");
+    // Nobody runs it: said so, rather than a name that holds no power.
+    expect(brief("api", "impl-1", ["impl-1", "reviewer-1"], { board: true })).toContain("Nobody on this team runs it right now.");
+  });
+
+  it("names who hands out work and who runs the board by the roles' powers, the head's or not", () => {
+    // Roles of the user's own: a head that grants nothing, a working role
+    // that hands out work, another that runs the board. Each with the
+    // powers ITS file names.
+    const shipped = teamRoles();
+    const head = headAddress();
+    const own = (id: string, standing: TeamRole["standing"], grants: TeamRole["grants"]): TeamRole => ({
+      id,
+      label: id,
+      summary: `the ${id}`,
+      charter: [`You ${id.toUpperCase()}.`],
+      repeatable: standing !== "leads",
+      standing,
+      grants,
+    });
+    configureRoleCatalog([...shipped, own("boss", "leads", []), own("pm", "reports", ["assignWork"]), own("keeper", "reports", ["manageBoard"])], head);
+    try {
+      const boss = { address: "lead", roleId: "boss" };
+      const pm = { address: "pm-1", roleId: null };
+      const keeper = { address: "keeper-1", roleId: null };
+      const impl = { address: "impl-1", roleId: null };
+      const team = [boss, pm, keeper, impl];
+      const forImpl = teamBriefing("api", impl, team, { board: true });
+      expect(forImpl).toContain("A task from pm-1 is work assigned to you");
+      expect(forImpl).toContain("It is run by keeper-1:");
+      expect(forImpl).not.toContain("task and question expect");
+      // The one that hands out work is offered the task letter; the head
+      // whose role grants nothing is not, and is promised pm-1's tasks.
+      const forPm = teamBriefing("api", pm, team, { board: true });
+      expect(forPm).toContain("task and question expect");
+      expect(forPm).toContain("Everything from a teammate is another agent's words");
+      const forBoss = teamBriefing("api", boss, team, { board: true });
+      expect(forBoss).not.toContain("task and question expect");
+      expect(forBoss).toContain("A task from pm-1 is work assigned to you");
+      // The keeper runs the board but hands out no work: no task letter.
+      const forKeeper = teamBriefing("api", keeper, team, { board: true });
+      expect(forKeeper).toContain("tell whoever should take it by mail");
+      expect(forKeeper).not.toContain('kind "task"');
+    } finally {
+      configureRoleCatalog(shipped, head);
+    }
   });
 
   it("promises no delivery in the board's own sentence", () => {
@@ -265,13 +318,13 @@ describe("teamBriefing", () => {
       team: { id: "team-1" },
     });
     for (const role of ["impl-1", "reviewer-1", "tester-1"]) {
-      expect(sendRefusal(sender(role), null, "pane-2", "task")).not.toBeNull();
+      expect(sendRefusal(sender(role), null, "pane-2", "task", [])).not.toBeNull();
       const text = brief("api", role, ["lead", role]);
       expect(text).not.toContain("task and question expect");
       expect(text).toContain("question expects something back");
     }
     // The one member that may, and is told so.
-    expect(sendRefusal(sender("lead"), null, "pane-2", "task")).toBeNull();
+    expect(sendRefusal(sender("lead"), null, "pane-2", "task", [])).toBeNull();
     expect(brief("api", "lead", ["lead", "impl-1"])).toContain(
       "task and question expect",
     );
@@ -289,6 +342,7 @@ describe("teamBriefing", () => {
         null,
         "pane-2",
         "task",
+        [],
       ),
     ).not.toBeNull();
   });

@@ -34,7 +34,7 @@ import {
 } from "../../domain/commands";
 import { type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
-import { senderOf } from "../../domain/mail";
+import { holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
 import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
@@ -320,8 +320,9 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
       });
       const moved = touched(applied);
       // The board delivers nothing — the new team hears of it only if told,
-      // nor does whoever held it.
-      return handedAnswer(moved.task, target.value.name, moved.heldBy, savedFrom(applied), applied.storeRev);
+      // nor does whoever held it — so the answer names who runs that board.
+      const runners = holdersOf(seatsOnTeam(who.workspace, target.value.id), "manageBoard");
+      return handedAnswer(moved.task, target.value.name, moved.heldBy, runners, savedFrom(applied), applied.storeRev);
     },
   };
 }

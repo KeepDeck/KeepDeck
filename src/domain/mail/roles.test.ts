@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { headAddress, leadRole, roleById, seatLeads } from "./roles";
+import { headAddress, holdersOf, leadRole, listed, roleById, seatMay } from "./roles";
 
 // What the built-in roles say and how they stand is the catalog's, tested in
 // `keepdeck-roles` (builtin.rs); these tests read the shipped catalog it
@@ -17,8 +17,21 @@ describe("the role catalog", () => {
   });
 });
 
-describe("seatLeads", () => {
-  it("is false for a seat with no address", () => {
-    expect(seatLeads({ address: "", roleId: null })).toBe(false);
+describe("who on a team holds a power", () => {
+  const at = (address: string, roleId: string | null = null) => ({ address, roleId });
+
+  it("names, in their order, the seats whose roles grant it, and no seat the catalog cannot account for", () => {
+    const team = [at("impl-1"), at("lead"), at("peer-2"), at("lead", "gone"), at("")];
+    expect(holdersOf(team, "assignWork")).toEqual(["lead"]);
+    expect(holdersOf(team, "manageBoard")).toEqual(["lead", "peer-2"]);
+    expect(holdersOf([], "assignWork")).toEqual([]);
+    expect(seatMay(at("impl-1"), "manageBoard")).toBe(false);
+  });
+
+  it("lists them as a sentence names them", () => {
+    expect(listed([], "or")).toBe("");
+    expect(listed(["lead"], "or")).toBe("lead");
+    expect(listed(["lead", "pm-1"], "or")).toBe("lead or pm-1");
+    expect(listed(["lead", "pm-1", "docs-2"], "and")).toBe("lead, pm-1 and docs-2");
   });
 });

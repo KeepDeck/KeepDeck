@@ -309,10 +309,11 @@ describe("mail.send", () => {
       expect(mail.waiting("pane-2")).toBe(0);
       return result.ok ? null : result.error.message;
     };
-    const said = (sender: "reports" | "peer" | "unknown") => sendRefusalWords({ kind: "not-yours-to-assign", sender });
-    expect(await refused({ role: "impl-1" }, "lead")).toBe(said("reports"));
-    expect(await refused({ role: "peer-1" }, "peer-2")).toBe(said("peer"));
-    expect(await refused({ role: "lead", roleId: "gone" }, "impl-1")).toBe(said("unknown"));
+    // The sender's own team, as the deck holds it, is who it is sent to.
+    const said = (assigners: string[]) => sendRefusalWords({ kind: "not-yours-to-assign", sender: "ungranted", assigners });
+    expect(await refused({ role: "impl-1" }, "lead")).toBe(said(["lead"]));
+    expect(await refused({ role: "peer-1" }, "peer-2")).toBe(said([]));
+    expect(await refused({ role: "lead", roleId: "gone" }, "impl-1")).toBe(sendRefusalWords({ kind: "not-yours-to-assign", sender: "unknown" }));
   });
 });
 

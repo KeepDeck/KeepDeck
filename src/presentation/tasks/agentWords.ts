@@ -4,6 +4,7 @@
  * copy left at its default, and a write not saved yet. One home, so every
  * command says them the same.
  */
+import { listed } from "../../domain/mail";
 import type { NotCarried } from "../../ipc/generated/tasks/NotCarried";
 
 /** A task made, or handed over, as its answer says where it went. */
@@ -22,10 +23,13 @@ export function copiedNote(source: string, parked: boolean, left: readonly NotCa
 }
 
 /** A task handed to another team: on their board, unassigned, and nobody
- * told — not whoever runs it, nor whoever held it. */
-export function handedNote(team: string, id: string, heldBy: string | null): string {
+ * told — not the members there who run that board, `runners`, nor whoever
+ * held it. The asker was never briefed on that team, so they are named by
+ * the address it writes to them at. */
+export function handedNote(team: string, id: string, heldBy: string | null, runners: readonly string[]): string {
+  const tell = runners.length > 0 ? `tell ${listed(runners.map((runner) => `${runner}@${team}`), "or")} with mail.send` : `nobody on ${team} runs it right now, so tell your user`;
   return (
-    `on ${team}'s board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming ${id}` +
+    `on ${team}'s board now, unassigned — the board tells nobody; ${tell}, naming ${id}` +
     (heldBy !== null ? `, and ${heldBy}, who held it` : "")
   );
 }

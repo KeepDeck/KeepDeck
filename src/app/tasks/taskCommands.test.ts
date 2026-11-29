@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCommandRegistry, type CommandArgs, type CommandSource, type RawArgs } from "../../domain/commands";
 import type { WriteSource } from "../../domain/lifecycle";
+import { configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
 import type { BoardAsker } from "../../ipc/generated/shell/BoardAsker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
 import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
@@ -107,7 +108,7 @@ function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<neve
     if (result.ok) throw new Error(`expected a refusal, got ${JSON.stringify(result.value)}`);
     return result.error.message;
   };
-  return { registry, calls, run, refused, dispose };
+  return { registry, calls, run, refused, dispose, workspaces };
 }
 
 const LEAD = from("pane-1");
@@ -207,7 +208,26 @@ describe("the writes", () => {
     expect(copied).toMatchObject({ copiedFrom: "task-1", rev: 9, note: copiedNote("task-1", false, left) });
     const handed = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
     expect(calls.intents[1]?.op).toEqual({ kind: "transfer", id: "task-1", teams: { from: { id: "team-1", name: "api" }, to: { id: "team-2", name: "web" } } });
-    expect(handed).toMatchObject({ team: "web", note: handedNote("web", "task-1", "impl-1") });
+    // Who runs the receiving team's board, read off that team's seats.
+    expect(handed).toMatchObject({ team: "web", note: handedNote("web", "task-1", "impl-1", ["lead"]) });
+  });
+
+  it("name who runs the receiving team's board off that team's own seats, not the sender's", async () => {
+    // web's head holds a role of the user's own that runs nothing; the
+    // sender's own head runs its board. The note is web's.
+    const shipped = teamRoles();
+    const head = headAddress();
+    const boss: TeamRole = { id: "boss", label: "Boss", summary: "heads it", charter: ["You HEAD it."], repeatable: false, standing: "leads", grants: [] };
+    configureRoleCatalog([...shipped, boss], head);
+    try {
+      const { run, workspaces } = setup({ intent: () => applied() });
+      const [ws] = workspaces;
+      workspaces[0] = { ...ws, panes: ws.panes.map((one) => (one.id === "pane-5" ? { ...one, team: { ...one.team, roleId: "boss" } } : one)) };
+      const handed = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
+      expect(handed).toMatchObject({ note: handedNote("web", "task-1", "impl-1", []) });
+    } finally {
+      configureRoleCatalog(shipped, head);
+    }
   });
 
   it("change a task as the call names each field, and name what the board says changed", async () => {

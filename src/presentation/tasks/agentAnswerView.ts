@@ -190,9 +190,10 @@ export function copiedAnswer(copy: Written, source: string, left: readonly NotCa
   );
 }
 
-/** A task handed to another team, and who held it before. */
-export function handedAnswer(task: Written, team: string, heldBy: string | null, saved: Saved, rev: number | null): Answer {
-  return answered({ id: task.id, team, saved: saved.saved, note: handedNote(team, task.id, heldBy) + saved.unsaved }, rev, task);
+/** A task handed to another team, who held it before, and who runs that
+ * team's board. */
+export function handedAnswer(task: Written, team: string, heldBy: string | null, runners: readonly string[], saved: Saved, rev: number | null): Answer {
+  return answered({ id: task.id, team, saved: saved.saved, note: handedNote(team, task.id, heldBy, runners) + saved.unsaved }, rev, task);
 }
 
 /** A task changed: what of it changed, and where it stands. */

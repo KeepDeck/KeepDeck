@@ -872,7 +872,7 @@ refused: handing a task to another team is for whoever runs this team's board �
   "id": "task-2",
   "team": "two",
   "saved": true,
-  "note": "on two's board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming task-2, and impl-1, who held it",
+  "note": "on two's board now, unassigned — the board tells nobody; nobody on two runs it right now, so tell your user, naming task-2, and impl-1, who held it",
   "more": {
     "comments": 0,
     "history": 5,
@@ -886,7 +886,7 @@ refused: handing a task to another team is for whoever runs this team's board �
   "id": "task-4",
   "team": "two",
   "saved": true,
-  "note": "on two's board now, unassigned — the board tells nobody; tell whoever runs it with mail.send, naming task-4",
+  "note": "on two's board now, unassigned — the board tells nobody; nobody on two runs it right now, so tell your user, naming task-4",
   "more": {
     "comments": 0,
     "history": 4,

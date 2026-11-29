@@ -123,18 +123,30 @@ export interface TeamSeat {
   roleId: string | null;
 }
 
-/** Whether the role on `seat` leads its team. The one question two rules
- * ask, answered from the role's STANDING — so a catalog of roles this file
- * never heard of keeps both rules working. */
-export function seatLeads(seat: TeamSeat): boolean {
-  return roleOfSeat(seat)?.role.standing === "leads";
-}
-
 /** What the role on `seat` grants — none for a seat the catalog cannot
  * account for: a role since lost, or one its place cannot hold, is no power
  * anywhere. Rust's `seat_grants`, held to it by the examples Rust writes. */
 export function grantsOfSeat(seat: TeamSeat): readonly RolePower[] {
   return roleOfSeat(seat)?.role.grants ?? [];
+}
+
+/** Whether the role on `seat` grants `power`: the one question every rule
+ * of the page asks of a member's powers. */
+export function seatMay(seat: TeamSeat, power: RolePower): boolean {
+  return grantsOfSeat(seat).includes(power);
+}
+
+/** The addresses, among `seats`, whose roles grant `power`, in their order —
+ * who on a team hands out work, or runs its board. The one answer the
+ * briefing, the mail gate and a hand-over's note give of it. */
+export function holdersOf(seats: readonly TeamSeat[], power: RolePower): string[] {
+  return seats.filter((seat) => seatMay(seat, power)).map((seat) => seat.address);
+}
+
+/** `addresses` as a sentence names them — `lead`, `lead or pm-1`, `lead,
+ * pm-1 and docs-2` — for the sentences that say who holds a power. */
+export function listed(addresses: readonly string[], conjunction: "or" | "and"): string {
+  return addresses.length <= 1 ? addresses.join("") : `${addresses.slice(0, -1).join(", ")} ${conjunction} ${addresses[addresses.length - 1]}`;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configureRoleCatalog, headAddress, leadRole, MAIL_LIMITS, teamRoles, type MailSender } from "../../domain/mail";
+import { configureRoleCatalog, headAddress, MAIL_LIMITS, teamRoles, type MailSender, type TeamRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { createMailManager } from "./mailManager";
 
@@ -112,21 +112,36 @@ function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<str
 }
 
 describe("createMailManager", () => {
-  it("judges a task by the role beside the sender's address: a head of its own role hands one out, one whose role was lost does not", () => {
+  it("judges a task by the role beside the sender's address: a head of its own role that hands out work sends one, one whose role was lost does not", () => {
     // The gate is handed the whole seat: both senders are at the head's
     // address, and only the role beside it tells them apart.
     const shipped = teamRoles();
-    configureRoleCatalog([...shipped, { ...leadRole(), id: "chief", label: "Chief" }], headAddress());
+    const head = headAddress();
+    const chief: TeamRole = { id: "chief", label: "Chief", summary: "runs it", charter: ["You RUN it."], repeatable: false, standing: "leads", grants: ["assignWork"] };
+    configureRoleCatalog([...shipped, chief], head);
     try {
       const h = harness();
-      expect(h.manager.send({ roleId: "chief", from: A, toPaneId: B.paneId, kind: "task", body: "take it" }).ok).toBe(true);
-      expect(h.manager.send({ roleId: "gone", from: A, toPaneId: B.paneId, kind: "task", body: "take it" })).toEqual({
+      expect(h.manager.send({ roleId: "chief", team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" }).ok).toBe(true);
+      expect(h.manager.send({ roleId: "gone", team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" })).toEqual({
         ok: false,
         refusal: { kind: "not-yours-to-assign", sender: "unknown" },
       });
     } finally {
-      configureRoleCatalog(shipped, headAddress());
+      configureRoleCatalog(shipped, head);
     }
+  });
+
+  it("hands the gate the sender's team, so a sender refused a task is told who on it hands out work", () => {
+    const h = harness();
+    const team = [
+      { address: "lead", roleId: null },
+      { address: "impl-1", roleId: null },
+    ];
+    const impl = { ...A, role: "impl-1" };
+    expect(h.manager.send({ roleId: null, team, from: impl, toPaneId: B.paneId, kind: "task", body: "take it" })).toEqual({
+      ok: false,
+      refusal: { kind: "not-yours-to-assign", sender: "ungranted", assigners: ["lead"] },
+    });
   });
 
   it("wakes a pane that can take a nudge", () => {
@@ -134,6 +149,7 @@ describe("createMailManager", () => {
     h.reports(B.paneId, done);
     const result = h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: B.paneId,
       kind: "task",
@@ -155,6 +171,7 @@ describe("createMailManager", () => {
     h.reports(B.paneId, approving);
     const result = h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: B.paneId,
       kind: "note",
@@ -175,10 +192,11 @@ describe("createMailManager", () => {
     // answered.
     const h = harness();
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "first" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "first" });
     expect(h.woken).toEqual([B.paneId]);
     const second = h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: B.paneId,
       kind: "note",
@@ -194,7 +212,7 @@ describe("createMailManager", () => {
     const h = harness();
     h.reports(A.paneId, done);
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     expect(h.manager.takeAtTurnEnd(B.paneId)).toEqual([]);
 
     h.advance(MAIL_LIMITS.undeliveredMs);
@@ -213,7 +231,7 @@ describe("createMailManager", () => {
     // in their queues for as long as the test runs.
     h.reports(A.paneId, approving);
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.advance(MAIL_LIMITS.undeliveredMs);
     h.advance(MAIL_LIMITS.undeliveredMs * 3);
     // The prompts clear, and A hears exactly one word about it: a notice
@@ -249,6 +267,7 @@ describe("createMailManager", () => {
       results.push(
         h.manager.send({
           roleId: null,
+      team: [],
           from,
           toPaneId: to.paneId,
           kind: "question",
@@ -271,6 +290,7 @@ describe("createMailManager", () => {
     const h = harness();
     const result = h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: "pane-silent",
       kind: "task",
@@ -286,7 +306,7 @@ describe("createMailManager", () => {
     // registry, not an activity edge that may never come.
     const h = harness();
     h.noChannel();
-    const result = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "go" });
+    const result = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "go" });
     expect(result).toMatchObject({ ok: true });
     expect(h.woken).toEqual([]);
     // No status is reported here on purpose — the mount alone must do it.
@@ -301,7 +321,7 @@ describe("createMailManager", () => {
     const h = harness();
     h.reports(B.paneId, done);
     for (const body of ["one", "two", "three"]) {
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body });
       h.advance(PAST_SPACING);
     }
     expect(h.manager.inbox(B.paneId).messages.map((mail) => mail.body)).toEqual([
@@ -320,7 +340,7 @@ describe("createMailManager", () => {
     // labelled channel, so there is nothing to wait for.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "rebase onto main" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "rebase onto main" });
     // Nudged, never pushed: the words are still in the queue.
     expect(h.woken).toEqual([B.paneId]);
     expect(h.manager.inbox(B.paneId).messages.map((mail) => mail.body)).toEqual([
@@ -332,8 +352,8 @@ describe("createMailManager", () => {
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
     const long = "x".repeat(MAIL_LIMITS.handoverChars);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: long });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "and this one" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: long });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "and this one" });
     const first = h.manager.inbox(B.paneId);
     expect(first.messages).toHaveLength(1);
     expect(first.waiting).toBe(1);
@@ -348,7 +368,7 @@ describe("createMailManager", () => {
     // catches up instead of silently missing what it was told.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "rebase onto main" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "rebase onto main" });
     expect(h.manager.inbox(B.paneId).messages).toHaveLength(1);
     expect(h.manager.inbox(B.paneId).messages).toEqual([]);
     h.manager.clear(B.paneId);
@@ -363,8 +383,8 @@ describe("createMailManager", () => {
     // the journal counting too.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "one" });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "two" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "one" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "two" });
     expect(h.manager.waiting(B.paneId)).toBe(2);
     h.manager.takeAtTurnEnd(B.paneId);
     expect(h.manager.waiting(B.paneId)).toBe(0);
@@ -380,6 +400,7 @@ describe("createMailManager", () => {
     h.reports(B.paneId, done);
     h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: B.paneId,
       kind: "task",
@@ -397,7 +418,7 @@ describe("createMailManager", () => {
     // throttle only paced an endless prod at a pane plainly not listening.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.advance(MAIL_LIMITS.undeliveredMs * 4);
     const nudges = h.woken.length;
     expect(nudges).toBeGreaterThan(0);
@@ -418,7 +439,7 @@ describe("createMailManager", () => {
     const h = harness();
     h.reports(A.paneId, approving);
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "careful" });
     h.advance(MAIL_LIMITS.undeliveredMs * 2);
     expect(h.pending()).toBeNull();
   });
@@ -432,7 +453,7 @@ describe("createMailManager", () => {
     h.reports(B.paneId, { state: "working", since: 2 });
     h.manager.announce(B.paneId, "team", "you are impl-1 on api");
     for (let i = 0; i < 60; i += 1) {
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: `note ${i}` });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: `note ${i}` });
     }
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toContain("team");
   });
@@ -445,8 +466,8 @@ describe("createMailManager", () => {
     h.reports(A.paneId, { state: "working", since: 2 });
     h.reports(B.paneId, { state: "working", since: 2 });
     for (let i = 0; i < 60; i += 1) {
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: `a${i}` });
-      h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "note", body: `b${i}` });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: `a${i}` });
+      h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "note", body: `b${i}` });
     }
     const real = (paneId: string) =>
       h.manager.takeAtTurnEnd(paneId).filter((mail) => mail.kind === "note");
@@ -462,7 +483,7 @@ describe("createMailManager", () => {
     const h = harness({ asksAtTurnEnd: true });
     h.reports(A.paneId, done);
     h.reports(B.paneId, { state: "working", since: 2 });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.advance(MAIL_LIMITS.undeliveredMs * 2);
     const taken = h.manager.takeAtTurnEnd(B.paneId);
     expect(taken).toHaveLength(1);
@@ -479,9 +500,9 @@ describe("createMailManager", () => {
     // process — reopening it would offer the ask again and invite a second
     // answer to the same question.
     const h = harness({ asksAtTurnEnd: true });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.manager.takeAtTurnEnd(B.paneId);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     h.manager.clear(B.paneId);
     expect(h.manager.inbox(B.paneId).messages).toEqual([]);
   });
@@ -492,7 +513,7 @@ describe("createMailManager", () => {
     // confirmed — which is exactly what `clear` un-reads on a restart.
     const h = harness();
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "careful" });
     h.manager.takeAtTurnEnd(B.paneId);
     expect(h.manager.waiting(B.paneId)).toBe(0);
     h.manager.clear(B.paneId);
@@ -509,10 +530,10 @@ describe("createMailManager", () => {
     // silence it never earned, and it is the pane most in need of a nudge.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "one" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "one" });
     expect(h.woken).toEqual([B.paneId]);
     h.manager.clear(B.paneId);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "two" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "two" });
     // Nudged again at once: the cooldown belonged to the dead process.
     expect(h.woken).toEqual([B.paneId, B.paneId]);
   });
@@ -520,7 +541,7 @@ describe("createMailManager", () => {
   it("forgets panes that are gone", () => {
     const h = harness();
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "one" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "one" });
     expect(h.manager.inbox(B.paneId).messages).toHaveLength(1);
     h.manager.retain(new Set([A.paneId]));
     expect(h.manager.inbox(B.paneId, { all: true }).messages).toEqual([]);
@@ -533,12 +554,12 @@ describe("createMailManager", () => {
     // prompt clears, the pane goes idle, and nothing ever prods it again.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "old" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "old" });
     const nudges = () => h.woken.filter((paneId) => paneId === B.paneId).length;
     expect(nudges()).toBe(1);
     h.advance(MAIL_LIMITS.undeliveredMs * 2);
     const spent = nudges();
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "new" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "new" });
     expect(nudges()).toBeGreaterThan(spent);
   });
 
@@ -549,7 +570,7 @@ describe("createMailManager", () => {
     // handed a delivery report about a message it never sent.
     const h = harness();
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "for a pane on its way out" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "for a pane on its way out" });
     h.manager.retain(new Set());
     expect(h.manager.waiting(A.paneId)).toBe(0);
     expect(h.manager.waiting(B.paneId)).toBe(0);
@@ -558,7 +579,7 @@ describe("createMailManager", () => {
   it("forgets the named panes by the same rule, and no one else", () => {
     const h = harness();
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "one" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "one" });
     h.manager.forget(new Set([B.paneId]));
     expect(h.manager.inbox(A.paneId).messages.map((mail) => mail.kind)).toEqual(["undelivered"]);
     expect(h.manager.inbox(B.paneId, { all: true }).messages).toEqual([]);
@@ -571,7 +592,7 @@ describe("createMailManager", () => {
     // and then the hand-over failed and the mail came back.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "do it" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "do it" });
     const taken = h.manager.takeAtTurnEnd(B.paneId);
     expect(taken.map((mail) => mail.body)).toEqual(["do it"]);
     h.manager.forget(new Set([B.paneId]));
@@ -588,7 +609,7 @@ describe("createMailManager", () => {
   it("hands a pane the lifecycle is closing nothing more, even before its queue is forgotten", () => {
     const h = harness({ asksAtTurnEnd: true, forgotten: new Set([B.paneId]) });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "late" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "late" });
     expect(h.manager.takeAtTurnEnd(B.paneId)).toEqual([]);
   });
 
@@ -597,7 +618,7 @@ describe("createMailManager", () => {
     // that has gone too.
     const h = harness();
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "one" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "one" });
     h.manager.retain(new Set([A.paneId]));
     expect(h.manager.inbox(A.paneId).messages.map((mail) => mail.kind)).toEqual([
       "undelivered",
@@ -608,7 +629,7 @@ describe("createMailManager", () => {
     const h = harness();
     h.reports(A.paneId, done);
     expect(
-      h.manager.send({ roleId: null, from: A, toPaneId: A.paneId, kind: "note", body: "hi me" }),
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: A.paneId, kind: "note", body: "hi me" }),
     ).toEqual({ ok: false, refusal: { kind: "self-addressed" } });
     expect(h.woken).toEqual([]);
     expect(h.manager.inbox(A.paneId, { all: true }).messages).toEqual([]);
@@ -617,7 +638,7 @@ describe("createMailManager", () => {
   it("waits out a running turn when the agent will come asking", async () => {
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, { state: "working", since: 500 });
-    const result = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "careful" });
+    const result = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "careful" });
     expect(result).toMatchObject({ ok: true });
     // Not pushed into a running turn: the labelled channel is coming, and the
     // message stays queued for it.
@@ -642,7 +663,7 @@ describe("createMailManager", () => {
     // Two of these fit inside the budget; the short third one tips it over.
     const big = "x".repeat(MAIL_LIMITS.handoverChars / 2 - 1);
     for (const body of [big, big, "and a short one"]) {
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body });
     }
 
     // Two fit; the third waits, in order, for the next boundary.
@@ -660,6 +681,7 @@ describe("createMailManager", () => {
     h.reports(B.paneId, { state: "working", since: 500 });
     h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: B.paneId,
       kind: "note",
@@ -675,7 +697,7 @@ describe("createMailManager", () => {
     // of that wait bought nothing.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "answer", body: "done" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "answer", body: "done" });
     expect(h.woken).toEqual([B.paneId]);
     // The nudge carried no words: the answer is still in the queue.
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.body)).toEqual(["done"]);
@@ -694,7 +716,7 @@ describe("createMailManager", () => {
     for (const kind of ["question", "note"] as const) {
       const h = harness({ asksAtTurnEnd: true });
       h.reports(B.paneId, { state: "working", since: 500 });
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind, body: kind });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind, body: kind });
       h.advance(PAST_RENUDGE * 4);
       // Drive a pass explicitly, with the clock long past any wait the deck
       // used to keep. Relying on an armed timer would prove nothing: a hold
@@ -719,7 +741,7 @@ describe("createMailManager", () => {
     // hook on, this test would pass with the guard deleted.
     const h = harness();
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     expect(h.woken).toEqual([B.paneId]);
     h.reports(B.paneId, { state: "working", since: 2 });
     h.advance(PAST_RENUDGE * 3);
@@ -732,7 +754,7 @@ describe("createMailManager", () => {
     // be prodded on every drain until its mail expired.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "careful" });
     // An idle pane is nudged AT ONCE — nothing was going to bring a turn
     // boundary, so there was nothing to wait for.
     expect(h.woken).toEqual([B.paneId]);
@@ -751,12 +773,12 @@ describe("createMailManager", () => {
     // the cadence is for a nudge that produced no turn, and this one had.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "answer", body: "first" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "answer", body: "first" });
     expect(h.woken).toEqual([B.paneId]);
     h.reports(B.paneId, { state: "working", since: 2 });
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.body)).toEqual(["first"]);
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: C, toPaneId: B.paneId, kind: "answer", body: "second" });
+    h.manager.send({ roleId: null, team: [], from:C, toPaneId: B.paneId, kind: "answer", body: "second" });
     expect(h.woken).toEqual([B.paneId, B.paneId]);
   });
 
@@ -766,7 +788,7 @@ describe("createMailManager", () => {
     // and waiting the cadence out is how a pane sat deaf for five hours.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "rebase" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "rebase" });
     expect(h.woken).toEqual([B.paneId]);
     h.advance(1_000);
     h.manager.wakeLost(B.paneId);
@@ -784,7 +806,7 @@ describe("createMailManager", () => {
     // word arrives about a nudge nobody needs any more.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "rebase" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "rebase" });
     expect(h.manager.takeAtTurnEnd(B.paneId)).toHaveLength(1);
     h.manager.wakeLost(B.paneId);
     expect(h.woken).toEqual([B.paneId]);
@@ -796,7 +818,7 @@ describe("createMailManager", () => {
     // make it safe to answer one.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "careful" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "careful" });
     expect(h.manager.takeAtTurnEnd(B.paneId)).toEqual([]);
     expect(h.woken).toEqual([]);
   });
@@ -808,7 +830,7 @@ describe("createMailManager", () => {
     const h = harness({ asksAtTurnEnd: true });
     h.reports(A.paneId, done);
     h.reports(B.paneId, { state: "working", since: 500 });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.advance(MAIL_LIMITS.undeliveredMs * 3);
     expect(h.manager.takeAtTurnEnd(A.paneId).map((mail) => mail.kind)).toEqual([
       "undelivered",
@@ -826,7 +848,7 @@ describe("createMailManager", () => {
     h.reports(A.paneId, done);
     h.reports(B.paneId, { state: "working", since: 500 });
     for (let i = 0; i < 51; i += 1) {
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: `note ${i}` });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: `note ${i}` });
     }
     const bodies = h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.body);
     expect(bodies).not.toContain("note 0");
@@ -943,9 +965,9 @@ describe("createMailManager", () => {
     // the very thing the put-back path exists to prevent.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, { state: "working", since: 500 });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "first" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "first" });
     const [taken] = h.manager.takeAtTurnEnd(B.paneId);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "second" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "second" });
     h.manager.restore([taken]);
 
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.body)).toEqual([
@@ -966,6 +988,7 @@ describe("createMailManager", () => {
     h.manager.announce(B.paneId, "team", "you are impl-1 on api");
     h.manager.send({
       roleId: null,
+      team: [],
       from: A,
       toPaneId: B.paneId,
       kind: "task",
@@ -987,7 +1010,7 @@ describe("createMailManager", () => {
     const h = harness();
     h.reports(B.paneId, done);
     h.manager.announce(B.paneId, "team", "you are impl-1 on api");
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "take it" });
     h.advance(MAIL_LIMITS.undeliveredMs * 12);
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual([
       "team",
@@ -1031,7 +1054,7 @@ describe("createMailManager", () => {
     // is somebody's actual work and belongs to a different conversation.
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "take it" });
     h.manager.announce(B.paneId, "team", "you are impl-1 on api");
     h.manager.announce(B.paneId, "team", "you are impl-2 on api");
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.body)).toEqual([
@@ -1046,7 +1069,7 @@ describe("createMailManager", () => {
     // to type at all.
     const h = harness();
     h.reports(B.paneId, approving);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "take the parser" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "take the parser" });
     expect(h.woken).toEqual([]);
     h.reports(B.paneId, done);
     expect(h.woken).toEqual([B.paneId]);
@@ -1060,7 +1083,7 @@ describe("createMailManager", () => {
     // timer, but `send` is a third way in and answers to neither — a caller
     // holding a stale reference would otherwise write into a pane belonging
     // to a runtime that is gone.
-    const result = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "one" });
+    const result = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "one" });
     expect(result).toMatchObject({ ok: true });
     expect(h.woken).toEqual([]);
   });
@@ -1075,7 +1098,7 @@ describe("the reply edge", () => {
 
   /** A asks B something. Bodies differ so an assertion can name one. */
   function ask(h: ReturnType<typeof harness>, body: string) {
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body });
   }
 
   /** The pane takes a turn: its hook asks the deck what is waiting, and what
@@ -1107,7 +1130,7 @@ describe("the reply edge", () => {
     const h = asking();
     ask(h, "which port?");
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeAt(h, A, "8080")).toBe("mail-1");
   });
 
@@ -1119,8 +1142,8 @@ describe("the reply edge", () => {
     const h = asking();
     ask(h, "which port?");
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "and 5432 for the db" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "and 5432 for the db" });
     const [first, second] = collect(h, A);
     expect(first.replyTo).toBe("mail-1");
     expect(second.replyTo).toBeUndefined();
@@ -1131,10 +1154,10 @@ describe("the reply edge", () => {
     // before getting to it. That work order is not a reply — and it must not
     // cost the lead the chance to reply afterwards.
     const h = asking();
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "question", body: "which port?" });
     collect(h, A);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "start on the parser" });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "start on the parser" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "answer", body: "8080" });
     const [task, answer] = collect(h, B);
     expect(task.replyTo).toBeUndefined();
     expect(answer.replyTo).toBe("mail-1");
@@ -1147,9 +1170,9 @@ describe("the reply edge", () => {
     // pair ambiguous, and the test would pass without proving the note was
     // never a debt at all.
     const h = asking();
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "CI is red on main" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "CI is red on main" });
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "starting on it" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "starting on it" });
     expect(edgeAt(h, A, "starting on it")).toBeUndefined();
   });
 
@@ -1160,7 +1183,7 @@ describe("the reply edge", () => {
     const h = asking();
     ask(h, "which port?");
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "question", body: "which env do you mean?" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "question", body: "which env do you mean?" });
     expect(edgeAt(h, A, "which env do you mean?")).toBeUndefined();
   });
 
@@ -1172,12 +1195,12 @@ describe("the reply edge", () => {
     ask(h, "which port?");
     ask(h, "and the host?");
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "both are in the env" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "both are in the env" });
     const [muddled] = collect(h, A);
     expect(muddled.replyTo).toBeUndefined();
     ask(h, "which env?");
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: ".env.local" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: ".env.local" });
     expect(edgeAt(h, A, ".env.local")).toBe("mail-4");
   });
 
@@ -1191,7 +1214,7 @@ describe("the reply edge", () => {
     h.reports(B.paneId, { state: "working", since: 2 });
     h.reports(B.paneId, approving);
     h.reports(B.paneId, { state: "working", since: 3 });
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeAt(h, A, "8080")).toBe("mail-1");
   });
 
@@ -1200,11 +1223,11 @@ describe("the reply edge", () => {
     // an answer to one must not close what the other is waiting on, and
     // must not read as ambiguous because two asks are outstanding in total.
     const h = asking();
-    h.manager.send({ roleId: null, from: A, toPaneId: C.paneId, kind: "question", body: "which port?" });
-    h.manager.send({ roleId: null, from: B, toPaneId: C.paneId, kind: "question", body: "which branch?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: C.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: C.paneId, kind: "question", body: "which branch?" });
     collect(h, C);
-    h.manager.send({ roleId: null, from: C, toPaneId: A.paneId, kind: "answer", body: "8080" });
-    h.manager.send({ roleId: null, from: C, toPaneId: B.paneId, kind: "answer", body: "feat/parser" });
+    h.manager.send({ roleId: null, team: [], from:C, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:C, toPaneId: B.paneId, kind: "answer", body: "feat/parser" });
     expect(edgeAt(h, A, "8080")).toBe("mail-1");
     expect(edgeAt(h, B, "feat/parser")).toBe("mail-2");
   });
@@ -1217,7 +1240,7 @@ describe("the reply edge", () => {
     ask(h, "which port?");
     h.manager.announce(B.paneId, "note", "a teammate left the team");
     collect(h, B);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeAt(h, A, "8080")).toBe("mail-1");
   });
 
@@ -1227,7 +1250,7 @@ describe("the reply edge", () => {
     const taken = h.manager.takeAtTurnEnd(B.paneId);
     expect(taken).toHaveLength(1);
     h.manager.restore(taken);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeAt(h, A, "8080")).toBeUndefined();
   });
 
@@ -1239,7 +1262,7 @@ describe("the reply edge", () => {
     ask(h, "which port?");
     collect(h, B);
     h.manager.clear(B.paneId);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeAt(h, A, "8080")).toBeUndefined();
   });
 
@@ -1252,7 +1275,7 @@ describe("the reply edge", () => {
     ask(h, "which port?");
     collect(h, B);
     h.manager.retain(new Set([B.paneId, C.paneId]));
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeAt(h, A, "8080")).toBeUndefined();
   });
 
@@ -1276,7 +1299,7 @@ describe("the reply edge", () => {
     // things stand now.
     const h = asking();
     for (const body of ["one", "two", "three"]) {
-      h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body });
+      h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body });
     }
     h.manager.inbox(B.paneId);
     const again = h.manager.inbox(B.paneId, { all: true });
@@ -1302,10 +1325,10 @@ describe("what counts as reading", () => {
     // for.
     const h = harness();
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.manager.takeAtTurnEnd(B.paneId);
     h.manager.clear(B.paneId);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeOn(h, "8080")).toBeUndefined();
   });
 
@@ -1315,11 +1338,11 @@ describe("what counts as reading", () => {
     // un-read message back into something the agent can be answering.
     const h = harness();
     h.reports(B.paneId, done);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     h.manager.takeAtTurnEnd(B.paneId);
     h.manager.clear(B.paneId);
     h.manager.inbox(B.paneId);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeOn(h, "8080")).toBe("mail-1");
   });
 });
@@ -1327,7 +1350,7 @@ describe("what counts as reading", () => {
 describe("a journal that cannot hold everything", () => {
   function fill(h: ReturnType<typeof harness>, from: MailSender, count: number): void {
     for (let i = 0; i < count; i += 1) {
-      h.manager.send({ roleId: null, from, toPaneId: B.paneId, kind: "question", body: `${from.paneId} q${i}` });
+      h.manager.send({ roleId: null, team: [], from, toPaneId: B.paneId, kind: "question", body: `${from.paneId} q${i}` });
     }
   }
 
@@ -1339,7 +1362,7 @@ describe("a journal that cannot hold everything", () => {
     h.reports(B.paneId, done);
     fill(h, C, 50);
     h.manager.inbox(B.paneId);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "note", body: "the newest thing" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "note", body: "the newest thing" });
     h.manager.inbox(B.paneId);
     const bodies = h.manager.inbox(B.paneId, { all: true }).messages.map((mail) => mail.body);
     expect(bodies).toContain("the newest thing");
@@ -1355,15 +1378,15 @@ describe("a journal that cannot hold everything", () => {
     // Fill FIRST: the queue caps at 50, and the two A-asks this test is
     // about must not be the oldest thing evicted to make room for the flood.
     fill(h, C, 50);
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "and the host?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "and the host?" });
     h.manager.inbox(B.paneId);
     h.reports(A.paneId, done);
     // No ask was spent: A has heard nothing but silence.
     expect(
       h.manager.inbox(A.paneId).messages.filter((mail) => mail.kind === "undelivered"),
     ).toEqual([]);
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
     expect(edgeOn(h, "8080")).toBeUndefined();
   });
 
@@ -1397,7 +1420,7 @@ describe("taking a message back", () => {
   it("cancels one still waiting in the queue", () => {
     // The plain case: nobody has come for it, so nobody has seen it.
     const h = harness();
-    const sent = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "ship it" });
+    const sent = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "ship it" });
     expect(sent.ok).toBe(true);
     const id = sent.ok ? sent.id : "";
 
@@ -1410,7 +1433,7 @@ describe("taking a message back", () => {
     // Asking for it IS reading it, and the deck does not rewrite what an
     // agent has already read.
     const h = harness();
-    const sent = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "ship it" });
+    const sent = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "ship it" });
     const id = sent.ok ? sent.id : "";
     h.manager.inbox(B.paneId);
 
@@ -1422,7 +1445,7 @@ describe("taking a message back", () => {
     // gone and its context with it, so the words are in nobody's head. Only a
     // catch-up could put them back in one, and that is what this stops.
     const h = harness();
-    const sent = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "ship it" });
+    const sent = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "ship it" });
     const id = sent.ok ? sent.id : "";
     h.manager.inbox(B.paneId);
     h.manager.clear(B.paneId);
@@ -1437,7 +1460,7 @@ describe("taking a message back", () => {
     // The id is the agent's word. Without this, a pane could walk the ids and
     // destroy a conversation it was never part of.
     const h = harness();
-    const sent = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "task", body: "ship it" });
+    const sent = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "task", body: "ship it" });
     const id = sent.ok ? sent.id : "";
 
     expect(h.manager.findSent(C.paneId, id)).toBeUndefined();
@@ -1451,17 +1474,17 @@ describe("taking a message back", () => {
     // answer back without this leaves the asker marked answered, no longer
     // counted as waiting, and owed a correction nobody knows to write.
     const h = harness();
-    const ask = h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    const ask = h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
     const askId = ask.ok ? ask.id : "";
     h.manager.inbox(B.paneId);
-    const answer = h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    const answer = h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
 
     expect(h.manager.cancel(B.paneId, answer.ok ? answer.id : "")).toEqual({
       kind: "cancelled",
     });
     // B owes A an answer again: a second one draws the edge back to the same
     // ask, which it could not do if that ask were still marked answered.
-    h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8081" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8081" });
     expect(edgeOn(h, "8081")).toBe(askId);
   });
 
@@ -1469,16 +1492,16 @@ describe("taking a message back", () => {
     // Two teammates waiting on the same pane. Reopening must find the debt
     // the cancelled answer closed and no other.
     const h = harness();
-    h.manager.send({ roleId: null, from: A, toPaneId: B.paneId, kind: "question", body: "which port?" });
-    h.manager.send({ roleId: null, from: C, toPaneId: B.paneId, kind: "question", body: "which host?" });
+    h.manager.send({ roleId: null, team: [], from:A, toPaneId: B.paneId, kind: "question", body: "which port?" });
+    h.manager.send({ roleId: null, team: [], from:C, toPaneId: B.paneId, kind: "question", body: "which host?" });
     h.manager.inbox(B.paneId);
-    const toA = h.manager.send({ roleId: null, from: B, toPaneId: A.paneId, kind: "answer", body: "8080" });
-    h.manager.send({ roleId: null, from: B, toPaneId: C.paneId, kind: "answer", body: "localhost" });
+    const toA = h.manager.send({ roleId: null, team: [], from:B, toPaneId: A.paneId, kind: "answer", body: "8080" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: C.paneId, kind: "answer", body: "localhost" });
 
     h.manager.cancel(B.paneId, toA.ok ? toA.id : "");
     // C's ask stays closed — B answered it and did not take that back, so a
     // second message to C answers nothing and carries no edge.
-    h.manager.send({ roleId: null, from: B, toPaneId: C.paneId, kind: "answer", body: "127.0.0.1" });
+    h.manager.send({ roleId: null, team: [], from:B, toPaneId: C.paneId, kind: "answer", body: "127.0.0.1" });
     const toCagain = h.manager
       .takeAtTurnEnd(C.paneId)
       .filter((mail) => mail.body === "127.0.0.1");
