@@ -34,6 +34,9 @@ export type MigrationOutcome =
   | { kind: "ok"; doc: RawDoc }
   /** The file needs a reader newer than this build — park, don't touch. */
   | { kind: "incompatible"; version: number; minVersion: number }
+  /** The file is older than the oldest revision this build reads — set it
+   * aside and say why. */
+  | { kind: "tooOld"; version: number }
   /** No usable version markers, or a hole in the ladder — quarantine. */
   | { kind: "unusable" };
 
@@ -99,325 +102,13 @@ export const DECK_STATE_VERSION = 15;
  * its marker). Parking is the honest option left. */
 export const DECK_MIN_READER = 15;
 
-/** v1 → v2: `Workspace.run` added — additive, nothing to transform. */
-function migrateDeckFromV1toV2(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** v2 → v3: `minVersion` + extras preservation added — additive. */
-function migrateDeckFromV2toV3(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** v3 → v4: `Workspace.plugins` added — additive, nothing to transform. */
-function migrateDeckFromV3toV4(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** The Run plugin's storage id — the destination for a migrated `run.presets`. */
-const RUN_PLUGIN_ID = "keepdeck.run";
-
 /**
- * v4 → v5: `Workspace.run` is retired. Its two parts move to where they
- * belonged at the time — `setup` onto the workspace itself, `presets` into the
- * Run plugin's own slot — and `run` is deleted. `setup` has since been retired
- * as a field too, so it lands in the workspace's `extras` on load rather than
- * in a field; the hop still writes it, because the user's value is theirs and
- * a migration that dropped it would be a migration that lost data. A workspace without a `run`
- * object passes through untouched. A `plugins["keepdeck.run"]` slot already
- * present (not expected before this hop) loses to the migrated data: the
- * migrated presets are the source of truth and the old slot's content is not
- * preserved anywhere.
+ * The oldest deck revision this build reads. Every deck written since 0.22.0
+ * (September 2026) is v11 or later; an older file is not climbed but set
+ * aside, and the person is told why (`tooOld`). The ledger above stays the
+ * history of what the documents went through.
  */
-function migrateDeckFromV4toV5(doc: RawDoc): RawDoc {
-  const workspaces = doc.workspaces;
-  if (!Array.isArray(workspaces)) return doc;
-  return { ...doc, workspaces: workspaces.map(migrateWorkspaceRunToV5) };
-}
-
-function migrateWorkspaceRunToV5(value: unknown): unknown {
-  if (!isJsonRecord(value)) return value;
-  const { run, ...rest } = value;
-  if (!isJsonRecord(run)) return value; // no run object: untouched
-
-  const next: RawDoc = { ...rest };
-  if (typeof run.setup === "string" && run.setup.trim() !== "") {
-    next.setup = run.setup;
-  }
-  if (Array.isArray(run.presets) && run.presets.length > 0) {
-    const plugins = isJsonRecord(rest.plugins) ? { ...rest.plugins } : {};
-    next.plugins = { ...plugins, [RUN_PLUGIN_ID]: { presets: run.presets } };
-  }
-  return next;
-}
-
-/** v5 → v6: `PaneProvisioning.base` added — additive, nothing to transform. */
-function migrateDeckFromV5toV6(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** v6 → v7: `Pane.yolo` added — additive, nothing to transform. */
-function migrateDeckFromV6toV7(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** v7 → v8: `Pane.remoteEndpoint` added — additive, nothing to transform. */
-function migrateDeckFromV7toV8(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** v8 → v9: `Pane.idle` added — additive, nothing to transform. A v8 file's
- * panes simply carry no idle marker, which hydration reads as a plain wake:
- * exactly the wake-everything behaviour v8 had. */
-function migrateDeckFromV8toV9(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/** v9 → v10: `Pane.team` added — additive, nothing to transform. A v9 file's
- * panes belong to no team, which is what every pane is until somebody says
- * otherwise, so addressing falls back to pane titles exactly as before. */
-function migrateDeckFromV9toV10(doc: RawDoc): RawDoc {
-  return doc;
-}
-
-/**
- * v10 → v11: a team becomes an object the workspace holds, and the ONE
- * directory a team runs in moves off its panes onto it.
- *
- * A v10 pane carried its own placement — a worktree it ran in, a create in
- * flight, or nothing (the workspace root) — and, separately, a membership
- * spelled `{name, role}`; every pane holding the same name (trimmed,
- * lower-cased — the rule the dialog and the plan already applied) was "the
- * team", wherever each member ran. In v11 a team IS a directory's worth of
- * agents. So the hop groups a workspace's panes by the directory they run in
- * — the worktree, the create's target path, or the workspace root, which is
- * a directory like any other — and makes one team per group, in reading
- * order, with ids minted across the whole document so a file always comes
- * back with the same ids.
- *
- * A named team whose members all sit in one directory survives intact: its
- * name and roles land on that directory's team. A named team spread over
- * several directories is DISSOLVED: without a shared directory there is no
- * team to share mail in, and a suffix-named split would invent teams nobody
- * formed. Its members keep their directories and sessions and lose only the
- * name and the roles; the document says so in `migrationNotices`, which the
- * app announces once and never writes back. Every pane on a team must
- * answer to an address, so a pane the roster did not name gets one the way
- * the dialog would mint it: `lead` when the team has none, else the first
- * free `impl-N`. A directory's team takes the intact named team's name, else
- * the first member's own name, else "Team N" — unique within the workspace,
- * by key, with an ordinal when it has to be.
- *
- * The rule is spelled out here rather than borrowed from the model: a
- * migration records what a document went through, and must keep doing
- * exactly that when the model's rule moves on.
- */
-function migrateDeckFromV10toV11(doc: RawDoc): RawDoc {
-  const workspaces = doc.workspaces;
-  if (!Array.isArray(workspaces)) return doc;
-  const mint = { next: 1 };
-  const notices: string[] = [];
-  const migrated = workspaces.map((ws) => migrateWorkspaceTeamsToV11(ws, mint, notices));
-  return {
-    ...doc,
-    workspaces: migrated,
-    ...(notices.length > 0 && { migrationNotices: notices }),
-  };
-}
-
-/** Path spelling differences that don't change the directory. The same
- * rule occupancy applies — surrounding whitespace and trailing slashes. */
-function directoryKey(path: string): string {
-  const trimmed = path.trim();
-  const stripped = trimmed.replace(/\/+$/, "");
-  return stripped === "" ? trimmed : stripped;
-}
-
-/** Where a v10 pane ran, by the fold's own precedence: a remote endpoint
- * makes the local placement moot (the thin client runs in the root), a
- * directory wins over a create beside it, a create names its target, and
- * anything else is the workspace root. */
-function v10PanePlacement(
-  pane: Record<string, unknown>,
-  root: string,
-): { dir: string; branch?: string; provisioning?: Record<string, unknown> } {
-  const branch = typeof pane.branch === "string" ? pane.branch : undefined;
-  if (typeof pane.remoteEndpoint === "string" && pane.remoteEndpoint) return { dir: root };
-  if (typeof pane.cwd === "string") return { dir: pane.cwd, branch };
-  const provisioning = pane.provisioning;
-  if (isJsonRecord(provisioning) && typeof provisioning.path === "string") {
-    return { dir: provisioning.path, provisioning };
-  }
-  return { dir: root, branch };
-}
-
-/** The address a pane the roster did not name gets: `lead` when the team
- * has none, else the first free `impl-N` — the dialog's own minting rule as
- * it stood at this hop, compared the way addresses are. */
-function mintMigratedRole(taken: ReadonlySet<string>): string {
-  if (!taken.has("lead")) return "lead";
-  for (let ordinal = 1; ; ordinal += 1) {
-    const address = `impl-${ordinal}`;
-    if (!taken.has(address)) return address;
-  }
-}
-
-function migrateWorkspaceTeamsToV11(
-  value: unknown,
-  mint: { next: number },
-  notices: string[],
-): unknown {
-  if (!isJsonRecord(value) || !Array.isArray(value.panes)) return value;
-  const root = typeof value.cwd === "string" ? value.cwd : "";
-  const label = typeof value.name === "string" ? value.name : String(value.id ?? "?");
-  const panes = value.panes.filter(isJsonRecord);
-
-  // Every pane's directory and named membership, in reading order.
-  const placed = panes.map((pane) => {
-    const placement = v10PanePlacement(pane, root);
-    const raw = pane.team;
-    const name =
-      isJsonRecord(raw) && typeof raw.name === "string" ? raw.name.trim() : "";
-    const role =
-      isJsonRecord(raw) && typeof raw.role === "string" ? raw.role.trim() : "";
-    return {
-      pane,
-      dirKey: directoryKey(placement.dir),
-      placement,
-      named: name && role ? { name, key: name.toLowerCase(), role } : null,
-    };
-  });
-
-  // A named team survives only if every member sits in one directory.
-  const dirsOfName = new Map<string, Set<string>>();
-  for (const entry of placed) {
-    if (!entry.named) continue;
-    const dirs = dirsOfName.get(entry.named.key) ?? new Set<string>();
-    dirs.add(entry.dirKey);
-    dirsOfName.set(entry.named.key, dirs);
-  }
-  const dissolved = new Set<string>();
-  for (const [key, dirs] of dirsOfName) {
-    if (dirs.size > 1) dissolved.add(key);
-  }
-
-  // One team per directory, in the order the directories first appear.
-  interface Group {
-    id: string;
-    seq: number;
-    dirKey: string;
-    placement: ReturnType<typeof v10PanePlacement>;
-    name?: string;
-    nameKey?: string;
-    members: typeof placed;
-  }
-  const groups: Group[] = [];
-  for (const entry of placed) {
-    // An intact named team keeps its OWN group, even where another team
-    // works in the same directory: teams share a directory, so a second name
-    // there is a second team, not a merge. (It was a merge while one
-    // directory meant one team; folding them lost a name and a roster the
-    // product now supports.) A member with no intact name joins whatever
-    // team the directory already has.
-    const intact = entry.named && !dissolved.has(entry.named.key) ? entry.named : undefined;
-    const nameKey = intact?.key;
-    let group =
-      nameKey === undefined
-        ? groups.find((candidate) => candidate.dirKey === entry.dirKey)
-        : groups.find(
-            (candidate) =>
-              candidate.dirKey === entry.dirKey && candidate.nameKey === nameKey,
-          );
-    if (!group) {
-      const seq = mint.next++;
-      group = {
-        id: `team-${seq}`,
-        seq,
-        dirKey: entry.dirKey,
-        placement: entry.placement,
-        members: [],
-        ...(intact !== undefined && { name: intact.name, nameKey: intact.key }),
-      };
-      groups.push(group);
-    }
-    group.members.push(entry);
-  }
-  for (const key of dissolved) {
-    const shown = placed.find((entry) => entry.named?.key === key)?.named?.name ?? key;
-    const dirs = dirsOfName.get(key)?.size ?? 1;
-    notices.push(
-      `Team “${shown}” in workspace “${label}” ran in ${dirs} directories and was dissolved: its agents keep their directories and sessions, and lost the team name and roles.`,
-    );
-  }
-  // Names: the intact team's, else the first member's own, else "Team N" —
-  // unique within the workspace by key.
-  const takenNames = new Set<string>();
-  const uniqueName = (wanted: string): string => {
-    const key = wanted.toLowerCase();
-    if (!takenNames.has(key)) {
-      takenNames.add(key);
-      return wanted;
-    }
-    for (let ordinal = 2; ; ordinal += 1) {
-      const candidate = `${wanted} ${ordinal}`;
-      if (!takenNames.has(candidate.toLowerCase())) {
-        takenNames.add(candidate.toLowerCase());
-        return candidate;
-      }
-    }
-  };
-  const teams: Record<string, unknown>[] = [];
-  const membership = new Map<Record<string, unknown>, { teamId: string; role: string }>();
-  for (const group of groups) {
-    const ownName = group.members
-      .map((entry) => entry.pane.name)
-      .find((name): name is string => typeof name === "string" && name.trim() !== "");
-    const name = uniqueName(group.name ?? (ownName !== undefined ? ownName.trim() : `Team ${group.seq}`));
-    const team: Record<string, unknown> = { id: group.id, name };
-    if (group.placement.provisioning) {
-      team.provisioning = group.placement.provisioning;
-    } else {
-      team.cwd = group.placement.dir;
-      // A directory has one branch; the team's is the first its members
-      // recorded — a remote pane, or one that never noted a branch, does
-      // not decide it. What other members recorded stays in the journal.
-      const branch = group.members
-        .map((entry) => entry.placement.branch)
-        .find((candidate) => candidate !== undefined);
-      if (branch !== undefined) team.branch = branch;
-    }
-    teams.push(team);
-    // Roles: the intact roster's own, unique within the team, and a minted
-    // address for everyone the roster did not name. A team here is one
-    // roster now — a second name in the directory got a team of its own —
-    // so membership of it is exactly "this entry's name is this team's".
-    const taken = new Set<string>();
-    for (const entry of group.members) {
-      const rostered = entry.named !== null && group.nameKey === entry.named.key;
-      const kept =
-        rostered && entry.named && !taken.has(entry.named.role.toLowerCase())
-          ? entry.named.role
-          : null;
-      if (rostered && entry.named && kept === null) {
-        notices.push(
-          `In team “${name}” (workspace “${label}”) two agents held the role “${entry.named.role}”; the second now answers to a minted one.`,
-        );
-      }
-      const role = kept ?? mintMigratedRole(taken);
-      taken.add(role.toLowerCase());
-      membership.set(entry.pane, { teamId: group.id, role });
-    }
-  }
-
-  // The panes, with their placement moved onto the team. A remote endpoint
-  // stays: it is the pane's own, not a directory.
-  const migratedPanes = panes.map((pane) => {
-    const { cwd: _cwd, branch: _branch, provisioning: _card, team: _named, ...rest } = pane;
-    const team = membership.get(pane);
-    return team ? { ...rest, team } : rest;
-  });
-  return { ...value, panes: migratedPanes, ...(teams.length > 0 && { teams }) };
-}
+export const DECK_OLDEST_READ = 11;
 
 /** The top-level per-workspace maps v12 moves inside each workspace, by
  * the field each becomes in `view`. */
@@ -500,17 +191,9 @@ function migrateDeckFromV14toV15(doc: RawDoc): RawDoc {
   return doc;
 }
 
+/** The ladder, from the oldest revision read: hops below it climbed files
+ * this build no longer reads. */
 const DECK_MIGRATIONS: Record<number, Migration> = {
-  1: migrateDeckFromV1toV2,
-  2: migrateDeckFromV2toV3,
-  3: migrateDeckFromV3toV4,
-  4: migrateDeckFromV4toV5,
-  5: migrateDeckFromV5toV6,
-  6: migrateDeckFromV6toV7,
-  7: migrateDeckFromV7toV8,
-  8: migrateDeckFromV8toV9,
-  9: migrateDeckFromV9toV10,
-  10: migrateDeckFromV10toV11,
   11: migrateDeckFromV11toV12,
   12: migrateDeckFromV12toV13,
   13: migrateDeckFromV13toV14,
@@ -616,16 +299,19 @@ function floorOf(raw: RawDoc, version: number): number {
 
 /**
  * Resolve a parsed deck document against this build's revision: climb the
- * ladder for older files, pass newer-but-compatible files through as-is
- * (the tolerant reader takes it from there), park what's above our head.
+ * ladder for older files it still reads, pass newer-but-compatible files
+ * through as-is (the tolerant reader takes it from there), park what's
+ * above our head, and turn away what is below the oldest revision read.
  */
 export function migrateDeck(raw: RawDoc): MigrationOutcome {
   const version = raw.version;
-  if (typeof version !== "number") return { kind: "unusable" };
+  // A revision is a whole number from 1: anything else no build wrote.
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) return { kind: "unusable" };
   const minVersion = floorOf(raw, version);
   if (minVersion > DECK_STATE_VERSION) {
     return { kind: "incompatible", version, minVersion };
   }
+  if (version < DECK_OLDEST_READ) return { kind: "tooOld", version };
   if (version >= DECK_STATE_VERSION) {
     // Same revision, or a newer one whose floor admits us: read as-is.
     return { kind: "ok", doc: raw };

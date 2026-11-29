@@ -491,7 +491,13 @@ fn facts(rng: &mut Rng) -> DeckFacts {
     let panes = (1..=4u64)
         .map(|n| PaneFacts { id: PaneId(n), team: team(1 + n % 2), remote: n == 3, suspended: rng.chance(20) })
         .collect();
-    let second = if rng.chance(30) { TeamAtFacts::Provisioning { path: dir("/repo/wt/w-2"), branch: None } } else { TeamAtFacts::Unplaced };
+    // The workspace's root team, or — saved as being made — one boot
+    // settles with the journal.
+    let second = if rng.chance(30) {
+        TeamAtFacts::Provisioning { path: dir("/repo/wt/w-2"), branch: None }
+    } else {
+        TeamAtFacts::Attached { cwd: dir("/repo"), branch: None }
+    };
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
             id: ws(1),

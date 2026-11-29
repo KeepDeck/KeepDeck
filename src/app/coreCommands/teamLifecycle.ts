@@ -94,7 +94,7 @@ export function registerTeamLifecycleCommands(
             `team "${team.name}" has nothing to retry — its worktree is still being created`,
           );
         }
-        if (!createFailed(location) || location?.kind !== "provisioning") {
+        if (!createFailed(location) || location.kind !== "provisioning") {
           throw new Error(
             `team "${team.name}" has nothing to retry — it is not waiting on a worktree create`,
           );

@@ -60,13 +60,13 @@ function card(
   activities: (PaneActivity | undefined)[],
   head?: GitPosition,
 ) {
-  const members = deck.panes.filter((pane) => pane.team?.teamId === team.id);
+  const members = deck.panes.filter((pane) => pane.team.teamId === team.id);
   const live = new Map<string, PaneActivity>();
   members.forEach((pane, i) => {
     const activity = activities[i];
     if (activity) live.set(pane.id, activity);
   });
-  const heads = new Map(head ? [[teamHeldPath(team) ?? deck.cwd, head]] : []);
+  const heads = new Map(head ? [[teamHeldPath(team), head]] : []);
   return present(teamCardsViewOn(deck, live, heads, null, acts(deck)).find((c) => c.id === team.id), `the ${team.id} card`);
 }
 
@@ -181,15 +181,12 @@ describe("teamCardsViewOn and teamHead", () => {
     expect(teamCardsViewOn(deck, new Map(), new Map(), null, acts(deck)).map((c) => c.tasksLine)).toEqual([null, null]);
   });
 
-  it("reads a team's head at its own directory, else at the workspace's", () => {
+  it("reads a team's head at its own directory", () => {
     const heads = new Map([
       ["/repo/.wt/api", { branch: "kd/api", head: "a" }],
       ["/repo", { branch: "main", head: "b" }],
     ]);
-    const deck = ws([attached], {});
-    expect(teamHead(deck, attached, heads)?.branch).toBe("kd/api");
-    const bare: Team = { id: "t", name: "t" };
-    expect(teamHead(deck, bare, heads)?.branch).toBe("main");
+    expect(teamHead(attached, heads)?.branch).toBe("kd/api");
   });
 });
 

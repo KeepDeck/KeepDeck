@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../workspaceInstance";
 import type { Pane } from "../panes/model";
+import type { Team } from "./model";
 import type { Workspace } from "../workspaces";
 import { findTeamByName, teamOfPane } from "./collection";
 import { mapWorkspaceTeams, setMembership } from "./transforms";
@@ -58,7 +59,7 @@ describe("setMembership", () => {
 describe("mapWorkspaceTeams", () => {
   it("adds and drops, leaving the key off a workspace with no teams", () => {
     const base = [workspace("ws-1", [])];
-    const team = { id: "team-1", name: "api" };
+    const team: Team = { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } };
     const added = mapWorkspaceTeams(base, "ws-1", (teams) => [...teams, team]);
     expect(added[0].teams).toEqual([team]);
     // The same teams back is the same workspace back.
@@ -69,9 +70,9 @@ describe("mapWorkspaceTeams", () => {
 
   it("resolves a pane to its team, and calls a dangling id the broken deck it is", () => {
     const ws = workspace("ws-1", [{ ...pane("pane-1"), team: { teamId: "team-1", role: "lead" } }], {
-      teams: [{ id: "team-1", name: "api" }],
+      teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
     });
-    expect(teamOfPane(ws, ws.panes[0])).toEqual({ id: "team-1", name: "api" });
+    expect(teamOfPane(ws, ws.panes[0])).toEqual({ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } });
     expect(findTeamByName(ws, "API")?.id).toBe("team-1");
     // The reader sets such a deck aside and no transition writes one, so a
     // miss is never read as "on no team".

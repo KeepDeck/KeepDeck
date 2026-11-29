@@ -62,7 +62,10 @@ function setup(
       cwd: "/repo",
       worktreeBaseDir: null,
       panes,
-      teams: [{ id: "team-1", name: "api" }, { id: "team-r", name: "web", location: { kind: "attached", cwd: "/repo" } }],
+      teams: [
+        { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/.wt/api" } },
+        { id: "team-r", name: "web", location: { kind: "attached", cwd: "/repo" } },
+      ],
     },
   ];
 

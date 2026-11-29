@@ -830,8 +830,8 @@ describe("DeckStage — agent identity on the pane header", () => {
             { id: "pane-2", agentType: "codex", team: { teamId: "team-2", role: "lead" } },
           ],
           teams: [
-            { id: "team-1", name: "api" },
-            { id: "team-2", name: "web" },
+            { ...team("team-1", "/repo"), name: "api" },
+            { ...team("team-2", "/repo/wt"), name: "web" },
           ],
         },
       ],
@@ -852,7 +852,7 @@ describe("DeckStage — agent identity on the pane header", () => {
             { id: "pane-1", agentType: "codex", team: { teamId: "team-1", role: "lead" } },
             { id: "pane-2", agentType: "codex", team: { teamId: "team-1", role: "impl-1" } },
           ],
-          teams: [{ id: "team-1", name: "api" }],
+          teams: [{ ...team("team-1", "/repo"), name: "api" }],
         },
       ],
     });

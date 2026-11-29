@@ -68,6 +68,7 @@ import { createMailOwner } from "./lifecycle/mail";
 import { createNoticesOwner } from "./lifecycle/notices";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
+import { deckNoticeWords } from "../presentation/deckWords";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
 import { announceLanded } from "./tasks/producers";
@@ -204,16 +205,12 @@ export function createAppRuntime(
     report: reportDeckSaved,
     warn: (message) => log.warn("web:lifecycle", message),
   });
-  // What the migration ladder did to the deck file is said once, here, on
-  // the launch that did it — a team dissolved is not something to find out
-  // from an empty badge.
+  // How the stored deck was read, when the person should know — a file too
+  // old to open, set aside — is said once, here, on the launch that did it:
+  // an empty deck with no word is not something to puzzle out.
   const deckPersistence = createDeckPersistence(
     deckStore,
-    (notices) => {
-      for (const body of notices) {
-        notify({ title: "Deck migrated", body, source: { type: "app" } });
-      }
-    },
+    (notice) => notify({ ...deckNoticeWords(notice), source: { type: "app" } }),
     (revision) => savedDeck.saved(revision),
   );
   // The MCP feature: the transport service and the user's library, wired to

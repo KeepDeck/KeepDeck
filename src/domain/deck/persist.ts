@@ -56,18 +56,22 @@ export interface HydratedDeck {
   /** Unknown top-level keys of the stored document (a newer revision's
    * fields) — handed back to `serializeDeck` so saves never strip them. */
   docExtras: Record<string, unknown>;
-  /** What the migration ladder did to the document that the person should
-   * hear about once — a team dissolved, a role re-minted. Consumed: shown
-   * by the app on this launch and never written back. */
-  notices: readonly string[];
 }
 
+/** What the person is told about how the stored deck was read — a code,
+ * worded in presentation: a file older than this build reads was set
+ * aside, and why. */
+export type DeckNotice = { kind: "tooOld"; version: number };
+
 /** How reading the stored deck ended. `corrupt` quarantines (evidence kept,
- * fresh start); `incompatible` PARKS the session — the file needs a newer
- * reader and must stay untouched, so saving is disabled entirely. */
+ * fresh start); `tooOld` quarantines the same way, and the person is told
+ * the file was older than this build reads; `incompatible` PARKS the
+ * session — the file needs a newer reader and must stay untouched, so
+ * saving is disabled entirely. */
 export type HydrateDeckResult =
   | { kind: "ok"; deck: HydratedDeck }
   | { kind: "corrupt" }
+  | DeckNotice
   | { kind: "incompatible"; version: number; minVersion: number };
 
 /** Serialize the deck for storage. Runtime-only pane state is stripped — of
@@ -116,7 +120,7 @@ export function serializeDeck(
       ...(ws.teams !== undefined &&
         ws.teams.length > 0 && {
           teams: ws.teams.map((team) => {
-            const placement = team.location ? placementToFields(team.location) : {};
+            const placement = placementToFields(team.location);
             return {
               ...team.extras,
               id: team.id,
@@ -248,7 +252,7 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   }
   if (!isJsonRecord(parsed)) return corrupt;
   const outcome = migrateDeck(parsed);
-  if (outcome.kind === "incompatible") return outcome;
+  if (outcome.kind === "incompatible" || outcome.kind === "tooOld") return outcome;
   if (outcome.kind === "unusable") return corrupt;
   const raw = outcome.doc;
   if (!Array.isArray(raw.workspaces)) return corrupt;
@@ -295,9 +299,6 @@ export function hydrateDeck(json: string): HydrateDeckResult {
         journal: emptyJournal,
       },
       docExtras: collectExtras(raw, DOC_KNOWN_KEYS),
-      notices: Array.isArray(raw.migrationNotices)
-        ? raw.migrationNotices.filter((note): note is string => typeof note === "string")
-        : [],
     },
   };
 }
@@ -316,9 +317,6 @@ const DOC_KNOWN_KEYS: ReadonlySet<string> = new Set([
   // older file's map is dropped on read rather than carried as an extra.
   "railExpandedByWs",
   "workspaces",
-  // The ladder's one-time word to the person — consumed on read, never an
-  // extra, so it cannot be announced again on the next launch.
-  "migrationNotices",
 ]);
 
 const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
@@ -382,11 +380,6 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "team",
   "session",
   "idle",
-  // The directory fields a pane USED to carry: known so a stale copy in a
-  // hand-edited document is dropped rather than carried as an extra forever.
-  "cwd",
-  "branch",
-  "provisioning",
 ]);
 
 /** The object's keys outside `known` — a newer revision's fields, preserved
@@ -486,26 +479,27 @@ function readArchiveWarnings(value: unknown): ArchiveWarnings | null {
   return { reaps: [...reaps], disarm };
 }
 
-/** One team as the document spells it. `id` and a non-blank `name` are
- * required; the placement is read from the same two fields a pane's was and
- * folded by the same rule, of which only a directory or a create in flight
- * is a team's — anything else (a branch alone, a remote endpoint) leaves the
- * team without a placement, which is what a roster-only team is. A create in
- * flight comes back as it was; the lifecycle machine settles it at boot. */
+/** One team as the document spells it. `id`, a non-blank `name` and a
+ * placement are required: the placement is read from the directory and
+ * branch fields, or the create in flight, and folded by the placement rule,
+ * of which only a directory or a create is a team's. Every team is born
+ * with one, so a team without — a branch alone, nothing at all — is not one
+ * this deck wrote, and the document is damaged. A create in flight comes
+ * back as it was; the lifecycle machine settles it at boot. */
 function readTeam(value: unknown): Team | null {
   if (!isJsonRecord(value)) return null;
   if (typeof value.id !== "string" || !value.id) return null;
   if (typeof value.name !== "string") return null;
   const name = value.name.trim();
   if (!name) return null;
-  const team: Team = { id: value.id, name };
   const placement: PlacementFields = {};
   if (typeof value.cwd === "string") placement.cwd = value.cwd;
   if (typeof value.branch === "string") placement.branch = value.branch;
   const provisioning = readProvisioning(value.provisioning);
   if (provisioning) placement.provisioning = provisioning;
   const location = placementFromFields(placement);
-  if (location?.kind === "attached" || location?.kind === "provisioning") team.location = location;
+  if (location?.kind !== "attached" && location?.kind !== "provisioning") return null;
+  const team: Team = { id: value.id, name, location };
   const extras = collectExtras(value, TEAM_KNOWN_KEYS);
   if (Object.keys(extras).length > 0) team.extras = extras;
   return team;
@@ -544,8 +538,7 @@ function readPane(
   // The pane's own placement: a truthy endpoint makes it remote, whatever
   // else the document says. Truthy rather than present, matching the
   // predicate this replaced: an empty endpoint is the non-remote degenerate
-  // case. A directory written on a pane is not read — the directory is the
-  // team's, and a document from before that only carries a stale copy.
+  // case. The pane's directory is its team's.
   if (typeof value.remoteEndpoint === "string" && value.remoteEndpoint) {
     pane.location = { kind: "remote", endpoint: value.remoteEndpoint };
   }

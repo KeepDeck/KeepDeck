@@ -32,7 +32,8 @@ vi.mock("./settingsManager", () => ({
 }));
 
 const STORED = JSON.stringify({
-  version: 1,
+  version: 11,
+  minVersion: 11,
   activeId: "ws-1",
   focusByWs: {},
   selectByWs: {},
@@ -42,11 +43,12 @@ const STORED = JSON.stringify({
       name: "restored",
       cwd: "/repo",
       worktreeBaseDir: null,
-      panes: [{ id: "pane-1", agentType: "claude" }],
+      teams: [{ id: "team-1", name: "restored", cwd: "/repo" }],
+      panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
     },
   ],
 });
-/** A new agent on the team the ladder seated STORED's pane on. */
+/** A new agent on STORED's team. */
 const NEW_AGENT = { id: "pane-9", agentType: "codex", team: { teamId: "team-1", role: "impl-1" } };
 
 let deck: Deck;

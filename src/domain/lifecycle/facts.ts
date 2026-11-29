@@ -10,11 +10,10 @@ import { remoteEndpointOf } from "../deck/panes/model";
 import type { Team } from "../deck/teams/model";
 import type { Workspace } from "../deck/workspaces";
 
-/** Where the deck says a team runs. */
+/** Where the deck says a team runs — every team runs somewhere. */
 export type TeamAtFacts =
   | { kind: "attached"; cwd: string; branch: string | null }
-  | { kind: "provisioning"; path: string; branch: string | null }
-  | { kind: "unplaced" };
+  | { kind: "provisioning"; path: string; branch: string | null };
 
 export interface TeamFacts {
   id: string;
@@ -50,7 +49,6 @@ export interface DeckFacts {
 
 function teamAt(team: Team): TeamAtFacts {
   const location = team.location;
-  if (!location) return { kind: "unplaced" };
   if (location.kind === "attached") return { kind: "attached", cwd: location.cwd, branch: location.branch ?? null };
   return { kind: "provisioning", path: location.intent.path, branch: location.intent.branch ?? null };
 }

@@ -20,7 +20,7 @@ export interface DirectoryHolder {
 /** The team of `ws` working in folder `cwd` — the one a new member asking
  * for that folder joins. Only `ws`'s own: a workspace's root is its own. */
 export function teamWorkingIn(ws: Pick<Workspace, "teams">, cwd: string): Team | undefined {
-  return (ws.teams ?? []).find((team) => team.location?.kind === "attached" && sameDirectory(team.location.cwd, cwd));
+  return (ws.teams ?? []).find((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, cwd));
 }
 
 /** The first of `teamIds` — the teams the machine says work in a folder —
@@ -45,10 +45,9 @@ export function directoryHolder(
 }
 
 /** The path a team holds for occupancy: the directory it runs in, or the one
- * its create is heading for. A team with no directory yet holds none. */
-export function teamHeldPath(team: Pick<Team, "location">): string | undefined {
+ * its create is heading for — every team holds one. */
+export function teamHeldPath(team: Pick<Team, "location">): string {
   const location = team.location;
-  if (!location) return undefined;
   return location.kind === "attached" ? location.cwd : location.intent.path;
 }
 

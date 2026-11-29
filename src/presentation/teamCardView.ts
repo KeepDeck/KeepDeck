@@ -99,8 +99,8 @@ export interface TeamCardView {
  * heading for. Null for a directory with no branch to speak of. */
 export function teamBranchOf(team: Team, head?: GitPosition): string | null {
   const location = team.location;
-  if (location?.kind === "provisioning") return location.intent.branch ?? null;
-  return head?.branch ?? (location?.kind === "attached" ? location.branch : undefined) ?? null;
+  if (location.kind === "provisioning") return location.intent.branch ?? null;
+  return head?.branch ?? location.branch ?? null;
 }
 
 /**
@@ -114,7 +114,7 @@ export function teamDot(
   activities: Iterable<PaneActivity | undefined>,
 ): TeamCardDot {
   const location = team.location;
-  const creating = location?.kind === "provisioning";
+  const creating = location.kind === "provisioning";
   const treeFailed = createFailed(location);
   const frame = foldFrame([...activities].map((activity) => activity?.state));
   return frame === "failed" || frame === "waiting"
@@ -128,12 +128,8 @@ export function teamDot(
 
 /** The live git head at a team's directory — the one answer to "which
  * head belongs to this team", for the card and the bar alike. */
-export function teamHead(
-  ws: Pick<Workspace, "cwd">,
-  team: Team,
-  heads: ReadonlyMap<string, GitPosition>,
-): GitPosition | undefined {
-  return heads.get(teamHeldPath(team) ?? ws.cwd);
+export function teamHead(team: Team, heads: ReadonlyMap<string, GitPosition>): GitPosition | undefined {
+  return heads.get(teamHeldPath(team));
 }
 
 /** Every card of a workspace, in deck order, over the board as its machine
@@ -156,7 +152,7 @@ export function teamCardsViewOn(
       team,
       membersOf(ws, team.id).map((pane) => activities.get(pane.id)),
       actsOf(team.id),
-      teamHead(ws, team, heads),
+      teamHead(team, heads),
       board ? countsLine(board.teams[team.id]?.counts) : null,
     ),
   );
@@ -174,10 +170,9 @@ function teamCardView(
    * or the team has no tasks. */
   tasksLine: string | null,
 ): TeamCardView {
-  const location = team.location;
-  const creating = location?.kind === "provisioning";
+  const creating = team.location.kind === "provisioning";
   const dot = teamDot(team, activities);
-  const cwd = teamHeldPath(team) ?? ws.cwd;
+  const cwd = teamHeldPath(team);
   return {
     id: team.id,
     name: team.name,

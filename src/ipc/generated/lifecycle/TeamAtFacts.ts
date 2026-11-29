@@ -2,6 +2,6 @@
 import type { Dir } from "./Dir";
 
 /**
- * Where the deck says a team runs.
+ * Where the deck says a team runs — every team runs somewhere.
  */
-export type TeamAtFacts = { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", path: Dir, branch: string | null, } | { "kind": "unplaced" };
+export type TeamAtFacts = { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", path: Dir, branch: string | null, };

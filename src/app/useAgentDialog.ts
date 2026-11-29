@@ -190,7 +190,7 @@ export function useAgentDialog(
           teamId: team.id,
           teamName: team.name,
           // Null while the create is out: nothing to resume in or fork into.
-          cwd: team.location?.kind === "attached" ? team.location.cwd : null,
+          cwd: team.location.kind === "attached" ? team.location.cwd : null,
         },
         roles: roleChoiceView(rolesOnTeam(ws, team.id)),
         // A preset session is one agent's: the dialog opens on that agent.

@@ -80,7 +80,7 @@ export function resolveTeamProvisioning(
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
-  if (!team || team.location?.kind !== "provisioning") return workspaces;
+  if (!team || team.location.kind !== "provisioning") return workspaces;
   return mapWorkspaceTeams(workspaces, workspaceId, (teams) =>
     teams.map((candidate) =>
       candidate.id === teamId
@@ -104,7 +104,7 @@ export function setTeamProvisioningError(
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
-  const card = team?.location?.kind === "provisioning" ? team.location : null;
+  const card = team?.location.kind === "provisioning" ? team.location : null;
   if (!card || (card.error ?? null) === error) return workspaces;
   const { error: _old, ...rest } = card;
   return mapWorkspaceTeams(workspaces, workspaceId, (teams) =>

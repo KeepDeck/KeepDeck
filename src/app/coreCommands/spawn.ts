@@ -259,7 +259,7 @@ export function registerSpawnCommands(
         // the worktree ahead is the team's card as the deck now holds it.
         const team = findTeam(live(), teamId);
         const ahead =
-          team?.location?.kind === "provisioning"
+          team?.location.kind === "provisioning"
             ? { path: team.location.intent.path, branch: team.location.intent.branch ?? null }
             : null;
         log.info("web:spawn", `${teamId} (${team?.name ?? name ?? "?"}): team made in ${workspace.id}, nobody on it yet`);

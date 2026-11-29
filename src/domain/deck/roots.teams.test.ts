@@ -32,7 +32,6 @@ const creating: Team = {
   name: "web",
   location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/pending", index: 2 } },
 };
-const rosterOnly: Team = { id: "team-3", name: "mail" };
 const onRoot: Team = {
   id: "team-4",
   name: "root",
@@ -66,15 +65,6 @@ describe("panePlacement is the team's", () => {
     expect(skillRootsOf(ws({ teams: [creating], panes: [member("team-2")] }))).toEqual([]);
   });
 
-  it("a member of a roster-only team runs in the workspace root", () => {
-    // The transition's leftover: a team the mail minted by name holds no
-    // directory; its members answer as the root.
-    const workspace = ws({ teams: [rosterOnly] });
-    expect(panePlacement(workspace, member("team-3"))).toEqual({ kind: "root" });
-    expect(paneExecutionCwd(workspace, member("team-3"))).toBe("/repo");
-    expect(paneBranch(workspace, member("team-3"))).toBeUndefined();
-    expect(paneBranch(workspace, { ...member("team-3"), location: { kind: "remote", endpoint: "e" } })).toBeUndefined();
-  });
 
   it("paneWorktree names a team's directory apart from the root, and nothing for the root", () => {
     const workspace = ws({ teams: [owner, onRoot] });

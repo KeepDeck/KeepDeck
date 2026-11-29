@@ -136,7 +136,7 @@ describe("updateWorkspace", () => {
     const { teams: _none, ...bare } = ws(id, []);
     return bare;
   };
-  const withTeam = (id: string): Workspace => ({ ...empty(id), teams: [{ id: "team-1", name: "api" }] });
+  const withTeam = (id: string): Workspace => ({ ...empty(id), teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/tmp" } }] });
 
   it("an empty name reverts to the auto name from the workspace's folder, not its id", () => {
     const target = { ...ws("ws-a1b2c3d4", [1]), cwd: "/repo/site" };

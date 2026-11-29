@@ -385,13 +385,15 @@ describe("team membership across a restart", () => {
           { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
           { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
         ],
-        teams: [{ id: "team-1", name: "api" }],
+        teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/r" } }],
       },
     ],
     activeId: "ws-1",
     journal: emptyJournal,
     viewByWs: {},
   };
+  /** team-1 as the document spells it. */
+  const API = '{"id":"team-1","name":"api","cwd":"/r"}';
 
   it("brings the team back, because nobody dismissed it", () => {
     // A deck that returned with everyone anonymous would have silently
@@ -401,12 +403,12 @@ describe("team membership across a restart", () => {
     const [lead, impl] = restored.panes;
     expect(lead.team).toEqual({ teamId: "team-1", role: "lead" });
     expect(impl.team).toEqual({ teamId: "team-1", role: "impl-1" });
-    expect(restored.teams).toEqual([{ id: "team-1", name: "api" }]);
+    expect(restored.teams).toEqual([{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/r" } }]);
   });
 
   it("writes the team as an object and the membership by id — the v11 shape", () => {
     const json = serializeDeck(teamState);
-    expect(json).toContain('"teams":[{"id":"team-1","name":"api"}]');
+    expect(json).toContain(`"teams":[${API}]`);
     expect(json).toContain('"team":{"teamId":"team-1","role":"lead"}');
     expect(json.match(/"team"/g)).toHaveLength(2);
     // Round-trips byte for byte: the reader's field order is the writer's.
@@ -444,17 +446,11 @@ describe("team membership across a restart", () => {
   });
 
   it("carries a team's unknown keys through a save, and quarantines a duplicate id", () => {
-    const json = serializeDeck(teamState).replace(
-      '{"id":"team-1","name":"api"}',
-      '{"id":"team-1","name":"api","future":true}',
-    );
+    const json = serializeDeck(teamState).replace(API, '{"id":"team-1","name":"api","cwd":"/r","future":true}');
     const restored = okDeck(json).state;
     expect(restored.workspaces[0].teams?.[0].extras).toEqual({ future: true });
     expect(serializeDeck(restored)).toContain('"future":true');
-    const doubled = serializeDeck(teamState).replace(
-      '"teams":[{"id":"team-1","name":"api"}]',
-      '"teams":[{"id":"team-1","name":"api"},{"id":"team-1","name":"web"}]',
-    );
+    const doubled = serializeDeck(teamState).replace(`"teams":[${API}]`, `"teams":[${API},{"id":"team-1","name":"web","cwd":"/r"}]`);
     expect(hydrateDeck(doubled).kind).toBe("corrupt");
   });
 
@@ -464,7 +460,7 @@ describe("team membership across a restart", () => {
     const deck = { ...teamState, workspaces: [ws, twin] };
     expect(hydrateDeck(serializeDeck(deck)).kind).toBe("corrupt");
     // The same deck with the twin's team re-keyed is a deck like any other.
-    const fine = { ...deck, workspaces: [ws, { ...twin, teams: [{ id: "team-2", name: "api" }] }] };
+    const fine = { ...deck, workspaces: [ws, { ...twin, teams: [{ id: "team-2", name: "api", location: { kind: "attached" as const, cwd: "/s" } }] }] };
     expect(hydrateDeck(serializeDeck(fine)).kind).not.toBe("corrupt");
   });
 
@@ -485,8 +481,8 @@ describe("team membership across a restart", () => {
           ...teamState.workspaces[0],
           panes: [...roster("team-1", 1, 16), ...roster("team-2", 17, 16)],
           teams: [
-            { id: "team-1", name: "api" },
-            { id: "team-2", name: "web" },
+            { id: "team-1", name: "api", location: { kind: "attached", cwd: "/r" } },
+            { id: "team-2", name: "web", location: { kind: "attached", cwd: "/r/.wt/web" } },
           ],
         },
       ],
@@ -512,7 +508,7 @@ describe("team membership across a restart", () => {
         {
           ...teamState.workspaces[0],
           id: "ws-2",
-          teams: [{ id: "team-2", name: "web" }],
+          teams: [{ id: "team-2", name: "web", location: { kind: "attached", cwd: "/r/.wt/web" } }],
           panes: [{ id: "pane-9", agentType: "claude", team: { teamId: "team-2", role: "lead" } }],
         },
       ],
@@ -570,66 +566,33 @@ describe("team membership across a restart", () => {
     // gone from the file rather than kept as a second spelling. A team whose
     // name is only space has no name, and is no team: the file quarantines.
     const json = serializeDeck(teamState)
-      .replace('{"id":"team-1","name":"api"}', '{"id":"team-1","name":" api "}')
+      .replace(API, '{"id":"team-1","name":" api ","cwd":"/r"}')
       .replace('{"teamId":"team-1","role":"lead"}', '{"teamId":"team-1","role":" lead "}');
     const restored = okDeck(json).state;
     expect(restored.workspaces[0].panes[0].team).toEqual({ teamId: "team-1", role: "lead" });
-    expect(restored.workspaces[0].teams).toEqual([{ id: "team-1", name: "api" }]);
-    expect(serializeDeck(restored)).toContain('{"id":"team-1","name":"api"}');
+    expect(restored.workspaces[0].teams).toEqual([{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/r" } }]);
+    expect(serializeDeck(restored)).toContain(API);
     expect(serializeDeck(restored)).toContain('{"teamId":"team-1","role":"lead"}');
-    const nameless = serializeDeck(teamState).replace(
-      '{"id":"team-1","name":"api"}',
-      '{"id":"team-1","name":"  "}',
-    );
+    const nameless = serializeDeck(teamState).replace(API, '{"id":"team-1","name":"  ","cwd":"/r"}');
     expect(hydrateDeck(nameless).kind).toBe("corrupt");
   });
 
-  it("climbs from a v10 file: the directory's agents become its team, and nothing carries a placement of its own", () => {
-    // The document a v10 build wrote, verbatim: a named team in the root
-    // beside an agent on no team, and a solo agent in a worktree of its own.
-    const v10 = JSON.stringify({
-      version: 10,
-      minVersion: 1,
-      activeId: "ws-1",
-      focusByWs: {},
-      selectByWs: {},
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "a",
-          cwd: "/r",
-          worktreeBaseDir: null,
-          panes: [
-            { id: "pane-1", agentType: "claude", branch: "main", team: { name: "api", role: "lead" } },
-            { id: "pane-2", agentType: "claude", team: { name: " API ", role: "impl-1" } },
-            { id: "pane-3", agentType: "claude" },
-            { id: "pane-4", agentType: "codex", cwd: "/r/.wt/kd-4", branch: "kd/4", name: "docs" },
-          ],
-        },
-      ],
-    });
-    const deck = okDeck(v10);
-    const restored = deck.state.workspaces[0];
-    expect(restored.teams).toEqual([
-      { id: "team-1", name: "api", location: { kind: "attached", cwd: "/r", branch: "main" } },
-      { id: "team-2", name: "docs", location: { kind: "attached", cwd: "/r/.wt/kd-4", branch: "kd/4" } },
-    ]);
-    expect(restored.panes.map((pane) => pane.team)).toEqual([
-      { teamId: "team-1", role: "lead" },
-      { teamId: "team-1", role: "impl-1" },
-      { teamId: "team-1", role: "impl-2" },
-      { teamId: "team-2", role: "lead" },
-    ]);
-    // The placement lives on the team now: the formula answers through it.
-    expect(restored.panes.every((pane) => pane.location === undefined)).toBe(true);
-    expect(paneExecutionCwd(restored, restored.panes[3])).toBe("/r/.wt/kd-4");
-    expect(deck.notices).toEqual([]);
-    const saved = JSON.parse(serializeDeck(deck.state));
-    expect(saved.version).toBe(DECK_STATE_VERSION);
-    expect(saved.minVersion).toBe(15);
+  it("takes a team with no directory and no create as damage — every team is born with one", () => {
+    for (const placeless of [
+      '{"id":"team-1","name":"api"}',
+      // A branch alone names no directory.
+      '{"id":"team-1","name":"api","branch":"kd/1"}',
+    ]) {
+      expect(hydrateDeck(serializeDeck(teamState).replace(API, placeless)).kind, placeless).toBe("corrupt");
+    }
+    // A create in flight is a placement: it comes back as it was.
+    const creating = '{"id":"team-1","name":"api","provisioning":{"repo":"/r","path":"/r/.wt/1","index":1}}';
+    expect(hydrateDeck(serializeDeck(teamState).replace(API, creating)).kind).toBe("ok");
   });
 
-  it("surfaces what the ladder did as notices, and never writes them back", () => {
+  it("turns away a v10 file — older than this build reads — rather than climbing it", () => {
+    // The document a v10 build wrote, verbatim: membership by name, the
+    // directory on each pane. Every deck since 0.22.0 is v11 or later.
     const v10 = JSON.stringify({
       version: 10,
       minVersion: 1,
@@ -642,19 +605,30 @@ describe("team membership across a restart", () => {
           name: "a",
           cwd: "/r",
           worktreeBaseDir: null,
-          panes: [
-            { id: "pane-1", cwd: "/r/.wt/1", team: { name: "api", role: "lead" } },
-            { id: "pane-2", cwd: "/r/.wt/2", team: { name: "api", role: "impl-1" } },
-          ],
+          panes: [{ id: "pane-1", agentType: "claude", branch: "main", team: { name: "api", role: "lead" } }],
         },
       ],
     });
-    const deck = okDeck(v10);
-    expect(deck.notices).toHaveLength(1);
-    expect(deck.notices[0]).toContain("dissolved");
-    const saved = serializeDeck(deck.state, deck.docExtras);
-    expect(saved).not.toContain("migrationNotices");
-    expect(okDeck(saved).notices).toEqual([]);
+    expect(hydrateDeck(v10)).toEqual({ kind: "tooOld", version: 10 });
+    // The oldest it reads comes back like any other.
+    const v11 = JSON.stringify({
+      version: 11,
+      minVersion: 11,
+      activeId: "ws-1",
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "a",
+          cwd: "/r",
+          worktreeBaseDir: null,
+          teams: [{ id: "team-1", name: "api", cwd: "/r", branch: "main" }],
+          panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+        },
+      ],
+    });
+    const saved = JSON.parse(serializeDeck(okDeck(v11).state));
+    expect(saved.version).toBe(DECK_STATE_VERSION);
+    expect(saved.minVersion).toBe(15);
   });
 });
 
@@ -711,15 +685,14 @@ describe("hydrateDeck — unusable input", () => {
     expect(
       hydrateDeck(JSON.stringify({ version: 99, workspaces: [] })).kind,
     ).toBe("incompatible");
-    expect(hydrateDeck(JSON.stringify({ version: 1 })).kind).toBe("corrupt");
+    expect(hydrateDeck(JSON.stringify({ version: DECK_STATE_VERSION, minVersion: 15 })).kind).toBe("corrupt");
     // A workspace without a cwd is unusable — quarantine the whole file.
     expect(
       hydrateDeck(
         JSON.stringify({
-          version: 1,
+          version: DECK_STATE_VERSION,
+          minVersion: 15,
           activeId: "",
-          focusByWs: {},
-          selectByWs: {},
           workspaces: [{ id: "ws-1", name: "x", panes: [] }],
         }),
       ).kind,
@@ -730,16 +703,19 @@ describe("hydrateDeck — unusable input", () => {
     // paneGrid throws past MAX_PANES and there is no error boundary: a
     // hand-edited oversized deck would otherwise blank the app on EVERY
     // launch. Unusable → quarantine, like any malformed shape.
-    const panes = Array.from({ length: 17 }, (_, i) => ({ id: `pane-${i + 1}` }));
+    const panes = Array.from({ length: 17 }, (_, i) => ({
+      id: `pane-${i + 1}`,
+      agentType: "claude",
+      team: { teamId: "team-1", role: `r${i + 1}` },
+    }));
     expect(
       hydrateDeck(
         JSON.stringify({
-          version: 1,
+          version: DECK_STATE_VERSION,
+          minVersion: 15,
           activeId: "ws-1",
-          focusByWs: {},
-          selectByWs: {},
           workspaces: [
-            { id: "ws-1", name: "x", cwd: "/x", worktreeBaseDir: null, panes },
+            { id: "ws-1", name: "x", cwd: "/x", worktreeBaseDir: null, teams: [{ id: "team-1", name: "x", cwd: "/x" }], panes },
           ],
         }),
       ).kind,
@@ -750,10 +726,9 @@ describe("hydrateDeck — unusable input", () => {
     expect(
       hydrateDeck(
         JSON.stringify({
-          version: 1,
+          version: DECK_STATE_VERSION,
+          minVersion: 15,
           activeId: "ws-1",
-          focusByWs: {},
-          selectByWs: {},
           workspaces: [
             {
               id: "ws-1",
@@ -779,32 +754,17 @@ describe("hydrateDeck — unusable input", () => {
     // The id set is open (any string restores) — this pins the three
     // built-in ids' round-trip explicitly all the same.
     for (const id of ["claude", "opencode", "codex"]) {
-      const restored = okDeck(
-        JSON.stringify({
-          version: 1,
-          activeId: "ws-1",
-          focusByWs: {},
-          selectByWs: {},
-          workspaces: [
-            {
-              id: "ws-1",
-              name: "x",
-              cwd: "/x",
-              worktreeBaseDir: null,
-              panes: [{ id: "pane-1", agentType: id }],
-            },
-          ],
-        }),
-      );
+      const restored = okDeck(deckOf(DECK_STATE_VERSION, [{ id: "pane-1", agentType: id }]));
       expect(restored.state.workspaces[0].panes[0].agentType).toBe(id);
     }
   });
 
   /** A document of `version` whose panes sit on its root team, as every
    * build from v11 on wrote them. */
-  const deckOf = (version: number, panes: Record<string, unknown>[]) =>
-    JSON.stringify({
+  function deckOf(version: number, panes: Record<string, unknown>[]): string {
+    return JSON.stringify({
       version,
+      minVersion: 11,
       activeId: "ws-1",
       workspaces: [
         {
@@ -817,6 +777,7 @@ describe("hydrateDeck — unusable input", () => {
         },
       ],
     });
+  }
 
   it("restores a pane an older build wrote without an agent as the one it meant", () => {
     const restored = okDeck(deckOf(13, [{ id: "pane-1" }]));
@@ -843,8 +804,11 @@ describe("hydrateDeck — unusable input", () => {
 });
 
 describe("hydrateDeck — tolerated degradations", () => {
+  // A v11 document: its top-level view maps move inside the workspace on
+  // the way in (v12), and are then read against what the workspace holds.
   const json = JSON.stringify({
-    version: 1,
+    version: 11,
+    minVersion: 11,
     activeId: "ws-gone",
     focusByWs: { "ws-1": "pane-gone", "ws-gone": "pane-1" },
     selectByWs: { "ws-1": "pane-1" },
@@ -857,7 +821,8 @@ describe("hydrateDeck — tolerated degradations", () => {
         name: "x",
         cwd: "/x",
         worktreeBaseDir: null,
-        panes: [{ id: "pane-1", agentType: "some-future-agent" }],
+        teams: [{ id: "team-r", name: "x", cwd: "/x" }],
+        panes: [{ id: "pane-1", agentType: "some-future-agent", team: { teamId: "team-r", role: "lead" } }],
       },
     ],
   });
@@ -888,7 +853,8 @@ describe("hydrateDeck — tolerated degradations", () => {
     // as soon as a second pane is added.
     const stale = okDeck(
       JSON.stringify({
-        version: 1,
+        version: 11,
+        minVersion: 11,
         activeId: "ws-1",
         focusByWs: { "ws-1": "pane-1" },
         selectByWs: {},
@@ -898,7 +864,8 @@ describe("hydrateDeck — tolerated degradations", () => {
             name: "x",
             cwd: "/x",
             worktreeBaseDir: null,
-            panes: [{ id: "pane-1" }],
+            teams: [{ id: "team-r", name: "x", cwd: "/x" }],
+            panes: [{ id: "pane-1", team: { teamId: "team-r", role: "lead" } }],
           },
         ],
       }),
@@ -1140,27 +1107,22 @@ describe("provisioning panes across a restart", () => {
     expect(restored.teams?.[0].location).toEqual({ kind: "attached", cwd: "/wt/fork-1", branch: "fork/z" });
   });
 
-  it("degrades a malformed intent to a team with no directory instead of rejecting the deck", () => {
+  it("takes a team whose only placement is a malformed intent as damage — it would run nowhere", () => {
     const doc = JSON.parse(serializeDeck(provisioningState));
     doc.workspaces[0].teams[0].provisioning = { repo: 42 };
-    const restored = okDeck(JSON.stringify(doc)).state.workspaces[0];
-    expect(restored.teams?.[0].location).toBeUndefined();
-    expect(restored.panes[0].idle).toEqual({ reason: "waking", origin: "restore" });
+    expect(hydrateDeck(JSON.stringify(doc)).kind).toBe("corrupt");
   });
 
   it("does not read a directory written on a PANE — the directory is the team's", () => {
-    // A document from before the team owned the directory, or a hand edit:
-    // the fields are dropped on read, not carried as extras, and the pane
-    // runs where its team runs.
+    // No deck this build reads puts a directory on a pane (v11 moved it onto
+    // the team): such a field is a key this build does not know, kept
+    // verbatim like any other, and the pane runs where its team runs.
     const doc = JSON.parse(serializeDeck(state));
     doc.workspaces[0].panes[0].cwd = "/stale/dir";
-    doc.workspaces[0].panes[0].branch = "stale";
-    doc.workspaces[0].panes[0].provisioning = { repo: "/repo", path: "/stale", index: 9 };
     const restored = okDeck(JSON.stringify(doc)).state.workspaces[0];
     expect(restored.panes[0].location).toBeUndefined();
-    expect(restored.panes[0].extras).toBeUndefined();
+    expect(restored.panes[0].extras).toEqual({ cwd: "/stale/dir" });
     expect(paneExecutionCwd(restored, restored.panes[0])).toBe("/repo/wt-3");
-    expect(serializeDeck({ ...state, workspaces: [restored] })).not.toContain("/stale");
   });
 });
 
@@ -1215,151 +1177,9 @@ describe("workspace plugin slots round-trip", () => {
     expect(restored.state.workspaces[0].plugins).toBeUndefined();
     expect(restored.state.workspaces[0].panes[0].id).toBe("pane-1");
   });
-
-  it("a v3 deck (pre plugin slots) loads cleanly through the ladder", () => {
-    const v3 = {
-      version: 3,
-      minVersion: 1,
-      activeId: "ws-1",
-      focusByWs: {},
-      selectByWs: {},
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "x",
-          cwd: "/x",
-          worktreeBaseDir: null,
-          panes: [{ id: "pane-1" }],
-        },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(v3));
-    expect(restored.state.workspaces[0].plugins).toBeUndefined();
-  });
 });
 
-describe("deck v5 — Workspace.run retirement", () => {
-  const v4WithRun = {
-    version: 4,
-    minVersion: 1,
-    activeId: "ws-1",
-    focusByWs: {},
-    selectByWs: {},
-    workspaces: [
-      {
-        id: "ws-1",
-        name: "app",
-        cwd: "/repo",
-        worktreeBaseDir: null,
-        run: {
-          setup: "pnpm i",
-          presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }],
-        },
-        panes: [{ id: "pane-1" }],
-      },
-    ],
-  };
-
-  it("migrates run.setup onto the workspace and run.presets into the run plugin's slot, dropping run", () => {
-    const restored = okDeck(JSON.stringify(v4WithRun));
-    const ws = restored.state.workspaces[0];
-    // `setup` is a RETIRED key now: the migration still lifts it out of `run`,
-    // and it lands in `extras` because no build field claims it any more.
-    expect(ws.extras?.setup).toBe("pnpm i");
-    expect(ws.plugins).toEqual({
-      "keepdeck.run": { presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }] },
-    });
-    expect("run" in ws).toBe(false);
-  });
-
-  it("run stays gone after a save round-trip", () => {
-    const restored = okDeck(JSON.stringify(v4WithRun));
-    const saved = serializeDeck(restored.state, restored.docExtras);
-    expect(saved).not.toContain('"run"');
-    const again = okDeck(saved);
-    expect(again.state.workspaces[0].extras?.setup).toBe("pnpm i");
-    expect(again.state.workspaces[0].plugins).toEqual({
-      "keepdeck.run": { presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }] },
-    });
-  });
-
-  it("a v4 doc with only setup migrates setup alone, no plugin slot created", () => {
-    const doc = {
-      ...v4WithRun,
-      workspaces: [
-        { ...v4WithRun.workspaces[0], run: { setup: "pnpm i", presets: [] } },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(doc));
-    expect(restored.state.workspaces[0].extras?.setup).toBe("pnpm i");
-    expect(restored.state.workspaces[0].plugins).toBeUndefined();
-    expect("run" in restored.state.workspaces[0]).toBe(false);
-  });
-
-  it("a v4 doc with only presets migrates the plugin slot alone, no setup set", () => {
-    const doc = {
-      ...v4WithRun,
-      workspaces: [
-        {
-          ...v4WithRun.workspaces[0],
-          run: { presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }] },
-        },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(doc));
-    expect(restored.state.workspaces[0].extras?.setup).toBeUndefined();
-    expect(restored.state.workspaces[0].plugins).toEqual({
-      "keepdeck.run": { presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }] },
-    });
-  });
-
-  it("a v4 doc without a run object passes through untouched", () => {
-    const doc = {
-      ...v4WithRun,
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "app",
-          cwd: "/repo",
-          worktreeBaseDir: null,
-          panes: [{ id: "pane-1" }],
-        },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(doc));
-    expect(restored.state.workspaces[0].extras?.setup).toBeUndefined();
-    expect("run" in restored.state.workspaces[0]).toBe(false);
-    expect(restored.state.workspaces[0].plugins).toBeUndefined();
-  });
-
-  it("a v2-era doc (pre-plugins) climbs the whole ladder to v5 cleanly", () => {
-    const v2 = {
-      version: 2,
-      activeId: "ws-1",
-      focusByWs: {},
-      selectByWs: {},
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "app",
-          cwd: "/repo",
-          worktreeBaseDir: null,
-          run: {
-            setup: "pnpm i",
-            presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }],
-          },
-          panes: [{ id: "pane-1" }],
-        },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(v2));
-    expect(restored.state.workspaces[0].extras?.setup).toBe("pnpm i");
-    expect(restored.state.workspaces[0].plugins).toEqual({
-      "keepdeck.run": { presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }] },
-    });
-    expect("run" in restored.state.workspaces[0]).toBe(false);
-  });
-
+describe("a workspace's retired setup command", () => {
   it("a retired setup command rides along untouched, whatever its shape", () => {
     // Nothing runs it any more — the create-time agent batch was its only
     // runner — but it is still the user's file. Unknown to the build, of any
@@ -1420,25 +1240,6 @@ describe("deck v5 — Workspace.run retirement", () => {
     expect(serializeDeck(bareState)).not.toContain('"setup"');
   });
 
-  it("an existing v4 plugins['keepdeck.run'] slot loses to the migrated run.presets", () => {
-    const doc = {
-      ...v4WithRun,
-      workspaces: [
-        {
-          ...v4WithRun.workspaces[0],
-          plugins: {
-            "keepdeck.run": { presets: [{ id: "old", name: "Old", command: "old cmd" }] },
-            other: { kept: true },
-          },
-        },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(doc));
-    expect(restored.state.workspaces[0].plugins).toEqual({
-      other: { kept: true },
-      "keepdeck.run": { presets: [{ id: "run-1", name: "Dev", command: "pnpm dev" }] },
-    });
-  });
 });
 
 describe("schema revisions and the compatibility floor", () => {
@@ -1451,37 +1252,11 @@ describe("schema revisions and the compatibility floor", () => {
     expect(out.minVersion).toBe(15);
   });
 
-  it("a v1 deck (pre run presets) migrates up on load", () => {
-    const v1 = {
-      version: 1,
-      activeId: "ws-1",
-      focusByWs: {},
-      selectByWs: {},
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "x",
-          cwd: "/x",
-          worktreeBaseDir: null,
-          panes: [{ id: "pane-1", agentType: "claude" }],
-        },
-      ],
-    };
-    const restored = okDeck(JSON.stringify(v1));
-    expect(restored.state.workspaces[0].panes[0].idle).toEqual({
-      reason: "waking",
-      origin: "restore",
-    });
-    expect("run" in restored.state.workspaces[0]).toBe(false);
-  });
-
   it("round-trips a NEWER revision's unknown fields at every level", () => {
     const future = {
-      version: 9,
-      minVersion: 1,
+      version: DECK_STATE_VERSION + 1,
+      minVersion: 15,
       activeId: "ws-1",
-      focusByWs: {},
-      selectByWs: {},
       futureDocField: [1, 2],
       workspaces: [
         {
@@ -1490,7 +1265,8 @@ describe("schema revisions and the compatibility floor", () => {
           cwd: "/x",
           worktreeBaseDir: null,
           futureWsField: { a: 1 },
-          panes: [{ id: "pane-1", futurePaneField: "keep me" }],
+          teams: [{ id: "team-r", name: "x", cwd: "/x" }],
+          panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-r", role: "lead" }, futurePaneField: "keep me" }],
         },
       ],
     };

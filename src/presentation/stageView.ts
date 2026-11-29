@@ -94,7 +94,7 @@ export function stageContent(
   if (!team) return { kind: "cards" };
   if (liveCount > 0) return { kind: "grid" };
   const panes = stagePanes(ws, view);
-  if (panes.length === 0 && team.location?.kind === "attached") {
+  if (panes.length === 0 && team.location.kind === "attached") {
     return { kind: "team-sessions", teamId: team.id, cwd: team.location.cwd };
   }
   return { kind: "word", word: emptyGridMessage(panes, view), resume: stageResume(team.id, actsOf(team.id)) };

@@ -20,11 +20,11 @@ const CREATING: Team["location"] = {
 
 /** Two teams in the active workspace: api, ready on its own worktree with a
  * lead on it, and docs, wherever a case puts it. */
-const teamed = (docs?: Team["location"]): Workspace =>
+const teamed = (docs: Team["location"] = { kind: "attached", cwd: "/wt/docs" }): Workspace =>
   workspace({
     teams: [
       { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } },
-      { id: "team-2", name: "docs", ...(docs && { location: docs }) },
+      { id: "team-2", name: "docs", location: docs },
     ],
     panes: [{ id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
   });

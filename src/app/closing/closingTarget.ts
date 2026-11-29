@@ -88,7 +88,7 @@ export function paneFactsOf(
 ): ClosingPaneFacts {
   const placed = ws && pane;
   return {
-    provisioning: !!placed && teamOfPane(ws, pane).location?.kind === "provisioning",
+    provisioning: !!placed && teamOfPane(ws, pane).location.kind === "provisioning",
     rising: !!pane && paneWakesAutomatically(pane),
     stopped: !!pane && idleReadsAsStopped(pane.idle, blocked),
     canSuspend: !!placed && paneSuspendBlock(ws, pane, blocked) === null,

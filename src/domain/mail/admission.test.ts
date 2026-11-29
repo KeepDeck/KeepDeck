@@ -16,7 +16,7 @@ const workspace = (panes: Pane[]): Workspace => ({
   cwd: "/repo",
   worktreeBaseDir: null,
   panes,
-  teams: [{ id: "team-1", name: "api" }],
+  teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }],
 });
 
 describe("admitRole", () => {

@@ -226,7 +226,7 @@ export function setup(workspaces: Workspace[]) {
   const teamsIn = vi.fn(async (path: string) =>
     workspaces.flatMap((ws) =>
       (ws.teams ?? [])
-        .filter((candidate) => candidate.location?.kind === "attached" && sameDirectory(candidate.location.cwd, path))
+        .filter((candidate) => candidate.location.kind === "attached" && sameDirectory(candidate.location.cwd, path))
         .map((candidate) => candidate.id),
     ),
   );

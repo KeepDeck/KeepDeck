@@ -17,7 +17,10 @@ pub fn deck() -> DeckFacts {
         archived: false,
         archiving: false,
         repo: None,
-        teams: teams.iter().map(|team| TeamFacts { id: TeamId((*team).into()), at: TeamAtFacts::Unplaced }).collect(),
+        teams: teams
+            .iter()
+            .map(|team| TeamFacts { id: TeamId((*team).into()), at: TeamAtFacts::Attached { cwd: Dir::new(&format!("/{id}/{team}")), branch: None } })
+            .collect(),
         panes: vec![],
     };
     DeckFacts { workspaces: vec![workspace("ws-a", &["team-1", "team-2"]), workspace("ws-b", &["team-x"])] }
