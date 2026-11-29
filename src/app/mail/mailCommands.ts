@@ -31,7 +31,6 @@ import type { WriteSource } from "../../domain/lifecycle";
 import {
   SENDABLE_KINDS,
   WHEN_MAIL_LANDS,
-  headAddress,
   isMessageId,
   kindGuidance,
   resolveMailRecipient,
@@ -43,8 +42,8 @@ import {
   type Mail,
   type MailCaller,
   type MailSender,
-  type SendRefusal,
 } from "../../domain/mail";
+import { sendRefusalWords } from "../../presentation/mailWords";
 import { reassignRefusalWords } from "../../presentation/rosterWords";
 import type { DeckOwner } from "../lifecycle/deckCommands";
 import type { MailManager } from "./mailManager";
@@ -259,7 +258,7 @@ export function registerMailCommands(
           kind,
           body,
         });
-        if (!result.ok) throw new Error(refusalText(result.refusal));
+        if (!result.ok) throw new Error(sendRefusalWords(result.refusal));
         // Said in a word rather than a boolean. Shown `delivered: false`, a
         // lead read it as failure and re-sent, while three perfectly good
         // messages sat in the queue. `queued` is every send's outcome — the
@@ -491,23 +490,3 @@ export function unreachableText(to: string, why: AgentDown): string {
   return `not sent: ${to} ${state}, so its agent is not running and would not read it — ${remedy}, or write to somebody else`;
 }
 
-/** Why the deck would not take a message, said to the agent that tried.
- * Prose lives here rather than in the domain, the same split
- * `resumeRefusalText` draws. */
-function refusalText(refusal: SendRefusal): string {
-  switch (refusal.kind) {
-    case "self-addressed":
-      return "a pane cannot send mail to itself";
-    case "not-yours-to-assign":
-      // The honest next step differs by where the sender stands: a working
-      // role has a lead to ask, a peer's team has nobody who assigns at all.
-      switch (refusal.sender) {
-        case "peer":
-          return "this team is flat: nobody assigns work here — say it as a question or a note";
-        case "unknown":
-          return "your role is not one this deck knows any more, so no work is handed out from it — send a question or a note instead, and ask your user to give you a role";
-        case "reports":
-          return `only ${headAddress()} hands out work on a team — send a question or a note instead, or ask ${headAddress()} to assign it`;
-      }
-  }
-}

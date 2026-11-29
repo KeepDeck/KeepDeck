@@ -10,6 +10,7 @@ import { renameTeam, settleRoster, type AgentDown, type AgentReach, type Pane, t
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { WHEN_MAIL_LANDS } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
+import { sendRefusalWords } from "../../presentation/mailWords";
 import { registerMailCommands, unreachableText } from "./mailCommands";
 import { createMailManager } from "./mailManager";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -298,6 +299,8 @@ describe("mail.send", () => {
   });
 
   it("says why a task was not sent by where its sender stands: under the head, on a flat team, or in a role the deck lost", async () => {
+    // Which reason reaches the sender is the gate's and this command's; the
+    // sentence for each is presentation's, pinned there.
     const { registry, workspaces, mail } = setup(true);
     /** A task from pane-1, holding `sender`, to pane-2 on its team. */
     const refused = async (sender: { role: string; roleId?: string }, to: string) => {
@@ -306,11 +309,10 @@ describe("mail.send", () => {
       expect(mail.waiting("pane-2")).toBe(0);
       return result.ok ? null : result.error.message;
     };
-    expect(await refused({ role: "impl-1" }, "lead")).toBe("only lead hands out work on a team — send a question or a note instead, or ask lead to assign it");
-    expect(await refused({ role: "peer-1" }, "peer-2")).toBe("this team is flat: nobody assigns work here — say it as a question or a note");
-    expect(await refused({ role: "lead", roleId: "gone" }, "impl-1")).toBe(
-      "your role is not one this deck knows any more, so no work is handed out from it — send a question or a note instead, and ask your user to give you a role",
-    );
+    const said = (sender: "reports" | "peer" | "unknown") => sendRefusalWords({ kind: "not-yours-to-assign", sender });
+    expect(await refused({ role: "impl-1" }, "lead")).toBe(said("reports"));
+    expect(await refused({ role: "peer-1" }, "peer-2")).toBe(said("peer"));
+    expect(await refused({ role: "lead", roleId: "gone" }, "impl-1")).toBe(said("unknown"));
   });
 });
 
