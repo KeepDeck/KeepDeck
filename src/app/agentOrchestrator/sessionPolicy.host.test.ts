@@ -250,7 +250,7 @@ describe("how an agent comes up, on the host", () => {
     // as impl-2 there.
     expect((await d.runtime.orchestrator.startFresh(ws.id, impl)).kind).toBe("accepted");
     await host().until("on the root's team", () => d.pane(impl).team.teamId === root, 15_000);
-    expect(d.pane(impl).team).toEqual({ teamId: root, role: "impl-2" });
+    expect(d.pane(impl).team).toEqual({ teamId: root, role: "impl-2", roleId: null });
     // A lead cannot join a team that has one: it stays where it is, and its
     // card says why.
     const own = d.pane(lead).team;
@@ -264,7 +264,7 @@ describe("how an agent comes up, on the host", () => {
     // Then under the role the person picks.
     expect((await d.runtime.orchestrator.startFresh(ws.id, lead, "reviewer-1")).kind).toBe("accepted");
     await host().until("on the root's team, as picked", () => d.pane(lead).team.teamId === root, 15_000);
-    expect(d.pane(lead).team).toEqual({ teamId: root, role: "reviewer-1" });
+    expect(d.pane(lead).team).toEqual({ teamId: root, role: "reviewer-1", roleId: null });
   });
 
   describe("an agent whose plugin cannot resume", () => {

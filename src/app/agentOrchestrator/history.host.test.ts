@@ -60,7 +60,7 @@ describe("a recorded conversation continued, on the host", () => {
         member: { agentType: STUB_AGENT, role: "reviewer-1", session: { id: "s-1" } },
       });
       expect(await d.upAndBound(pane)).toBe("s-1");
-      expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1" });
+      expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1", roleId: null });
       expect(d.launches(pane)).toEqual([{ pane, args: expect.arrayContaining(["--resume", "s-1"]), cwd: host().work }]);
       const plan = d.stub.plans.find((asked) => asked.hook === "resume");
       expect(plan?.input).toMatchObject({ paneId: pane, cwd: host().work });
@@ -191,7 +191,7 @@ describe("a recorded conversation continued, on the host", () => {
       const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, record(), { kind: "dir", cwd: target }, { role: "reviewer-1", yolo: true }));
       expect(continued(d).landing).toEqual({ kind: "team", team });
       await d.upAndBound(pane);
-      expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1" });
+      expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1", roleId: null });
       expect(d.pane(pane).yolo).toBe(true);
       expect(d.stub.plans.find((asked) => asked.hook === "fork")?.input).toMatchObject({ yolo: true });
     });

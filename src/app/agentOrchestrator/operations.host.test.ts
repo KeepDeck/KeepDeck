@@ -200,7 +200,7 @@ describe("an agent's operations on the host", () => {
     const conversation = await d.upAndBound(fork);
     expect(conversation).not.toBe(session);
     expect(lastArgs(d, fork)).toEqual(expect.arrayContaining(["--fork", session]));
-    expect(d.pane(fork).team).toEqual({ teamId, role: "impl-1" });
+    expect(d.pane(fork).team).toEqual({ teamId, role: "impl-1", roleId: null });
     // The agent it was copied from runs on, in its own conversation.
     expect(d.slot(paneId)).toBe("live");
     expect(d.pane(paneId).session?.id).toBe(session);
