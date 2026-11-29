@@ -36,9 +36,9 @@ vi.mock("../../ipc/roles", () => rolesIpc);
 import { initRoleCatalog } from "../../app/testing";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { NEW_ROLE_LABEL_HINT } from "../../presentation/roleCatalogWords";
-import { BUILT_IN_GRANTS_HINT, GRANTS_HINT } from "../../presentation/roleGrantsView";
+import { BUILT_IN_GRANTS_HINT, GRANTS_HINT, grantsView } from "../../presentation/roleGrantsView";
 import { PLACE_FIXED_HINT, STANDING_WORDS } from "../../presentation/rolePlaceView";
-import { roleEditorView } from "../../presentation/teamRolesView";
+import { FRESH_DRAFT, roleEditorView } from "../../presentation/teamRolesView";
 import { TeamRolesSection } from "./TeamRolesSection";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
@@ -250,22 +250,43 @@ describe("TeamRolesSection", () => {
     expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", shape: { place: { kind: "implements", pseudonym: "lead" }, grants: ["assignWork"] } }));
   });
 
-  it("changes a role of one's own powers on an edit, and shows a built-in's without letting them change", async () => {
+  /** The powers ticked in the open editor, by their words, in box order. */
+  const ticked = () => [...document.querySelectorAll<HTMLLabelElement>(".roles__grant")].filter((label) => label.querySelector("input")?.checked).map((label) => label.textContent);
+  const grantBox = (label: string) =>
+    present([...document.querySelectorAll<HTMLLabelElement>(".roles__grant")].find((candidate) => candidate.textContent === label)?.querySelector("input"), `the box "${label}"`);
+
+  it("changes a role of one's own powers on an edit, the rest kept, and shows a built-in's without letting them change", async () => {
     const pm: Role = { ...own("pm", "PM"), grants: ["manageBoard"] };
     await mount(withOwn(pm));
     await click(row("PM"));
-    const ticked = () => [...document.querySelectorAll<HTMLLabelElement>(".roles__grant")].filter((label) => label.querySelector("input")?.checked).map((label) => label.textContent);
     expect(ticked()).toEqual(["Runs the team's board"]);
-    const board = present([...document.querySelectorAll<HTMLLabelElement>(".roles__grant")].find((label) => label.textContent === "Runs the team's board")?.querySelector("input"), "the board's box");
-    await click(board);
+    // A tick keeps what the role already grants.
+    await click(grantBox("Hands out work as mail tasks"));
     await click(button("Save"));
-    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: [] }));
+    expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: ["assignWork", "manageBoard"] }));
+
+    await click(row("PM"));
+    await click(grantBox("Runs the team's board"));
+    await click(button("Save"));
+    expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: [] }));
 
     await click(row("Lead"));
     const boxes = [...document.querySelectorAll<HTMLInputElement>(".roles__grant input")];
     expect(boxes.every((input) => input.disabled)).toBe(true);
-    expect(ticked()).toHaveLength(present(shipped.roles.find((candidate) => candidate.id === "lead"), "the lead").grants.length);
+    const leadGrants = present(shipped.roles.find((candidate) => candidate.id === "lead"), "the lead").grants;
+    expect(ticked()).toEqual(grantsView(FRESH_DRAFT, null).rows.filter((candidate) => leadGrants.includes(candidate.power)).map((candidate) => candidate.label));
     expect(document.body.textContent).toContain(BUILT_IN_GRANTS_HINT);
+  });
+
+  it("lets a catalog that moved re-seed an untouched editor's powers, as its texts", async () => {
+    const pm: Role = { ...own("pm", "PM"), grants: ["manageBoard"] };
+    await mount(withOwn(pm));
+    await click(row("PM"));
+    // Granted one more underneath — another surface, a file edited by hand.
+    await tell(withOwn({ ...pm, grants: ["assignWork", "manageBoard"] }));
+    expect(ticked()).toEqual(["Hands out work as mail tasks", "Runs the team's board"]);
+    await click(button("Save"));
+    expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: ["assignWork", "manageBoard"] }));
   });
 
   it("says a refusal in the catalog's words and keeps the editor open", async () => {

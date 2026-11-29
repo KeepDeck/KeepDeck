@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useRoleCatalog, useRoleCatalogWrite, useRolePreview } from "../../app/useRoleCatalog";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { NEW_ROLE_LABEL_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
-import { BUILT_IN_GRANTS_HINT, GRANTS_HINT, grantRows, withGrant } from "../../presentation/roleGrantsView";
+import { grantsView } from "../../presentation/roleGrantsView";
 import { offersSeveral, PLACE_FIXED_HINT, pickPlace, placeOptions, placeValue, previewWords, withSeveral } from "../../presentation/rolePlaceView";
 import { draftOf, FRESH_DRAFT, ROLE_FORM_WORDS, roleChangeOf, roleEditorView, teamRolesView, type RoleDraft, type RoleSelection } from "../../presentation/teamRolesView";
 
@@ -67,6 +67,7 @@ export function TeamRolesSection() {
   const creating = selected?.kind === "create";
   const places = placeOptions(catalog);
   const previewLine = creating ? previewWords(preview) : null;
+  const grants = draft === null ? null : grantsView(draft, selectedRole);
 
   /** Ask `change` of the catalog; the answer's words, if it was not done. */
   const ask = async (change: Parameters<typeof roleWrite.change>[0]): Promise<string | null> => {
@@ -216,21 +217,20 @@ export function TeamRolesSection() {
               {!creating && <span className="settings__hint">{PLACE_FIXED_HINT}</span>}
             </>
           )}
-          <span className="form__label">{ROLE_FORM_WORDS.grants}</span>
-          <div className="roles__grants">
-            {grantRows(draft.grants ?? selectedRole?.grants ?? [], draft.grants !== null).map((row) => (
-              <label key={row.power} className="roles__grant">
-                <input
-                  type="checkbox"
-                  checked={row.ticked}
-                  disabled={!row.editable}
-                  onChange={(e) => edit({ grants: withGrant(draft.grants ?? [], row.power, e.target.checked) })}
-                />
-                {row.label}
-              </label>
-            ))}
-          </div>
-          <span className="settings__hint">{draft.grants === null ? BUILT_IN_GRANTS_HINT : GRANTS_HINT}</span>
+          {grants && (
+            <>
+              <span className="form__label">{ROLE_FORM_WORDS.grants}</span>
+              <div className="roles__grants">
+                {grants.rows.map((row) => (
+                  <label key={row.power} className="roles__grant">
+                    <input type="checkbox" checked={row.ticked} disabled={row.flipped === null} onChange={() => edit({ grants: row.flipped })} />
+                    {row.label}
+                  </label>
+                ))}
+              </div>
+              <span className="settings__hint">{grants.hint}</span>
+            </>
+          )}
           <div className="form__actions roles__actions">
             {selected.kind === "edit" && editor.removal && (
               <button
