@@ -107,6 +107,13 @@ fn a_task_whole_shows_its_thread_only_while_it_is_open_and_never_its_uid() {
     assert_eq!(full(&b, b.find("task-1").unwrap()).progress, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
 }
 
+/// The word an agent writes for nobody is the one a list's holder of nobody
+/// goes by on the wire: the page maps the one onto the other.
+#[test]
+fn the_pool_is_named_by_one_word() {
+    assert_eq!(serde_json::from_value::<Holder>(serde_json::json!({ "kind": crate::domain::model::POOL })).unwrap(), Holder::Pool);
+}
+
 #[test]
 fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     let held = Task { assignee: Some("impl-1".into()), priority: TaskPriority::High, labels: vec!["copy-edit".into()], ..task("task-2") };

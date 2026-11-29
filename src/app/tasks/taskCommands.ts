@@ -51,7 +51,7 @@ import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { POOL, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { parseInstant } from "@keepdeck/plugin-api";
 import {
   answered,
@@ -351,7 +351,7 @@ function filtersOf(args: CommandArgs, statuses: readonly TaskStatus[] | undefine
   const parent = parentArg(args);
   return {
     statuses: statuses === undefined ? null : [...statuses],
-    assignee: assignee === undefined ? null : assignee === "pool" ? { kind: "pool" } : { kind: "role", value: assignee },
+    assignee: assignee === undefined ? null : assignee === POOL ? { kind: "pool" } : { kind: "role", value: assignee },
     priority: priorityArg(args) ?? null,
     label: str(args, "label") ?? null,
     kind: kindArg(args) ?? null,
@@ -360,7 +360,7 @@ function filtersOf(args: CommandArgs, statuses: readonly TaskStatus[] | undefine
 }
 
 const FILTER_ARGS = [
-  { name: "assignee", type: "string", description: "Only this role's tasks; \"pool\" for the unassigned" },
+  { name: "assignee", type: "string", description: `Only this role's tasks; "${POOL}" for the unassigned` },
   { name: "priority", type: "string", description: "Only tasks of this priority: high | normal | low" },
   { name: "label", type: "string", description: "Only tasks carrying this label" },
   { name: "kind", type: "string", description: "Only tasks of this kind: task | epic" },
@@ -507,7 +507,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "id", type: "string", required: true, description: "The task id (task-N)" },
       { name: "status", type: "string", description: STATUS_ARG },
-      { name: "assignee", type: "string", description: "A role address on the team; \"pool\" to unassign" },
+      { name: "assignee", type: "string", description: `A role address on the team; "${POOL}" to unassign` },
       { name: "priority", type: "string", description: "high | normal | low" },
       { name: "title", type: "string", description: "A new title" },
       { name: "body", type: "string", description: "A new brief" },
@@ -523,7 +523,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       // whatever order the changes come in.
       const changes: TaskChange[] = [];
       const assignee = str(args, "assignee");
-      if (assignee !== undefined) changes.push({ kind: "assign", assignee: assignee === "pool" ? null : assignee });
+      if (assignee !== undefined) changes.push({ kind: "assign", assignee: assignee === POOL ? null : assignee });
       const priority = priorityArg(args);
       if (priority !== undefined) changes.push({ kind: "priority", to: priority });
       if (typeof args.title === "string") changes.push({ kind: "title", to: args.title });

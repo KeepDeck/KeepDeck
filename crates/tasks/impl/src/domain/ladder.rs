@@ -137,11 +137,12 @@ pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<Task
 #[cfg(test)]
 mod written {
     use super::WORKER_STEPS;
-    use crate::domain::model::{TaskKind, TaskPriority, TaskStatus};
+    use crate::domain::model::{TaskKind, TaskPriority, TaskStatus, POOL};
 
-    /// The statuses and the assignee's own steps, and the kinds and the
-    /// priorities a task may have, written beside the exported types for the
-    /// agents' commands to read and word their arguments by. It is only
+    /// The statuses and the assignee's own steps, the kinds and the
+    /// priorities a task may have, and the word for nobody, written beside
+    /// the exported types for the agents' commands to read and word their
+    /// arguments by. It is only
     /// written when it changed, so the generated folder's drift check
     /// covers it.
     #[test]
@@ -168,6 +169,9 @@ mod written {
             String::new(),
             "/** The assignee's own steps: whoever runs the board's and the person's too. */".to_string(),
             format!("export const WORKER_STEPS: readonly (readonly [TaskStatus, TaskStatus])[] = [{steps}];"),
+            String::new(),
+            "/** The word an agent writes for nobody: the pool, as a list's filter and as an assignee cleared. */".to_string(),
+            format!("export const POOL = {};", serde_json::to_string(POOL).expect("a word")),
             String::new(),
         ]
         .join("\n");

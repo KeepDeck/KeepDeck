@@ -461,6 +461,12 @@ impl TaskRelation {
 /// says "you"; the board keeps this one word.
 pub const USER_NAME: &str = "user";
 
+/// The word an agent writes for nobody: a task held by no member, waiting
+/// for whoever starts it — what a list is filtered by and an assignee is
+/// cleared with. No role may take it as its id, or that role's tasks would
+/// read as nobody's.
+pub const POOL: &str = "pool";
+
 /// Who is acting: the person, from the app, or an agent from its seat on its
 /// team, with whether its role runs the team's board. Built by the app from
 /// what the deck holds and what the role catalog grants — never taken from
