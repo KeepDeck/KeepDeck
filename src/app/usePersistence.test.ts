@@ -502,6 +502,19 @@ describe("usePersistence", () => {
     expect(saved.workspaces[0].panes[0].futurePaneField).toBe("x");
   });
 
+  it("keeps the floor a NEWER deck declared across its saves, whatever this build would write", async () => {
+    // A revision after this one may shut out builds before it for a reason
+    // this build cannot see: its file must not open to them by our save.
+    ipc.loadDeckState.mockResolvedValue(STORED.replace('"version":11,"minVersion":11', '"version":99,"minVersion":16'));
+    await mount();
+    await act(async () => vi.runOnlyPendingTimers());
+    act(() => deck.addAgentPane("ws-1", NEW_AGENT));
+    await act(async () => vi.runOnlyPendingTimers());
+    const saved = JSON.parse(ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0]);
+    expect(saved.workspaces[0].panes).toHaveLength(2);
+    expect(saved.minVersion).toBe(16);
+  });
+
   it("starts empty on first run (no stored state, nothing quarantined)", async () => {
     ipc.loadDeckState.mockResolvedValue(null);
     await mount();

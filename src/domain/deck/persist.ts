@@ -56,6 +56,11 @@ export interface HydratedDeck {
   /** Unknown top-level keys of the stored document (a newer revision's
    * fields) — handed back to `serializeDeck` so saves never strip them. */
   docExtras: Record<string, unknown>;
+  /** The floor a NEWER revision declared for the stored document, one this
+   * build may read — handed back to `serializeDeck` so a save never opens
+   * the file to builds that revision shut out. None for a document of this
+   * revision or older: its floor follows what it holds. */
+  floor: number | null;
 }
 
 /** What the person is told about how the stored deck was read — a code,
@@ -88,13 +93,17 @@ export type HydrateDeckResult =
 export function serializeDeck(
   state: DeckState,
   docExtras: Record<string, unknown> = {},
+  /** The floor a newer revision set the document at — see
+   * [`HydratedDeck.floor`]. */
+  inherited: number | null = null,
 ): string {
+  const floor = namesRoles(state) ? DECK_ROLE_READER : DECK_MIN_READER;
   // Extras spread FIRST at every level, so the keys this build owns always
   // win — a newer revision's fields ride along, never override.
   const persisted: Record<string, unknown> = {
-    version: DECK_STATE_VERSION,
-    minVersion: namesRoles(state) ? DECK_ROLE_READER : DECK_MIN_READER,
     ...docExtras,
+    version: DECK_STATE_VERSION,
+    minVersion: Math.max(floor, inherited ?? floor),
     activeId: state.activeId,
     workspaces: state.workspaces.map((ws) => {
       const view = storedView(state.viewByWs[ws.id]);
@@ -307,8 +316,16 @@ export function hydrateDeck(json: string): HydrateDeckResult {
         journal: emptyJournal,
       },
       docExtras: collectExtras(raw, DOC_KNOWN_KEYS),
+      floor: inheritedFloor(raw),
     },
   };
+}
+
+/** The floor a document of a NEWER revision declared — its own revision
+ * when it declared none — or none for one of this revision or older. */
+function inheritedFloor(raw: Record<string, unknown>): number | null {
+  if (typeof raw.version !== "number" || raw.version <= DECK_STATE_VERSION) return null;
+  return typeof raw.minVersion === "number" ? raw.minVersion : raw.version;
 }
 
 /** The top-level keys this build owns; everything else is a doc extra. */

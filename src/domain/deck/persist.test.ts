@@ -581,6 +581,27 @@ describe("team membership across a restart", () => {
     expect(serializeDeck(teamState)).not.toContain("roleId");
   });
 
+  it("keeps a floor a newer revision declared, and lets a floor of its own follow what the deck holds", () => {
+    const newer = JSON.parse(serializeDeck(teamState));
+    const read = okDeck(JSON.stringify({ ...newer, version: DECK_STATE_VERSION + 1, minVersion: DECK_ROLE_READER }));
+    expect(read.floor).toBe(DECK_ROLE_READER);
+    expect(JSON.parse(serializeDeck(read.state, read.docExtras, read.floor)).minVersion).toBe(DECK_ROLE_READER);
+    // Its own: a v16 file at floor 16 with no role beside an address left
+    // goes back to 15 — the floor said what it held, not a requirement.
+    const own = okDeck(JSON.stringify({ ...newer, minVersion: DECK_ROLE_READER }));
+    expect(own.floor).toBeNull();
+    expect(JSON.parse(serializeDeck(own.state, own.docExtras, own.floor)).minVersion).toBe(DECK_MIN_READER);
+  });
+
+  it("writes the revision and floor it owns over any extra of those names", () => {
+    const chief: DeckState = {
+      ...teamState,
+      workspaces: [{ ...teamState.workspaces[0], panes: [{ ...teamState.workspaces[0].panes[0], team: { teamId: "team-1", role: "lead", roleId: "chief" } }] }],
+    };
+    const written = JSON.parse(serializeDeck(chief, { version: 99, minVersion: 1, kept: true }));
+    expect([written.version, written.minVersion, written.kept]).toEqual([DECK_STATE_VERSION, DECK_ROLE_READER, true]);
+  });
+
   it("takes a role beside an address written as anything but a role's id as damage, and null as none", () => {
     // Nobody can say what such a value named, and read as none the place
     // would sit as the built-in its address spells, with that role's powers.
