@@ -2,7 +2,7 @@
  * The deck's roster as one reading, and what moved between two readings.
  *
  * Membership has ONE writer — the reducer — and many doors: the dialog,
- * `team.add`, `agent.spawn`, a relocation, a roster settled over MCP. Whoever
+ * `team.add`, `team.create`, a relocation, a roster settled over MCP. Whoever
  * has to act on "this pane is now on that team" (the briefing that tells the
  * agent so) reads it HERE, off the deck, instead of being called by each
  * door in turn. A door that forgot to call is exactly how the briefing was

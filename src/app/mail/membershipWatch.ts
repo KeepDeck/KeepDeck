@@ -3,7 +3,7 @@
  * left one, changed role — and naming the panes whose standing that changed.
  *
  * Membership has one writer, the deck, and many doors: the dialog,
- * `team.add`, `agent.spawn`, a relocation, a roster settled over MCP. The
+ * `team.add`, `team.create`, a relocation, a roster settled over MCP. The
  * briefing that tells an agent where it stands used to be called by ONE of
  * those doors, and when that door was rebuilt the call went with it — every
  * team made through the new doors ran unbriefed. Read off the deck, the

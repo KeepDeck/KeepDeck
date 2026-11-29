@@ -485,7 +485,7 @@ function readCapabilities(value: unknown, errors: string[]): Capability[] {
           errors.push(`${at}: commands needs a non-empty "execute" string array`);
         else if (cap.execute.some((p) => !COMMAND_PATTERN.test(p)))
           errors.push(
-            `${at}: commands execute patterns must be dotted ids like "agent.spawn" or namespace wildcards like "agent.*" (a bare "*" is not allowed)`,
+            `${at}: commands execute patterns must be dotted ids like "team.create" or namespace wildcards like "agent.*" (a bare "*" is not allowed)`,
           );
         else out.push({ kind: "commands", execute: cap.execute });
         return;

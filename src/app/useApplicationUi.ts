@@ -2,7 +2,7 @@
  * The app's UI as the application controller reaches it: the close flow
  * with what the app carries a close out with, and the one binding that fills
  * the controller's UI port. A command an agent sends (`agent.close`,
- * `team.disband`, `agent.spawn`'s agent types) lands in the person's UI
+ * `team.disband`, `team.create`'s agent types) lands in the person's UI
  * through here, and nowhere else.
  */
 import { useEffect, useRef } from "react";

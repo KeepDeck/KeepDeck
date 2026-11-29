@@ -313,30 +313,9 @@ describe("team.add", () => {
     const added = await registry.execute("team.add", { workspace: "web", team: "team-1" }, PERSON);
     expect(added.ok).toBe(false);
     expect(message(added)).toContain('"role"');
-    const spawned = await registry.execute("agent.spawn", { workspace: "web" }, PERSON);
-    expect(spawned.ok).toBe(false);
-    expect(message(spawned)).toContain('"role"');
+    const created = await registry.execute("team.create", { workspace: "web", directory: "/elsewhere" }, PERSON);
+    expect(created.ok).toBe(false);
+    expect(message(created)).toContain('"role"');
     expect(deck.workspaces[0].panes).toHaveLength(1);
-  });
-});
-
-describe("agent.spawn as the compatibility door", () => {
-  it("with a team, is team.add; without, a team of its own — and answers the team either way", async () => {
-    const { registry, deck } = setup([teamed()]);
-    // A role the roster would not have suggested, so a door that dropped it
-    // could not pass by luck.
-    const joined = await registry.execute(
-      "agent.spawn",
-      { workspace: "web", team: "api", role: "reviewer-1" },
-      PERSON,
-    );
-    expect(joined.ok).toBe(true);
-    expect(value(joined)).toMatchObject({ teamId: "team-1" });
-    expect(deck.workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "reviewer-1", roleId: null });
-
-    const alone = await registry.execute("agent.spawn", { workspace: "web", role: "lead" }, PERSON);
-    expect(alone.ok).toBe(true);
-    expect(value(alone)).toMatchObject({ teamId: "team-2" });
-    expect(deck.workspaces[0].teams?.[1].location).toEqual({ kind: "attached", cwd: "/repo" });
   });
 });

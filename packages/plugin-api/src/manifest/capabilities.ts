@@ -141,7 +141,7 @@ export type Capability =
    * opener service — outward-facing side effects on the user's machine. */
   | { kind: "open" }
   /** Execute OTHER namespaces' commands through the command registry.
-   * Patterns are exact registry ids (`agent.spawn`) or a namespace with a
+   * Patterns are exact registry ids (`team.create`) or a namespace with a
    * trailing wildcard (`agent.*`); a bare `*` is invalid — consent must show
    * what it actually covers. A plugin's own commands need no declaration. */
   | { kind: "commands"; execute: string[] }

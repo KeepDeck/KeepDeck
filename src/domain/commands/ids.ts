@@ -1,4 +1,4 @@
-/** A command id is dot-separated namespace segments: `agent.spawn`,
+/** A command id is dot-separated namespace segments: `team.create`,
  * `run.launch`, `keepdeck.voice.listen`. Each segment starts lowercase;
  * camelCase and hyphens are allowed after the first character (plugin ids
  * like `dev.example-preview` become namespaces verbatim). At least two
@@ -14,7 +14,7 @@ export function isValidCommandId(id: string): boolean {
 }
 
 /** An execute-permission pattern: an exact command id, or a namespace prefix
- * with a trailing wildcard (`agent.*` covers `agent.spawn` but also
+ * with a trailing wildcard (`agent.*` covers `agent.focus` but also
  * `agent.x.y` — the wildcard spans the rest of the id, matching how consent
  * is granted per-owner, not per-depth). `*` alone is not a valid pattern:
  * all-commands access must be spelled as explicit namespaces so consent can

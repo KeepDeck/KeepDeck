@@ -125,13 +125,13 @@ describe("the agents' lifecycle commands, on the host", () => {
     return { flow: mounted.current, alerts };
   }
 
-  it("agent.spawn gives the agent a team of its own in a new worktree, and starts it there", async () => {
+  it("team.create gives its first agent a new worktree in a repository, and starts it there", async () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const made = answered(await ask("agent.spawn", { workspace: ws.id, agentType: STUB_AGENT, role: "lead" }));
+    const made = answered(await ask("team.create", { workspace: ws.id, agentType: STUB_AGENT, role: "lead" }));
     const paneId = text(made, "paneId");
     const teamId = text(made, "teamId");
     const worktree = worktreeIn(made);

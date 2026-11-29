@@ -15,11 +15,12 @@ import type { CoreCommandDeps } from ".";
 import { requireUnarchived, targetTeam, targetWorkspace, worktreeAhead } from "./targets";
 
 /**
- * Landing agents and teams: `agent.spawn`, `team.create`, `team.add` — the
- * three doors onto the same lifecycle intents the dialogs send. One module
- * because they share the recruit (the agent, its mode, the task, the
- * landing and its refusals) and only differ in WHERE the pane asks to land.
- * The ids of what they make are the machine's, read from its answer.
+ * Landing agents and teams: `team.create`, a new team with its first agent,
+ * and `team.add`, an agent onto a team — the two doors onto the same
+ * lifecycle intents the dialogs send. One module because they share the
+ * recruit (the agent, its mode, the task, the landing and its refusals) and
+ * only differ in HOW the pane lands. The ids of what they make are the
+ * machine's, read from its answer.
  */
 /** One description for the role both doors take: nobody picks it for the
  * agent, so the caller has to know what a team will accept. */
@@ -135,55 +136,6 @@ export function registerSpawnCommands(
   }
 
   return [
-    registry.register({
-      id: "agent.spawn",
-      title: "Start an agent — on a new team of its own, or on `team`",
-      args: [
-        {
-          name: "workspace",
-          type: "string",
-          required: true,
-          description: "Workspace name or id",
-        },
-        {
-          name: "team",
-          type: "string",
-          description:
-            "Team id or name to join (see workspace.list teams); omitted, the agent gets a team of its own — a new worktree in a repo workspace with a base folder, else the workspace root",
-        },
-        AGENT_TYPE_ARG,
-        { name: "name", type: "string", description: "Pane name" },
-        ROLE_ARG,
-        {
-          name: "yolo",
-          type: "boolean",
-          description:
-            "Run without permission prompts; omitted follows the global default",
-        },
-        {
-          name: "task",
-          type: "string",
-          description: "Initial prompt, typed into the agent once it starts",
-        },
-      ],
-      /** The compatibility door: with a `team`, the same as `team.add`;
-       * without, a team made for the pane under an auto name — a worktree
-       * of its own when the workspace can make one, else the root's team.
-       * Answers the team the agent landed on either way. */
-      run: (args) =>
-        recruit(args, str(args, "name"), async ({ current, workspace, pane, live }) => {
-          const ref = str(args, "team");
-          // The role rides to the landing as asked: whether it is one the
-          // deck knows and free on the team is the landing's one rule.
-          const role = requiredStr(args, "role");
-          const team = ref !== undefined ? targetTeam(current, ref).id : undefined;
-          const site = team === undefined ? await freshSite(current) : null;
-          // Closed, replaced or archived across the await: refused before
-          // the machine is asked for anything.
-          live();
-          return { landed: await deps.createPane({ workspace, pane, role, ...(team !== undefined && { team }), ...(site !== null && { site }) }), joined: team };
-        }),
-    }),
     registry.register({
       id: "team.create",
       title: "Create a team with its first agent",

@@ -254,7 +254,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   });
 
   // Membership, read off the deck — its one writer — so a briefing follows
-  // a landing whichever door made it: the dialog, `team.add`, `agent.spawn`,
+  // a landing whichever door made it: the dialog, `team.add`, `team.create`,
   // a roster settled over MCP. A door used to call the briefing itself, and
   // the call was lost with the door.
   const membership = createMembershipWatch({
