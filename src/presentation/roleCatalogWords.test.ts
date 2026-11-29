@@ -46,7 +46,7 @@ describe("roleCatalogWords", () => {
   it("words what the folder could not do, with what the system said or that it gave no answer", () => {
     expect(roleProblemWords({ kind: "folderUnreadable", fault: { kind: "failed", detail: "denied" } })).toContain("could not be read (the system said: denied)");
     expect(roleProblemWords({ kind: "folderUnreadable", fault: { kind: "noAnswer" } })).toContain("could not be read (it gave no answer)");
-    expect(roleProblemWords({ kind: "catalogStopped" })).toContain("stopped before it read");
+    expect(roleProblemWords({ kind: "catalogStopped" })).toContain("the role catalog stopped");
     expect(roleProblemWords({ kind: "notReadBack" })).toContain("could not be re-read");
     expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: repeatable and standing/);
   });

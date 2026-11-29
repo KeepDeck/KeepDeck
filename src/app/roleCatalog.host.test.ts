@@ -49,6 +49,11 @@ describe("the role catalog on the app", () => {
 
     await rolesRebriefed(owed ?? "");
     await at.until("the brief is said reached", () => told().rebrief === null);
+    // The page hears "reached" as the state moves, before the fingerprint's
+    // save — run after it — has landed; a quit in between costs one brief at
+    // the next launch, which is not what this asks.
+    const briefed = join(at.home, "roles", ".briefed");
+    await at.until(".briefed holds the brief's fingerprint", () => existsSync(briefed) && readFileSync(briefed, "utf8") === owed);
 
     await at.relaunch("quit");
     const again = await subscribed(at);

@@ -91,7 +91,7 @@ export function roleProblemWords(problem: Problem): string {
     case "folderUnreadable":
       return `the stored role files could not be read (${folderFaultWords(problem.fault)}) — running on the built-in roles, and NOT saving role edits this session: a save could overwrite records that were never seen. Restart to try again.`;
     case "catalogStopped":
-      return "the role catalog stopped before it read the stored role files — running on the built-in roles, and NOT saving role edits this session. Restart to try again.";
+      return "the role catalog stopped — the roles shown are the last it could tell, the built-in roles if it told none, and role edits are NOT saved this session. Restart to try again.";
   }
 }
 

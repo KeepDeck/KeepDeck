@@ -36,11 +36,17 @@ impl State {
 }
 
 impl RoleCatalog {
-    /// The catalog of a machine that stopped before it read the folder: the
-    /// built-ins alone, nothing written — so every reader of roles, waiting
-    /// for a first catalog, still gets one.
-    pub fn stopped() -> RoleCatalog {
-        RoleCatalog { roles: merge(&BTreeMap::new()).roles, problems: vec![Problem::CatalogStopped], writable: false, rebrief: None }
+    /// The catalog once the page can be told no more: the `last` it was told
+    /// — the built-ins alone when it was told none, so every reader of roles,
+    /// waiting for a first catalog, still gets one — said stopped, taking no
+    /// change and owing no brief, since a change made now would never show.
+    pub fn stopped(last: Option<RoleCatalog>) -> RoleCatalog {
+        let (roles, mut problems) = match last {
+            Some(last) => (last.roles, last.problems),
+            None => (merge(&BTreeMap::new()).roles, Vec::new()),
+        };
+        problems.push(Problem::CatalogStopped);
+        RoleCatalog { roles, problems, writable: false, rebrief: None }
     }
 }
 
@@ -116,12 +122,23 @@ mod tests {
     }
 
     #[test]
-    fn a_catalog_that_stopped_is_the_built_ins_alone_and_takes_no_change() {
-        let stopped = RoleCatalog::stopped();
+    fn a_catalog_that_stopped_before_it_told_any_is_the_built_ins_alone_and_takes_no_change() {
+        let stopped = RoleCatalog::stopped(None);
         assert_eq!(stopped.roles, merge(&BTreeMap::new()).roles);
         assert_eq!(stopped.problems, [Problem::CatalogStopped]);
         assert!(!stopped.writable);
         assert_eq!(stopped.rebrief, None);
+    }
+
+    #[test]
+    fn a_catalog_that_stopped_after_it_told_one_keeps_its_roles_and_takes_no_change() {
+        let files = vec![file("docs", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#), file("blob", "[]")];
+        let last = loaded(files, Some(shipped())).snapshot().unwrap();
+        let stopped = RoleCatalog::stopped(Some(last.clone()));
+        assert_eq!(stopped.roles, last.roles, "the roles shown stay the ones the readers hold");
+        assert_eq!(stopped.problems, [last.problems, vec![Problem::CatalogStopped]].concat());
+        assert!(!stopped.writable);
+        assert_eq!(stopped.rebrief, None, "no brief is owed for a catalog nobody can change");
     }
 
     #[test]

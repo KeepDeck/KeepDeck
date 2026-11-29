@@ -59,27 +59,40 @@ impl Told {
     fn told_nothing(&self) -> bool {
         self.held.lock().unwrap_or_else(PoisonError::into_inner).last.is_none()
     }
+
+    /// The page told the catalog can tell it no more: what it was told last,
+    /// said stopped.
+    fn stop(&self) {
+        let last = self.held.lock().unwrap_or_else(PoisonError::into_inner).last.clone();
+        self.tell(RoleCatalog::stopped(last));
+    }
 }
 
-/// When the publisher ends having told the page nothing — however it ends:
-/// its machine gone before it read the folder, or a snapshot that broke and
-/// took the publisher with it — the page is told the catalog of one that
-/// stopped. Every reader of roles waits for a first catalog: never nothing.
-struct NothingTold(Arc<Told>);
+/// How the publisher ends. Its machine gone with a catalog told, nothing is
+/// said: the app is going. Otherwise the page is told the catalog stopped —
+/// gone before it read the folder (every reader of roles waits for a first
+/// catalog: never nothing), or a snapshot that broke and took the publisher
+/// with it while the machine lived (the page would hold its last catalog
+/// and take changes it would never show).
+struct Ending(Arc<Told>);
 
-impl Drop for NothingTold {
+impl Drop for Ending {
     fn drop(&mut self) {
-        if self.0.told_nothing() {
-            log::error!("roles: the catalog stopped before it told the page a catalog; running on the built-in roles, writing nothing");
-            self.0.tell(RoleCatalog::stopped());
+        let broke = std::thread::panicking();
+        if !broke && !self.0.told_nothing() {
+            return;
         }
+        log::error!("roles: the catalog stopped telling the page ({}); the roles shown are the last it told, and nothing more is written", if broke { "its publisher broke" } else { "before its first catalog" });
+        // A page that broke the publisher by its own send must not end the
+        // process from this drop, mid-unwind.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.0.stop()));
     }
 }
 
 /// Tell `told` the catalog of each state `states` publishes, until the
 /// machine is gone.
 pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
-    let _stopped = NothingTold(Arc::clone(&told));
+    let _ending = Ending(Arc::clone(&told));
     loop {
         // Taken under the borrow, told outside it: the machine publishes its
         // next state meanwhile.
@@ -149,11 +162,27 @@ mod tests {
         let page = Arc::new(Page::default());
         told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
         let broke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _stopped = NothingTold(Arc::clone(&told));
+            let _ending = Ending(Arc::clone(&told));
             panic!("a snapshot broke");
         }));
         assert!(broke.is_err());
-        assert_eq!(page.catalogs(), [RoleCatalog::stopped()]);
+        assert_eq!(page.catalogs(), [RoleCatalog::stopped(None)]);
+    }
+
+    #[test]
+    fn a_publisher_that_breaks_after_its_catalog_leaves_the_page_that_catalog_said_stopped() {
+        // The machine lives on and would take changes the page could never
+        // be shown; the page keeps the roles its readers hold, and asks none.
+        let told = Arc::new(Told::default());
+        let page = Arc::new(Page::default());
+        told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
+        let broke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ending = Ending(Arc::clone(&told));
+            told.tell(catalog(vec![]));
+            panic!("a snapshot broke");
+        }));
+        assert!(broke.is_err());
+        assert_eq!(page.catalogs(), [catalog(vec![]), RoleCatalog::stopped(Some(catalog(vec![])))]);
     }
 
     fn state(folder: crate::domain::machine::Folder) -> State {
@@ -168,7 +197,7 @@ mod tests {
         let (machine, states) = watch::channel(At { version: 0, value: State::default() });
         drop(machine);
         publish(states, Arc::clone(&told)).await;
-        assert_eq!(page.catalogs(), [RoleCatalog::stopped()]);
+        assert_eq!(page.catalogs(), [RoleCatalog::stopped(None)]);
     }
 
     #[tokio::test]
