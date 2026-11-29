@@ -328,9 +328,10 @@ fn seated(roles: &[Role], held: &[Seat], seat: Seat) -> Admission {
 }
 
 /// The member asked onto a team holding `held`: an address is honoured as
-/// it is; a ROLE's id asks for its place — a repeatable role's next free
-/// number, the head's place for a role that leads; nothing asked is refused
-/// — a role is chosen, never defaulted into.
+/// it is; a ROLE's id asks for its place — its repeatable pseudonym's next
+/// free number, counted over every role of it, or the one place of a
+/// pseudonym held once, the head's for a role that leads; nothing asked is
+/// refused — a role is chosen, never defaulted into.
 pub fn admit(roles: &[Role], held: &[Seat], asked: Option<&str>) -> Admission {
     let asked = asked.map(typed).unwrap_or_default();
     if asked.is_empty() {
@@ -365,8 +366,9 @@ pub fn admit_all(roles: &[Role], held: &[Seat], asks: &[Option<String>]) -> Seat
 
 /// The seat a member keeps when it is MOVED onto a team holding `held` —
 /// nobody is there to ask, so it is the one it had while that is free, else
-/// the next free number of the same role. A singleton or a head whose place
-/// is held, or a shape the team refuses, cannot be carried: the person picks.
+/// its pseudonym's next free number, with the same role on it. A singleton
+/// or a head whose place is held, or a shape the team refuses, cannot be
+/// carried: the person picks.
 pub fn carry(roles: &[Role], held: &[Seat], seat: &Seat) -> Admission {
     let seat = Seat { address: typed(&seat.address), role_id: seat.role_id.as_deref().map(typed) };
     let Some(role) = seat_role(roles, &seat) else {
