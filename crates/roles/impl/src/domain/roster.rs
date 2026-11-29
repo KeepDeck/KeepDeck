@@ -2,23 +2,27 @@
 //! functions every door onto a team asks, so a shape one door refuses cannot
 //! come in through another.
 //!
-//! A SEAT is where a member sits. Its ADDRESS is what teammates type: the
-//! head's [`HEAD`], a singleton's id (`architect`), or a repeatable role's
-//! id and its holder's number (`impl-2`). Beside it a seat names the role on
-//! it when the address spells another: the head is a PLACE, and the role
-//! that holds it — the built-in lead, or one of the user's own (`chief`) —
-//! gives the charter and the grants, never the address. So tasks and mail
-//! that say `lead` stay with the head whoever holds it.
+//! A SEAT is where a member sits. Its ADDRESS is what teammates type: its
+//! role's PSEUDONYM — the head's [`HEAD`], a singleton's own (`architect`),
+//! or a repeatable one and its holder's number (`impl-2`). Beside it a seat
+//! names the role on it when the address spells another: a role that
+//! implements a built-in's pseudonym sits where that one does — one of the
+//! user's own heads at `lead`, `deep-reviewer` at `reviewer-2` — and gives
+//! the charter and the grants, never the address. So tasks and mail that say
+//! `lead` stay with the head whoever holds it, and an address is one member
+//! whichever role of its pseudonym is on it.
 //!
 //! The role of a seat is ONE function, [`seat_role`], and every rule that
 //! asks what a member is asks it. Its first half reads the seat as text —
 //! the role named beside the address, else the id the address spells, and
 //! whether the address numbers a holder; the catalog is not needed, since
 //! no id ends the way holders are numbered. Its second half asks the
-//! catalog for that role and holds it to the seat: a repeatable role's
-//! holder is numbered and a singleton's is not, a role that leads sits at
-//! the head and the head holds one that leads. A seat that fails either is
-//! no role: it grants nothing, and no team stands on it.
+//! catalog for that role and holds it to the seat: the address is the
+//! role's pseudonym, numbered when the pseudonym numbers its holders and
+//! bare when it does not, and a role is named beside it only when it spells
+//! another. A seat that fails either is no role: it grants nothing, and no
+//! team stands on it. The head's place needs no rule of its own: the one
+//! pseudonym that leads is the head's address.
 //!
 //! An address is read leniently — the id trimmed of the spaces before its
 //! dash, the number of any length — as addresses were always read, so a
@@ -79,6 +83,9 @@ pub(crate) struct Named {
     /// The id of the role on the seat: the one named beside the address,
     /// else the one the address spells.
     pub id: String,
+    /// The pseudonym the address spells: all of it, or what stands before
+    /// its number.
+    stem: String,
     /// The address numbers a holder: it ends in a dash and digits.
     numbered: bool,
 }
@@ -87,12 +94,12 @@ pub(crate) struct Named {
 /// a TRAILING number counts, so an id may hold a dash of its own.
 pub(crate) fn named(seat: &Seat) -> Named {
     let address = typed(&seat.address);
-    let (spelled, numbered) = match address.rsplit_once('-') {
-        Some((id, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => (id.trim_matches(blank).to_string(), true),
+    let (stem, numbered) = match address.rsplit_once('-') {
+        Some((stem, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => (stem.trim_matches(blank).to_string(), true),
         _ => (address, false),
     };
-    let id = seat.role_id.as_deref().map(typed).unwrap_or(spelled);
-    Named { id, numbered }
+    let id = seat.role_id.as_deref().map(typed).unwrap_or_else(|| stem.clone());
+    Named { id, stem, numbered }
 }
 
 /// Whether `seat` is the head's place.
@@ -102,22 +109,17 @@ fn at_head(seat: &Seat) -> bool {
 
 /// The role on `seat` among `roles`, or none for a seat they cannot account
 /// for — an address typed before the role existed, a role since gone, or a
-/// role the seat cannot hold. A bare id is a SINGLETON's address only:
-/// letting `reviewer` stand for `reviewer-1` would give one member two
-/// spellings.
+/// role the seat cannot hold. The address is the role's pseudonym, and a
+/// bare one is a SINGLETON's only: letting `reviewer` stand for
+/// `reviewer-1` would give one member two spellings — as would naming a
+/// role beside the address that already spells it.
 pub fn seat_role<'a>(roles: &'a [Role], seat: &Seat) -> Option<&'a Role> {
     let named = named(seat);
     let role = role_by_id(roles, &named.id)?;
-    if role.repeatable != named.numbered {
+    if named.stem != role.pseudonym || named.numbered != role.repeatable {
         return None;
     }
-    let head = at_head(seat);
-    if (role.standing == Standing::Leads) != head {
-        return None;
-    }
-    // A role is named beside an address at the head only: the place whose
-    // address spells no role of its own.
-    if seat.role_id.is_some() && !head {
+    if seat.role_id.is_some() && named.stem == role.id {
         return None;
     }
     Some(role)
@@ -144,26 +146,23 @@ fn seat_at(role: &Role, address: String) -> Seat {
     Seat { role_id: (spelled != role.id).then(|| role.id.clone()), address }
 }
 
-/// The address the `ordinal`th holder of a repeatable `role` answers to:
-/// the number is the only thing that tells two holders apart.
+/// The address the `ordinal`th holder of a repeatable `role`'s pseudonym
+/// answers to: the number is the only thing that tells two holders apart,
+/// whichever role of the pseudonym each holds.
 fn numbered(role: &Role, ordinal: u64) -> String {
-    format!("{}-{ordinal}", role.id)
+    format!("{}-{ordinal}", role.pseudonym)
 }
 
-/// Where a role held once per team sits: one that leads at the head's place,
-/// any other at its own id.
+/// Where a role held once per team sits: at its pseudonym — the head's
+/// place, for one that leads.
 fn home(role: &Role) -> String {
-    if role.standing == Standing::Leads {
-        HEAD.to_string()
-    } else {
-        role.id.clone()
-    }
+    role.pseudonym.clone()
 }
 
-/// A free seat for `role` beside `taken` — a repeatable role's first free
-/// number, not the next after the highest; a role held once its [`home`] —
-/// or none when that place is held: never a second head. Numbering is the
-/// deck's job, never the person's.
+/// A free seat for `role` beside `taken` — a repeatable pseudonym's first
+/// free number, not the next after the highest, counted over every role of
+/// it; a role held once its [`home`] — or none when that place is held:
+/// never a second head. Numbering is the deck's job, never the person's.
 fn mint(role: &Role, taken: &[Seat]) -> Option<Seat> {
     let held: Vec<String> = taken.iter().map(|seat| typed(&seat.address)).collect();
     let address = if role.repeatable {
@@ -384,27 +383,33 @@ pub fn carry(roles: &[Role], held: &[Seat], seat: &Seat) -> Admission {
 /// The seat a member of a team takes when its role is changed to `asked`,
 /// the rest of the team holding `others` as they stand. Asked the role it
 /// holds — by its id or by its address — it keeps its seat, so a change that
-/// changes nothing moves no address. Asked another, it takes that role's
-/// place as a newcomer would: a head of another role keeps the head's
-/// address, so its tasks and mail stay with it.
+/// changes nothing moves no address. Asked another role of the pseudonym it
+/// sits at, it keeps its address with that role named beside it — the head
+/// handed to a head of another role, `reviewer-2` to `deep-reviewer` — so
+/// its tasks and mail stay with it. Asked a role of another pseudonym, it
+/// takes that one's place as a newcomer would.
 fn reseat(roles: &[Role], others: &[Seat], current: &Seat, asked: &str) -> Admission {
     let wanted = typed(asked);
     // A role's id before an address: `lead` asked of a head of another role
     // is the built-in, not the place it sits at already.
-    let holds = match role_by_id(roles, &wanted) {
-        Some(role) => seat_role(roles, current) == Some(role),
-        None => typed(&current.address) == wanted,
+    let seat = match role_by_id(roles, &wanted) {
+        Some(role) if seat_role(roles, current) == Some(role) => current.clone(),
+        Some(role) => {
+            let at = named(current);
+            if at.stem != role.pseudonym || at.numbered != role.repeatable {
+                return admit(roles, others, Some(&wanted));
+            }
+            seat_at(role, current.address.clone())
+        }
+        None if typed(&current.address) == wanted => current.clone(),
+        None => return admit(roles, others, Some(&wanted)),
     };
-    if holds {
-        // The seat itself is judged — never a new number for it — and kept
-        // as it is held, spelling and all: the board and mail match it
-        // exactly.
-        return match seated(roles, others, current.clone()) {
-            Admission::Admitted { .. } => Admission::Admitted { seat: current.clone() },
-            refused => refused,
-        };
+    // The address itself is judged — never a new number for it — and kept
+    // as it is held, spelling and all: the board and mail match it exactly.
+    match seated(roles, others, seat.clone()) {
+        Admission::Admitted { .. } => Admission::Admitted { seat },
+        refused => refused,
     }
-    admit(roles, others, Some(&wanted))
 }
 
 /// What changing a member's role comes to: the seat it takes, why the team
@@ -528,14 +533,17 @@ mod tests {
     use crate::domain::catalog::merge;
     use crate::domain::file::read_entry;
 
-    /// The built-ins, and three roles of the user's own, from their files:
+    /// The built-ins, and four roles of the user's own, from their files:
     /// `docs-tools`, a repeatable working role whose id holds a dash of its
-    /// own; `scribe`, a working role held once; and `chief`, a head.
+    /// own; `scribe`, a working role held once; `chief`, a head; and
+    /// `deep-reviewer`, which implements the reviewer's pseudonym and runs
+    /// the board.
     fn roles() -> Vec<Role> {
         let files = [
             ("docs-tools", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."],"grants":["manageBoard"]}"#),
             ("scribe", r#"{"label":"Scribe","summary":"keeps notes","charter":["You NOTE."],"repeatable":false,"grants":["assignWork"]}"#),
             ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads","grants":["assignWork","manageBoard"]}"#),
+            ("deep-reviewer", r#"{"label":"Deep","summary":"reads deeply","charter":["You READ."],"implements":"reviewer","grants":["manageBoard"]}"#),
         ];
         merge(&files.iter().map(|(id, json)| (id.to_string(), read_entry(json.as_bytes()))).collect::<BTreeMap<_, _>>()).roles
     }
@@ -546,6 +554,11 @@ mod tests {
 
     fn chief() -> Seat {
         Seat { address: "lead".into(), role_id: Some("chief".into()) }
+    }
+
+    /// `deep-reviewer` at the `ordinal`th reviewer's address.
+    fn deep(ordinal: u64) -> Seat {
+        Seat { address: format!("reviewer-{ordinal}"), role_id: Some("deep-reviewer".into()) }
     }
 
     #[test]
@@ -561,6 +574,8 @@ mod tests {
         assert_eq!(grants(Seat::at("scribe")), [AssignWork]);
         assert_eq!(grants(Seat::at("peer-3")), [SpawnAgents, ManageBoard]);
         assert_eq!(grants(Seat::at("impl-1")), []);
+        assert_eq!(grants(deep(2)), [ManageBoard], "the role on the address, not the built-in it spells");
+        assert_eq!(grants(Seat::at("reviewer-2")), []);
         // A role lost, a role its place cannot hold, a form the role does
         // not take: no power, never the address's role in its stead.
         assert_eq!(grants(beside("lead", "gone")), []);
@@ -651,15 +666,31 @@ mod tests {
     }
 
     #[test]
-    fn a_role_is_named_beside_an_address_at_the_head_only() {
+    fn a_role_is_named_beside_an_address_of_its_pseudonym_that_spells_another() {
         assert_eq!(parsed(Seat { address: "impl-2".into(), role_id: Some("chief".into()) }), None);
         assert_eq!(parsed(Seat { address: "lead-2".into(), role_id: Some("chief".into()) }), None, "the head is never numbered");
         assert_eq!(parsed(Seat { address: "reviewer-2".into(), role_id: Some("impl".into()) }), None);
+        // One spelling per seat: the role the address spells is never named
+        // beside it as well.
+        assert_eq!(parsed(Seat { address: "lead".into(), role_id: Some("lead".into()) }), None);
+        assert_eq!(parsed(Seat { address: "impl-2".into(), role_id: Some("impl".into()) }), None);
+    }
+
+    #[test]
+    fn a_role_that_implements_a_pseudonym_sits_at_it_numbered_as_it_is() {
+        assert_eq!(parsed(deep(2)), of("deep-reviewer"));
+        assert_eq!(parsed(Seat { address: " Reviewer-7 ".into(), role_id: Some(" Deep-Reviewer ".into()) }), of("deep-reviewer"));
+        assert_eq!(parsed(Seat::at("reviewer-2")), of("reviewer"), "the address alone spells the built-in");
+        // Never at an address of its own id: its pseudonym is the reviewer's.
+        assert_eq!(parsed(Seat::at("deep-reviewer-1")), None);
+        assert_eq!(parsed(Seat { address: "deep-reviewer-1".into(), role_id: Some("deep-reviewer".into()) }), None);
+        assert_eq!(parsed(Seat { address: "reviewer".into(), role_id: Some("deep-reviewer".into()) }), None, "the reviewer's numbers its holders");
+        assert_eq!(parsed(Seat { address: "impl-2".into(), role_id: Some("deep-reviewer".into()) }), None, "another pseudonym's address");
     }
 
     #[test]
     fn a_seat_read_as_text_names_its_role_without_the_catalog() {
-        for (seat, id) in [(Seat::at("impl-2"), "impl"), (Seat::at("lead"), "lead"), (chief(), "chief"), (Seat::at("docs-tools-3"), "docs-tools"), (Seat::at("gone-1"), "gone")] {
+        for (seat, id) in [(Seat::at("impl-2"), "impl"), (Seat::at("lead"), "lead"), (chief(), "chief"), (deep(2), "deep-reviewer"), (Seat::at("docs-tools-3"), "docs-tools"), (Seat::at("gone-1"), "gone")] {
             assert_eq!(named(&seat).id, id, "{seat:?}");
         }
     }
@@ -671,6 +702,22 @@ mod tests {
         assert_eq!(mint(impl_, &seats(&[])), Some(Seat::at("impl-1")));
         assert_eq!(mint(impl_, &seats(&["impl-2", "lead"])), Some(Seat::at("impl-1")), "not the next after the highest");
         assert_eq!(mint(impl_, &seats(&[" IMPL-1 ", "impl-2"])), Some(Seat::at("impl-3")), "held as typed");
+    }
+
+    #[test]
+    fn the_roles_of_one_pseudonym_number_their_holders_together() {
+        // An address is one member, whichever role of the pseudonym is on it.
+        let roles = roles();
+        let deep_role = role_by_id(&roles, "deep-reviewer").unwrap();
+        let reviewer = role_by_id(&roles, "reviewer").unwrap();
+        assert_eq!(mint(deep_role, &seats(&["lead"])), Some(deep(1)), "named beside the reviewer's address");
+        assert_eq!(mint(deep_role, &seats(&["lead", "reviewer-1"])), Some(deep(2)));
+        assert_eq!(mint(reviewer, &[Seat::at("lead"), deep(1)]), Some(Seat::at("reviewer-2")));
+        let team = [Seat::at("lead"), Seat::at("reviewer-1")];
+        assert_eq!(admit(&roles, &team, Some("Deep-Reviewer")), admitted(deep(2)));
+        assert_eq!(why(&admit(&roles, &team, Some("reviewer-1"))), Some((RoleRefused::Taken, "reviewer-1")));
+        assert_eq!(roster_problem(&roles, &[Seat::at("lead"), Seat::at("reviewer-1"), deep(1)]), Some(RosterProblem::Repeated { address: "reviewer-1".into() }));
+        assert_eq!(roster_problem(&roles, &[Seat::at("lead"), Seat::at("reviewer-1"), deep(2)]), None);
     }
 
     #[test]
@@ -746,8 +793,10 @@ mod tests {
         for head in [Seat::at("lead"), chief()] {
             let open = open_to(&roles, &[head, Seat::at("impl-1")]);
             let ids: Vec<&str> = open.iter().map(|open| open.role.as_str()).collect();
-            assert_eq!(ids, ["impl", "reviewer", "tester", "analyst", "docs-tools", "scribe"], "never a second head, never a peer");
+            assert_eq!(ids, ["impl", "reviewer", "tester", "analyst", "deep-reviewer", "docs-tools", "scribe"], "never a second head, never a peer");
             assert_eq!(open[0].address, "impl-2");
+            let deep_open = open.iter().find(|open| open.role == "deep-reviewer").unwrap();
+            assert_eq!(deep_open.address, "reviewer-1", "at its pseudonym's next address");
         }
     }
 
@@ -820,6 +869,8 @@ mod tests {
         assert_eq!(carry(&roles, &[], &Seat::at("lead")), admitted(Seat::at("lead")), "a team the move mints");
         assert_eq!(carry(&roles, &[], &Seat::at(" Peer-2 ")), admitted(Seat::at("peer-2")));
         assert_eq!(carry(&roles, &[], &chief()), admitted(chief()), "a head brings the role it holds");
+        assert_eq!(carry(&roles, &seats(&["lead"]), &deep(2)), admitted(deep(2)));
+        assert_eq!(carry(&roles, &seats(&["lead", "reviewer-2"]), &deep(2)), admitted(deep(1)), "the pseudonym's next free number, with its role");
     }
 
     #[test]
@@ -860,6 +911,23 @@ mod tests {
         assert_eq!(why(&reseat(&roles,&team, &Seat::at("lead"), "reviewer")), Some((misfit(RosterProblem::Leaderless), "reviewer-1")));
     }
 
+    #[test]
+    fn a_role_changed_within_its_pseudonym_keeps_its_address() {
+        // Its tasks and mail stay with it: the address is the member.
+        let roles = roles();
+        // The first free number is 1: a newcomer would take it.
+        let others = seats(&["lead", "reviewer-3"]);
+        assert_eq!(reseat(&roles, &others, &Seat::at("reviewer-2"), "deep-reviewer"), admitted(deep(2)), "not the first free number");
+        assert_eq!(reseat(&roles, &others, &deep(2), "reviewer"), admitted(Seat::at("reviewer-2")), "back, nothing named beside");
+        assert_eq!(reseat(&roles, &others, &Seat::at("Reviewer-2"), "deep-reviewer"), admitted(Seat { address: "Reviewer-2".into(), role_id: Some("deep-reviewer".into()) }), "spelling and all");
+        // Another pseudonym's role is a newcomer's place.
+        assert_eq!(reseat(&roles, &others, &deep(2), "impl"), admitted(Seat::at("impl-1")));
+        assert_eq!(reseat(&roles, &others, &Seat::at("impl-2"), "deep-reviewer"), admitted(deep(1)));
+        // The address is judged as it stands: one another member holds too
+        // is not kept.
+        assert_eq!(why(&reseat(&roles, &seats(&["lead", "reviewer-2"]), &Seat::at("reviewer-2"), "deep-reviewer")), Some((RoleRefused::Taken, "reviewer-2")));
+    }
+
     /// What the page's own reading of a seat must agree with while it keeps
     /// one (mail, the briefing, the board's caller): a catalog, the head's
     /// address, and seats spelled every way that matters — a role named
@@ -871,7 +939,7 @@ mod tests {
         let typed = [
             "lead", " Lead ", "LEAD", "lead-1", "impl", "impl-1", "IMPL-2 ", "impl-01", "impl-0", "impl -1", "impl-99999999999999999999", "peer-3", "docs-tools",
             "docs-tools-3", "wizard-1", "gone-1", "", "impl-", "-1", "impl 1", "impl- 1", "peer\n-1", "impl\u{FEFF}-1", "\u{FEFF}lead", "\u{A0}lead\t",
-            "\u{85}lead", "chief", "scribe", "scribe-1",
+            "\u{85}lead", "chief", "scribe", "scribe-1", "reviewer-2", "deep-reviewer-1", "deep-reviewer",
         ];
         let beside = |address: &str, role: &str| Seat { address: address.into(), role_id: Some(role.into()) };
         let seats: Vec<Seat> = typed
@@ -887,6 +955,12 @@ mod tests {
                 beside("lead-2", "chief"),
                 beside("impl-2", "chief"),
                 beside("reviewer-2", "impl"),
+                beside("impl-2", "impl"),
+                deep(2),
+                beside(" Reviewer-7 ", " Deep-Reviewer "),
+                beside("reviewer", "deep-reviewer"),
+                beside("deep-reviewer-1", "deep-reviewer"),
+                beside("impl-2", "deep-reviewer"),
             ])
             .collect();
         let examples: Vec<serde_json::Value> = seats

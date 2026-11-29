@@ -174,11 +174,12 @@ export interface Pane {
  * has one field to hold one id.
  *
  * `roleId` names the role on the place when it is not the one the address
- * spells: the head's address is always `lead`, and the role holding it may
- * be one of the user's own (`chief`). Null for every other place — and for
- * every place a deck written before it held. Required here, sparse on disk:
- * a member made from parts that forgot it would sit as the built-in role
- * its address spells, with that role's powers.
+ * spells: a role that implements a built-in's pseudonym sits at that one's
+ * address — the head's is always `lead`, held by one of the user's own
+ * (`chief`), and `deep-reviewer` sits at `reviewer-2`. Null for every other
+ * place — and for every place a deck written before it held. Required here,
+ * sparse on disk: a member made from parts that forgot it would sit as the
+ * built-in role its address spells, with that role's powers.
  */
 export interface PaneTeam {
   teamId: string;

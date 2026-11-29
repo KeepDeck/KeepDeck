@@ -12,12 +12,11 @@ export type Role = {
  */
 id: string, 
 /**
- * The pseudonym its holders sit at: the address teammates type — but
- * for the head's, whose holder sits at the head's address
- * ([`crate::domain::roster::HEAD`]) — numbered (`impl-1`) or standing
- * alone (`architect`). Its own id for a role that declares it, a
- * built-in's for one that implements it (`deep-reviewer` at
- * `reviewer-N`).
+ * The pseudonym its holders sit at: the address teammates type,
+ * numbered when it numbers its holders (`impl-1`) and alone when it
+ * does not (`architect`, the head's [`crate::domain::roster::HEAD`]).
+ * Its own id for a role that declares it, a built-in's for one that
+ * implements it (`deep-reviewer` at `reviewer-N`).
  */
 pseudonym: string, 
 /**

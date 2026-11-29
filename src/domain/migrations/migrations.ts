@@ -105,6 +105,10 @@ export type MigrationOutcome =
  *       ladder still repairs what this build wrote — so the floor that
  *       revision set outlives them. Sparse; a build at or above the revision
  *       it names drops it and sets its floor itself.
+ *       Since pseudonyms, `roleId` also stands beside the address of any
+ *       built-in's pseudonym another role implements (`deep-reviewer` at
+ *       `reviewer-2`), with no revision of its own: they came before
+ *       revision 16 shipped, so no released build reads 16 without them.
  */
 export const DECK_STATE_VERSION = 16;
 /** The oldest reader that can still make sense of a current document. It was
@@ -116,8 +120,9 @@ export const DECK_STATE_VERSION = 16;
  * its marker). Parking is the honest option left. */
 export const DECK_MIN_READER = 15;
 /** The floor of a document in which some member's place names a role
- * beside its address (v16): a build before it would read that place as the
- * built-in role its address spells. */
+ * beside its address (v16) — a head of one's own, or a role at a built-in's
+ * pseudonym: a build before it would read that place as the built-in role
+ * its address spells. */
 export const DECK_ROLE_READER = 16;
 
 /**

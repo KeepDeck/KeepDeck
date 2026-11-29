@@ -27,10 +27,12 @@ describe("the page's reading of a seat", () => {
     expectTypeOf<RolePower>().toEqualTypeOf<Capability>();
   });
 
-  it("reads the head at the address the catalog it came with names", () => {
+  it("reads a seat at the pseudonym the catalog it came with names", () => {
     expect(shipped.head).toBe(seatHead);
-    // Read off what the catalog said, never spelled on the page.
-    configureRoleCatalog(shipped.roles, "top");
+    // Read off what the catalog said, never spelled on the page: a head
+    // whose pseudonym were `top` would sit there, and nowhere else.
+    const roles = shipped.roles.map((role) => (role.standing === "leads" ? { ...role, pseudonym: "top" } : role));
+    configureRoleCatalog(roles, "top");
     expect(roleOfSeat({ address: "top", roleId: "lead" })?.role.id).toBe("lead");
     expect(roleOfSeat({ address: "lead", roleId: null })).toBeNull();
   });

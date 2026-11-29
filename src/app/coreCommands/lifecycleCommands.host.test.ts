@@ -320,6 +320,49 @@ describe("the agents' lifecycle commands, on the host", () => {
     });
   });
 
+  describe("a role at a built-in's pseudonym", () => {
+    it("sits at that one's address: mail to the address reaches it, it does what its own role grants, and a change within the pseudonym keeps the address", async () => {
+      const d = await open();
+      const deep: Shape = { place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] };
+      expect(await rolesChange({ kind: "create", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", shape: deep })).toEqual({ kind: "done" });
+      const { paneId: lead } = await d.agentUp();
+      const teamId = d.pane(lead).team.teamId;
+      const reviewer = await d.memberUp(teamId, "reviewer");
+      const deeper = await d.memberUp(teamId, "deep-reviewer");
+      // Numbered with the built-in's holders: the address is one member,
+      // whichever role of the pseudonym is on it.
+      expect(d.pane(reviewer).team).toMatchObject({ role: "reviewer-1", roleId: null });
+      expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
+      const asLead = asAgent(d, lead);
+      const asDeep = asAgent(d, deeper);
+      const asReviewer = asAgent(d, reviewer);
+
+      answered(await asLead("mail.send", { to: "reviewer-2", kind: "note", body: "Read it deeply." }));
+      const note = expect.objectContaining({ kind: "note", body: "Read it deeply.", from: expect.objectContaining({ address: "lead" }) });
+      // Briefed as the role on its seat, at its address.
+      const briefing = expect.objectContaining({ kind: "team", body: expect.stringContaining('as "reviewer-2" — the Deep Reviewer') });
+      expect(answered(await asDeep("mail.inbox", {}))).toMatchObject({ messages: expect.arrayContaining([note, briefing]) });
+      expect(answered(await asReviewer("mail.inbox", {}))).not.toMatchObject({ messages: expect.arrayContaining([note]) });
+
+      // Its own role's powers, never the built-in's its address spells.
+      await d.tasksOn();
+      const made = answered(await asLead("task.create", { title: "Sort the queue" }));
+      const id = text(made, "id");
+      expect(answered(await asDeep("task.update", { id, priority: "high" }))).toMatchObject({ priority: "high", saved: true });
+      refused(await asReviewer("task.update", { id, priority: "low" }));
+
+      // Within one pseudonym a member keeps its address, and with it its
+      // tasks and mail — even with a lower number free, which a newcomer
+      // would take.
+      answered(await asLead("team.role", { agent: "reviewer-1", role: "impl" }));
+      expect(d.pane(reviewer).team).toMatchObject({ role: "impl-1", roleId: null });
+      answered(await asLead("team.role", { agent: "reviewer-2", role: "reviewer" }));
+      expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: null });
+      answered(await asLead("team.role", { agent: "reviewer-2", role: "deep-reviewer" }));
+      expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
+    });
+  });
+
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();

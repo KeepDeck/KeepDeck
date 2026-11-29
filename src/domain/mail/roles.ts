@@ -39,11 +39,11 @@ export type RoleStanding =
 export interface TeamRole {
   /** The catalog's key, never moved once the role is made. */
   id: string;
-  /** The pseudonym its holders sit at: the address teammates type — but
-   * for the head's, whose holder sits at the head's address. A repeatable
-   * one numbers its holders (`impl-1`), a singleton stands alone
-   * (`architect`). The role's own id when it declares its own, a
-   * built-in's when it implements one (`deep-reviewer` at `reviewer-N`). */
+  /** The pseudonym its holders sit at: the address teammates type, numbered
+   * when it numbers its holders (`impl-1`) and alone when it does not
+   * (`architect`, the head's `lead`). The role's own id when it declares its
+   * own, a built-in's when it implements one (`deep-reviewer` at
+   * `reviewer-N`). */
   pseudonym: string;
   /** How a person picks it. */
   label: string;
@@ -157,11 +157,11 @@ export function holdersOf(seats: readonly TeamSeat[], power: RolePower): string[
  * Read as text first: the role named beside the address, else the one the
  * address spells — only a trailing `-<digits>` numbers a holder, which is
  * what lets a role id hold a dash of its own (`code-reviewer-2` is the
- * second `code-reviewer`). Then held to the seat: a repeatable role's holder
- * is numbered and a singleton's is not (letting `reviewer` stand for
- * `reviewer-1` would give one member two spellings), a role that leads sits
- * at the head's address and the head holds one that leads, and a role is
- * named beside an address at the head only.
+ * second `code-reviewer`). Then held to the seat: the address is the role's
+ * pseudonym, numbered when the pseudonym numbers its holders and bare when
+ * it does not (letting `reviewer` stand for `reviewer-1` would give one
+ * member two spellings), and a role is named beside it only when it spells
+ * another — `chief` at `lead`, `deep-reviewer` at `reviewer-2`.
  *
  * Null for a seat the catalog cannot account for — an address typed before
  * the catalog existed, a role since removed, or one the seat cannot hold.
@@ -170,11 +170,10 @@ export function roleOfSeat(seat: TeamSeat): { role: TeamRole } | null {
   const address = seat.address.trim().toLowerCase();
   // Any character before the dash, line breaks too, as Rust reads it.
   const numbered = /^(.+)-(\d+)$/s.exec(address);
-  const id = seat.roleId !== null ? seat.roleId.trim().toLowerCase() : numbered ? numbered[1].trim() : address;
+  const stem = numbered ? numbered[1].trim() : address;
+  const id = seat.roleId !== null ? seat.roleId.trim().toLowerCase() : stem;
   const role = roleById(id);
-  if (!role || role.repeatable !== (numbered !== null)) return null;
-  const head = address === headAddress();
-  if ((role.standing === "leads") !== head) return null;
-  if (seat.roleId !== null && !head) return null;
+  if (!role || role.pseudonym !== stem || role.repeatable !== (numbered !== null)) return null;
+  if (seat.roleId !== null && stem === role.id) return null;
   return { role };
 }

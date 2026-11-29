@@ -135,6 +135,22 @@ export const seatCatalog: Role[] = [
     "stored": true
   },
   {
+    "id": "deep-reviewer",
+    "pseudonym": "reviewer",
+    "label": "Deep",
+    "summary": "reads deeply",
+    "charter": [
+      "You READ."
+    ],
+    "repeatable": true,
+    "standing": "reports",
+    "grants": [
+      "manageBoard"
+    ],
+    "origin": "own",
+    "stored": true
+  },
+  {
     "id": "docs-tools",
     "pseudonym": "docs-tools",
     "label": "Docs",
@@ -446,6 +462,30 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
     }
   },
   {
+    "grants": [],
+    "role": "reviewer",
+    "seat": {
+      "address": "reviewer-2",
+      "roleId": null
+    }
+  },
+  {
+    "grants": [],
+    "role": null,
+    "seat": {
+      "address": "deep-reviewer-1",
+      "roleId": null
+    }
+  },
+  {
+    "grants": [],
+    "role": null,
+    "seat": {
+      "address": "deep-reviewer",
+      "roleId": null
+    }
+  },
+  {
     "grants": [
       "assignWork",
       "manageBoard"
@@ -468,14 +508,8 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
     }
   },
   {
-    "grants": [
-      "assignWork",
-      "manageRoster",
-      "createRoles",
-      "spawnAgents",
-      "manageBoard"
-    ],
-    "role": "lead",
+    "grants": [],
+    "role": null,
     "seat": {
       "address": "lead",
       "roleId": "lead"
@@ -527,6 +561,58 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
     "seat": {
       "address": "reviewer-2",
       "roleId": "impl"
+    }
+  },
+  {
+    "grants": [],
+    "role": null,
+    "seat": {
+      "address": "impl-2",
+      "roleId": "impl"
+    }
+  },
+  {
+    "grants": [
+      "manageBoard"
+    ],
+    "role": "deep-reviewer",
+    "seat": {
+      "address": "reviewer-2",
+      "roleId": "deep-reviewer"
+    }
+  },
+  {
+    "grants": [
+      "manageBoard"
+    ],
+    "role": "deep-reviewer",
+    "seat": {
+      "address": " Reviewer-7 ",
+      "roleId": " Deep-Reviewer "
+    }
+  },
+  {
+    "grants": [],
+    "role": null,
+    "seat": {
+      "address": "reviewer",
+      "roleId": "deep-reviewer"
+    }
+  },
+  {
+    "grants": [],
+    "role": null,
+    "seat": {
+      "address": "deep-reviewer-1",
+      "roleId": "deep-reviewer"
+    }
+  },
+  {
+    "grants": [],
+    "role": null,
+    "seat": {
+      "address": "impl-2",
+      "roleId": "deep-reviewer"
     }
   }
 ];
