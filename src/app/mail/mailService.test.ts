@@ -478,7 +478,7 @@ describe("createMailService", () => {
  * caller happened to write it.
  *
  * Since 65681639 (0.22.0) the doors — "+ Участник", `team.add`,
- * `agent.spawn` — land a pane on a team and nobody tells the agent where it
+ * `team.create` — land a pane on a team and nobody tells the agent where it
  * stands: the one roster write a door makes itself is the MCP `team.role`,
  * and the standing-presence re-states only on a session CHANGE. Membership
  * has exactly one writer, the deck, so the fact "this pane is now on that

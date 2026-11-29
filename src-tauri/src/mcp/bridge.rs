@@ -33,7 +33,7 @@ pub const MCP_REQUEST_EVENT: &str = "deck://mcp/request";
 pub(crate) const NOTIFICATION_ID: u64 = 0;
 
 /// How long a request may wait for the webview. Commands are interactive
-/// scale (the slowest, agent.spawn, returns at pane creation, not task
+/// scale (the slowest, team.create, returns at pane creation, not task
 /// delivery), so silence beyond this bound means the webview is gone or
 /// wedged — the client then gets an error it can act on, not a dead wait.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
