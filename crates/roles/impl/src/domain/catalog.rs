@@ -72,7 +72,9 @@ pub enum Fault {
     /// `standing` is not "leads", "reports" or "peer".
     BadStanding,
     /// A role that leads, said to be repeatable: a team has one head, at
-    /// the head's address.
+    /// the head's address. No write since pseudonyms says "leads" — a head
+    /// of one's own is written as implementing the head's — so only a file
+    /// from before them, or one written by hand, comes to this.
     RepeatableHead,
     /// `implements` is not a pseudonym's name.
     BadImplements,
@@ -129,13 +131,19 @@ pub fn own_role(id: &str, entry: &Entry) -> Result<OwnRole, Fault> {
     };
     let place = match &record.implements {
         Field::Invalid => return Err(Fault::BadImplements),
-        Field::Valid(_) if record.standing != Field::Absent || record.repeatable != Field::Absent => return Err(Fault::ImplementsWithShape),
         Field::Valid(pseudonym) => Place::Implements { pseudonym: pseudonym.clone() },
         Field::Absent => declared(record.standing, record.repeatable)?,
     };
+    // The pseudonym before what stands beside it: told to drop a standing,
+    // a person should not then learn the pseudonym was never one.
     let Some(pseudonym) = pseudonym_of(id, &place) else {
         return Err(Fault::UnknownPseudonym);
     };
+    // Said of a file that names a pseudonym — never of one from before them
+    // that leads, which says its standing and implements the head's.
+    if record.implements != Field::Absent && (record.standing != Field::Absent || record.repeatable != Field::Absent) {
+        return Err(Fault::ImplementsWithShape);
+    }
     let grants = match &record.grants {
         Field::Absent => Shape::DEFAULT.grants,
         Field::Valid(grants) => grants.clone(),
@@ -400,10 +408,13 @@ mod tests {
             ("stray", r#"{"label":"S","summary":"s","charter":["c"],"implements":"docs"}"#),
             ("docs", DOCS),
             ("typed", r#"{"label":"T","summary":"s","charter":["c"],"implements":7}"#),
+            ("astray", r#"{"label":"A","summary":"s","charter":["c"],"implements":"nobody","standing":"peer"}"#),
         ]));
         assert_eq!(
             catalog.problems,
             [
+                // The pseudonym before the shape beside it.
+                unreadable("astray", Fault::UnknownPseudonym),
                 unreadable("numbered", Fault::ImplementsWithShape),
                 unreadable("placed", Fault::ImplementsWithShape),
                 // Only a built-in's is implemented: a role of one's own is no
