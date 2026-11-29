@@ -10,10 +10,14 @@ const ws: Workspace = {
   name: "web",
   cwd: "/repo",
   worktreeBaseDir: null,
-  teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }],
+  teams: [
+    { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } },
+    { id: "team-2", name: "web", location: { kind: "attached", cwd: "/repo/web" } },
+  ],
   panes: [
     { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead", roleId: "chief" } },
     { id: "p2", agentType: "claude", team: { teamId: "team-1", role: "impl-1", roleId: null } },
+    { id: "p3", agentType: "claude", team: { teamId: "team-2", role: "lead", roleId: null } },
   ],
 };
 
@@ -23,6 +27,8 @@ describe("who asks a judging door", () => {
   it("names an agent by its seat whole — the role beside the head's address included — and its team", () => {
     expect(commandAsker(from("p1"), [ws])).toEqual({ kind: "agent", seat: { address: "lead", roleId: "chief" }, teamId: "team-1" });
     expect(commandAsker(from("p2"), [ws])).toEqual({ kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" });
+    // Each by its own team, never another's in the workspace.
+    expect(commandAsker(from("p3"), [ws])).toEqual({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-2" });
   });
 
   it("is the person for a plugin, which acts for whoever installed it", () => {

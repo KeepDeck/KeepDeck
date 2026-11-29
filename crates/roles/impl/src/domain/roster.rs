@@ -990,9 +990,13 @@ mod tests {
             assert_eq!(judge_spawn(&roles, agent(&seat, "team-1"), on("team-1", &led()), "impl"), may_not(Capability::SpawnAgents), "{seat:?}");
             assert_eq!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::NewTeam, "lead"), may_not(Capability::SpawnAgents), "{seat:?}");
         }
-        for seat in [Seat::at("lead"), Seat::at("peer-1"), Seat::at("hand-2"), starter()] {
-            assert_ne!(judge_spawn(&roles, agent(&seat, "team-1"), Onto::NewTeam, "lead"), may_not(Capability::SpawnAgents), "{seat:?}");
-        }
+        // Each of these may: what stands in its way, if anything, is
+        // something else.
+        use Capability::{AssignWork, CreateRoles, ManageBoard, ManageRoster};
+        assert_eq!(judge_spawn(&roles, agent(&Seat::at("lead"), "team-1"), Onto::NewTeam, "lead"), None);
+        assert_eq!(judge_spawn(&roles, agent(&Seat::at("peer-1"), "team-1"), Onto::NewTeam, "lead"), other_standing(Standing::Peer, Standing::Leads));
+        assert_eq!(judge_spawn(&roles, agent(&Seat::at("hand-2"), "team-1"), Onto::NewTeam, "lead"), other_standing(Standing::Reports, Standing::Leads));
+        assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), Onto::NewTeam, "lead"), beyond_own(&[AssignWork, ManageRoster, CreateRoles, ManageBoard]));
     }
 
     #[test]
@@ -1092,12 +1096,14 @@ mod tests {
     }
 
     /// The built-ins, and roles of the user's own a role change meets:
-    /// `keeper`, a head that changes roles and nothing else; `tool`, a
-    /// working role that runs the board; and `chief`, a head that hands out
-    /// work and runs the board.
+    /// `keeper`, a head that changes roles and nothing else; `warden`, a
+    /// working role that does the same; `tool`, a working role that runs
+    /// the board; and `chief`, a head that hands out work and runs the
+    /// board.
     fn re_roling() -> Vec<Role> {
         let files = [
             ("keeper", r#"{"label":"Keeper","summary":"keeps it","charter":["You KEEP it."],"standing":"leads","grants":["manageRoster"]}"#),
+            ("warden", r#"{"label":"Warden","summary":"guards it","charter":["You GUARD it."],"grants":["manageRoster"]}"#),
             ("tool", r#"{"label":"Tool","summary":"tools","charter":["You TOOL."],"grants":["manageBoard"]}"#),
             ("chief", r#"{"label":"Chief","summary":"runs it","charter":["You RUN it."],"standing":"leads","grants":["assignWork","manageBoard"]}"#),
         ];
@@ -1133,6 +1139,13 @@ mod tests {
         // What is beyond is named, and only that.
         assert_eq!(reassign(&roles, &keeper(), &team, &Seat::at("impl-1"), "tool"), power(PowerRefusal::BeyondOwn { excess: [ManageBoard].into_iter().collect() }));
         assert_eq!(reassign(&roles, &Seat::at("lead"), &seats(&["lead"]), &Seat::at("impl-1"), "tool"), Reassignment::Admitted { seat: Seat::at("tool-1") });
+        // Bound by the role the seat holds, not the one its address spells:
+        // the head made `chief` hands on chief's two powers, not the lead's
+        // five.
+        assert_eq!(
+            reassign(&roles, &Seat::at("warden-1"), &seats(&["warden-1"]), &Seat::at("lead"), "chief"),
+            power(PowerRefusal::BeyondOwn { excess: [AssignWork, ManageBoard].into_iter().collect() })
+        );
         // Its own seat as well: a head that only changes roles cannot make
         // itself the lead.
         assert_eq!(
