@@ -125,7 +125,8 @@ export function parseRoleAddress(address: string): { role: TeamRole } | null {
   // A bare id is the address of a SINGLETON only. Letting `reviewer` stand
   // for `reviewer-1` would give one member two spellings.
   if (exact) return exact.repeatable ? null : { role: exact };
-  const numbered = /^(.+)-(\d+)$/.exec(trimmed);
+  // Any character before the dash, line breaks too, as Rust reads it.
+  const numbered = /^(.+)-(\d+)$/s.exec(trimmed);
   if (!numbered) return null;
   const role = roleById(numbered[1]);
   if (!role || !role.repeatable) return null;

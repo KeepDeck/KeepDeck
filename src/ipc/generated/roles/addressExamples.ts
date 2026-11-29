@@ -230,5 +230,30 @@ export const addressExamples: { address: string; role: string | null; leads: boo
     "address": "impl- 1",
     "leads": false,
     "role": null
+  },
+  {
+    "address": "peer\n-1",
+    "leads": false,
+    "role": "peer"
+  },
+  {
+    "address": "impl﻿-1",
+    "leads": false,
+    "role": "impl"
+  },
+  {
+    "address": "﻿lead",
+    "leads": true,
+    "role": "lead"
+  },
+  {
+    "address": " lead\t",
+    "leads": true,
+    "role": "lead"
+  },
+  {
+    "address": "lead",
+    "leads": false,
+    "role": null
   }
 ];

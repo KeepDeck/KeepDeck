@@ -29,9 +29,16 @@ pub struct Address<'a> {
     pub role: &'a Role,
 }
 
+/// What an address is trimmed of: the blanks the page's reading trims too
+/// (JavaScript's `trim`) — Unicode's white space and U+FEFF, but not U+0085
+/// — so the two readings take the same addresses.
+fn blank(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}'
+}
+
 /// An address as it is held and compared: trimmed, and in lowercase.
 fn typed(address: &str) -> String {
-    address.trim().to_lowercase()
+    address.trim_matches(blank).to_lowercase()
 }
 
 fn role_by_id<'a>(roles: &'a [Role], id: &str) -> Option<&'a Role> {
@@ -52,7 +59,7 @@ pub fn parse_address<'a>(roles: &'a [Role], address: &str) -> Option<Address<'a>
     if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let role = role_by_id(roles, id.trim()).filter(|role| role.repeatable)?;
+    let role = role_by_id(roles, id.trim_matches(blank)).filter(|role| role.repeatable)?;
     Some(Address { role })
 }
 
@@ -354,8 +361,15 @@ mod tests {
 
     #[test]
     fn an_address_the_catalog_cannot_account_for_names_nobody() {
-        for address in ["", "wizard-1", "impl-", "-1", "impl-x", "impl-1a", "impl 1", "impl- 1"] {
+        for address in ["", "wizard-1", "impl-", "-1", "impl-x", "impl-1a", "impl 1", "impl- 1", "\u{85}lead"] {
             assert_eq!(parsed(address), None, "{address:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_trimmed_of_the_blanks_the_page_trims() {
+        for (address, role) in [("peer\n-1", "peer"), ("impl\u{FEFF}-1", "impl"), ("\u{FEFF}lead", "lead"), ("\u{A0}lead\t", "lead")] {
+            assert_eq!(parsed(address), of(role), "{address:?}");
         }
     }
 
@@ -516,7 +530,8 @@ mod tests {
         let roles = roles();
         let typed = [
             "lead", " Lead ", "LEAD", "lead-1", "impl", "impl-1", "IMPL-2 ", "impl-01", "impl-0", "impl -1", "impl-99999999999999999999", "peer-3", "docs-tools",
-            "docs-tools-3", "wizard-1", "gone-1", "", "impl-", "-1", "impl 1", "impl- 1",
+            "docs-tools-3", "wizard-1", "gone-1", "", "impl-", "-1", "impl 1", "impl- 1", "peer\n-1", "impl\u{FEFF}-1", "\u{FEFF}lead", "\u{A0}lead\t",
+            "\u{85}lead",
         ];
         let examples: Vec<serde_json::Value> = typed
             .iter()
