@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
-import { roleEditorView, teamRolesView } from "./teamRolesView";
+import { newRoleShape, offersRepeatable, roleEditorView, STANDING_OPTIONS, teamRolesView } from "./teamRolesView";
 
 const role = (id: string): Role => {
   const found = shipped.roles.find((candidate) => candidate.id === id);
@@ -64,5 +64,15 @@ describe("roleEditorView", () => {
   it("offers a role of one's own its deletion and its shape, and a new role its shape", () => {
     expect(roleEditorView(docs)).toEqual({ removal: "Delete role", ownShape: true });
     expect(roleEditorView(null)).toEqual({ removal: null, ownShape: true });
+  });
+
+  it("asks whether a team may hold several of a role only where it may, and asks a head held once", () => {
+    // The standing picked already says one per team: a box left ticked
+    // from before would be refused on save.
+    expect(offersRepeatable("leads")).toBe(false);
+    expect(offersRepeatable("reports")).toBe(true);
+    expect(newRoleShape({ standing: "leads", repeatable: true })).toEqual({ repeatable: false, standing: "leads", grants: [] });
+    expect(newRoleShape({ standing: "peer", repeatable: true })).toEqual({ repeatable: true, standing: "peer", grants: [] });
+    expect(STANDING_OPTIONS.map((option) => option.value)).toEqual(["leads", "reports", "peer"]);
   });
 });

@@ -74,6 +74,10 @@ function unparsedWords(unparsed: Unparsed): string {
   }
 }
 
+/** A role that leads, said to be repeatable — a file's fault and a write's
+ * refusal alike, as one rule judges both. */
+const REPEATABLE_HEAD = "a role that leads is held once — a team has one head — so it cannot be repeatable";
+
 function faultWords(fault: Fault): string {
   switch (fault.kind) {
     case "unparsed":
@@ -85,7 +89,7 @@ function faultWords(fault: Fault): string {
     case "badStanding":
       return 'standing can be "leads", "reports" or "peer"';
     case "repeatableHead":
-      return "a role that leads is held once — a team has one head — so it cannot be repeatable";
+      return REPEATABLE_HEAD;
     case "badGrants":
       return `grants must be a list of these names: ${Object.entries(CAPABILITY_WORDS)
         .map(([name, does]) => `"${name}" (${does})`)
@@ -127,7 +131,7 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "builtInShape":
       return "a built-in role's standing, repeatability and grants are the deck's — an edit changes its texts";
     case "repeatableHead":
-      return "a role that leads is held once — a team has one head — so it cannot be repeatable";
+      return REPEATABLE_HEAD;
     case "badTexts":
       return textProblemWords(refusal.code);
     case "writeFailed":

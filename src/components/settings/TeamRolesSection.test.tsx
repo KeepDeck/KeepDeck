@@ -150,6 +150,22 @@ describe("TeamRolesSection", () => {
     expect(document.querySelector('[aria-label="Role id"]')).toBeNull();
   });
 
+  it("makes a head held once, asking nothing about several", async () => {
+    // Picked to head the team, a role is one per team: the box that would
+    // say otherwise is gone, and what is sent says once.
+    await mount();
+    await click(button("+ Add role"));
+    type(inputField("Role id"), "chief");
+    type(inputField("Role label"), "Chief");
+    type(inputField("Role summary"), "runs it");
+    type(field("Role charter"), "You RUN it.");
+    const head = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent?.startsWith("Heads the team"));
+    await click(present(head, "the head's standing"));
+    expect(document.querySelector(".roles__repeatable")).toBeNull();
+    await click(button("Save"));
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", id: "chief", shape: { repeatable: false, standing: "leads", grants: [] } }));
+  });
+
   it("says a refusal in the catalog's words and keeps the editor open", async () => {
     await mount();
     rolesIpc.channel.answers = [{ kind: "refused", refusal: { kind: "badId", code: "numberedTail" } }];

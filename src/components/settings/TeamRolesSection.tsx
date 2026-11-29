@@ -4,7 +4,7 @@ import { leadRole, peerRole } from "../../domain/mail";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { ROLE_ID_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
-import { roleEditorView, STANDING_OPTIONS, teamRolesView } from "../../presentation/teamRolesView";
+import { newRoleShape, offersRepeatable, roleEditorView, STANDING_OPTIONS, teamRolesView } from "../../presentation/teamRolesView";
 import type { OwnStanding } from "../../ipc/generated/roles/OwnStanding";
 
 import { noAutoCorrect } from "../../ui/inputProps";
@@ -49,7 +49,7 @@ const FRESH: RoleDraft = {
 function changeOf(selection: Selection, draft: RoleDraft): ChangeForm {
   const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
   return selection.kind === "create"
-    ? { kind: "create", id: draft.id, ...texts, shape: { repeatable: draft.repeatable, standing: draft.standing, grants: [] } }
+    ? { kind: "create", id: draft.id, ...texts, shape: newRoleShape(draft) }
     : { kind: "edit", id: selection.id, ...texts, shape: null };
 }
 
@@ -267,16 +267,18 @@ export function TeamRolesSection() {
                 disabled={!creating}
                 onChange={(standing) => edit({ standing })}
               />
-              <label className="roles__repeatable">
-                <input
-                  type="checkbox"
-                  checked={draft.repeatable}
-                  disabled={!creating}
-                  onChange={(e) => edit({ repeatable: e.target.checked })}
-                />
-                a team may hold several ({draft.id.trim() || "role"}-1,{" "}
-                {draft.id.trim() || "role"}-2, …)
-              </label>
+              {offersRepeatable(draft.standing) && (
+                <label className="roles__repeatable">
+                  <input
+                    type="checkbox"
+                    checked={draft.repeatable}
+                    disabled={!creating}
+                    onChange={(e) => edit({ repeatable: e.target.checked })}
+                  />
+                  a team may hold several ({draft.id.trim() || "role"}-1,{" "}
+                  {draft.id.trim() || "role"}-2, …)
+                </label>
+              )}
               {!creating && (
                 // The rules run on these, and live teams were planned
                 // against them: flipped underneath, a led team's member

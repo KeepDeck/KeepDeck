@@ -7,6 +7,7 @@
 import type { OwnStanding } from "../ipc/generated/roles/OwnStanding";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import type { Shape } from "../ipc/generated/roles/Shape";
 import { roleProblemWords } from "./roleCatalogWords";
 
 /** Where a role of one's own may stand, as the editor offers it — every
@@ -57,6 +58,20 @@ export function teamRolesView(catalog: RoleCatalog): TeamRolesView {
 /** What the editor offers for `role`, or for a new one when there is none:
  * the removal its file stands for, by its button's words, and whether its
  * standing and repeatability are the person's to say. */
+/** Whether the editor asks if a team may hold several of a role standing
+ * so: never of one that leads, which is held once — the catalog refuses it
+ * repeatable, and the standing picked already says one per team. */
+export function offersRepeatable(standing: OwnStanding): boolean {
+  return standing !== "leads";
+}
+
+/** The shape a new role is asked with, from what the editor holds: several
+ * only where the editor asked, and no power — the form offers none to
+ * tick. */
+export function newRoleShape(draft: { standing: OwnStanding; repeatable: boolean }): Shape {
+  return { repeatable: offersRepeatable(draft.standing) && draft.repeatable, standing: draft.standing, grants: [] };
+}
+
 export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean } {
   if (role === null) return { removal: null, ownShape: true };
   if (role.origin === "own") return { removal: "Delete role", ownShape: true };
