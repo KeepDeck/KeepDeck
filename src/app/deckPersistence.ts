@@ -57,8 +57,9 @@ export function createDeckPersistence(
   let dirtySince: number | null = null;
   let saving = false;
   let docExtras: Record<string, unknown> = {};
-  /** The floor a newer revision set the stored document at, kept. */
-  let inheritedFloor: number | null = null;
+  /** The revision and floor a newer revision wrote the stored document at,
+   * kept. */
+  let newer: { version: number; floor: number } | null = null;
   let serialized = serializeSnapshot();
   let immediate = deckImmediateKey(deck.getSnapshot());
 
@@ -84,7 +85,7 @@ export function createDeckPersistence(
         journal: emptyJournal,
       },
       docExtras,
-      inheritedFloor,
+      newer,
     );
   }
 
@@ -221,7 +222,7 @@ export function createDeckPersistence(
         );
       }
       docExtras = result.deck.docExtras;
-      inheritedFloor = result.deck.floor;
+      newer = result.deck.newer;
       actions.hydrate(result.deck.state);
     })
     .catch((error) => {

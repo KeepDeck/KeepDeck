@@ -581,16 +581,21 @@ describe("team membership across a restart", () => {
     expect(serializeDeck(teamState)).not.toContain("roleId");
   });
 
-  it("keeps a floor a newer revision declared, and lets a floor of its own follow what the deck holds", () => {
-    const newer = JSON.parse(serializeDeck(teamState));
-    const read = okDeck(JSON.stringify({ ...newer, version: DECK_STATE_VERSION + 1, minVersion: DECK_ROLE_READER }));
-    expect(read.floor).toBe(DECK_ROLE_READER);
-    expect(JSON.parse(serializeDeck(read.state, read.docExtras, read.floor)).minVersion).toBe(DECK_ROLE_READER);
+  it("writes a document a newer revision wrote back under its revision and floor, launch after launch, and lets a floor of its own follow what the deck holds", () => {
+    const base = JSON.parse(serializeDeck(teamState));
+    const later = DECK_STATE_VERSION + 1;
+    const first = okDeck(JSON.stringify({ ...base, version: later, minVersion: DECK_ROLE_READER }));
+    expect(first.newer).toEqual({ version: later, floor: DECK_ROLE_READER });
+    const saved = serializeDeck(first.state, first.docExtras, first.newer);
+    expect(JSON.parse(saved)).toMatchObject({ version: later, minVersion: DECK_ROLE_READER });
+    // The next launch reads what this one wrote: still the newer revision's.
+    const second = okDeck(saved);
+    expect(JSON.parse(serializeDeck(second.state, second.docExtras, second.newer))).toMatchObject({ version: later, minVersion: DECK_ROLE_READER });
     // Its own: a v16 file at floor 16 with no role beside an address left
     // goes back to 15 — the floor said what it held, not a requirement.
-    const own = okDeck(JSON.stringify({ ...newer, minVersion: DECK_ROLE_READER }));
-    expect(own.floor).toBeNull();
-    expect(JSON.parse(serializeDeck(own.state, own.docExtras, own.floor)).minVersion).toBe(DECK_MIN_READER);
+    const own = okDeck(JSON.stringify({ ...base, minVersion: DECK_ROLE_READER }));
+    expect(own.newer).toBeNull();
+    expect(JSON.parse(serializeDeck(own.state, own.docExtras, own.newer))).toMatchObject({ version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER });
   });
 
   it("writes the revision and floor it owns over any extra of those names", () => {

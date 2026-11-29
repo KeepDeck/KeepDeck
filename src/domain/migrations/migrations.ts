@@ -314,7 +314,7 @@ export const SETTINGS_MIN_READER = 1;
 /** The file's effective compatibility floor: what it declares, else its own
  * revision (files from before the floor existed can only promise "a reader
  * exactly as new as me"). */
-function floorOf(raw: RawDoc, version: number): number {
+export function floorOf(raw: RawDoc, version: number): number {
   return typeof raw.minVersion === "number" ? raw.minVersion : version;
 }
 
