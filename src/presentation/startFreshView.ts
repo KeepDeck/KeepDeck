@@ -50,6 +50,13 @@ export function startFreshRolesOf(carried: Admission | undefined, roles: readonl
   return { kind: "pick", roles: roleChoiceView(carried.refusal.open, roles) };
 }
 
+/** The pick as the card holds it: kept while the catalog is asked — only
+ * an answer says whether the team is open to it — and let go once one
+ * that is in excludes it. */
+export function startFreshPickOf(fresh: StartFreshRoles, picked: string): string {
+  return fresh.kind === "pick" ? fresh.roles.pickOf(picked) : picked;
+}
+
 /** Whether Start fresh may be pressed, and the role it moves the pane
  * under: not while the catalog is still asked; at once when the pane's
  * role carries; else once a role is picked. */

@@ -422,14 +422,17 @@ describe("the owner's one queue", () => {
 describe("a member's new role, asked by an agent", () => {
   const ok = (role: string) => ({ ok: true, role, team: { id: "team-n", name: "api 1" } });
 
-  it("has the catalog judge the caller's team as it would be, and writes every role as the catalog writes it", async () => {
+  it("has the catalog judge the caller's team as it would be, writes the member's address as the catalog writes it, and every other as it is held", async () => {
     const { carry, roster, owner, ws } = rig();
     await carry(workspace);
-    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    roster.shape.mockResolvedValueOnce(judged<Roster>({ kind: "team", addresses: ["lead", "reviewer-1"] }));
+    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1"), member("pane-3", "impl-01")]));
+    // The catalog hands back every address as it would write it; a member
+    // the change is not about keeps its own spelling — the board and mail
+    // know it by that.
+    roster.shape.mockResolvedValueOnce(judged<Roster>({ kind: "team", addresses: ["lead", "reviewer-1", "impl-1"] }));
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", " Reviewer-1 ")).toEqual(ok("reviewer-1"));
-    expect(roster.shape).toHaveBeenLastCalledWith(["lead", " Reviewer-1 "]);
-    expect(ws()?.panes.map((pane) => pane.team.role)).toEqual(["lead", "reviewer-1"]);
+    expect(roster.shape).toHaveBeenLastCalledWith(["lead", " Reviewer-1 ", "impl-01"]);
+    expect(ws()?.panes.map((pane) => pane.team.role)).toEqual(["lead", "reviewer-1", "impl-01"]);
   });
 
   it("writes nothing when the catalog says the roster is no team, a member is gone, or the deck does not take it", async () => {

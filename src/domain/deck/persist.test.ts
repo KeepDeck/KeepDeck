@@ -560,8 +560,8 @@ describe("team membership across a restart", () => {
   });
 
   it("trims a hand-edited name and role on the way in, and saves them trimmed", () => {
-    // planTeam trims what it stores; a document edited by hand did not go
-    // through it. Read trimmed, " api " is the team called "api" to every
+    // Every write stores a name and a role trimmed; a document edited by
+    // hand did not go through one. Read trimmed, " api " is the team called "api" to every
     // reader — and the next save writes what was read, so the padding is
     // gone from the file rather than kept as a second spelling. A team whose
     // name is only space has no name, and is no team: the file quarantines.

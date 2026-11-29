@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Pane, Workspace } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
-import { startFreshAsk, startFreshAsks, startFreshPick, startFreshRolesOf, type StartFreshRoles } from "./startFreshView";
+import { startFreshAsk, startFreshAsks, startFreshPick, startFreshPickOf, startFreshRolesOf, type StartFreshRoles } from "./startFreshView";
 
 const pane = (id: string, teamId: string, role: string): Pane => ({
   id,
@@ -52,6 +52,15 @@ describe("startFreshRolesOf — what the card asks, from the catalog's answer", 
     const fresh = startFreshRolesOf({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
     if (fresh.kind !== "pick") throw new Error(`asked ${fresh.kind}`);
     expect(fresh.roles.optionsFor("impl").map((option) => option.value)).toEqual(["impl"]);
+  });
+});
+
+describe("startFreshPickOf — the pick the card holds", () => {
+  it("is kept while the catalog is asked, and let go once an answer excludes it", () => {
+    expect(startFreshPickOf({ kind: "reading" }, "impl")).toBe("impl");
+    const open = startFreshRolesOf({ kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-1" }] } }, shipped.roles);
+    expect(startFreshPickOf(open, "impl")).toBe("impl");
+    expect(startFreshPickOf(open, "reviewer")).toBe("");
   });
 });
 

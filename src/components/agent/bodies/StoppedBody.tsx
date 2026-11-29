@@ -11,7 +11,7 @@ import { useState } from "react";
 import type { PaneIdle } from "../../../domain/deck";
 import { formatAge } from "../../../domain/usage";
 import { NO_ROLE, ROLE_WORDS } from "../../../presentation/roleChoiceView";
-import { START_FRESH_WORDS, startFreshPick, type StartFreshRoles } from "../../../presentation/startFreshView";
+import { START_FRESH_WORDS, startFreshPick, startFreshPickOf, type StartFreshRoles } from "../../../presentation/startFreshView";
 import { Dropdown } from "../../../ui/Dropdown";
 
 /** The pane's own role comes along: nothing to ask. */
@@ -48,9 +48,8 @@ export function StoppedBody({
   const [picked, setRoleId] = useState(NO_ROLE);
   const fresh: StartFreshRoles = startFreshRoles ?? CARRIES;
   // The roster under the card can change while it stands: a pick the
-  // team is no longer open to is no pick — said by an answer, so a pick
-  // is kept while the catalog is still asked.
-  const roleId = fresh.kind === "pick" ? fresh.roles.pickOf(picked) : picked;
+  // team is no longer open to is no pick.
+  const roleId = startFreshPickOf(fresh, picked);
   // A lost pick is discarded, not hidden: the role coming back later is
   // not somebody choosing it again.
   if (roleId !== picked) setRoleId(roleId);

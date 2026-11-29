@@ -331,8 +331,8 @@ export function createDeckCommands(
   /** The caller's team as it stands when the step runs, `target` under
    * `role` and everyone else under their own: judged by the catalog as a
    * whole roster, then written as one change — under the team's name as it
-   * is then, every address as the catalog writes it — and answered by what
-   * landed. */
+   * is then, the target's address as the catalog writes it — and answered
+   * by what landed. */
   async function reassign(workspaceId: string, caller: string, target: string, role: string): Promise<Reassigned> {
     const gone: Reassigned = { ok: false, refusal: { kind: "gone" } };
     const ws = workspace(workspaceId);
@@ -350,7 +350,9 @@ export function createDeckCommands(
     if (verdict.kind === "noTeam") return { ok: false, refusal: { kind: "roster", problem: verdict.problem } };
     const team = findTeam(workspace(workspaceId) ?? ws, teamId);
     if (!team) return gone;
-    const roster = members.map((pane, i) => ({ paneId: pane.id, role: verdict.addresses[i] }));
+    // Only the target's address is new; every other member keeps its own
+    // as it is held — an address is what the board and mail know it by.
+    const roster = members.map((pane, i) => ({ paneId: pane.id, role: pane.id === target ? verdict.addresses[i] : pane.team.role }));
     const written = roster.find((member) => member.paneId === target)?.role ?? role;
     actions.settleRoster(workspaceId, teamId, team.name, roster);
     const landed = workspace(workspaceId)?.panes.find((pane) => pane.id === target)?.team;
