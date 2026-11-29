@@ -990,6 +990,40 @@ mod tests {
         }
     }
 
+    /// What the page's one spelling of a pseudonym's addresses must agree
+    /// with while it keeps one (Settings shows them before and after a role
+    /// is made): for each pseudonym, the first address [`mint`] gives an
+    /// empty team and the second it gives beside that one — none for a
+    /// pseudonym held once — so the two numberings cannot drift apart unseen.
+    #[test]
+    fn the_address_examples_are_written_beside_the_exported_types() {
+        let roles = roles();
+        let mut seen = Vec::new();
+        let examples: Vec<serde_json::Value> = roles
+            .iter()
+            .filter(|role| {
+                let first = !seen.contains(&role.pseudonym);
+                seen.push(role.pseudonym.clone());
+                first
+            })
+            .map(|role| {
+                let first = mint(role, &[]).expect("an empty team holds nothing").address;
+                let second = mint(role, &[Seat::at(first.clone())]).map(|seat| seat.address);
+                serde_json::json!({ "pseudonym": role.pseudonym, "repeatable": role.repeatable, "first": first, "second": second })
+            })
+            .collect();
+        let text = format!(
+            "// Written by the roles crate's test `the_address_examples_are_written_beside_the_exported_types`. Do not edit.\n\n/** Each pseudonym of the seat examples' catalog, whether it numbers its holders, and the first two addresses Rust gives them — none second for one held once. */\nexport const addressExamples: {{ pseudonym: string; repeatable: boolean; first: string; second: string | null }}[] = {};\n",
+            serde_json::to_string_pretty(&examples).expect("json")
+        );
+        let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("roles");
+        let path = dir.join("addressExamples.ts");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            std::fs::create_dir_all(&dir).expect("the folder");
+            std::fs::write(&path, text).expect("written");
+        }
+    }
+
     /// The built-ins, and roles of the user's own that start agents or are
     /// asked for: `hand`, a working role that starts agents; `boss`, a head
     /// that grants nothing; `starter`, a head that only starts agents;

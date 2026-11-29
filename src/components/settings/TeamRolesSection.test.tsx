@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Asked } from "../../ipc/generated/roles/Asked";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
+import type { Place } from "../../ipc/generated/roles/Place";
+import type { Preview } from "../../ipc/generated/roles/Preview";
 import type { Role } from "../../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 
@@ -12,13 +14,20 @@ import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 // change is answered as Rust answers — what the form sends and what it says
 // is the section's; whether a change is right is the catalog's, tested there.
 const rolesIpc = vi.hoisted(() => {
-  const channel = { tell: (_catalog: RoleCatalog) => {}, answers: [] as Asked[] };
+  const channel = {
+    tell: (_catalog: RoleCatalog) => {},
+    answers: [] as Asked[],
+    // What the catalog says a new role would be: a test tells it, and it is
+    // a refusal until one does.
+    preview: (_label: string, _place: Place): Preview => ({ kind: "refused", refusal: { kind: "badTexts", code: "noLabel" } }),
+  };
   return {
     channel,
     rolesSubscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
       channel.tell = onCatalog;
     }),
     rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done" }),
+    rolesPreview: vi.fn(async (label: string, place: Place) => ({ catalog: "", verdict: channel.preview(label, place) })),
     rolesRebriefed: vi.fn(async () => {}),
   };
 });
@@ -27,6 +36,7 @@ vi.mock("../../ipc/roles", () => rolesIpc);
 import { initRoleCatalog } from "../../app/testing";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { NEW_ROLE_LABEL_HINT } from "../../presentation/roleCatalogWords";
+import { PLACE_FIXED_HINT, STANDING_WORDS } from "../../presentation/rolePlaceView";
 import { roleEditorView } from "../../presentation/teamRolesView";
 import { TeamRolesSection } from "./TeamRolesSection";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -60,7 +70,9 @@ const tell = (catalog: RoleCatalog) => act(async () => rolesIpc.channel.tell(cat
 
 beforeEach(() => {
   rolesIpc.rolesChange.mockClear();
+  rolesIpc.rolesPreview.mockClear();
   rolesIpc.channel.answers = [];
+  rolesIpc.channel.preview = () => ({ kind: "refused", refusal: { kind: "badTexts", code: "noLabel" } });
 });
 
 afterEach(async () => {
@@ -111,6 +123,13 @@ function type(el: HTMLInputElement | HTMLTextAreaElement, text: string) {
 }
 
 const click = (el: HTMLElement) => act(async () => el.click());
+
+/** Pick where a new role's holders sit, by the words of its option. */
+async function pickPlace(startsWith: string) {
+  await click(present(document.querySelector<HTMLButtonElement>(".roles__editor .dropdown__button"), "the place picker"));
+  const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((candidate) => candidate.textContent?.startsWith(startsWith));
+  await click(present(option, `the place "${startsWith}"`));
+}
 
 describe("TeamRolesSection", () => {
   it("lists the built-ins, and a role of the user's own as yours", async () => {
@@ -163,11 +182,43 @@ describe("TeamRolesSection", () => {
     type(inputField("Role label"), "Chief");
     type(inputField("Role summary"), "runs it");
     type(field("Role charter"), "You RUN it.");
-    const head = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent?.startsWith("Heads the team"));
-    await click(present(head, "the head's standing"));
+    await pickPlace("Heads the team");
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", label: "Chief", shape: { place: { kind: "implements", pseudonym: "lead" }, grants: [] } }));
+  });
+
+  it("makes a role at a built-in's pseudonym, numbered as that one is", async () => {
+    await mount();
+    await click(button("+ Add role"));
+    type(inputField("Role label"), "Deep Reviewer");
+    type(inputField("Role summary"), "reads deeply");
+    type(field("Role charter"), "You READ.");
+    await pickPlace("As a Reviewer");
+    expect(document.querySelector(".roles__repeatable")).toBeNull();
+    await click(button("Save"));
+    expect(rolesIpc.rolesChange).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", shape: { place: { kind: "implements", pseudonym: "reviewer" }, grants: [] } }));
+  });
+
+  it("shows where teammates would write while a label makes a role, asking the catalog, and nothing while it does not", async () => {
+    rolesIpc.channel.preview = (label, place) =>
+      label.trim() === "Deep Reviewer" && place.kind === "implements"
+        ? { kind: "named", id: "deep-reviewer", pseudonym: { name: place.pseudonym, standing: "reports", repeatable: true } }
+        : { kind: "refused", refusal: { kind: "badLabel" } };
+    await mount();
+    await click(button("+ Add role"));
+    const line = () => document.querySelector(".roles__preview")?.textContent ?? null;
+    expect(line()).toBeNull();
+    type(inputField("Role label"), "Доки");
+    await act(async () => {});
+    // Typing is free: a label that makes no role says nothing until saved.
+    expect(line()).toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    type(inputField("Role label"), "Deep Reviewer");
+    await pickPlace("As a Reviewer");
+    await act(async () => {});
+    expect(line()).toBe("Teammates will write to it at reviewer-1, reviewer-2, …");
+    expect(rolesIpc.rolesPreview).toHaveBeenLastCalledWith("Deep Reviewer", { kind: "implements", pseudonym: "reviewer" });
   });
 
   it("says a refusal in the catalog's words and keeps the editor open", async () => {
@@ -223,18 +274,23 @@ describe("TeamRolesSection", () => {
     expect(button("Reset to default")).toBeDefined();
   });
 
-  it("freezes a custom role's standing and repeatability after creation", async () => {
-    // The team rules run on these, and live teams were planned against
-    // them — flipped underneath, a led team's member would be refused as
-    // "flat" while its briefing still names the lead.
+  it("freezes a custom role's place after creation, showing the one it has", async () => {
+    // The team rules run on it, and live teams were planned against it —
+    // moved underneath, a member's address would change while its tasks and
+    // mail keep the old one.
     await mount(withOwn(own("docs", "Docs")));
     await click(row("Docs"));
-    expect(button("A peer — flat teams only").disabled).toBe(true);
+    const picker = present(document.querySelector<HTMLButtonElement>(".roles__editor .dropdown__button"), "the place picker");
+    expect(picker.disabled).toBe(true);
+    expect(picker.textContent).toContain(`At an address of its own — ${STANDING_WORDS.reports}`);
     expect(
       present(document.querySelector<HTMLInputElement>(".roles__repeatable input"), "element \".roles__repeatable input\"")
         .disabled,
     ).toBe(true);
+    expect(document.body.textContent).toContain(PLACE_FIXED_HINT);
     expect(button("Delete role")).toBeDefined();
+    // Nothing is asked of the catalog for a role already made.
+    expect(rolesIpc.rolesPreview).not.toHaveBeenCalled();
   });
 
   it("declines every change while the folder could not be read, and says why", async () => {

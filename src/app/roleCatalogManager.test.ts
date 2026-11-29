@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureRoleCatalog, headAddress, roleById, teamRoles } from "../domain/mail";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
+import type { Preview } from "../ipc/generated/roles/Preview";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { createRoleCatalogManager, type RoleCatalogPorts } from "./roleCatalogManager";
 
@@ -16,6 +17,7 @@ function ports(answer: Asked = { kind: "done" }) {
       tell = onCatalog;
     }),
     change: vi.fn(async () => answer),
+    preview: vi.fn(async (): Promise<{ verdict: Preview }> => ({ verdict: { kind: "named", id: "docs", pseudonym: { name: "docs", standing: "reports", repeatable: true } } })),
     rebriefed: vi.fn(async () => {}),
     forgetOldBaseline: vi.fn(),
   } satisfies RoleCatalogPorts;
@@ -44,6 +46,14 @@ describe("createRoleCatalogManager", () => {
     tell(shipped);
     await init;
     expect(manager.get()).toEqual(shipped);
+  });
+
+  it("hands a preview's ask to the catalog and its verdict back, judging nothing", async () => {
+    const { fake } = ports();
+    const manager = createRoleCatalogManager(fake);
+    const place = { kind: "declares", standing: "reports", repeatable: true } as const;
+    expect(await manager.preview("Docs", place)).toEqual({ kind: "named", id: "docs", pseudonym: { name: "docs", standing: "reports", repeatable: true } });
+    expect(fake.preview).toHaveBeenCalledWith("Docs", place);
   });
 
   it("installs each catalog where the domain reads roles, and says it moved", async () => {

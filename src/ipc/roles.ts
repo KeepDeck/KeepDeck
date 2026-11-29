@@ -4,6 +4,8 @@ import type { Asked } from "./generated/roles/Asked";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
+import type { Place } from "./generated/roles/Place";
+import type { Preview } from "./generated/roles/Preview";
 import type { Reassignment } from "./generated/roles/Reassignment";
 import type { RoleCatalog } from "./generated/roles/RoleCatalog";
 import type { Seat } from "./generated/roles/Seat";
@@ -24,6 +26,12 @@ export async function rolesSubscribe(onCatalog: (catalog: RoleCatalog) => void):
  * is written and read back, or refused with its code. */
 export async function rolesChange(change: ChangeForm): Promise<Asked> {
   return await invoke<Asked>("roles_change", { change });
+}
+
+/** What a role made under `label` at `place` would come to, as the folder
+ * stands: the id and pseudonym it would take, or the create's refusal. */
+export async function rolesPreview(label: string, place: Place): Promise<Judged<Preview>> {
+  return await invoke<Judged<Preview>>("roles_preview", { label, place });
 }
 
 /** Whether `asker` may start an agent under `role` onto team `onto`, which

@@ -1,54 +1,14 @@
 import { useEffect, useState } from "react";
-import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
-import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
+import { useRoleCatalog, useRoleCatalogWrite, useRolePreview } from "../../app/useRoleCatalog";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { NEW_ROLE_LABEL_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
-import { newRoleShape, offersRepeatable, roleEditorView, STANDING_OPTIONS, teamRolesView } from "../../presentation/teamRolesView";
-import type { Standing } from "../../ipc/generated/roles/Standing";
+import { offersSeveral, PLACE_FIXED_HINT, pickPlace, placeOptions, placeValue, previewWords, withSeveral } from "../../presentation/rolePlaceView";
+import { draftOf, FRESH_DRAFT, ROLE_FORM_WORDS, roleChangeOf, roleEditorView, teamRolesView, type RoleDraft, type RoleSelection } from "../../presentation/teamRolesView";
 
 import { noAutoCorrect } from "../../ui/inputProps";
 import { HintList } from "./HintList";
-import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { errorMessage } from "@keepdeck/plugin-api";
-
-/** What the form holds while the person types. The charter travels as ONE
- * text, a paragraph per line, as a textarea holds it; the catalog splits it.
- * No id: a new role's is made of its label, by the catalog. */
-interface RoleDraft {
-  label: string;
-  summary: string;
-  charter: string;
-  repeatable: boolean;
-  standing: Standing;
-}
-
-type Selection = { kind: "edit"; id: string } | { kind: "create" };
-
-const draftOf = (role: Role): RoleDraft => ({
-  label: role.label,
-  summary: role.summary,
-  charter: role.charter.join("\n"),
-  repeatable: role.repeatable,
-  standing: role.standing,
-});
-
-const FRESH: RoleDraft = {
-  label: "",
-  summary: "",
-  charter: "",
-  repeatable: true,
-  standing: "reports",
-};
-
-/** The change the draft asks: a new role, or new texts for the open one —
- * whose place and grants stay what they are. The form offers no powers to
- * tick, so a role made here grants none. `head` is the catalog's. */
-function changeOf(selection: Selection, draft: RoleDraft, head: string): ChangeForm {
-  const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
-  return selection.kind === "create"
-    ? { kind: "create", ...texts, shape: newRoleShape(draft, head) }
-    : { kind: "edit", id: selection.id, ...texts, grants: null };
-}
 
 /**
  * Team roles — the catalog behind the team dialog's picker and every
@@ -61,13 +21,15 @@ function changeOf(selection: Selection, draft: RoleDraft, head: string): ChangeF
 export function TeamRolesSection() {
   const catalog = useRoleCatalog();
   const roleWrite = useRoleCatalogWrite();
-  const [selected, setSelected] = useState<Selection | null>(null);
+  const [selected, setSelected] = useState<RoleSelection | null>(null);
   const [draft, setDraft] = useState<RoleDraft | null>(null);
   /** Whether the person has TYPED into the draft — the line between a seed
    * that follows a catalog that moved and words that are theirs. */
   const [dirty, setDirty] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Asked of the catalog while a new role is typed: what it would be.
+  const preview = useRolePreview(selected?.kind === "create" && draft ? { label: draft.label, place: draft.place } : null);
 
   const open = (role: Role) => {
     setSelected({ kind: "edit", id: role.id });
@@ -102,9 +64,11 @@ export function TeamRolesSection() {
   const selectedRole = selected?.kind === "edit" ? (catalog.roles.find((role) => role.id === selected.id) ?? null) : null;
   const editor = roleEditorView(selectedRole);
   const creating = selected?.kind === "create";
+  const places = placeOptions(catalog);
+  const previewLine = creating ? previewWords(preview) : null;
 
   /** Ask `change` of the catalog; the answer's words, if it was not done. */
-  const ask = async (change: ChangeForm): Promise<string | null> => {
+  const ask = async (change: Parameters<typeof roleWrite.change>[0]): Promise<string | null> => {
     setBusy(true);
     try {
       return roleAskedWords(await roleWrite.change(change));
@@ -117,7 +81,7 @@ export function TeamRolesSection() {
 
   const submit = async () => {
     if (!draft || !selected || busy) return;
-    const refused = await ask(changeOf(selected, draft, catalog.head));
+    const refused = await ask(roleChangeOf(selected, draft));
     if (refused) setProblem(refused);
     else close();
   };
@@ -138,12 +102,7 @@ export function TeamRolesSection() {
   return (
     <>
       <span className="form__label">Team roles</span>
-      <span className="settings__hint">
-        A role is a team member's address AND the words the deck briefs it
-        with. Edit a built-in role's texts, or add roles of your own — each
-        is a file under KeepDeck's home, and deleting the file restores the
-        default.
-      </span>
+      <span className="settings__hint">{ROLE_FORM_WORDS.intro}</span>
       {/* Where to actually build a team. The gesture is in the workspace
           bar and nothing else announces it, so the page about roles is the
           one place guaranteed to be read by someone looking for it. */}
@@ -208,6 +167,7 @@ export function TeamRolesSection() {
             aria-label="Role label"
           />
           {creating && <span className="settings__hint">{NEW_ROLE_LABEL_HINT}</span>}
+          {previewLine && <span className="settings__hint roles__preview">{previewLine}</span>}
           <span className="form__label">Summary</span>
           <input
             {...noAutoCorrect}
@@ -216,10 +176,7 @@ export function TeamRolesSection() {
             onChange={(e) => edit({ summary: e.target.value })}
             aria-label="Role summary"
           />
-          <span className="settings__hint">
-            One line the OTHER members see in their roster, beside this
-            role's address.
-          </span>
+          <span className="settings__hint">{ROLE_FORM_WORDS.summary}</span>
           <span className="form__label">Charter</span>
           <textarea
             className="form__input roles__charter"
@@ -228,43 +185,32 @@ export function TeamRolesSection() {
             rows={6}
             aria-label="Role charter"
           />
-          <span className="settings__hint">
-            Told to the role's HOLDER, a paragraph per line. Say what it
-            does not do as well — that is the half an agent invents when it
-            is not said.
-          </span>
+          <span className="settings__hint">{ROLE_FORM_WORDS.charter}</span>
           {editor.ownShape && (
             <>
-              <span className="form__label">Standing</span>
-              <Segmented
-                ariaLabel="Standing"
-                options={STANDING_OPTIONS}
-                value={draft.standing}
+              <span className="form__label">{ROLE_FORM_WORDS.place}</span>
+              <Dropdown
+                ariaLabel={ROLE_FORM_WORDS.place}
+                options={places}
+                value={placeValue(draft.place)}
                 disabled={!creating}
-                onChange={(standing) => edit({ standing })}
+                onChange={(value) => edit({ place: pickPlace(places, value, draft.place) })}
               />
-              {offersRepeatable(draft.standing) && (
+              {offersSeveral(draft.place) && (
                 <label className="roles__repeatable">
                   <input
                     type="checkbox"
-                    checked={draft.repeatable}
+                    checked={draft.place.kind === "declares" && draft.place.repeatable}
                     disabled={!creating}
-                    onChange={(e) => edit({ repeatable: e.target.checked })}
+                    onChange={(e) => edit({ place: withSeveral(draft.place, e.target.checked) })}
                   />
                   {editor.several}
                 </label>
               )}
-              {!creating && (
-                // The rules run on these, and live teams were planned
-                // against them: flipped underneath, a led team's member
-                // would be refused as "flat" while its briefing still
-                // names the lead. Text stays editable; shape does not.
-                <span className="settings__hint">
-                  Standing and repeatability are set at creation — the team
-                  rules run on them. Delete the role and recreate it to
-                  change them.
-                </span>
-              )}
+              {/* The rules run on it, and live teams were planned against
+                  it: moved underneath, a member's address would change
+                  while its tasks and mail keep the old one. */}
+              {!creating && <span className="settings__hint">{PLACE_FIXED_HINT}</span>}
             </>
           )}
           <div className="form__actions roles__actions">
@@ -302,7 +248,7 @@ export function TeamRolesSection() {
             disabled={!view.writable}
             onClick={() => {
               setSelected({ kind: "create" });
-              setDraft(FRESH);
+              setDraft(FRESH_DRAFT);
               setProblem(null);
             }}
           >

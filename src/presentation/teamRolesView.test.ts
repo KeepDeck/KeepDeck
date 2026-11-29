@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
-import { newRoleShape, offersRepeatable, roleEditorView, STANDING_OPTIONS, teamRolesView } from "./teamRolesView";
+import { draftOf, FRESH_DRAFT, roleChangeOf, roleEditorView, teamRolesView } from "./teamRolesView";
 
 const role = (id: string): Role => {
   const found = shipped.roles.find((candidate) => candidate.id === id);
@@ -93,14 +93,19 @@ describe("roleEditorView", () => {
     expect(roleEditorView(null).several).toBe("a team may hold several, each at a number of its own (1, 2, …)");
   });
 
-  it("asks whether a team may hold several of a role only where it may, and seats a head at the head's pseudonym", () => {
-    // The standing picked already says one per team: a box left ticked
-    // from before says nothing of a head, which sits where the head does.
-    expect(offersRepeatable("leads")).toBe(false);
-    expect(offersRepeatable("reports")).toBe(true);
-    expect(newRoleShape({ standing: "leads", repeatable: true }, "top")).toEqual({ place: { kind: "implements", pseudonym: "top" }, grants: [] });
-    expect(newRoleShape({ standing: "peer", repeatable: true }, "top")).toEqual({ place: { kind: "declares", standing: "peer", repeatable: true }, grants: [] });
-    expect(newRoleShape({ standing: "reports", repeatable: false }, "top")).toEqual({ place: { kind: "declares", standing: "reports", repeatable: false }, grants: [] });
-    expect(STANDING_OPTIONS.map((option) => option.value)).toEqual(["leads", "reports", "peer"]);
+});
+
+describe("the role editor's draft", () => {
+  it("opens a role on its texts and its place, and a new one on a place of its own under the lead", () => {
+    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer" };
+    expect(draftOf(deep)).toEqual({ label: "Docs", summary: deep.summary, charter: deep.charter.join("\n"), place: { kind: "implements", pseudonym: "reviewer" } });
+    expect(draftOf(docs).place).toEqual({ kind: "declares", standing: "reports", repeatable: true });
+    expect(FRESH_DRAFT).toEqual({ label: "", summary: "", charter: "", place: { kind: "declares", standing: "reports", repeatable: true } });
+  });
+
+  it("asks a new role at the place picked, granting nothing, and an edit for texts alone", () => {
+    const draft = { label: "Deep Reviewer", summary: "reads", charter: "You READ.", place: { kind: "implements", pseudonym: "reviewer" } } as const;
+    expect(roleChangeOf({ kind: "create" }, draft)).toEqual({ kind: "create", label: "Deep Reviewer", summary: "reads", charter: "You READ.", shape: { place: draft.place, grants: [] } });
+    expect(roleChangeOf({ kind: "edit", id: "deep-reviewer" }, draft)).toEqual({ kind: "edit", id: "deep-reviewer", label: "Deep Reviewer", summary: "reads", charter: "You READ.", grants: null });
   });
 });

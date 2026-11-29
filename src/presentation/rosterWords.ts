@@ -12,8 +12,8 @@ import type { RoleRefusal } from "../ipc/generated/roles/RoleRefusal";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
 import type { RosterProblem } from "../ipc/generated/roles/RosterProblem";
 import type { SpawnRefusal } from "../ipc/generated/roles/SpawnRefusal";
-import type { Standing } from "../ipc/generated/roles/Standing";
 import { powerRefusalWords } from "./roleCatalogWords";
+import { STANDING_WORDS } from "./rolePlaceView";
 
 function refusedWords(why: RoleRefused["kind"], role: string, problem?: RosterProblem): string {
   switch (why) {
@@ -64,14 +64,6 @@ export function roleRefusalOf(refusal: RoleRefusal): string {
   return roleRefusalWords(refusal.why.kind, refusal.address, refusal.open.map((open) => open.address), problem);
 }
 
-/** Where a role stands, as a refusal says it of the asker's role and of
- * the one asked — every standing, since the type demands each. */
-const STANDS: Record<Standing, string> = {
-  leads: "leads the team",
-  reports: "works under the lead",
-  peer: "is a peer",
-};
-
 /** Why an agent may not start the one it asked for: what its role does not
  * grant or would hand on beyond its own, a team that is not its own, or a
  * role standing elsewhere than its own does not lead to. */
@@ -84,7 +76,7 @@ export function spawnRefusalWords(refusal: SpawnRefusal): string {
     case "refused":
       return roleRefusalOf(refusal.refusal);
     case "otherStanding":
-      return `a role that does not lead starts only roles that stand as it does — yours ${STANDS[refusal.own]}, and the one asked ${STANDS[refusal.asked]}`;
+      return `a role that does not lead starts only roles that stand as it does — yours ${STANDING_WORDS[refusal.own]}, and the one asked ${STANDING_WORDS[refusal.asked]}`;
   }
 }
 

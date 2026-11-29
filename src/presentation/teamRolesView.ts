@@ -4,21 +4,53 @@
  * and what an open editor offers. Read off the catalog Rust tells the page —
  * nothing here judges a role.
  */
+import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
+import type { Place } from "../ipc/generated/roles/Place";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
-import type { Shape } from "../ipc/generated/roles/Shape";
-import type { Standing } from "../ipc/generated/roles/Standing";
 import { roleProblemWords } from "./roleCatalogWords";
+import { addressForm, FRESH_PLACE, placeOf } from "./rolePlaceView";
 
-/** Where a role of one's own may stand, as the editor offers it — every
- * standing, so a head of one's own reads as one: it sits at the head's
- * pseudonym, as [`newRoleShape`] asks. Whether a shape can be is the
- * catalog's to say when it is saved. */
-export const STANDING_OPTIONS: readonly { value: Standing; label: string }[] = [
-  { value: "leads", label: "Heads the team — at the head's address, one per team" },
-  { value: "reports", label: "Works under the lead" },
-  { value: "peer", label: "A peer — flat teams only" },
-];
+/** What the editor holds while the person types. The charter travels as ONE
+ * text, a paragraph per line, as a textarea holds it; the catalog splits it.
+ * No id: a new role's is made of its label, by the catalog. */
+export interface RoleDraft {
+  label: string;
+  summary: string;
+  charter: string;
+  /** Where its holders sit: picked for a new role, its own for one made. */
+  place: Place;
+}
+
+/** What the Team roles page says around its fields. */
+export const ROLE_FORM_WORDS = {
+  intro:
+    "A role is what a team member is for, and the words the deck briefs it with; its holders sit at the role's pseudonym. Edit a built-in role's texts, or add roles of your own — each is a file under KeepDeck's home, and deleting the file restores the default.",
+  summary: "One line the OTHER members see in their roster, beside this role's address.",
+  charter: "Told to the role's HOLDER, a paragraph per line. Say what it does not do as well — that is the half an agent invents when it is not said.",
+  place: "Where its holders sit",
+} as const;
+
+/** What is open in the editor: a role of the catalog, or a new one. */
+export type RoleSelection = { kind: "edit"; id: string } | { kind: "create" };
+
+/** A new role's draft before anything is typed. */
+export const FRESH_DRAFT: RoleDraft = { label: "", summary: "", charter: "", place: FRESH_PLACE };
+
+/** The draft `role` opens on: its current texts and its place. */
+export function draftOf(role: Role): RoleDraft {
+  return { label: role.label, summary: role.summary, charter: role.charter.join("\n"), place: placeOf(role) };
+}
+
+/** The change the draft asks: a new role at the place picked, or new texts
+ * for the open one — whose place and grants stay what they are. The form
+ * offers no powers to tick, so a role made here grants none. */
+export function roleChangeOf(selection: RoleSelection, draft: RoleDraft): ChangeForm {
+  const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
+  return selection.kind === "create"
+    ? { kind: "create", ...texts, shape: { place: draft.place, grants: [] } }
+    : { kind: "edit", id: selection.id, ...texts, grants: null };
+}
 
 export interface TeamRoleRow {
   role: Role;
@@ -81,34 +113,14 @@ function teamHint(catalog: RoleCatalog): string {
   );
 }
 
-/** Whether the editor asks if a team may hold several of a role standing
- * so: never of one that leads, which is held once — the catalog refuses it
- * repeatable, and the standing picked already says one per team. */
-export function offersRepeatable(standing: Standing): boolean {
-  return standing !== "leads";
-}
-
-/** The shape a new role is asked with, from what the editor holds: a head
- * of one's own at the head's pseudonym — `head`, the catalog's — any other
- * at a pseudonym of its own, numbered only where the editor asked; and no
- * power, the form offering none to tick. */
-export function newRoleShape(draft: { standing: Standing; repeatable: boolean }, head: string): Shape {
-  const grants: Shape["grants"] = [];
-  if (draft.standing === "leads") return { place: { kind: "implements", pseudonym: head }, grants };
-  return { place: { kind: "declares", standing: draft.standing, repeatable: draft.repeatable }, grants };
-}
-
 /** What the editor offers for `role`, or for a new one when there is none:
  * the removal its file stands for, by its button's words, whether its
- * standing and repeatability are the person's to say, and what the box
- * that asks for several says — its holders' addresses, at the role's
- * pseudonym, or by number alone for a role whose address the catalog has
- * not made yet. */
+ * place is the person's to say, and what the box that asks for several
+ * says — its holders' addresses, at the role's pseudonym, or by number
+ * alone for a role whose address the catalog has not made yet: the
+ * preview says that one. */
 export function roleEditorView(role: Role | null): { removal: string | null; ownShape: boolean; several: string } {
-  // A role not made yet names no address: the catalog makes it of a label
-  // not saved yet. Until the form asks the catalog for it, the numbering
-  // alone is said.
-  const several = role === null ? "a team may hold several, each at a number of its own (1, 2, …)" : `a team may hold several (${role.pseudonym}-1, ${role.pseudonym}-2, …)`;
+  const several = role === null ? "a team may hold several, each at a number of its own (1, 2, …)" : `a team may hold several (${addressForm({ name: role.pseudonym, repeatable: true })})`;
   if (role === null) return { removal: null, ownShape: true, several };
   if (role.origin === "own") return { removal: "Delete role", ownShape: true, several };
   return { removal: role.stored ? "Reset to default" : null, ownShape: false, several };

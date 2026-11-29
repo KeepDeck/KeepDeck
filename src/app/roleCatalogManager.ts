@@ -11,9 +11,11 @@
  * what reads roles only then.
  */
 import { configureRoleCatalog } from "../domain/mail";
-import { rolesChange, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
+import { rolesChange, rolesPreview, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
+import type { Place } from "../ipc/generated/roles/Place";
+import type { Preview } from "../ipc/generated/roles/Preview";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { log } from "../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
@@ -21,6 +23,8 @@ import { errorMessage } from "@keepdeck/plugin-api";
 export interface RoleCatalogPorts {
   subscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void>;
   change(change: ChangeForm): Promise<Asked>;
+  /** What a role made under `label` at `place` would come to. */
+  preview(label: string, place: Place): Promise<{ verdict: Preview }>;
   rebriefed(fingerprint: string): Promise<void>;
   /** Where the page kept what the teams were briefed with before Rust kept
    * it — cleared once. */
@@ -36,6 +40,9 @@ export interface RoleCatalogManager {
   subscribe(listener: () => void): () => void;
   /** A change as the person typed it. */
   change(change: ChangeForm): Promise<Asked>;
+  /** What a role made under `label` at `place` would come to, as the
+   * catalog judges it now — asked before the save, which is judged again. */
+  preview(label: string, place: Place): Promise<Preview>;
   /** A brief with the catalog of `fingerprint` reached someone. */
   rebriefed(fingerprint: string): void;
 }
@@ -78,6 +85,8 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
 
     change: (change) => ports.change(change),
 
+    preview: async (label, place) => (await ports.preview(label, place)).verdict,
+
     rebriefed(fingerprint: string): void {
       // A word that did not land leaves the brief owed: it is said again at
       // the next launch, since Rust still owes it.
@@ -94,6 +103,7 @@ const OLD_BASELINE_KEY = "keepdeck.roleCatalog.fingerprint";
 const manager = createRoleCatalogManager({
   subscribe: rolesSubscribe,
   change: rolesChange,
+  preview: rolesPreview,
   rebriefed: rolesRebriefed,
   forgetOldBaseline() {
     try {
@@ -108,4 +118,5 @@ export const initRoleCatalog = (): Promise<void> => manager.init();
 export const getRoleCatalog = (): RoleCatalog | null => manager.get();
 export const subscribeRoleCatalog = (listener: () => void): (() => void) => manager.subscribe(listener);
 export const changeRole = (change: ChangeForm): Promise<Asked> => manager.change(change);
+export const previewRole = (label: string, place: Place): Promise<Preview> => manager.preview(label, place);
 export const roleCatalogRebriefed = (fingerprint: string): void => manager.rebriefed(fingerprint);
