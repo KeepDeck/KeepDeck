@@ -68,31 +68,41 @@ impl Told {
     }
 }
 
-/// How the publisher ends. Its machine gone with a catalog told, nothing is
-/// said: the app is going. Otherwise the page is told the catalog stopped —
-/// gone before it read the folder (every reader of roles waits for a first
-/// catalog: never nothing), or a snapshot that broke and took the publisher
-/// with it while the machine lived (the page would hold its last catalog
-/// and take changes it would never show).
-struct Ending(Arc<Told>);
+/// How the publisher ends. The page is told the catalog stopped unless the
+/// app is going — the publisher dropped where it waits, a catalog told:
+/// - its machine gone, the catalog told or not (every reader of roles waits
+///   for a first catalog: never nothing; and a page holding the last one
+///   would take changes nothing answers);
+/// - a snapshot that broke and took the publisher with it while the machine
+///   lived (the page would hold its last catalog and take changes it would
+///   never show);
+/// - dropped before a first catalog.
+struct Ending {
+    told: Arc<Told>,
+    /// The publisher saw its machine's states end.
+    machine_gone: bool,
+}
 
 impl Drop for Ending {
     fn drop(&mut self) {
         let broke = std::thread::panicking();
-        if !broke && !self.0.told_nothing() {
-            return;
-        }
-        log::error!("roles: the catalog stopped telling the page ({}); the roles shown are the last it told, and nothing more is written", if broke { "its publisher broke" } else { "before its first catalog" });
+        let why = match (broke, self.machine_gone) {
+            (true, _) => "its publisher broke",
+            (false, true) => "its machine is gone",
+            (false, false) if self.told.told_nothing() => "before its first catalog",
+            (false, false) => return,
+        };
+        log::error!("roles: the catalog stopped telling the page ({why}); the roles shown are the last it told, and nothing more is written");
         // A page that broke the publisher by its own send must not end the
         // process from this drop, mid-unwind.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.0.stop()));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.told.stop()));
     }
 }
 
 /// Tell `told` the catalog of each state `states` publishes, until the
 /// machine is gone.
 pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
-    let _ending = Ending(Arc::clone(&told));
+    let mut ending = Ending { told: Arc::clone(&told), machine_gone: false };
     loop {
         // Taken under the borrow, told outside it: the machine publishes its
         // next state meanwhile.
@@ -101,6 +111,7 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
             told.tell(snapshot);
         }
         if states.changed().await.is_err() {
+            ending.machine_gone = true;
             return;
         }
     }
@@ -162,7 +173,7 @@ mod tests {
         let page = Arc::new(Page::default());
         told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
         let broke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ending = Ending(Arc::clone(&told));
+            let _ending = Ending { told: Arc::clone(&told), machine_gone: false };
             panic!("a snapshot broke");
         }));
         assert!(broke.is_err());
@@ -177,7 +188,7 @@ mod tests {
         let page = Arc::new(Page::default());
         told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
         let broke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ending = Ending(Arc::clone(&told));
+            let _ending = Ending { told: Arc::clone(&told), machine_gone: false };
             told.tell(catalog(vec![]));
             panic!("a snapshot broke");
         }));
@@ -201,15 +212,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_machine_gone_after_its_catalog_was_told_leaves_that_catalog() {
+    async fn a_machine_gone_after_its_catalog_was_told_leaves_that_catalog_said_stopped() {
+        // A machine that broke mid-run answers no change any more: the page
+        // keeps the roles it holds, and asks none.
         let told = Arc::new(Told::default());
         let page = Arc::new(Page::default());
         told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
         let unreadable = state(crate::domain::machine::Folder::Unreadable { fault: crate::domain::file::FolderFault::NoAnswer });
-        let (machine, states) = watch::channel(At { version: 0, value: unreadable.clone() });
+        let last = unreadable.snapshot().unwrap();
+        let (machine, states) = watch::channel(At { version: 0, value: unreadable });
         drop(machine);
         publish(states, Arc::clone(&told)).await;
-        assert_eq!(page.catalogs(), [unreadable.snapshot().unwrap()]);
+        assert_eq!(page.catalogs(), [last.clone(), RoleCatalog::stopped(Some(last))]);
+    }
+
+    #[tokio::test]
+    async fn a_publisher_dropped_where_it_waits_with_a_catalog_told_says_nothing_more() {
+        // The app going: the runtime drops the publisher mid-wait.
+        let told = Arc::new(Told::default());
+        let page = Arc::new(Page::default());
+        told.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
+        let unreadable = state(crate::domain::machine::Folder::Unreadable { fault: crate::domain::file::FolderFault::NoAnswer });
+        let last = unreadable.snapshot().unwrap();
+        let (_machine, states) = watch::channel(At { version: 0, value: unreadable });
+        let publishing = tokio::spawn(publish(states, Arc::clone(&told)));
+        tokio::task::yield_now().await;
+        while page.catalogs().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        publishing.abort();
+        let _ = publishing.await;
+        assert_eq!(page.catalogs(), [last]);
     }
 
     #[test]
