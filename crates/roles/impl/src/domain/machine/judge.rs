@@ -166,7 +166,7 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
         }
         Change::Edit { id, texts, grants } => {
             let id = address(id);
-            if let Some(file) = entries.keys().find(|held| **held != id && held.eq_ignore_ascii_case(&id)) {
+            if let Some(file) = other_spelling(entries, &id) {
                 return Verdict::Answer(Err(Refusal::OtherSpelling { file: file.clone() }));
             }
             let shape = if built_in(&id).is_some() {
@@ -196,7 +196,7 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             }
             // Under another spelling alone, as an edit is judged: answered
             // done, it would stand there still.
-            if let Some(file) = entries.keys().find(|held| held.eq_ignore_ascii_case(&id)) {
+            if let Some(file) = other_spelling(entries, &id) {
                 return Verdict::Answer(Err(Refusal::OtherSpelling { file: file.clone() }));
             }
             Verdict::Answer(Ok(id))
@@ -242,7 +242,7 @@ pub(super) fn name_role(entries: &BTreeMap<String, Entry>, label: &str, place: &
     if let Some(problem) = id_problem(&id) {
         return Err(Refusal::BadId(problem));
     }
-    if built_in(&id).is_some() || entries.keys().any(|held| held.eq_ignore_ascii_case(&id)) {
+    if built_in(&id).is_some() || entries.contains_key(&id) || other_spelling(entries, &id).is_some() {
         return Err(Refusal::Taken);
     }
     match pseudonym_of(&id, place) {
@@ -263,6 +263,12 @@ fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
         return Verdict::Answer(Err(Refusal::BadSummary));
     }
     Verdict::Write(Write::Put { id, content: content_of(texts, shape) })
+}
+
+/// The name of a file in the folder under another spelling of `id` — one a
+/// folder that does not tell spellings apart takes for the same file.
+fn other_spelling<'a>(entries: &'a BTreeMap<String, Entry>, id: &str) -> Option<&'a String> {
+    entries.keys().find(|file| *file != id && file.eq_ignore_ascii_case(id))
 }
 
 /// A role's id as an address is typed.
