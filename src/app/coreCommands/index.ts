@@ -13,6 +13,7 @@ import type { SkillsLibrary } from "../skillsLibrary";
 import type { Deck } from "../useDeck";
 import { registerMcpCommands } from "./mcp";
 import { registerPaneCommands } from "./panes";
+import { registerRoleCommands, type RoleCommandPort } from "./roles";
 import { registerSkillsCommands } from "./skills";
 import { registerSpawnCommands } from "./spawn";
 import { registerSurfaceCommands } from "./surfaces";
@@ -105,6 +106,8 @@ export interface CoreCommandDeps {
   skills: SkillsLibrary;
   /** The MCP-server library, for the `mcp.*` set (see `./mcp`). */
   mcpLibrary: McpLibrary;
+  /** The role catalog, for the `roles.*` set (see `./roles`). */
+  roles: RoleCommandPort;
 }
 
 /**
@@ -127,6 +130,7 @@ export function registerCoreCommands(
     ...registerSurfaceCommands(registry, deps),
     ...registerSkillsCommands(registry, { deck: deps.deck, skills: deps.skills }),
     ...registerMcpCommands(registry, { deck: deps.deck, library: deps.mcpLibrary }),
+    ...registerRoleCommands(registry, { deck: deps.deck, roles: deps.roles }),
   ];
   return () => {
     for (const dispose of disposers) dispose();

@@ -111,7 +111,7 @@ import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
-import { getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
+import { createRole, getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
 import { createUsageChannel } from "./usageChannel";
@@ -568,6 +568,7 @@ export function createAppRuntime(
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
     judgeSpawn: rolesSpawn,
+    roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
   });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);

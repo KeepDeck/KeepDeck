@@ -25,6 +25,13 @@ export function seatOf(pane: { team: { role: string; roleId: string | null } }):
   return { address: pane.team.role, roleId: pane.team.roleId };
 }
 
+/** The seats every pane on the deck holds, in every workspace — an archived
+ * one's too, whose panes a restore brings back: the roles an agent may not
+ * make again while their holders stand. */
+export function seatsOnDeck(workspaces: readonly Pick<Workspace, "panes">[]): TeamSeat[] {
+  return workspaces.flatMap((workspace) => workspace.panes.map(seatOf));
+}
+
 /** The seats team `teamId` holds — but for `except`, a pane moving. */
 export function seatsOnTeam(workspace: Workspace, teamId: string, except?: string): TeamSeat[] {
   return membersOf(workspace, teamId)

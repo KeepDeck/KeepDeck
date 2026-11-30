@@ -96,8 +96,14 @@ export function configureRoleCatalog(roles: readonly TeamRole[], head: string): 
 
 /** One role by its id, or undefined for a name the catalog does not have. */
 export function roleById(id: string): TeamRole | undefined {
-  const needle = id.trim().toLowerCase();
+  const needle = typedRoleId(id);
   return teamRoles().find((role) => role.id === needle);
+}
+
+/** A role's id as someone typed it, read as the catalog keys it: trimmed,
+ * in lowercase — the page's one reading of a typed id. */
+export function typedRoleId(id: string): string {
+  return id.trim().toLowerCase();
 }
 
 /** The role a flat team is made of — the first whose standing is `peer`,

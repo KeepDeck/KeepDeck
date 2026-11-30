@@ -112,6 +112,8 @@ export interface ApplicationControllerDeps {
   activityOf?: (paneId: string) => PaneActivity | undefined;
   /** The role catalog's word on whether whoever asks may start an agent. */
   judgeSpawn: CoreCommandDeps["judgeSpawn"];
+  /** The role catalog, for the roles commands. */
+  roles: CoreCommandDeps["roles"];
   /** The teams the lifecycle machine says work in a folder. */
   teamsIn(path: string): Promise<string[]>;
 }
@@ -127,6 +129,7 @@ export function createApplicationController({
   registry = commands,
   activityOf = () => undefined,
   judgeSpawn,
+  roles,
   teamsIn,
 }: ApplicationControllerDeps): ApplicationController {
   const actions = createDeckActions(deck);
@@ -195,6 +198,7 @@ export function createApplicationController({
         openUsage: () => ui?.openUsage(null) ?? false,
         skills,
         mcpLibrary,
+        roles,
       });
     },
 

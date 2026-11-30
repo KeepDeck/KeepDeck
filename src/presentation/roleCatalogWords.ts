@@ -81,14 +81,14 @@ const DECLARED_STANDING_WORDS: Record<DeclaredStanding, string> = {
 };
 
 /** Every standing a role of one's own declares, as a choice is named. */
-const STANDING_NAMES = listed(
+export const STANDING_NAMES = listed(
   Object.entries(DECLARED_STANDING_WORDS).map(([name, stands]) => `"${name}" (${stands})`),
   "or",
 );
 
 /** Every power by the name a role file spells it with, and what it lets
  * its holder do — what a name for a power is picked from. */
-const POWER_NAMES = Object.entries(CAPABILITY_WORDS)
+export const POWER_NAMES = Object.entries(CAPABILITY_WORDS)
   .map(([name, does]) => `"${name}" (${does})`)
   .join(", ");
 
@@ -219,6 +219,17 @@ export function roleRefusalWords(refusal: Refusal): string {
   }
 }
 
+/** Why a roles command found no role under the id it was given. */
+export function noSuchRoleWords(id: string): string {
+  return `the catalog has no role "${id}" — roles.list names every one`;
+}
+
+/** Why a role is not made for a call that comes from no pane on the deck. */
+export const ROLES_NOT_A_PANE = "only an agent in a pane on the deck makes roles this way — this connection is not attached to one";
+
+/** Why a roles command answers nothing before the page holds a catalog. */
+export const CATALOG_NOT_READ = "the role catalog is not read yet — ask again in a moment";
+
 /** Why a command's arguments made no create — said to the agent that typed
  * them, in the arguments' own names. */
 export function formFaultWords(fault: FormFault): string {
@@ -234,9 +245,12 @@ export function formFaultWords(fault: FormFault): string {
 
 /** What a change came back with, or null when it was done. */
 export function roleAskedWords(asked: Asked): string | null {
+  return asked.kind === "done" ? null : roleNotDoneWords(asked);
+}
+
+/** Why a change was not done, or why whether it was is not known. */
+export function roleNotDoneWords(asked: Exclude<Asked, { kind: "done" }>): string {
   switch (asked.kind) {
-    case "done":
-      return null;
     case "refused":
       return roleRefusalWords(asked.refusal);
     case "notSent":

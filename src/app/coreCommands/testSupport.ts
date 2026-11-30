@@ -25,6 +25,10 @@ import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams
 import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
+import type { CommandForm } from "../../ipc/generated/roles/CommandForm";
+import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -266,6 +270,14 @@ export function setup(workspaces: Workspace[]) {
   );
   /** Every agent running unless a test says otherwise. */
   const reachOf = vi.fn<(paneId: string) => AgentReach | null>(() => ({ kind: "running" }));
+  /** The role catalog as the page holds it — the shipped one — and a create
+   * as Rust answers it. What a create comes to is the catalog's, tested in
+   * `keepdeck-roles`, so no answer is made up here: by default none is
+   * sent, and a test says the one the catalog gives. */
+  const roles = {
+    catalog: vi.fn<() => RoleCatalog | null>(() => shipped),
+    create: vi.fn(async (_asker: Asker, _held: readonly TeamSeat[], _form: CommandForm): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
+  };
   const dispose = registerCoreCommands(registry, {
     deck: () => deck,
     agents: () => AGENTS,
@@ -287,12 +299,14 @@ export function setup(workspaces: Workspace[]) {
     openUsage,
     skills,
     mcpLibrary,
+    roles,
   });
   return {
     registry,
     deck,
     skills,
     mcpLibrary,
+    roles,
     activityOf,
     reachOf,
     activatePane,

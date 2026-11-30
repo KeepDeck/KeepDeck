@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Workspace } from "../deck";
 import { createWorkspaceInstance } from "../workspaceInstance";
-import { seatsOnTeam } from "./admission";
+import { seatsOnDeck, seatsOnTeam } from "./admission";
 
 const on = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId, role } });
 
@@ -31,5 +31,20 @@ describe("seatsOnTeam", () => {
   it("leaves out the pane moving onto the team, which holds no seat there yet", () => {
     const ws = workspace([on("p1", "team-1", "lead"), on("p3", "team-1", "impl-1")]);
     expect(seatsOnTeam(ws, "team-1", "p1")).toEqual([seat("impl-1")]);
+  });
+});
+
+// A role is the catalog's, not a team's: what an agent may not make again
+// is any role a pane holds anywhere on the deck.
+describe("seatsOnDeck", () => {
+  it("is every pane's seat, on every team of every workspace — an archived one's too, which a restore brings back", () => {
+    const working = workspace([on("p1", "team-1", "lead"), on("p2", "team-2", "impl-1")]);
+    const deep: Pane = { id: "p3", agentType: "claude", team: { roleId: "deep-reviewer", teamId: "team-1", role: "reviewer-2" } };
+    const archived: Workspace = { ...workspace([deep]), id: "ws-2", archived: { at: "2026-11-30T00:00:00Z", phase: "archived" } };
+    expect(seatsOnDeck([working, archived])).toEqual([
+      { address: "lead", roleId: null },
+      { address: "impl-1", roleId: null },
+      { address: "reviewer-2", roleId: "deep-reviewer" },
+    ]);
   });
 });

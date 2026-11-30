@@ -18,6 +18,8 @@ import {
 } from "./applicationController";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
 import type { PaneViewPort } from "../presentation/paneViewActions";
+import { shipped } from "../ipc/generated/roles/catalogExamples";
+import type { RoleCommandPort } from "./coreCommands/roles";
 import { fakeMcpLibrary } from "./mcpLibrary.fake";
 import { fakeSkillsLibrary } from "./skillsLibrary.fake";
 import { createPaneViewActions } from "../presentation/paneViewActions";
@@ -82,6 +84,8 @@ function paneView(): PaneViewPort {
  * suites. */
 const noSkills = fakeSkillsLibrary;
 const noMcp = fakeMcpLibrary;
+/** The role catalog, as a conduit too: the `roles.*` set has its own suite. */
+const noRoles: RoleCommandPort = { catalog: () => shipped, create: async () => ({ kind: "asked", asked: { kind: "notSent" } }) };
 
 describe("application controller", () => {
   it("owns command registration and plugin bootstrap for its lifetime", async () => {
@@ -98,6 +102,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry,
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -150,6 +155,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry,
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     controller.bindUi(ui());
@@ -201,6 +207,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -248,6 +255,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -295,6 +303,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -318,6 +327,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -350,6 +360,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -379,6 +390,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -418,6 +430,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();

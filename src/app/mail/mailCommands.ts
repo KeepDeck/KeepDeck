@@ -397,10 +397,9 @@ export function registerMailCommands(
           type: "string",
           required: true,
           // No list of the roles: one composed at registration is stale the
-          // moment the catalog changes, and the briefing names the roles an
-          // agent may ask. A role is held at its pseudonym's address, not at
-          // its own id.
-          description: `The role it takes from now on: an address (impl-2) as it is, or a role (impl, reviewer) at its next free address — the address teammates then write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, ${headAddress()}, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). A role of the pseudonym the member already sits at keeps its address. Refused when the team cannot take it, or when your own role may not give it`,
+          // moment the catalog changes — roles.list reads it as it stands. A
+          // role is held at its pseudonym's address, not at its own id.
+          description: `The role it takes from now on: an address (impl-2) as it is, or a role (impl, reviewer) at its next free address — the address teammates then write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, ${headAddress()}, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). A role of the pseudonym the member already sits at keeps its address. roles.list names every role and where it sits. Refused when the team cannot take it, or when your own role may not give it`,
         },
       ],
       /**

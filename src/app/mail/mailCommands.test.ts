@@ -569,6 +569,8 @@ describe("team.role", () => {
       expect(role).toContain("held at the head's address, top");
       expect(role).not.toContain("chief");
       expect(role).not.toContain("architect");
+      // Where the roles are read as they stand.
+      expect(role).toContain("roles.list names every role");
     } finally {
       configureRoleCatalog(shipped, head);
     }
