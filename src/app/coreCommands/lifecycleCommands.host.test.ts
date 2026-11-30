@@ -8,6 +8,7 @@ import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
 import { rolesChange } from "../../ipc/roles";
+import { unresolvedWords, type Unresolved } from "../../presentation/mailWords";
 import { formFaultWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
 import { reassignRefusalWords, spawnRefusalWords } from "../../presentation/rosterWords";
 import type { useAppCloseFlow as UseAppCloseFlow } from "../useApplicationUi";
@@ -384,6 +385,39 @@ describe("the agents' lifecycle commands, on the host", () => {
       const before = roleFiles();
       expect(refused(await asAgent(d, lead)("roles.create", { ...deepReviewer, standing: "peer" }))).toBe(formFaultWords({ kind: "bothPlaces" }));
       expect(roleFiles()).toEqual(before);
+    });
+  });
+
+  describe("a mail address", () => {
+    it("is a seat: another team's member is reached by its seat and that team's id, and a team's name or a pane's id names nobody", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const mine = d.pane(lead).team.teamId;
+      const mate = await d.memberUp(mine, "impl-1");
+      const folder = join(host().work, "other");
+      mkdirSync(folder, { recursive: true });
+      const other = await d.teamUp("other", { kind: "existing", cwd: folder });
+      const otherLead = await d.memberUp(other, "lead");
+      const asLead = asAgent(d, lead);
+      const named = (id: string) => (id === other ? "other" : id);
+
+      // By its seat and its team's id it is reached, and sees the sender the
+      // same way.
+      answered(await asLead("mail.send", { to: `lead@${other}`, kind: "note", body: "across" }));
+      const across = expect.objectContaining({ kind: "note", body: "across", from: expect.objectContaining({ address: `lead@${mine}` }) });
+      expect(answered(await asAgent(d, otherLead)("mail.inbox", {}))).toMatchObject({ messages: expect.arrayContaining([across]) });
+
+      // A seat nobody there holds is refused with the addresses that would
+      // reach that team, as the sender types them.
+      const missing: Unresolved = { kind: "noRoleOnTeam", address: "impl-1", team: other, open: [{ address: "lead", team: other, shown: `lead@${other}` }] };
+      expect(refused(await asLead("mail.send", { to: `impl-1@${other}`, kind: "note", body: "nobody" }))).toBe(unresolvedWords(missing, named));
+      // A team's name is no id; a pane's id is no seat.
+      expect(refused(await asLead("mail.send", { to: "lead@other", kind: "note", body: "by name" }))).toBe(unresolvedWords({ kind: "noTeam", given: "other" }, named));
+      const mates = [{ address: "impl-1", team: mine, shown: "impl-1" }];
+      expect(refused(await asLead("mail.send", { to: otherLead, kind: "note", body: "by pane" }))).toBe(unresolvedWords({ kind: "noRoleHere", address: otherLead, team: mine, open: mates }, named));
+      // Nor does a door on a member take a pane's id.
+      expect(refused(await asLead("team.role", { agent: mate, role: "reviewer" }))).toBe(unresolvedWords({ kind: "noRoleHere", address: mate, team: mine, open: mates }, named));
+      expect(d.pane(mate).team.role).toBe("impl-1");
     });
   });
 
