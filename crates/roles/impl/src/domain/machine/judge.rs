@@ -189,8 +189,10 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
         }
         Change::Remove { id } => {
             // As its name is spelled — the one way a file named by hand is
-            // cleared away — else as an address is typed.
-            let id = if entries.contains_key(id) { id.clone() } else { address(id) };
+            // cleared away — the space around it aside; never in another
+            // case, which on a folder that tells cases apart is another
+            // file.
+            let id = if entries.contains_key(id) { id.clone() } else { id.trim().to_string() };
             if entries.contains_key(&id) {
                 return Verdict::Write(Write::Delete { id });
             }

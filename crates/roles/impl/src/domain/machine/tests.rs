@@ -488,13 +488,19 @@ fn a_remove_deletes_the_file_as_its_name_is_spelled() {
 }
 
 #[test]
-fn a_remove_finds_its_file_as_an_address_is_typed_but_never_under_another_spelling() {
+fn a_remove_finds_its_file_as_spelled_the_space_around_it_aside_and_never_under_another_spelling() {
     let state = known(&[file("Docs", "{}"), own("zeta", Shape::DEFAULT)]);
-    let (removing, _) = step(&state, ask(R1, Change::Remove { id: " Zeta ".into() }));
+    let (removing, _) = step(&state, ask(R1, Change::Remove { id: " zeta ".into() }));
     assert_eq!(written(&removing), Write::Delete { id: "zeta".into() });
     // Answered done, the file would stand there still.
     refused(&state, Change::Remove { id: "docs".into() }, Refusal::OtherSpelling { file: "Docs".into() });
     refused(&state, Change::Remove { id: " DOCS ".into() }, Refusal::OtherSpelling { file: "Docs".into() });
+    // Never by its address: on a folder that tells cases apart, a stale
+    // removal of `Docs` beside `docs` must not take the role `docs`.
+    let both = known(&[own("docs", Shape::DEFAULT), file("Other", "{}")]);
+    let (_, effects) = step(&both, ask(R1, Change::Remove { id: "Gone".into() }));
+    assert_eq!(effects, [answer(R1, Ok("Gone".into()))]);
+    refused(&both, Change::Remove { id: "Docs".into() }, Refusal::OtherSpelling { file: "docs".into() });
 }
 
 #[test]
@@ -503,7 +509,7 @@ fn a_remove_with_no_file_there_is_done_and_writes_nothing() {
     assert_eq!(effects, [answer(R1, Ok("docs".into()))]);
     assert_eq!(work(&state), Owed::nothing());
     let (_, effects) = step(&known(&[]), ask(R1, Change::Remove { id: " Blob ".into() }));
-    assert_eq!(effects, [answer(R1, Ok("blob".into()))], "under the id as an address is typed");
+    assert_eq!(effects, [answer(R1, Ok("Blob".into()))], "under the name as spelled, the space around it aside");
 }
 
 #[test]

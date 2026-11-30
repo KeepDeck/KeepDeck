@@ -61,11 +61,11 @@ pub enum Change {
     /// its own when there are none. Where a role seats its holders is fixed
     /// when it is made: an edit never moves an address.
     Edit { id: String, texts: RoleTexts, grants: Option<Grants> },
-    /// The file of `id` gone — as its name is spelled, else as an address is
-    /// typed: a role of the user's own removed, a built-in back to its
+    /// The file of `id` gone, as its name is spelled — the space around it
+    /// aside: a role of the user's own removed, a built-in back to its
     /// shipped texts, a file that briefs nobody cleared away. A file under
     /// another spelling alone is refused, as an edit is; with no file of
-    /// that id there at all, it is done.
+    /// that name there at all, it is done.
     Remove { id: String },
 }
 
