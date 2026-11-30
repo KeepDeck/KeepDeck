@@ -187,9 +187,8 @@ mod tests {
         assert!(keepdeck_roles::domain::check::RESERVED.contains(&keepdeck_tasks::domain::model::POOL));
     }
 
-    /// Nor the word a pane's id says before its number: mail reads a
-    /// teammate's address before a pane's, so the holders of a role of that
-    /// id would take the letters sent to panes.
+    /// Nor the word a pane's id says before its number: a holder seated at
+    /// `pane-N` would read as a pane's id wherever the deck names a pane.
     #[test]
     fn no_role_takes_the_word_a_pane_s_id_is_written_with() {
         let printed = keepdeck_lifecycle::domain::ids::PaneId(7).to_string();

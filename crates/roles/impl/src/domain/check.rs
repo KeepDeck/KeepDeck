@@ -22,8 +22,8 @@ pub const ID_MAX: usize = 24;
 /// back to no one on the board, so a role of that id could never be
 /// assigned one; `user` is the name the board signs the person with, so a
 /// role of that id would be taken for them; `pane` is what a pane's id
-/// says before its number, and mail reads a teammate's address before a
-/// pane's, so a role of that id would take the letters sent to panes;
+/// says before its number, so a holder seated at `pane-N` would read as a
+/// pane's id wherever the deck names a pane;
 /// `keepdeck` is the name KeepDeck signs its own mail with where a
 /// teammate's address stands, so its holders would write as KeepDeck.
 pub const RESERVED: &[&str] = &["pool", "user", "pane", "keepdeck"];
