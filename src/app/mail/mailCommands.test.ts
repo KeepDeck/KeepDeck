@@ -218,6 +218,32 @@ describe("mail.send", () => {
     expect(sent.from).toMatchObject({ kind: "pane", pane: { role: "reviewer-1", team: { id: "team-1" } } });
   });
 
+  it("judges a task on the role its sender holds, and on its team as it stands, once the domain answered", async () => {
+    const { registry, mail, resolve, workspaces } = setup(true);
+    const task = () => run(registry, "mail.send", { to: "impl-1", kind: "task", body: "take it" }, from("pane-1", "ws-1", "Agent 1"));
+    // The deck is written anew while the door answers, as the deck store
+    // writes it: nothing read before the answer may stand for it.
+    const meanwhile = (panes: Pane[]) =>
+      resolve.mockImplementationOnce(async () => {
+        workspaces[0] = workspace("ws-1", "web", panes, TEAMED);
+        return { kind: "found", pane: "pane-2" };
+      });
+    // The lead's seat comes to hold a role the deck lost.
+    meanwhile([pane("pane-1", { teamId: "team-1", role: "lead", roleId: "gone" }), pane("pane-2", { teamId: "team-1", role: "impl-1" })]);
+    expect(await task()).toEqual({ ok: false, error: { code: "failed", message: sendRefusalWords({ kind: "not-yours-to-assign", sender: "unknown" }) } });
+    // An impl asks its lead's leave; the lead leaves while the door answers,
+    // and nobody is left to hand out work.
+    workspaces[0] = workspace(
+      "ws-1",
+      "web",
+      [pane("pane-1", { teamId: "team-1", role: "impl-2" }), pane("pane-2", { teamId: "team-1", role: "impl-1" }), pane("pane-3", { teamId: "team-1", role: "lead" })],
+      TEAMED,
+    );
+    meanwhile([pane("pane-1", { teamId: "team-1", role: "impl-2" }), pane("pane-2", { teamId: "team-1", role: "impl-1" })]);
+    expect(await task()).toEqual({ ok: false, error: { code: "failed", message: sendRefusalWords({ kind: "not-yours-to-assign", sender: "ungranted", assigners: [] }) } });
+    expect(mail.waiting("pane-2")).toBe(0);
+  });
+
   it("sends nothing from a sender gone, or to a recipient gone, while the domain answered", async () => {
     const { registry, mail, resolve, workspaces } = setup(true);
     const lead = workspaces[0].panes[0];
