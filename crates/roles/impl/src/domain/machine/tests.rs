@@ -632,6 +632,12 @@ fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
     refused_by(&state, by("maker-1"), blank("Docs", &own_place, &beyond), Refusal::Held);
     refused_by(&state, by("maker-1"), blank("Zeta", &own_place, &beyond), beyond_own(&beyond));
     refused_by(&state, by("maker-1"), blank("Zeta", &own_place, &[]), Refusal::BadTexts(TextProblem::NoSummary));
+    // A summary of two lines is judged last of all: after the role a pane
+    // holds and the asker's powers.
+    let forged = |label: &str, capabilities: &[Capability]| Change::Create { texts: RoleTexts { summary: "writes\nand more".into(), ..texts(label) }, shape: Shape { place: own_place.clone(), grants: grants(capabilities) } };
+    refused_by(&state, by("maker-1"), forged("Docs", &[]), Refusal::Held);
+    refused_by(&state, by("maker-1"), forged("Zeta", &beyond), beyond_own(&beyond));
+    refused_by(&state, by("maker-1"), forged("Zeta", &[]), Refusal::BadSummary);
 }
 
 #[test]
