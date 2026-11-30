@@ -65,7 +65,7 @@ impl Seat {
 /// What an address is trimmed of: the blanks the page's reading trims too
 /// (JavaScript's `trim`) — Unicode's white space and U+FEFF, but not U+0085
 /// — so the two readings take the same addresses.
-fn blank(c: char) -> bool {
+pub(crate) fn blank(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}'
 }
 

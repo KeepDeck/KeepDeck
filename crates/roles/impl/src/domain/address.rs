@@ -20,7 +20,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::roster::{typed, Seat};
+use super::roster::{blank, typed, Seat};
 
 /// The deck as a resolve reads it: each workspace's teams, by id, and the
 /// seats their members hold.
@@ -82,15 +82,15 @@ pub enum Address {
     OnTeam { address: String, team: String },
 }
 
-/// `text` as an address — the halves trimmed — or none: nothing typed, or
-/// an `@` with a blank half.
+/// `text` as an address — the halves trimmed of what a seat's address is —
+/// or none: nothing typed, or an `@` with a blank half.
 pub fn parse(text: &str) -> Option<Address> {
-    let text = text.trim();
+    let text = text.trim_matches(blank);
     match text.split_once('@') {
         None if text.is_empty() => None,
         None => Some(Address::Mate { address: text.to_string() }),
         Some((address, team)) => {
-            let (address, team) = (address.trim(), team.trim());
+            let (address, team) = (address.trim_matches(blank), team.trim_matches(blank));
             (!address.is_empty() && !team.is_empty()).then(|| Address::OnTeam { address: address.to_string(), team: team.to_string() })
         }
     }
@@ -236,9 +236,12 @@ mod tests {
         assert_eq!(parse(" impl-1 "), Some(Address::Mate { address: "impl-1".into() }));
         assert_eq!(parse(" impl-1 @ team-a "), Some(Address::OnTeam { address: "impl-1".into(), team: "team-a".into() }));
         assert_eq!(parse("lead@ops@night"), Some(Address::OnTeam { address: "lead".into(), team: "ops@night".into() }), "split at the first `@`");
-        for blank in ["", "  ", "@team-a", "lead@", " @ "] {
-            assert_eq!(parse(blank), None, "{blank:?}");
+        for empty in ["", "  ", "@team-a", "lead@", " @ "] {
+            assert_eq!(parse(empty), None, "{empty:?}");
         }
+        // Trimmed of what a seat's address is trimmed of, and no more: a
+        // next-line is kept by both, so the two readings stay one.
+        assert_eq!(parse("\u{FEFF}lead\u{85}"), Some(Address::Mate { address: "lead\u{85}".into() }));
         assert_eq!(format("impl-1", "team-a"), "impl-1@team-a");
         assert_eq!(parse(&format("impl-1", "team-a")), Some(Address::OnTeam { address: "impl-1".into(), team: "team-a".into() }), "what is shown is what is read");
     }
@@ -280,15 +283,13 @@ mod tests {
     }
 
     #[test]
-    fn a_team_s_name_is_no_id_even_one_shaped_like_another_team_s() {
-        // A team here named `team-far` holds no id but its own: the far
-        // team is the one its id names.
-        let mut book = book();
-        book.workspaces[0].teams.push("team-x".into());
-        book.workspaces[0].members.push(member("p5", "team-x", "lead"));
-        assert_eq!(resolve(&book, &lead_of_a(), "lead@team-far", Reach::Deck), found("p9"));
-        assert_eq!(resolve(&book, &lead_of_a(), "lead@web", Reach::Deck), Resolved::NoTeam { given: "web".into() });
-        assert_eq!(resolve(&book, &lead_of_a(), "lead@TEAM-B", Reach::Deck), Resolved::NoTeam { given: "TEAM-B".into() }, "an id is held as minted");
+    fn a_team_is_named_by_its_id_alone_read_as_minted() {
+        // A team's name is no fact the book holds, so no name — one shaped
+        // like another team's id included — can stand for a team here: the
+        // far team is the one its id names.
+        assert_eq!(resolve(&book(), &lead_of_a(), "lead@team-far", Reach::Deck), found("p9"));
+        assert_eq!(resolve(&book(), &lead_of_a(), "lead@web", Reach::Deck), Resolved::NoTeam { given: "web".into() });
+        assert_eq!(resolve(&book(), &lead_of_a(), "lead@TEAM-B", Reach::Deck), Resolved::NoTeam { given: "TEAM-B".into() }, "an id is held as minted");
     }
 
     #[test]
@@ -315,8 +316,11 @@ mod tests {
         // sender's workspace; were it not to, nobody there is reached, and
         // no seat is offered.
         let stray = Sender { pane: "p8".into(), team: "team-z".into(), workspace: "ws-9".into() };
-        assert_eq!(resolve(&book(), &stray, "lead", Reach::Deck), Resolved::NoRoleHere { address: "lead".into(), team: "team-z".into(), open: vec![] });
+        for reach in [Reach::Deck, Reach::Workspace] {
+            assert_eq!(resolve(&book(), &stray, "lead", reach), Resolved::NoRoleHere { address: "lead".into(), team: "team-z".into(), open: vec![] });
+        }
         assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Deck), found("p9"), "a letter by a team's id still crosses");
+        assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Workspace), Resolved::NoTeam { given: "team-far".into() }, "a door's never does");
     }
 
     #[test]
