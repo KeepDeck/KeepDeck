@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { mailAddressExamples } from "../../ipc/generated/roles/mailAddressExamples";
 import { formatAddress, parseAddress } from "./address";
 
 describe("mail address grammar", () => {
+  it("shows a seat on a team as Rust shows it — the address Rust reads", () => {
+    expect(mailAddressExamples.length).toBeGreaterThan(0);
+    for (const { address, team, formatted } of mailAddressExamples) expect(formatAddress(address, { id: team })).toBe(formatted);
+  });
+
   it("writes the team's id, never its name, and reads back what it wrote", () => {
     // A name changes on a rename; the id is what a reply can rely on.
     const web = { id: "team-3f9a1c20", name: "web" };

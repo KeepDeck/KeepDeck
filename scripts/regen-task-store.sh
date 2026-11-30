@@ -40,7 +40,7 @@ generated="$root/src/ipc/generated"
 rm -rf "$generated/tasks" "$generated/shell" "$generated/artifacts" "$generated/roles"
 (cd "$root" && cargo test -q -p keepdeck-tasks --lib -- export_bindings the_feed_s_examples_are_written_beside_the_exported_types the_ladder_is_written_beside_the_exported_types >/dev/null)
 (cd "$root" && cargo test -q -p keepdeck --lib -- export_bindings >/dev/null)
-(cd "$root" && cargo test -q -p keepdeck-roles --lib -- export_bindings the_shipped_catalog_is_written_beside_the_exported_types the_seat_examples_are_written_beside_the_exported_types the_address_examples_are_written_beside_the_exported_types the_page_s_patience_is_written_beside_the_exported_types >/dev/null)
+(cd "$root" && cargo test -q -p keepdeck-roles --lib -- export_bindings the_shipped_catalog_is_written_beside_the_exported_types the_seat_examples_are_written_beside_the_exported_types the_address_examples_are_written_beside_the_exported_types the_page_s_patience_is_written_beside_the_exported_types the_mail_address_examples_are_written_beside_the_exported_types >/dev/null)
 written=("$generated/tasks/"*.ts "$generated/shell/"*.ts "$generated/artifacts/"*.ts)
 # ts-rs leaves a space at the end of some lines; the repo's diff check
 # refuses trailing whitespace, so the generated files are trimmed.

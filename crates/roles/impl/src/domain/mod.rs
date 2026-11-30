@@ -11,8 +11,10 @@
 //! - [`machine`] — the one owner of the folder: read before write, one write
 //!   at a time, and the brief the teams are owed;
 //! - [`roster`] — a team's addresses and its shape, judged against the
-//!   catalog's roles: what every door onto a team asks.
+//!   catalog's roles: what every door onto a team asks;
+//! - [`address`] — a mail address's grammar, and who one names on the deck.
 
+pub mod address;
 pub mod builtin;
 pub mod catalog;
 pub mod check;

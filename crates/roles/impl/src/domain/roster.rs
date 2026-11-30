@@ -70,7 +70,7 @@ fn blank(c: char) -> bool {
 }
 
 /// An address as it is held and compared: trimmed, and in lowercase.
-fn typed(address: &str) -> String {
+pub(crate) fn typed(address: &str) -> String {
     address.trim_matches(blank).to_lowercase()
 }
 
