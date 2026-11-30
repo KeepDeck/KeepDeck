@@ -48,9 +48,9 @@ pub use wire::{ChangeForm, CommandForm, FormFault, Preview, RoleCatalog};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RequestId(pub u64);
 
-/// A change asked of the role files. Ids of roles are taken as typed
-/// addresses are — trimmed, and in lowercase; a new role's is made of its
-/// label.
+/// A change asked of the role files. An edit's id is taken as a typed
+/// address is — trimmed, and in lowercase; a removal's as its file's name
+/// is spelled; a new role's is made of its label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A role of the user's own, under the id its label makes — one
