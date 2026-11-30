@@ -389,7 +389,12 @@ async fn a_catalog_the_page_is_told_no_more_takes_no_change() {
     }
     assert_eq!(catalog.ask(Caller::Person, create("zeta")).await, Asked::NotSent);
     let agent = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
-    assert_eq!(catalog.ask(agent, create("zeta")).await, Asked::NotSent);
+    assert_eq!(catalog.ask(agent.clone(), create("zeta")).await, Asked::NotSent);
+    // A command's form is read before the catalog is asked: its fault is
+    // the arguments', said all the same; a form that reads is not sent.
+    let both = catalog.create(agent.clone(), command("Zeta", Some("reviewer"), Some("peer"), None)).await;
+    assert_eq!(both, CommandAsked::BadForm { fault: FormFault::BothPlaces });
+    assert_eq!(catalog.create(agent, command("Zeta", None, None, None)).await, CommandAsked::Asked { asked: Asked::NotSent });
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed, Call::Put("docs".into()), Call::Read], "nothing is written past it");
 }
 
