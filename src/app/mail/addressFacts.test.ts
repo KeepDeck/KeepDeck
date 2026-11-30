@@ -15,7 +15,13 @@ const workspace = (id: string, panes: NamedPane[]): Workspace =>
 describe("the deck as an address is resolved against", () => {
   it("is every workspace's teams by id and every pane's seat on its team, and nothing a name or a title says", () => {
     const here = workspace("ws-1", [pane("pane-1", "api", "lead"), pane("pane-2", "api", "impl-1")]);
-    const there = workspace("ws-2", [pane("pane-9", "far", "lead")]);
+    // A role of the user's own at a built-in's pseudonym: the role beside
+    // the address goes with the seat, as the seat holds it.
+    here.panes[1] = { ...here.panes[1], team: { ...here.panes[1].team, role: "reviewer-2", roleId: "deep-reviewer" } };
+    // An archived workspace is on the deck still — its panes come back with
+    // a restore — so its seats are facts too; whether a letter is read
+    // there is the reach's, not the book's.
+    const there = { ...workspace("ws-2", [pane("pane-9", "far", "lead")]), archived: { at: "2026-11-30T00:00:00Z", phase: "archived" as const } };
     const api = present(here.teams?.[0], "the api team").id;
     const far = present(there.teams?.[0], "the far team").id;
     expect(addressBook([here, there])).toEqual({
@@ -25,7 +31,7 @@ describe("the deck as an address is resolved against", () => {
           teams: [api],
           members: [
             { pane: "pane-1", team: api, seat: { address: "lead", roleId: null } },
-            { pane: "pane-2", team: api, seat: { address: "impl-1", roleId: null } },
+            { pane: "pane-2", team: api, seat: { address: "reviewer-2", roleId: "deep-reviewer" } },
           ],
         },
         { id: "ws-2", teams: [far], members: [{ pane: "pane-9", team: far, seat: { address: "lead", roleId: null } }] },
