@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HOST_SENDER } from "@keepdeck/plugin-api";
 import { describe, expect, it } from "vitest";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
@@ -142,6 +143,9 @@ describe("the role catalog on the app", () => {
     // A pseudonym of its own crosses the door as well.
     const own = { kind: "declares", standing: "peer", repeatable: false } as const;
     expect((await rolesPreview("Zeta", own)).verdict).toEqual({ kind: "named", id: "zeta", pseudonym: { name: "zeta", standing: "peer", repeatable: false } });
+    // No role is made under the name KeepDeck signs its own mail with, or
+    // its holders would write as KeepDeck.
+    expect((await rolesPreview(HOST_SENDER, own)).verdict).toEqual({ kind: "refused", refusal: { kind: "badId", code: "reserved" } });
 
     const made = await rolesChange({ kind: "create", label: " Deep Reviewer ", summary: "reads deeply", charter: "You READ.", shape: { place: reviewer, grants: ["manageBoard"] } });
     expect(made).toEqual({ kind: "done", id: "deep-reviewer" });

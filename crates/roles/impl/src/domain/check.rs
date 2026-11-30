@@ -21,8 +21,12 @@ pub const ID_MAX: usize = 24;
 /// Words a door reads as something other than a role: `pool` hands a task
 /// back to no one on the board, so a role of that id could never be
 /// assigned one; `user` is the name the board signs the person with, so a
-/// role of that id would be taken for them.
-pub const RESERVED: &[&str] = &["pool", "user"];
+/// role of that id would be taken for them; `pane` is what a pane's id
+/// says before its number, and mail reads a teammate's address before a
+/// pane's, so a role of that id would take the letters sent to panes;
+/// `keepdeck` is the name KeepDeck signs its own mail with where a
+/// teammate's address stands, so its holders would write as KeepDeck.
+pub const RESERVED: &[&str] = &["pool", "user", "pane", "keepdeck"];
 
 /// Why an id cannot name a role of the user's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -142,7 +146,10 @@ mod tests {
     fn an_id_is_not_a_word_a_door_reads_as_no_role() {
         assert_eq!(id_problem("pool"), Some(IdProblem::Reserved));
         assert_eq!(id_problem("user"), Some(IdProblem::Reserved));
+        assert_eq!(id_problem("pane"), Some(IdProblem::Reserved));
+        assert_eq!(id_problem("keepdeck"), Some(IdProblem::Reserved));
         assert_eq!(id_problem("pools"), None);
+        assert_eq!(id_problem("panes"), None);
     }
 
     #[test]

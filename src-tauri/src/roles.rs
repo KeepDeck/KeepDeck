@@ -161,4 +161,15 @@ mod tests {
     fn no_role_takes_the_word_for_nobody() {
         assert!(keepdeck_roles::domain::check::RESERVED.contains(&keepdeck_tasks::domain::model::POOL));
     }
+
+    /// Nor the word a pane's id says before its number: mail reads a
+    /// teammate's address before a pane's, so the holders of a role of that
+    /// id would take the letters sent to panes.
+    #[test]
+    fn no_role_takes_the_word_a_pane_s_id_is_written_with() {
+        let printed = keepdeck_lifecycle::domain::ids::PaneId(7).to_string();
+        let (word, number) = printed.rsplit_once('-').expect("a pane's id numbers it after a dash");
+        assert_eq!(number, "7");
+        assert!(keepdeck_roles::domain::check::RESERVED.contains(&word), "{word}");
+    }
 }

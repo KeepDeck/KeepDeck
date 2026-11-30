@@ -331,6 +331,13 @@ export function decodeStatusPayload(payload: unknown): StatusPayload | null {
 }
 
 /**
+ * The name a message from KeepDeck itself is signed with, where a teammate's
+ * address stands. No role may be made under it — the role catalog reserves
+ * it — or its holders' mail would read as KeepDeck's own.
+ */
+export const HOST_SENDER = "KeepDeck";
+
+/**
  * Waiting messages as the words a model will read.
  *
  * The framing is the entire advantage this channel has over a paste: the tag
@@ -368,7 +375,7 @@ export function frameTeammateMail(
   return [
     "<teammate-message>",
     ...messages.map((mail) => {
-      const who = oneLine(mail.from ?? "KeepDeck");
+      const who = oneLine(mail.from ?? HOST_SENDER);
       const answering = mail.replyTo ? ` answering ${oneLine(mail.replyTo)}` : "";
       const header = `[${oneLine(mail.id)} · ${oneLine(mail.kind)} · from ${who}${answering}]`;
       return `${header}\n${quoted(mail.body)}`;
