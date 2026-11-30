@@ -81,7 +81,13 @@ impl Effects<Effect, Event> for Handler {
         match effect {
             // A caller that stopped waiting is no one to tell.
             Effect::Answer { request, outcome } => {
-                self.replies.complete(request, outcome);
+                // A caller that stopped waiting — its patience ran out, or it
+                // left — hears nothing: what its change came to is said here,
+                // so the log holds what the caller was told was not known.
+                let late = outcome.clone();
+                if !self.replies.complete(request, outcome) {
+                    log::warn!("roles: a change was answered after its caller stopped waiting: {late:?}");
+                }
             }
             Effect::Load => {
                 let (folder, briefed) = (Arc::clone(&self.folder), Arc::clone(&self.briefed));
