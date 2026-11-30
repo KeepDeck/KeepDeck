@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
 import { rolesChange } from "../../ipc/roles";
+import { formFaultWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
 import { reassignRefusalWords, spawnRefusalWords } from "../../presentation/rosterWords";
 import type { useAppCloseFlow as UseAppCloseFlow } from "../useApplicationUi";
 import { useHost } from "../../testing/host/host";
@@ -317,6 +318,70 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(roles(d)).toEqual(before);
       answered(await ask("team.role", { agent: "impl-1", role: "reviewer" }));
       expect(d.pane(member).team.role).toBe("reviewer-1");
+    });
+  });
+
+  describe("who may make a role", () => {
+    /** The role files in the test's KeepDeck home. */
+    const roleFiles = () => (existsSync(join(host().home, "roles")) ? readdirSync(join(host().home, "roles")).filter((name) => name.endsWith(".json")) : []);
+    const deepReviewer = { label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", implements: "reviewer", grants: "manageBoard" };
+
+    it("lets a lead make one at a built-in's pseudonym, finds it in roles.list at once, and seats it there", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      const teamId = d.pane(lead).team.teamId;
+      await uiOn(d);
+      const ask = asAgent(d, lead);
+      // The id is the catalog's, made of the label.
+      expect(answered(await ask("roles.create", deepReviewer))).toEqual({ id: "deep-reviewer" });
+      // Read right after: the page answered once it held the role.
+      const listed = answered(await ask("roles.list", {}));
+      expect(Reflect.get(listed, "roles")).toContainEqual(expect.objectContaining({ id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"], origin: "own" }));
+      expect(answered(await ask("roles.read", { id: "deep-reviewer" }))).toMatchObject({ label: "Deep Reviewer", charter: ["You READ deeply."] });
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "deep-reviewer" })), "paneId");
+      expect(d.pane(added).team).toMatchObject({ teamId, role: "reviewer-1", roleId: "deep-reviewer" });
+    });
+
+    it("refuses a working role, and a role beyond the asker's own naming what is beyond, and writes nothing", async () => {
+      const d = await open();
+      // A head of the person's own that makes roles and nothing else.
+      const maker: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["createRoles"] };
+      expect(await rolesChange({ kind: "create", label: "Maker", summary: "makes roles", charter: "You MAKE roles.", shape: maker })).toEqual({ kind: "done", id: "maker" });
+      await d.workspaceUp();
+      const head = await d.addAgent({ role: "maker" });
+      await d.upAndBound(head);
+      const member = await d.memberUp(d.pane(head).team.teamId, "impl-1");
+      const before = roleFiles();
+      expect(refused(await asAgent(d, member)("roles.create", deepReviewer))).toBe(
+        roleNotDoneWords({ kind: "refused", refusal: { kind: "power", code: { kind: "mayNot", power: "createRoles" } } }),
+      );
+      expect(refused(await asAgent(d, head)("roles.create", deepReviewer))).toBe(
+        roleNotDoneWords({ kind: "refused", refusal: { kind: "power", code: { kind: "beyondOwn", excess: ["manageBoard"] } } }),
+      );
+      expect(roleFiles()).toEqual(before);
+      // Within its own, it makes one.
+      expect(answered(await asAgent(d, head)("roles.create", { ...deepReviewer, grants: "" }))).toEqual({ id: "deep-reviewer" });
+    });
+
+    it("refuses to make again a role the catalog lost while a pane still holds it", async () => {
+      const d = await open();
+      const docs: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] };
+      expect(await rolesChange({ kind: "create", label: "Docs", summary: "writes", charter: "You WRITE.", shape: docs })).toEqual({ kind: "done", id: "docs" });
+      const { paneId: lead } = await d.agentUp();
+      const holder = await d.memberUp(d.pane(lead).team.teamId, "docs");
+      expect(d.pane(holder).team.role).toBe("docs-1");
+      // The person removes it in Settings; its holder stays.
+      expect(await rolesChange({ kind: "remove", id: "docs" })).toEqual({ kind: "done", id: "docs" });
+      expect(refused(await asAgent(d, lead)("roles.create", { label: "Docs", summary: "writes", charter: "You WRITE." }))).toBe(roleNotDoneWords({ kind: "refused", refusal: { kind: "held" } }));
+      expect(roleFiles()).not.toContain("docs.json");
+    });
+
+    it("says a fault of the arguments before anything is asked", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const before = roleFiles();
+      expect(refused(await asAgent(d, lead)("roles.create", { ...deepReviewer, standing: "peer" }))).toBe(formFaultWords({ kind: "bothPlaces" }));
+      expect(roleFiles()).toEqual(before);
     });
   });
 
