@@ -406,7 +406,7 @@ export function frameTeammateMail(
     // Only when a teammate actually spoke. A frame of pure host notices —
     // a briefing, a delivery report — names "KeepDeck" as the sender, and
     // telling an agent to reply to that sends it after an address
-    // `resolveMailTarget` will refuse.
+    // the deck's address resolve will refuse.
     // "The sender", singular, was wrong the moment a batch held two: one
     // hand-over drains a whole queue, so a lead can be given an answer from
     // one teammate and a question from another in the same breath, and each

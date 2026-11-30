@@ -5,7 +5,7 @@ import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
-import { rolesSpawn, rosterDoors } from "../ipc/roles";
+import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import {
@@ -393,13 +393,13 @@ export function createAppRuntime(
         subscribe: deckStore.subscribe,
         restoring: () => deckPersistence.getSnapshot().restoring,
         reassign: deckOwner.reassign,
+        resolve: rolesResolve,
         agentTypeOf: (paneId) => paneAgentTypeOf(deckStore, paneId),
         // The orchestrator owns the run question and is built below — mail
         // asks it per send, so the forward reference is never read early.
         reachOf: (paneId) => orchestrator.reachOf(paneId),
       },
       agents: {
-        labels: agentLabels,
         statusOf: (agentId) => agentEntry(agentId)?.status,
         // Through the agent's DECLARED bin. The walk from an agent id to
         // that bin lives in one place (`binOfAgent`), so nothing out here

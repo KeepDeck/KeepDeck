@@ -163,7 +163,7 @@ export function senderOf(source: CommandSource): MailCaller | null {
  * A fact about the SENDER and the reader, not about a channel, which is why
  * it lives here. The three read paths derived it independently once, each
  * carrying its own copy of this reasoning; change one and that path's
- * receivers keep getting a name `resolveMailTarget` will refuse.
+ * receivers keep getting a name the address resolve will refuse.
  * [`senderName`] is the same answer for a whole message, and is what the
  * two delivery channels call.
  */

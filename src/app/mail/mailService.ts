@@ -52,14 +52,14 @@ export interface MailServiceDeps {
      * formed, and their panes resume sessions that were told. */
     restoring(): boolean;
     reassign: MailCommandDeps["reassign"];
+    /** Who a mail address names on the deck — the roles domain's door. */
+    resolve: MailCommandDeps["resolve"];
     /** Which CLI a pane runs, or null when the deck no longer holds it. */
     agentTypeOf(paneId: string): string | null;
     /** Whether a pane's agent would read something sent to it now. */
     reachOf: MailCommandDeps["reachOf"];
   };
   agents: {
-    /** How a pane reads, for anything that has to name one. */
-    labels: MailCommandDeps["agents"];
     /** What an agent's plugin contributes about mail — read PER CALL: a
      * plugin can be enabled or disabled while the deck is up, and a pane can
      * be restarted onto another agent. */
@@ -324,7 +324,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   });
   const unregister = registerMailCommands(deps.registry, {
     workspaces: deps.deck.workspaces,
-    agents: deps.agents.labels,
+    resolve: deps.deck.resolve,
     reassign: deps.deck.reassign,
     reachOf: deps.deck.reachOf,
     forgotten: deps.lifecycle.forgotten,
