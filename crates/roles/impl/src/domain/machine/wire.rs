@@ -174,9 +174,12 @@ pub enum FormFault {
 
 impl CommandForm {
     /// The create these arguments ask, or the first fault of the form: its
-    /// place, then its powers.
+    /// place, then its powers. A blank word is one not said, as every
+    /// command's optional word is.
     pub fn create(self) -> Result<ChangeForm, FormFault> {
         let CommandForm { label, summary, charter, implements, standing, repeatable, grants } = self;
+        let said = |word: Option<String>| word.filter(|word| !word.trim().is_empty());
+        let (implements, standing) = (said(implements), said(standing));
         let place = match implements {
             Some(_) if standing.is_some() || repeatable.is_some() => return Err(FormFault::BothPlaces),
             Some(pseudonym) => Place::Implements { pseudonym: address(&pseudonym) },
@@ -355,6 +358,15 @@ mod tests {
         assert_eq!(shape_of(command(None, Some("peer"), None, None)).unwrap().place, Place::Declares { standing: DeclaredStanding::Peer, repeatable: Shape::DEFAULT_REPEATABLE });
         assert_eq!(shape_of(command(None, Some(" reports "), Some(false), None)).unwrap().place, Place::Declares { standing: DeclaredStanding::Reports, repeatable: false });
         assert_eq!(shape_of(command(None, None, Some(false), None)).unwrap().place, Place::Declares { standing: Shape::DEFAULT_STANDING, repeatable: false });
+    }
+
+    #[test]
+    fn a_command_s_blank_word_is_one_not_said() {
+        // A client that fills what it omits with blanks names no place.
+        assert_eq!(shape_of(command(Some(""), None, None, None)).unwrap(), Shape::DEFAULT);
+        assert_eq!(shape_of(command(Some("  "), Some("peer"), None, None)).unwrap().place, Place::Declares { standing: DeclaredStanding::Peer, repeatable: Shape::DEFAULT_REPEATABLE });
+        assert_eq!(shape_of(command(Some("reviewer"), Some(" "), None, None)).unwrap().place, Place::Implements { pseudonym: "reviewer".into() });
+        assert_eq!(shape_of(command(None, None, None, Some(" "))).unwrap().grants, Grants::NONE);
     }
 
     #[test]
