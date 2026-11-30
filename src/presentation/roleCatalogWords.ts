@@ -226,6 +226,6 @@ export function roleAskedWords(asked: Asked): string | null {
     case "notSent":
       return "the role catalog is not running — nothing was changed";
     case "unanswered":
-      return "the role catalog stopped before it answered — whether the change landed shows in the list once it is read again";
+      return "the role catalog has not answered in time, or stopped before it did — whether the change landed shows in the role list";
   }
 }

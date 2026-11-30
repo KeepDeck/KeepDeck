@@ -162,5 +162,7 @@ describe("roleCatalogWords", () => {
     const said = others.map(roleAskedWords);
     expect(said.every((line) => typeof line === "string" && line.length > 0)).toBe(true);
     expect(new Set(said).size).toBe(others.length);
+    // A wait that ran out is not a catalog that stopped.
+    expect(roleAskedWords({ kind: "unanswered" })).toMatch(/not answered in time, or stopped/);
   });
 });

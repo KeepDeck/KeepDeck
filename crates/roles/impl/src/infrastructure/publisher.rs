@@ -29,6 +29,8 @@ pub struct Told {
 struct Held {
     last: Option<RoleCatalog>,
     page: Option<Arc<dyn CatalogSink>>,
+    /// The page is told no more: it holds the catalog said stopped.
+    stopped: bool,
 }
 
 impl Told {
@@ -61,10 +63,22 @@ impl Told {
     }
 
     /// The page told the catalog can tell it no more: what it was told last,
-    /// said stopped.
+    /// said stopped. Stopped from here on, whether or not the page's end
+    /// took the word: no change is asked past it.
     fn stop(&self) {
-        let last = self.held.lock().unwrap_or_else(PoisonError::into_inner).last.clone();
+        let last = {
+            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            held.stopped = true;
+            held.last.clone()
+        };
         self.tell(RoleCatalog::stopped(last));
+    }
+
+    /// The page is told the catalog no more — it was told it stopped, its
+    /// changes NOT saved this session — so no change is asked any more: one
+    /// made now would move the doors ahead of the catalog the page holds.
+    pub(super) fn stopped(&self) -> bool {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).stopped
     }
 }
 
@@ -178,6 +192,7 @@ mod tests {
         }));
         assert!(broke.is_err());
         assert_eq!(page.catalogs(), [RoleCatalog::stopped(None)]);
+        assert!(told.stopped());
     }
 
     #[test]
@@ -194,6 +209,24 @@ mod tests {
         }));
         assert!(broke.is_err());
         assert_eq!(page.catalogs(), [catalog(vec![]), RoleCatalog::stopped(Some(catalog(vec![])))]);
+        assert!(told.stopped(), "no change is asked past it");
+    }
+
+    #[test]
+    fn a_page_that_broke_on_the_stopped_word_leaves_the_catalog_stopped_all_the_same() {
+        // The page's own end panicked, so the word never reached it: what
+        // matters to an ask is that the page is told no more.
+        struct Broken;
+        impl CatalogSink for Broken {
+            fn send(&self, _: RoleCatalog) {
+                panic!("the page's end broke");
+            }
+        }
+        let told = Arc::new(Told::default());
+        told.subscribe(Arc::new(Broken));
+        let ending = Ending { told: Arc::clone(&told), machine_gone: true };
+        drop(ending);
+        assert!(told.stopped());
     }
 
     fn state(folder: crate::domain::machine::Folder) -> State {
@@ -243,6 +276,7 @@ mod tests {
         publishing.abort();
         let _ = publishing.await;
         assert_eq!(page.catalogs(), [last]);
+        assert!(!told.stopped(), "the app going stops nothing it would answer");
     }
 
     #[test]

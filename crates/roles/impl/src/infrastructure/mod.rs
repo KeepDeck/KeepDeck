@@ -11,6 +11,7 @@ pub mod reader;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_fsm_runtime::request::{self, Response};
 use keepdeck_fsm_runtime::{At, Runtime};
@@ -26,6 +27,21 @@ use folder::RoleDir;
 use handler::Handler;
 use publisher::{publish, CatalogSink, Told};
 pub use reader::Judged;
+
+/// How long a change's caller waits for its answer. A write under way
+/// cannot be called back, so the wait ends without it: the caller hears it
+/// was not answered — whether it landed shows in the catalog, and asked
+/// again it is judged against what landed — while the ask runs to its end.
+/// Below the MCP bridge's own wait for the page, with room for the page's
+/// [`TOLD_PATIENCE`] after it, so an agent hears this answer and not the
+/// bridge's.
+pub const ASK_PATIENCE: Duration = Duration::from_secs(20);
+
+/// How long the page waits, once a create is done, for the catalog that
+/// holds the new role, so a reader asked next finds it. Said here beside
+/// [`ASK_PATIENCE`], so the two are held below the bridge's wait together;
+/// the page takes it from the file written beside the exported types.
+pub const TOLD_PATIENCE: Duration = Duration::from_secs(5);
 
 /// The running catalog's machine, for the asks it is put and the events it
 /// is told.
@@ -44,9 +60,11 @@ pub enum Asked {
     /// label, so it is said here.
     Done { id: String },
     Refused { refusal: Refusal },
-    /// The catalog was gone before the ask reached it: nothing was done.
+    /// The catalog was gone before the ask reached it, or the page was told
+    /// it stopped: nothing was done.
     NotSent,
-    /// The catalog went without answering.
+    /// The catalog went without answering, or did not answer in time:
+    /// whether it was done is not known here.
     Unanswered,
 }
 
@@ -105,15 +123,42 @@ impl Catalog {
     }
 
     /// `change`, as it was typed, asked of the folder by `caller`: answered
-    /// once it is written and read back, or refused.
+    /// once it is written and read back, or refused — not sent once the
+    /// page is told the catalog no more, and not answered past
+    /// [`ASK_PATIENCE`].
     pub async fn ask(&self, caller: Caller, change: ChangeForm) -> Asked {
+        if self.told.stopped() {
+            return Asked::NotSent;
+        }
         let change = change.into();
-        self.machine.request(|request| Event::Asked(Ask { request, caller, change })).await.into()
+        let answer = self.machine.request(|request| Event::Asked(Ask { request, caller, change }));
+        tokio::time::timeout(ASK_PATIENCE, answer).await.map_or(Asked::Unanswered, Asked::from)
     }
 
     /// A brief with the catalog of `fingerprint` reached someone. False for
     /// text that is no fingerprint, or a catalog gone.
     pub fn rebriefed(&self, fingerprint: &str) -> bool {
         Fingerprint::parse(fingerprint).is_some_and(|fingerprint| self.machine.send(Event::Rebriefed { fingerprint }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TOLD_PATIENCE;
+
+    /// The page's wait for a told catalog, as the page reads it — written
+    /// here, so the number is said once.
+    #[test]
+    fn the_page_s_patience_is_written_beside_the_exported_types() {
+        let text = format!(
+            "// Written by the roles crate's test `the_page_s_patience_is_written_beside_the_exported_types`. Do not edit.\n\n/** How long the page waits, once a create is done, for the catalog that holds the new role, in milliseconds. */\nexport const TOLD_PATIENCE_MS = {};\n",
+            TOLD_PATIENCE.as_millis()
+        );
+        let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("roles");
+        let path = dir.join("patience.ts");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            std::fs::create_dir_all(&dir).expect("the folder");
+            std::fs::write(&path, text).expect("written");
+        }
     }
 }

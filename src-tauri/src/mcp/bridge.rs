@@ -481,4 +481,14 @@ mod tests {
         assert!(!is_notification("[1,2]"));
         assert!(!is_notification("42"));
     }
+
+    /// A role's create waits for the catalog's answer, then for the page to
+    /// hold the new role: both within this bridge's wait for the page, so
+    /// an agent hears the catalog's own answer — not known whether it was
+    /// made, at worst — rather than a page that seems gone.
+    #[test]
+    fn a_role_create_s_waits_end_before_the_bridge_stops_waiting_for_the_page() {
+        use keepdeck_roles::infrastructure::{ASK_PATIENCE, TOLD_PATIENCE};
+        assert!(ASK_PATIENCE + TOLD_PATIENCE < REPLY_TIMEOUT, "{ASK_PATIENCE:?} + {TOLD_PATIENCE:?} against {REPLY_TIMEOUT:?}");
+    }
 }

@@ -6,6 +6,7 @@
 //! folder, where its files and its fingerprint land. The rules themselves
 //! are tested on plain `update` and `work`.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use keepdeck_roles::domain::role::{Capability, DeclaredStanding, Place, PowerRef
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
-use keepdeck_roles::infrastructure::{Asked, Catalog, Judged};
+use keepdeck_roles::infrastructure::{Asked, Catalog, Judged, ASK_PATIENCE};
 use tokio::sync::{mpsc, watch};
 
 /// What the catalog asked of its ports, in order.
@@ -280,6 +281,81 @@ async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting(
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     assert_eq!(drained(&mut heard), [Call::LoadBriefed]);
+}
+
+/// The next call heard, the fingerprint's save left out: it runs beside
+/// the rest, in no order with it.
+async fn next_call(heard: &mut mpsc::UnboundedReceiver<Call>) -> Call {
+    loop {
+        let call = heard.recv().await.expect("a call");
+        if call != Call::SaveBriefed {
+            return call;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ask_not_answered_in_time_is_said_unanswered_and_still_lands() {
+    let (fake, mut heard) = Fake::new();
+    let catalog = Arc::new(started(&fake));
+    let mut told = subscribed(&catalog);
+    told_until(&mut told, |_| true).await;
+    // The read back after the write holds.
+    let open = fake.gated();
+    let asking = tokio::spawn({
+        let catalog = Arc::clone(&catalog);
+        async move { catalog.ask(Caller::Person, create("docs")).await }
+    });
+    assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed]);
+    assert_eq!(next_call(&mut heard).await, Call::Put("docs".into()));
+    assert_eq!(next_call(&mut heard).await, Call::Read, "the read back, held");
+    // Paused time does not move by itself while the read blocks: moved here.
+    tokio::time::advance(ASK_PATIENCE - Duration::from_secs(1)).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!asking.is_finished(), "within its patience, the caller waits");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(asking.is_finished(), "past its patience, the caller is answered");
+    assert_eq!(asking.await.unwrap(), Asked::Unanswered);
+    // The ask ran on, and asked again it is judged against what landed.
+    open.send(()).unwrap();
+    told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Refused { refusal: Refusal::Taken });
+}
+
+/// A page whose end breaks on the second catalog it is told, and takes the
+/// rest: the publisher breaks with it, the machine alive.
+#[derive(Default)]
+struct BreaksOnce(AtomicU32);
+
+impl CatalogSink for BreaksOnce {
+    fn send(&self, _: RoleCatalog) {
+        if self.0.fetch_add(1, Ordering::SeqCst) + 1 == 2 {
+            panic!("the page's end broke");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_catalog_the_page_is_told_no_more_takes_no_change() {
+    let (fake, mut heard) = Fake::new();
+    let catalog = started(&fake);
+    let page = Arc::new(BreaksOnce::default());
+    catalog.subscribe(Arc::clone(&page) as Arc<dyn CatalogSink>);
+    // The catalog of the first change breaks the page's end: the page is
+    // told the catalog stopped, and nothing more.
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, done("docs"));
+    while page.0.load(Ordering::SeqCst) < 3 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(catalog.ask(Caller::Person, create("zeta")).await, Asked::NotSent);
+    let agent = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
+    assert_eq!(catalog.ask(agent, create("zeta")).await, Asked::NotSent);
+    assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed, Call::Put("docs".into()), Call::Read], "nothing is written past it");
 }
 
 #[tokio::test(start_paused = true)]
