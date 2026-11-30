@@ -335,7 +335,7 @@ export function decodeStatusPayload(payload: unknown): StatusPayload | null {
  * address stands. No role may be made under it — the role catalog reserves
  * it — or its holders' mail would read as KeepDeck's own.
  */
-export const HOST_SENDER = "KeepDeck";
+const HOST_SENDER = "KeepDeck";
 
 /**
  * Waiting messages as the words a model will read.
