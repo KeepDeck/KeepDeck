@@ -12,12 +12,12 @@ use std::time::Duration;
 
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
-use keepdeck_roles::domain::machine::{BriefedStore, Caller, ChangeForm, Refusal, RoleCatalog, RoleFolder};
+use keepdeck_roles::domain::machine::{BriefedStore, Caller, ChangeForm, CommandForm, FormFault, Refusal, RoleCatalog, RoleFolder};
 use keepdeck_roles::domain::role::{Capability, DeclaredStanding, Place, PowerRefusal, RoleTexts, Shape};
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
-use keepdeck_roles::infrastructure::{Asked, Catalog, Judged, ASK_PATIENCE};
+use keepdeck_roles::infrastructure::{Asked, Catalog, CommandAsked, Judged, ASK_PATIENCE};
 use tokio::sync::{mpsc, watch};
 
 /// What the catalog asked of its ports, in order.
@@ -281,6 +281,41 @@ async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting(
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Refused { refusal: Refusal::FolderUnreadable });
     assert_eq!(drained(&mut heard), [Call::LoadBriefed]);
+}
+
+fn command(label: &str, implements: Option<&str>, standing: Option<&str>, grants: Option<&str>) -> CommandForm {
+    CommandForm {
+        label: label.into(),
+        summary: "reads deeply".into(),
+        charter: "You READ.".into(),
+        implements: implements.map(str::to_string),
+        standing: standing.map(str::to_string),
+        repeatable: None,
+        grants: grants.map(str::to_string),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_s_create_is_read_before_it_is_asked_then_judged_as_its_caller() {
+    let (fake, mut heard) = Fake::new();
+    let catalog = started(&fake);
+    let mut told = subscribed(&catalog);
+    told_until(&mut told, |_| true).await;
+    let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
+    // A fault of the form asks nothing.
+    let both = catalog.create(lead.clone(), command("Deep Reviewer", Some("reviewer"), Some("peer"), None)).await;
+    assert_eq!(both, CommandAsked::BadForm { fault: FormFault::BothPlaces });
+    assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed], "nothing is written");
+    // A form that reads is asked as its caller: a working role makes none.
+    let worker = Caller::Agent { seat: Seat::at("impl-1"), held: Vec::new() };
+    let refused = Asked::Refused { refusal: Refusal::Power(PowerRefusal::MayNot { power: Capability::CreateRoles }) };
+    assert_eq!(catalog.create(worker, command("Deep Reviewer", Some("reviewer"), None, None)).await, CommandAsked::Asked { asked: refused });
+    // A lead makes it, at the pseudonym it implements, granting what it names.
+    let made = catalog.create(lead, command("Deep Reviewer", Some("reviewer"), None, Some("manageBoard"))).await;
+    assert_eq!(made, CommandAsked::Asked { asked: done("deep-reviewer") });
+    let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "deep-reviewer")).await;
+    let role = shown.roles.iter().find(|role| role.id == "deep-reviewer").unwrap();
+    assert_eq!((role.pseudonym.as_str(), role.grants.iter().collect::<Vec<_>>()), ("reviewer", vec![Capability::ManageBoard]));
 }
 
 /// The next call heard, the fingerprint's save left out: it runs beside

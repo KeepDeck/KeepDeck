@@ -2,6 +2,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Admission } from "./generated/roles/Admission";
 import type { Asked } from "./generated/roles/Asked";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
+import type { CommandAsked } from "./generated/roles/CommandAsked";
+import type { CommandForm } from "./generated/roles/CommandForm";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
 import type { Place } from "./generated/roles/Place";
@@ -26,6 +28,14 @@ export async function rolesSubscribe(onCatalog: (catalog: RoleCatalog) => void):
  * is written and read back, or refused with its code. */
 export async function rolesChange(change: ChangeForm): Promise<Asked> {
   return await invoke<Asked>("roles_change", { change });
+}
+
+/** Make a role as a command's arguments say it, asked by `asker` — an agent
+ * beside `held`, the seats every pane on the deck holds: answered once it is
+ * written and read back, or refused with its code; a fault of the arguments
+ * before anything is asked. */
+export async function rolesCreate(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked> {
+  return await invoke<CommandAsked>("roles_create", { asker, held, form });
 }
 
 /** What a role made under `label` at `place` would come to, as the folder

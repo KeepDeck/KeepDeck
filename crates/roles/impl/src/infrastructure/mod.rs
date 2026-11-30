@@ -21,7 +21,7 @@ use ts_rs::TS;
 
 use crate::domain::catalog::Fingerprint;
 use crate::domain::role::{Place, Role};
-use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, Event, Outcome, Preview, Refusal, RequestId, RoleFolder, State};
+use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, CommandForm, Event, FormFault, Outcome, Preview, Refusal, RequestId, RoleFolder, State};
 use briefed::{BriefedFile, BRIEFED_FILE};
 use folder::RoleDir;
 use handler::Handler;
@@ -66,6 +66,16 @@ pub enum Asked {
     /// The catalog went without answering, or did not answer in time:
     /// whether it was done is not known here.
     Unanswered,
+}
+
+/// What a command hears of a role it asked to make: the catalog's answer,
+/// or why its arguments made no ask at all.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum CommandAsked {
+    Asked { asked: Asked },
+    BadForm { fault: FormFault },
 }
 
 impl From<Response<Outcome>> for Asked {
@@ -133,6 +143,16 @@ impl Catalog {
         let change = change.into();
         let answer = self.machine.request(|request| Event::Asked(Ask { request, caller, change }));
         tokio::time::timeout(ASK_PATIENCE, answer).await.map_or(Asked::Unanswered, Asked::from)
+    }
+
+    /// A role made as a command's arguments say it, asked by `caller`: its
+    /// form read first, and a fault of it answered before anything is
+    /// asked — then [`Catalog::ask`].
+    pub async fn create(&self, caller: Caller, form: CommandForm) -> CommandAsked {
+        match form.create() {
+            Ok(change) => CommandAsked::Asked { asked: self.ask(caller, change).await },
+            Err(fault) => CommandAsked::BadForm { fault },
+        }
     }
 
     /// A brief with the catalog of `fingerprint` reached someone. False for

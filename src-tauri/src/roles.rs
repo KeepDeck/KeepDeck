@@ -9,12 +9,12 @@
 
 use std::sync::Arc;
 
-use keepdeck_roles::domain::machine::{Caller, ChangeForm, Preview, RoleCatalog};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Place, Role};
 use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
-use keepdeck_roles::infrastructure::{Asked, Catalog};
+use keepdeck_roles::infrastructure::{Asked, Catalog, CommandAsked};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -60,6 +60,22 @@ pub async fn roles_change(state: State<'_, RolesState>, change: ChangeForm) -> R
     Ok(match &state.catalog {
         Some(catalog) => catalog.ask(Caller::Person, change).await,
         None => Asked::NotSent,
+    })
+}
+
+/// A role made as a command's arguments say it, asked by `asker` — an agent
+/// by its seat, beside `held`, the seats every pane on the deck holds, whose
+/// roles it may not make again — answered once it is written and read
+/// back, or refused; a fault of its arguments before anything is asked.
+#[tauri::command]
+pub async fn roles_create(state: State<'_, RolesState>, asker: Asker, held: Vec<Seat>, form: CommandForm) -> Result<CommandAsked, ()> {
+    let caller = match asker {
+        Asker::User => Caller::Person,
+        Asker::Agent { seat, .. } => Caller::Agent { seat, held },
+    };
+    Ok(match &state.catalog {
+        Some(catalog) => catalog.create(caller, form).await,
+        None => CommandAsked::Asked { asked: Asked::NotSent },
     })
 }
 
