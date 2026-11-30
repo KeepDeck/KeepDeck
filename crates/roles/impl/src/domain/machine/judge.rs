@@ -41,9 +41,9 @@ pub enum Refusal {
     /// The catalog has no role of that id to edit.
     NoSuchRole,
     /// A file under another spelling of the id stands in the folder, named
-    /// here: a folder that does not tell spellings apart would take the
-    /// edit into that file and keep its name, so the edit would never
-    /// apply. It goes first.
+    /// here: a folder that does not tell spellings apart would take an edit
+    /// into that file and keep its name, so the edit would never apply; a
+    /// removal under this spelling would leave it standing. It goes first.
     OtherSpelling { file: String },
     /// A built-in is edited in its texts only: what it IS stays the deck's.
     BuiltInShape,
@@ -187,8 +187,20 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             }
             put(id, &texts, shape.as_ref())
         }
-        Change::Remove { id } if entries.contains_key(id) => Verdict::Write(Write::Delete { id: id.clone() }),
-        Change::Remove { id } => Verdict::Answer(Ok(id.clone())),
+        Change::Remove { id } => {
+            // As its name is spelled — the one way a file named by hand is
+            // cleared away — else as an address is typed.
+            let id = if entries.contains_key(id) { id.clone() } else { address(id) };
+            if entries.contains_key(&id) {
+                return Verdict::Write(Write::Delete { id });
+            }
+            // Under another spelling alone, as an edit is judged: answered
+            // done, it would stand there still.
+            if let Some(file) = entries.keys().find(|held| held.eq_ignore_ascii_case(&id)) {
+                return Verdict::Answer(Err(Refusal::OtherSpelling { file: file.clone() }));
+            }
+            Verdict::Answer(Ok(id))
+        }
     }
 }
 

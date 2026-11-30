@@ -479,8 +479,22 @@ fn a_remove_deletes_the_file_as_its_name_is_spelled() {
     let state = known(&[file("Docs", "{}"), file("lead", "[]")]);
     let (removing, _) = step(&state, ask(R1, Change::Remove { id: "Docs".into() }));
     assert_eq!(written(&removing), Write::Delete { id: "Docs".into() });
+    let (_, effects) = landed(&removing, R1, &[file("lead", "[]")]);
+    assert_eq!(effects, [answer(R1, Ok("Docs".into()))], "answered under the name it was spelled with");
     let (resetting, _) = step(&state, ask(R1, Change::Remove { id: "lead".into() }));
     assert_eq!(written(&resetting), Write::Delete { id: "lead".into() });
+    let (_, effects) = landed(&resetting, R1, &[file("Docs", "{}")]);
+    assert_eq!(effects, [answer(R1, Ok("lead".into()))]);
+}
+
+#[test]
+fn a_remove_finds_its_file_as_an_address_is_typed_but_never_under_another_spelling() {
+    let state = known(&[file("Docs", "{}"), own("zeta", Shape::DEFAULT)]);
+    let (removing, _) = step(&state, ask(R1, Change::Remove { id: " Zeta ".into() }));
+    assert_eq!(written(&removing), Write::Delete { id: "zeta".into() });
+    // Answered done, the file would stand there still.
+    refused(&state, Change::Remove { id: "docs".into() }, Refusal::OtherSpelling { file: "Docs".into() });
+    refused(&state, Change::Remove { id: " DOCS ".into() }, Refusal::OtherSpelling { file: "Docs".into() });
 }
 
 #[test]
@@ -488,6 +502,8 @@ fn a_remove_with_no_file_there_is_done_and_writes_nothing() {
     let (state, effects) = step(&known(&[]), ask(R1, Change::Remove { id: "docs".into() }));
     assert_eq!(effects, [answer(R1, Ok("docs".into()))]);
     assert_eq!(work(&state), Owed::nothing());
+    let (_, effects) = step(&known(&[]), ask(R1, Change::Remove { id: " Blob ".into() }));
+    assert_eq!(effects, [answer(R1, Ok("blob".into()))], "under the id as an address is typed");
 }
 
 #[test]

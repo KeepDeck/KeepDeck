@@ -178,7 +178,7 @@ export function roleRefusalWords(refusal: Refusal): string {
     case "noSuchRole":
       return "the catalog has no such role any more";
     case "otherSpelling":
-      return `a file named "${refusal.code.file}" stands under another spelling of this role's name — delete it first, or the edit lands in that file and never applies`;
+      return `a file named "${refusal.code.file}" stands under another spelling of this role's name — a change under this spelling never reaches it; remove that file by its own name first`;
     case "builtInShape":
       return "a built-in role's grants are the deck's — an edit changes its texts";
     case "unknownPseudonym":
