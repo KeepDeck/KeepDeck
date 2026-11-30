@@ -182,7 +182,7 @@ fn a_create_is_written_and_answered_once_it_is_read_back() {
     assert_eq!(work(&wrote), Owed::nothing().run(Effect::Reread { request: R1 }));
     let files = [own("docs", Shape::DEFAULT)];
     let (done, effects) = step(&wrote, Event::Reread { request: R1, files: Ok(files.to_vec()) });
-    assert_eq!(effects, [answer(R1, Ok(()))]);
+    assert_eq!(effects, [answer(R1, Ok("docs".into()))], "under the id the catalog made");
     assert_eq!(work(&done), Owed::nothing());
     assert!(done.catalog().unwrap().roles.iter().any(|role| role.id == "docs" && role.origin == Origin::Own));
     assert_eq!(done.rebrief(), Some(fingerprint(&files)), "a change owes the teams a brief");
@@ -301,6 +301,16 @@ fn the_catalog_offers_every_built_in_s_pseudonym_to_implement_as_it_stands() {
 }
 
 #[test]
+fn a_change_is_answered_under_the_id_it_was_written_as_not_as_it_was_typed() {
+    let (making, _) = step(&known(&[]), ask(R1, create("Deep - Reviewer")));
+    let (made, effects) = landed(&making, R1, &[own("deep-reviewer", Shape::DEFAULT)]);
+    assert_eq!(effects, [answer(R1, Ok("deep-reviewer".into()))], "the id its label made");
+    let (editing, _) = step(&made, ask(R2, Change::Edit { id: " Deep-Reviewer ".into(), texts: texts("Deep Reviewer"), grants: None }));
+    let (_, effects) = landed(&editing, R2, &[own("deep-reviewer", Shape::DEFAULT)]);
+    assert_eq!(effects, [answer(R2, Ok("deep-reviewer".into()))], "the id as an address is typed");
+}
+
+#[test]
 fn a_create_needs_texts_that_brief_someone() {
     let blank = Change::Create { texts: RoleTexts { summary: " ".into(), ..texts("Docs") }, shape: Shape::DEFAULT };
     refused(&known(&[]), blank, Refusal::BadTexts(TextProblem::NoSummary));
@@ -320,7 +330,7 @@ fn two_creates_of_one_id_cannot_both_pass() {
     assert_eq!(effects, [], "an ask only joins the queue");
     assert_eq!(work(&both), work(&first), "the second waits behind the first's write");
     let (done, effects) = landed(&both, R1, &[own("docs", Shape::DEFAULT)]);
-    assert_eq!(effects, [answer(R1, Ok(())), answer(R2, Err(Refusal::Taken))]);
+    assert_eq!(effects, [answer(R1, Ok("docs".into())), answer(R2, Err(Refusal::Taken))]);
     assert_eq!(done.writing, None);
 }
 
@@ -339,7 +349,7 @@ fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     let (writing, _) = step(&known(&[file("blob", "[]")]), ask(R1, create("docs")));
     let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
     let (kept, effects) = step(&wrote, Event::Reread { request: R1, files: Err(failed("busy")) });
-    assert_eq!(effects, [answer(R1, Ok(()))], "the write landed");
+    assert_eq!(effects, [answer(R1, Ok("docs".into()))], "the write landed");
     let Folder::Known { entries, reread_failed, .. } = &kept.folder else { panic!("{:?}", kept.folder) };
     assert!(*reread_failed);
     assert_eq!(entries.keys().collect::<Vec<_>>(), ["blob", "docs"]);
@@ -459,7 +469,7 @@ fn a_remove_deletes_the_file_as_its_name_is_spelled() {
 #[test]
 fn a_remove_with_no_file_there_is_done_and_writes_nothing() {
     let (state, effects) = step(&known(&[]), ask(R1, Change::Remove { id: "docs".into() }));
-    assert_eq!(effects, [answer(R1, Ok(()))]);
+    assert_eq!(effects, [answer(R1, Ok("docs".into()))]);
     assert_eq!(work(&state), Owed::nothing());
 }
 
@@ -601,7 +611,7 @@ fn what_an_agent_s_role_grants_is_read_as_the_files_stand_at_the_head() {
     let (both, effects) = step(&removing, ask_by(agent("maker-1"), R2, create("docs")));
     assert_eq!(effects, [], "it waits behind the removal");
     let (_, effects) = landed(&both, R1, &[]);
-    assert_eq!(effects, [answer(R1, Ok(())), answer(R2, Err(MAY_NOT_CREATE))]);
+    assert_eq!(effects, [answer(R1, Ok("maker".into())), answer(R2, Err(MAY_NOT_CREATE))]);
 }
 
 #[test]

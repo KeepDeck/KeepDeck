@@ -39,8 +39,9 @@ pub type PendingReplies = request::PendingReplies<RequestId, Outcome>;
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum Asked {
-    /// Written and read back.
-    Done,
+    /// Written and read back, under the id of the role it changed: a new
+    /// role's is made of its label, so it is said here.
+    Done { id: String },
     Refused { refusal: Refusal },
     /// The catalog was gone before the ask reached it: nothing was done.
     NotSent,
@@ -51,7 +52,7 @@ pub enum Asked {
 impl From<Response<Outcome>> for Asked {
     fn from(response: Response<Outcome>) -> Asked {
         match response {
-            Response::Replied(Ok(())) => Asked::Done,
+            Response::Replied(Ok(id)) => Asked::Done { id },
             Response::Replied(Err(refusal)) => Asked::Refused { refusal },
             Response::NotSent => Asked::NotSent,
             Response::Unanswered => Asked::Unanswered,

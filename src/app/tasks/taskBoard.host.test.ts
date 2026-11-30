@@ -163,7 +163,7 @@ describe("the task board, on the host", () => {
     const d = await open();
     const { teamId, lead, impl } = await team(d);
     const shape: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
-    expect(await rolesChange({ kind: "create", label: "Docs", summary: "keeps the board", charter: "You KEEP the board.", shape })).toEqual({ kind: "done" });
+    expect(await rolesChange({ kind: "create", label: "Docs", summary: "keeps the board", charter: "You KEEP the board.", shape })).toEqual({ kind: "done", id: "docs" });
     const docs = asAgent(d, await d.memberUp(teamId, "docs"));
     const id = await create(lead, { title: "Sort the queue" });
     expect(answered(await docs("task.update", { id, priority: "high", assignee: "impl-1" }))).toMatchObject({ priority: "high", assignee: "impl-1", saved: true });

@@ -132,7 +132,7 @@ describe("roleCatalogWords", () => {
   });
 
   it("says nothing for a change that was done, and something for every other answer", () => {
-    expect(roleAskedWords({ kind: "done" })).toBeNull();
+    expect(roleAskedWords({ kind: "done", id: "docs" })).toBeNull();
     const others: Asked[] = [{ kind: "refused", refusal: { kind: "taken" } }, { kind: "notSent" }, { kind: "unanswered" }];
     const said = others.map(roleAskedWords);
     expect(said.every((line) => typeof line === "string" && line.length > 0)).toBe(true);

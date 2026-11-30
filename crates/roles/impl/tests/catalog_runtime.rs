@@ -132,6 +132,11 @@ fn create(label: &str) -> ChangeForm {
     ChangeForm::Create { label: label.into(), summary: "writes the docs".into(), charter: "You WRITE.".into(), shape }
 }
 
+/// Done, under `id`.
+fn done(id: &str) -> Asked {
+    Asked::Done { id: id.into() }
+}
+
 /// The calls heard so far, the fingerprint's save left out: it runs beside
 /// the write, in no order with it, and nothing waits on it.
 fn drained(heard: &mut mpsc::UnboundedReceiver<Call>) -> Vec<Call> {
@@ -149,10 +154,10 @@ async fn an_ask_is_answered_once_its_write_is_read_back() {
     let (fake, mut heard) = Fake::new();
     let catalog = started(&fake);
     let mut told = subscribed(&catalog);
-    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, create("docs")).await, done("docs"));
     assert_eq!(drained(&mut heard), [Call::Read, Call::LoadBriefed, Call::Put("docs".into()), Call::Read]);
     told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
-    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "docs".into() }).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "docs".into() }).await, done("docs"));
     assert_eq!(drained(&mut heard), [Call::Delete("docs".into()), Call::Read]);
 }
 
@@ -171,7 +176,7 @@ async fn an_ask_is_judged_as_the_caller_it_names() {
     let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
     let shape = Shape { grants: [Capability::ManageBoard].into_iter().collect(), ..Shape::DEFAULT };
     let board = ChangeForm::Create { label: "Board".into(), summary: "runs the board".into(), charter: "You RUN it.".into(), shape: shape.clone() };
-    assert_eq!(catalog.ask(lead, board).await, Asked::Done);
+    assert_eq!(catalog.ask(lead, board).await, done("board"));
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "board")).await;
     assert_eq!(shown.roles.iter().find(|role| role.id == "board").map(|role| &role.grants), Some(&shape.grants));
 }
@@ -217,7 +222,7 @@ async fn an_ask_put_before_the_read_waits_for_it() {
     }
     assert_eq!(drained(&mut heard), [], "nothing is written before the read");
     open.send(()).unwrap();
-    assert_eq!(answer.await.unwrap(), Asked::Done);
+    assert_eq!(answer.await.unwrap(), done("docs"));
     assert_eq!(drained(&mut heard), [Call::LoadBriefed, Call::Put("docs".into()), Call::Read]);
 }
 
@@ -228,7 +233,7 @@ async fn a_write_that_panicked_is_answered_as_failed() {
     let catalog = started(&fake);
     let refused = Asked::Refused { refusal: Refusal::WriteFailed { fault: FolderFault::NoAnswer } };
     assert_eq!(catalog.ask(Caller::Person, create("docs")).await, refused);
-    assert_eq!(catalog.ask(Caller::Person, create("zeta")).await, Asked::Done, "the queue goes on");
+    assert_eq!(catalog.ask(Caller::Person, create("zeta")).await, done("zeta"), "the queue goes on");
 }
 
 #[tokio::test(start_paused = true)]
@@ -281,7 +286,7 @@ async fn a_boot_read_with_no_answer_leaves_the_folder_unread_and_nobody_waiting(
 async fn a_page_that_subscribes_after_the_read_is_told_the_catalog_at_once() {
     let (fake, _heard) = Fake::new();
     let catalog = started(&fake);
-    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "nothing".into() }).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "nothing".into() }).await, done("nothing"));
     let told = subscribed(&catalog);
     assert!(told.borrow().as_ref().is_some_and(|catalog| catalog.writable));
 }
@@ -308,7 +313,7 @@ async fn the_catalog_keeps_its_files_and_what_the_teams_were_briefed_with_in_the
     let mut told = subscribed(&catalog);
     let peer = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: [Capability::ManageBoard].into_iter().collect() };
     let typed = ChangeForm::Create { label: " Docs ".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer.clone() };
-    assert_eq!(catalog.ask(Caller::Person, typed).await, Asked::Done);
+    assert_eq!(catalog.ask(Caller::Person, typed).await, done("docs"));
     let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
     assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(&peer)));
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;

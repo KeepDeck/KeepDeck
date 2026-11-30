@@ -26,7 +26,7 @@ const rolesIpc = vi.hoisted(() => {
     rolesSubscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
       channel.tell = onCatalog;
     }),
-    rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done" }),
+    rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done", id: "docs" }),
     rolesPreview: vi.fn(async (label: string, place: Place) => ({ catalog: "", verdict: channel.preview(label, place) })),
     rolesRebriefed: vi.fn(async () => {}),
   };

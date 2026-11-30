@@ -10,7 +10,7 @@ const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../ipc/log", () => ({ log: { warn: logged.warn, info: vi.fn(), error: vi.fn() } }));
 
 /** Ports over a catalog channel the test tells, answering changes as told. */
-function ports(answer: Asked = { kind: "done" }) {
+function ports(answer: Asked = { kind: "done", id: "docs" }) {
   let tell: (catalog: RoleCatalog) => void = () => {};
   const fake = {
     subscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {

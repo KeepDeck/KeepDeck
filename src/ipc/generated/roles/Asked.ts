@@ -4,4 +4,4 @@ import type { Refusal } from "./Refusal";
 /**
  * What a caller hears of a change it asked.
  */
-export type Asked = { "kind": "done" } | { "kind": "refused", refusal: Refusal, } | { "kind": "notSent" } | { "kind": "unanswered" };
+export type Asked = { "kind": "done", id: string, } | { "kind": "refused", refusal: Refusal, } | { "kind": "notSent" } | { "kind": "unanswered" };

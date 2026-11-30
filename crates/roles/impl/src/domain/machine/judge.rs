@@ -72,6 +72,13 @@ pub enum Write {
 }
 
 impl Write {
+    /// The id of the role file it writes.
+    pub(super) fn id(&self) -> &str {
+        match self {
+            Write::Put { id, .. } | Write::Delete { id } => id,
+        }
+    }
+
     /// `entries` as they are once this write landed — what the next read
     /// would find.
     pub(super) fn apply(&self, entries: &mut BTreeMap<String, Entry>) {
@@ -178,7 +185,7 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             put(id, &texts, shape.as_ref())
         }
         Change::Remove { id } if entries.contains_key(id) => Verdict::Write(Write::Delete { id: id.clone() }),
-        Change::Remove { .. } => Verdict::Answer(Ok(())),
+        Change::Remove { id } => Verdict::Answer(Ok(id.clone())),
     }
 }
 

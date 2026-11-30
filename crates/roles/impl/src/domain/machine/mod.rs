@@ -67,8 +67,9 @@ pub enum Change {
     Remove { id: String },
 }
 
-/// What an ask came to.
-pub type Outcome = Result<(), Refusal>;
+/// What an ask came to: done under the id of the role it changed — a new
+/// role's is the catalog's to make, so its asker hears it here — or why not.
+pub type Outcome = Result<String, Refusal>;
 
 /// The role folder, as the machine knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,7 +236,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 }
             }
             next.writing = None;
-            effects.push(Effect::Answer { request, outcome: Ok(()) });
+            effects.push(Effect::Answer { request, outcome: Ok(writing.write.id().to_string()) });
         }
         Event::Rebriefed { fingerprint } => match &mut next.folder {
             Folder::Known { briefed, .. } if *briefed != fingerprint => {
