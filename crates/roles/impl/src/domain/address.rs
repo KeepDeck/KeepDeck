@@ -242,6 +242,7 @@ mod tests {
         // Trimmed of what a seat's address is trimmed of, and no more: a
         // next-line is kept by both, so the two readings stay one.
         assert_eq!(parse("\u{FEFF}lead\u{85}"), Some(Address::Mate { address: "lead\u{85}".into() }));
+        assert_eq!(parse("lead\u{85}@ team-a\u{FEFF}"), Some(Address::OnTeam { address: "lead\u{85}".into(), team: "team-a".into() }), "each half the same");
         assert_eq!(format("impl-1", "team-a"), "impl-1@team-a");
         assert_eq!(parse(&format("impl-1", "team-a")), Some(Address::OnTeam { address: "impl-1".into(), team: "team-a".into() }), "what is shown is what is read");
     }
@@ -321,6 +322,10 @@ mod tests {
         }
         assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Deck), found("p9"), "a letter by a team's id still crosses");
         assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Workspace), Resolved::NoTeam { given: "team-far".into() }, "a door's never does");
+        // Not even a bench elsewhere that lists the sender's team stands in
+        // for the sender's own workspace.
+        let astray = Sender { team: "team-a".into(), ..stray };
+        assert_eq!(resolve(&book(), &astray, "impl-1", Reach::Deck), Resolved::NoRoleHere { address: "impl-1".into(), team: "team-a".into(), open: vec![] });
     }
 
     #[test]
