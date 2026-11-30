@@ -36,6 +36,7 @@ const REFUSALS: Refusal[] = [
   { kind: "builtInShape" },
   { kind: "unknownPseudonym" },
   { kind: "badTexts", code: "noLabel" },
+  { kind: "badSummary" },
   { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
   { kind: "power", code: { kind: "mayNot", power: "createRoles" } },
   { kind: "power", code: { kind: "beyondOwn", excess: ["spawnAgents"] } },

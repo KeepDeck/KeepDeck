@@ -185,6 +185,8 @@ export function roleRefusalWords(refusal: Refusal): string {
       return UNKNOWN_PSEUDONYM;
     case "badTexts":
       return textProblemWords(refusal.code);
+    case "badSummary":
+      return "a summary is one line — every teammate is told it as it stands, so it holds no line break, tab or other control character";
     case "writeFailed":
       return `the role file could not be written — ${folderFaultWords(refusal.code.fault)}`;
     case "power":

@@ -16,7 +16,7 @@ use ts_rs::TS;
 use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
 use crate::domain::builtin::built_in;
 use crate::domain::catalog::{merge, own_role, pseudonym_of, Pseudonym};
-use crate::domain::check::{id_of, id_problem, label_fits, texts_problem, IdProblem, TextProblem};
+use crate::domain::check::{id_of, id_problem, label_fits, summary_fits, texts_problem, IdProblem, TextProblem};
 use crate::domain::file::{content_of, read_entry, Entry, FolderFault};
 use crate::domain::role::{Capability, Grants, Place, PowerRefusal, RoleTexts, Shape};
 use crate::domain::roster::{named, seat_grants};
@@ -51,6 +51,9 @@ pub enum Refusal {
     /// built-in's is implemented, any other declared.
     UnknownPseudonym,
     BadTexts(TextProblem),
+    /// The summary is more than one line: it holds a character a line may
+    /// end on where teammates read it.
+    BadSummary,
     /// The folder did not take the write, and why.
     WriteFailed { fault: FolderFault },
     /// An agent asked for a role its powers do not reach: its own role does
@@ -237,13 +240,17 @@ pub(super) fn name_role(entries: &BTreeMap<String, Entry>, label: &str, place: &
 }
 
 /// The file of `id` with `texts`, tidied as a file is read — or why it
-/// could not be read back: texts that cannot brief anyone. Its place is
-/// one the catalog resolves: a create's was named, an edit's is its file's.
+/// could not be read back: texts that cannot brief anyone; or why it may
+/// not be written: a summary of more than one line. Its place is one the
+/// catalog resolves: a create's was named, an edit's is its file's.
 fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
-    match texts_problem(texts) {
-        Some(problem) => Verdict::Answer(Err(Refusal::BadTexts(problem))),
-        None => Verdict::Write(Write::Put { id, content: content_of(texts, shape) }),
+    if let Some(problem) = texts_problem(texts) {
+        return Verdict::Answer(Err(Refusal::BadTexts(problem)));
     }
+    if !summary_fits(&texts.summary) {
+        return Verdict::Answer(Err(Refusal::BadSummary));
+    }
+    Verdict::Write(Write::Put { id, content: content_of(texts, shape) })
 }
 
 /// A role's id as an address is typed.
