@@ -78,6 +78,18 @@ pub enum CommandAsked {
     BadForm { fault: FormFault },
 }
 
+impl CommandAsked {
+    /// What a create from a command's arguments comes to with no catalog
+    /// this run: its form read all the same — a fault of it is the
+    /// arguments', said as ever — and nothing sent.
+    pub fn without_catalog(form: CommandForm) -> CommandAsked {
+        match form.create() {
+            Ok(_) => CommandAsked::Asked { asked: Asked::NotSent },
+            Err(fault) => CommandAsked::BadForm { fault },
+        }
+    }
+}
+
 impl From<Response<Outcome>> for Asked {
     fn from(response: Response<Outcome>) -> Asked {
         match response {
@@ -164,7 +176,17 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use super::TOLD_PATIENCE;
+    use super::{Asked, CommandAsked, CommandForm, FormFault, TOLD_PATIENCE};
+
+    fn form(implements: Option<&str>, standing: Option<&str>) -> CommandForm {
+        CommandForm { label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.".into(), implements: implements.map(str::to_string), standing: standing.map(str::to_string), repeatable: None, grants: None }
+    }
+
+    #[test]
+    fn with_no_catalog_a_command_s_form_fault_is_still_said_and_nothing_is_sent() {
+        assert_eq!(CommandAsked::without_catalog(form(Some("reviewer"), Some("peer"))), CommandAsked::BadForm { fault: FormFault::BothPlaces });
+        assert_eq!(CommandAsked::without_catalog(form(None, None)), CommandAsked::Asked { asked: Asked::NotSent });
+    }
 
     /// The page's wait for a told catalog, as the page reads it — written
     /// here, so the number is said once.

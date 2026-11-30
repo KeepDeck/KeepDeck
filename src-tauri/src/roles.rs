@@ -75,7 +75,7 @@ pub async fn roles_create(state: State<'_, RolesState>, asker: Asker, held: Vec<
     };
     Ok(match &state.catalog {
         Some(catalog) => catalog.create(caller, form).await,
-        None => CommandAsked::Asked { asked: Asked::NotSent },
+        None => CommandAsked::without_catalog(form),
     })
 }
 
