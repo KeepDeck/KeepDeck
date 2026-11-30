@@ -119,9 +119,10 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
       args: [ID],
       run: async (args) => {
         const catalog = catalogNow();
-        const id = requiredStr(args, "id");
-        // As an id is typed, by the page's one reading of it.
-        const role = catalog.roles.find((candidate) => candidate.id === typedRoleId(id));
+        // As an id is typed, by the page's one reading of it — the id the
+        // catalog is asked for, and named so when it has none.
+        const id = typedRoleId(requiredStr(args, "id"));
+        const role = catalog.roles.find((candidate) => candidate.id === id);
         if (role === undefined) throw new Error(noSuchRoleWords(id));
         return readRole(role);
       },

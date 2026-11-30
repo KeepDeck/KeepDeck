@@ -61,8 +61,9 @@ describe("roles.list and roles.read", () => {
     const { registry, roles } = setup(deck());
     roles.catalog.mockReturnValue({ ...shipped, roles: [...shipped.roles, deep] });
     expect(await registry.execute("roles.read", { id: " Deep-Reviewer " }, from("p2"))).toEqual({ ok: true, value: readRole(deep) });
-    const missing = await registry.execute("roles.read", { id: "wizard" }, from("p2"));
+    const missing = await registry.execute("roles.read", { id: " Wizard " }, from("p2"));
     expect(missing.ok).toBe(false);
+    // Named as the catalog was asked for it.
     if (!missing.ok) expect(missing.error.message).toBe(noSuchRoleWords("wizard"));
   });
 
