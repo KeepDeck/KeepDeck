@@ -419,6 +419,35 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(refused(await asLead("team.role", { agent: mate, role: "reviewer" }))).toBe(unresolvedWords({ kind: "noRoleHere", address: mate, team: mine, open: mates }, named));
       expect(d.pane(mate).team.role).toBe("impl-1");
     });
+
+    it("reaches another workspace's team by its id and never a team named as that id, and a door on a member stays in its own workspace", async () => {
+      const d = await open();
+      const { paneId: lead, ws: one } = await d.agentUp();
+      const mine = d.pane(lead).team.teamId;
+      const two = await d.anotherWorkspace("two", host().trees);
+      const farLead = await d.addAgent({ role: "lead", workspace: two });
+      await d.upAndBound(farLead);
+      const far = d.pane(farLead).team.teamId;
+      d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: one.id });
+      await until("the first workspace is open again", () => d.runtime.deckStore.getSnapshot().activeId === one.id);
+      // In the sender's own workspace, a team named as the far team's id,
+      // with a lead of its own.
+      const folder = join(host().work, "impostor");
+      mkdirSync(folder, { recursive: true });
+      const impostor = await d.teamUp(far, { kind: "existing", cwd: folder }, one);
+      const impostorLead = await d.memberUp(impostor, "lead");
+      const asLead = asAgent(d, lead);
+
+      answered(await asLead("mail.send", { to: `lead@${far}`, kind: "note", body: "across" }));
+      const across = expect.objectContaining({ body: "across", from: expect.objectContaining({ address: `lead@${mine}` }) });
+      // Beside each one's briefing.
+      expect(answered(await asAgent(d, farLead)("mail.inbox", {}))).toMatchObject({ messages: expect.arrayContaining([across]) });
+      expect(answered(await asAgent(d, impostorLead)("mail.inbox", {}))).not.toMatchObject({ messages: expect.arrayContaining([across]) });
+      // The far team is no team of the caller's workspace, whatever a team
+      // here is named.
+      expect(refused(await asLead("team.role", { agent: `lead@${far}`, role: "reviewer" }))).toBe(unresolvedWords({ kind: "noTeam", given: far }, (id) => id));
+      expect(d.pane(farLead).team.role).toBe("lead");
+    });
   });
 
   describe("a role at a built-in's pseudonym", () => {
