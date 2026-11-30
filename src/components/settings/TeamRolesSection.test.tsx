@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Asked } from "../../ipc/generated/roles/Asked";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
+import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
 import type { Place } from "../../ipc/generated/roles/Place";
 import type { Preview } from "../../ipc/generated/roles/Preview";
 import type { Role } from "../../ipc/generated/roles/Role";
@@ -29,6 +30,8 @@ const rolesIpc = vi.hoisted(() => {
     rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done", id: "docs" }),
     rolesPreview: vi.fn(async (label: string, place: Place) => ({ catalog: "", verdict: channel.preview(label, place) })),
     rolesRebriefed: vi.fn(async () => {}),
+    // The catalog's owner reaches it; Settings never asks a command's create.
+    rolesCreate: vi.fn(async (): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
   };
 });
 vi.mock("../../ipc/roles", () => rolesIpc);
@@ -72,6 +75,7 @@ const tell = (catalog: RoleCatalog) => act(async () => rolesIpc.channel.tell(cat
 beforeEach(() => {
   rolesIpc.rolesChange.mockClear();
   rolesIpc.rolesPreview.mockClear();
+  rolesIpc.rolesCreate.mockClear();
   rolesIpc.channel.answers = [];
   rolesIpc.channel.preview = () => ({ kind: "refused", refusal: { kind: "badTexts", code: "noLabel" } });
 });

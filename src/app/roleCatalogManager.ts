@@ -89,16 +89,18 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
   function holding(id: string): Promise<void> {
     if (told(id)) return Promise.resolve();
     return new Promise((resolve) => {
-      const done = (): void => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const check = (): void => {
+        if (!told(id)) return;
         listeners.delete(check);
         clearTimeout(timer);
         resolve();
       };
-      const check = (): void => {
-        if (told(id)) done();
-      };
-      const timer = setTimeout(done, TOLD_PATIENCE_MS);
       listeners.add(check);
+      timer = setTimeout(() => {
+        listeners.delete(check);
+        resolve();
+      }, TOLD_PATIENCE_MS);
     });
   }
 

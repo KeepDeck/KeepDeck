@@ -131,11 +131,18 @@ describe("createRoleCatalogManager", () => {
       const answer = manager.create(lead, held, form);
       const answered = settled(answer);
       expect(fake.create).toHaveBeenCalledWith(lead, held, form);
+      // A catalog told for something else — older than the write, still in
+      // the channel — is not the one that holds the role.
+      await vi.advanceTimersByTimeAsync(0);
+      tell({ ...shipped, briefOwed: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(false);
       // Just inside its patience, the catalog still comes first.
       await vi.advanceTimersByTimeAsync(TOLD_PATIENCE_MS - 1);
       expect(answered()).toBe(false);
       tell(withDocs);
       expect(await answer).toEqual({ kind: "asked", asked: { kind: "done", id: "docs" } });
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("is answered at once when the catalog held has it already: it travels apart from the answer", async () => {

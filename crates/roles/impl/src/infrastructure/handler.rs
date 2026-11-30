@@ -79,7 +79,6 @@ fn answered<T>(what: &str, answer: Result<Result<T, String>, String>) -> Result<
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
-            // A caller that stopped waiting is no one to tell.
             Effect::Answer { request, outcome } => {
                 // A caller that stopped waiting — its patience ran out, or it
                 // left — hears nothing: what its change came to is said here,
