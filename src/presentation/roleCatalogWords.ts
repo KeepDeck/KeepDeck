@@ -9,6 +9,7 @@
 import { listed } from "../domain/listed";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
+import type { DeclaredStanding } from "../ipc/generated/roles/DeclaredStanding";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { FolderFault } from "../ipc/generated/roles/FolderFault";
 import type { FormFault } from "../ipc/generated/roles/FormFault";
@@ -69,6 +70,19 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   spawnAgents: "starts agents onto a team",
   manageBoard: "runs the team's board",
 };
+
+/** Where a role of one's own may stand, by the name a role file spells it
+ * with — every such standing, since the type demands each. */
+const DECLARED_STANDING_WORDS: Record<DeclaredStanding, string> = {
+  reports: "works under the lead",
+  peer: "an equal among peers",
+};
+
+/** Every standing a role of one's own declares, as a choice is named. */
+const STANDING_NAMES = listed(
+  Object.entries(DECLARED_STANDING_WORDS).map(([name, stands]) => `"${name}" (${stands})`),
+  "or",
+);
 
 /** Every power by the name a role file spells it with, and what it lets
  * its holder do — what a name for a power is picked from. */
@@ -210,7 +224,7 @@ export function formFaultWords(fault: FormFault): string {
     case "bothPlaces":
       return "a role that implements a pseudonym stands and is numbered as that one does — give implements, or standing and repeatable, not both";
     case "unknownStanding":
-      return `standing "${fault.given}" is none a role of its own takes — "reports" or "peer"; a role that heads the team implements "lead" instead`;
+      return `standing "${fault.given}" is none a role of its own takes — ${STANDING_NAMES}; a role that heads the team implements "lead" instead`;
     case "unknownPower":
       return `"${fault.name}" names no power — grants are named from these: ${POWER_NAMES}`;
   }

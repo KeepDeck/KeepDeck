@@ -149,7 +149,7 @@ describe("roleCatalogWords", () => {
     expect(new Set(said).size).toBe(faults.length);
     expect(formFaultWords({ kind: "bothPlaces" })).toMatch(/implements.*standing and repeatable/);
     // A head is made by implementing the head's pseudonym, not by a standing.
-    expect(formFaultWords({ kind: "unknownStanding", given: "leads" })).toMatch(/"leads".*"reports" or "peer".*implements "lead"/);
+    expect(formFaultWords({ kind: "unknownStanding", given: "leads" })).toMatch(/"leads".*"reports" \(.*\) or "peer" \(.*\).*implements "lead"/);
     const unknown = formFaultWords({ kind: "unknownPower", name: "fly" });
     expect(unknown).toContain('"fly"');
     const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
