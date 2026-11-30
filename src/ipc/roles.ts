@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { AddressBook } from "./generated/roles/AddressBook";
 import type { Admission } from "./generated/roles/Admission";
 import type { Asked } from "./generated/roles/Asked";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
@@ -8,10 +9,13 @@ import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
 import type { Place } from "./generated/roles/Place";
 import type { Preview } from "./generated/roles/Preview";
+import type { Reach } from "./generated/roles/Reach";
 import type { Reassignment } from "./generated/roles/Reassignment";
+import type { Resolved } from "./generated/roles/Resolved";
 import type { RoleCatalog } from "./generated/roles/RoleCatalog";
 import type { Seat } from "./generated/roles/Seat";
 import type { Seating } from "./generated/roles/Seating";
+import type { Sender } from "./generated/roles/Sender";
 import type { SpawnRefusal } from "./generated/roles/SpawnRefusal";
 import type { Asker } from "./generated/shell/Asker";
 
@@ -36,6 +40,12 @@ export async function rolesChange(change: ChangeForm): Promise<Asked> {
  * before anything is asked. */
 export async function rolesCreate(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked> {
   return await invoke<CommandAsked>("roles_create", { asker, held, form });
+}
+
+/** Who `to` names for `sender`, as far as `reach` goes, on the deck as
+ * `book` says it: a pane, or the code why none. */
+export async function rolesResolve(book: AddressBook, sender: Sender, to: string, reach: Reach): Promise<Resolved> {
+  return await invoke<Resolved>("roles_resolve", { book, sender, to, reach });
 }
 
 /** What a role made under `label` at `place` would come to, as the folder

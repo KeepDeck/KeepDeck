@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use keepdeck_roles::domain::address::{self, AddressBook, Reach, Resolved, Sender};
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Place, Role};
 use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
@@ -77,6 +78,14 @@ pub async fn roles_create(state: State<'_, RolesState>, asker: Asker, held: Vec<
         Some(catalog) => catalog.create(caller, form).await,
         None => CommandAsked::without_catalog(form),
     })
+}
+
+/// Who `to` names for `sender`, as far as `reach` goes, on the deck as
+/// `book` says it: a pane, or why none. No catalog is asked: an address is
+/// a seat, compared as it is held.
+#[tauri::command]
+pub fn roles_resolve(book: AddressBook, sender: Sender, to: String, reach: Reach) -> Resolved {
+    address::resolve(&book, &sender, &to, reach)
 }
 
 /// `judgement` against the catalog as it stands — the roles the page is
