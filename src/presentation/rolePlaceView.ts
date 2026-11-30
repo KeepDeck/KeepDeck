@@ -15,7 +15,8 @@ import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Standing } from "../ipc/generated/roles/Standing";
 
 /** Where a role stands, as what its holder does — the one table the place
- * options, the rows and the roster's refusals say it with. */
+ * options, the rows, the roster's refusals and a command's standings say it
+ * with. */
 export const STANDING_WORDS: Record<Standing, string> = {
   leads: "heads the team",
   reports: "works under the lead",

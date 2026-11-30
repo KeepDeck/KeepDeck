@@ -19,6 +19,7 @@ import type { Problem } from "../ipc/generated/roles/Problem";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
 import type { TextProblem } from "../ipc/generated/roles/TextProblem";
 import type { Unparsed } from "../ipc/generated/roles/Unparsed";
+import { STANDING_WORDS } from "./rolePlaceView";
 
 /** The grammar every label is written in — said under the label field and
  * when a save is refused for it, so the two read the same. */
@@ -72,10 +73,11 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
 };
 
 /** Where a role of one's own may stand, by the name a role file spells it
- * with — every such standing, since the type demands each. */
+ * with — every such standing, since the type demands each, each in the one
+ * wording a standing has. */
 const DECLARED_STANDING_WORDS: Record<DeclaredStanding, string> = {
-  reports: "works under the lead",
-  peer: "an equal among peers",
+  reports: STANDING_WORDS.reports,
+  peer: STANDING_WORDS.peer,
 };
 
 /** Every standing a role of one's own declares, as a choice is named. */
