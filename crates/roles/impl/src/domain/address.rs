@@ -310,6 +310,16 @@ mod tests {
     }
 
     #[test]
+    fn a_sender_the_book_does_not_seat_has_no_mate_to_write_to() {
+        // The book is the deck the sender was read from, so it holds the
+        // sender's workspace; were it not to, nobody there is reached, and
+        // no seat is offered.
+        let stray = Sender { pane: "p8".into(), team: "team-z".into(), workspace: "ws-9".into() };
+        assert_eq!(resolve(&book(), &stray, "lead", Reach::Deck), Resolved::NoRoleHere { address: "lead".into(), team: "team-z".into(), open: vec![] });
+        assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Deck), found("p9"), "a letter by a team's id still crosses");
+    }
+
+    #[test]
     fn what_is_no_address_is_said_so() {
         for given in ["", " ", "@team-b", "lead@"] {
             assert_eq!(resolve(&book(), &lead_of_a(), given, Reach::Deck), Resolved::NotAnAddress { given: given.into() }, "{given:?}");
