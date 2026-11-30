@@ -2,21 +2,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureRoleCatalog, headAddress, roleById, teamRoles } from "../domain/mail";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
+import type { CommandAsked } from "../ipc/generated/roles/CommandAsked";
+import type { CommandForm } from "../ipc/generated/roles/CommandForm";
+import { TOLD_PATIENCE_MS } from "../ipc/generated/roles/patience";
 import type { Preview } from "../ipc/generated/roles/Preview";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import type { Asker } from "../ipc/generated/shell/Asker";
 import { createRoleCatalogManager, type RoleCatalogPorts } from "./roleCatalogManager";
 
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../ipc/log", () => ({ log: { warn: logged.warn, info: vi.fn(), error: vi.fn() } }));
 
 /** Ports over a catalog channel the test tells, answering changes as told. */
-function ports(answer: Asked = { kind: "done", id: "docs" }) {
+function ports(answer: Asked = { kind: "done", id: "docs" }, made: CommandAsked = { kind: "asked", asked: answer }) {
   let tell: (catalog: RoleCatalog) => void = () => {};
   const fake = {
     subscribe: vi.fn(async (onCatalog: (catalog: RoleCatalog) => void) => {
       tell = onCatalog;
     }),
     change: vi.fn(async () => answer),
+    create: vi.fn(async () => made),
     preview: vi.fn(async (): Promise<{ verdict: Preview }> => ({ verdict: { kind: "named", id: "docs", pseudonym: { name: "docs", standing: "reports", repeatable: true } } })),
     rebriefed: vi.fn(async () => {}),
     forgetOldBaseline: vi.fn(),
@@ -92,6 +97,83 @@ describe("createRoleCatalogManager", () => {
     const change = { kind: "remove", id: "Docs" } as const;
     expect(await manager.change(change)).toEqual(refused);
     expect(fake.change).toHaveBeenCalledWith(change);
+  });
+
+  describe("a role made from a command", () => {
+    const lead: Asker = { kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" };
+    const held = [{ address: "impl-1", roleId: null }];
+    const form: CommandForm = { label: "Docs", summary: "writes", charter: "You WRITE.", implements: null, standing: null, repeatable: null, grants: null };
+
+    /** A manager holding the shipped catalog, its create answered `made`. */
+    async function holdingShipped(made?: CommandAsked) {
+      const at = ports(undefined, made);
+      const manager = createRoleCatalogManager(at.fake);
+      const init = manager.init();
+      at.tell(shipped);
+      await init;
+      return { manager, ...at };
+    }
+
+    /** Whether `answer` settled by now. */
+    function settled(answer: Promise<CommandAsked>): () => boolean {
+      let done = false;
+      void answer.then(() => {
+        done = true;
+      });
+      return () => done;
+    }
+
+    afterEach(() => vi.useRealTimers());
+
+    it("is answered once the catalog this page holds has the role made, so a reader asked next finds it", async () => {
+      vi.useFakeTimers();
+      const { manager, fake, tell } = await holdingShipped();
+      const answer = manager.create(lead, held, form);
+      const answered = settled(answer);
+      expect(fake.create).toHaveBeenCalledWith(lead, held, form);
+      // Just inside its patience, the catalog still comes first.
+      await vi.advanceTimersByTimeAsync(TOLD_PATIENCE_MS - 1);
+      expect(answered()).toBe(false);
+      tell(withDocs);
+      expect(await answer).toEqual({ kind: "asked", asked: { kind: "done", id: "docs" } });
+    });
+
+    it("is answered at once when the catalog held has it already: it travels apart from the answer", async () => {
+      vi.useFakeTimers();
+      const { manager, tell } = await holdingShipped();
+      tell(withDocs);
+      const answered = settled(manager.create(lead, held, form));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(true);
+    });
+
+    it("is answered done all the same once the page is told the catalog stopped, or its patience passed", async () => {
+      vi.useFakeTimers();
+      const stopping = await holdingShipped();
+      const stopped = settled(stopping.manager.create(lead, held, form));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stopped()).toBe(false);
+      stopping.tell({ ...shipped, writable: false, problems: [{ kind: "catalogStopped" }] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stopped()).toBe(true);
+
+      const waiting = await holdingShipped();
+      const answer = waiting.manager.create(lead, held, form);
+      await vi.advanceTimersByTimeAsync(TOLD_PATIENCE_MS);
+      expect(await answer).toEqual({ kind: "asked", asked: { kind: "done", id: "docs" } });
+    });
+
+    it("waits for nothing when nothing was made", async () => {
+      vi.useFakeTimers();
+      const refused: CommandAsked = { kind: "asked", asked: { kind: "refused", refusal: { kind: "taken" } } };
+      const badForm: CommandAsked = { kind: "badForm", fault: { kind: "bothPlaces" } };
+      for (const made of [refused, badForm]) {
+        const { manager } = await holdingShipped(made);
+        const answered = settled(manager.create(lead, held, form));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(answered()).toBe(true);
+      }
+    });
   });
 
   it("tells the catalog a brief reached someone, and says in the log when the word did not land", async () => {

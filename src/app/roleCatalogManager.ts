@@ -11,18 +11,26 @@
  * what reads roles only then.
  */
 import { configureRoleCatalog } from "../domain/mail";
-import { rolesChange, rolesPreview, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
+import { rolesChange, rolesCreate, rolesPreview, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
+import type { CommandAsked } from "../ipc/generated/roles/CommandAsked";
+import type { CommandForm } from "../ipc/generated/roles/CommandForm";
+import { TOLD_PATIENCE_MS } from "../ipc/generated/roles/patience";
 import type { Place } from "../ipc/generated/roles/Place";
 import type { Preview } from "../ipc/generated/roles/Preview";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
+import type { Seat } from "../ipc/generated/roles/Seat";
+import type { Asker } from "../ipc/generated/shell/Asker";
 import { log } from "../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface RoleCatalogPorts {
   subscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void>;
   change(change: ChangeForm): Promise<Asked>;
+  /** A role made as a command's arguments say it, asked by `asker` beside
+   * `held`, the seats every pane on the deck holds. */
+  create(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked>;
   /** What a role made under `label` at `place` would come to. */
   preview(label: string, place: Place): Promise<{ verdict: Preview }>;
   rebriefed(fingerprint: string): Promise<void>;
@@ -40,6 +48,11 @@ export interface RoleCatalogManager {
   subscribe(listener: () => void): () => void;
   /** A change as the person typed it. */
   change(change: ChangeForm): Promise<Asked>;
+  /** A role made as a command's arguments say it, asked by `asker` beside
+   * `held`: answered once a role made is in the catalog this page holds —
+   * so a reader asked next finds it — or the page was told the catalog
+   * stopped, or `TOLD_PATIENCE_MS` passed; it was made all the same. */
+  create(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked>;
   /** What a role made under `label` at `place` would come to, as the
    * catalog judges it now — asked before the save, which is judged again. */
   preview(label: string, place: Place): Promise<Preview>;
@@ -64,6 +77,31 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
     for (const listener of [...listeners]) listener();
   }
 
+  /** Whether the catalog held has role `id` in it, or says it stopped —
+   * the last it will be told. */
+  function told(id: string): boolean {
+    return current !== null && (current.roles.some((role) => role.id === id) || current.problems.some((problem) => problem.kind === "catalogStopped"));
+  }
+
+  /** Until the catalog held has role `id`, says it stopped, or
+   * `TOLD_PATIENCE_MS` passed — looking at the one held first: the catalog
+   * travels apart from a create's answer, and may come first. */
+  function holding(id: string): Promise<void> {
+    if (told(id)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = (): void => {
+        listeners.delete(check);
+        clearTimeout(timer);
+        resolve();
+      };
+      const check = (): void => {
+        if (told(id)) done();
+      };
+      const timer = setTimeout(done, TOLD_PATIENCE_MS);
+      listeners.add(check);
+    });
+  }
+
   return {
     init(): Promise<void> {
       boot ??= (async () => {
@@ -85,6 +123,12 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
 
     change: (change) => ports.change(change),
 
+    async create(asker, held, form) {
+      const answer = await ports.create(asker, held, form);
+      if (answer.kind === "asked" && answer.asked.kind === "done") await holding(answer.asked.id);
+      return answer;
+    },
+
     preview: async (label, place) => (await ports.preview(label, place)).verdict,
 
     rebriefed(fingerprint: string): void {
@@ -103,6 +147,7 @@ const OLD_BASELINE_KEY = "keepdeck.roleCatalog.fingerprint";
 const manager = createRoleCatalogManager({
   subscribe: rolesSubscribe,
   change: rolesChange,
+  create: rolesCreate,
   preview: rolesPreview,
   rebriefed: rolesRebriefed,
   forgetOldBaseline() {
@@ -118,5 +163,6 @@ export const initRoleCatalog = (): Promise<void> => manager.init();
 export const getRoleCatalog = (): RoleCatalog | null => manager.get();
 export const subscribeRoleCatalog = (listener: () => void): (() => void) => manager.subscribe(listener);
 export const changeRole = (change: ChangeForm): Promise<Asked> => manager.change(change);
+export const createRole = (asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked> => manager.create(asker, held, form);
 export const previewRole = (label: string, place: Place): Promise<Preview> => manager.preview(label, place);
 export const roleCatalogRebriefed = (fingerprint: string): void => manager.rebriefed(fingerprint);
