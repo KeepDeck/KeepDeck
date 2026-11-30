@@ -2,9 +2,20 @@ import { describe, expect, it } from "vitest";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
+import type { FormFault } from "../ipc/generated/roles/FormFault";
 import type { Refusal } from "../ipc/generated/roles/Refusal";
 import type { IdProblem } from "../ipc/generated/roles/IdProblem";
-import { CAPABILITY_WORDS, idProblemWords, NEW_ROLE_LABEL_HINT, powerRefusalWords, roleAskedWords, roleProblemWords, roleRefusalWords, textProblemWords } from "./roleCatalogWords";
+import {
+  CAPABILITY_WORDS,
+  formFaultWords,
+  idProblemWords,
+  NEW_ROLE_LABEL_HINT,
+  powerRefusalWords,
+  roleAskedWords,
+  roleProblemWords,
+  roleRefusalWords,
+  textProblemWords,
+} from "./roleCatalogWords";
 
 const FAULTS: Fault[] = [
   { kind: "unparsed", code: "notText" },
@@ -128,8 +139,21 @@ describe("roleCatalogWords", () => {
   });
 
   it("names no reserved word: the catalog's list is its own", () => {
-    expect(idProblemWords("reserved")).not.toMatch(/\bpool\b|\buser\b/);
-    expect(roleRefusalWords({ kind: "badId", code: "reserved" })).not.toMatch(/\bpool\b|\buser\b/);
+    expect(idProblemWords("reserved")).not.toMatch(/\bpool\b|\buser\b|\bpane\b|\bkeepdeck\b/i);
+    expect(roleRefusalWords({ kind: "badId", code: "reserved" })).not.toMatch(/\bpool\b|\buser\b|\bpane\b|\bkeepdeck\b/i);
+  });
+
+  it("words each fault of a command's arguments in the arguments' own names, with what was given", () => {
+    const faults: FormFault[] = [{ kind: "bothPlaces" }, { kind: "unknownStanding", given: "leads" }, { kind: "unknownPower", name: "fly" }];
+    const said = faults.map(formFaultWords);
+    expect(new Set(said).size).toBe(faults.length);
+    expect(formFaultWords({ kind: "bothPlaces" })).toMatch(/implements.*standing and repeatable/);
+    // A head is made by implementing the head's pseudonym, not by a standing.
+    expect(formFaultWords({ kind: "unknownStanding", given: "leads" })).toMatch(/"leads".*"reports" or "peer".*implements "lead"/);
+    const unknown = formFaultWords({ kind: "unknownPower", name: "fly" });
+    expect(unknown).toContain('"fly"');
+    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    for (const name of every) expect(unknown).toContain(`"${name}"`);
   });
 
   it("says nothing for a change that was done, and something for every other answer", () => {

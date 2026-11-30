@@ -11,6 +11,7 @@ import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { FolderFault } from "../ipc/generated/roles/FolderFault";
+import type { FormFault } from "../ipc/generated/roles/FormFault";
 import type { IdProblem } from "../ipc/generated/roles/IdProblem";
 import type { PowerRefusal } from "../ipc/generated/roles/PowerRefusal";
 import type { Problem } from "../ipc/generated/roles/Problem";
@@ -68,6 +69,12 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   spawnAgents: "starts agents onto a team",
   manageBoard: "runs the team's board",
 };
+
+/** Every power by the name a role file spells it with, and what it lets
+ * its holder do — what a name for a power is picked from. */
+const POWER_NAMES = Object.entries(CAPABILITY_WORDS)
+  .map(([name, does]) => `"${name}" (${does})`)
+  .join(", ");
 
 /** Why an agent's powers did not reach what it asked — the one answer of
  * every judge that bounds it by them: making a role, starting an agent,
@@ -140,9 +147,7 @@ function faultWords(fault: Fault): string {
     case "implementsWithShape":
       return "a role that implements a pseudonym stands and is numbered as that one is — leave standing and repeatable out";
     case "badGrants":
-      return `grants must be a list of these names: ${Object.entries(CAPABILITY_WORDS)
-        .map(([name, does]) => `"${name}" (${does})`)
-        .join(", ")}`;
+      return `grants must be a list of these names: ${POWER_NAMES}`;
     case "badTexts":
       return textProblemWords(fault.code);
   }
@@ -195,6 +200,19 @@ export function roleRefusalWords(refusal: Refusal): string {
       return "a pane on the deck still holds the role that label would make again — only the person can make it again, in Settings";
     case "personOnly":
       return "only the person edits or removes a role, in Settings";
+  }
+}
+
+/** Why a command's arguments made no create — said to the agent that typed
+ * them, in the arguments' own names. */
+export function formFaultWords(fault: FormFault): string {
+  switch (fault.kind) {
+    case "bothPlaces":
+      return "a role that implements a pseudonym stands and is numbered as that one does — give implements, or standing and repeatable, not both";
+    case "unknownStanding":
+      return `standing "${fault.given}" is none a role of its own takes — "reports" or "peer"; a role that heads the team implements "lead" instead`;
+    case "unknownPower":
+      return `"${fault.name}" names no power — grants are named from these: ${POWER_NAMES}`;
   }
 }
 

@@ -1,17 +1,19 @@
 //! What crosses to the page: the catalog as the machine knows it, a change
-//! as a person typed it, and what a new role would come to before it is
-//! made. All are the machine's own words — codes and data; the page words
-//! them.
+//! as a person typed it, a create as a command's arguments say it, and what
+//! a new role would come to before it is made. All are the machine's own
+//! words — codes and data; the page words them.
 
 use std::collections::BTreeMap;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 
-use super::judge::name_role;
+use super::judge::{address, name_role};
 use super::{Change, Folder, Refusal, State};
 use crate::domain::catalog::{implementable, merge, Fingerprint, Problem, Pseudonym};
-use crate::domain::role::{Grants, Place, Role, RoleTexts, Shape};
+use crate::domain::role::{Capability, Grants, Place, Role, RoleTexts, Shape};
 use crate::domain::roster::{open_to, OpenRole, HEAD};
 
 /// The catalog, once the folder was read or could not be: what every reader
@@ -134,6 +136,72 @@ impl From<ChangeForm> for Change {
     }
 }
 
+/// A create as a command's arguments say it: every one a flat word, as a
+/// command takes its arguments. Where its holders sit is a built-in's
+/// pseudonym to implement, or a standing and a numbering of its own, each
+/// as the default when not said; its powers are their names as a role file
+/// spells them, comma separated, none when not said. Read into a create by
+/// [`CommandForm::create`] — before anything is judged.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
+pub struct CommandForm {
+    pub label: String,
+    pub summary: String,
+    pub charter: String,
+    pub implements: Option<String>,
+    pub standing: Option<String>,
+    pub repeatable: Option<bool>,
+    pub grants: Option<String>,
+}
+
+/// Why a command's arguments make no create: a fault of the form, said
+/// before the catalog judges anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum FormFault {
+    /// A pseudonym to implement, beside a standing or a numbering of its
+    /// own: a role that implements one stands and is numbered as that one
+    /// is.
+    BothPlaces,
+    /// A standing no role of one's own declares — `leads` too: a role that
+    /// heads a team implements the head's pseudonym.
+    UnknownStanding { given: String },
+    /// A power under a name no power has.
+    UnknownPower { name: String },
+}
+
+impl CommandForm {
+    /// The create these arguments ask, or the first fault of the form: its
+    /// place, then its powers.
+    pub fn create(self) -> Result<ChangeForm, FormFault> {
+        let CommandForm { label, summary, charter, implements, standing, repeatable, grants } = self;
+        let place = match implements {
+            Some(_) if standing.is_some() || repeatable.is_some() => return Err(FormFault::BothPlaces),
+            Some(pseudonym) => Place::Implements { pseudonym: address(&pseudonym) },
+            None => Place::Declares {
+                standing: match standing {
+                    Some(given) => named(given.trim()).ok_or(FormFault::UnknownStanding { given })?,
+                    None => Shape::DEFAULT_STANDING,
+                },
+                repeatable: repeatable.unwrap_or(Shape::DEFAULT_REPEATABLE),
+            },
+        };
+        let mut powers = Vec::new();
+        for name in grants.iter().flat_map(|names| names.split(',')).map(str::trim).filter(|name| !name.is_empty()) {
+            powers.push(named::<Capability>(name).ok_or_else(|| FormFault::UnknownPower { name: name.to_string() })?);
+        }
+        Ok(ChangeForm::Create { label, summary, charter, shape: Shape { place, grants: powers.into_iter().collect() } })
+    }
+}
+
+/// The variant of `T` under `name` as its serde name spells it — the one
+/// name a role file gives it.
+fn named<T: DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_value(Value::String(name.to_string())).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -250,6 +318,76 @@ mod tests {
         assert!(create(r#"{"place":{"kind":"declares","standing":"boss","repeatable":false},"grants":[]}"#).is_err(), "no other standing");
         assert!(create(r#"{"place":{"kind":"declares","standing":"peer","repeatable":true}}"#).is_err(), "the page says what a role grants, none included");
         assert!(create(r#"{"repeatable":true,"standing":"peer","grants":[]}"#).is_err(), "the shape before pseudonyms is not taken");
+    }
+
+    fn command(implements: Option<&str>, standing: Option<&str>, repeatable: Option<bool>, grants: Option<&str>) -> CommandForm {
+        CommandForm {
+            label: "Deep Reviewer".into(),
+            summary: "reads deeply".into(),
+            charter: "You READ.\nYou do not ship.".into(),
+            implements: implements.map(str::to_string),
+            standing: standing.map(str::to_string),
+            repeatable,
+            grants: grants.map(str::to_string),
+        }
+    }
+
+    fn shape_of(form: CommandForm) -> Result<Shape, FormFault> {
+        match form.create()? {
+            ChangeForm::Create { shape, .. } => Ok(shape),
+            other => panic!("a command form makes a create: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_command_s_create_says_nothing_of_its_place_or_powers_and_takes_the_defaults() {
+        let made = command(None, None, None, None).create().unwrap();
+        let ChangeForm::Create { label, summary, charter, shape } = made.clone() else { panic!("{made:?}") };
+        assert_eq!((label.as_str(), summary.as_str(), charter.as_str()), ("Deep Reviewer", "reads deeply", "You READ.\nYou do not ship."), "the texts as typed, split as every typed charter is");
+        assert_eq!(shape, Shape::DEFAULT);
+        let texts = RoleTexts { label: "Deep Reviewer".into(), summary: "reads deeply".into(), charter: vec!["You READ.".into(), "You do not ship.".into()] };
+        assert_eq!(Change::from(made), Change::Create { texts, shape: Shape::DEFAULT });
+    }
+
+    #[test]
+    fn a_command_s_create_sits_at_a_pseudonym_it_implements_or_at_one_of_its_own() {
+        assert_eq!(shape_of(command(Some(" Reviewer "), None, None, None)).unwrap().place, Place::Implements { pseudonym: "reviewer".into() }, "as an address is typed");
+        assert_eq!(shape_of(command(None, Some("peer"), None, None)).unwrap().place, Place::Declares { standing: DeclaredStanding::Peer, repeatable: Shape::DEFAULT_REPEATABLE });
+        assert_eq!(shape_of(command(None, Some(" reports "), Some(false), None)).unwrap().place, Place::Declares { standing: DeclaredStanding::Reports, repeatable: false });
+        assert_eq!(shape_of(command(None, None, Some(false), None)).unwrap().place, Place::Declares { standing: Shape::DEFAULT_STANDING, repeatable: false });
+    }
+
+    #[test]
+    fn a_command_s_create_is_refused_both_places_and_a_standing_no_role_of_one_s_own_declares() {
+        assert_eq!(shape_of(command(Some("reviewer"), Some("reports"), None, None)), Err(FormFault::BothPlaces));
+        assert_eq!(shape_of(command(Some("reviewer"), None, Some(true), None)), Err(FormFault::BothPlaces));
+        // A head implements the head's pseudonym; it declares no standing.
+        assert_eq!(shape_of(command(None, Some("leads"), None, None)), Err(FormFault::UnknownStanding { given: "leads".into() }));
+        assert_eq!(shape_of(command(None, Some("Peer"), None, None)), Err(FormFault::UnknownStanding { given: "Peer".into() }), "as a role file spells it");
+        // The place is judged before the powers.
+        assert_eq!(shape_of(command(Some("reviewer"), Some("peer"), None, Some("fly"))), Err(FormFault::BothPlaces));
+    }
+
+    #[test]
+    fn a_command_s_create_grants_the_powers_it_names_as_a_role_file_spells_them() {
+        assert_eq!(shape_of(command(None, None, None, Some(" manageBoard ,, spawnAgents "))).unwrap().grants, [Capability::ManageBoard, Capability::SpawnAgents].into_iter().collect());
+        assert_eq!(shape_of(command(None, None, None, Some(""))).unwrap().grants, Grants::NONE);
+        assert_eq!(shape_of(command(None, None, None, Some("manageBoard, fly"))), Err(FormFault::UnknownPower { name: "fly".into() }));
+        assert_eq!(shape_of(command(None, None, None, Some("ManageBoard"))), Err(FormFault::UnknownPower { name: "ManageBoard".into() }));
+        let every = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+        for power in every {
+            let name = serde_json::to_value(power).unwrap();
+            let granted = shape_of(command(None, None, None, name.as_str())).unwrap().grants;
+            assert_eq!(granted, [power].into_iter().collect(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_command_s_create_reads_from_the_page_s_words_with_what_it_leaves_out() {
+        let form: CommandForm = serde_json::from_str(r#"{"label":"Docs","summary":"writes","charter":"You WRITE."}"#).unwrap();
+        assert_eq!((form.implements, form.standing, form.repeatable, form.grants), (None, None, None, None));
+        let form: CommandForm = serde_json::from_str(r#"{"label":"Docs","summary":"writes","charter":"You WRITE.","implements":"reviewer","standing":null,"repeatable":null,"grants":"manageBoard"}"#).unwrap();
+        assert_eq!(form.implements.as_deref(), Some("reviewer"));
     }
 
     /// The catalog KeepDeck ships, as the page receives it — what the page's

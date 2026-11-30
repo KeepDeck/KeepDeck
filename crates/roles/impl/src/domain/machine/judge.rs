@@ -266,6 +266,6 @@ fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
 }
 
 /// A role's id as an address is typed.
-fn address(id: &str) -> String {
+pub(super) fn address(id: &str) -> String {
     id.trim().to_lowercase()
 }
