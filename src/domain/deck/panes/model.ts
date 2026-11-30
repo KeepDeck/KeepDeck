@@ -186,9 +186,3 @@ export interface PaneTeam {
   role: string;
   roleId: string | null;
 }
-
-/** The id for the pane numbered `seq` — the single mint point, since it's the
- * key every site must agree on. */
-export function paneId(seq: number): string {
-  return `pane-${seq}`;
-}

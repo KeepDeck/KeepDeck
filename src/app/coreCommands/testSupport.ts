@@ -12,7 +12,6 @@ import type { AgentInfo } from "../../domain/agents";
 import { createCommandRegistry, type CommandSource } from "../../domain/commands";
 import {
   nextAutoTeamName,
-  paneId,
   sameDirectory,
   teamFull,
   teamIdsOf,
@@ -181,9 +180,9 @@ export function setup(workspaces: Workspace[]) {
     ops += 1;
     return { kind: "accepted", op: ops, minted: { workspace: null, team: null, panes: [], ...minted } };
   };
-  /** The next pane id no workspace holds. */
+  /** The next pane id no workspace holds, as the machine mints one. */
   const nextPaneId = () =>
-    paneId(1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0)))));
+    `pane-${1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0))))}`;
   /**
    * The role catalog's seating, as the landing asks it of Rust: by default
    * every member under the role as asked, trimmed. Who may stand on a team
