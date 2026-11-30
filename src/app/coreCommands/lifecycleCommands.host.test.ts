@@ -334,7 +334,9 @@ describe("the agents' lifecycle commands, on the host", () => {
       const ask = asAgent(d, lead);
       // The id is the catalog's, made of the label.
       expect(answered(await ask("roles.create", deepReviewer))).toEqual({ id: "deep-reviewer" });
-      // Read right after: the page answered once it held the role.
+      // Read right after, it is there. That the page answers only once it
+      // holds the role — a catalog that comes late — is held where the
+      // catalog's timing is the test's: roleCatalogManager.test.
       const listed = answered(await ask("roles.list", {}));
       expect(Reflect.get(listed, "roles")).toContainEqual(expect.objectContaining({ id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"], origin: "own" }));
       expect(answered(await ask("roles.read", { id: "deep-reviewer" }))).toMatchObject({ label: "Deep Reviewer", charter: ["You READ deeply."] });
