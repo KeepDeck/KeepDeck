@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { configureRoleCatalog } from "../domain/mail";
 import type { Asked } from "../ipc/generated/roles/Asked";
+import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Fault } from "../ipc/generated/roles/Fault";
 import type { FormFault } from "../ipc/generated/roles/FormFault";
@@ -148,8 +150,15 @@ describe("roleCatalogWords", () => {
     const said = faults.map(formFaultWords);
     expect(new Set(said).size).toBe(faults.length);
     expect(formFaultWords({ kind: "bothPlaces" })).toMatch(/implements.*standing and repeatable/);
-    // A head is made by implementing the head's pseudonym, not by a standing.
+    // A head is made by implementing the head's pseudonym, not by a standing
+    // — the head's address as the catalog says it.
     expect(formFaultWords({ kind: "unknownStanding", given: "leads" })).toMatch(/"leads".*"reports" \(.*\) or "peer" \(.*\).*implements "lead"/);
+    configureRoleCatalog(shipped.roles, "top");
+    try {
+      expect(formFaultWords({ kind: "unknownStanding", given: "leads" })).toContain('implements "top"');
+    } finally {
+      configureRoleCatalog(shipped.roles, shipped.head);
+    }
     const unknown = formFaultWords({ kind: "unknownPower", name: "fly" });
     expect(unknown).toContain('"fly"');
     const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];

@@ -1,5 +1,5 @@
 import type { ArgSpec, CommandRegistry } from "../../domain/commands";
-import { seatsOnDeck, typedRoleId } from "../../domain/mail";
+import { headAddress, seatsOnDeck, typedRoleId } from "../../domain/mail";
 import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
 import type { CommandForm } from "../../ipc/generated/roles/CommandForm";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
@@ -8,6 +8,7 @@ import type { Asker } from "../../ipc/generated/shell/Asker";
 import {
   CATALOG_NOT_READ,
   formFaultWords,
+  NEW_ROLE_LABEL_HINT,
   noSuchRoleWords,
   POWER_NAMES,
   roleNotDoneWords,
@@ -55,8 +56,7 @@ const LABEL: ArgSpec = {
   name: "label",
   type: "string",
   required: true,
-  description:
-    "How a person picks the role; its id is made of it — Deep Reviewer makes deep-reviewer. Latin letters, digits, spaces and hyphens, ending in no number",
+  description: NEW_ROLE_LABEL_HINT,
 };
 
 const SUMMARY: ArgSpec = {
@@ -73,12 +73,13 @@ const CHARTER: ArgSpec = {
   description: "What its holder is told it does and does not do: one paragraph per line",
 };
 
-const IMPLEMENTS: ArgSpec = {
+/** Composed when the commands are made — after the first catalog, which
+ * says the head's address. */
+const implementsArg = (): ArgSpec => ({
   name: "implements",
   type: "string",
-  description:
-    "A built-in's pseudonym its holders sit at and stand as — one roles.list gives as implementable: reviewer seats them at reviewer-1, reviewer-2, …; lead makes a role that heads the team. Leave standing and repeatable out with it. Omitted, the role sits at a pseudonym of its own, its id",
-};
+  description: `A built-in's pseudonym its holders sit at and stand as — one roles.list gives as implementable: reviewer seats them at reviewer-1, reviewer-2, …; ${headAddress()} makes a role that heads the team. Leave standing and repeatable out with it. Omitted, the role sits at a pseudonym of its own, its id`,
+});
 
 const STANDING: ArgSpec = {
   name: "standing",
@@ -130,8 +131,8 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
 
     registry.register({
       id: "roles.create",
-      title: "Create a role",
-      args: [LABEL, SUMMARY, CHARTER, IMPLEMENTS, STANDING, REPEATABLE, GRANTS],
+      title: "Create a role — it takes a role that grants making roles, and the role made grants no more than yours; editing or removing one is the person's, in Settings",
+      args: [LABEL, SUMMARY, CHARTER, implementsArg(), STANDING, REPEATABLE, GRANTS],
       run: async (args, source) => {
         const workspaces = deps.deck().workspaces;
         const asker = commandAsker(source, workspaces);

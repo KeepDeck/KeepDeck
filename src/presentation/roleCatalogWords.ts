@@ -7,6 +7,7 @@
  * can fix the file.
  */
 import { listed } from "../domain/listed";
+import { headAddress } from "../domain/mail";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { DeclaredStanding } from "../ipc/generated/roles/DeclaredStanding";
@@ -237,7 +238,7 @@ export function formFaultWords(fault: FormFault): string {
     case "bothPlaces":
       return "a role that implements a pseudonym stands and is numbered as that one does — give implements, or standing and repeatable, not both";
     case "unknownStanding":
-      return `standing "${fault.given}" is none a role of its own takes — ${STANDING_NAMES}; a role that heads the team implements "lead" instead`;
+      return `standing "${fault.given}" is none a role of its own takes — ${STANDING_NAMES}; a role that heads the team implements "${headAddress()}" instead`;
     case "unknownPower":
       return `"${fault.name}" names no power — grants are named from these: ${POWER_NAMES}`;
   }

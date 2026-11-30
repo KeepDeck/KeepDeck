@@ -5,7 +5,8 @@ import type { CommandSource } from "../../domain/commands";
 import type { Workspace } from "../../domain/deck";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { Role } from "../../ipc/generated/roles/Role";
-import { formFaultWords, noSuchRoleWords, roleNotDoneWords, ROLES_NOT_A_PANE, CATALOG_NOT_READ } from "../../presentation/roleCatalogWords";
+import { configureRoleCatalog } from "../../domain/mail";
+import { formFaultWords, NEW_ROLE_LABEL_HINT, noSuchRoleWords, roleNotDoneWords, ROLES_NOT_A_PANE, CATALOG_NOT_READ } from "../../presentation/roleCatalogWords";
 import { readRole, rolesListed } from "../../presentation/roleCommandView";
 
 beforeEach(() => {
@@ -73,6 +74,21 @@ describe("roles.list and roles.read", () => {
     const result = await registry.execute("roles.list", {}, from("p2"));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toBe(CATALOG_NOT_READ);
+  });
+});
+
+describe("roles.create as an agent reads it", () => {
+  it("says what it takes, that edits are the person's, the label as Settings says it, and the head's pseudonym as the catalog does", () => {
+    configureRoleCatalog(shipped.roles, "top");
+    try {
+      const { registry } = setup(deck());
+      const create = registry.list().find((command) => command.id === "roles.create");
+      expect(create?.title).toMatch(/a role that grants making roles.*no more than yours.*the person's, in Settings/);
+      expect(create?.args.find((arg) => arg.name === "label")?.description).toBe(NEW_ROLE_LABEL_HINT);
+      expect(create?.args.find((arg) => arg.name === "implements")?.description).toContain("top makes a role that heads the team");
+    } finally {
+      configureRoleCatalog(shipped.roles, shipped.head);
+    }
   });
 });
 
