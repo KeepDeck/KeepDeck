@@ -32,11 +32,11 @@ describe("Breakdown", () => {
   });
 
   const reveal = vi.fn();
-  const render = (dimension: StatsDimension, onSelectDimension = vi.fn()) => {
+  const render = (dimension: StatsDimension, onSelectDimension = vi.fn(), events = rows) => {
     act(() =>
       root.render(
         createElement(Breakdown, {
-          ledger: ledgerOf(rows),
+          ledger: ledgerOf(events),
           period: 7,
           workspace: null,
           now: NOW,
@@ -88,6 +88,23 @@ describe("Breakdown", () => {
     expect(fold.inert).toBe(true);
     act(() => vi.advanceTimersByTime(1_000));
     expect(host.querySelectorAll(".stats__bd-row--child")).toHaveLength(0);
+  });
+
+  it("draws an opened group's session bars inside their tracks", () => {
+    // Lone's one session is the whole of a group smaller than Big: on the
+    // groups' scale its bar would run past its track, over the cells beside.
+    const events = [
+      { workspaceName: "Big", sessionId: "b1", costUsd: 6 },
+      { workspaceName: "Lone", sessionId: "l1", costUsd: 4 },
+    ].map((row) => usageEvent({ occurredAt: NOW - 60_000, ...row }));
+    render("workspace", vi.fn(), events);
+    const lone = present(
+      [...host.querySelectorAll<HTMLButtonElement>(".stats__bd-toggle")].find((toggle) => toggle.textContent === "Lone"),
+      "Lone's toggle",
+    );
+    act(() => lone.click());
+    const bars = [...host.querySelectorAll<HTMLElement>(".stats__bd-row--child .stats__bd-bar")];
+    expect(bars.map((bar) => bar.style.width)).toEqual(["100%"]);
   });
 
   it("names sessions by their pane and offers nothing to open under them", () => {

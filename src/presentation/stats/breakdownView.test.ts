@@ -74,6 +74,13 @@ describe("the Breakdown table", () => {
     expect(shown.rows.map((row) => row.width)).toEqual([1, 1 / 3]);
   });
 
+  it("measures the groups' bars against the widest group, never the closing row", () => {
+    // Ten even groups: eight named, two folded into a closing row twice as wide.
+    const rows = Array.from({ length: 10 }, (_, i) => ({ workspaceName: `W${i}`, costUsd: 1 }));
+    const shown = view(rows).rows;
+    expect(shown.map((row) => [row.folded, row.width])).toEqual([...Array.from({ length: 8 }, () => [false, 1]), [true, 0]]);
+  });
+
   it("orders by the biggest rise when asked, groups without a change after, the closing row last", () => {
     const rows = [
       { workspaceName: "Steady", costUsd: 50 }, { workspaceName: "Steady", costUsd: 50, occurredAt: LAST_WEEK },
@@ -108,6 +115,22 @@ describe("the Breakdown table", () => {
     expect(openGroup?.sessions.map((session) => [session.name, session.change, session.noChange])).toEqual([
       ["s1", null, null], ["s2", null, null], ["s3", null, null], ["2 more", null, null],
     ]);
+  });
+
+  it("measures an opened group's session bars against its own widest session, never past the track", () => {
+    // Big holds 60% of the span and Lone 40% — all of it one session, which
+    // holds the whole of its group: measured against Big, it would run to
+    // 1 / 0.6 of its track, over the cells beside it.
+    const rows = [
+      { workspaceName: "Big", sessionId: "b1", paneName: "b1", costUsd: 4 },
+      { workspaceName: "Big", sessionId: "b2", paneName: "b2", costUsd: 2 },
+      { workspaceName: "Lone", sessionId: "l1", paneName: "l1", costUsd: 4 },
+    ];
+    const widths = (name: string) =>
+      view(rows, { open: name }).rows.find((row) => row.name === name)?.sessions.map((session) => [session.name, session.shareText, session.width]);
+    expect(widths("Lone")).toEqual([["l1", "100%", 1]]);
+    // The bar says what the percentage beside it says: of the group.
+    expect(widths("Big")).toEqual([["b1", "67%", 1], ["b2", "33%", 0.5]]);
   });
 
   it("names a session by its pane and where it ran, and never opens it further", () => {
