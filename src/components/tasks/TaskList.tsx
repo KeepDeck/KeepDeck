@@ -4,10 +4,10 @@ import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import { EpicChip } from "./EpicMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
-  headingOf,
   isListHeading,
   listHeadingDropClassName,
   listRowClassName,
@@ -76,7 +76,7 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
         // as the group does, and is the pointer's alone — the real heading
         // is the one the keyboard and a reader reach, never a second.
         render: (first) => {
-          const heading = headingOf(items, first);
+          const heading = headingAt(items, first, isListHeading);
           return (
             heading && (
               <GroupHeading

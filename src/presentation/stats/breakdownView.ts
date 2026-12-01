@@ -1,3 +1,4 @@
+import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import { formatAge, formatLocalDay, formatShare, formatTokens } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { dimensionKey, type StatsDimension } from "../../domain/usage/stats/dimensions";
@@ -104,11 +105,8 @@ export function isBreakdownGroup(row: BreakdownRowView): boolean {
  * the table while its sessions scroll under it. Null under a group that is
  * not open, or before any group. */
 export function openGroupOf(rows: readonly BreakdownRowView[], index: number): BreakdownRowView | null {
-  for (let i = Math.min(index, rows.length - 1); i >= 0; i--) {
-    const row = rows[i];
-    if (row !== undefined && isBreakdownGroup(row)) return row.open ? row : null;
-  }
-  return null;
+  const group = headingAt(rows, index, isBreakdownGroup);
+  return group?.open ? group : null;
 }
 
 /** One row of choices: what it picks, and each choice. */
