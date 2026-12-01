@@ -49,10 +49,9 @@ const ORDER_LABELS: Record<StatsMeasure, Record<BreakdownOrder, string>> = {
 /** The amount column's heading, by measure. */
 const AMOUNT_COLUMNS: Record<StatsMeasure, string> = { spend: "Cost", tokens: "Tokens" };
 
-/** How many groups the table names before folding the rest, and how many
- * sessions an opened group lists. */
+/** How many groups the table names before folding the rest. An opened
+ * group folds nothing: it lists every session it holds. */
 export const BREAKDOWN_TOP = 8;
-export const SESSIONS_TOP = 3;
 
 export interface BreakdownRowView extends GroupName {
   key: string;
@@ -161,7 +160,7 @@ export function breakdownView(
       toggle: isOpen ? null : group.key,
       sessions: isOpen
         ? listView(
-            breakdown(current.filter((row) => keyOf(row) === group.key), [], (row) => dimensionKey("session", row), SESSIONS_TOP, measure),
+            breakdown(current.filter((row) => keyOf(row) === group.key), [], (row) => dimensionKey("session", row), Infinity, measure),
             sessionName,
             true,
           )

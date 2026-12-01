@@ -102,7 +102,7 @@ describe("the Breakdown table", () => {
     ]);
   });
 
-  it("opens a group into its sessions, and closes it on a second click", () => {
+  it("opens a group into every one of its sessions, and closes it on a second click", () => {
     const rows = ["s1", "s2", "s3", "s4", "s5"].map((sessionId, i) => ({ sessionId, paneName: sessionId, costUsd: 9 - i }));
     const closed = view(rows);
     const [group] = closed.rows;
@@ -111,9 +111,10 @@ describe("the Breakdown table", () => {
     const [openGroup] = opened.rows;
     expect(openGroup?.open).toBe(true);
     expect(openGroup?.toggle).toBeNull();
-    // Three sessions and a closing row; no change is claimed under a group.
-    expect(openGroup?.sessions.map((session) => [session.name, session.change, session.noChange])).toEqual([
-      ["s1", null, null], ["s2", null, null], ["s3", null, null], ["2 more", null, null],
+    // Every session, none folded into a closing row; no change is claimed
+    // under a group.
+    expect(openGroup?.sessions.map((session) => [session.name, session.folded, session.change, session.noChange])).toEqual([
+      ["s1", false, null, null], ["s2", false, null, null], ["s3", false, null, null], ["s4", false, null, null], ["s5", false, null, null],
     ]);
   });
 
