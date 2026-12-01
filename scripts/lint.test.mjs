@@ -127,9 +127,11 @@ describe("the linter", () => {
     ].join("\n");
     const [view] = await eslint.lintText(source, { filePath: join(REPO, "src/components/probe/LintProbe.tsx") });
     const [test] = await eslint.lintText(source, { filePath: join(REPO, "src/components/probe/LintProbe.test.tsx") });
+    // app/testing is test support besides, which no production file loads.
     expect(view.messages.map((message) => [message.line, message.ruleId])).toEqual([
       [1, "@typescript-eslint/no-restricted-imports"],
       [6, "@typescript-eslint/no-restricted-imports"],
+      [6, "no-restricted-syntax"],
     ]);
     // A view test has one door more — app/testing — and no other.
     expect(test.messages.map((message) => [message.line, message.ruleId])).toEqual([
@@ -157,6 +159,34 @@ describe("the linter", () => {
       Array(2).fill("no-restricted-imports"),
     );
     expect(componentTest.messages).toEqual([]);
+  });
+
+  it("opens presentation and components to the generated wire's types, and to nothing else of IPC", async () => {
+    const source = [
+      'import type { TaskView } from "../../ipc/generated/tasks/TaskView";',
+      'import { type TaskStatus } from "../../ipc/generated/tasks/TaskStatus";',
+      'export type { Saving } from "../../ipc/generated/tasks/Saving";',
+      'import { heard } from "../../ipc/generated/tasks/feedExamples";',
+      'import { type TaskStatus as Status, TASK_STATUSES } from "../../ipc/generated/tasks/ladder";',
+      'import "../../ipc/generated/tasks/Delta";',
+      'export * from "../../ipc/generated/tasks/Notice";',
+      'import type { Asked } from "../../ipc/tasks";',
+      'import type { Thing } from "../../ipc/generatedX/thing";',
+      'import type { BoardFeed } from "../../app/tasks/boardFeed";',
+      "",
+    ].join("\n");
+    /** @param {import("eslint").Linter.LintMessage[]} messages */
+    const lines = (messages) => messages.map((message) => [message.line, message.ruleId]);
+    const [presentation] = await eslint.lintText(source, { filePath: join(REPO, "src/presentation/tasks/lint-probe.ts") });
+    const [presentationTest] = await eslint.lintText(source, { filePath: join(REPO, "src/presentation/tasks/lint-probe.test.ts") });
+    const [component] = await eslint.lintText(source, { filePath: join(REPO, "src/components/probe/LintProbe.tsx") });
+    const wire = [4, 5, 6, 7].map((line) => [line, "@typescript-eslint/no-restricted-imports"]);
+    expect(lines(presentation.messages)).toEqual([...wire, [8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]]);
+    // A presentation test may take the values Rust writes there — to be
+    // tested on what it publishes — and still nothing else of IPC or app.
+    expect(lines(presentationTest.messages)).toEqual([[8, "no-restricted-imports"], [9, "no-restricted-imports"], [10, "no-restricted-imports"]]);
+    // A component takes app's types freely, as before.
+    expect(lines(component.messages)).toEqual([...wire, [8, "no-restricted-imports"], [9, "no-restricted-imports"]]);
   });
 
   it("keeps the domain framework-free, depending on nothing outside it", async () => {
@@ -212,6 +242,59 @@ describe("the linter", () => {
     expect(missing).toEqual([]);
   });
 
+  it("holds each tree's run-time loads to the doors of its imports, and production code to no test support", async () => {
+    /** The lines `no-restricted-syntax` refuses in `source` at `file`.
+     * @param {string} source
+     * @param {string} file */
+    const refused = async (source, file) => {
+      const [result] = await eslint.lintText(source, { filePath: join(REPO, file) });
+      return result.messages.filter((message) => message.ruleId === "no-restricted-syntax").map((message) => message.line);
+    };
+    const presentation = [
+      'export const wire = async () => await import("../../ipc/generated/tasks/ladder");',
+      'export const required = () => require("../../ipc/generated/tasks/ladder");',
+      'export const wiring = async () => await import("../../app/tasks/boardFeed");',
+      'import { publishedFacts } from "./published.test-support";',
+      'export { heldAt } from "./published.test-support";',
+      'export * from "../../testing/values.test-support";',
+      'export const later = async () => await import("./published.test-support");',
+      'import { teamActsIn } from "../../domain/deck/reducer.testSupport";',
+      "export const used = [publishedFacts, teamActsIn];",
+      "",
+    ].join("\n");
+    expect(await refused(presentation, "src/presentation/tasks/lint-probe.ts")).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // A test takes the wire's values and its own support, never app.
+    expect(await refused(presentation, "src/presentation/tasks/lint-probe.test.ts")).toEqual([3]);
+    const domain = [
+      'export const loads = async () => [await import("react"), await import("../app/deckStore")];',
+      'export const tauri = () => require("@tauri-apps/api/core");',
+      'import { teamActsIn } from "./deck/reducer.testSupport";',
+      "export const used = teamActsIn;",
+      "",
+    ].join("\n");
+    expect(await refused(domain, "src/domain/lint-probe.ts")).toEqual([1, 1, 2, 3]);
+    expect(await refused(domain, "src/domain/lint-probe.test.ts")).toEqual([1, 1, 2]);
+    const component = 'export const loads = async () => [await import("../../ipc/tasks"), await import("../../ipc/generated/tasks/ladder"), await import("./Probe.fake")];\n';
+    expect(await refused(component, "src/components/probe/LintProbe.tsx")).toEqual([1, 1, 1]);
+    // The app's own production code is held to it as well; app/testing,
+    // which assembles the app for tests, is test support itself, and so is
+    // a package's door for tests.
+    const app = [
+      'import { teamActsIn } from "../domain/deck/reducer.testSupport";',
+      'import { createUsageManager } from "./testing";',
+      'import { present } from "@keepdeck/plugin-api/testing";',
+      'import { startDeck } from "../testing/host/deck";',
+      'import { describe } from "vitest";',
+      "export const used = [teamActsIn, createUsageManager, present, startDeck, describe];",
+      "",
+    ].join("\n");
+    expect(await refused(app, "src/app/lint-probe.ts")).toEqual([1, 2, 3, 4, 5]);
+    expect(await refused(app, "src/app/lint-probe.test.ts")).toEqual([]);
+    expect(await refused(app, "src/app/testing.ts")).toEqual([]);
+    // The host harness is test support itself.
+    expect(await refused(app, "src/testing/host/lint-probe.ts")).toEqual([]);
+  });
+
   it("holds a component test's run-time loads to its surface too", async () => {
     const source = [
       'import { vi } from "vitest";',
@@ -225,12 +308,18 @@ describe("the linter", () => {
       [2, "no-restricted-syntax"],
       [4, "no-restricted-syntax"],
     ]);
-    // A production component has no app/testing door, at run time either.
+    // A production component has no app/testing door, at run time either:
+    // it is past app's surface, and test support besides.
     const [view] = await eslint.lintText(
       'export const load = async () => [await import("../../app/settingsManager"), await import("../../app/testing"), await import("../../app/useSettings")];\n',
       { filePath: join(REPO, "src/components/probe/LintProbe.tsx") },
     );
-    expect(view.messages.filter((message) => message.ruleId === "no-restricted-syntax").length).toBe(2);
+    const said = view.messages.filter((message) => message.ruleId === "no-restricted-syntax").map((message) => message.message);
+    expect(said.sort()).toEqual([
+      "A component loads app through its hooks or runtimeContext — at run time too.",
+      "A component loads app through its hooks or runtimeContext — at run time too.",
+      "Production code loads no test support: what a test builds stays in tests.",
+    ]);
   });
 
   it("refuses a CLI named in the core, not in a plugin, a test or a comment", async () => {

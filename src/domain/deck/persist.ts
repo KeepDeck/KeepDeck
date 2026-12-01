@@ -13,7 +13,6 @@ import {
   type WorkspaceArchived,
 } from "./workspaces";
 import {
-  findTeam,
   placementFromFields,
   placementToFields,
   teamIdsAreUnique,
@@ -24,7 +23,6 @@ import {
 import { collectExtras } from "../json";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { MAX_PANES } from "./layout";
-import { isTaskUid } from "../tasks";
 
 /**
  * Deck persistence — schema, serialization and hydration ([F7]).
@@ -45,7 +43,7 @@ import { isTaskUid } from "../tasks";
  * never this reader's guess.
  */
 
-import { DECK_MIN_READER, DECK_STATE_VERSION, migrateDeck } from "../migrations";
+import { DECK_MIN_READER, DECK_ROLE_READER, DECK_STATE_VERSION, floorOf, migrateDeck } from "../migrations";
 import { isJsonRecord, parseInstant } from "@keepdeck/plugin-api";
 
 export { DECK_STATE_VERSION } from "../migrations";
@@ -58,18 +56,32 @@ export interface HydratedDeck {
   /** Unknown top-level keys of the stored document (a newer revision's
    * fields) — handed back to `serializeDeck` so saves never strip them. */
   docExtras: Record<string, unknown>;
-  /** What the migration ladder did to the document that the person should
-   * hear about once — a team dissolved, a role re-minted. Consumed: shown
-   * by the app on this launch and never written back. */
-  notices: readonly string[];
+  /** The revision and floor a NEWER revision wrote the stored document at,
+   * one this build may read — read off the document itself, or off the
+   * `newer` key a save of this build kept them under — and handed back to
+   * `serializeDeck`, so the floor that revision set outlives every save and
+   * launch while the file says the shape this build wrote: its own
+   * revision, as every build stamps, so the newer build's ladder still
+   * repairs it. None for a document of this revision or older, or one whose
+   * kept revision is not above this build's — a build that knows that
+   * revision's rules sets its floor itself. */
+  newer: { version: number; floor: number } | null;
 }
 
+/** What the person is told about how the stored deck was read — a code,
+ * worded in presentation: a file older than this build reads was set
+ * aside, and why. */
+export type DeckNotice = { kind: "tooOld"; version: number };
+
 /** How reading the stored deck ended. `corrupt` quarantines (evidence kept,
- * fresh start); `incompatible` PARKS the session — the file needs a newer
- * reader and must stay untouched, so saving is disabled entirely. */
+ * fresh start); `tooOld` quarantines the same way, and the person is told
+ * the file was older than this build reads; `incompatible` PARKS the
+ * session — the file needs a newer reader and must stay untouched, so
+ * saving is disabled entirely. */
 export type HydrateDeckResult =
   | { kind: "ok"; deck: HydratedDeck }
   | { kind: "corrupt" }
+  | DeckNotice
   | { kind: "incompatible"; version: number; minVersion: number };
 
 /** Serialize the deck for storage. Runtime-only pane state is stripped — of
@@ -86,13 +98,18 @@ export type HydrateDeckResult =
 export function serializeDeck(
   state: DeckState,
   docExtras: Record<string, unknown> = {},
+  /** The revision and floor a newer revision wrote the document at — see
+   * [`HydratedDeck.newer`]. */
+  newer: { version: number; floor: number } | null = null,
 ): string {
+  const floor = namesRoles(state) ? DECK_ROLE_READER : DECK_MIN_READER;
   // Extras spread FIRST at every level, so the keys this build owns always
   // win — a newer revision's fields ride along, never override.
   const persisted: Record<string, unknown> = {
-    version: DECK_STATE_VERSION,
-    minVersion: DECK_MIN_READER,
     ...docExtras,
+    version: DECK_STATE_VERSION,
+    minVersion: Math.max(floor, newer?.floor ?? floor),
+    ...(newer !== null && { newer: { version: newer.version, minVersion: newer.floor } }),
     activeId: state.activeId,
     workspaces: state.workspaces.map((ws) => {
       const view = storedView(state.viewByWs[ws.id]);
@@ -118,7 +135,7 @@ export function serializeDeck(
       ...(ws.teams !== undefined &&
         ws.teams.length > 0 && {
           teams: ws.teams.map((team) => {
-            const placement = team.location ? placementToFields(team.location) : {};
+            const placement = placementToFields(team.location);
             return {
               ...team.extras,
               id: team.id,
@@ -131,14 +148,7 @@ export function serializeDeck(
             };
           }),
         }),
-      panes: ws.panes
-        .map((p) => {
-          // Membership goes to disk by ID. A pane whose id names no team
-          // here is written as on no team: a membership nobody can resolve
-          // is not one worth keeping, and the reader would drop it anyway.
-          const team =
-            p.team !== undefined && findTeam(ws, p.team.teamId) ? p.team : undefined;
-          return {
+      panes: ws.panes.map((p) => ({
           ...p.extras,
           id: p.id,
           agentType: p.agentType,
@@ -149,22 +159,28 @@ export function serializeDeck(
           ...(p.location !== undefined && { remoteEndpoint: p.location.endpoint }),
           ...(p.name !== undefined && { name: p.name }),
           ...(p.autoTitle !== undefined && { autoTitle: p.autoTitle }),
-          // A team describes a piece of work in progress, so it outlives a
-          // restart: a deck that came back with everyone anonymous would
-          // have silently disbanded a team nobody dismissed, and the roles
-          // teammates address each other by would be gone with it.
-          ...(team !== undefined && { team }),
+          // Membership goes to disk by ID, always: every agent is on a team,
+          // and the reader takes a pane without one as damage. A team
+          // describes a piece of work in progress, so it outlives a restart.
+          // The role beside the address is sparse: only a place that names
+          // one writes it.
+          team: { teamId: p.team.teamId, role: p.team.role, ...(p.team.roleId !== null && { roleId: p.team.roleId }) },
           ...(p.session !== undefined && { session: p.session }),
           // Sparse, and only the durable reason: `waking`/`parked` describe
           // a launch, so writing them would make every ordinary restart look
           // like a deliberate suspend on the NEXT one.
           ...(paneIdleIsDurable(p.idle) && { idle: p.idle }),
-          };
-        }),
+        })),
       };
     }),
   };
   return JSON.stringify(persisted);
+}
+
+/** Whether some member's place names a role beside its address — what
+ * raises a document's floor to [`DECK_ROLE_READER`]. */
+function namesRoles(state: DeckState): boolean {
+  return state.workspaces.some((ws) => ws.panes.some((pane) => pane.team.roleId !== null));
 }
 
 /** A workspace's view as it goes to disk: its durable fields over the ones
@@ -259,7 +275,7 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   }
   if (!isJsonRecord(parsed)) return corrupt;
   const outcome = migrateDeck(parsed);
-  if (outcome.kind === "incompatible") return outcome;
+  if (outcome.kind === "incompatible" || outcome.kind === "tooOld") return outcome;
   if (outcome.kind === "unusable") return corrupt;
   const raw = outcome.doc;
   if (!Array.isArray(raw.workspaces)) return corrupt;
@@ -306,11 +322,25 @@ export function hydrateDeck(json: string): HydrateDeckResult {
         journal: emptyJournal,
       },
       docExtras: collectExtras(raw, DOC_KNOWN_KEYS),
-      notices: Array.isArray(raw.migrationNotices)
-        ? raw.migrationNotices.filter((note): note is string => typeof note === "string")
-        : [],
+      newer: newerOf(raw),
     },
   };
+}
+
+/** The revision and floor a NEWER revision wrote the document at — the
+ * highest revision it has been under, so a floor set further up the line
+ * survives the builds between, under the document's one floor, which holds
+ * the kept one too: for a document a newer revision wrote, the larger of
+ * its revision and the one it kept; else the pair a save kept, while the
+ * revision it names is above this build's; else none. */
+function newerOf(raw: Record<string, unknown>): { version: number; floor: number } | null {
+  const kept = isJsonRecord(raw.newer) && typeof raw.newer.version === "number" && typeof raw.newer.minVersion === "number"
+    ? { version: raw.newer.version, floor: raw.newer.minVersion }
+    : null;
+  if (typeof raw.version === "number" && raw.version > DECK_STATE_VERSION) {
+    return { version: Math.max(raw.version, kept?.version ?? raw.version), floor: floorOf(raw, raw.version) };
+  }
+  return kept !== null && kept.version > DECK_STATE_VERSION ? kept : null;
 }
 
 /** The top-level keys this build owns; everything else is a doc extra. */
@@ -327,9 +357,9 @@ const DOC_KNOWN_KEYS: ReadonlySet<string> = new Set([
   // older file's map is dropped on read rather than carried as an extra.
   "railExpandedByWs",
   "workspaces",
-  // The ladder's one-time word to the person — consumed on read, never an
-  // extra, so it cannot be announced again on the next launch.
-  "migrationNotices",
+  // The revision and floor a newer revision wrote the document at (v16):
+  // owned, so a revision this build knows the rules of drops it.
+  "newer",
 ]);
 
 const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
@@ -352,11 +382,13 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "archived",
 ]);
 
-/** The folded epics as a hand edit may have left them: what has the shape
- * of a task uid (`isTaskUid`), each once (its latest place). */
+/** The folded epics as a hand edit may have left them: the non-empty
+ * strings, each once (its latest place). Whether one names an epic is the
+ * board's: a list asks only the epics it lays out, and a fold writes only
+ * those. */
 function readFoldedEpics(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  const uids = value.filter((uid): uid is string => typeof uid === "string" && isTaskUid(uid));
+  const uids = value.filter((uid): uid is string => typeof uid === "string" && uid !== "");
   return uids.filter((uid, at) => uids.indexOf(uid, at + 1) < 0);
 }
 
@@ -391,11 +423,6 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "team",
   "session",
   "idle",
-  // The directory fields a pane USED to carry: known so a stale copy in a
-  // hand-edited document is dropped rather than carried as an extra forever.
-  "cwd",
-  "branch",
-  "provisioning",
 ]);
 
 /** The object's keys outside `known` — a newer revision's fields, preserved
@@ -410,7 +437,7 @@ function readWorkspace(value: unknown): Workspace | null {
   if (value.teams !== undefined && !Array.isArray(value.teams)) return null;
 
   // Teams first: a pane's membership names one by id, and an id that names
-  // no team here reads as no membership.
+  // no team here is damage.
   const teams: Team[] = [];
   const teamIds = new Set<string>();
   for (const t of value.teams ?? []) {
@@ -428,13 +455,11 @@ function readWorkspace(value: unknown): Workspace | null {
   }
   // Every creation path clamps a TEAM to MAX_PANES and the grid renderer
   // throws past it — the grid is the team's. An oversized (hand-edited)
-  // roster, or an oversized pool of panes on no team, is an unusable
-  // document, so it quarantines like any other malformed shape instead of
-  // blanking the app on every launch.
+  // roster is an unusable document, so it quarantines like any other
+  // malformed shape instead of blanking the app on every launch.
   const rosterSizes = new Map<string, number>();
   for (const pane of panes) {
-    const key = pane.team?.teamId ?? "";
-    rosterSizes.set(key, (rosterSizes.get(key) ?? 0) + 1);
+    rosterSizes.set(pane.team.teamId, (rosterSizes.get(pane.team.teamId) ?? 0) + 1);
   }
   for (const size of rosterSizes.values()) {
     if (size > MAX_PANES) return null;
@@ -497,26 +522,27 @@ function readArchiveWarnings(value: unknown): ArchiveWarnings | null {
   return { reaps: [...reaps], disarm };
 }
 
-/** One team as the document spells it. `id` and a non-blank `name` are
- * required; the placement is read from the same two fields a pane's was and
- * folded by the same rule, of which only a directory or a create in flight
- * is a team's — anything else (a branch alone, a remote endpoint) leaves the
- * team without a placement, which is what a roster-only team is. A create in
- * flight comes back as it was; the lifecycle machine settles it at boot. */
+/** One team as the document spells it. `id`, a non-blank `name` and a
+ * placement are required: the placement is read from the directory and
+ * branch fields, or the create in flight, and folded by the placement rule,
+ * of which only a directory or a create is a team's. Every team is born
+ * with one, so a team without — a branch alone, nothing at all — is not one
+ * this deck wrote, and the document is damaged. A create in flight comes
+ * back as it was; the lifecycle machine settles it at boot. */
 function readTeam(value: unknown): Team | null {
   if (!isJsonRecord(value)) return null;
   if (typeof value.id !== "string" || !value.id) return null;
   if (typeof value.name !== "string") return null;
   const name = value.name.trim();
   if (!name) return null;
-  const team: Team = { id: value.id, name };
   const placement: PlacementFields = {};
   if (typeof value.cwd === "string") placement.cwd = value.cwd;
   if (typeof value.branch === "string") placement.branch = value.branch;
   const provisioning = readProvisioning(value.provisioning);
   if (provisioning) placement.provisioning = provisioning;
   const location = placementFromFields(placement);
-  if (location?.kind === "attached" || location?.kind === "provisioning") team.location = location;
+  if (location?.kind !== "attached" && location?.kind !== "provisioning") return null;
+  const team: Team = { id: value.id, name, location };
   const extras = collectExtras(value, TEAM_KNOWN_KEYS);
   if (Object.keys(extras).length > 0) team.extras = extras;
   return team;
@@ -525,7 +551,7 @@ function readTeam(value: unknown): Team | null {
 function readPane(
   value: unknown,
   /** The ids of the workspace's teams: a membership naming any other id is
-   * read as no membership, never as a member of nothing. */
+   * damage. */
   teamIds: ReadonlySet<string>,
 ): Pane | null {
   if (!isJsonRecord(value)) return null;
@@ -538,31 +564,38 @@ function readPane(
   // pane that names no agent at all is not one this reader can run: the
   // ladder gave every stored pane its agent (v14), so it was written so.
   if (typeof value.agentType !== "string" || !value.agentType) return null;
-  const pane: Pane = { id: value.id, agentType: value.agentType, idle: readIdle(value.idle) };
+  // Every agent is on a team (v11 seated every stored pane on one, and no
+  // path since writes one off it), so a membership is required, and it is
+  // whole: an id this workspace holds and a role that is not blank. A pane
+  // with no team, one whose team is not here, or one with no role is not one
+  // this deck could have written — the document is damaged. The role is
+  // trimmed on the way in, as the role catalog writes it on the way out.
+  const team = value.team;
+  if (!isJsonRecord(team) || typeof team.teamId !== "string" || typeof team.role !== "string") return null;
+  const role = team.role.trim();
+  if (!teamIds.has(team.teamId) || !role) return null;
+  // The role on the place, when the deck named one beside its address —
+  // read as written, whatever it names: whether the place can hold it is
+  // the role catalog's. Absent or null is none, which is all either can
+  // mean. Anything else but a role's id is damage: nobody can say what it
+  // named, and read as none the place would sit as the built-in its
+  // address spells.
+  const roleId =
+    team.roleId === undefined || team.roleId === null ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
+  if (roleId === undefined) return null;
+  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: readIdle(value.idle) };
   // Strictly `true` — any other value degrades to the safe default (off),
   // matching the sparse write above.
   if (value.yolo === true) pane.yolo = true;
   // The pane's own placement: a truthy endpoint makes it remote, whatever
   // else the document says. Truthy rather than present, matching the
   // predicate this replaced: an empty endpoint is the non-remote degenerate
-  // case. A directory written on a pane is not read — the directory is the
-  // team's, and a document from before that only carries a stale copy.
+  // case. The pane's directory is its team's.
   if (typeof value.remoteEndpoint === "string" && value.remoteEndpoint) {
     pane.location = { kind: "remote", endpoint: value.remoteEndpoint };
   }
   if (typeof value.name === "string") pane.name = value.name;
   if (typeof value.autoTitle === "string") pane.autoTitle = value.autoTitle;
-  // BOTH halves or neither: a role with no team cannot be addressed and a
-  // team with no role gives its holder no name, so a half-written entry is
-  // read as no membership rather than as a member nobody can reach — and so
-  // is an id that names no team this workspace holds. The role is trimmed
-  // on the way in, as planTeam trims on the way out, and a role that is only
-  // space is no role.
-  const team = value.team;
-  if (isJsonRecord(team) && typeof team.teamId === "string" && typeof team.role === "string") {
-    const role = team.role.trim();
-    if (teamIds.has(team.teamId) && role) pane.team = { teamId: team.teamId, role };
-  }
   const session = value.session;
   if (
     isJsonRecord(session) &&

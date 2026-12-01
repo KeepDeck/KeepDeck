@@ -1,104 +1,21 @@
 //! The machine as the app holds it — behind the journal folder's claim, in
 //! managed state, behind the stores' gate — with doors that do what is asked.
-//! The machine itself on its runtime, handler, journal and door is the
+//! The machine itself on its runtime, handler, journal and requester is the
 //! crate's to test.
 
-use super::Lifecycle;
-use keepdeck_lifecycle::domain::command::{Outcome, Revision};
-use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::doors::Doors;
-use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, SessionId, TeamId, WorkspaceId};
-use keepdeck_lifecycle::domain::journal::Ticket;
+use super::testing::{booted, owners_until_idle_but, ws, FakeDoors};
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_lifecycle::domain::ids::PaneId;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
-use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
-use keepdeck_lifecycle::domain::model::{Answer, Consent, Intent, Reply};
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::machine::Event;
+use keepdeck_lifecycle::domain::model::{Answer, Consent, Intent};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-struct FakeDoors;
-
-impl Doors for FakeDoors {
-    fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
-        false
-    }
-    fn create_worktree(&self, _ticket: &Ticket) -> Result<(), String> {
-        Ok(())
-    }
-    fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
-        Ok(true)
-    }
-    fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<String>, String> {
-        Ok(Vec::new())
-    }
-    fn clean(&self, _how: &Clean) -> Result<(), String> {
-        Ok(())
-    }
-    fn stop(&self, _session: SessionId) {}
-    fn cancel(&self, _attempts: &[AttemptId]) -> Vec<AttemptId> {
-        Vec::new()
-    }
-}
-
-fn ws() -> WorkspaceId {
-    WorkspaceId("ws-a".into())
-}
-
-fn deck() -> DeckFacts {
-    DeckFacts {
-        workspaces: vec![WorkspaceFacts {
-            id: ws(),
-            name: "app".into(),
-            cwd: Dir::new("/repo"),
-            worktree_base: Some(Dir::new("/wt")),
-            archived: false,
-            archiving: false,
-            repo: None,
-            teams: vec![TeamFacts { id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
-            panes: vec![
-                PaneFacts { id: PaneId(1), team: Some(TeamId("team-r".into())), remote: false, suspended: false },
-                PaneFacts { id: PaneId(2), team: Some(TeamId("team-r".into())), remote: false, suspended: false },
-            ],
-        }],
-    }
-}
-
-/// The home a copy on `home` would own.
-fn claimed(home: &std::path::Path) -> crate::single::Owned {
-    let crate::single::Admission::This(owned) = crate::single::enter(home) else { panic!("a free home") };
-    owned
-}
-
-async fn booted(home: &std::path::Path, doors: Arc<FakeDoors>) -> Lifecycle {
-    let lifecycle = Lifecycle::start(doors, claimed(home));
-    let reply = lifecycle.door().ask(|ask| Event::Handshake { ask, deck: deck(), load: Load::Loaded }).await;
-    assert!(matches!(reply, Reply::Answered { answer: Answer::Booted { .. } }), "{reply:?}");
-    lifecycle
-}
-
-/// Owners answer every command in the snapshot, the deck saves, until the
-/// machine has nothing left of its own.
-async fn owners_until_idle(lifecycle: &Lifecycle) {
-    let door = lifecycle.door();
-    let mut revision = 0;
-    for _ in 0..200 {
-        let state = door.machine().state().borrow().value.clone();
-        if state.ops.is_empty() {
-            return;
-        }
-        for command in snapshot(&state).commands {
-            let outcome = if command.cmd.owner() == keepdeck_lifecycle::domain::command::Owner::Deck {
-                revision += 1;
-                Outcome::Applied { revision: Some(Revision(revision)) }
-            } else {
-                Outcome::Applied { revision: None }
-            };
-            door.tell(Event::Answered { id: command.id, outcome });
-        }
-        door.tell(Event::DeckSaved { revision: Revision(revision) });
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the machine did not finish: {:#?}", door.machine().state().borrow().value.ops);
+/// Owners answer every command, the deck saves, until the machine has
+/// nothing left of its own.
+async fn owners_until_idle(lifecycle: &super::Lifecycle) {
+    owners_until_idle_but(lifecycle, &[]).await;
 }
 
 fn close_agent(pane: u64) -> Intent {
@@ -110,16 +27,41 @@ async fn the_stores_gate_refuses_a_closed_panes_writes_and_no_one_elses() {
     use crate::forgotten::{Gate, Source};
     let dir = tempfile::tempdir().unwrap();
     let lifecycle = booted(dir.path(), Arc::new(FakeDoors)).await;
-    let gate = Gate::new(super::MachineForgetting::new(lifecycle.door()));
+    let gate = Gate::new(super::MachineForgetting::new(lifecycle.requester()));
     let from = |pane: &str| Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: Some(pane.into()) };
     assert!(gate.admit(&from("pane-2")).is_ok(), "nothing is forgotten yet");
 
-    let reply = lifecycle.door().ask(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
-    assert!(matches!(reply, Reply::Answered { answer: Answer::Accepted { .. } }));
+    let response = lifecycle.requester().request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+    assert!(matches!(response, Response::Replied(Answer::Accepted { .. })));
     owners_until_idle(&lifecycle).await;
     assert!(gate.admit(&from("pane-2")).is_err(), "the closed pane");
     assert!(gate.admit(&from("pane-1")).is_ok(), "its teammate");
     assert!(gate.admit(&Source::from("ws-a")).is_ok(), "its workspace");
+}
+
+/// The page is shown every command due but those of the owners the app
+/// carries itself: no command has two carriers.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_is_shown_no_command_of_an_owner_the_app_carries() {
+    use keepdeck_lifecycle::domain::machine::snapshot::Heard;
+    let dir = tempfile::tempdir().unwrap();
+    let lifecycle = booted(dir.path(), Arc::new(FakeDoors)).await;
+    let response = lifecycle.requester().request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
+    assert!(matches!(response, Response::Replied(Answer::Accepted { .. })));
+    let states = lifecycle.requester().machine().state();
+    let due = snapshot(&states.borrow().value).commands;
+    let carried = due.first().expect("a command due").owner;
+    let mut shown = Vec::new();
+    super::commands::publish(states, &[carried], |heard| {
+        shown.push(heard);
+        false
+    })
+    .await;
+    let [Heard::Snapshot { versioned }] = &shown[..] else { panic!("one snapshot: {shown:?}") };
+    let page: Vec<_> = versioned.snapshot.commands.iter().map(|due| due.id).collect();
+    let others: Vec<_> = due.iter().filter(|due| due.owner != carried).map(|due| due.id).collect();
+    assert!(!others.is_empty() && others.len() < due.len(), "commands of more owners than one: {due:?}");
+    assert_eq!(page, others, "every other owner's command, and none of {carried:?}");
 }
 
 /// A second copy on a home the first one's machine runs on gets no machine
@@ -147,7 +89,7 @@ async fn the_page_hears_its_machine_stop() {
         into.lock().unwrap().push(message);
         true
     };
-    let publishing = tokio::spawn(super::commands::publish(states, send));
+    let publishing = tokio::spawn(super::commands::publish(states, &[], send));
     tokio::time::sleep(Duration::from_millis(20)).await;
     publish.send_modify(|at| at.version = 1);
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -155,4 +97,30 @@ async fn the_page_hears_its_machine_stop() {
     publishing.await.unwrap();
     let fell = Arc::try_unwrap(heard).unwrap().into_inner().unwrap();
     assert!(matches!(&fell[..], [Heard::Snapshot { versioned: first }, Heard::Snapshot { versioned: second }, Heard::Stopped] if first.version == 0 && second.version == 1), "{fell:?}");
+}
+
+/// The owners the app carries in Rust, written beside the lifecycle's
+/// exported types: the page names the owners it carries by leaving these
+/// out, so an owner that moves fails the page's compile where it is still
+/// supplied. Written only when it changed, so the generated folder's drift
+/// check covers it.
+#[test]
+fn the_carried_owners_are_written_beside_the_lifecycle_types() {
+    let owners = super::CARRIED.iter().map(|owner| serde_json::to_string(owner).expect("an owner")).collect::<Vec<_>>().join(", ");
+    let text = [
+        "// Written by the app's test `the_carried_owners_are_written_beside_the_lifecycle_types`. Do not edit.".to_string(),
+        "import type { Owner } from \"./Owner\";".to_string(),
+        String::new(),
+        "/** The owners whose commands the app carries in Rust: the page carries".to_string(),
+        " * the rest, and is shown only those. */".to_string(),
+        format!("export const CARRIED = [{owners}] as const satisfies readonly Owner[];"),
+        String::new(),
+    ]
+    .join("\n");
+    let dir = std::path::PathBuf::from(std::env::var("TS_RS_EXPORT_DIR").expect("set by .cargo/config.toml")).join("lifecycle");
+    let file = dir.join("carried.ts");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+        std::fs::create_dir_all(&dir).expect("the folder");
+        std::fs::write(&file, text).expect("written");
+    }
 }

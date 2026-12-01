@@ -12,7 +12,7 @@
 
 use std::cmp::Reverse;
 use std::fs;
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 const DECK_FILE: &str = "deck.json";
@@ -143,54 +143,7 @@ fn load(path: &Path) -> io::Result<Option<String>> {
 }
 
 fn save_atomic(path: &Path, json: &str) -> io::Result<()> {
-    write_atomic(path, json.as_bytes())
-}
-
-/// Write bytes durably: a `.tmp` sibling is fsynced, then renamed over the
-/// destination, creating parent directories on the way. Shared with
-/// `crate::migration`, which copies legacy documents with the same guarantee.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_mode(path, bytes, None)
-}
-
-/// [`write_atomic`] with an explicit unix mode for the file it creates.
-///
-/// The mode lands on the TEMP file BEFORE the first byte is written, so the
-/// content is never briefly readable under a wider one — a window that
-/// matters for the write capability's targets, which can sit outside the
-/// home (`/tmp`) where no directory mode backstops them.
-pub(crate) fn write_atomic_mode(
-    path: &Path,
-    bytes: &[u8],
-    mode: Option<u32>,
-) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
-    let tmp = path.with_file_name(name);
-    let written = (|| {
-        let mut file = fs::File::create(&tmp)?;
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(mode))?;
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)
-    })();
-    // A write that failed must not leave its half in place: the `.tmp` may
-    // hold the bytes — a credential, for the MCP library — under a name no
-    // reader looks for and no later write cleans up.
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
+    keepdeck_fs::write_atomic(path, json.as_bytes())
 }
 
 /// The two kinds of kept generation, each with its OWN filename lane and its
@@ -446,17 +399,6 @@ mod tests {
         assert_eq!(kept.len(), PRE_UPDATE.keep);
         // The newest copy always survives — it is the one a restore wants.
         assert!(contents_of(&kept).contains(&format!("gen-{}", PRE_UPDATE.keep + 1)));
-    }
-
-    #[test]
-    fn a_failed_atomic_write_leaves_no_tmp_behind() {
-        // The rename fails (the target is a non-empty directory), so the
-        // bytes already sitting in the `.tmp` sibling must go with it.
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("doc.json");
-        std::fs::create_dir_all(target.join("occupied")).unwrap();
-        assert!(super::write_atomic(&target, b"{\"token\":\"x\"}").is_err());
-        assert!(!dir.path().join("doc.json.tmp").exists());
     }
 
     #[test]

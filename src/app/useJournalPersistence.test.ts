@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeJournalEvent } from "../domain/journal/persist";
 import type { JournalEvent } from "../domain/journal";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
 import { createDeckStore } from "./deckStore";
@@ -92,8 +93,9 @@ function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
   return null;
 }
 
-const addWorkspace = (id: string) =>
-  deck.createWorkspace({
+/** Workspace `id` with one agent on its root team. */
+const oneAgent = (id: string) =>
+  seatOnRoot({
     id,
     instance: createWorkspaceInstance(),
     name: id,
@@ -102,20 +104,13 @@ const addWorkspace = (id: string) =>
     panes: [{ id: `${id}-pane-1`, agentType: "claude" }],
   });
 
+const addWorkspace = (id: string) => deck.createWorkspace(oneAgent(id));
+
 /** Hydrate the deck with one workspace, as a real boot restore would —
  * journal keys only attach to RESTORED workspace ids. */
 const restoreWorkspace = (id: string) =>
   deck.hydrate({
-    workspaces: [
-      {
-        id,
-        instance: createWorkspaceInstance(),
-        name: id,
-        cwd: "/repo",
-        worktreeBaseDir: null,
-        panes: [{ id: `${id}-pane-1`, agentType: "claude" }],
-      },
-    ],
+    workspaces: [oneAgent(id)],
     activeId: id,
     viewByWs: {},
     journal: { records: {}, tail: [] },

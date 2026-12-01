@@ -13,7 +13,7 @@ import { useTeamSuspendFlow, type TeamSuspendFlow } from "./useTeamSuspendFlow";
 const member = (id: string, teamId: string, over: Partial<Pane> = {}): Pane => ({
   id,
   agentType: "claude",
-  team: { teamId, role: id },
+  team: { roleId: null, teamId, role: id },
   ...over,
 });
 

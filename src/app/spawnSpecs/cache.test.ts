@@ -7,9 +7,7 @@ import type {
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, planSecrets } from "./plans";
-import type { Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { createSpawnPluginsFake } from "./planTestSupport";
+import { createSpawnPluginsFake, ws } from "./planTestSupport";
 import {
   buildForkSpec,
   buildResumeSpec,
@@ -60,17 +58,6 @@ const adopting: AgentContribution = {
   },
 };
 
-const ws = (panes: Workspace["panes"]): Workspace[] => [
-  {
-    id: "ws-1",
-    instance: createWorkspaceInstance(),
-    name: "ws",
-    cwd: "/repo",
-    worktreeBaseDir: null,
-    panes,
-  },
-];
-
 describe("subscribeSpawnSpecs — the cache tells its readers", () => {
   // Tested against the REAL module deliberately. The orchestrator's own suite
   // replaces this module with a fake, so nothing there can prove a writer
@@ -100,13 +87,8 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
   const facts = { paneId: "pane-1", workspace: W1, cwd: "/repo" };
 
   it("announces a plan built by the ordinary sweep", async () => {
-    await buildLivePaneSpec(
-      plugins,
-      ws([{ id: "pane-1", agentType: "claude" }])[0],
-      { id: "pane-1", agentType: "claude" },
-      ctx,
-      { stagedSkills },
-    );
+    const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
+    await buildLivePaneSpec(plugins, workspace, workspace.panes[0], ctx, { stagedSkills });
     expect(heard).toBeGreaterThan(0);
   });
 

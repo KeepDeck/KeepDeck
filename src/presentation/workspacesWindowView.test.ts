@@ -17,10 +17,10 @@ const ws = (id: string, name: string, cwd: string, archived?: WorkspaceArchived,
 });
 const DECK = [
   ws("ws-1", "KeepDeck", "/Users/me/keepdeck", undefined, {
-    teams: [{ id: "t1", name: "api" }],
+    teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/Users/me/keepdeck" } }],
     panes: [
-      { id: "p1", agentType: "claude" },
-      { id: "p2", agentType: "claude" },
+      { id: "p1", agentType: "claude", team: { roleId: null, teamId: "t1", role: "lead" } },
+      { id: "p2", agentType: "claude", team: { roleId: null, teamId: "t1", role: "impl-1" } },
     ],
   }),
   ws("ws-2", "Site", "/Users/me/site"),

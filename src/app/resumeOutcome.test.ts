@@ -3,6 +3,7 @@ import type { AgentInfo } from "../domain/agents";
 import type { Workspace } from "../domain/deck";
 import type { ResumeOutcome } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { askForPaneBack } from "./resumeOutcome";
 
 const AGENTS: AgentInfo[] = [
@@ -17,14 +18,14 @@ const AGENTS: AgentInfo[] = [
 ];
 
 const deck = (): Workspace[] => [
-  {
+  seatOnRoot({
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "ws",
     cwd: "/repo",
     worktreeBaseDir: null,
     panes: [{ id: "pane-1", agentType: "claude" }],
-  },
+  }),
 ];
 
 describe("askForPaneBack", () => {

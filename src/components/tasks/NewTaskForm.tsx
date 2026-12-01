@@ -1,21 +1,25 @@
 import { useId, useState } from "react";
 import { Dropdown } from "@keepdeck/ui-kit";
-import type { CreateTaskInput } from "../../domain/tasks";
+import { useMeasure } from "../../app/tasks/useMeasure";
+import type { CappedField } from "../../ipc/generated/tasks/CappedField";
+import type { Measure } from "../../ipc/generated/tasks/Measure";
 import {
   FIELD_WORDS,
   NEW_TASK_WORDS,
-  canCreateTask,
-  fieldCount,
-  takesAnEpic,
-  taskInputOf,
+  canCreateMeasured,
+  measuredCount,
+  takesAnEpicOn,
   type NewTaskFormView,
+  type TaskDraft,
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
 interface NewTaskFormProps {
   view: NewTaskFormView;
-  onCreate(input: Omit<CreateTaskInput, "teamId">): void;
+  /** A capped field as it is typed, as the board measures it. */
+  measure(field: CappedField, text: string): Promise<Measure>;
+  onCreate(draft: TaskDraft): void;
   onCancel(): void;
 }
 
@@ -23,15 +27,17 @@ interface NewTaskFormProps {
  * want, who does it. Nothing here delivers anything. No × of its own: the
  * dialog's is right above it, and two stacked read as a mistake — Cancel,
  * + Task again and Escape put the form away. */
-export function NewTaskForm({ view, onCreate, onCancel }: NewTaskFormProps) {
+export function NewTaskForm({ view, measure, onCreate, onCancel }: NewTaskFormProps) {
   const [draft, setDraft] = useState(view.draft);
-  const creatable = canCreateTask(draft.title, draft.body);
-  const titleCount = fieldCount("title", draft.title);
-  const bodyCount = fieldCount("body", draft.body);
+  const title = useMeasure(draft.title, (text) => measure("title", text));
+  const body = useMeasure(draft.body, (text) => measure("body", text));
+  const creatable = canCreateMeasured(title, body);
+  const titleCount = measuredCount(title);
+  const bodyCount = measuredCount(body);
   const countId = useId();
   const submit = () => {
     if (!creatable) return;
-    onCreate(taskInputOf(draft));
+    onCreate(draft);
   };
   return (
     <aside className="tasks__detail tasks__compose" aria-label={NEW_TASK_WORDS.panel}>
@@ -58,8 +64,8 @@ export function NewTaskForm({ view, onCreate, onCancel }: NewTaskFormProps) {
           onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           autoFocus
         />
-        <span id={`${countId}-title`} className={titleCount.className}>
-          {titleCount.text}
+        <span id={`${countId}-title`} className={titleCount?.className}>
+          {titleCount?.text}
         </span>
       </div>
       <span className="tasks__section">{FIELD_WORDS.brief}</span>
@@ -72,11 +78,11 @@ export function NewTaskForm({ view, onCreate, onCancel }: NewTaskFormProps) {
           value={draft.body}
           onChange={(e) => setDraft({ ...draft, body: e.target.value })}
         />
-        <span id={`${countId}-body`} className={bodyCount.className}>
-          {bodyCount.text}
+        <span id={`${countId}-body`} className={bodyCount?.className}>
+          {bodyCount?.text}
         </span>
       </div>
-      {takesAnEpic(draft) && (
+      {takesAnEpicOn(draft, view.underEpic) && (
         <>
           <span className="tasks__section">{FIELD_WORDS.epic}</span>
           <Dropdown

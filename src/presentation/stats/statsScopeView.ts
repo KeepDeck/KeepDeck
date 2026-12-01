@@ -1,3 +1,4 @@
+import { listed } from "../../domain/listed";
 import { formatShare } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { dimensionKey } from "../../domain/usage/stats/dimensions";
@@ -79,10 +80,11 @@ export function scopeWorkspace(value: string): string | null {
   return value === EVERY ? null : value;
 }
 
-const tabList = (tabs: readonly StatsTab[]) => {
-  const labels = tabs.map((tab) => TAB_SPECS[tab].label);
-  return labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
-};
+const tabList = (tabs: readonly StatsTab[]) =>
+  listed(
+    tabs.map((tab) => TAB_SPECS[tab].label),
+    "and",
+  );
 
 /** Read off the tab table, never hand-listed: a tab that starts narrowing
  * moves sides here by itself. */

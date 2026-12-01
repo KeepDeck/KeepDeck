@@ -130,8 +130,8 @@ jobs:
       - name: Generated code is current
         run: |
           scripts/regen-task-store.sh
-          git status --porcelain -- crates/keepdeck-tasks/src/schema.rs src/ipc/generated
-          test -z "$(git status --porcelain -- crates/keepdeck-tasks/src/schema.rs src/ipc/generated)"
+          git status --porcelain -- crates/tasks/impl/src/infrastructure/store/schema.rs src/ipc/generated
+          test -z "$(git status --porcelain -- crates/tasks/impl/src/infrastructure/store/schema.rs src/ipc/generated)"
 
   actionlint:
     runs-on: ubuntu-latest

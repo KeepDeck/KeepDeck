@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageCall } from "@keepdeck/plugin-api";
 import type { UsageCallBatch } from "../domain/usage/history/capture";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckActions, type DeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import type { AcceptedBinding } from "./sessionBinding";
@@ -31,17 +32,19 @@ describe("usage call book", () => {
   const setup = () => {
     const store = createDeckStore();
     deck = createDeckActions(store);
-    deck.createWorkspace({
-      id: "ws-1",
-      instance: createWorkspaceInstance(),
-      name: "Deck",
-      cwd: "/repo",
-      worktreeBaseDir: null,
-      panes: [
-        { id: "pane-1", agentType: "claude", name: "lead", session: { id: "s-1", boundAt: BOUND_AT } },
-        { id: "pane-2", agentType: "codex" },
-      ],
-    });
+    deck.createWorkspace(
+      seatOnRoot({
+        id: "ws-1",
+        instance: createWorkspaceInstance(),
+        name: "Deck",
+        cwd: "/repo",
+        worktreeBaseDir: null,
+        panes: [
+          { id: "pane-1", agentType: "claude", name: "lead", session: { id: "s-1", boundAt: BOUND_AT } },
+          { id: "pane-2", agentType: "codex" },
+        ],
+      }),
+    );
     return createUsageCallBook(
       {
         deck: store,
@@ -89,8 +92,8 @@ describe("usage call book", () => {
           workspaceCwd: "/repo",
           paneId: "pane-1",
           paneName: "lead",
-          // On no team — recorded so, never left for history to infer.
-          team: { kind: "none" },
+          // On the workspace's root team, recorded like any team.
+          team: { kind: "member", id: "root-ws-1", name: "Deck", role: "pane-1" },
         },
         calls: [call("a"), call("b"), call("c")],
       },

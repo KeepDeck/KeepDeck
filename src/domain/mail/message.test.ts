@@ -16,8 +16,7 @@ describe("senderOf", () => {
     });
   });
 
-  it("refuses the host and plugins — neither can receive an answer", () => {
-    expect(senderOf({ kind: "host" })).toBeNull();
+  it("refuses a plugin — it can receive no answer", () => {
     expect(senderOf({ kind: "plugin", pluginId: "voice" })).toBeNull();
   });
 });
@@ -28,7 +27,7 @@ describe("senderAddress", () => {
     workspaceId: "ws-1",
     label: "Claude 3",
     role: "impl-1",
-    team: { id: "team-1", name: "api" },
+    team: { id: "team-1" },
   };
 
   it("answers a teammate with the bare role, which is the only name that is an address", () => {
@@ -37,28 +36,11 @@ describe("senderAddress", () => {
 
   it("answers anyone outside the team with role@<team id> — the form that reaches back, rename or not", () => {
     // Shown the bare role, a receiver on another team answered "lead" and
-    // reached its OWN lead. A reader on no team is outside every team. The
-    // team half is the id: shown the name, a reply broke on a rename.
+    // reached its OWN lead. A reader the deck no longer holds is outside
+    // every team. The team half is the id: shown the name, a reply broke on
+    // a rename.
     expect(senderAddress(onApi, "team-2")).toBe("impl-1@team-1");
     expect(senderAddress(onApi, null)).toBe("impl-1@team-1");
-  });
-
-  it("keeps a role stamped without its team bare — there is no team to qualify it by", () => {
-    expect(
-      senderAddress(
-        { paneId: "pane-1", workspaceId: "ws-1", label: "Claude 3", role: "impl-1" },
-        "team-2",
-      ),
-    ).toBe("impl-1");
-  });
-
-  it("falls back to the title for a sender on no team", () => {
-    // Not to `paneId`, though that one always resolves: `pane-N` is a slot a
-    // later pane inherits, so a stale id reaches the wrong agent in silence
-    // while a stale title comes back as a refusal.
-    expect(
-      senderAddress({ paneId: "pane-1", workspaceId: "ws-1", label: "Claude 3" }, "team-1"),
-    ).toBe("Claude 3");
   });
 });
 
@@ -80,7 +62,7 @@ describe("senderName", () => {
       workspaceId: "ws-1",
       label: "Claude 3",
       role: "lead",
-      team: { id: "team-1", name: "api" },
+      team: { id: "team-1" },
     };
     for (const reader of ["team-1", "team-2", null]) {
       expect(senderName(mail({ kind: "pane", pane: sender }), reader)).toBe(

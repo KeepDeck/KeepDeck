@@ -1,51 +1,125 @@
 import { describe, expect, it } from "vitest";
 import { createCommandRegistry, type CommandArgs, type CommandSource, type RawArgs } from "../../domain/commands";
 import type { WriteSource } from "../../domain/lifecycle";
-import { WORKER_STEPS } from "../../domain/tasks";
-import { STATUS_ARG, registerTaskCommands } from "./taskCommands";
-import { createTasksService } from "./tasksService";
-import { NO_PANE, fakeStore, from, teamedWorkspaces } from "./testSupport";
-import { booleanOf, listOf, numberOf, recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
+import { configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
+import type { Asker } from "../../ipc/generated/shell/Asker";
+import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
+import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
+import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { Op } from "../../ipc/generated/tasks/Op";
+import type { Row } from "../../ipc/generated/tasks/Row";
+import type { Task } from "../../ipc/generated/tasks/Task";
+import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
+import { WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
+import { savedOf } from "../../presentation/tasks/agentAnswerView";
+import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
+import { notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { STATUS_ARG, registerTaskCommands, type AgentDoors } from "./taskCommands";
+import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
+import { recordOf } from "../../testing/values.test-support";
 
-function setup(forgotten: (source: WriteSource) => boolean = () => false) {
+// The agents' commands over doubles of the boards' doors: what the page
+// does is place the caller, read its arguments, ask the board and lay the
+// answer out. What the board decides is its own crate's to test, and the
+// whole path the host's transcripts'.
+
+const more = { comments: 0, history: 0, briefVersions: 0 };
+const row: Row = {
+  id: "task-1",
+  title: "One",
+  status: "todo",
+  priority: "normal",
+  assignee: null,
+  author: "lead",
+  blockedBy: [],
+  labels: [],
+  issuable: true,
+  artifacts: 0,
+  updated: 1,
+  more,
+};
+const task: Task = {
+  uid: "uid-1",
+  id: "task-1",
+  teamId: "team-1",
+  kind: "task",
+  title: "One",
+  body: "",
+  bodyV: 1,
+  briefs: [],
+  status: "todo",
+  priority: "normal",
+  assignee: "impl-1",
+  author: "lead",
+  artifacts: [],
+  labels: [],
+  comments: [],
+  log: [],
+  created: 1,
+  updated: 1,
+};
+const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "applied" }>> = {}): Asked => ({
+  kind: "applied",
+  rev: 3,
+  storeRev: 9,
+  unsaved: null,
+  retrying: true,
+  tasks: tasks.map((one) => ({ task: one, changed: ["status"], heldBy: "impl-1" })),
+  notCarried: [],
+  ...extra,
+});
+
+interface Calls {
+  reads: { source: WriteSource; asker: Asker; team: string | null; read: AgentRead }[];
+  finds: TaskSearch[];
+  findTeams: (string | null)[];
+  intents: { source: WriteSource; asker: Asker; roster: string[]; op: Op }[];
+}
+
+function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<never>; intent?: (op: Op) => Asked } = {}) {
   const workspaces = teamedWorkspaces();
-  const store = fakeStore();
-  const tasks = createTasksService({ workspaces: () => workspaces, store: store.port, now: () => 42 });
+  const calls: Calls = { reads: [], finds: [], findTeams: [], intents: [] };
+  const doors: AgentDoors = {
+    read: async (source, asker, team, read) => {
+      calls.reads.push({ source, asker, team, read });
+      const answer = await (answers.read ?? (() => ({ kind: "list", tasks: [row] }) as AgentAnswer))(read);
+      return { life: 1, version: 4, rev: 7, answer };
+    },
+    find: async (_source, _asker, team, search) => {
+      calls.finds.push(search);
+      calls.findTeams.push(team);
+      return { life: 1, version: 4, rev: 7, answer: [{ ...row, matched: { kind: "comment", n: 2 }, snippet: "…" }] };
+    },
+    intent: async (source, asker, roster, op) => {
+      calls.intents.push({ source, asker, roster, op });
+      return (answers.intent ?? (() => applied()))(op);
+    },
+  };
   const registry = createCommandRegistry();
-  const dispose = registerTaskCommands(registry, { tasks, workspaces: () => workspaces, forgotten });
+  const dispose = registerTaskCommands(registry, { workspaces: () => workspaces, doors });
   const run = async (id: string, args: CommandArgs, source: CommandSource) => {
     const result = await registry.execute(id, args, source);
     if (!result.ok) throw new Error(result.error.message);
     return recordOf(result.value, "command result");
   };
-  // What a transport may hand over — an MCP client can send any JSON.
   const refused = async (id: string, args: RawArgs, source: CommandSource) => {
     const result = await registry.execute(id, args, source);
     if (result.ok) throw new Error(`expected a refusal, got ${JSON.stringify(result.value)}`);
     return result.error.message;
   };
-  return { registry, tasks, store, run, refused, dispose };
+  return { registry, calls, run, refused, dispose, workspaces };
 }
 
 const LEAD = from("pane-1");
 const IMPL1 = from("pane-2");
-const IMPL2 = from("pane-3");
-const OTHER_LEAD = from("pane-5");
-const LONER = from("pane-7");
+/** The lead of ws-1's root team. */
+const ROOT_LEAD = from("pane-7");
 
 describe("task.update's status words", () => {
-  it("name every step the domain gives an assignee, read off the same table", () => {
+  it("name every step the board gives an assignee, read off the same table", () => {
     for (const [from, to] of WORKER_STEPS) expect(STATUS_ARG).toContain(`${from} → ${to}`);
     expect(STATUS_ARG).toContain("review → done");
-  });
-});
-
-describe("task commands — the lifecycle's fence", () => {
-  it("takes nothing from a pane the lifecycle is closing, and is open to the rest", async () => {
-    const { refused, run } = setup((source) => source.pane === "pane-2");
-    expect(await refused("task.create", { title: "late" }, IMPL1)).toContain("being closed");
-    expect(await refused("task.list", { status: "todo" }, IMPL1)).toContain("being closed");
-    expect(await run("task.create", { title: "fine" }, LEAD)).toMatchObject({ id: expect.any(String) });
   });
 });
 
@@ -69,428 +143,181 @@ describe("task commands", () => {
     expect(registry.list()).toEqual([]);
   });
 
-  it("refuses a caller it cannot place: no pane at all, or a pane on no team", async () => {
-    const { refused } = setup();
+  it("asks nothing for a caller it cannot place, nor for a call it cannot read", async () => {
+    const { refused, calls } = setup();
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
-    expect(await refused("task.create", { title: "x" }, LONER)).toContain("on no team");
-    expect(await refused("task.list", { status: "todo" }, LONER)).toContain("on no team");
+    expect(await refused("task.list", { status: "todo", team: "nowhere" }, LEAD)).toContain('no team "nowhere"');
+    expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
+    expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("neither a rev nor a time");
+    expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
+    expect(await refused("task.transfer", { id: "task-1", to: "nobody" }, LEAD)).toContain('no team "nobody"');
+    expect(calls).toEqual({ reads: [], finds: [], findTeams: [], intents: [] });
   });
 
-  it("the lead creates an assigned task and is told the board tells nobody", async () => {
-    const { run } = setup();
-    const created = await run("task.create", { title: "Draft the skill", assignee: "impl-1", priority: "high" }, LEAD);
-    expect(created).toMatchObject({ id: "task-1", teamId: "team-1", status: "todo", priority: "high", assignee: "impl-1" });
-    expect(created.note).toContain("tells nobody");
-    expect(created.note).toContain("mail.send");
-    expect(created.note).toContain("task-1");
-    const pooled = await run("task.create", { title: "Anyone" }, LEAD);
-    expect(pooled.note).toContain("pool");
+  it("asks the board of the team a read names — the caller's own when it names none — and leaves whose it may read to the board", async () => {
+    const { run, calls } = setup();
+    await run("task.list", { status: "todo" }, LEAD);
+    await run("task.list", { status: "todo", team: "web" }, LEAD);
+    await run("task.search", { query: "x", team: "web" }, LEAD);
+    await run("task.list", { status: "todo" }, ROOT_LEAD);
+    expect(calls.reads.map((one) => one.team)).toEqual([null, "team-2", null]);
+    expect(calls.findTeams).toEqual(["team-2"]);
   });
 
-  it("a working role's refusals come back as sentences naming the lead", async () => {
-    const { refused, run } = setup();
-    expect(await refused("task.create", { title: "x", assignee: "impl-2" }, IMPL1)).toContain("lead's to set");
-    await run("task.create", { title: "Theirs", assignee: "impl-2" }, LEAD);
-    expect(await refused("task.update", { id: "task-1", status: "in-progress" }, IMPL1)).toContain("that task is impl-2's");
-    await run("task.update", { id: "task-1", status: "in-progress" }, IMPL2);
-    await run("task.update", { id: "task-1", status: "review" }, IMPL2);
-    expect(await refused("task.update", { id: "task-1", status: "done" }, IMPL2)).toContain("is lead's");
-  });
-
-  it("duplicates a task as a fresh one, and says what a working role's copy could not carry", async () => {
-    const { run } = setup();
-    await run("task.create", { title: "Original", priority: "high", labels: "ui" }, LEAD);
-    const copy = await run("task.duplicate", { id: "task-1" }, LEAD);
-    expect(copy).toMatchObject({ id: "task-2", copiedFrom: "task-1", status: "todo", priority: "high" });
-    const mine = await run("task.duplicate", { id: "task-1" }, IMPL1);
-    expect(mine.note).toContain("not carried over: priority (high)");
-    expect(mine.note).toContain("labels");
-    const original = await run("task.get", { id: "task-1" }, LEAD);
-    // Its log says so — the log is task.history's.
-    expect(JSON.stringify(await run("task.history", { id: "task-1" }, LEAD))).toContain("copiedTo");
-    // The link, both ways, by key — and no uid: agents address keys only.
-    expect(original.task).toMatchObject({ copiedFrom: null, copies: ["task-2", "task-3"] });
-    const read = (await run("task.get", { id: "task-2" }, LEAD)).task;
-    expect(read).toMatchObject({ copiedFrom: "task-1", copies: [], blockedBy: [], title: "Original" });
-    expect(read).not.toHaveProperty("uid");
-    // Where the copy went is said as it is: a parked source's copy is parked.
-    await run("task.update", { id: "task-1", status: "backlog" }, LEAD);
-    const parked = await run("task.duplicate", { id: "task-1" }, LEAD);
-    expect(parked.note).toContain("parked in the team's backlog");
-    expect(parked.note).not.toContain("pool");
-  });
-
-  it("transfers a task to another team by name, the lead's to do, and says to tell them", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "Hand over", assignee: "impl-1" }, LEAD);
-    expect(await refused("task.transfer", { id: "task-1", to: "web" }, IMPL1)).toContain("handing a task to another team is lead's");
-    const moved = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
-    expect(moved).toMatchObject({ id: "task-1", team: "web" });
-    expect(moved.note).toContain("tell its lead with mail.send");
-    // Who held it is named too: it loses the task without a word from the board.
-    expect(moved.note).toContain("impl-1, who held it");
-    // Off this team's board now: the lead reads only its own.
-    expect(await refused("task.get", { id: "task-1" }, LEAD)).toContain("another team's board");
-    expect(await refused("task.transfer", { id: "task-1", to: "nowhere" }, LEAD)).toBeTruthy();
-  });
-
-  it("refuses a title past its cap in words an agent can act on", async () => {
-    const { run, refused } = setup();
-    const long = "x".repeat(134);
-    const said = "title is 134 characters — at most 120; shorten it by 14";
-    expect(await refused("task.create", { title: long }, LEAD)).toBe(said);
-    await run("task.create", { title: "Short" }, LEAD);
-    expect(await refused("task.update", { id: "task-1", title: long }, LEAD)).toBe(said);
-    // Spaces at the ends are never kept, so they never count.
-    const padded = `  ${"y".repeat(120)}   `;
-    const made = await run("task.create", { title: padded }, LEAD);
-    const kept = await run("task.get", { id: stringOf(made.id, "task id") }, LEAD);
-    expect(kept.task).toMatchObject({ title: "y".repeat(120) });
-  });
-
-  it("creates into the backlog when asked — never issuable there — and refuses any other start", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "Idea", status: "backlog" }, IMPL1);
-    const listed = recordsOf((await run("task.list", { status: "backlog" }, LEAD)).tasks, "tasks");
-    expect(listed.map((t) => [stringOf(t.id, "task id"), booleanOf(t.issuable, "issuable")])).toEqual([["task-1", false]]);
-    expect(await refused("task.create", { title: "x", status: "done" }, LEAD)).toContain("created in todo or backlog");
-    expect(await refused("task.list", { status: "parked" }, LEAD)).toContain("backlog, todo");
-  });
-
-  it("an illegal move teaches the ladder: the refusal says where the task can go from here", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "Already shipped", assignee: "impl-1" }, LEAD);
-    expect(await refused("task.update", { id: "task-1", status: "done" }, LEAD)).toBe(
-      "a task cannot go from todo to done — from todo it can go to backlog, in-progress, blocked, review, cancelled",
-    );
-    await run("task.update", { id: "task-1", status: "in-progress" }, IMPL1);
-    await run("task.update", { id: "task-1", status: "review" }, IMPL1);
-    // Requeueing is the lead's: the worker hears whose move it is.
-    expect(await refused("task.update", { id: "task-1", status: "todo" }, IMPL1)).toContain("that move is lead's");
-    // Its own task withdrawn from review is the worker's.
-    expect((await run("task.update", { id: "task-1", status: "in-progress" }, IMPL1)).status).toBe("in-progress");
-    await run("task.update", { id: "task-1", status: "review" }, IMPL1);
-    await run("task.update", { id: "task-1", status: "done" }, LEAD);
-    expect(await refused("task.update", { id: "task-1", status: "in-progress" }, LEAD)).toBe(
-      "a task cannot go from done to in-progress — from done it can go to backlog, todo",
-    );
-  });
-
-  it("a board is its team's: naming another team, or reading its task, is refused", async () => {
-    const { refused, run } = setup();
-    expect(await refused("task.list", { team: "web", status: "todo" }, LEAD)).toContain('you stand on "api", not "web"');
-    expect(await refused("task.list", { team: "nope", status: "todo" }, LEAD)).toContain('no team "nope"');
-    await run("task.create", { title: "web's" }, OTHER_LEAD);
-    expect(await refused("task.get", { id: "task-1" }, LEAD)).toContain("another team's board");
-    expect(await refused("task.comment", { id: "task-1", body: "hi" }, LEAD)).toContain("another team's board");
-    // The same team by name is fine — it is the caller's own.
-    expect(await run("task.list", { team: "api", status: "todo" }, LEAD)).toMatchObject({ count: 0 });
-  });
-
-  it("list names the statuses it wants — closed work only when named — and rows carry no body or thread", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "a", assignee: "impl-1", body: "secret brief" }, LEAD);
-    await run("task.create", { title: "b" }, LEAD);
-    await run("task.create", { title: "c" }, LEAD);
-    await run("task.update", { id: "task-1", status: "in-progress" }, IMPL1);
-    await run("task.update", { id: "task-3", status: "cancelled" }, LEAD);
-    expect(await refused("task.list", {}, LEAD)).toContain('missing required argument "status"');
-    expect(await refused("task.list", { status: " , " }, LEAD)).toContain("name the statuses you want");
-    expect(await refused("task.list", { status: "todo,later" }, LEAD)).toContain('not "later"');
-    const open = await run("task.list", { status: "todo,in-progress" }, LEAD);
-    expect(open.count).toBe(2);
-    expect(JSON.stringify(open)).not.toContain("secret brief");
-    expect(recordsOf(open.tasks, "tasks").map((t) => `${stringOf(t.id, "task id")}:${booleanOf(t.issuable, "issuable")}`)).toEqual(["task-1:false", "task-2:true"]);
-    expect((await run("task.list", { status: "cancelled" }, LEAD)).count).toBe(1);
-    expect((await run("task.list", { status: "todo,in-progress", assignee: "pool" }, LEAD)).count).toBe(1);
-    expect((await run("task.list", { status: "todo,in-progress", assignee: "impl-2" }, LEAD)).count).toBe(0);
-    expect((await run("task.list", { status: "todo", priority: "high" }, LEAD)).count).toBe(0);
-  });
-
-  it("every row and every task says what it left for another call — counts only", async () => {
-    const { run } = setup();
-    await run("task.create", { title: "a", assignee: "impl-1" }, LEAD);
-    await run("task.comment", { id: "task-1", body: "one" }, IMPL1);
-    await run("task.update", { id: "task-1", body: "v2" }, LEAD);
-    const [row] = recordsOf((await run("task.list", { status: "todo" }, LEAD)).tasks, "tasks");
-    expect(recordOf(row, "row").more).toEqual({ comments: 1, history: 1, briefVersions: 1 });
-    const got = recordOf((await run("task.get", { id: "task-1" }, LEAD)).task, "task");
-    expect(got.more).toEqual({ comments: 1, history: 1, briefVersions: 1 });
-    // The log and earlier briefs are history's, never the task's.
-    expect(got).not.toHaveProperty("log");
-    expect(got).not.toHaveProperty("briefs");
-  });
-
-  it("get carries the task as it stands — a closed one without its thread — with its blockers' statuses and what it unblocks", async () => {
-    const { run } = setup();
-    await run("task.create", { title: "first", body: "the brief" }, LEAD);
-    await run("task.create", { title: "second", blockedBy: "task-1" }, LEAD);
-    await run("task.comment", { id: "task-1", body: "on it" }, IMPL1);
-    const got = recordOf((await run("task.get", { id: "task-1" }, IMPL1)).task, "task");
-    expect(got).toMatchObject({ id: "task-1", body: "the brief", unblocks: ["task-2"], issuable: true });
-    expect(got.comments).toEqual([{ n: 1, at: 42, from: "impl-1", body: "on it" }]);
-    const second = recordOf((await run("task.get", { id: "task-2" }, IMPL1)).task, "task");
-    expect(second).toMatchObject({ blockers: [{ id: "task-1", status: "todo" }], issuable: false });
-    // Closed: the thread is history's, counted.
-    await run("task.update", { id: "task-1", status: "cancelled" }, LEAD);
-    const closed = recordOf((await run("task.get", { id: "task-1" }, IMPL1)).task, "task");
-    expect(closed).not.toHaveProperty("comments");
-    expect(closed.more).toMatchObject({ comments: 1 });
-  });
-
-  it("every answer carries the board's rev, and every answer about one task its more — writes and reads alike", async () => {
-    const { run } = setup();
-    const shaped = (answer: Record<string, unknown>, aboutOne: boolean) => {
-      expect(typeof answer.rev).toBe("number");
-      if (aboutOne) expect(answer.more).toMatchObject({ comments: expect.any(Number), history: expect.any(Number), briefVersions: expect.any(Number) });
-    };
-    shaped(await run("task.create", { title: "a" }, LEAD), true);
-    shaped(await run("task.comment", { id: "task-1", body: "x" }, LEAD), true);
-    shaped(await run("task.update", { id: "task-1", priority: "high" }, LEAD), true);
-    shaped(await run("task.duplicate", { id: "task-1" }, LEAD), true);
-    for (const kind of ["log", "comments", "briefs"]) shaped(await run("task.history", { id: "task-1", kind }, LEAD), true);
-    shaped(await run("task.transfer", { id: "task-2", to: "web" }, LEAD), true);
-    shaped(await run("task.get", { id: "task-1" }, LEAD), false);
-    shaped(await run("task.list", { status: "todo" }, LEAD), false);
-    shaped(await run("task.search", { query: "a" }, LEAD), false);
-    shaped(await run("task.since", { since: "0" }, LEAD), false);
-    shaped(await run("task.brief", {}, LEAD), false);
-  });
-
-  it("history gives a task's log, comments or earlier briefs, the log filtered by field", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "a", assignee: "impl-1", body: "first" }, LEAD);
-    await run("task.update", { id: "task-1", body: "second", priority: "high" }, LEAD);
-    await run("task.comment", { id: "task-1", body: "noted" }, IMPL1);
-    const log = recordsOf((await run("task.history", { id: "task-1" }, IMPL1)).log, "log");
-    expect(log.map((e) => stringOf(e.field, "log field"))).toEqual(["priority", "body"]);
-    expect(listOf((await run("task.history", { id: "task-1", field: "body" }, IMPL1)).log, "log")).toHaveLength(1);
-    expect(await run("task.history", { id: "task-1", kind: "briefs" }, IMPL1)).toEqual({
-      id: "task-1",
-      current: 2,
-      briefs: [{ v: 1, body: "first" }],
-      more: { comments: 1, history: 2, briefVersions: 1 },
-      rev: 3,
+  it("asks as the caller its pane is: its workspace, team and pane, its seat, and its team's roster", async () => {
+    const { run, calls } = setup();
+    await run("task.comment", { id: "task-1", body: "hi" }, IMPL1);
+    expect(calls.intents[0]).toMatchObject({
+      source: { workspace: "ws-1", team: "team-1", pane: "pane-2" },
+      asker: { kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" },
+      roster: ["lead", "impl-1", "impl-2"],
+      op: { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "hi" }] },
     });
-    expect(recordsOf((await run("task.history", { id: "task-1", kind: "comments" }, IMPL1)).comments, "comments").map((c) => stringOf(c.body, "comment body"))).toEqual(["noted"]);
-    expect(await refused("task.history", { id: "task-1", kind: "everything" }, IMPL1)).toContain("kind must be");
   });
+});
 
-  it("search finds a task by its words, closed work included, within the caller's team and filters", async () => {
-    const { run } = setup();
-    await run("task.create", { title: "Move the board to SQLite" }, LEAD);
-    await run("task.create", { title: "Other" }, LEAD);
-    await run("task.comment", { id: "task-2", body: "we chose sqlite for it" }, LEAD);
-    await run("task.update", { id: "task-2", status: "cancelled" }, LEAD);
-    await run("task.create", { title: "web sqlite work" }, OTHER_LEAD);
-    const found = await run("task.search", { query: "sqlite" }, LEAD);
-    expect(recordsOf(found.hits, "hits").map((h) => [stringOf(h.id, "hit id"), stringOf(h.matched, "hit field")])).toEqual([
-      ["task-1", "brief"],
-      ["task-2", "comment 1"],
-    ]);
-    expect((await run("task.search", { query: "sqlite", status: "todo" }, LEAD)).count).toBe(1);
-    // Better matches of another team never crowd the caller's own out.
-    for (let i = 0; i < 90; i += 1) await run("task.create", { title: `web zinc ${i}` }, OTHER_LEAD);
-    await run("task.create", { title: "our zinc" }, LEAD);
-    const ours = await run("task.search", { query: "zinc", limit: 5 }, LEAD);
-    expect(recordsOf(ours.hits, "hits").map((h) => stringOf(h.title, "hit title"))).toEqual(["our zinc"]);
-  });
-
-  it("since names what changed after a rev — or from a time — and every answer carries the rev to ask next", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "a" }, LEAD);
-    await run("task.create", { title: "b" }, LEAD);
-    const { rev } = await run("task.list", { status: "todo" }, LEAD);
-    expect(typeof rev).toBe("number");
-    await run("task.comment", { id: "task-2", body: "moved on" }, LEAD);
-    const since = await run("task.since", { since: String(rev) }, LEAD);
-    expect(recordsOf(since.tasks, "tasks").map((t) => stringOf(t.id, "task id"))).toEqual(["task-2"]);
-    expect(since.rev).toBe(numberOf(rev, "rev") + 1);
-    expect(listOf((await run("task.since", { since: "1970-01-01T00:00:00Z" }, LEAD)).tasks, "tasks")).toHaveLength(2);
-    expect(await refused("task.since", { since: "yesterday-ish" }, LEAD)).toContain("neither a rev nor a time");
-  });
-
-  it("since says what changed after each mark: the comments gained, the fields moved, a task new since", async () => {
-    const { run } = setup();
-    await run("task.create", { title: "a" }, LEAD);
-    const before = numberOf((await run("task.list", { status: "todo" }, LEAD)).rev, "rev");
-    await run("task.comment", { id: "task-1", body: "one" }, LEAD);
-    const between = numberOf((await run("task.list", { status: "todo" }, LEAD)).rev, "rev");
-    await run("task.comment", { id: "task-1", body: "two" }, LEAD);
-    await run("task.update", { id: "task-1", priority: "high" }, LEAD);
-    const changed = (mark: number) => run("task.since", { since: String(mark) }, LEAD).then((a) => recordsOf(a.tasks, "tasks")[0]?.changed);
-    expect(await changed(before - 1)).toEqual({ new: true, comments: 2, fields: ["priority"] });
-    expect(await changed(before)).toEqual({ new: false, comments: 2, fields: ["priority"] });
-    expect(await changed(between)).toEqual({ new: false, comments: 1, fields: ["priority"] });
-  });
-
-  it("brief is the board at a glance for whoever hands out work — and refuses a working role", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "a", assignee: "impl-1" }, LEAD);
-    await run("task.create", { title: "b", assignee: "impl-2" }, LEAD);
-    await run("task.update", { id: "task-2", status: "in-progress" }, IMPL2);
-    await run("task.update", { id: "task-2", status: "review" }, IMPL2);
-    const brief = await run("task.brief", {}, LEAD);
-    expect(brief.board).toEqual({ backlog: 0, todo: 1, "in-progress": 0, blocked: 0, review: 1 });
-    expect(recordsOf(brief.waitingOnYou, "waiting tasks").map((t) => stringOf(t.id, "task id"))).toEqual(["task-2"]);
-    expect(typeof brief.rev).toBe("number");
-    expect(await refused("task.brief", {}, IMPL1)).toContain("for whoever hands out work");
-  });
-
-  it("update applies several fields at once and names what changed; ids are checked by shape", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "a", assignee: "impl-1" }, LEAD);
-    const changed = await run(
-      "task.update",
-      { id: "task-1", assignee: "impl-2", priority: "low", title: "renamed", artifacts: "kd-tasks, kd-tasks-ui" },
+describe("the writes", () => {
+  it("make a task as the call names it, a fresh uid each, and answer with the store's rev", async () => {
+    const { run, calls } = setup();
+    const answer = await run(
+      "task.create",
+      { title: " Ship it ", assignee: "impl-1", priority: "high", blockedBy: "task-2, task-3", labels: "docs", status: "backlog", kind: "epic", parent: "none" },
       LEAD,
     );
-    expect(changed).toEqual({
-      id: "task-1",
-      changed: ["assignee", "priority", "title", "artifacts"],
-      status: "todo",
-      assignee: "impl-2",
-      priority: "low",
-      saved: true,
-      more: { comments: 0, history: 4, briefVersions: 0 },
-      rev: 2,
+    // No team named: the board makes it on the caller's own.
+    expect(calls.intents[0]?.op).toEqual({
+      kind: "create",
+      task: { title: "Ship it", assignee: "impl-1", priority: "high", blockedBy: ["task-2", "task-3"], labels: ["docs"], status: "backlog", kind: "epic" },
+      uid: expect.any(String),
     });
-    expect((await run("task.update", { id: "task-1", assignee: "pool" }, LEAD)).assignee).toBeNull();
-    expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
-    expect(await refused("task.update", { id: "pane-1", status: "in-progress" }, LEAD)).toContain("not a task id");
-    expect(await refused("task.update", { id: "task-9", status: "in-progress" }, LEAD)).toContain("no such task");
-    expect(await refused("task.update", { id: "task-1", status: "later" }, LEAD)).toContain("status must be");
-    expect(await refused("task.create", { title: "x", priority: "urgent" }, LEAD)).toContain("priority must be");
+    expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) });
+    await run("task.create", { title: "Again", team: "web" }, LEAD);
+    expect(calls.intents[1]?.op).toMatchObject({ task: { teamId: "team-2" } });
+    // One on the root team asks as well: whether it may is the board's to say.
+    await run("task.create", { title: "Mine" }, ROOT_LEAD);
+    expect(calls.intents[2]?.op).toMatchObject({ kind: "create", task: { title: "Mine" } });
+    const [first, again] = calls.intents.map(({ op }) => (op.kind === "create" ? op.uid : null));
+    expect(again).not.toBe(first);
   });
 
-  it("labels: set at creation and by update, listed on rows, and a list narrows to one", async () => {
-    const { run, refused } = setup();
-    await run("task.create", { title: "Copy pass", assignee: "impl-1", labels: "Copy Edit, ui" }, LEAD);
-    await run("task.create", { title: "Other" }, LEAD);
-    const listed = recordsOf((await run("task.list", { status: "todo", label: "copy edit" }, LEAD)).tasks, "tasks");
-    expect(listed.map((t) => [t.id, t.labels])).toEqual([["task-1", ["copy-edit", "ui"]]]);
-    // The assignee files its own task; the change is named.
-    const updated = await run("task.update", { id: "task-1", labels: "ui" }, IMPL1);
-    expect(updated.changed).toEqual(["labels"]);
-    expect(await refused("task.update", { id: "task-2", labels: "ui" }, IMPL1)).toContain("its labels are");
-    expect(await refused("task.update", { id: "task-1", labels: "a/b" }, LEAD)).toContain("is not a label");
+  it("copy a task, say what it left behind, and hand one over by the target's name", async () => {
+    const left = [{ field: "priority", was: "high" }] as const;
+    const { run, calls } = setup({ intent: (op) => (op.kind === "duplicate" ? applied([task], { notCarried: [...left] }) : applied()) });
+    const copied = await run("task.duplicate", { id: "task-1" }, LEAD);
+    expect(calls.intents[0]?.op).toEqual({ kind: "duplicate", id: "task-1", uid: expect.any(String) });
+    expect(copied).toMatchObject({ copiedFrom: "task-1", rev: 9, note: copiedNote("task-1", false, left) });
+    const handed = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
+    expect(calls.intents[1]?.op).toEqual({ kind: "transfer", id: "task-1", teams: { from: { id: "team-1", name: "api" }, to: { id: "team-2", name: "web" } } });
+    // Who runs the receiving team's board, read off that team's seats, at
+    // the address the mail's grammar shows it by: the team's id.
+    expect(handed).toMatchObject({ team: "web", note: handedNote("web", "task-1", "impl-1", ["lead@team-2"]) });
   });
 
-  it("refuses labels sent as an array — never drops them — and names a filter that is no label", async () => {
-    const { refused } = setup();
-    expect(await refused("task.create", { title: "Copy pass", labels: ["ui"] }, LEAD)).toContain('"labels" must be a string');
-    expect(await refused("task.list", { status: "todo", label: "--" }, LEAD)).toContain('"--" is not a label');
+  it("name who runs the receiving team's board off that team's own seats, not the sender's", async () => {
+    // web's head holds a role of the user's own that runs nothing; the
+    // sender's own head runs its board. The note is web's.
+    const shipped = teamRoles();
+    const head = headAddress();
+    const boss: TeamRole = { id: "boss", pseudonym: head, label: "Boss", summary: "heads it", charter: ["You HEAD it."], repeatable: false, standing: "leads", grants: [] };
+    configureRoleCatalog([...shipped, boss], head);
+    try {
+      const { run, workspaces } = setup({ intent: () => applied() });
+      const [ws] = workspaces;
+      workspaces[0] = { ...ws, panes: ws.panes.map((one) => (one.id === "pane-5" ? { ...one, team: { ...one.team, roleId: "boss" } } : one)) };
+      const handed = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
+      expect(handed).toMatchObject({ note: handedNote("web", "task-1", "impl-1", []) });
+    } finally {
+      configureRoleCatalog(shipped, head);
+    }
   });
 
-  it("tells the agent when its change is held but not on disk", async () => {
-    const { run, store } = setup();
-    const landed = await run("task.create", { title: "a" }, LEAD);
-    expect(landed.saved).toBe(true);
-    expect(landed.note).not.toContain("NOT saved");
-    store.failNextWrite("disk full");
-    const held = await run("task.update", { id: "task-1", priority: "high" }, LEAD);
-    expect(held.saved).toBe(false);
-    expect(held.note).toContain("NOT saved to disk yet (disk full)");
+  it("change a task as the call names each field, and name what the board says changed", async () => {
+    const { run, calls } = setup();
+    const answer = await run(
+      "task.update",
+      { id: "task-1", status: "done", parent: "task-6", labels: "", assignee: "pool", priority: "low", title: "T", body: "B", blockedBy: "task-2", artifacts: "a" },
+      LEAD,
+    );
+    expect(calls.intents[0]?.op).toEqual({
+      kind: "change",
+      id: "task-1",
+      changes: [
+        { kind: "assign", assignee: null },
+        { kind: "priority", to: "low" },
+        { kind: "title", to: "T" },
+        { kind: "body", to: "B" },
+        { kind: "blockedBy", to: ["task-2"] },
+        { kind: "artifacts", to: ["a"] },
+        { kind: "labels", to: [] },
+        { kind: "parent", to: "task-6" },
+        { kind: "status", to: "done" },
+      ],
+    });
+    expect(answer).toMatchObject({ changed: ["status"], rev: 9 });
   });
 
-  it("promises no delivery anywhere in what an agent reads", async () => {
-    const { registry, run } = setup();
-    const words = JSON.stringify(registry.list()) + JSON.stringify(await run("task.create", { title: "x", assignee: "impl-1" }, LEAD));
-    for (const promise of ["will reach", "next turn", "turn boundary", "wakes", "delivered to"]) {
-      expect(words).not.toContain(promise);
+  it("say why an intent was not applied, in the board's words", async () => {
+    const refusal = { kind: "blank", field: "title" } as const;
+    expect(await setup({ intent: () => ({ kind: "refused", refusal }) }).refused("task.create", { title: "x" }, LEAD)).toBe(refusalWords(refusal));
+    expect(await setup({ intent: () => ({ kind: "unanswered" }) }).refused("task.comment", { id: "task-1", body: "x" }, LEAD)).toBe(
+      notAppliedWords({ kind: "unanswered" }),
+    );
+  });
+
+  it("say a write not saved yet, and whether the board goes on trying", async () => {
+    for (const retrying of [true, false]) {
+      const unsaved = { code: "busy" } as const;
+      const answer = await setup({ intent: () => applied([task], { unsaved, retrying }) }).run("task.comment", { id: "task-1", body: "x" }, LEAD);
+      expect(answer).toMatchObject({ saved: false, note: savedOf(unsaved, retrying).unsaved.trim() });
     }
   });
 });
 
-describe("task commands — epics", () => {
-  async function family() {
-    const kit = setup();
-    await kit.run("task.create", { title: "Epics", kind: "epic" }, IMPL1);
-    await kit.run("task.create", { title: "Schema", parent: "task-1" }, IMPL1);
-    await kit.run("task.create", { title: "Rules", parent: "task-1", assignee: "impl-2" }, LEAD);
-    await kit.run("task.create", { title: "Loose" }, LEAD);
-    return kit;
-  }
+describe("the reads", () => {
+  it("list the statuses named, held to the call's filters as the board takes them", async () => {
+    const { run, calls } = setup();
+    const answer = await run("task.list", { status: "todo,review", assignee: "pool", priority: "high", label: "Docs", kind: "task", parent: "none" }, LEAD);
+    expect(calls.reads[0]?.read).toEqual({
+      kind: "list",
+      filters: { statuses: ["todo", "review"], assignee: { kind: "pool" }, priority: "high", label: "Docs", kind: "task", parent: { kind: "no-epic" } },
+    });
+    expect(answer).toMatchObject({ count: 1, rev: 7 });
+    await run("task.list", { status: "done", assignee: "impl-1", parent: "task-6" }, LEAD);
+    expect(calls.reads[1]?.read).toMatchObject({ filters: { assignee: { kind: "role", value: "impl-1" }, parent: { kind: "epic", value: "task-6" } } });
+  });
 
-  it("a member makes an epic and work under it; rows say which is an epic, its progress, and a task's epic", async () => {
-    const { run } = await family();
-    const listed = recordsOf((await run("task.list", { status: "todo" }, LEAD)).tasks, "tasks");
-    expect(listed.map((t) => [t.id, t.kind, t.parent, t.progress])).toEqual([
-      ["task-1", "epic", undefined, { done: 0, open: 2, cancelled: 0 }],
-      ["task-2", undefined, "task-1", undefined],
-      ["task-3", undefined, "task-1", undefined],
-      ["task-4", undefined, undefined, undefined],
+  it("search by the words given, twenty at most unless told, any status unless named", async () => {
+    const { run, calls } = setup();
+    const answer = await run("task.search", { query: "quartz" }, LEAD);
+    expect(calls.finds[0]).toMatchObject({ query: "quartz", limit: 20, filters: { statuses: null } });
+    expect(answer).toMatchObject({ count: 1, rev: 7 });
+    await run("task.search", { query: "quartz", limit: 3, status: "done" }, LEAD);
+    expect(calls.finds[1]).toMatchObject({ limit: 3, filters: { statuses: ["done"] } });
+  });
+
+  it("read a task, its past one kind at a time, what changed since a mark, and the brief", async () => {
+    const { run, calls } = setup({ read: (read) => ({ kind: "since", tasks: [] }) as AgentAnswer & { kind: typeof read.kind } });
+    await run("task.since", { since: "12" }, LEAD);
+    await run("task.since", { since: "2026-10-06T10:00:00Z" }, LEAD);
+    expect(calls.reads.map((one) => one.read)).toEqual([
+      { kind: "since", mark: { kind: "rev", value: 12 } },
+      { kind: "since", mark: { kind: "at", value: Date.parse("2026-10-06T10:00:00Z") } },
     ]);
-    // A row of work under no epic carries nothing it does not have.
-    expect(Object.keys(listed[3])).not.toContain("parent");
-    expect(Object.keys(listed[3])).not.toContain("kind");
+    const past = setup({ read: () => ({ kind: "history", past: { kind: "log", id: "task-1", log: [], more } }) });
+    expect(await past.run("task.history", { id: "task-1", field: "status" }, LEAD)).toEqual({ id: "task-1", log: [], more, rev: 7 });
+    await past.run("task.history", { id: "task-1", kind: "comments" }, LEAD);
+    expect(past.calls.reads.map((one) => one.read)).toEqual([
+      { kind: "history", id: "task-1", past: { kind: "log", field: "status" } },
+      { kind: "history", id: "task-1", past: { kind: "comments" } },
+    ]);
+    const brief = setup({ read: () => ({ kind: "brief", brief: { board: { todo: 1 }, waitingOnYou: [row] } }) });
+    expect(await brief.run("task.brief", {}, LEAD)).toMatchObject({ board: { todo: 1 }, rev: 7 });
   });
 
-  it("a list narrows to epics, to one epic's tasks, or to the tasks under none", async () => {
-    const { run } = await family();
-    const ids = async (args: Record<string, string>) =>
-      recordsOf((await run("task.list", { status: "todo", ...args }, LEAD)).tasks, "tasks").map((t) => stringOf(t.id, "task id"));
-    expect(await ids({ kind: "epic" })).toEqual(["task-1"]);
-    expect(await ids({ parent: "task-1" })).toEqual(["task-2", "task-3"]);
-    expect(await ids({ parent: "none" })).toEqual(["task-1", "task-4"]);
-  });
-
-  it("get reads an epic with its progress and none of its tasks — those come by status from list; a task with its epic", async () => {
-    const { run } = await family();
-    const epic = recordOf((await run("task.get", { id: "task-1" }, LEAD)).task, "task");
-    expect(epic).toMatchObject({ kind: "epic", parent: null, progress: { done: 0, open: 2, cancelled: 0 } });
-    expect(epic).not.toHaveProperty("tasks");
-    expect(epic).not.toHaveProperty("moreTasks");
-    const todo = recordsOf((await run("task.list", { status: "todo", parent: "task-1" }, LEAD)).tasks, "tasks");
-    expect(todo.map((t) => t.id)).toEqual(["task-2", "task-3"]);
-    const work = recordOf((await run("task.get", { id: "task-2" }, LEAD)).task, "task");
-    expect(work).toMatchObject({ kind: "task", parent: { id: "task-1", title: "Epics" } });
-    expect(work).not.toHaveProperty("progress");
-  });
-
-  it("list and get count an epic's tasks in every status: done done, every other open status open, cancelled aside", async () => {
-    const { run } = setup();
-    await run("task.create", { title: "Epic", kind: "epic" }, LEAD);
-    const walk = { done: ["in-progress", "review", "done"], "in-progress": ["in-progress"], review: ["in-progress", "review"], blocked: ["blocked"], cancelled: ["cancelled"] };
-    for (const steps of Object.values(walk)) {
-      const made = await run("task.create", { title: "Step", parent: "task-1", assignee: "lead" }, LEAD);
-      for (const status of steps) await run("task.update", { id: stringOf(made.id, "task id"), status }, LEAD);
-    }
-    const expected = { done: 1, open: 3, cancelled: 1 };
-    const rows = recordsOf((await run("task.list", { status: "todo,in-progress,review,blocked,done,cancelled" }, LEAD)).tasks, "tasks");
-    expect(rows.find((row) => row.id === "task-1")?.progress).toStrictEqual(expected);
-    // Work carries no progress, whatever its status.
-    expect(rows.filter((row) => row.id !== "task-1").every((row) => !("progress" in row))).toBe(true);
-    expect(recordOf((await run("task.get", { id: "task-1" }, LEAD)).task, "task").progress).toStrictEqual(expected);
-  });
-
-  it("update moves a task between epics for whoever hands out work, names it changed, and refuses a working role", async () => {
-    const { run, refused } = await family();
-    await run("task.create", { title: "Other", kind: "epic" }, LEAD);
-    const moved = await run("task.update", { id: "task-4", parent: "task-5" }, LEAD);
-    expect(moved.changed).toEqual(["parent"]);
-    const out = await run("task.update", { id: "task-2", parent: "none" }, LEAD);
-    expect(out.changed).toEqual(["parent"]);
-    expect(recordOf((await run("task.get", { id: "task-2" }, LEAD)).task, "task").parent).toBeNull();
-    expect(await refused("task.update", { id: "task-3", parent: "none" }, IMPL2)).toContain("parent is lead's to set");
-  });
-
-  it("refuses a kind that is no kind, an epic under an epic, and closing an epic with open work — naming it", async () => {
-    const { run, refused } = await family();
-    expect(await refused("task.create", { title: "x", kind: "story" }, LEAD)).toBe('kind must be task or epic, not "story"');
-    // "none" reads as no epic in every command.
-    const loose = await run("task.create", { title: "Loose too", parent: "none" }, LEAD);
-    expect(recordOf((await run("task.get", { id: stringOf(loose.id, "task id") }, LEAD)).task, "task").parent).toBeNull();
-    expect(await refused("task.create", { title: "x", kind: "epic", parent: "task-1" }, LEAD)).toContain("one level");
-    expect(await refused("task.update", { id: "task-1", status: "cancelled" }, LEAD)).toBe(
-      "this epic still has open work — task-2 (to do), task-3 (to do); close or move them first (task.list parent=<epic> lists them all)",
-    );
-    await run("task.update", { id: "task-2", status: "cancelled" }, LEAD);
-    await run("task.update", { id: "task-3", status: "cancelled" }, LEAD);
-    expect((await run("task.update", { id: "task-1", status: "cancelled" }, LEAD)).status).toBe("cancelled");
-  });
-
-  it("tells agents the epic rules in the words they read", () => {
-    expect(STATUS_ARG).toContain("An epic is done or cancelled only once every task under it is closed");
+  it("say why a read was not answered, in the board's words", async () => {
+    const off = setup({ read: () => Promise.reject({ kind: "board", refusal: { kind: "off" } }) });
+    expect(await off.refused("task.list", { status: "todo" }, LEAD)).toBe(TASKS_OFF_WORDS);
+    const unknown = setup({ read: () => Promise.reject({ kind: "read", refusal: { kind: "unknown-task", id: "task-99" } }) });
+    expect(await unknown.refused("task.get", { id: "task-99" }, LEAD)).toBe("no such task: task-99");
   });
 });

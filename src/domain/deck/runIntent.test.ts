@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import { agentReach, paneRunIntent, type PaneProcess, type PaneRunEnv } from "./runIntent";
 import type { Pane } from "./panes";
 
+/** A workspace with its root team, in a directory that stands. */
+const ROOT = { teams: [{ id: "team-r", name: "root", location: { kind: "attached" as const, cwd: "/repo" } }] };
+/** An agent on ROOT's team. */
 const pane = (over: Partial<Pane> = {}): Pane => ({
   id: "pane-1",
   agentType: "claude",
+  team: { roleId: null, teamId: "team-r", role: "lead" },
   ...over,
 });
 
@@ -37,7 +41,7 @@ const creating = {
     },
   ],
 };
-const member = { team: { teamId: "team-1", role: "lead" } };
+const member = { team: { roleId: null, teamId: "team-1", role: "lead" } };
 
 /**
  * The machine's phase is part of the decision (integration row B10): a pane
@@ -47,25 +51,25 @@ const member = { team: { teamId: "team-1", role: "lead" } };
 describe("paneRunIntent — the lifecycle's phase", () => {
   it("holds a pane the machine is taking down, suspending, restarting or has suspended", () => {
     for (const phase of ["leaving", "suspending", "restarting", "suspended"] as const) {
-      expect(paneRunIntent({}, pane(), env({ phase })).kind, phase).toBe("hold");
-      expect(paneRunIntent({}, pane({ idle: waking }), env({ phase, startOwed: true })).kind, phase).toBe("hold");
+      expect(paneRunIntent(ROOT,pane(), env({ phase })).kind, phase).toBe("hold");
+      expect(paneRunIntent(ROOT,pane({ idle: waking }), env({ phase, startOwed: true })).kind, phase).toBe("hold");
     }
   });
 
   it("runs a live pane as before, and one the snapshot does not name yet", () => {
-    expect(paneRunIntent({}, pane(), env({ phase: "live" }))).toEqual({ kind: "run", resume: null });
-    expect(paneRunIntent({}, pane(), env({ phase: null }))).toEqual({ kind: "run", resume: null });
+    expect(paneRunIntent(ROOT,pane(), env({ phase: "live" }))).toEqual({ kind: "run", resume: null });
+    expect(paneRunIntent(ROOT,pane(), env({ phase: null }))).toEqual({ kind: "run", resume: null });
   });
 });
 
 describe("paneRunIntent — a process belongs here", () => {
   it("runs a pane with no marker: the deck's record says it is up", () => {
-    expect(paneRunIntent({},pane(), env())).toEqual({ kind: "run", resume: null });
+    expect(paneRunIntent(ROOT,pane(), env())).toEqual({ kind: "run", resume: null });
   });
 
   it("resumes the recorded session, carrying WHO asked", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: waking, session: { id: "s-1", boundAt: "2026-07-26" } }),
         env(),
       ),
@@ -76,7 +80,7 @@ describe("paneRunIntent — a process belongs here", () => {
   });
 
   it("starts fresh when nothing is bound — never guesses by directory", () => {
-    expect(paneRunIntent({},pane({ idle: waking }), env())).toEqual({
+    expect(paneRunIntent(ROOT,pane({ idle: waking }), env())).toEqual({
       kind: "run",
       resume: null,
     });
@@ -84,7 +88,7 @@ describe("paneRunIntent — a process belongs here", () => {
 
   it("never resumes a remote pane locally, even with a binding clinging to it", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({
           idle: waking,
           location: { kind: "remote", endpoint: "wss://vps" },
@@ -114,7 +118,7 @@ describe("paneRunIntent — reasons to stay down", () => {
 
   it("holds when no plugin provides the agent, naming it", () => {
     expect(
-      paneRunIntent({},pane({ idle: waking }), env({ agentAvailable: false })),
+      paneRunIntent(ROOT,pane({ idle: waking }), env({ agentAvailable: false })),
     ).toEqual({
       kind: "hold",
       reason: { kind: "agent-unavailable", agent: "claude" },
@@ -123,14 +127,14 @@ describe("paneRunIntent — reasons to stay down", () => {
 
   it("carries a suspend marker WHOLE, so a failed wake can restore it", () => {
     const idle = { reason: "suspended", at: "2026-07-26T10:00:00.000Z" } as const;
-    expect(paneRunIntent({},pane({ idle }), env())).toEqual({
+    expect(paneRunIntent(ROOT,pane({ idle }), env())).toEqual({
       kind: "hold",
       reason: { kind: "stopped", by: idle },
     });
   });
 
   it("holds a parked pane the same way, by its own marker", () => {
-    expect(paneRunIntent({},pane({ idle: { reason: "parked" } }), env())).toEqual({
+    expect(paneRunIntent(ROOT,pane({ idle: { reason: "parked" } }), env())).toEqual({
       kind: "hold",
       reason: { kind: "stopped", by: { reason: "parked" } },
     });
@@ -138,7 +142,7 @@ describe("paneRunIntent — reasons to stay down", () => {
 
   it("holds a rising pane whose directory is gone, naming the directory", () => {
     expect(
-      paneRunIntent({},pane({ idle: waking }), env({ missingDir: "/gone" })),
+      paneRunIntent(ROOT,pane({ idle: waking }), env({ missingDir: "/gone" })),
     ).toEqual({
       kind: "hold",
       reason: { kind: "worktree-missing", dir: "/gone" },
@@ -149,7 +153,7 @@ describe("paneRunIntent — reasons to stay down", () => {
 describe("paneRunIntent — lazy revive", () => {
   it("holds a restored pane whose workspace nobody has opened", () => {
     expect(
-      paneRunIntent({},pane({ idle: waking }), env({ workspaceActive: false })),
+      paneRunIntent(ROOT,pane({ idle: waking }), env({ workspaceActive: false })),
     ).toEqual({ kind: "hold", reason: { kind: "workspace-inactive" } });
   });
 
@@ -157,7 +161,7 @@ describe("paneRunIntent — lazy revive", () => {
     // A pane minted moments before the user switched away carries no marker,
     // and is as unopened as any other. Gating on the restore marker left it
     // free to start an agent in a workspace nobody is looking at.
-    expect(paneRunIntent({},pane(), env({ workspaceActive: false }))).toEqual({
+    expect(paneRunIntent(ROOT,pane(), env({ workspaceActive: false }))).toEqual({
       kind: "hold",
       reason: { kind: "workspace-inactive" },
     });
@@ -169,7 +173,7 @@ describe("paneRunIntent — lazy revive", () => {
     // exemption off the marker alone stranded the pane in that gap: no
     // durable stamp, no process, and a command that reported success.
     expect(
-      paneRunIntent({},pane(), env({ workspaceActive: false, startOwed: true })),
+      paneRunIntent(ROOT,pane(), env({ workspaceActive: false, startOwed: true })),
     ).toEqual({ kind: "run", resume: null });
   });
 
@@ -178,7 +182,7 @@ describe("paneRunIntent — lazy revive", () => {
     // one back. Neither sets a `manual` origin, so this rung — not the one
     // above — is what a resume reaching an off-screen pane depends on.
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: { reason: "waking", origin: "restore" } }),
         env({ workspaceActive: false, startOwed: true }),
       ),
@@ -187,7 +191,7 @@ describe("paneRunIntent — lazy revive", () => {
 
   it("runs a pane asked for BY NAME off screen — the request must reach it", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: { reason: "waking", origin: "manual" } }),
         env({ workspaceActive: false }),
       ),
@@ -196,7 +200,7 @@ describe("paneRunIntent — lazy revive", () => {
 
   it("still refuses a manual wake whose directory is gone", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: { reason: "waking", origin: "manual" } }),
         env({ workspaceActive: false, missingDir: "/gone" }),
       ),
@@ -210,7 +214,7 @@ describe("paneRunIntent — lazy revive", () => {
 describe("paneRunIntent — the launch policy", () => {
   it("parks a restored pane that has not started yet", () => {
     expect(
-      paneRunIntent({},pane({ idle: waking }), env({ parkOnLaunch: true })),
+      paneRunIntent(ROOT,pane({ idle: waking }), env({ parkOnLaunch: true })),
     ).toEqual({
       kind: "hold",
       reason: { kind: "stopped", by: { reason: "parked" } },
@@ -222,7 +226,7 @@ describe("paneRunIntent — the launch policy", () => {
     // started", and a pane in an unopened workspace has been exactly that
     // since the app booted, however long ago the policy was turned on.
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: waking }),
         env({ parkOnLaunch: true, workspaceActive: false }),
       ),
@@ -234,7 +238,7 @@ describe("paneRunIntent — the launch policy", () => {
 
   it("does NOT hold a wake the user asked for by name", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: { reason: "waking", origin: "manual" } }),
         env({ parkOnLaunch: true }),
       ),
@@ -242,7 +246,7 @@ describe("paneRunIntent — the launch policy", () => {
   });
 
   it("leaves a RUNNING pane alone — a preference must not kill a live agent", () => {
-    expect(paneRunIntent({},pane(), env({ parkOnLaunch: true }))).toEqual({
+    expect(paneRunIntent(ROOT,pane(), env({ parkOnLaunch: true }))).toEqual({
       kind: "run",
       resume: null,
     });
@@ -250,7 +254,7 @@ describe("paneRunIntent — the launch policy", () => {
 
   it("outranks a gone directory: a pane that is not starting is not relocating", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: waking }),
         env({ parkOnLaunch: true, missingDir: "/gone" }),
       ),
@@ -262,7 +266,7 @@ describe("paneRunIntent — the launch policy", () => {
 
   it("keeps a suspend stamp rather than overwriting it with the policy's", () => {
     const idle = { reason: "suspended", at: "2026-07-26T10:00:00.000Z" } as const;
-    expect(paneRunIntent({},pane({ idle }), env({ parkOnLaunch: true }))).toEqual({
+    expect(paneRunIntent(ROOT,pane({ idle }), env({ parkOnLaunch: true }))).toEqual({
       kind: "hold",
       reason: { kind: "stopped", by: idle },
     });
@@ -282,7 +286,7 @@ describe("paneRunIntent — precedence", () => {
 
   it("an absent agent outranks a stopped marker, matching the card ladder", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: { reason: "suspended", at: "2026-07-26T10:00:00.000Z" } }),
         env({ agentAvailable: false }),
       ),
@@ -294,7 +298,7 @@ describe("paneRunIntent — precedence", () => {
 
   it("a stopped pane is not asked whether its directory is still there", () => {
     expect(
-      paneRunIntent({},
+      paneRunIntent(ROOT,
         pane({ idle: { reason: "parked" } }),
         env({ missingDir: "/gone" }),
       ),
@@ -320,7 +324,7 @@ describe("paneRunIntent — an archived workspace runs nothing", () => {
     ["a missing directory", { missingDir: "/gone" }, pane({ idle: waking })],
     ["a missing agent", { agentAvailable: false }, pane()],
   ] as const)("holds against %s", (_name, over, subject) => {
-    expect(paneRunIntent({}, subject, archived(over))).toEqual(ARCHIVED);
+    expect(paneRunIntent(ROOT,subject, archived(over))).toEqual(ARCHIVED);
   });
 
   it("holds a member of a team still creating its directory", () => {
@@ -329,7 +333,7 @@ describe("paneRunIntent — an archived workspace runs nothing", () => {
 });
 
 describe("agentReach — would its agent read something sent now", () => {
-  const run = paneRunIntent({}, pane(), env());
+  const run = paneRunIntent(ROOT,pane(), env());
   const reach = (process: PaneProcess, planFailed = false) => agentReach(run, process, planFailed);
 
   it("reads a live process as running, and one coming up as starting", () => {
@@ -347,10 +351,10 @@ describe("agentReach — would its agent read something sent now", () => {
 
   it("reads a pane held by a decision or a fault as down, whatever its process says", () => {
     // A suspended team's member: the case that started this (task-557).
-    const suspended = paneRunIntent({}, pane({ idle: { reason: "suspended", at: "2026-11-02" } }), env());
-    const parked = paneRunIntent({}, pane({ idle: { reason: "parked" } }), env());
-    const unavailable = paneRunIntent({}, pane(), env({ agentAvailable: false }));
-    const gone = paneRunIntent({}, pane({ idle: waking }), env({ missingDir: "/gone" }));
+    const suspended = paneRunIntent(ROOT,pane({ idle: { reason: "suspended", at: "2026-11-02" } }), env());
+    const parked = paneRunIntent(ROOT,pane({ idle: { reason: "parked" } }), env());
+    const unavailable = paneRunIntent(ROOT,pane(), env({ agentAvailable: false }));
+    const gone = paneRunIntent(ROOT,pane({ idle: waking }), env({ missingDir: "/gone" }));
     for (const process of ["none", "live"] as PaneProcess[]) {
       expect(agentReach(suspended, process, false), process).toEqual({ kind: "down", why: "suspended" });
       expect(agentReach(parked, process, false), process).toEqual({ kind: "down", why: "parked" });
@@ -371,7 +375,7 @@ describe("agentReach — would its agent read something sent now", () => {
   });
 
   it("reads a pane off screen as down only when it has no process — one running there keeps running", () => {
-    const offScreen = paneRunIntent({}, pane(), env({ workspaceActive: false }));
+    const offScreen = paneRunIntent(ROOT,pane(), env({ workspaceActive: false }));
     expect(agentReach(offScreen, "none", false)).toEqual({ kind: "down", why: "workspace-closed" });
     expect(agentReach(offScreen, "live", false)).toEqual({ kind: "running" });
     expect(agentReach(offScreen, "exited", false)).toEqual({ kind: "down", why: "exited" });
@@ -379,7 +383,7 @@ describe("agentReach — would its agent read something sent now", () => {
 });
 
 describe("agentReach — an archived workspace", () => {
-  const archivedHold = paneRunIntent({}, pane(), env({ workspaceArchived: true }));
+  const archivedHold = paneRunIntent(ROOT,pane(), env({ workspaceArchived: true }));
 
   it.each(["none", "starting", "live", "exited", "failed"] as const)(
     "is down whatever its process is doing (%s) — mail now would never be read",

@@ -83,7 +83,7 @@ function between(reach: AgentReach | null): boolean {
  * nothing of it is running, and both acts already refuse it in its own
  * words. */
 function unsettled(ws: Workspace, teamId: string, facts: Pick<TeamActFacts, "reach">): boolean {
-  if (findTeam(ws, teamId)?.location?.kind === "provisioning") return false;
+  if (findTeam(ws, teamId)?.location.kind === "provisioning") return false;
   return membersOf(ws, teamId).some((pane) => between(facts.reach(pane.id)));
 }
 

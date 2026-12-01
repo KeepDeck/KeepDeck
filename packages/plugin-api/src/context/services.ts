@@ -252,7 +252,7 @@ export interface PluginFs {
  * the surgery side of session portability (fork/relocate), and the layouts a
  * plugin builds for its CLI. Every call is containment-checked host-side
  * against those roots, on both ends of a copy or a move. */
-/** How a copy may differ from its source (API 60). */
+/** How a copy may differ from its source. */
 export interface FsCopyOptions {
   /** `[from, to]` pairs replaced everywhere in the copy, in order — the
    * source read as UTF-8 text, refused when it is not. What a moved store
@@ -267,7 +267,7 @@ export interface PluginFsWrite {
    * declared prefixes. An existing `dst` is overwritten (surgery may retry).
    * `options` arrived in API 60. */
   copyFile(src: string, dst: string, options?: FsCopyOptions): Promise<void>;
-  /** Remove a file, or a directory with everything under it (API 60), then
+  /** Remove a file, or a directory with everything under it, then
    * every parent folder that left EMPTY, up to the declared prefix. A
    * symlink goes as a link, never followed; a path already gone is not an
    * error; a declared prefix itself is never removed. */
@@ -277,13 +277,13 @@ export interface PluginFsWrite {
   /** Append one newline-terminated line — a single O_APPEND write. The line
    * itself must not contain a newline. */
   appendLine(path: string, line: string): Promise<void>;
-  /** Move a file or a directory (API 71) — how a layout built aside is
+  /** Move a file or a directory — how a layout built aside is
    * published whole. An existing `dst` is replaced: renamed aside, then
    * removed once the move landed, and put back if it did not. Missing `dst`
    * parents are created; a symlink moves as a link. Both ends must sit
    * inside the plugin's write roots, neither may be one. */
   move(src: string, dst: string): Promise<void>;
-  /** Copy a directory tree to `dst`, which must not exist yet (API 74) — how
+  /** Copy a directory tree to `dst`, which must not exist yet — how
    * a plugin builds its CLI's layout from the staged skills
    * (`SpawnSkillsInput.dir`) with every file beside each SKILL.md, binary or
    * not. `src` is a staged skills view — read while the host neither
@@ -343,7 +343,7 @@ export interface FsReadFileOptions {
    * the two sides' arithmetic drift apart. Resume from a boundary you framed
    * yourself (the end of a line, of a record) and this never arises. */
   offset?: number;
-  /** Read a zstd-compressed file as the text it holds (API 78): `size`,
+  /** Read a zstd-compressed file as the text it holds: `size`,
    * `offset` and the window then count its decompressed bytes, so it walks
    * like a plain file. A file that is not zstd reads as it is. The session
    * reader asks for it, since an agent may compress the store it keeps

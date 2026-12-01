@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonl, type AgentUsage, type JsonlRequest, type SessionTailDialect, type TailWatch } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
 import { createPaneAttribution } from "./paneAttribution";
@@ -94,14 +95,16 @@ describe("the session-file tail lane", () => {
   const mount = (told: { dialect?: SessionTailDialect<JsonlRequest, unknown>; locate?: (id: string) => Promise<string | null>; session?: string } = {}) => {
     const store = createDeckStore();
     const deck = createDeckActions(store);
-    deck.createWorkspace({
-      id: "ws-1",
-      instance: createWorkspaceInstance(),
-      name: "ws",
-      cwd: "/repo",
-      worktreeBaseDir: null,
-      panes: [{ id: "pane-1", agentType: "codex", ...(told.session ? { session: { id: told.session, boundAt: "2026-11-25T00:00:00Z" } } : {}) }],
-    });
+    deck.createWorkspace(
+      seatOnRoot({
+        id: "ws-1",
+        instance: createWorkspaceInstance(),
+        name: "ws",
+        cwd: "/repo",
+        worktreeBaseDir: null,
+        panes: [{ id: "pane-1", agentType: "codex", ...(told.session ? { session: { id: told.session, boundAt: "2026-11-25T00:00:00Z" } } : {}) }],
+      }),
+    );
     const attribution = createPaneAttribution({
       workspaces: () => store.getSnapshot().workspaces,
       reports: () => true,

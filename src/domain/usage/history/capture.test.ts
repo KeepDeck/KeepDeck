@@ -12,11 +12,12 @@ const ws: Workspace = {
   teams: [
     { id: "team-1", name: "x", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/x" } },
     { id: "team-2", name: "y", location: { kind: "attached", cwd: "/repo/wt2" } },
+    { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
   ],
   panes: [
-    { id: "p1", agentType: "claude", name: "Named", autoTitle: "ignored", team: { teamId: "team-1", role: "lead" } },
-    { id: "p2", agentType: "codex", autoTitle: "vitest --watch", team: { teamId: "team-2", role: "lead" } },
-    { id: "p3", agentType: "kimi" },
+    { id: "p1", agentType: "claude", name: "Named", autoTitle: "ignored", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "p2", agentType: "codex", autoTitle: "vitest --watch", team: { roleId: null, teamId: "team-2", role: "lead" } },
+    { id: "p3", agentType: "kimi", team: { roleId: null, teamId: "team-r", role: "lead" } },
   ],
 };
 
@@ -48,13 +49,8 @@ describe("usagePlace", () => {
     expect(usagePlace(ws, pane("p3"))).not.toHaveProperty("worktree");
   });
 
-  it("remembers the team by its name at the time and the pane's role — and records a pane on none as such", () => {
+  it("remembers the team by its name at the time and the pane's role — the root team like any other", () => {
     expect(usagePlace(ws, pane("p2")).team).toEqual({ kind: "member", id: "team-2", name: "y", role: "lead" });
-    // No team is recorded, not left out: left out means "booked before
-    // teams were recorded", which history may infer over.
-    expect(usagePlace(ws, pane("p3")).team).toEqual({ kind: "none" });
-    // A membership naming a team the workspace no longer has is no team.
-    const orphan = { ...pane("p3"), team: { teamId: "gone", role: "impl-1" } };
-    expect(usagePlace(ws, orphan).team).toEqual({ kind: "none" });
+    expect(usagePlace(ws, pane("p3")).team).toEqual({ kind: "member", id: "team-r", name: "deck", role: "lead" });
   });
 });

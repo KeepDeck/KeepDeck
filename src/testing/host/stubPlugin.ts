@@ -47,6 +47,9 @@ export const STUB_AGENT = "stub";
 
 /** The stub plugin's own id. */
 export const STUB_PLUGIN_ID = "keepdeck.test-stub";
+/** The command the stub plugin registers, by its entry id: the registry
+ * holds it as `<plugin id>.ping`. */
+export const STUB_COMMAND = "ping";
 
 /** One plan a hook of the stub plugin was asked for, as the page asked it —
  * and whether the folder it is for stood when it was asked. */
@@ -284,6 +287,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     // history reads its store under a read capability, as a CLI's does.
     capabilities: [{ kind: "exec", commands: ["node"] }, ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : [])],
     contributes: {
+      commands: [{ id: STUB_COMMAND, label: "Ping" }],
       agents: [
         {
           id: STUB_AGENT,
@@ -331,6 +335,8 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
   const plugin: KeepDeckPlugin = {
     activate(ctx) {
       control.sessions = ctx.services.sessions;
+      // A command of its own, as a plugin registers one: the person's.
+      ctx.commands.register({ id: STUB_COMMAND, title: "Answer pong", args: [], run: () => "pong" });
       // What this activation says a turn starts with, and whether it speaks
       // of its turns at all: read once, as a plugin's version is.
       const turnStart = control.turnStartWord;

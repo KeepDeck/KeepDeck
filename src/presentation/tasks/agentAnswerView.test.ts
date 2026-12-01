@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import type { Full } from "../../ipc/generated/tasks/Full";
+import type { Hit } from "../../ipc/generated/tasks/Hit";
+import type { Row } from "../../ipc/generated/tasks/Row";
+import type { Since } from "../../ipc/generated/tasks/Since";
+import type { Task } from "../../ipc/generated/tasks/Task";
+import { recordsOf } from "../../testing/values.test-support";
+import { briefAnswer, changedAnswer, copiedAnswer, createdAnswer, fullAnswer, handedAnswer, hitsAnswer, listAnswer, pastAnswer, rowAnswer, savedOf, sinceAnswer } from "./agentAnswerView";
+
+const more = { comments: 0, history: 1, briefVersions: 0 };
+const row: Row = {
+  id: "task-2",
+  title: "Review",
+  status: "todo",
+  priority: "normal",
+  assignee: null,
+  author: "lead",
+  blockedBy: ["task-1"],
+  labels: [],
+  issuable: false,
+  artifacts: 0,
+  updated: 5,
+  more,
+};
+/** Today's row keys, in their order. */
+const ROW_KEYS = ["id", "title", "status", "priority", "assignee", "author", "blockedBy", "labels", "issuable", "artifacts", "updated", "more"];
+
+describe("an agent's answer from what the board's machine answers", () => {
+  it("lays a row out in today's order, an epic's progress and a task's epic only where they are", () => {
+    expect(Object.keys(rowAnswer(row))).toEqual(ROW_KEYS);
+    const epic = { ...row, kind: "epic" as const, progress: { done: 1, open: 1, cancelled: 0 } };
+    expect(Object.keys(rowAnswer(epic))).toEqual(["id", "title", "kind", "progress", ...ROW_KEYS.slice(2)]);
+    expect(Object.keys(rowAnswer({ ...row, kind: "task", parent: "task-3" }))).toEqual(["id", "title", "parent", ...ROW_KEYS.slice(2)]);
+    expect(listAnswer([row])).toEqual({ count: 1, tasks: [rowAnswer(row)] });
+  });
+
+  it("names a copy's source by its key, gone, or nothing, and keeps a task's thread only where the board gave it", () => {
+    const full: Full = {
+      id: "task-4",
+      teamId: "team-1",
+      kind: "task",
+      title: "Copy",
+      body: "",
+      bodyV: 1,
+      status: "todo",
+      priority: "normal",
+      assignee: null,
+      author: "lead",
+      artifacts: [],
+      labels: [],
+      created: 1,
+      updated: 1,
+      parent: null,
+      more,
+      blockedBy: [],
+      issuable: true,
+      blockers: [],
+      unblocks: [],
+      copiedFrom: { kind: "task", id: "task-1" },
+      copies: [],
+    };
+    expect(fullAnswer(full).copiedFrom).toBe("task-1");
+    expect(fullAnswer({ ...full, copiedFrom: { kind: "gone" } }).copiedFrom).toBe("gone");
+    expect(fullAnswer({ ...full, copiedFrom: null }).copiedFrom).toBeNull();
+    expect(fullAnswer(full)).not.toHaveProperty("comments");
+    expect(Object.keys(fullAnswer({ ...full, comments: [] }))).toEqual([
+      "id", "teamId", "kind", "title", "body", "bodyV", "status", "priority", "assignee", "author", "artifacts", "labels", "created", "updated",
+      "parent", "comments", "more", "blockedBy", "issuable", "blockers", "unblocks", "copiedFrom", "copies",
+    ]);
+  });
+
+  it("says a task's past without the kind the board tags it with", () => {
+    const log = [{ at: 1, from: "lead", field: "status" as const, was: "todo", now: "done" }];
+    expect(pastAnswer({ kind: "log", id: "task-1", log, more })).toEqual({ id: "task-1", log, more });
+    expect(pastAnswer({ kind: "briefs", id: "task-1", current: 2, briefs: [{ v: 1, body: "" }], more })).toEqual({ id: "task-1", current: 2, briefs: [{ v: 1, body: "" }], more });
+  });
+
+  it("puts what changed after a row, and where a hit matched in today's words", () => {
+    const since: Since = { ...row, changed: { new: false, comments: 1, fields: ["status"] } };
+    expect(Object.keys(recordsOf(sinceAnswer([since]).tasks, "the rows")[0] ?? {})).toEqual([...ROW_KEYS, "changed"]);
+    const hit = (matched: Hit["matched"]): Hit => ({ ...row, matched, snippet: "…brief…" });
+    const hits = recordsOf(hitsAnswer([hit({ kind: "brief" }), hit({ kind: "comment", n: 3 })]).hits, "the hits");
+    expect(hits.map((one) => one.matched)).toEqual(["brief", "comment 3"]);
+    expect(Object.keys(hits[0] ?? {})).toEqual([...ROW_KEYS, "matched", "snippet"]);
+    expect(briefAnswer({ board: { todo: 1 }, waitingOnYou: [row] })).toEqual({ board: { todo: 1 }, waitingOnYou: [rowAnswer(row)] });
+  });
+
+  it("answers a write with its notes, its counts and the store's rev, and says whether the board tries again", () => {
+    const task: Task = {
+      uid: "uid-1",
+      id: "task-1",
+      teamId: "team-1",
+      kind: "task",
+      title: "One",
+      body: "",
+      bodyV: 1,
+      briefs: [],
+      status: "todo",
+      priority: "normal",
+      assignee: null,
+      author: "lead",
+      artifacts: [],
+      labels: [],
+      comments: [{ n: 1, at: 1, from: "lead", body: "Hi" }],
+      log: [],
+      created: 1,
+      updated: 1,
+    };
+    const saved = savedOf(null, true);
+    expect(createdAnswer(task, null, saved, 7)).toEqual({
+      id: "task-1",
+      teamId: "team-1",
+      status: "todo",
+      priority: "normal",
+      assignee: null,
+      saved: true,
+      note: "in the team's pool — anyone on the team may take it; nobody is told by the board",
+      more: { comments: 1, history: 0, briefVersions: 0 },
+      rev: 7,
+    });
+    expect(copiedAnswer(task, "task-9", [], saved, 7).note).toBe("copied from task-9, in the team's pool");
+    expect(handedAnswer(task, "web", "impl-1", ["lead"], saved, 7).note).toContain(", and impl-1, who held it");
+    const stuck = savedOf({ code: "forgotten" }, false);
+    expect(stuck.saved).toBe(false);
+    expect(changedAnswer(task, ["status"], stuck, 7).note).toBe(
+      "— NOT saved to disk yet (what it was for is closed — nothing more is written for it); the board keeps it in memory, and nothing tries it again",
+    );
+  });
+});

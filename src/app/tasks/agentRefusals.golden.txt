@@ -1,0 +1,959 @@
+## lead: task.create {"title":"Blocker A"}
+{
+  "id": "task-1",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 1
+}
+
+## lead: task.create {"title":"Blocker B","blockedBy":"task-1"}
+{
+  "id": "task-2",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 2
+}
+
+## lead: task.create {"title":"The lead's own","assignee":"lead"}
+{
+  "id": "task-3",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": "lead",
+  "saved": true,
+  "note": "assigned to lead — the board tells nobody; you can tell them with mail.send, naming task-3",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 3
+}
+
+## impl-1: task.update {"id":"task-3","status":"in-progress"}
+refused: that task is lead's — you move only your own; whoever runs this team's board can reassign it
+
+## impl-1: task.update {"id":"task-1","status":"in-progress"}
+{
+  "id": "task-1",
+  "changed": [
+    "status",
+    "assignee"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 4
+}
+
+## impl-1: task.update {"id":"task-1","status":"done"}
+refused: a task cannot go from in-progress to done — from in-progress it can go to blocked, review
+
+## lead: task.update {"id":"task-1","status":"in-progress"}
+{
+  "id": "task-1",
+  "changed": [],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 4
+}
+
+## lead: task.update {"id":"task-2","assignee":"impl-9"}
+refused: no "impl-9" on this team — an assignee is a role address from the team's roster
+
+## impl-1: task.update {"id":"task-2","labels":"mine"}
+refused: that task is in the pool — its labels are set by whoever runs this team's board until somebody holds it
+
+## impl-1: task.update {"id":"task-1","labels":"Mine, Copy Edit"}
+{
+  "id": "task-1",
+  "changed": [
+    "labels"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 3,
+    "briefVersions": 0
+  },
+  "rev": 5
+}
+
+## lead: task.update {"id":"task-1","blockedBy":"task-1"}
+refused: a task cannot block itself
+
+## lead: task.update {"id":"task-1","blockedBy":"task-2"}
+refused: task-2 already waits on this task — that would be a cycle
+
+## lead: task.update {"id":"task-1","blockedBy":"task-99"}
+refused: no such task: task-99
+
+## their lead: task.create {"title":"Theirs"}
+{
+  "id": "task-4",
+  "teamId": "<team-2>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 6
+}
+
+## lead: task.update {"id":"task-2","blockedBy":"task-4"}
+refused: task-4 is on another team's board — a blocker must be on the same board
+
+## lead: task.update {"id":"task-2","artifacts":"art-1,art-2"}
+{
+  "id": "task-2",
+  "changed": [
+    "artifacts"
+  ],
+  "status": "todo",
+  "assignee": null,
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 7
+}
+
+## lead: task.create {"title":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+refused: title is 121 characters — at most 120; shorten it by 1
+
+## lead: task.create {"title":"Too many","labels":"a,b,c,d,e,f"}
+refused: a task carries at most 5 labels — take one off first
+
+## lead: task.create {"title":"Done at once","status":"done"}
+refused: a task is created in todo or backlog, not "done"
+
+## lead: task.create {"title":"Ship it","kind":"epic"}
+{
+  "id": "task-5",
+  "teamId": "<team-1>",
+  "kind": "epic",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 8
+}
+
+## lead: task.create {"title":"Nowhere","parent":"task-99"}
+refused: no task task-99 on this team's board — a task's epic is an epic of its own team (task.list kind=epic lists them)
+
+## lead: task.create {"title":"An epic in an epic","kind":"epic","parent":"task-5"}
+refused: an epic goes under no epic — epics are one level: an epic, and its tasks
+
+## their lead: task.create {"title":"Their epic","kind":"epic"}
+{
+  "id": "task-6",
+  "teamId": "<team-2>",
+  "kind": "epic",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 9
+}
+
+## lead: task.create {"title":"Under theirs","parent":"task-6"}
+refused: task-6 is on another team's board — a task's epic is on its own board
+
+## lead: task.update {"id":"task-2","parent":"task-5"}
+{
+  "id": "task-2",
+  "changed": [
+    "parent"
+  ],
+  "status": "todo",
+  "assignee": null,
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 10
+}
+
+## lead: task.list {"status":"todo,in-progress","parent":"task-5"}
+{
+  "count": 1,
+  "tasks": [
+    {
+      "id": "task-2",
+      "title": "Blocker B",
+      "parent": "task-5",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 2,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 2,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 10
+}
+
+## lead: task.duplicate {"id":"task-5"}
+{
+  "id": "task-7",
+  "copiedFrom": "task-5",
+  "status": "todo",
+  "priority": "normal",
+  "saved": true,
+  "note": "copied from task-5, in the team's pool",
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 11
+}
+
+## lead: task.create {"title":"Closed epic","kind":"epic"}
+{
+  "id": "task-8",
+  "teamId": "<team-1>",
+  "kind": "epic",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 12
+}
+
+## lead: task.update {"id":"task-8","status":"in-progress"}
+{
+  "id": "task-8",
+  "changed": [
+    "status",
+    "assignee"
+  ],
+  "status": "in-progress",
+  "assignee": "lead",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 13
+}
+
+## lead: task.update {"id":"task-8","status":"review"}
+{
+  "id": "task-8",
+  "changed": [
+    "status"
+  ],
+  "status": "review",
+  "assignee": "lead",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 3,
+    "briefVersions": 0
+  },
+  "rev": 14
+}
+
+## lead: task.update {"id":"task-8","status":"done"}
+{
+  "id": "task-8",
+  "changed": [
+    "status"
+  ],
+  "status": "done",
+  "assignee": "lead",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 4,
+    "briefVersions": 0
+  },
+  "rev": 15
+}
+
+## lead: task.create {"title":"Too late","parent":"task-8"}
+refused: the epic task-8 is closed — open work enters no closed epic; reopen task-8 first
+
+## lead: task.update {"id":"task-2","parent":"none"}
+{
+  "id": "task-2",
+  "changed": [
+    "parent"
+  ],
+  "status": "todo",
+  "assignee": null,
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 3,
+    "briefVersions": 0
+  },
+  "rev": 16
+}
+
+## lead: task.transfer {"id":"task-2","to":"two"}
+refused: a task linked by blockers stays on its team — it waits on task-1; unlink first (blockers do not cross teams)
+
+## lead: task.update {"id":"task-1","status":"cancelled"}
+{
+  "id": "task-1",
+  "changed": [
+    "status"
+  ],
+  "status": "cancelled",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 4,
+    "briefVersions": 0
+  },
+  "rev": 17
+}
+
+## lead: task.duplicate {"id":"task-2"}
+{
+  "id": "task-9",
+  "copiedFrom": "task-2",
+  "status": "todo",
+  "priority": "normal",
+  "saved": true,
+  "note": "copied from task-2, in the team's pool",
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 18
+}
+
+## lead: task.list {"status":"todo,in-progress","assignee":"pool"}
+{
+  "count": 4,
+  "tasks": [
+    {
+      "id": "task-2",
+      "title": "Blocker B",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 2,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 4,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-5",
+      "title": "Ship it",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 0,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-7",
+      "title": "Ship it",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 0,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-9",
+      "title": "Blocker B",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 2,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 18
+}
+
+## lead: task.list {"status":"todo,in-progress,cancelled","assignee":"lead"}
+{
+  "count": 1,
+  "tasks": [
+    {
+      "id": "task-3",
+      "title": "The lead's own",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": "lead",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 18
+}
+
+## lead: task.since {"since":"2020-01-01T00:00"}
+{
+  "count": 7,
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Blocker A",
+      "status": "cancelled",
+      "priority": "normal",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "mine"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 4,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "assignee",
+          "status",
+          "labels"
+        ]
+      }
+    },
+    {
+      "id": "task-2",
+      "title": "Blocker B",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 2,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 4,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "artifacts",
+          "parent",
+          "copiedTo"
+        ]
+      }
+    },
+    {
+      "id": "task-3",
+      "title": "The lead's own",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": "lead",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": []
+      }
+    },
+    {
+      "id": "task-5",
+      "title": "Ship it",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 0,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "copiedTo"
+        ]
+      }
+    },
+    {
+      "id": "task-7",
+      "title": "Ship it",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 0,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "copiedFrom"
+        ]
+      }
+    },
+    {
+      "id": "task-8",
+      "title": "Closed epic",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 0,
+        "cancelled": 0
+      },
+      "status": "done",
+      "priority": "normal",
+      "assignee": "lead",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 4,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "assignee",
+          "status"
+        ]
+      }
+    },
+    {
+      "id": "task-9",
+      "title": "Blocker B",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 2,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "copiedFrom"
+        ]
+      }
+    }
+  ],
+  "rev": 18
+}
+
+## lead: task.transfer {"id":"task-1","to":"two"}
+refused: a cancelled task has nothing left to hand over — duplicate it to start the work again elsewhere
+
+## lead: task.transfer {"id":"task-3","to":"Team 1"}
+refused: that task is already on that team's board
+
+## lead: task.transfer {"id":"task-2","to":"two"}
+{
+  "id": "task-2",
+  "team": "two",
+  "saved": true,
+  "note": "on two's board now, unassigned — the board tells nobody; tell lead@<team-2> with mail.send, naming task-2",
+  "more": {
+    "comments": 0,
+    "history": 6,
+    "briefVersions": 0
+  },
+  "rev": 19
+}
+
+## lead: task.create {"title":"Under the epic that goes","parent":"task-5"}
+{
+  "id": "task-10",
+  "teamId": "<team-1>",
+  "parent": "task-5",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 20
+}
+
+## lead: task.transfer {"id":"task-5","to":"two"}
+{
+  "id": "task-5",
+  "team": "two",
+  "saved": true,
+  "note": "on two's board now, unassigned — the board tells nobody; tell lead@<team-2> with mail.send, naming task-5",
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 21
+}
+
+## their lead: task.list {"status":"todo,in-progress"}
+{
+  "count": 5,
+  "tasks": [
+    {
+      "id": "task-2",
+      "title": "Blocker B",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 2,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 6,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-4",
+      "title": "Theirs",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-5",
+      "title": "Ship it",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 1,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 2,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-6",
+      "title": "Their epic",
+      "kind": "epic",
+      "progress": {
+        "done": 0,
+        "open": 0,
+        "cancelled": 0
+      },
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 0,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-10",
+      "title": "Under the epic that goes",
+      "parent": "task-5",
+      "status": "todo",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 21
+}
+
+## lead: task.create {"title":"Hers","assignee":"impl-1","labels":"docs"}
+{
+  "id": "task-11",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": "impl-1",
+  "saved": true,
+  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-11",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 22
+}
+
+## impl-1: task.duplicate {"id":"task-11"}
+{
+  "id": "task-12",
+  "copiedFrom": "task-11",
+  "status": "todo",
+  "priority": "normal",
+  "saved": true,
+  "note": "copied from task-11, in the team's pool; not carried over: labels (docs) — a pool task's are set by whoever runs the team's board",
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 23
+}
+
+## impl-1: task.update {"id":"task-11","status":"in-progress"}
+{
+  "id": "task-11",
+  "changed": [
+    "status"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 2,
+    "briefVersions": 0
+  },
+  "rev": 24
+}
+
+## impl-1: task.update {"id":"task-11","status":"cancelled"}
+refused: that move is for whoever runs this team's board — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along and tell them what you need
+
+## lead: task.update {"id":"task-11","parent":"task-6"}
+refused: task-6 is on another team's board — a task's epic is on its own board

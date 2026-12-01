@@ -66,7 +66,7 @@ import {
   projectGitUnwatch,
   projectGitWatch,
 } from "../ipc/projectGit";
-import { commands as commandRegistry } from "./commandRegistry";
+import type { CommandRegistry } from "../domain/commands";
 import { enabledByPolicy } from "../plugins/host/enabledPolicy";
 import {
   composePluginNotification,
@@ -251,6 +251,9 @@ export function createPluginManager(
   appDownloads: DownloadManager,
   /** How a plugin's own process is launched — see `createPluginSessions`. */
   launches: Omit<PluginSessionsDeps, "open">,
+  /** The command registry the deck's own commands are in: a plugin's are
+   * registered beside them, and run from it. */
+  commandRegistry: CommandRegistry,
   builtinPlugins?: BuiltinPlugins,
 ) {
   const pluginRegistries = createContributionRegistries();

@@ -12,8 +12,7 @@ import type {
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
 import { rejectedResumeNext } from "../../domain/agents";
 import type { Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { createSpawnPluginsFake, installedPlugin } from "./planTestSupport";
+import { createSpawnPluginsFake, installedPlugin, ws } from "./planTestSupport";
 import {
   bindPaneSpawnSpecSession,
   buildForkSpec,
@@ -71,18 +70,6 @@ const adopting: AgentContribution = {
     },
   },
 };
-
-const ws = (panes: Workspace["panes"], teams?: Workspace["teams"]): Workspace[] => [
-  {
-    id: "ws-1",
-    instance: createWorkspaceInstance(),
-    name: "ws",
-    cwd: "/repo",
-    worktreeBaseDir: null,
-    panes,
-    ...(teams && { teams }),
-  },
-];
 
 let seen: Record<string, SpawnPlan>;
 
@@ -146,7 +133,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     register(adopting);
     await mount(
       ws(
-        [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+        [{ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
         [
           {
             id: "team-1",
@@ -174,8 +161,8 @@ describe("the plan builders — live pane, resume, fork", () => {
     await mount(
       ws(
         [
-          { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+          { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+          { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
           { id: "pane-3", agentType: "claude" },
         ],
         [{ id: "team-1", name: "one", location: { kind: "attached", cwd: "/wt/one" } }],
@@ -183,7 +170,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     );
     expect(seen["pane-1"]?.args).toEqual(["--cwd", "/wt/one"]);
     expect(seen["pane-2"]?.args).toEqual(["--cwd", "/wt/one"]);
-    // A pane on no team starts in the workspace root.
+    // A pane on the root team starts in the workspace root.
     expect(seen["pane-3"]?.args).toEqual(["--cwd", "/repo"]);
   });
 

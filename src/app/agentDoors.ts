@@ -107,7 +107,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, landing));
     }
     if (team.cwd === null) return refused("fork", "the team's directory is not there yet");
-    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, { kind: "dir", cwd: team.cwd }, landing));
+    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, landing));
   }
 
   return {
@@ -115,7 +115,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       const ws = findWorkspaceByRef(deck.workspaces(), workspace);
       const team = ws ? findTeam(ws, teamId) : undefined;
       if (!team) return refused(session.mode, WORKSPACE_GONE_MESSAGE);
-      const cwd = team.location?.kind === "attached" ? team.location.cwd : null;
+      const cwd = team.location.kind === "attached" ? team.location.cwd : null;
       return continueOnto(workspace, { teamId, cwd }, session, { role });
     },
 

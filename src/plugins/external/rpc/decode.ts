@@ -1,4 +1,4 @@
-import { fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
+import { COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
 import { isObjectLike } from "../../../domain/json";
 import type {
   AgentPresentation,
@@ -743,11 +743,9 @@ export function isCommandResult(value: unknown): value is CommandResult {
   if (!isObjectLike(value)) return false;
   if (value.ok === true) return true;
   if (value.ok !== false || !isObjectLike(value.error)) return false;
-  return (value.error.code === "unknown-command" || value.error.code === "invalid-args" ||
-    value.error.code === "not-permitted" || value.error.code === "failed") && isString(value.error.message);
+  const { code } = value.error;
+  return COMMAND_ERROR_CODES.some((known) => known === code) && isString(value.error.message);
 }
-
-const COMMAND_ARG_TYPES: readonly CommandArgSpec["type"][] = ["string", "boolean", "number"];
 
 /** One declared argument: a name, a primitive type, whether it is required,
  * and its description. */

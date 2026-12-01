@@ -1,4 +1,4 @@
-import type { AgentRestartMode, ForkTarget } from "../../domain/agents";
+import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
 import type { AgentReach, SpawnConfig, TeamActs, UnheldRemovalRequest, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
@@ -38,10 +38,10 @@ export interface AgentOrchestrator {
    * run decision the funnel makes, met with its process — or null for a pane
    * the deck does not hold. */
   reachOf(paneId: string): AgentReach | null;
-  /** Seat a new agent: on the team it names, the team already working at the
-   * place it asks for, or a new team made there. */
+  /** Seat a new agent on the team it names. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
-  /** Make a team that holds a place and nobody yet — the "+ Team" door. */
+  /** Make a team that holds a place — with its first member, or nobody yet
+   * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
   /** Make a workspace, born empty. */
   createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
@@ -85,12 +85,12 @@ export interface AgentOrchestrator {
   /** Stop offering the occupied choice: the pane stays visible and bound,
    * nothing is erased — the ordinary exit card takes over. */
   dismissOccupied(paneId: string): void;
-  /** Continue a journal session in a new pane: on the team it names, the
-   * team working in the session's folder, or a new team made there. `role`
+  /** Continue a journal session in a new pane on the team it names. `role`
    * is the pane's address on that team. */
   resumeSession(wsId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
-  /** Fork a journal session into a new pane in `target`. */
-  forkSession(wsId: string, record: SessionHandle, target: ForkTarget, opts: ContinueOptions): Promise<IntentOutcome>;
+  /** Fork a journal session into a new pane on the team it names, in that
+   * team's directory. */
+  forkSession(wsId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
   /** Move a pane whose team's folder is gone onto the workspace root's team
    * and start a fresh conversation there; `role` is the person's pick when
    * its own cannot come along. */
@@ -156,35 +156,39 @@ export interface OccupiedNote {
   name: string | null;
 }
 
+/** A new agent for a team that stands: it runs where its team runs. A team
+ * with its first agent is `CreateTeamRequest`'s, the one way to make one. */
 export interface CreatePaneRequest {
   /** Exact workspace lifetime: a request that outlived it reaches nothing. */
   workspace: WorkspaceRef;
   pane: AgentDraft;
-  /** Its role on the team it lands on — honoured or refused, never replaced. */
+  /** Its role on the team — honoured or refused, never replaced. */
   role: string;
-  /** The team to JOIN, by id. Wins over `site`. */
-  team?: string;
-  /** Where the agent asks to run. Absent: the workspace root. */
-  site?: Site;
-  /** The name for a team the request makes; the deck's auto name for none. */
-  teamName?: string;
+  /** The team it joins, by id. */
+  team: string;
 }
 
-/** A team born with its place and nobody on it — the "+ Team" door. */
+/** A team born with its place: with its first member — the team lands with
+ * it seated or not at all — or, from the person's "+ Team" door, nobody on
+ * it yet. */
 export interface CreateTeamRequest {
   workspace: WorkspaceRef;
   /** What the team is called; blank takes the deck's auto name. */
   name: string;
   site: Site;
+  /** The first member, under the role it asks for. */
+  member?: { pane: AgentDraft; role: string };
 }
 
 /** How a continued session lands: its name, mode and role in the new pane,
- * and the team it joins by id — absent, the team working in its folder. */
+ * and the team it joins by id. */
 export interface ContinueOptions {
   name?: string;
   yolo?: boolean;
   role: string;
-  team?: string;
+  /** The team it lands on, by id — the team whose directory the record was
+   * made in, or the one it is forked into. */
+  team: string;
 }
 
 /**

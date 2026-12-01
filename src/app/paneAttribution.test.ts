@@ -16,12 +16,7 @@ import { bindingOrigin, createPaneAttribution } from "./paneAttribution";
  * is the mutable half: which generation is pinned to which process, and that
  * the two lifecycle calls open the door again in the right circumstances.
  */
-const workspaces: Workspace[] = [
-  {
-    ...workspace("ws-1", []),
-    panes: [{ id: "pane-1", agentType: "claude" }, { id: "pane-2", agentType: "claude" }],
-  },
-];
+const workspaces: Workspace[] = [workspace("ws-1", ["pane-1", "pane-2"])];
 
 /** The words the agents in these cases declare for a continued session. */
 const CONTINUED = ["resume", "clear", "compact", "fork"];

@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { TaskStatus } from "../../domain/tasks";
-import { blockerLinkWords, openWorkWords, boardBanner, fieldCount, readOnlyBanner, restoreView, unsavedBanner, personName, priorityMark, statusTone } from "./words";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { publishedFacts } from "./published.test-support";
+import {
+  blockerLinkWords,
+  openWorkWords,
+  measureCount,
+  readOnlyBanner,
+  restoreView,
+  unsavedBanner,
+  priorityMark,
+  priorityOptions,
+  shownName,
+  statusTone,
+} from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("words", () => {
-  it("names the person `you`, marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
-    expect(personName("user")).toBe("you");
-    expect(personName("impl-1")).toBe("impl-1");
+  it("marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
     expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")]).toEqual(["HIGH", null, "LOW"]);
     const statuses: TaskStatus[] = ["in-progress", "review", "blocked", "done", "todo", "cancelled"];
     expect(statuses.map((s) => statusTone(s))).toEqual([
@@ -20,16 +30,26 @@ describe("words", () => {
   });
 });
 
-describe("fieldCount — a capped field's count", () => {
-  it("says what is taken of how much there is, in the domain's measure, and marks it past the cap", () => {
-    expect(fieldCount("title", "")).toEqual({ text: "0/120", className: "tasks__count" });
-    expect(fieldCount("title", "Draft the skill")).toEqual({ text: "15/120", className: "tasks__count" });
-    // As kept: a title's spaces at its ends do not count; a brief's do.
-    expect(fieldCount("title", "  Draft  ").text).toBe("5/120");
-    expect(fieldCount("body", "  Draft  ").text).toBe("9/8192");
-    // Characters, not UTF-16 units: an emoji is one.
-    expect(fieldCount("comment", "👍👍").text).toBe("2/4000");
-    expect(fieldCount("title", "x".repeat(121))).toEqual({ text: "121/120", className: "tasks__count tasks__count--over" });
+describe("the words over what the board publishes", () => {
+  it("count a field as the board measured it, marked past its cap", () => {
+    expect(measureCount({ kept: 15, cap: 120 })).toEqual({ text: "15/120", className: "tasks__count" });
+    expect(measureCount({ kept: 120, cap: 120 })).toEqual({ text: "120/120", className: "tasks__count" });
+    expect(measureCount({ kept: 121, cap: 120 })).toEqual({ text: "121/120", className: "tasks__count tasks__count--over" });
+  });
+
+  it("name the board's person `you`, and anyone else as they are", () => {
+    const { person } = publishedFacts();
+    expect(shownName(person, person)).toBe("you");
+    expect(shownName("impl-1", person)).toBe("impl-1");
+  });
+
+  it("offer the priorities the board has, in its order", () => {
+    const { priorities } = publishedFacts();
+    expect(priorityOptions(priorities)).toEqual([
+      { value: "high", label: "High" },
+      { value: "normal", label: "Normal" },
+      { value: "low", label: "Low" },
+    ]);
   });
 });
 
@@ -75,7 +95,8 @@ describe("restoreView — the way out of an unusable database", () => {
     expect(view.choice).toEqual({ kind: "empty" });
     expect(view.label).toBe("Start a new task database");
     expect(view.confirm).toBe("Start new");
-    expect(view.message).toContain("Boards still in their files move into it");
+    expect(view.message).toContain("Every board open in this session is written into it");
+    expect(view.message).not.toContain("files");
     expect(view.message).toContain("any other board is not in it");
     expect(present(restoreView({ kind: "missing", backups: [] }, 0), "the restore view").message).toMatch(/^The task database is missing\. There is no backup/);
   });
@@ -91,11 +112,5 @@ describe("the board's banners — a disk lagging, a board that cannot be written
     expect(readOnlyBanner("the task database is damaged: page 3")).toBe(
       "The board is read-only — the task database is damaged: page 3. Nothing can be changed until this is resolved.",
     );
-  });
-
-  it("shows the read-only reason before any lag, and nothing when the board is fine", () => {
-    expect(boardBanner({ unsaved: "disk full", readOnly: "damaged" })).toBe(readOnlyBanner("damaged"));
-    expect(boardBanner({ unsaved: "disk full", readOnly: null })).toBe(unsavedBanner("disk full"));
-    expect(boardBanner({ unsaved: null, readOnly: null })).toBeNull();
   });
 });

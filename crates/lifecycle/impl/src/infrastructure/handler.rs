@@ -3,8 +3,8 @@
 //! its outcome, a panic included, comes back to the machine as an event of
 //! its own attempt, because the framework recovers nothing.
 
-use super::door::Waiters;
 use super::journal::DiskJournal;
+use super::requester::PendingReplies;
 use crate::domain::doors::Doors;
 use crate::domain::machine::{Clean, Effect, Event, Warning};
 use keepdeck_fsm_runtime::{supervised, Effects, Events};
@@ -30,12 +30,12 @@ fn words(warning: &Warning) -> String {
 pub struct Handler {
     doors: Arc<dyn Doors>,
     journal: DiskJournal,
-    waiters: Waiters,
+    pending: PendingReplies,
 }
 
 impl Handler {
-    pub fn new(doors: Arc<dyn Doors>, journal: DiskJournal, waiters: Waiters) -> Handler {
-        Handler { doors, journal, waiters }
+    pub fn new(doors: Arc<dyn Doors>, journal: DiskJournal, pending: PendingReplies) -> Handler {
+        Handler { doors, journal, pending }
     }
 }
 
@@ -68,7 +68,10 @@ async fn bounded<T>(limit: Option<Duration>, work: impl std::future::Future<Outp
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
-            Effect::Answer { ask, answer } => self.waiters.deliver(ask, answer),
+            Effect::Answer { ask, answer } => {
+                // Nobody waiting is no error: the caller stopped waiting.
+                self.pending.complete(ask, answer);
+            }
             Effect::WriteJournal { op, attempt, entry } => {
                 let journal = self.journal.clone();
                 events.spawn(async move {

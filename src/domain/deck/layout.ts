@@ -20,7 +20,18 @@ export function teamFull(
   teamId: string,
   except?: string,
 ): boolean {
-  return membersOf(ws, teamId).filter((member) => member.id !== except).length >= MAX_PANES;
+  return !teamTakes(ws, teamId, 1, except);
+}
+
+/** Whether `teamId` has room for `count` more agents — members landing
+ * together counted as one landing. */
+export function teamTakes(
+  ws: Pick<Workspace, "panes">,
+  teamId: string,
+  count: number,
+  except?: string,
+): boolean {
+  return membersOf(ws, teamId).filter((member) => member.id !== except).length + count <= MAX_PANES;
 }
 
 /** Why no member can be added to `teamId`, in the words every door says it

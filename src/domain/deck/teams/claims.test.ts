@@ -3,12 +3,11 @@ import { createWorkspaceInstance } from "../../workspaceInstance";
 import { directoryHolder, normalizePath, sameDirectory, teamHeldPath, teamWorkingIn } from "./claims";
 
 describe("a team's directory as a path", () => {
-  it("is the folder a team runs in, or the one its create is heading for — none without a location", () => {
+  it("is the folder a team runs in, or the one its create is heading for", () => {
     expect(teamHeldPath({ location: { kind: "attached", cwd: "/wt/a" } })).toBe("/wt/a");
     expect(
       teamHeldPath({ location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/b", index: 1 } } }),
     ).toBe("/wt/b");
-    expect(teamHeldPath({ location: undefined })).toBeUndefined();
   });
 
   it("names one folder however its edges are spelled, and never empties a root", () => {

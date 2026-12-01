@@ -6,7 +6,7 @@ import { createMembershipWatch } from "./membershipWatch";
 const on = (id: string, teamId: string, role: string): Pane => ({
   id,
   agentType: "claude",
-  team: { teamId, role },
+  team: { roleId: null, teamId, role },
 });
 
 function setup(initial: Pane[], restoring = false) {
@@ -24,8 +24,8 @@ function setup(initial: Pane[], restoring = false) {
         worktreeBaseDir: null,
         panes,
         teams: [
-          { id: "team-1", name: "api" },
-          { id: "team-2", name: "web" },
+          { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/.wt/api" } },
+          { id: "team-2", name: "web", location: { kind: "attached", cwd: "/repo/.wt/web" } },
         ],
       },
     ],

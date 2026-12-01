@@ -4,7 +4,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lib, settingsState, skill, bundled, skillsDialogHost } from "./skillsDialogTestSupport";
-import { row, button, buttonByTitle, input, textarea, type } from "../library/libraryTestDom";
+import { row, button, buttonByTitle, input, textarea, type } from "../library/libraryDom.test-support";
 import { SkillsDialog } from "./SkillsDialog";
 import { present } from "@keepdeck/plugin-api/testing";
 

@@ -38,7 +38,7 @@ mod tests {
     fn names_pass_the_library_wall() {
         for skill in BUNDLED {
             assert!(
-                crate::skills::library::require_safe(skill.name, "bundled skill name").is_ok(),
+                keepdeck_fs::require_safe(skill.name, "bundled skill name").is_ok(),
                 "{} must pass the library wall", skill.name
             );
         }

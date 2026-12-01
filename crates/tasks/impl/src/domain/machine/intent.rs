@@ -1,0 +1,289 @@
+//! An intent: what a caller asks of the board, decided whole on the board as
+//! it stands — all of it, or none.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::domain::board::Board;
+use crate::domain::change::{changed_fields, transition, Context, TaskChange};
+use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
+use crate::domain::model::{Actor, Task, TaskField};
+use crate::domain::refusal::TaskRefusal;
+use crate::domain::text::trimmed;
+use crate::domain::transfer::{transfer_task, TransferTeams};
+
+/// One thing a caller asks of the board, as the page and the agents ask it
+/// today: changes to one task, applied in order; a task made, copied or
+/// handed to another team. The uid a new task takes is drawn by the app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum Op {
+    /// Changes to the task `id`, each on the board the one before it left.
+    Change { id: String, changes: Vec<TaskChange> },
+    Create { task: NewTask, uid: String },
+    Duplicate { id: String, uid: String },
+    Transfer { id: String, teams: TransferTeams },
+}
+
+/// Why the board did not take what was asked: the rules' refusal, or the
+/// board's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export, export_to = "tasks/")]
+pub enum Refusal {
+    Task(TaskRefusal),
+    Board(BoardRefusal),
+}
+
+impl From<TaskRefusal> for Refusal {
+    fn from(refusal: TaskRefusal) -> Refusal {
+        Refusal::Task(refusal)
+    }
+}
+
+impl From<BoardRefusal> for Refusal {
+    fn from(refusal: BoardRefusal) -> Refusal {
+        Refusal::Board(refusal)
+    }
+}
+
+/// The board's own refusals: what it does not hold, and the states in which
+/// it takes nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum BoardRefusal {
+    UnknownTask { id: String },
+    /// A transfer to a team the board does not know to be live.
+    UnknownTeam { team: String },
+    /// Nothing can be written to the store now, and why.
+    ReadOnly { condition: Condition },
+    /// The board does not hold together as read.
+    Unreadable { fault: LoadFault },
+    /// The board is still being read.
+    Loading,
+    /// The boards are being turned off.
+    Off,
+    /// The pane, its team or its workspace is closing.
+    Closing,
+    /// The workspace was forgotten: its board is gone, or going.
+    Forgotten,
+    /// This life of the board has ended; a fresh one may take the ask.
+    Closed,
+}
+
+/// Why the store takes no write now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
+pub enum Condition {
+    Damaged,
+    Missing,
+    TooNew,
+    /// The store has not said yet whether its file takes writes.
+    Pending,
+}
+
+/// Why a board could not be read whole. The world's words travel as data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+#[ts(export, export_to = "tasks/")]
+pub enum LoadFault {
+    /// Its rows do not hold together as one board.
+    Inconsistent { detail: String },
+    /// The store could not read it now; it is read again after a pause.
+    Failed { cause: ReadFailure },
+}
+
+/// Why the store could not read a board now: a code, the world's words only
+/// as data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "code")]
+#[ts(export, export_to = "tasks/")]
+pub enum ReadFailure {
+    /// Another program holds the task database.
+    Busy,
+    /// No room on the disk.
+    DiskFull,
+    /// The disk refused; its words.
+    Io { detail: String },
+    /// The database cannot be read — damaged, missing, or a newer build's;
+    /// the store's facts say which.
+    Unusable,
+    /// The store refused the read as malformed; its words.
+    Invalid { detail: String },
+    /// The store answered with a refusal only a write or a restore meets —
+    /// a change that conflicts, one for a closed workspace, a database that
+    /// is not to be replaced.
+    Refused,
+    /// The read gave no answer: it panicked, or ran past its limit.
+    NoAnswer,
+}
+
+/// An intent decided: the board it leaves, the tasks it touched as they now
+/// stand, and what a copy left at its default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Decided {
+    pub board: Board,
+    pub tasks: Vec<Touched>,
+    pub not_carried: Vec<NotCarried>,
+}
+
+/// A task an intent touched, as it then stood, and the fields of it the
+/// intent changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Touched {
+    pub task: Arc<Task>,
+    pub changed: Vec<TaskField>,
+    /// Who held it on the board the intent was decided on: its assignee
+    /// then, none for a task the intent made or one nobody held. A task
+    /// handed to another team is held by nobody after; its caller tells
+    /// whoever held it.
+    pub held_by: Option<String>,
+}
+
+/// `board` decided from `before`, touching `tasks`: each with the fields it
+/// changed, and who held it before.
+fn decided(before: &Board, board: Board, tasks: Vec<Arc<Task>>, not_carried: Vec<NotCarried>) -> Decided {
+    let tasks = tasks
+        .into_iter()
+        .map(|task| Touched {
+            changed: changed_fields(before, &board, &task),
+            held_by: before.by_uid(&task.uid).and_then(|was| was.assignee.clone()),
+            task,
+        })
+        .collect();
+    Decided { board, tasks, not_carried }
+}
+
+/// What a key in an op names: the task it acts on, a blocker it sets or
+/// adds, one it takes off, or the epic it puts a task under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Task,
+    Blocker,
+    Unblocker,
+    Epic,
+}
+
+/// The keys `ids` mapped by `map`, each naming a `role`.
+fn keys(ids: &[String], role: Role, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<String>, Refusal> {
+    ids.iter().map(|key| map(key, role)).collect()
+}
+
+/// `op` with every key it names mapped by `map`, told what the key names.
+fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Op, Refusal> {
+    Ok(match op {
+        Op::Change { id, changes } => {
+            let mut mapped = Vec::with_capacity(changes.len());
+            for change in changes {
+                mapped.push(match change {
+                    TaskChange::BlockedBy { to } => TaskChange::BlockedBy { to: keys(to, Role::Blocker, map)? },
+                    TaskChange::AddBlocker { id } => TaskChange::AddBlocker { id: map(id, Role::Blocker)? },
+                    TaskChange::RemoveBlocker { id } => TaskChange::RemoveBlocker { id: map(id, Role::Unblocker)? },
+                    TaskChange::Parent { to: Some(epic) } => TaskChange::Parent { to: Some(map(epic, Role::Epic)?) },
+                    other => other.clone(),
+                });
+            }
+            Op::Change { id: map(id, Role::Task)?, changes: mapped }
+        }
+        Op::Create { task, uid } => {
+            let blocked_by = match &task.blocked_by {
+                Some(ids) => Some(keys(ids, Role::Blocker, map)?),
+                None => None,
+            };
+            let parent = match &task.parent {
+                Some(epic) => Some(map(epic, Role::Epic)?),
+                None => None,
+            };
+            Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone() }
+        }
+        Op::Duplicate { id, uid } => Op::Duplicate { id: map(id, Role::Task)?, uid: uid.clone() },
+        Op::Transfer { id, teams } => Op::Transfer { id: map(id, Role::Task)?, teams: teams.clone() },
+    })
+}
+
+/// The task `key` names on `board` as the rules read a key naming a `role`:
+/// the task acted on and a blocker taken off by the key exactly as given, a
+/// blocker set and an epic by the key trimmed.
+fn named<'a>(board: &'a Board, key: &str, role: Role) -> Option<&'a Arc<Task>> {
+    match role {
+        Role::Task | Role::Unblocker => board.find(key),
+        Role::Blocker | Role::Epic => board.find(trimmed(key)),
+    }
+}
+
+/// What every key `op` names stood for on `board` when it was taken, in the
+/// order `rewrite` meets them: a task, by its uid, or none. Deciding it again
+/// follows those tasks under whatever keys they stand then.
+pub(super) fn bind(board: &Board, op: &Op) -> Vec<Option<String>> {
+    let mut binding = Vec::new();
+    let _ = rewrite(op, &mut |key, role| {
+        binding.push(named(board, key, role).map(|task| task.uid.clone()));
+        Ok(key.to_string())
+    });
+    binding
+}
+
+/// `op` naming the tasks `binding` bound it to as `board` keys them now. A
+/// key that named no task when taken names none now either, whatever stands
+/// under it since. A task gone is refused as the rules refuse a key that
+/// names nothing — but a blocker taken off that is gone is off already.
+pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Result<Op, Refusal> {
+    let mut bound = binding.iter();
+    rewrite(op, &mut |key, role| {
+        let Some(uid) = bound.next().and_then(Option::as_deref) else { return Ok(String::new()) };
+        match (board.by_uid(uid), role) {
+            (Some(task), _) => Ok(task.id.clone()),
+            (None, Role::Unblocker) => Ok(String::new()),
+            (None, Role::Task) => Err(BoardRefusal::UnknownTask { id: key.to_string() }.into()),
+            (None, Role::Blocker) => Err(TaskRefusal::UnknownBlocker { ids: vec![key.to_string()] }.into()),
+            (None, Role::Epic) => Err(TaskRefusal::UnknownEpic { id: key.to_string() }.into()),
+        }
+    })
+}
+
+/// `op` decided on `board` as `actor` asks, at `at`, the task's team's role
+/// addresses being `roster` and the workspace's live teams `teams` — or why
+/// not. A batch of changes is decided on a copy, each change on the board
+/// the one before it left, and the board is taken only when every one
+/// passed. A move of the status comes after every other change of the
+/// batch, whatever order it was asked in: the task goes under its epic, or
+/// gets its blockers, before it is moved — so a task is closed first, in a
+/// call of its own, to go under a closed epic.
+pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, actor: &Actor, roster: &[String], at: i64) -> Result<Decided, Refusal> {
+    let ctx = Context { roster, at };
+    let mut next = board.clone();
+    let found = |id: &str| board.find(id).cloned().ok_or_else(|| Refusal::from(BoardRefusal::UnknownTask { id: id.into() }));
+    match op {
+        Op::Change { id, changes } => {
+            let mut task = found(id)?;
+            let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
+            for change in rest.into_iter().chain(moves) {
+                task = transition(&mut next, &task, change, actor, ctx)?;
+            }
+            Ok(decided(board, next, vec![task], Vec::new()))
+        }
+        Op::Create { task, uid } => {
+            let made = create_task(&mut next, task, actor, ctx, uid)?;
+            Ok(decided(board, next, vec![made], Vec::new()))
+        }
+        Op::Duplicate { id, uid } => {
+            let source = found(id)?;
+            let copied = duplicate_task(&mut next, &source, actor, ctx, uid)?;
+            Ok(decided(board, next, vec![copied.copy, copied.source], copied.not_carried))
+        }
+        Op::Transfer { id, teams: names } => {
+            let task = found(id)?;
+            if !teams.is_some_and(|live| live.contains(&names.to.id)) {
+                return Err(BoardRefusal::UnknownTeam { team: names.to.id.clone() }.into());
+            }
+            let moved = transfer_task(&mut next, &task, names, actor, at)?;
+            Ok(decided(board, next, vec![moved], Vec::new()))
+        }
+    }
+}

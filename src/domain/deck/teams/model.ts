@@ -69,19 +69,10 @@ export interface Team {
    * stored as it was written. Always present: a team the person did not
    * name gets [`autoTeamName`], the way a pane gets "Agent N". */
   name: string;
-  /**
-   * The directory the team's agents run in.
-   *
-   * Optional THROUGH the transition only. A team that exists as a roster
-   * alone — one the mail's roster command minted by NAME before a team was
-   * born with a directory, whose members run in the workspace root because
-   * a pane carries no directory of its own any more — has none, and its
-   * members read as running in the root. Stage
-   * C5 moves the mail onto team ids and creates every team WITH a directory,
-   * after which a team without one is not a team and this field stops being
-   * optional.
-   */
-  location?: TeamLocation;
+  /** The directory the team's agents run in, or the create heading for
+   * one. Every team is born with it — a team without one is not a team, and
+   * the deck reader takes a document holding one as damaged. */
+  location: TeamLocation;
   /** Persisted keys this build doesn't know (written by a newer revision) —
    * carried verbatim so a save round-trip never strips them, as on a pane. */
   extras?: Record<string, unknown>;
@@ -108,15 +99,4 @@ export function autoTeamName(n: number): string {
  */
 export function teamNameKey(name: string): string {
   return name.trim().toLowerCase();
-}
-
-/**
- * A membership spoken by NAME: what the team dialog, the `team.role`
- * command and the v10 document say — "this pane is `impl-1` on `api`". The
- * deck resolves the name to a team id at its boundary, so nothing past that
- * boundary ever compares names to find a team.
- */
-export interface TeamAssignment {
-  name: string;
-  role: string;
 }

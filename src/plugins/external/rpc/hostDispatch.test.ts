@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  GIT_DIFF_ANSWER_API,
+  MIN_COMPATIBLE_API_VERSION,
   type FileOpenHandler,
   type GitBlob,
   type GitDiff,
@@ -643,27 +643,13 @@ describe("file-open handlers over the RPC seam", () => {
 
 describe("git diffs over the RPC seam", () => {
   const diff: GitDiff = { text: "@@ -1 +1 @@\n", truncated: true };
-  const diffOver = (minApiVersion: number) =>
-    createHostDispatch(
-      fakePluginContext({
-        manifest: { minApiVersion },
-        services: { git: { diffFile: vi.fn(async () => diff) } },
-      }),
+
+  it("hands every plugin the GitDiff — the host loads none built before it", async () => {
+    const dispatch = createHostDispatch(
+      fakePluginContext({ manifest: { minApiVersion: MIN_COMPATIBLE_API_VERSION }, services: { git: { diffFile: vi.fn(async () => diff) } } }),
       () => {},
     );
-
-  it("hands a plugin from before the GitDiff answer the diff's text alone", async () => {
-    // `diffFile` answered a string until API 52; an external plugin built
-    // against that reads `.length` off the answer.
-    await expect(
-      diffOver(GIT_DIFF_ANSWER_API - 1).call("services.git.diffFile", ["/repo", "a.ts"]),
-    ).resolves.toBe("@@ -1 +1 @@\n");
-  });
-
-  it("hands a current plugin the GitDiff", async () => {
-    await expect(
-      diffOver(GIT_DIFF_ANSWER_API).call("services.git.diffFile", ["/repo", "a.ts"]),
-    ).resolves.toEqual(diff);
+    await expect(dispatch.call("services.git.diffFile", ["/repo", "a.ts"])).resolves.toEqual(diff);
   });
 });
 

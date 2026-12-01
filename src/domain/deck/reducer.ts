@@ -120,7 +120,7 @@ function boundEventFor(
       // The directory-formula guard test names this line as its one allowance.
       cwd: paneExecutionCwd(ws, pane) ?? ws.cwd,
       ...(branch !== undefined && { branch }),
-      ...(team !== undefined && { team }),
+      team,
       ...(pane.yolo && { yolo: true }),
       ...(transcriptPath !== undefined && { transcriptPath }),
       boundAt: session.boundAt,
@@ -438,7 +438,8 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       );
     case "settleRoster":
       // Same no-op contract. Whether the roster is a valid shape is decided
-      // before the dispatch (`planTeam`) — this rung only applies it, whole.
+      // before the dispatch, by the role catalog — this rung only applies
+      // it, whole.
       return withWorkspaces(
         state,
         settleRoster(state.workspaces, action.wsId, action.teamId, action.name, action.members),
@@ -571,7 +572,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
     case "joinTeam":
       return withWorkspaces(
         state,
-        joinTeam(state.workspaces, action.wsId, action.paneId, action.teamId, action.role),
+        joinTeam(state.workspaces, action.wsId, action.paneId, action.teamId, action.role, action.roleId),
       );
     case "dissolveTeam": {
       const workspaces = dissolveTeam(state.workspaces, action.wsId, action.teamId);

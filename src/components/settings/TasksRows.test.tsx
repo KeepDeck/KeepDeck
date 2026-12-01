@@ -4,9 +4,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../domain/settings";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
-import { tasksEnableStatus } from "../../app/testing";
+import type { BoardFeed } from "../../app/tasks/boardFeed";
+import { offWaitingHint } from "../../presentation/tasks";
 import { TasksRows } from "./TasksRows";
 import { present } from "@keepdeck/plugin-api/testing";
+
+// The boards as the runtime hands them out, off until a test switches them.
+const boards = vi.hoisted(() => ({ feed: null as BoardFeed | null }));
+vi.mock("../../app/runtimeContext", async () => {
+  const access = (await import("../../app/testing")).boardsOff();
+  boards.feed = access.feed;
+  return (await import("../../app/runtimeContext.test-support")).runtimePartsModule({ tasks: access });
+});
+const feed = () => present(boards.feed, "the boards' feed");
 
 const settings = vi.hoisted(() => ({ current: null as Settings | null }));
 const settingsWrite = vi.hoisted(() => ({ updateSettings: vi.fn() }));
@@ -61,12 +71,19 @@ describe("TasksRows", () => {
     expect(host.textContent).not.toContain("experimental");
   });
 
-  it("says why Off is waiting while the backend refused to close, and nothing once it did", () => {
-    tasksEnableStatus.record({ desired: false, ok: false, detail: "keepdeck's board — disk full" });
+  it("says Off is waiting while the setting reads Off and the boards are still on, and nothing once they let go", () => {
+    settings.current = { ...DEFAULT_SETTINGS, tasks: false };
+    act(() => feed().switched(true));
     mount();
-    expect(host.textContent).toContain("Off is waiting: keepdeck's board — disk full.");
-    act(() => tasksEnableStatus.record({ desired: false, ok: true, detail: null }));
+    expect(host.textContent).toContain(present(offWaitingHint(false, true), "the waiting hint"));
+    act(() => feed().switched(false));
     expect(host.textContent).not.toContain("Off is waiting");
+    // On, with the boards on: nothing waits.
+    settings.current = { ...DEFAULT_SETTINGS, tasks: true };
+    act(() => feed().switched(true));
+    mount();
+    expect(host.textContent).not.toContain("Off is waiting");
+    act(() => feed().switched(false));
   });
 
   it("says the socket is down only while it is, and only while tasks are on", () => {

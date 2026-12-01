@@ -21,6 +21,6 @@ pub(crate) mod listener;
 pub(crate) mod request;
 pub(crate) mod response;
 
-pub(crate) use listener::{bind, Listener};
+pub(crate) use listener::{bind, ListenFailure, ListenStep, Listener};
 pub(crate) use request::{bound, read_request, Limits, Method};
 pub(crate) use response::{respond_empty, respond_with_body, Status};

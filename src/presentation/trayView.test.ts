@@ -8,12 +8,14 @@ import {
   emptyGridMessage,
   trayChipFrame,
   trayChipStatus,
+  trayEntryLabel,
   trayView,
 } from "./trayView";
 
 const pane = (id: string, suspended = false): Pane => ({
   id,
   agentType: "claude",
+  team: { roleId: null, teamId: "team-1", role: id },
   ...(suspended
     ? { idle: { reason: "suspended" as const, at: "2026-09-06T10:00:00.000Z" } }
     : {}),
@@ -103,6 +105,14 @@ describe("trayView", () => {
       );
       expect(onGrid.length + shelved.size).toBe(panes.length);
     }
+  });
+});
+
+describe("trayEntryLabel", () => {
+  it("names the act, the agent and where it stands on its team", () => {
+    expect(trayEntryLabel("Restore", "Claude 2", { role: "impl-1", name: "api" })).toBe(
+      "Restore Claude 2, impl-1 on team api",
+    );
   });
 });
 

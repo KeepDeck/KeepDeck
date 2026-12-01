@@ -2728,12 +2728,13 @@ dependencies = [
  "image",
  "infer",
  "keepdeck-env",
- "keepdeck-fsm",
+ "keepdeck-fs",
  "keepdeck-fsm-runtime",
  "keepdeck-git",
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-pty",
+ "keepdeck-roles",
  "keepdeck-tasks",
  "keepdeck-usage",
  "keepdeck-voice",
@@ -2762,6 +2763,7 @@ dependencies = [
  "tauri-utils",
  "tempfile",
  "tokio",
+ "ts-rs",
  "unicode-normalization",
  "ureq 2.12.1",
  "url",
@@ -2775,6 +2777,13 @@ name = "keepdeck-env"
 version = "0.1.0"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "keepdeck-fs"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -2794,6 +2803,7 @@ name = "keepdeck-git"
 version = "0.1.0"
 dependencies = [
  "keepdeck-env",
+ "keepdeck-fs",
  "tempfile",
 ]
 
@@ -2811,6 +2821,7 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
+ "keepdeck-purity",
  "log",
  "serde",
  "serde_json",
@@ -2830,18 +2841,45 @@ dependencies = [
 ]
 
 [[package]]
-name = "keepdeck-tasks"
+name = "keepdeck-purity"
+version = "0.1.0"
+
+[[package]]
+name = "keepdeck-roles"
 version = "0.1.0"
 dependencies = [
- "diesel",
- "diesel_migrations",
- "libsqlite3-sys",
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
  "log",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
  "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-tasks"
+version = "0.1.0"
+dependencies = [
+ "diesel",
+ "diesel_migrations",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "libsqlite3-sys",
+ "log",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "ts-rs",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -4,18 +4,14 @@
  * detail and the team card cannot disagree.
  */
 import { formatAge } from "../../domain/usage";
+import type { Measure } from "../../ipc/generated/tasks/Measure";
+import type { Saving } from "../../ipc/generated/tasks/Saving";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
-import {
-  TASK_PRIORITIES,
-  USER_NAME,
-  capOf,
-  keptLength,
-  type CappedField,
-  type Task,
-  type TaskKind,
-  type TaskPriority,
-  type TaskStatus,
-} from "../../domain/tasks";
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",
@@ -49,23 +45,28 @@ export function statusTone(status: TaskStatus): StatusTone {
   }
 }
 
-/** A capped field's count under it — what is taken of how much there is
- * (`37/120`), in the domain's own measure (`keptLength`: as it would be
- * kept, in characters), and marked once it is past the cap. The field
- * itself takes any text: the count says it is too long, and sending it is
- * refused, rather than the field silently cutting what was typed. */
-export function fieldCount(field: CappedField, text: string): { text: string; className: string } {
-  const length = keptLength(field, text);
-  const max = capOf(field);
+/** A capped field's count under it, as the board measured what was typed:
+ * what is kept of how much there may be (`37/120`), marked once past the
+ * cap. The field itself takes any text: the count says it is too long, and
+ * sending it is refused, rather than the field silently cutting what was
+ * typed. */
+export function measureCount(measure: Pick<Measure, "kept" | "cap">): { text: string; className: string } {
   return {
-    text: `${length}/${max}`,
-    className: length > max ? "tasks__count tasks__count--over" : "tasks__count",
+    text: `${measure.kept}/${measure.cap}`,
+    className: measure.kept > measure.cap ? "tasks__count tasks__count--over" : "tasks__count",
   };
 }
 
-/** The domain stores `user`; a person reading their own name reads "you". */
-export function personName(name: string): string {
-  return name === USER_NAME ? "you" : name;
+/** A count under a field the board has measured; none before its first
+ * measure comes. */
+export function measuredCount(measure: Pick<Measure, "kept" | "cap"> | null): { text: string; className: string } | null {
+  return measure === null ? null : measureCount(measure);
+}
+
+/** A name as the person reads it: their own, the board's `person`, as
+ * "you". */
+export function shownName(name: string, person: string): string {
+  return name === person ? "you" : name;
 }
 
 /** Normal is the silent default; only the ends of the scale are marked. */
@@ -85,9 +86,10 @@ export interface ChoiceView {
   label: string;
 }
 
-/** The priority picker's options — the ONE list both forms offer. */
-export function priorityChoices(): (ChoiceView & { value: TaskPriority })[] {
-  return TASK_PRIORITIES.map((value) => ({ value, label: PRIORITY_LABEL[value] }));
+/** The priority picker's options, from the priorities the board has — the
+ * ONE list both forms offer. */
+export function priorityOptions(priorities: readonly TaskPriority[]): (ChoiceView & { value: TaskPriority })[] {
+  return priorities.map((value) => ({ value, label: PRIORITY_LABEL[value] }));
 }
 
 /** What the dialog says over a board whose disk lags its memory. */
@@ -101,11 +103,22 @@ export function readOnlyBanner(reason: string): string {
   return `The board is read-only — ${reason}. Nothing can be changed until this is resolved.`;
 }
 
-/** The one banner over the board: a board that cannot be written says so
- * before a lag on its disk does — nothing new can lag behind it. */
-export function boardBanner(state: { unsaved: string | null; readOnly: string | null }): string | null {
-  if (state.readOnly !== null) return readOnlyBanner(state.readOnly);
-  return state.unsaved !== null ? unsavedBanner(state.unsaved) : null;
+/** What the dialog says over a board whose last write was refused for
+ * good: nothing tries it again. */
+export function stuckBanner(error: string): string {
+  return `Changes not saved — ${error}. They stay unsaved until this is resolved.`;
+}
+
+/** The one banner over a board as its machine publishes how it stands with
+ * its store: a store that takes no write says so first; then a write
+ * refused, and whether the board tries it again; nothing while all is
+ * saved, or while a write is on its way. */
+export function savingBanner(saving: Saving): string | null {
+  if (saving.kind === "saved") return null;
+  if (saving.store !== null) return readOnlyBanner(conditionWords(saving.store));
+  if (saving.fault === null) return null;
+  const reason = notSavedWords(saving.fault);
+  return saving.retrying ? unsavedBanner(reason) : stuckBanner(reason);
 }
 
 /** What an empty assignee is called wherever one is shown — the plain
@@ -140,7 +153,7 @@ export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show th
 export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
 
 /** An epic as an Epic picker offers it. */
-export function epicChoice(epic: Pick<Task, "id" | "title">): ChoiceView {
+export function epicChoice(epic: Pick<TaskHead, "id" | "title">): ChoiceView {
   return { value: epic.id, label: `${epic.id} · ${epic.title}` };
 }
 
@@ -202,7 +215,7 @@ export function restoreView(recovery: Recovery | null, now: number): RestoreView
       choice: { kind: "empty" },
       label: "Start a new task database",
       title: "Start a new task database?",
-      message: `${lost} There is no backup to restore: a new database takes its place. Boards still in their files move into it, and every board open in this session is written into it; any other board is not in it.`,
+      message: `${lost} There is no backup to restore: a new database takes its place. Every board open in this session is written into it; any other board is not in it.`,
       confirm: "Start new",
       cancel: "Cancel",
     };

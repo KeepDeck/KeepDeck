@@ -9,7 +9,7 @@ import { stillTaken, teamActsOf, teamResumeCohort, teamSuspendCohort, type TeamA
 const AT = "2026-11-19T10:00:00.000Z";
 const on = (teamId: string, pane: Omit<Pane, "agentType" | "team"> & Partial<Pane>): Pane => ({
   agentType: "claude",
-  team: { teamId, role: pane.id },
+  team: { roleId: null, teamId, role: pane.id },
   ...pane,
 });
 

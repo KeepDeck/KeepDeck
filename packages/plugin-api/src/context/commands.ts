@@ -14,7 +14,11 @@ import type { Disposable } from "./disposable.ts";
  * capability whose patterns cover them; a plugin's own commands are always
  * executable by it.
  */
-export type CommandArgType = "string" | "boolean" | "number";
+/** The primitive types an argument takes — the list a decoder checks a
+ * declaration against, and the type below. */
+export const COMMAND_ARG_TYPES = ["string", "boolean", "number"] as const;
+
+export type CommandArgType = (typeof COMMAND_ARG_TYPES)[number];
 
 /** One declared argument — flat primitives only, exactly what the registry
  * validates a call against and what an external tool schema is built from. */
@@ -32,10 +36,20 @@ export interface CommandInfo {
   id: string;
   title: string;
   args: CommandArgSpec[];
+  /** The plugin that registered it, by id; absent for the deck's own. A
+   * plugin's command acts for the person, and no agent is offered it. */
+  plugin?: string;
 }
 
+/** Why a command did not run, or ran and failed: no command of that id;
+ * arguments its declaration does not take; a plugin's call its manifest
+ * does not cover (`not-permitted`, the plugin's door's own refusal); or
+ * the command itself failed. The list a decoder reads a result against,
+ * and the type below. */
+export const COMMAND_ERROR_CODES = ["unknown-command", "invalid-args", "not-permitted", "failed"] as const;
+
 export interface CommandError {
-  code: "unknown-command" | "invalid-args" | "not-permitted" | "failed";
+  code: (typeof COMMAND_ERROR_CODES)[number];
   message: string;
 }
 
@@ -54,12 +68,25 @@ export interface PluginCommandSpec {
   run(args: CommandArgs): Promise<unknown> | unknown;
 }
 
+/**
+ * A plugin acts for the person who installed it: on the person's gesture,
+ * within what its manifest declares and the install consent showed.
+ *
+ * - The deck commands it executes (`commands` capability) run as the
+ *   person's, beyond the bounds the deck sets an agent's role.
+ * - The commands it registers are the person's too, so they are offered to
+ *   no agent: the deck's MCP server lists none of them, and refuses one
+ *   called by name. A plugin that wants an agent to reach something does it
+ *   through the deck's own commands, which judge the agent asking.
+ */
 export interface PluginCommands {
-  /** Register a declared command under the plugin's namespace. */
+  /** Register a declared command under the plugin's namespace — the
+   * person's to run, never an agent's. */
   register(spec: PluginCommandSpec): Disposable;
-  /** Execute a command by FULL registry id (e.g. `agent.spawn`,
-   * `keepdeck.run.launch`). Never throws — refusals and failures come back
-   * as a `CommandResult` error, uniform across transports. */
+  /** Execute a command by FULL registry id (e.g. `workspace.list`, or a
+   * plugin's own `<plugin id>.<name>`), as the person. Never throws —
+   * refusals and failures come back as a `CommandResult` error, uniform
+   * across transports. */
   execute(id: string, args: CommandArgs): Promise<CommandResult>;
   /** Every registered command, for pickers and prompt-building. */
   list(): Promise<CommandInfo[]>;

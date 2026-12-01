@@ -312,7 +312,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     let teams: BTreeSet<TeamId> = teardown.teams.iter().cloned().collect();
     let mut touched = teams.clone();
     if teardown.kind == model::Teardown::CloseAgent {
-        if let Some(team) = teardown.panes.first().and_then(|pane| state.world.panes.get(pane)).and_then(|row| row.team.clone()) {
+        if let Some(team) = teardown.panes.first().and_then(|pane| state.world.panes.get(pane)).map(|row| row.team.clone()) {
             touched.insert(team);
         }
     }
@@ -385,7 +385,7 @@ pub fn archive_suspends(world: &World, workspace: &WorkspaceId) -> Vec<PaneId> {
     world
         .panes_of(workspace)
         .into_iter()
-        .filter(|pane| world.panes.get(pane).is_some_and(|row| !row.suspended && !row.remote && row.team.as_ref().is_none_or(stands)))
+        .filter(|pane| world.panes.get(pane).is_some_and(|row| !row.suspended && !row.remote && stands(&row.team)))
         .collect()
 }
 

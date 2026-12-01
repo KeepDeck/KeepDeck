@@ -63,22 +63,6 @@ export function placementToFields(location: TeamLocation): PlacementFields {
   }
 }
 
-/**
- * Where a session resumed from a record runs: the directory it recorded —
- * the workspace root included, which is a directory like any other — with
- * the branch it ran on when the record names one. What a resume or a dir
- * fork asks the landing for.
- *
- * The rule used to live in the resume writer as two conditional spreads,
- * and to treat the root as a placement of its own; it is a fact about what
- * a recorded directory MEANS, so it lives with the placement.
- */
-export function placementOfRecorded(record: { cwd: string; branch?: string }): TeamLocation {
-  return record.branch !== undefined
-    ? { kind: "attached", cwd: record.cwd, branch: record.branch }
-    : { kind: "attached", cwd: record.cwd };
-}
-
 /** Whether a team's own worktree create is still RUNNING — the single
  * question behind "nothing is in that directory yet" and "this card will
  * leave a directory the close cannot name". A card carrying an `error` is

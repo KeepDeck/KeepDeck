@@ -52,50 +52,34 @@ describe("where a team runs, on the host", () => {
     const branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
     expect(git(host().work, "worktree", "list")).toContain(cwd);
 
-    const teamId = d.pane(paneId).team?.teamId;
-    if (!teamId) throw new Error("the lead is on no team");
+    const teamId = d.pane(paneId).team.teamId;
     const consent = await d.consentFor({ kind: "disband", workspace: ws.id, team: teamId, consent: { stops: [], folders: [], tickets: [] } }, true);
     expect(consent.folders.map((folder) => folder.path)).toEqual([cwd]);
     expect((await d.runtime.orchestrator.close({ kind: "team", workspace: ws, teamId, consent })).kind).toBe("accepted");
     await host().until("the team, its folder and its branch are gone, and the disband is over", () => d.workspace().panes.length === 0 && !existsSync(cwd) && git(host().work, "branch", "--list", branch) === "" && host().journalEmpty(), 15_000);
   });
 
-  it("forks a conversation into a worktree of its own: the team is made there, and the fork runs in it", async () => {
-    const d = await open();
-    d.gitRepo();
-    const { ws, session } = await d.agentUp();
-    const path = join(host().trees, "fork-1");
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "worktree", path, branch: "kd/ws/fork-1" }, { role: "lead" });
-    if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
-    const fork = forked.minted.panes[0];
-    if (!fork) throw new Error("the fork minted no pane");
-    expect(await d.upAndBound(fork)).not.toBe(session);
-    expect(firstCwd(d, fork)).toBe(path);
-    expect(git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("kd/ws/fork-1");
-  });
-
-  /** A fork of the agent's conversation into a worktree of its own, asked. */
-  const forkIntoWorktree = (d: Deck, ws: { id: string }, session: string, path: string) =>
-    d.runtime.orchestrator
-      .forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "worktree", path, branch: "kd/ws/fork-1" }, { role: "lead" })
-      .catch((error: unknown) => error);
+  /** A fork of the agent's conversation onto `team` under `role`, asked. */
+  const forkOnto = (d: Deck, ws: { id: string }, session: string, team: string, role: string) =>
+    d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role, team });
 
   for (const ticked of [true, false]) {
-    it(`closes a workspace while a fork is making its team: the fork's worktree ${ticked ? "goes, with its branch, as the person ticked" : "stays, unticked"}, nothing left owed`, async () => {
+    it(`closes a workspace while a fork onto a team in a worktree is planning: the worktree ${ticked ? "goes, with its branch, as the person ticked" : "stays, unticked"}, nothing left owed`, async () => {
       const d = await open();
       d.gitRepo();
       const { ws, paneId, session } = await d.agentUp();
-      // The fork's team is made; its launch plan is asked of the page.
-      const planning = host().hold({ heard: '"kind":"fork"' });
       const path = join(host().trees, "fork-1");
-      const asked = forkIntoWorktree(d, ws, session, path);
+      const team = await d.teamUp("fork", { kind: "new", place: { path, branch: "kd/ws/fork-1" }, base: null });
+      // The fork's launch plan is asked of the page.
+      const planning = host().hold({ heard: '"kind":"fork"' });
+      const asked = forkOnto(d, ws, session, team, "lead").catch((error: unknown) => error);
       await planning.caught;
       const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } }, ticked);
       expect(consent.stops).toHaveLength(2);
       const closing = d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent });
       planning.release();
       expect((await closing).kind).toBe("accepted");
-      await asked;
+      expect(await asked).toMatchObject({ kind: "accepted" });
       await host().until("the workspace is gone, no agent left", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none", 15_000);
       await host().until("nothing of the close or the fork is owed", () => host().journalEmpty(), 15_000);
       expect(existsSync(path)).toBe(!ticked);
@@ -103,14 +87,15 @@ describe("where a team runs, on the host", () => {
     });
   }
 
-  it("closes a fork's agent before its launch is up: the fork is taken back, its worktree kept, nothing left owed", async () => {
+  it("closes a fork's agent before its launch is up: the fork is taken back, its team and the team's worktree kept, nothing left owed", async () => {
     const d = await open();
     d.gitRepo();
     const { ws, session } = await d.agentUp();
+    const path = join(host().trees, "fork-1");
+    const team = await d.teamUp("fork", { kind: "new", place: { path, branch: "kd/ws/fork-1" }, base: null });
     // The fork's process is not opened yet: it is never bound.
     const starting = host().hold({ request: "pty_open" });
-    const path = join(host().trees, "fork-1");
-    const asked = d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "worktree", path, branch: "kd/ws/fork-1" }, { role: "lead" });
+    const asked = forkOnto(d, ws, session, team, "lead");
     await starting.caught;
     const forked = await asked;
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
@@ -119,23 +104,20 @@ describe("where a team runs, on the host", () => {
     const consent = await d.consentFor({ kind: "closeAgent", workspace: ws.id, pane: fork, consent: { stops: [], folders: [], tickets: [] } });
     expect((await d.runtime.orchestrator.close({ kind: "agent", workspace: ws, paneId: fork, consent })).kind).toBe("accepted");
     starting.release();
-    await host().until("the fork's agent and its team are gone", () => !d.workspace().panes.some((pane) => pane.id === fork) && (d.workspace().teams ?? []).length === 1, 15_000);
+    await host().until("the fork's agent is gone", () => !d.workspace().panes.some((pane) => pane.id === fork), 15_000);
     await host().until("nothing of the close or the fork is owed", () => host().journalEmpty(), 15_000);
-    // An agent's close deletes no folder: the worktree made for the fork stays.
+    // An agent's close deletes no folder, and ends no team.
+    expect((d.workspace().teams ?? []).map((candidate) => candidate.id)).toContain(team);
     expect(existsSync(path)).toBe(true);
   });
 
-  it("takes back a fork whose agent never takes up the conversation: its worktree, its branch and all the page held of its pane go", async () => {
+  it("takes back a fork whose agent never takes up the conversation: all the page held of its pane goes, its team stays", async () => {
     const d = await open();
-    d.gitRepo();
-    const { ws, session } = await d.agentUp();
+    const { ws, paneId, session } = await d.agentUp();
     d.stub.rejectForks = true;
-    const path = join(host().trees, "fork-1");
-    const forked = await forkIntoWorktree(d, ws, session, path);
+    const forked = await forkOnto(d, ws, session, d.pane(paneId).team.teamId, "impl-1");
     expect(forked).toMatchObject({ kind: "accepted" });
     await host().until("the fork is taken back whole", () => d.workspace().panes.length === 1 && (d.workspace().teams ?? []).length === 1 && host().journalEmpty(), 15_000);
-    expect(existsSync(path)).toBe(false);
-    expect(git(host().work, "branch", "--list", "kd/ws/fork-1")).toBe("");
     // Its pane is retired with it, as every pane that leaves is: the plan
     // its hook built, and what its process said, are gone too.
     const fork = d.stub.plans.find((plan) => plan.hook === "fork")?.input.paneId;

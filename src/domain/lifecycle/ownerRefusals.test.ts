@@ -7,6 +7,11 @@ const EVERY: OwnerRefusal[] = [
   { kind: "notTaken", what: "move" },
   { kind: "teamFull" },
   { kind: "role", why: "misfit", role: "lead", open: ["impl-1"] },
+  { kind: "role", why: "misfit", role: "impl-1", open: [], problem: { kind: "twoHeads" } },
+  { kind: "role", why: "misfit", role: "impl-1", problem: { kind: "repeated", address: "impl-1" } },
+  { kind: "role", why: "misfit", role: "impl-1", problem: { kind: "unknown", name: "chief" } },
+  { kind: "role", why: "misfit", role: "impl-1", problem: { kind: "mixed" } },
+  { kind: "role", why: "misfit", role: "impl-1", problem: { kind: "leaderless" } },
   { kind: "role", why: "missing", role: "" },
   { kind: "sessionHeld" },
   { kind: "noBranch" },
@@ -40,15 +45,26 @@ describe("ownerRefusalOf", () => {
     ];
     for (const why of malformed) expect(ownerRefusalOf(why)).toEqual({ kind: "unknown" });
   });
+
+  it("reads a misfit's cause only for a misfit, and keeps the misfit when its cause is one it cannot read", () => {
+    // An entry journaled before causes were kept, or by a build that knows
+    // another cause, still says the misfit — only without why.
+    const misfit = { kind: "role", why: "misfit", role: "impl-1" } as const;
+    for (const problem of [undefined, { kind: "someday" }, { kind: "unknown" }, { kind: "repeated", address: 1 }, "mixed"]) {
+      expect(ownerRefusalOf({ ...misfit, problem }), JSON.stringify(problem)).toEqual(misfit);
+    }
+    expect(ownerRefusalOf({ kind: "role", why: "taken", role: "lead", problem: { kind: "mixed" } })).toEqual({ kind: "role", why: "taken", role: "lead" });
+  });
 });
 
 describe("roleRefused", () => {
   it("carries the role rule's no whole: why, the role, and the roles still open", () => {
-    expect(roleRefused({ ok: false, why: "taken", role: "lead", open: ["impl-1", "impl-2"] })).toEqual({
+    expect(roleRefused("taken", "lead", ["impl-1", "impl-2"])).toEqual({
       kind: "role",
       why: "taken",
       role: "lead",
       open: ["impl-1", "impl-2"],
     });
+    expect(roleRefused("misfit", "impl-1", [], { kind: "leaderless" })).toEqual({ kind: "role", why: "misfit", role: "impl-1", open: [], problem: { kind: "leaderless" } });
   });
 });

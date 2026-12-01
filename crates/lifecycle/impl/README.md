@@ -29,9 +29,9 @@ Processes are stopped by the sessions machine, a feature of its own.
 | `domain::world` | The living part of the deck as the machine keeps it: workspaces, teams and where they run, panes |
 | `domain::machine` | The machine itself — `State`, `Event`, `Effect`, `update`, `work` — and the snapshot TS reads |
 | `infrastructure::journal` | The journal on disk: one file per entry, written atomically; an entry's file name and format; how boot reads the files back |
-| `infrastructure::handler` | The machine's effects carried out: the journal, the doors, the answers to the waiting door |
-| `infrastructure::door` | The waiting door: an ask and its one answer, or the machine's end |
-| `infrastructure::machine` | The machine started on the journal in a folder, behind its door |
+| `infrastructure::handler` | The machine's effects carried out: the journal, the doors, the replies to whoever requested |
+| `infrastructure::requester` | The machine for its callers: request-reply on `keepdeck_fsm_runtime::request` (`AskId` is the correlation id, `Effect::Answer` the reply), and what a request heard as the webview's `Reply` |
+| `infrastructure::machine` | The machine started on the journal in a folder, behind its requester |
 
 ## The machine
 

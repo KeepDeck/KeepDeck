@@ -434,7 +434,7 @@ export function useAppController(runtime: AppRuntime) {
           kind: "team",
           teamId: openTeam.id,
           name: openTeam.name,
-          branch: teamBranchOf(openTeam, teamHead(active, openTeam, gitHeads)),
+          branch: teamBranchOf(openTeam, teamHead(openTeam, gitHeads)),
           canAddMember,
           addMemberTitle: barMemberDoor?.refusal ?? BAR_WORDS.addMemberLabel,
           onAddMember: () => {

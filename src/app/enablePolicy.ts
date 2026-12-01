@@ -40,10 +40,10 @@ export interface EnableTransition {
 }
 
 export interface EnablePolicy {
-  /** Reconcile again now — for a feature whose failed transition has a
-   * signal of its own to retry on (a board that has since been saved),
-   * not only the next settings event. A no-op while nothing failed. */
-  retry(): void;
+  /** Whether a call is queued or under way. Read in a report: false only
+   * when no later call was queued behind the one reported — its answer
+   * stands for the setting's value now. */
+  pending(): boolean;
   dispose(): void;
 }
 
@@ -55,6 +55,10 @@ export interface EnablePolicyOptions {
   /** What a successful ENABLE's return value means, when it means
    * anything — the artifacts server's port clause. Absent = no detail. */
   successDetail?(value: unknown): string | null;
+  /** What a failed call's refusal says, when the feature words its own
+   * codes — the tasks' coded refusal. Absent, or null for a value it does
+   * not know: the thrown value's own message. */
+  failureDetail?(error: unknown): string | null;
 }
 
 export function createEnablePolicy(
@@ -65,6 +69,8 @@ export function createEnablePolicy(
 ): EnablePolicy {
   let applied: boolean | null = null;
   let epoch = 0;
+  /** The last call that has answered. */
+  let settled = 0;
   let disposed = false;
   let chain: Promise<void> = Promise.resolve();
 
@@ -87,13 +93,15 @@ export function createEnablePolicy(
     chain = chain.then(async () => {
       try {
         const value = await (desired ? transport.enable() : transport.disable());
+        settled = call;
         deliver({
           desired,
           ok: true,
           detail: desired ? (options.successDetail?.(value) ?? null) : null,
         });
       } catch (e) {
-        const detail = errorMessage(e);
+        settled = call;
+        const detail = options.failureDetail?.(e) ?? errorMessage(e);
         log.warn(
           options.target,
           `${options.feature} ${desired ? "enable" : "disable"} failed: ${detail}`,
@@ -108,7 +116,7 @@ export function createEnablePolicy(
   reconcile();
 
   return {
-    retry: reconcile,
+    pending: () => settled !== epoch,
     dispose() {
       disposed = true;
       unsubscribe();

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PaneActivity } from "../status";
 import type { Mail, MailSender } from "./message";
 import type { MailKind } from "./message";
+import { configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "./roles";
 import {
   MAIL_LIMITS,
   awaitsAnswer,
@@ -20,10 +21,13 @@ import {
   WHEN_MAIL_LANDS,
 } from "./policy";
 
+/** The lead of team-1 — a case about another standing says its own role. */
 const sender: MailSender = {
   paneId: "pane-1",
   workspaceId: "ws-1",
   label: "Agent 1",
+  role: "lead",
+  team: { id: "team-1" },
 };
 
 const SENT_AT = 1_000;
@@ -348,42 +352,69 @@ describe("decideHandover", () => {
 });
 
 describe("sendRefusal", () => {
-  it("lets only the lead hand out work on a team", () => {
-    // The rule that makes "lead" mean something rather than describe
-    // something. Told but unenforced, the hierarchy lasts exactly until the
-    // first agent decides it disagrees.
+  /** A seat on the team, at `address`, naming no role beside it. */
+  const at = (address: string) => ({ address, roleId: null });
+
+  it("lets only a role that hands out work send a task, and tells any other sender who on its team does", () => {
+    // The rule that makes the power mean something rather than describe
+    // something. Told but unenforced, it lasts exactly until the first agent
+    // decides it disagrees.
+    const team = [at("lead"), at("impl-1"), at("impl-2")];
     const lead = { ...sender, role: "lead" };
     const impl = { ...sender, role: "impl-1" };
-    expect(sendRefusal(lead, "pane-2", "task")).toBeNull();
-    expect(sendRefusal(impl, "pane-2", "task")).toEqual({
-      kind: "not-yours-to-assign",
-      sender: "reports",
-    });
+    expect(sendRefusal(lead, null, "pane-2", "task", team)).toBeNull();
+    expect(sendRefusal(impl, null, "pane-2", "task", team)).toEqual({ kind: "not-yours-to-assign", sender: "ungranted", assigners: ["lead"] });
     // Everything else it may say to anyone: a member that can only be
     // spoken to is not a member, and reporting back is the whole point.
     for (const kind of ["question", "answer", "note"] as const) {
-      expect(sendRefusal(impl, "pane-2", kind), kind).toBeNull();
+      expect(sendRefusal(impl, null, "pane-2", kind, team), kind).toBeNull();
     }
   });
 
-  it("leaves a pane on no team exactly as it was before teams existed", () => {
-    // No team is no hierarchy. Restricting a sender that answers to nobody
-    // would take away a capability to enforce a structure it is not in.
-    expect(sendRefusal(sender, "pane-2", "task")).toBeNull();
+  it("judges the power, not where a role stands: a working role that hands out work sends a task, a head whose role does not is refused", () => {
+    // Read off the seat, not the address alone: a head of the user's own is
+    // at `lead` too, and one whose role was deleted must not pass for the
+    // built-in. Each role with the powers ITS file names — never a copy of
+    // the built-in lead, whose powers a file of one's own does not carry.
+    const shipped = teamRoles();
+    const head = headAddress();
+    const own = (id: string, standing: TeamRole["standing"], grants: TeamRole["grants"]): TeamRole => ({
+      id,
+      pseudonym: standing === "leads" ? head : id,
+      label: id,
+      summary: "s",
+      charter: ["c"],
+      repeatable: standing !== "leads",
+      standing,
+      grants,
+    });
+    configureRoleCatalog([...shipped, own("chief", "leads", ["assignWork"]), own("boss", "leads", []), own("pm", "reports", ["assignWork"])], head);
+    try {
+      const atHead = { ...sender, role: "lead" };
+      const team = [{ address: "lead", roleId: "boss" }, at("pm-1"), at("impl-1")];
+      expect(sendRefusal(atHead, "chief", "pane-2", "task", team)).toBeNull();
+      expect(sendRefusal({ ...sender, role: "pm-1" }, null, "pane-2", "task", team)).toBeNull();
+      // A head whose role hands out none is told who does: pm-1, not itself.
+      expect(sendRefusal(atHead, "boss", "pane-2", "task", team)).toEqual({ kind: "not-yours-to-assign", sender: "ungranted", assigners: ["pm-1"] });
+      // Told its role is not known, not to ask the head — it is the head.
+      expect(sendRefusal(atHead, "gone", "pane-2", "task", team)).toEqual({ kind: "not-yours-to-assign", sender: "unknown" });
+    } finally {
+      configureRoleCatalog(shipped, head);
+    }
   });
 
   it("refuses a pane mailing itself — a loop of one, and it never ends", () => {
-    expect(sendRefusal(sender, sender.paneId)).toEqual({ kind: "self-addressed" });
+    expect(sendRefusal(sender, null, sender.paneId, "note", [])).toEqual({ kind: "self-addressed" });
   });
 
-  it("tells a refused peer its team is flat, not to go ask a lead", () => {
-    // Same gate, different honest instruction: a peer's team has nobody who
-    // assigns, and sending it to a lead would name a member that is not
-    // there.
+  it("tells a refused peer that nobody on its flat team hands out work, not to go ask a lead", () => {
+    // A flat team of built-in peers has nobody whose role assigns, and
+    // sending the peer to a lead would name a member that is not there.
     const peer = { ...sender, role: "peer-1" };
-    expect(sendRefusal(peer, "pane-2", "task")).toEqual({
+    expect(sendRefusal(peer, null, "pane-2", "task", [at("peer-1"), at("peer-2")])).toEqual({
       kind: "not-yours-to-assign",
-      sender: "peer",
+      sender: "ungranted",
+      assigners: [],
     });
   });
 
@@ -393,7 +424,7 @@ describe("sendRefusal", () => {
     // message it wrote to ITSELF would send it off to bother a teammate
     // over nothing.
     const impl = { ...sender, role: "impl-1" };
-    expect(sendRefusal(impl, impl.paneId, "task")).toEqual({
+    expect(sendRefusal(impl, null, impl.paneId, "task", [at("lead"), at("impl-1")])).toEqual({
       kind: "self-addressed",
     });
   });
@@ -405,7 +436,7 @@ describe("sendRefusal", () => {
     // memory of what came before: this answer is a function of one message.
     const impl = { ...sender, role: "impl-1" };
     for (let round = 0; round < 100; round += 1) {
-      expect(sendRefusal(impl, "pane-2", "answer"), `round ${round}`).toBeNull();
+      expect(sendRefusal(impl, null, "pane-2", "answer", []), `round ${round}`).toBeNull();
     }
   });
 });

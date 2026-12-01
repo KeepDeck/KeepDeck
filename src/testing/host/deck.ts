@@ -19,7 +19,7 @@ import type { Preview } from "../../ipc/generated/lifecycle/Preview";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
 import type { AppRuntime } from "../../app/runtime";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
-import type { Host } from "./host";
+import { callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 
 /** One process the page started for a pane, as it asked the host for it. */
@@ -30,12 +30,15 @@ export interface Launch {
   cwd: string | null;
 }
 
-/** An agent to add: its role, and the team it joins or the site it asks for
- * — or the agent server it runs on, for one that runs on another machine —
- * in the deck's first workspace unless another is named. */
+/** An agent to add: its role, and the team it joins — or, with none, the
+ * site of the new team it is the first of — or the agent server it runs on,
+ * for one that runs on another machine — in the deck's first workspace
+ * unless another is named. */
 export interface AgentAsk {
   role: string;
   team?: string;
+  /** Where a new team runs, for an agent that joins none. Absent: the
+   * workspace root. */
   site?: Site;
   endpoint?: string;
   workspace?: WorkspaceRef;
@@ -165,6 +168,12 @@ export interface Deck {
   gitRepo(): void;
   /** Change settings as the settings page does. */
   updateSettings(patch: Partial<Settings>): void;
+  /** Turn the task board on as the settings page does, and wait until the
+   * deck offers its agents the board's commands. */
+  tasksOn(): Promise<void>;
+  /** Wait until the page has told the machine that the deck as it stands
+   * now is on disk. */
+  deckSaved(): Promise<void>;
   /** A stub agent run outside the deck, holding `sessionId` as a CLI's own
    * interactive run would — in its registry while it runs; ended by the
    * answer. */
@@ -184,6 +193,9 @@ export interface Deck {
    * with its pane's secret — judged by the socket door, run by the page's
    * projection over its own registry. A refused caller fails the test. */
   ask(paneId: string, id: string, args: RawArgs): Promise<Answer>;
+  /** The tools the agent in `paneId` is offered: a tools/list line through
+   * the same socket, by the same door, the names as the deck answers them. */
+  tools(paneId: string): Promise<string[]>;
   /** What that registry ran, oldest first, with who asked for each. */
   journal(): readonly JournalEntry[];
   dispose(): void;
@@ -209,6 +221,15 @@ function lastSnapshot(host: Host): object | null {
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
   }
   return null;
+}
+
+/** The highest deck revision the page told the machine is on disk in the
+ * app's current launch, from what it sent on the pipe; -1 for none. */
+function savedRevision(host: Host): number {
+  const revisions = callsOf(host, "lifecycle_deck_saved", host.launchedAt()).map((args: unknown) =>
+    typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null,
+  );
+  return Math.max(-1, ...revisions.filter((revision): revision is number => typeof revision === "number"));
 }
 
 /** An intent as the page sent it: an object with its kind — the wire's own
@@ -327,6 +348,12 @@ export interface DeckStart {
   waitForPlugins?: boolean;
 }
 
+/** The MCP calls the deck's agents were cued to make: each one's JSON-RPC
+ * id, so its answer is told apart in the pane's output — counted across the
+ * app's launches, since a pane's output keeps what its earlier launches
+ * printed. */
+let mcpCalls = 0;
+
 /** Start the page's runtime on `host`, and wait for the machine to open and
  * the stub plugin to be active — its stub agent told `told` from the first
  * plan on (a launch's boot resumes are planned before this answers). */
@@ -372,7 +399,10 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     ...told,
   };
   const registry = createCommandRegistry();
-  const runtime = createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)]));
+  // As the app boots (appBoot): what reads roles is made once the first
+  // catalog is in.
+  const { makeRuntimeOnRoles } = await import("../../app/appBoot");
+  const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)])));
   runtime.start();
   if (waitForOpen) await host.until("the machine opened its barrier", () => heardOpen(host), 15_000);
   // A page is up once its plugins are: a plan asked before the stub's
@@ -383,9 +413,6 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
 
   /** The stub agents run outside the deck, ended with it. */
   const outside: ChildProcess[] = [];
-  /** The MCP calls the deck's agents were cued to make: each one's JSON-RPC
-   * id, so its answer is told apart in the pane's output. */
-  let mcpCalls = 0;
   const workspace = (): Workspace => {
     const ws = runtime.deckStore.getSnapshot().workspaces[0];
     if (!ws) throw new Error("no workspace on the deck");
@@ -484,9 +511,27 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     const preview = await previewIntent(intent);
     return { stops: preview.stops, folders: deleting ? preview.folders : [], tickets: deleting ? preview.creations : [] };
   }
-  async function addAgent({ endpoint, workspace: into, yolo, ...ask }: AgentAsk): Promise<string> {
+  /** One MCP request from the stub agent in `paneId`, through the deck's
+   * socket greeted with its pane's secret, and the reply to it. */
+  async function mcpAsk(paneId: string, method: string, params: Record<string, unknown>, what: string): Promise<Record<string, unknown>> {
+    await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
+    const call = ++mcpCalls;
+    const line = JSON.stringify({ jsonrpc: "2.0", id: call, method, params });
+    sessions.writePane(paneId, `mcp ${runtime.mcp.status().socket ?? ""} ${line}\r`);
+    const heard: { reply: Record<string, unknown> | null } = { reply: null };
+    await host.until(`${paneId}'s ${what} is answered`, () => (heard.reply = mcpReplyTo(output(paneId), call)) !== null, 15_000);
+    if (heard.reply === null) throw new Error(`${what} was never answered`);
+    return heard.reply;
+  }
+  async function addAgent({ endpoint, workspace: into, yolo, role, team, site }: AgentAsk): Promise<string> {
     const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
-    const added = await runtime.orchestrator.createPane({ workspace: into ?? (await workspaceUp()), pane: draft, ...ask });
+    const ref = into ?? (await workspaceUp());
+    // As the app does it: onto the team named, or as a new team's first
+    // agent, where `team.create` puts one.
+    const added =
+      team !== undefined
+        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role })
+        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role } });
     if (added.kind !== "accepted") throw new Error(`no agent: ${JSON.stringify(added)}`);
     const paneId = added.minted.panes[0];
     if (!paneId) throw new Error("the machine minted no pane");
@@ -546,10 +591,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       return team;
     },
     intents: () =>
-      host.tape.flatMap(({ way, line }) => {
-        if (way !== "page →" || !line.includes('"cmd":"lifecycle_intent"')) return [];
-        const said: unknown = JSON.parse(line);
-        const args = typeof said === "object" && said !== null ? Reflect.get(said, "args") : null;
+      callsOf(host, "lifecycle_intent").flatMap((args: unknown) => {
         const intent: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "intent") : null;
         return isIntent(intent) ? [intent] : [];
       }),
@@ -602,15 +644,22 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       rows: 24,
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
+    async tasksOn() {
+      settings.updateSettings({ tasks: true });
+      await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);
+    },
+    async deckSaved() {
+      const revision = runtime.deckStore.revision();
+      await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
+    },
     async ask(paneId, id, args) {
-      await host.until("the MCP socket is up", () => runtime.mcp.status().socket !== null, 15_000);
-      const call = ++mcpCalls;
-      const line = JSON.stringify({ jsonrpc: "2.0", id: call, method: "tools/call", params: { name: toolNameOf(id), arguments: args } });
-      sessions.writePane(paneId, `mcp ${runtime.mcp.status().socket ?? ""} ${line}\r`);
-      const heard: { reply: Record<string, unknown> | null } = { reply: null };
-      await host.until(`${paneId}'s ${id} is answered`, () => (heard.reply = mcpReplyTo(output(paneId), call)) !== null, 15_000);
-      if (heard.reply === null) throw new Error(`${id} was never answered`);
-      return answerOf(heard.reply, id);
+      return answerOf(await mcpAsk(paneId, "tools/call", { name: toolNameOf(id), arguments: args }, id), id);
+    },
+    async tools(paneId) {
+      const reply = await mcpAsk(paneId, "tools/list", {}, "tools/list");
+      const tools = isJsonRecord(reply.result) && Array.isArray(reply.result.tools) ? reply.result.tools : null;
+      if (tools === null) throw new Error(`tools/list answered no tools: ${JSON.stringify(reply)}`);
+      return tools.map((tool: unknown) => (isJsonRecord(tool) && typeof tool.name === "string" ? tool.name : ""));
     },
     journal: () => registry.journal(),
     gitRepo() {

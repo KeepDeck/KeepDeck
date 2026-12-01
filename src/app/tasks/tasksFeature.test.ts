@@ -1,50 +1,68 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCommandRegistry } from "../../domain/commands";
+import { heard } from "../../ipc/generated/tasks/feedExamples";
+import type { Enabling } from "../../ipc/generated/tasks/Enabling";
+import type { Published } from "../../ipc/generated/tasks/Published";
+import type { HeldBoard, Landed } from "../../presentation/tasks/boardView";
+import { enablingWords } from "../../presentation/tasks/boardWords";
+import { heldAt } from "../../presentation/tasks/published.test-support";
 import { createEnableStatus } from "../enableStatus";
-import { USER_ACTOR } from "../../domain/tasks";
 import { createTasksFeature } from "./tasksFeature";
-import { RETRY_WRITE_MS } from "./tasksService";
-import { fakeStore, teamedWorkspaces } from "./testSupport";
-import { present } from "@keepdeck/plugin-api/testing";
-import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
+import { teamedWorkspaces } from "./testSupport";
+
+// The feature on the page is the toggle: the policy that turns the boards'
+// machines on and off, the feed it tells, the commands it registers, and
+// what the feed hears told to the person. What the boards do on and off —
+// what an Off waits for, what a closing workspace drops — is the machines'.
 
 /** A promise handed out to be settled by the test — a backend call that
- * takes as long as the test says. */
-function gate(): { promise: Promise<void>; resolve: () => void } {
+ * takes as long as the test says, and goes through or fails. */
+function gate(): { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void } {
   let resolve!: () => void;
-  const promise = new Promise<void>((res) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
     resolve = () => res();
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
-
-const savedTasks = (json: string) =>
-  recordsOf(recordOf(JSON.parse(json), "saved board").tasks, "board tasks");
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/** A door no test here goes through. */
+const unasked = () => Promise.reject(new Error("the boards' doors are not asked here"));
+
 function setup() {
-  const store = fakeStore();
-  let open = false;
-  /** A disk that refuses every write while set. */
-  let diskFull = false;
   const status = createEnableStatus();
   // Unknown until the settings load, as at boot: the policy waits for a value.
   let tasks: boolean | null = null;
   let socket = true;
   const settingsListeners = new Set<() => void>();
   const socketListeners = new Set<() => void>();
-  let workspaces = teamedWorkspaces();
   /** Enable/disable calls, each waiting on its own gate, in order. */
   const calls: { kind: "enable" | "disable"; gate: ReturnType<typeof gate>; settled: boolean }[] = [];
+  const backend = (kind: "enable" | "disable") => {
+    const g = gate();
+    calls.push({ kind, gate: g, settled: false });
+    return g.promise;
+  };
   const registry = createCommandRegistry();
-  const announced: unknown[] = [];
-  /** Writes, drops and disables, in the order the backend saw them. */
-  const order: ("write" | "drop" | "disable")[] = [];
+  const announced: { landed: Landed; board: HeldBoard | null }[] = [];
+  const channel: { send: ((message: Published) => void) | null; subscribed: number } = { send: null, subscribed: 0 };
   const feature = createTasksFeature({
     registry,
-    workspaces: () => workspaces,
-    forgotten: () => false,
+    workspaces: teamedWorkspaces,
+    // What the commands ask is not this owner's to test: only when they exist.
+    doors: { read: unasked, find: unasked, intent: unasked, task: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
+    channel: {
+      subscribe: (onPublished) => {
+        channel.subscribed += 1;
+        channel.send = onPublished;
+        return Promise.resolve();
+      },
+      open: () => Promise.resolve(1),
+      warn: vi.fn(),
+    },
     settings: {
       tasks: () => tasks,
       subscribe: (l) => {
@@ -59,58 +77,26 @@ function setup() {
         return () => socketListeners.delete(l);
       },
     },
-    store: {
-      // The store refuses while closed — the sentence the real one gives.
-      read: async (args) => {
-        if (!open) throw new Error("task board is off — turn Tasks on first");
-        return store.port.read(args);
-      },
-      write: async (args) => {
-        if (!open) throw new Error("task board is off — turn Tasks on first");
-        if (diskFull) throw new Error("disk full");
-        await store.port.write(args);
-        order.push("write");
-      },
-      writeRefusal: () => store.port.writeRefusal(),
-      search: (args) => store.port.search(args),
-      revisions: (workspaceId) => store.port.revisions(workspaceId),
-      recovery: () => store.port.recovery(),
-      restore: (choice) => store.port.restore(choice),
-      enable: () => {
-        const g = gate();
-        calls.push({ kind: "enable", gate: g, settled: false });
-        return g.promise.then(() => {
-          open = true;
-        });
-      },
-      disable: () => {
-        order.push("disable");
-        const g = gate();
-        calls.push({ kind: "disable", gate: g, settled: false });
-        return g.promise.then(() => {
-          open = false;
-        });
-      },
-      drop: async (args) => {
-        if (!open) throw new Error("task board is off — turn Tasks on first");
-        await store.port.drop(args);
-        order.push("drop");
-      },
-    },
-    announce: (event) => announced.push(event),
+    boards: { enable: () => backend("enable"), disable: () => backend("disable") },
+    announce: (landed, board) => announced.push({ landed, board }),
     status,
   });
+  const settle = async (outcome: "through" | { refused: unknown }) => {
+    const call = calls.find((c) => !c.settled);
+    if (!call) throw new Error("no backend call waiting");
+    call.settled = true;
+    if (outcome === "through") call.gate.resolve();
+    else call.gate.reject(outcome.refused);
+    await flush();
+    await flush();
+  };
   return {
     feature,
     registry,
     announced,
     calls,
-    store,
-    order,
+    channel,
     status,
-    setDiskFull(next: boolean) {
-      diskFull = next;
-    },
     /** Flip the setting without yielding — for changes within one turn. */
     setTasksSync(next: boolean | null) {
       tasks = next;
@@ -122,107 +108,102 @@ function setup() {
       for (const l of [...settingsListeners]) l();
       await flush();
     },
-    /** The deck changes: `edit` rewrites the workspaces. Nothing listens —
-     * what a change forgets, the lifecycle commands. */
-    changeDeck(edit: (current: typeof workspaces) => typeof workspaces) {
-      workspaces = edit(workspaces);
-    },
     setSocket(next: boolean) {
       socket = next;
       for (const l of [...socketListeners]) l();
     },
-    /** Settle the oldest unsettled backend call. */
-    async settleNext() {
-      const call = calls.find((c) => !c.settled);
-      if (!call) throw new Error("no backend call waiting");
-      call.settled = true;
-      call.gate.resolve();
-      await flush();
-      await flush();
-    },
+    /** Settle the oldest unsettled backend call: it goes through. */
+    settleNext: () => settle("through"),
+    /** The oldest unsettled backend call fails. */
+    failNext: () => settle({ refused: new Error("the boards refused") }),
+    /** The oldest unsettled backend call is refused with `thrown`. */
+    refuseNext: (thrown: unknown) => settle({ refused: thrown }),
   };
 }
 
+const kinds = (h: ReturnType<typeof setup>) => h.calls.map((c) => c.kind);
+
 describe("createTasksFeature", () => {
-  it("brings the owner up only once the store answered for the setting that stands, and the commands only with the socket", async () => {
+  it("subscribes once for the page's life, turns the feed on once the boards answered, and the commands only with the socket", async () => {
     const h = setup();
-    expect(h.feature.access.current()).toBeNull();
+    expect(h.channel.subscribed).toBe(1);
+    expect(h.feature.access.feed.on()).toBe(false);
     await h.setTasks(true);
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
-    expect(h.feature.access.current()).toBeNull();
+    expect(kinds(h)).toEqual(["enable"]);
+    expect(h.feature.access.feed.on()).toBe(false);
+    expect(h.registry.has("task.create")).toBe(false);
     await h.settleNext();
-    expect(h.feature.access.current()).not.toBeNull();
+    expect(h.feature.access.feed.on()).toBe(true);
     expect(h.registry.has("task.create")).toBe(true);
     h.setSocket(false);
     expect(h.registry.has("task.create")).toBe(false);
-    expect(h.feature.access.current()).not.toBeNull();
+    expect(h.feature.access.feed.on()).toBe(true);
     h.setSocket(true);
+    expect(h.registry.has("task.create")).toBe(true);
+    // Off takes the commands down at once; the feed goes off once the
+    // boards have let go.
+    await h.setTasks(false);
+    expect(h.registry.has("task.create")).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(true);
+    await h.settleNext();
+    expect(h.feature.access.feed.on()).toBe(false);
+    expect(h.channel.subscribed).toBe(1);
+  });
+
+  it("a call that failed leaves the boards as they were: an On refused stays off, an Off refused stays on", async () => {
+    const h = setup();
+    await h.setTasks(true);
+    await h.failNext();
+    expect(h.feature.access.feed.on()).toBe(false);
+    expect(h.registry.has("task.create")).toBe(false);
+    expect(h.status.last()).toMatchObject({ desired: true, ok: false });
+    // The next settings event tries again.
+    await h.setTasks(true);
+    await h.settleNext();
+    expect(h.feature.access.feed.on()).toBe(true);
+    await h.setTasks(false);
+    await h.failNext();
+    expect(h.feature.access.feed.on()).toBe(true);
+    expect(h.registry.has("task.create")).toBe(false);
+  });
+
+  it("says a coded refusal to go on in presentation's words, and anything else in its own message", async () => {
+    const h = setup();
+    const held: Enabling = { kind: "claim", refusal: { kind: "held" } };
+    await h.setTasks(true);
+    await h.refuseNext(held);
+    expect(h.status.last()).toEqual({ desired: true, ok: false, detail: enablingWords(held) });
+    await h.setTasks(true);
+    await h.failNext();
+    expect(h.status.last()?.detail).toBe("the boards refused");
+  });
+
+  it("a fast Off→On registers nothing on the previous On's answer, though the feed follows every call that went through", async () => {
+    const h = setup();
+    await h.setTasks(true);
+    await h.settleNext();
+    await h.setTasks(false);
+    await h.setTasks(true);
+    expect(kinds(h)).toEqual(["enable", "disable"]);
+    expect(h.registry.has("task.create")).toBe(false);
+    await h.settleNext(); // the disable lands — for the old value
+    expect(h.feature.access.feed.on()).toBe(false);
+    expect(h.registry.has("task.create")).toBe(false);
+    expect(kinds(h)).toEqual(["enable", "disable", "enable"]);
+    await h.settleNext(); // the enable for THIS value lands
+    expect(h.feature.access.feed.on()).toBe(true);
     expect(h.registry.has("task.create")).toBe(true);
   });
 
-  it("a disbanded team's tasks go when the lifecycle asks: the board is held to the deck's teams and written", async () => {
+  it("an unrelated setting moving changes nothing: the same commands, no new call", async () => {
     const h = setup();
     await h.setTasks(true);
     await h.settleNext();
-    const service = present(h.feature.access.current(), "the tasks service");
-    await service.create("ws-1", { teamId: "team-1", title: "api's" }, USER_ACTOR);
-    await service.create("ws-1", { teamId: "team-2", title: "web's" }, USER_ACTOR);
-    await flush();
-    // web is disbanded: its members leave, then the team.
-    h.changeDeck((ws) =>
-      ws.map((w) =>
-        w.id !== "ws-1"
-          ? w
-          : { ...w, panes: w.panes.filter((p) => p.team?.teamId !== "team-2"), teams: present(w.teams, "the workspace teams").filter((t) => t.id !== "team-2") },
-      ),
-    );
-    await flush();
-    // The deck changing alone touches no board.
-    const before = service.peek("ws-1");
-    expect(before?.kind === "ready" && before.board.tasks.map((t) => t.title)).toEqual(["api's", "web's"]);
-    // The lifecycle's DeleteTeamTasks reaches the owner, through the feature.
-    h.feature.retainTeams();
-    await flush();
-    const state = service.peek("ws-1");
-    expect(state?.kind === "ready" && state.board.tasks.map((t) => t.title)).toEqual(["api's"]);
-    // And the disk agrees: what was written last holds api's task alone.
-    expect(JSON.parse(h.store.writes[h.store.writes.length - 1].json).tasks.map((t: { title: string }) => t.title)).toEqual(["api's"]);
-  });
-
-  it("a fast Off→On does not create an owner on the previous On's answer — the board is readable afterwards", async () => {
-    const h = setup();
-    await h.setTasks(true);
-    await h.settleNext();
-    const first = present(h.feature.access.current(), "the tasks service");
-    // Off: the owner goes at once; the store's disable is still out.
-    await h.setTasks(false);
-    expect(h.feature.access.current()).toBeNull();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable", "disable"]);
-    // On again before the disable settled: nothing is created yet.
-    await h.setTasks(true);
-    expect(h.feature.access.current()).toBeNull();
-    await h.settleNext(); // disable lands (for the old value — ignored)
-    expect(h.feature.access.current()).toBeNull();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable", "disable", "enable"]);
-    await h.settleNext(); // the enable for THIS value lands
-    const second = h.feature.access.current();
-    expect(second).not.toBeNull();
-    expect(second).not.toBe(first);
-    const state = await present(second, "the second service").ready("ws-1");
-    expect(state.kind).toBe("ready");
-  });
-
-  it("an unrelated setting moving changes nothing: same owner, same commands, no new enable", async () => {
-    const h = setup();
-    await h.setTasks(true);
-    await h.settleNext();
-    const owner = h.feature.access.current();
     // The settings feed fires for every setting; the value of ours stands.
     await h.setTasks(true);
     await h.setTasks(true);
-    expect(h.feature.access.current()).toBe(owner);
     expect(h.registry.has("task.create")).toBe(true);
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
+    expect(kinds(h)).toEqual(["enable"]);
   });
 
   it("On (still pending) → Off → On: the first enable's answer is not believed for the third generation", async () => {
@@ -230,196 +211,73 @@ describe("createTasksFeature", () => {
     await h.setTasks(true); // enable #1 out
     await h.setTasks(false); // disable queued behind it
     await h.setTasks(true); // enable #3 queued behind that
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
+    expect(kinds(h)).toEqual(["enable"]);
     await h.settleNext(); // enable #1 lands — for generation 1, not this one
-    expect(h.feature.access.current()).toBeNull();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable", "disable"]);
+    expect(h.registry.has("task.create")).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(true);
     await h.settleNext(); // the disable lands — generation 2
-    expect(h.feature.access.current()).toBeNull();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable", "disable", "enable"]);
+    expect(h.registry.has("task.create")).toBe(false);
+    expect(h.feature.access.feed.on()).toBe(false);
     await h.settleNext(); // enable #3 — this generation's
-    expect(h.feature.access.current()).not.toBeNull();
     expect(h.registry.has("task.create")).toBe(true);
+    expect(h.feature.access.feed.on()).toBe(true);
   });
 
-  it("Off saves a board whose last write failed before the store closes, then lets the owner go", async () => {
-    const h = setup();
-    await h.setTasks(true);
-    await h.settleNext();
-    const owner = present(h.feature.access.current(), "the tasks service");
-    h.store.failNextWrite("disk full");
-    const held = await owner.create("ws-1", { teamId: "team-1", title: "dirty" }, USER_ACTOR);
-    expect(held.ok && held.saved).toBe(false);
-    expect(h.store.files.get("ws-1")).toBeUndefined();
-    await h.setTasks(false);
-    expect(h.feature.access.current()).toBeNull();
-    // The disable's flush wrote the board BEFORE the store was told to close.
-    expect(h.store.files.get("ws-1")).toBeDefined();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable", "disable"]);
-    expect(h.order).toEqual(["write", "disable"]);
-  });
-
-  it("On, Off, On in one turn: the first enable carries the first generation and its answer opens nothing", async () => {
+  it("On, Off, On in one turn: the first enable carries the first generation and its answer registers nothing", async () => {
     const h = setup();
     // Three changes before any backend call starts.
     h.setTasksSync(true);
     h.setTasksSync(false);
     h.setTasksSync(true);
     await flush();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
+    expect(kinds(h)).toEqual(["enable"]);
     await h.settleNext(); // enable #1 — queued for generation 1
-    expect(h.feature.access.current()).toBeNull();
     expect(h.registry.has("task.create")).toBe(false);
     await h.settleNext(); // the disable
     await h.settleNext(); // enable #3
-    expect(h.feature.access.current()).not.toBeNull();
     expect(h.registry.has("task.create")).toBe(true);
   });
 
-  it("an Off over a board the disk refuses is refused itself: the owner is held with its board, an On takes it back, and the next Off writes and closes", async () => {
+  it("says when the boards were switched, and only then — not at each change of a board", async () => {
+    const h = setup();
+    const switched = vi.fn();
+    h.feature.boards.subscribe(switched);
+    for (const message of heard) h.channel.send?.(message);
+    expect(switched).not.toHaveBeenCalled();
+    await h.setTasks(true);
+    await h.settleNext();
+    expect(switched).toHaveBeenCalledTimes(1);
+    expect(h.feature.boards.on()).toBe(true);
+    // An unrelated setting, a failed Off: still on, nothing said.
+    await h.setTasks(true);
+    await h.setTasks(false);
+    await h.failNext();
+    expect(switched).toHaveBeenCalledTimes(1);
+    // On again over boards that never went off: an On that goes through
+    // switches nothing.
+    await h.setTasks(true);
+    await h.settleNext();
+    expect(switched).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells what the feed hears, each on its board as it stands once it landed", () => {
+    const h = setup();
+    for (const message of heard) h.channel.send?.(message);
+    const move = h.announced.find(({ landed }) => landed.kind === "delta" && landed.delta.life === 3 && landed.delta.to === 6);
+    expect(move?.board).toEqual(heldAt(3, 6).board);
+    expect(h.announced.map(({ landed }) => landed.kind)).toContain("board");
+  });
+
+  it("dispose takes the commands down, tells nothing more, and turns no board off", async () => {
     const h = setup();
     await h.setTasks(true);
     await h.settleNext();
-    const service = present(h.feature.access.current(), "the tasks service");
-    h.setDiskFull(true);
-    const created = await service.create("ws-1", { teamId: "team-1", title: "a" }, USER_ACTOR);
-    expect(created.ok && created.saved).toBe(false);
-
-    await h.setTasks(false);
-    await flush();
-    await flush();
-    // Refused: the store was not told to close, the status says why by
-    // the workspace's name, and the surfaces read Off.
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
-    expect(h.status.last()).toEqual({ desired: false, ok: false, detail: "keepdeck's board — disk full" });
-    expect(h.feature.access.current()).toBeNull();
-    expect(h.store.files.has("ws-1")).toBe(false);
-
-    // On takes the held owner back — the same one, its board still whole
-    // and still marked.
-    await h.setTasks(true);
-    await h.settleNext();
-    const back = h.feature.access.current();
-    expect(back).toBe(service);
-    const state = present(back, "the reopened service").peek("ws-1");
-    expect(state?.kind === "ready" && state.unsaved).toBe("disk full");
-    expect(state?.kind === "ready" && state.board.tasks.map((t) => t.title)).toEqual(["a"]);
-    expect(h.registry.has("task.create")).toBe(true);
-
-    // The disk frees: this Off writes the board, then closes the store.
-    h.setDiskFull(false);
-    await h.setTasks(false);
-    await flush();
-    await flush();
-    expect(h.order).toEqual(["write", "disable"]);
-    expect(savedTasks(present(h.store.files.get("ws-1"), "the saved ws-1 board file")).map((t) => stringOf(t.title, "task title"))).toEqual(["a"]);
-    await h.settleNext();
-    expect(h.status.last()).toEqual({ desired: false, ok: true, detail: null });
-  });
-
-  it("a refused Off completes on its own once the held owner's retry lands the board", async () => {
-    vi.useFakeTimers();
-    try {
-      const h = setup();
-      const tick = () => vi.advanceTimersByTimeAsync(0);
-      const settle = async (index: number) => {
-        h.calls[index].settled = true;
-        h.calls[index].gate.resolve();
-        await tick();
-      };
-      h.setTasksSync(true);
-      await tick();
-      await settle(0);
-      const service = present(h.feature.access.current(), "the tasks service");
-      h.setDiskFull(true);
-      await service.create("ws-1", { teamId: "team-1", title: "a" }, USER_ACTOR);
-      h.setTasksSync(false);
-      await tick();
-      await tick();
-      expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
-      expect(h.status.last()?.ok).toBe(false);
-
-      // The disk frees before anyone touches a setting: the owner's own
-      // retry lands the board, and that is the Off's cue.
-      h.setDiskFull(false);
-      await vi.advanceTimersByTimeAsync(RETRY_WRITE_MS);
-      await tick();
-      await tick();
-      expect(h.order).toEqual(["write", "disable"]);
-      expect(h.calls.map((c) => c.kind)).toEqual(["enable", "disable"]);
-      await settle(1);
-      expect(h.status.last()).toEqual({ desired: false, ok: true, detail: null });
-      expect(savedTasks(present(h.store.files.get("ws-1"), "the saved ws-1 board file"))).toHaveLength(1);
-      h.feature.dispose();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("a workspace closing while the retiring owner flushes reaches that owner: no write after the drop, the store closes after both, the id's new life is empty", async () => {
-    const h = setup();
-    await h.setTasks(true);
-    await h.settleNext();
-    const service = present(h.feature.access.current(), "the tasks service");
-    await service.ready("ws-1");
-    const release = h.store.holdNextWrite();
-    const first = service.create("ws-1", { teamId: "team-1", title: "a" }, USER_ACTOR);
-    await flush();
-    const second = service.create("ws-1", { teamId: "team-1", title: "b" }, USER_ACTOR);
-    await flush();
-    // Off: the owner retires and the disable is in its flush, waiting on
-    // the held write — the store has not been told to close.
-    await h.setTasks(false);
-    expect(h.feature.access.current()).toBeNull();
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
-
-    const forgetting = h.feature.forgetWorkspace("ws-1");
-    release();
-    await forgetting;
-    await Promise.all([first, second]);
-    await flush();
-    await flush();
-    expect(h.store.calls).toEqual(["write", "drop"]);
-    expect(h.order).toEqual(["write", "drop", "disable"]);
-    expect(h.store.files.has("ws-1")).toBe(false);
-    await h.settleNext();
-
-    await h.setTasks(true);
-    await h.settleNext();
-    expect(await present(h.feature.access.current(), "the tasks service").ready("ws-1")).toEqual({ kind: "ready", board: { nextId: 1, tasks: [], relations: [] }, unsaved: null });
-  });
-
-  it("forgets a workspace through the owner — after the write on the wire, before nothing else; dispose takes the owner and the commands down", async () => {
-    const h = setup();
-    await h.setTasks(true);
-    await h.settleNext();
-    const service = present(h.feature.access.current(), "the tasks service");
-    await service.ready("ws-1");
-    const release = h.store.holdNextWrite();
-    const first = service.create("ws-1", { teamId: "team-1", title: "a" }, USER_ACTOR);
-    await flush();
-    const second = service.create("ws-1", { teamId: "team-1", title: "b" }, USER_ACTOR);
-    await flush();
-    let forgotten = false;
-    const forgetting = h.feature.forgetWorkspace("ws-1").then(() => {
-      forgotten = true;
-    });
-    await flush();
-    // The first write's bytes are down, its answer is not: the forget
-    // waits on it, and the backend has seen no drop.
-    expect(forgotten).toBe(false);
-    expect(h.store.calls).toEqual(["write"]);
-    expect(h.order).toEqual([]);
-    release();
-    await forgetting;
-    await Promise.all([first, second]);
-    expect(h.order).toEqual(["write", "drop"]);
-    expect(h.store.files.has("ws-1")).toBe(false);
-    expect(h.feature.access.current()).not.toBeNull();
     h.feature.dispose();
-    expect(h.feature.access.current()).toBeNull();
     expect(h.registry.has("task.create")).toBe(false);
-    // Dispose closes nothing: the store's life is the setting's.
-    expect(h.calls.map((c) => c.kind)).toEqual(["enable"]);
+    const told = h.announced.length;
+    for (const message of heard) h.channel.send?.(message);
+    expect(h.announced.length).toBe(told);
+    await h.setTasks(false);
+    expect(kinds(h)).toEqual(["enable"]);
   });
 });

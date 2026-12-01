@@ -1,0 +1,176 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { WriteSource } from "../../domain/lifecycle";
+import type { Asker } from "../../ipc/generated/shell/Asker";
+import type { Op } from "../../ipc/generated/tasks/Op";
+import { startDeck, type Deck } from "../../testing/host/deck";
+import { useHost } from "../../testing/host/host";
+import { renderInPage } from "../../testing/host/page";
+
+/**
+ * The Tasks dialog over the boards' machines themselves, on the host: the
+ * cases whose board no published example holds — work parked, blocked or
+ * cancelled, a task someone holds, a long list moved by hand. The board is
+ * made through `tasks_intent` as the person makes it; what the dialog shows
+ * of it, and what a drag asks, the machine answers.
+ */
+describe("the Tasks dialog, on the host", () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+  let unmount: (() => void) | null = null;
+  const restores: (() => void)[] = [];
+
+  afterEach(() => {
+    unmount?.();
+    unmount = null;
+    deck?.dispose();
+    deck = null;
+    for (const restore of restores.splice(0)) restore();
+  });
+
+  const rowTitles = () => Array.from(document.querySelectorAll(".tasks__list .tasks__row-title")).map((t) => t.textContent);
+  const rowOpen = (title: string) =>
+    present(Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__row .tasks__row-open")).find((c) => c.querySelector(".tasks__row-title")?.textContent === title), `row "${title}"`);
+  const headings = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__list-item .tasks__group"));
+  const groupHeading = (label: string) => present(headings().find((h) => h.querySelector(".tasks__group-label")?.textContent === label), `group "${label}"`);
+  /** A group's count, or nothing while the group is not drawn. */
+  const countOf = (label: string) =>
+    headings().find((h) => h.querySelector(".tasks__group-label")?.textContent === label)?.querySelector(".tasks__group-count")?.textContent;
+  const pointerAt = (type: string, target: EventTarget, x: number, y: number) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+  const flush = () => act(async () => {});
+  /** Waits until `ok` holds of what the dialog shows. What the boards
+   * publish meanwhile re-renders it inside the wait, as an act. */
+  const shownOnce = (label: string, ok: () => boolean) => act(() => host().until(label, ok));
+
+  /** A deck with the lead's team up and the boards on; `ask` asks the board
+   * as the person does. */
+  async function board() {
+    const d = (deck = await startDeck(host()));
+    const { ws, paneId } = await d.agentUp();
+    const teamId = present(d.pane(paneId).team, "the lead's team").teamId;
+    await d.tasksOn();
+    const { tasksIntent } = await import("../../ipc/tasks");
+    const person: WriteSource = { workspace: ws.id };
+    const user: Asker = { kind: "user" };
+    const ask = async (op: Op) => {
+      const asked = await tasksIntent(person, user, ["lead"], op);
+      if (asked.kind !== "applied") throw new Error(`not applied: ${JSON.stringify(asked)}`);
+      const made = asked.tasks[0]?.task;
+      if (!made) throw new Error("the board named no task");
+      return made;
+    };
+    let uids = 0;
+    const make = (title: string, extra: Partial<Extract<Op, { kind: "create" }>["task"]> = {}) =>
+      ask({ kind: "create", task: { teamId, title, ...extra }, uid: `uid-host-${++uids}` });
+    return { d, wsId: ws.id, make, ask };
+  }
+
+  /** The dialog in the deck's page, over the boards the runtime holds. */
+  async function dialogOver(d: Deck, wsId: string) {
+    installResizeObserver();
+    restores.push(pinListViewport("tasks__list", 600, 900, 34), pinListViewport("tasks__detail-body", 4000, 440, 40));
+    const { TasksDialog } = await import("./TasksDialog");
+    const workspace = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
+    unmount = await renderInPage(d, function Dialog() {
+      return createElement(TasksDialog, {
+        tasks: d.runtime.tasks,
+        workspace,
+        stageTeam: null,
+        focus: null,
+        onFocus: () => {},
+        onClose: () => {},
+        artifactReads: { list: async () => [], versions: async () => [] },
+        epicFolds: { folded: [], onChange: () => {} },
+      });
+    });
+  }
+
+  it("stands every group: the parked and the closed work open folded, a count with no rows, and a fold opens them", async () => {
+    const { d, wsId, make, ask } = await board();
+    await make("Ready to go");
+    await make("Parked for later", { status: "backlog" });
+    const stuck = await make("Stuck on review");
+    await ask({ kind: "change", id: stuck.id, changes: [{ kind: "status", to: "blocked" }] });
+    const dropped = await make("Dropped");
+    await ask({ kind: "change", id: dropped.id, changes: [{ kind: "status", to: "cancelled" }] });
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length > 0);
+    expect(headings().map((h) => h.textContent)).toEqual(["Blocked1", "Backlog1", "To do1", "In progress0", "Review0", "Done0", "Cancelled1"]);
+    expect(rowTitles()).toEqual(["Stuck on review", "Ready to go"]);
+    act(() => groupHeading("Cancelled").click());
+    await flush();
+    expect(rowTitles()).toEqual(["Stuck on review", "Ready to go", "Dropped"]);
+  });
+
+  it("a drag survives its row scrolling out of the window: the ghost stays, and the drop lands where it was let go", async () => {
+    const { d, wsId, make } = await board();
+    for (let i = 0; i < 60; i += 1) await make(`Task ${i}`);
+    await dialogOver(d, wsId);
+    await shownOnce("the long list shown", () => countOf("To do") === "60");
+    act(() => void pointerAt("pointerdown", rowOpen("Task 0"), 10, 10));
+    await flush();
+    act(() => void pointerAt("pointermove", window, 40, 40));
+    await flush();
+    // Scroll the list far down: the row being dragged leaves the window.
+    const list = present(document.querySelector<HTMLElement>(".tasks__list"), "the list");
+    act(() => {
+      list.scrollTop = 60 * 34;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    await flush();
+    // The list's rows only — the ghost is a row too.
+    expect(rowTitles().length).toBeGreaterThan(0);
+    expect(rowTitles()).not.toContain("Task 0");
+    expect(document.querySelector(".tasks__ghost .tasks__row-title")?.textContent).toBe("Task 0");
+    act(() => void pointerAt("pointerover", groupHeading("Done"), 40, 300));
+    act(() => void pointerAt("pointerup", groupHeading("Done"), 40, 300));
+    await shownOnce("the dropped task done", () => countOf("Done") === "1");
+    // Back at the top, To do counts one fewer, and Done, unfolded, holds the
+    // task that was let go.
+    act(() => {
+      list.scrollTop = 0;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    await flush();
+    expect(countOf("To do")).toBe("59");
+    act(() => groupHeading("To do").click());
+    await flush();
+    act(() => groupHeading("Done").click());
+    await flush();
+    expect(rowTitles()).toEqual(["Task 0"]);
+  });
+
+  it("a row dragged onto a folded group lands there: the ghost is the row, and no group's fold moves", async () => {
+    const { d, wsId, make } = await board();
+    await make("Draft the skill", { assignee: "lead" });
+    await make("Pooled work");
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length === 2);
+    act(() => void pointerAt("pointerdown", rowOpen("Draft the skill"), 10, 10));
+    await flush();
+    act(() => void pointerAt("pointermove", window, 40, 40));
+    await flush();
+    // The ghost is the list's own row: the same line, the same parts.
+    expect(document.querySelector(".tasks__ghost .tasks__row .tasks__row-title")?.textContent).toBe("Draft the skill");
+    expect(document.querySelector(".tasks__ghost .tasks__row .tasks__row-who")?.textContent).toBe("lead");
+    expect(present(document.querySelector(".tasks__list .tasks__row"), "the dragged row").className).toContain("tasks__row--dragging");
+    act(() => void pointerAt("pointerover", groupHeading("Done"), 40, 300));
+    await flush();
+    expect(groupHeading("Done").className).toContain("tasks__drop--over");
+    const folds = () => headings().map((h) => [h.querySelector(".tasks__group-label")?.textContent, h.getAttribute("aria-expanded")]);
+    const before = folds();
+    // Done is folded — its heading still takes the drop.
+    act(() => void pointerAt("pointerup", groupHeading("Done"), 40, 300));
+    await shownOnce("the task in Done", () => countOf("Done") === "1");
+    expect(document.querySelector(".tasks__ghost")).toBeNull();
+    // The group it went into stays folded — a fold is the person's own act
+    // — and no other group's fold moves either: a drop writes no fold.
+    expect(groupHeading("Done").getAttribute("aria-expanded")).toBe("false");
+    expect(folds()).toEqual(before);
+    expect(rowTitles()).toEqual(["Pooled work"]);
+  });
+});

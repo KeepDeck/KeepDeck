@@ -3,6 +3,7 @@ import type { DownloadRequest } from "@keepdeck/plugin-api";
 import { createCommandRegistry } from "../domain/commands";
 import type { DownloadBackend } from "./downloadManager";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { armRefusals } from "./armRefusals";
 import { createDeckActions } from "./deckActions";
 import { createAppRuntime } from "./runtime";
@@ -143,14 +144,16 @@ describe("createAppRuntime", () => {
       { scope: "global", skill: "review", kind: "omitted", path: null, count: 1 },
     ]);
 
-    createDeckActions(runtime.deckStore).createWorkspace({
-      id: "ws-1",
-      instance: createWorkspaceInstance(),
-      name: "ws",
-      cwd: "/repo",
-      worktreeBaseDir: null,
-      panes: [{ id: "pane-1", agentType: "kimi" }],
-    });
+    createDeckActions(runtime.deckStore).createWorkspace(
+      seatOnRoot({
+        id: "ws-1",
+        instance: createWorkspaceInstance(),
+        name: "ws",
+        cwd: "/repo",
+        worktreeBaseDir: null,
+        panes: [{ id: "pane-1", agentType: "kimi" }],
+      }),
+    );
 
     expect(armRefusals.get().map((refusal) => refusal.cwd)).toEqual(["/repo"]);
     expect(stagingTrims.get()).toEqual([]);

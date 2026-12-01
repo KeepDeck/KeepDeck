@@ -25,10 +25,12 @@ function setup(
     forgotten = (_source: WriteSource): boolean => false,
   }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean } = {},
 ) {
-  // pane-1 is on a team, so the standing-presence has something to re-state.
+  // pane-1 is on a team of its own, so the standing-presence has something
+  // to re-state; pane-2 runs on the workspace's root team, so a join is a
+  // move onto team-1.
   let panes: Pane[] = [
-    { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "pane-2", agentType: "claude" },
+    { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-r", role: "lead" } },
   ];
   const agentTypes: Record<string, string> = {
     "pane-1": "claude",
@@ -60,7 +62,10 @@ function setup(
       cwd: "/repo",
       worktreeBaseDir: null,
       panes,
-      teams: [{ id: "team-1", name: "api" }],
+      teams: [
+        { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/.wt/api" } },
+        { id: "team-r", name: "web", location: { kind: "attached", cwd: "/repo" } },
+      ],
     },
   ];
 
@@ -74,12 +79,14 @@ function setup(
           return () => paneListeners.delete(listener);
         },
         restoring: () => false,
-        settleRoster: () => {},
+        reassign: async () => ({ ok: false, refusal: { kind: "gone" } }),
+        // Who an address names is the roles domain's, tested there; the one
+        // address these cases send to, `lead@team-r`, names pane-2.
+        resolve: async () => ({ kind: "found", pane: "pane-2" }),
         agentTypeOf: (paneId: string) => agentTypes[paneId] ?? "claude",
         reachOf: () => ({ kind: "running" }),
       },
       agents: {
-        labels: () => [{ id: "claude", label: "Claude" }],
         // No mail and no wake unless a test says so: a plain terminal CLI,
         // so the manager's default path is the one under test here.
         statusOf,
@@ -105,7 +112,7 @@ function setup(
         sessionListeners.add(listener);
         return () => sessionListeners.delete(listener);
       },
-      onRoleCatalogChanged: () => () => {},
+      roleCatalog: { rebriefOwed: () => null, subscribe: () => () => {}, rebriefed: () => {} },
       board: { on: () => false, onChanged: () => () => {} },
       terminal: {
         wake: (paneId: string) => {
@@ -178,7 +185,7 @@ function setup(
     bodiesFor: (paneId: string) =>
       (service.current()?.takeAtTurnEnd(paneId) ?? []).map((mail) => mail.body),
     send: (body: string) =>
-      registry.execute("mail.send", { to: "pane-2", kind: "note", body }, SENDER),
+      registry.execute("mail.send", { to: "lead@team-r", kind: "note", body }, SENDER),
   };
 }
 
@@ -240,7 +247,7 @@ describe("createMailService", () => {
 
     // pane-2 closes. `pane-N` is a REUSABLE slot, so the next pane can be
     // handed the same id — and must not inherit a conversation.
-    h.closePanes([{ id: "pane-1", agentType: "claude" }]);
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }]);
     const after = await h.registry.execute("mail.inbox", {}, {
       kind: "external",
       client: "mcp",
@@ -264,7 +271,7 @@ describe("createMailService", () => {
     expect(h.service.current()).toBeNull();
   });
 
-  it("stops waking the pane after dispose, not just unregistering", () => {
+  it("stops waking the pane after dispose, not just unregistering", async () => {
     // `dispose` runs when the app runtime is torn down — a test harness, a
     // hot reload. Everything it drops is a live subscription into a deck that
     // no longer exists, and the wake half is the one that WRITES: a queue
@@ -272,7 +279,7 @@ describe("createMailService", () => {
     // nobody is watching. Unregistering the commands only stops new sends.
     const h = setup();
     h.reports("pane-2", APPROVING);
-    void h.send("held behind a prompt");
+    await h.send("held behind a prompt");
 
     h.service.dispose();
     h.reports("pane-2", READY);
@@ -307,12 +314,13 @@ describe("createMailService", () => {
     const h = setup();
     h.learned.length = 0;
 
-    h.closePanes([{ id: "pane-1", agentType: "claude" }, { id: "pane-2", agentType: "claude" }]);
+    const seat = (role: string) => ({ teamId: "team-1", role, roleId: null });
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-2", agentType: "claude", team: seat("impl-1") }]);
     expect(h.learned).toEqual(["claude", "codex"]);
 
     // And a pane running something new is asked about along with the rest.
     h.learned.length = 0;
-    h.closePanes([{ id: "pane-1", agentType: "claude" }, { id: "pane-9", agentType: "claude" }]);
+    h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-9", agentType: "claude", team: seat("impl-2") }]);
     expect(h.learned).toEqual(["claude", "kimi"]);
   });
 
@@ -358,7 +366,7 @@ describe("createMailService", () => {
     expect(h.replies).toEqual([{ paneId: "pane-2", id: "askABC", body: "" }]);
   });
 
-  it("holds the terminal while a pane's own ask is being answered", () => {
+  it("holds the terminal while a pane's own ask is being answered", async () => {
     // The status lane folds an envelope before answering it, and the fold
     // wakes this manager in the same breath — one call before the answer
     // takes the mail out of the queue. Left alone, the pass types at a pane
@@ -371,7 +379,7 @@ describe("createMailService", () => {
       event: { hook_event_name: "Stop" },
     });
 
-    h.send("hi");
+    await h.send("hi");
     expect(h.woken).toEqual([]);
 
     // A refusal is not a loss: the message never left the queue, so the pass
@@ -381,7 +389,7 @@ describe("createMailService", () => {
     expect(h.woken).toEqual(["pane-2"]);
   });
 
-  it("arms nothing for an envelope that only reports", () => {
+  it("arms nothing for an envelope that only reports", async () => {
     // Most envelopes carry no question at all. Holding the terminal for those
     // would silence the pane for its whole life rather than for one answer.
     const h = setup();
@@ -390,16 +398,16 @@ describe("createMailService", () => {
       event: { hook_event_name: "PostToolUse" },
     });
 
-    h.send("hi");
+    await h.send("hi");
     expect(h.woken).toEqual(["pane-2"]);
     answered();
   });
 
-  it("holds until ALL overlapping hook replies settle, with idempotent release", () => {
+  it("holds until ALL overlapping hook replies settle, with idempotent release", async () => {
     const h = setup();
     const first = h.service.expectAsk("pane-2", { reply: "first" });
     const second = h.service.expectAsk("pane-2", { reply: "second" });
-    h.send("hi");
+    await h.send("hi");
     first();
     first();
     expect(h.woken).toEqual([]);
@@ -407,12 +415,12 @@ describe("createMailService", () => {
     expect(h.woken).toEqual(["pane-2"]);
   });
 
-  it("types the nudge at once when the companion says its agent started no turn for the ring", () => {
+  it("types the nudge at once when the companion says its agent started no turn for the ring", async () => {
     // claude after an Esc: its Mod took the ring down and claude refused the
     // turn until the user writes. A typed line is the user writing.
     const companionWake: AgentStatus = { normalize: () => null, attribute: () => null, wake: "companion" };
     const h = setup(() => companionWake, { companion: true });
-    void h.send("hi");
+    await h.send("hi");
     expect(h.rung).toEqual(["pane-2"]);
     expect(h.woken).toEqual([]);
     h.service.wakeDeclined("pane-2", { reason: "the session was stopped", draft: false });
@@ -424,19 +432,19 @@ describe("createMailService", () => {
     expect(h.woken).toEqual(["pane-2"]);
   });
 
-  it("never types over words in the composer — the mail waits for the person instead", () => {
+  it("never types over words in the composer — the mail waits for the person instead", async () => {
     // The typed line would be glued to the draft and sent with it; after an
     // early Esc, that draft is the prompt the person had just cancelled.
     const companionWake: AgentStatus = { normalize: () => null, attribute: () => null, wake: "companion" };
     const h = setup(() => companionWake, { companion: true });
-    void h.send("hi");
+    await h.send("hi");
     h.service.wakeDeclined("pane-2", { reason: "the session was stopped", draft: true });
     expect(h.woken).toEqual([]);
     // Still queued: the person's own prompt is the boundary that collects it.
     expect(h.bodiesFor("pane-2")).toEqual(["hi"]);
   });
 
-  it("never types at a pane whose composer was touched since the ring — the words may still be there", () => {
+  it("never types at a pane whose composer was touched since the ring — the words may still be there", async () => {
     // The companion read the composer empty, but that reading is older than
     // the line the deck would type: words put in between — typed, pasted,
     // dropped — would be sent with it (reviewer-2, task-589).
@@ -444,24 +452,24 @@ describe("createMailService", () => {
     const h = setup(() => companionWake, { companion: true });
     // A touch BEFORE the ring was seen by the companion's reading.
     h.touches("pane-2");
-    void h.send("hi");
+    await h.send("hi");
     expect(h.rung).toEqual(["pane-2"]);
     h.touches("pane-2");
     h.service.wakeDeclined("pane-2", { reason: "stopped", draft: false });
     expect(h.woken).toEqual([]);
     // A touch in ANOTHER pane says nothing about this one.
     const other = setup(() => companionWake, { companion: true });
-    void other.send("hi");
+    await other.send("hi");
     other.touches("pane-1");
     other.service.wakeDeclined("pane-2", { reason: "stopped", draft: false });
     expect(other.woken).toEqual(["pane-2"]);
   });
 
-  it("forgets a touch once the doorbell rings again", () => {
+  it("forgets a touch once the doorbell rings again", async () => {
     const companionWake: AgentStatus = { normalize: () => null, attribute: () => null, wake: "companion" };
     const h = setup(() => companionWake, { companion: true });
     h.touches("pane-2");
-    void h.send("hi");
+    await h.send("hi");
     h.service.wakeDeclined("pane-2", { reason: "stopped", draft: false });
     expect(h.woken).toEqual(["pane-2"]);
   });
@@ -472,8 +480,8 @@ describe("createMailService", () => {
  * caller happened to write it.
  *
  * Since 65681639 (0.22.0) the doors — "+ Участник", `team.add`,
- * `agent.spawn` — land a pane on a team and nobody tells the agent where it
- * stands: the one caller of `applyTeamPlan` left is the MCP `team.role`,
+ * `team.create` — land a pane on a team and nobody tells the agent where it
+ * stands: the one roster write a door makes itself is the MCP `team.role`,
  * and the standing-presence re-states only on a session CHANGE. Membership
  * has exactly one writer, the deck, so the fact "this pane is now on that
  * team" is the signal a briefing must follow — whatever door wrote it.
@@ -490,14 +498,14 @@ describe("mail service — whether a working pane is held or woken", () => {
     mail: { channels, render: () => "rendered" },
   });
 
-  it("holds mail for a working pane whose agent collects at turn end", () => {
+  it("holds mail for a working pane whose agent collects at turn end", async () => {
     const h = setup(() => agentAsking([{ event: "Stop", atTurnEnd: true }]));
     h.reports("pane-2", WORKING);
-    void h.send("rides the turn's end");
+    await h.send("rides the turn's end");
     expect(h.woken).toEqual([]);
   });
 
-  it("wakes a working pane whose agent has a renderer but no turn-end channel", () => {
+  it("wakes a working pane whose agent has a renderer but no turn-end channel", async () => {
     // kimi: it renders mail, but asks only as a turn starts. Holding for a
     // boundary that never asks would strand the message; the deck's nudge
     // queues behind the running turn and opens the next one, whose prompt
@@ -505,14 +513,14 @@ describe("mail service — whether a working pane is held or woken", () => {
     // at turn end".
     const h = setup(() => agentAsking([{ event: "UserPromptSubmit", atTurnEnd: false }]));
     h.reports("pane-2", WORKING);
-    void h.send("opens the next turn");
+    await h.send("opens the next turn");
     expect(h.woken).toEqual(["pane-2"]);
   });
 });
 
 describe("mail service — a briefing follows membership", () => {
-  const lead = (): Pane => ({ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } });
-  const impl = (): Pane => ({ id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } });
+  const lead = (): Pane => ({ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } });
+  const impl = (): Pane => ({ id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } });
 
   it("briefs a pane the moment the deck shows it on a team — before any session event", () => {
     // Synchronous with the membership write, on purpose: the briefing has
@@ -527,9 +535,8 @@ describe("mail service — a briefing follows membership", () => {
 
   it("re-briefs the members already there when one joins, so the roster names the newcomer", () => {
     // A briefing states the roster, and a roster with a member missing sends
-    // the lead writing to nobody. The plan-driven path already told
-    // EVERYONE who landed (teamSetup.ts); this is the same promise, kept
-    // for a join that arrives through any door.
+    // the lead writing to nobody: everyone already there hears of a join,
+    // whichever door it arrives through.
     const h = setup();
     h.rosterBecomes([lead(), impl()]);
     const bodies = h.bodiesFor("pane-1");
@@ -560,7 +567,7 @@ describe("mail service — a briefing follows membership", () => {
     h.waitingFor("pane-1");
     h.waitingFor("pane-2");
 
-    h.rosterBecomes([lead(), { ...impl(), team: { teamId: "team-1", role: "reviewer-1" } }]);
+    h.rosterBecomes([lead(), { ...impl(), team: { roleId: null, teamId: "team-1", role: "reviewer-1" } }]);
     expect(h.bodiesFor("pane-2")[0]).toContain('as "reviewer-1"');
     const leadBriefs = h.bodiesFor("pane-1");
     expect(leadBriefs).toHaveLength(1);

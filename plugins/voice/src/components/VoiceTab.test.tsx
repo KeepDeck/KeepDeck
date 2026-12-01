@@ -11,6 +11,8 @@ import { clearRuntime, setRuntime } from "../runtime";
 import type { VoiceSnapshot } from "../controller";
 import { MODEL_CATALOG } from "../modelCatalog";
 import { createRecordingLatch } from "../recordingLatch";
+import { holdCommandsToTheManifest, shippedHost } from "../shippedHost.test-support";
+import { TAB_TEXT } from "../tabView";
 import { controllerOf, downloadsOf, modelsOf } from "../voiceFakes.test-support";
 import { VoiceTab } from "./VoiceTab";
 import { elementOf, elementsOf, present, speechTranscript } from "@keepdeck/plugin-api/testing";
@@ -268,5 +270,41 @@ describe("VoiceTab history click-to-copy", () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     touches.mockRestore();
     selection.removeAllRanges();
+  });
+});
+
+describe("VoiceTab with no model yet", () => {
+  holdCommandsToTheManifest();
+
+  afterEach(() => {
+    clearRuntime();
+  });
+
+  it("sends the person to Settings to choose one, through a command the manifest it ships lets it run", async () => {
+    document.body.innerHTML = "";
+    const stage = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(stage);
+    const host = shippedHost();
+    // One snapshot, as a store holds it: a new list each read is a change.
+    const none = [{ ...MODEL_CATALOG[0], installed: false }];
+    setRuntime({
+      ctx: host.ctx,
+      controller: controllerOf(),
+      downloads: downloadsOf(),
+      models: modelsOf({ snapshot: () => none }),
+      bindings: createBindingsStore(host.ctx),
+      recordingLatch: createRecordingLatch(),
+    });
+    await act(async () => {
+      root.render(createElement(VoiceTab));
+      await flush();
+    });
+    const button = present(
+      [...stage.querySelectorAll<HTMLElement>("button")].find((candidate) => candidate.textContent === TAB_TEXT.setupAction),
+      "the setup screen's button",
+    );
+    await act(async () => button.click());
+    expect(host.executedCommands).toEqual([{ id: "settings.open", args: {} }]);
+    act(() => root.unmount());
   });
 });

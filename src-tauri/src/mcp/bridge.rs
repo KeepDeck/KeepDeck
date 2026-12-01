@@ -33,7 +33,7 @@ pub const MCP_REQUEST_EVENT: &str = "deck://mcp/request";
 pub(crate) const NOTIFICATION_ID: u64 = 0;
 
 /// How long a request may wait for the webview. Commands are interactive
-/// scale (the slowest, agent.spawn, returns at pane creation, not task
+/// scale (the slowest, team.create, returns at pane creation, not task
 /// delivery), so silence beyond this bound means the webview is gone or
 /// wedged — the client then gets an error it can act on, not a dead wait.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -480,5 +480,15 @@ mod tests {
         assert!(!is_notification("garbage"));
         assert!(!is_notification("[1,2]"));
         assert!(!is_notification("42"));
+    }
+
+    /// A role's create waits for the catalog's answer, then for the page to
+    /// hold the new role: both within this bridge's wait for the page, so
+    /// an agent hears the catalog's own answer — not known whether it was
+    /// made, at worst — rather than a page that seems gone.
+    #[test]
+    fn a_role_create_s_waits_end_before_the_bridge_stops_waiting_for_the_page() {
+        use keepdeck_roles::infrastructure::{ASK_PATIENCE, TOLD_PATIENCE};
+        assert!(ASK_PATIENCE + TOLD_PATIENCE < REPLY_TIMEOUT, "{ASK_PATIENCE:?} + {TOLD_PATIENCE:?} against {REPLY_TIMEOUT:?}");
     }
 }

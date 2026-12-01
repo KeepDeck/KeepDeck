@@ -31,6 +31,12 @@ describe("capabilitiesInWords", () => {
     ).toBe("run tool/git · keep tool serve --stdio running, calls: read, list");
   });
 
+  it("says a plugin that drives the deck does it as the person, beyond any agent's bounds", () => {
+    expect(capabilitiesInWords([{ kind: "commands", execute: ["team.create", "agent.*"] }], NO_PERMISSIONS)).toBe(
+      "drive the deck as you (team.create, agent.*) — what it does there counts as yours, beyond the bounds of any agent's role",
+    );
+  });
+
   it("says nothing more for an exec without servers", () => {
     expect(capabilitiesInWords([{ kind: "exec", commands: ["git"] }], NO_PERMISSIONS)).toBe("run git");
   });

@@ -26,6 +26,7 @@ import { collectsAtTurnEnd, type AgentStatus } from "@keepdeck/plugin-api";
 import { log } from "../../ipc/log";
 import type { CommandRegistry } from "../../domain/commands";
 import { membersOf, teamOfPane, type Workspace } from "../../domain/deck";
+import { seatOf } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { correlationOf, createHookReplies, type HookReplies } from "./hookReply";
 import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
@@ -50,15 +51,15 @@ export interface MailServiceDeps {
      * not a membership change: the teams it brings were briefed when they
      * formed, and their panes resume sessions that were told. */
     restoring(): boolean;
-    settleRoster: MailCommandDeps["settleRoster"];
+    reassign: MailCommandDeps["reassign"];
+    /** Who a mail address names on the deck — the roles domain's door. */
+    resolve: MailCommandDeps["resolve"];
     /** Which CLI a pane runs, or null when the deck no longer holds it. */
     agentTypeOf(paneId: string): string | null;
     /** Whether a pane's agent would read something sent to it now. */
     reachOf: MailCommandDeps["reachOf"];
   };
   agents: {
-    /** How a pane reads, for anything that has to name one. */
-    labels: MailCommandDeps["agents"];
     /** What an agent's plugin contributes about mail — read PER CALL: a
      * plugin can be enabled or disabled while the deck is up, and a pane can
      * be restarted onto another agent. */
@@ -92,9 +93,14 @@ export interface MailServiceDeps {
   subscribeChannels(listener: () => void): () => void;
   /** A pane whose agent started a conversation with no memory of the last. */
   onSessionBegan(listener: (paneId: string) => void): () => void;
-  /** The role catalog changed under every live team at once — the standing
+  /** The role catalog: the brief every live team is owed when it changed
+   * under them, and the word that a brief reached someone — the standing
    * presence re-states each member's briefing. */
-  onRoleCatalogChanged(listener: () => void): () => void;
+  roleCatalog: {
+    rebriefOwed(): string | null;
+    subscribe(listener: () => void): () => void;
+    rebriefed(fingerprint: string): void;
+  };
   /** The task board: whether the team has one right now, and when that
    * changes — a sentence of every briefing. */
   board: {
@@ -228,8 +234,8 @@ export function createMailService(deps: MailServiceDeps): MailService {
   };
 
   /** Where a pane stands, read off the live deck: its workspace, itself and
-   * its team when it is on one — null for a pane the deck does not hold.
-   * The one walk the hook channel and the presence both make. */
+   * its team — null for a pane the deck does not hold. The one walk the
+   * hook channel and the presence both make. */
   const locate = (paneId: string) => {
     for (const workspace of deps.deck.workspaces()) {
       const pane = workspace.panes.find((candidate) => candidate.id === paneId);
@@ -244,11 +250,11 @@ export function createMailService(deps: MailServiceDeps): MailService {
     statusFor: deps.agents.statusOf,
     versionOf: deps.agents.versionOf,
     reply: deps.bridge.reply,
-    teamOf: (paneId) => locate(paneId)?.team?.id ?? null,
+    teamOf: (paneId) => locate(paneId)?.team.id ?? null,
   });
 
   // Membership, read off the deck — its one writer — so a briefing follows
-  // a landing whichever door made it: the dialog, `team.add`, `agent.spawn`,
+  // a landing whichever door made it: the dialog, `team.add`, `team.create`,
   // a roster settled over MCP. A door used to call the briefing itself, and
   // the call was lost with the door.
   const membership = createMembershipWatch({
@@ -266,30 +272,24 @@ export function createMailService(deps: MailServiceDeps): MailService {
     createTeamPresence({
       standingOf: (paneId) => {
         const found = locate(paneId);
-        const role = found?.pane.team?.role;
-        if (!found?.team || role === undefined) return null;
+        if (!found) return null;
         return {
           team: found.team.name,
-          role,
-          everyRole: membersOf(found.workspace, found.team.id)
-            .map((member) => member.team?.role)
-            .filter((held): held is string => Boolean(held)),
+          seat: seatOf(found.pane),
+          everySeat: membersOf(found.workspace, found.team.id).map(seatOf),
         };
       },
       announce: (paneId, body) => manager.announce(paneId, "team", body),
       onSessionBegan: deps.onSessionBegan,
       onContextRebuilt: deps.status.onContextRebuilt,
       onMembershipChanged: membership.onChanged,
-      onCatalogChanged: deps.onRoleCatalogChanged,
+      rebriefOwed: deps.roleCatalog.rebriefOwed,
+      onCatalog: deps.roleCatalog.subscribe,
+      rebriefed: deps.roleCatalog.rebriefed,
       boardOn: deps.board.on,
       onBoardChanged: deps.board.onChanged,
       onRosterChanged: deps.deck.subscribe,
-      teamedPanes: () =>
-        deps.deck
-          .workspaces()
-          .flatMap((workspace) =>
-            workspace.panes.filter((pane) => pane.team).map((pane) => pane.id),
-          ),
+      teamedPanes: () => deps.deck.workspaces().flatMap((workspace) => workspace.panes.map((pane) => pane.id)),
     });
 
   const manager = createMailManager({
@@ -319,13 +319,13 @@ export function createMailService(deps: MailServiceDeps): MailService {
     // back: a pane it forgot, read with its workspace and team off the deck.
     forgotten: (paneId) => {
       const at = locate(paneId);
-      return at !== null && deps.lifecycle.forgotten({ workspace: at.workspace.id, team: at.team?.id ?? null, pane: paneId });
+      return at !== null && deps.lifecycle.forgotten({ workspace: at.workspace.id, team: at.team.id, pane: paneId });
     },
   });
   const unregister = registerMailCommands(deps.registry, {
     workspaces: deps.deck.workspaces,
-    agents: deps.agents.labels,
-    settleRoster: deps.deck.settleRoster,
+    resolve: deps.deck.resolve,
+    reassign: deps.deck.reassign,
     reachOf: deps.deck.reachOf,
     forgotten: deps.lifecycle.forgotten,
     mail: manager,

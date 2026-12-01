@@ -10,9 +10,9 @@ const THREE_TEAMS_OF_ONE: Workspace = {
   ...workspace("ws-b", []),
   teams: [team("team-1"), team("team-2"), team("team-3")],
   panes: [
-    { id: "pane-4", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-    { id: "pane-5", agentType: "claude", team: { teamId: "team-2", role: "lead" } },
-    { id: "pane-6", agentType: "claude", team: { teamId: "team-3", role: "lead" } },
+    { id: "pane-4", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "pane-5", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" } },
+    { id: "pane-6", agentType: "claude", team: { roleId: null, teamId: "team-3", role: "lead" } },
   ],
 };
 
@@ -192,6 +192,7 @@ describe("a mark's teams, for the slid-open strip", () => {
   });
 
   it("has no teams to list for a workspace without any", () => {
-    expect(stripView([workspace("ws-e", [])], frames({}), "", {}).marks[0].teams).toEqual([]);
+    const empty: Workspace = { ...workspace("ws-e", []), teams: [] };
+    expect(stripView([empty], frames({}), "", {}).marks[0].teams).toEqual([]);
   });
 });

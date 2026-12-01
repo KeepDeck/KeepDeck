@@ -15,11 +15,13 @@ pub use boundary::{Boundary, NotStarted};
 pub use table::Table;
 
 use crate::session::{deliver, resolve_command, DeliveryEnd, SessionEvent, SpawnSpec};
+use keepdeck_fsm_runtime::request::Response;
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, PermitId, SessionId};
 use keepdeck_lifecycle::domain::machine::{Event as LifecycleEvent, LaunchOwner};
-use keepdeck_lifecycle::domain::model::{Answer, Refusal, Reply};
+use keepdeck_lifecycle::domain::model::{Answer, Refusal};
+use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequester;
 use keepdeck_pty::sessions::{
     self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets, Secret, Sessions, CALLER_WAIT,
 };
@@ -55,16 +57,16 @@ struct Handler {
 /// ends — this machine gone, or a panic in it — letting go of it tells the
 /// lifecycle the sessions are gone: a lifecycle that went on unaware would
 /// admit launches it never hears of, and wait on their sessions for nothing.
-/// The hold is the machine's door itself: asked again while a panic unwinds,
-/// a lookup that could fail would abort the app. The app's exit does not
-/// drop it: the process ends around it.
+/// The hold is the lifecycle's requester itself: asked again while a panic
+/// unwinds, a lookup that could fail would abort the app. The app's exit does
+/// not drop it: the process ends around it.
 struct Watching {
-    door: keepdeck_lifecycle::infrastructure::door::Door,
+    lifecycle: LifecycleRequester,
 }
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        self.door.tell(LifecycleEvent::SessionsGone);
+        self.lifecycle.send(LifecycleEvent::SessionsGone);
     }
 }
 
@@ -219,22 +221,22 @@ impl SessionMachine {
         }
     }
 
-    /// Tell the lifecycle machine behind `door` about every session appearing
-    /// and ending, and about the end of this watcher.
-    pub fn link(&self, door: keepdeck_lifecycle::infrastructure::door::Door) {
+    /// Tell the lifecycle machine about every session appearing and ending,
+    /// and about the end of this watcher.
+    pub fn link(&self, lifecycle: LifecycleRequester) {
         let mut states = self.machine.state();
         tauri::async_runtime::spawn(async move {
-            let watching = Watching { door };
+            let watching = Watching { lifecycle };
             let mut seen: HashMap<u64, bool> = HashMap::new();
             loop {
                 let rows: Vec<(u64, Tag, bool)> = {
                     let at = states.borrow_and_update();
                     at.value.rows.iter().map(|(&id, row)| (id, row.tag.clone(), row.over())).collect()
                 };
-                let door = &watching.door;
+                let lifecycle = &watching.lifecycle;
                 for (id, tag, over) in rows {
                     let ended = seen.entry(id).or_insert_with(|| {
-                        door.tell(LifecycleEvent::SessionAppeared {
+                        lifecycle.send(LifecycleEvent::SessionAppeared {
                             session: SessionId(id),
                             attempt: Some(tag.attempt),
                             owner: tag.owner,
@@ -244,7 +246,7 @@ impl SessionMachine {
                     });
                     if over && !*ended {
                         *ended = true;
-                        door.tell(LifecycleEvent::SessionEnded { session: SessionId(id) });
+                        lifecycle.send(LifecycleEvent::SessionEnded { session: SessionId(id) });
                     }
                 }
                 if states.changed().await.is_err() {
@@ -259,7 +261,7 @@ impl SessionMachine {
     /// this machine. Output goes to `on_event` until the session ends.
     pub async fn open(
         &self,
-        lifecycle: &keepdeck_lifecycle::infrastructure::door::Door,
+        lifecycle: &LifecycleRequester,
         permit: PermitId,
         owner: LaunchOwner,
         spec: SpawnSpec,
@@ -269,11 +271,11 @@ impl SessionMachine {
             LaunchOwner::Remote { .. } => None,
             _ => spec.cwd.as_deref().map(Dir::new),
         };
-        let reply = lifecycle.ask(|ask| LifecycleEvent::Admit { ask, permit, owner: owner.clone(), dir: dir.clone() }).await;
-        let attempt = match reply {
-            Reply::Answered { answer: Answer::Admitted { attempt } } => attempt,
-            Reply::Answered { answer: Answer::Refused { refusal } } => return Err(OpenError::Refused(refusal)),
-            Reply::Answered { .. } | Reply::Unavailable | Reply::Unknown => return Err(OpenError::Unavailable),
+        let response = lifecycle.request(|ask| LifecycleEvent::Admit { ask, permit, owner: owner.clone(), dir: dir.clone() }).await;
+        let attempt = match response {
+            Response::Replied(Answer::Admitted { attempt }) => attempt,
+            Response::Replied(Answer::Refused { refusal }) => return Err(OpenError::Refused(refusal)),
+            Response::Replied(_) | Response::NotSent | Response::Unanswered => return Err(OpenError::Unavailable),
         };
         let command = resolve_command(spec.command, std::env::var("SHELL").ok());
         let given = |secret: Option<String>| secret.filter(|secret| !secret.is_empty()).map(Secret::new);
@@ -316,11 +318,11 @@ impl SessionMachine {
         let (id, events) = match crossed {
             Ok((Ok(id), Some(events))) => (id, events),
             Ok((Err(why), _)) => {
-                lifecycle.tell(LifecycleEvent::NotStarted { attempt });
+                lifecycle.send(LifecycleEvent::NotStarted { attempt });
                 return Err(OpenError::NotStarted(why));
             }
             Ok((Ok(_), None)) | Err(_) => {
-                lifecycle.tell(LifecycleEvent::NotStarted { attempt });
+                lifecycle.send(LifecycleEvent::NotStarted { attempt });
                 return Err(OpenError::NotStarted(NotStarted::Failed("the spawn did not finish".into())));
             }
         };
@@ -365,8 +367,7 @@ pub async fn pty_open(
     owner: LaunchOwner,
     on_event: tauri::ipc::Channel<SessionEvent>,
 ) -> Result<SessionId, String> {
-    let door = lifecycle.door();
-    sessions.open(&door, permit, owner, spec, move |event| on_event.send(event).is_ok()).await.map_err(|e| e.to_string())
+    sessions.open(&lifecycle.requester(), permit, owner, spec, move |event| on_event.send(event).is_ok()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]

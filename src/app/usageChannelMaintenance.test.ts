@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
 import { createPaneAttribution } from "./paneAttribution";
@@ -16,17 +17,19 @@ describe("usage maintenance", () => {
   it("forgets when it saw the sessions of panes that left the deck, and only theirs", () => {
     const store = createDeckStore();
     const deck = createDeckActions(store);
-    deck.createWorkspace({
-      id: "ws-1",
-      instance: createWorkspaceInstance(),
-      name: "ws",
-      cwd: "/repo",
-      worktreeBaseDir: null,
-      panes: [
-        { id: "pane-1", agentType: "codex" },
-        { id: "pane-2", agentType: "codex" },
-      ],
-    });
+    deck.createWorkspace(
+      seatOnRoot({
+        id: "ws-1",
+        instance: createWorkspaceInstance(),
+        name: "ws",
+        cwd: "/repo",
+        worktreeBaseDir: null,
+        panes: [
+          { id: "pane-1", agentType: "codex" },
+          { id: "pane-2", agentType: "codex" },
+        ],
+      }),
+    );
     let clock = 1_000;
     const sightings = createUsageSightings(() => clock);
     sightings.sight("pane-1", "s-1");

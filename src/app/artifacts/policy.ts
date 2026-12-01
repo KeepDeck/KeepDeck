@@ -12,6 +12,8 @@
  * disable — its socket is a NAME on disk, which process death does leave
  * behind.)
  */
+import { isArtifactsEnabling } from "../../ipc/artifacts";
+import { artifactsEnablingWords } from "../../presentation/artifacts/words";
 import {
   createEnablePolicy,
   type EnablePolicy,
@@ -47,6 +49,7 @@ export function createArtifactsPolicy(
       // (server not yet attached) reports no lie.
       successDetail: (value) =>
         typeof value === "number" && value > 0 ? `display server on port ${value}` : null,
+      failureDetail: (error) => (isArtifactsEnabling(error) ? artifactsEnablingWords(error) : null),
     },
   );
 }

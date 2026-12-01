@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { log } from "../../ipc/log";
-import { PLAN_YOLO_API, type AgentHooks, type SpawnSkillsInput } from "@keepdeck/plugin-api";
+import { MIN_COMPATIBLE_API_VERSION, type AgentHooks, type SpawnSkillsInput } from "@keepdeck/plugin-api";
 import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports } from "./plans";
 import {
   buildResumeSpec,
@@ -192,16 +192,8 @@ describe("building one plan through the agent hook", () => {
       info.mockRestore();
     });
 
-    it("an external plugin older than the field reads as the YOLO it was asked for", async () => {
-      hostState.installed = [installedPlugin({ source: "external", minApiVersion: PLAN_YOLO_API - 1 })];
-      h.register(planning(false));
-      await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
-      await settle();
-      expect(h.seen["pane-1"].yolo).toBe(true);
-    });
-
-    it("an external plugin of the field's revision is read by its word", async () => {
-      hostState.installed = [installedPlugin({ source: "external", minApiVersion: PLAN_YOLO_API })];
+    it("an external plugin is read by its word, as a built-in is", async () => {
+      hostState.installed = [installedPlugin({ source: "external", minApiVersion: MIN_COMPATIBLE_API_VERSION })];
       h.register(planning(false));
       await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
       await settle();
@@ -352,7 +344,7 @@ describe("building one plan through the agent hook", () => {
           agentType: "claude",
           idle: { reason: "waking", origin: "restore" },
         },
-        { id: "pane-p", agentType: "claude", team: { teamId: "team-p", role: "lead" } },
+        { id: "pane-p", agentType: "claude", team: { roleId: null, teamId: "team-p", role: "lead" } },
         { id: "pane-u", agentType: "gemini" },
       ], [
         {

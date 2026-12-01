@@ -27,12 +27,15 @@ const ws = (panes: Workspace["panes"]): Workspace => ({
   name: "KeepDeck",
   cwd: "/repo",
   worktreeBaseDir: null,
+  teams: [{ id: "team-r", name: "KeepDeck", location: { kind: "attached", cwd: "/repo" } }],
   panes,
 });
 
+/** An agent on the workspace's root team, unless the case seats it. */
 const pane = (over: Partial<Workspace["panes"][number]> = {}) => ({
   id: "pane-1",
   agentType: "claude",
+  team: { roleId: null, teamId: "team-r", role: "lead" },
   title: "support 1",
   ...over,
 });
@@ -44,8 +47,8 @@ const paneSource = (id = "pane-1"): CommandSource => ({
   pane: { id, workspaceId: "ws-1", label: "support 1" },
 });
 
-/** A caller that is no pane's: the person's palette or a hotkey. */
-const noPane: CommandSource = { kind: "host" };
+/** A caller that is no pane's: a plugin the person drives. */
+const noPane: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
 function setup(panes: Workspace["panes"], teams?: Workspace["teams"]) {
   const registry = createCommandRegistry();
@@ -114,13 +117,6 @@ describe("registerArtifactCommands", () => {
     expect(artifactPublish).not.toHaveBeenCalled();
   });
 
-  it("a host source is equally refused (deck-internal tools)", async () => {
-    const { run } = setup([pane()]);
-    await expect(
-      run("artifact.list", {}, { kind: "host" }),
-    ).rejects.toThrow(/deck-internal/);
-  });
-
   it("rung 3: a resolved pane with a cwd publishes through the IPC with the workspace as host fact", async () => {
     const { run } = setup([pane()]);
     const result = await run(
@@ -131,7 +127,7 @@ describe("registerArtifactCommands", () => {
     expect(artifactPublish).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: "ws-1",
-        team: null,
+        team: "team-r",
         pane: "pane-1",
         cwd: "/repo",
         slug: "auth-flow",
@@ -159,7 +155,7 @@ describe("registerArtifactCommands", () => {
     // rung-2 population.
     const provisioning: Workspace["panes"][number] = {
       ...pane({ id: "pane-bare" }),
-      team: { teamId: "team-1", role: "lead" },
+      team: { roleId: null, teamId: "team-1", role: "lead" },
     };
     const { run } = setup(
       [provisioning],
@@ -320,7 +316,7 @@ describe("registerArtifactCommands", () => {
     // The agent's pane rides beside the workspace, for the store's gate.
     expect(artifactDelete).toHaveBeenCalledWith({
       workspaceId: "ws-1",
-      team: null,
+      team: "team-r",
       pane: "pane-1",
       slug: "x",
     });
@@ -403,7 +399,7 @@ describe("registerArtifactCommands", () => {
  * a forgotten pane's write in.
  */
 describe("an agent's artifact write names its writer at the door", () => {
-  const teamed = pane({ team: { teamId: "team-1", role: "lead" } });
+  const teamed = pane({ team: { roleId: null, teamId: "team-1", role: "lead" } });
   const teams: Workspace["teams"] = [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }];
 
   beforeEach(() => {

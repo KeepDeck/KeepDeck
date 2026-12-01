@@ -52,8 +52,7 @@ describe("an agent's operations on the host", () => {
   it("suspends a team, and brings every member back", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();
-    const teamId = d.pane(lead).team?.teamId;
-    if (!teamId) throw new Error("the lead is on no team");
+    const teamId = d.pane(lead).team.teamId;
     const member = await d.memberUp(teamId, "impl-1");
     await d.runtime.orchestrator.suspendTeam(ws.id, teamId, [lead, member]);
     await host().until("both are suspended", () => d.settled() && [lead, member].every((paneId) => d.phase(paneId) === "suspended" && d.slot(paneId) === "none"));
@@ -171,8 +170,7 @@ describe("an agent's operations on the host", () => {
   it("disbands a team: its members go", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();
-    const teamId = d.pane(lead).team?.teamId;
-    if (!teamId) throw new Error("the lead is on no team");
+    const teamId = d.pane(lead).team.teamId;
     const member = await d.memberUp(teamId, "impl-1");
     const consent = await d.consentFor({ kind: "disband", workspace: ws.id, team: teamId, consent: { stops: [], folders: [], tickets: [] } });
     expect((await d.runtime.orchestrator.close({ kind: "team", workspace: ws, teamId, consent })).kind).toBe("accepted");
@@ -194,16 +192,15 @@ describe("an agent's operations on the host", () => {
   it("forks an agent's conversation into a new agent of its team: a new conversation, copied from it", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
-    const teamId = d.pane(paneId).team?.teamId;
-    if (!teamId) throw new Error("the lead is on no team");
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "dir", cwd: host().work }, { role: "impl-1", team: teamId });
+    const teamId = d.pane(paneId).team.teamId;
+    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
     const conversation = await d.upAndBound(fork);
     expect(conversation).not.toBe(session);
     expect(lastArgs(d, fork)).toEqual(expect.arrayContaining(["--fork", session]));
-    expect(d.pane(fork).team).toEqual({ teamId, role: "impl-1" });
+    expect(d.pane(fork).team).toEqual({ teamId, role: "impl-1", roleId: null });
     // The agent it was copied from runs on, in its own conversation.
     expect(d.slot(paneId)).toBe("live");
     expect(d.pane(paneId).session?.id).toBe(session);
@@ -213,11 +210,10 @@ describe("an agent's operations on the host", () => {
   it("restarts a fork's agent whose first launch is not up: the restart ends, and the fork is finished by the relaunch", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
-    const teamId = d.pane(paneId).team?.teamId;
-    if (!teamId) throw new Error("the lead is on no team");
+    const teamId = d.pane(paneId).team.teamId;
     // The fork's first process is not opened: its pane is never bound by it.
     const starting = host().hold({ request: "pty_open" });
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { kind: "dir", cwd: host().work }, { role: "impl-1", team: teamId });
+    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
@@ -294,7 +290,7 @@ describe("an agent's operations on the host", () => {
     // The control: a member raised after it ended goes through every step a
     // start of this one would have — the passes, its plan, its lease, its
     // open. Once that member runs, a start of this one would have gone out.
-    await d.memberUp(d.pane(paneId).team?.teamId ?? "", "impl-1");
+    await d.memberUp(d.pane(paneId).team.teamId, "impl-1");
     expect(d.launches(paneId)).toHaveLength(1);
     expect(d.slot(paneId)).toBe("exited");
   });

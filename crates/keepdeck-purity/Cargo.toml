@@ -1,0 +1,7 @@
+[package]
+name = "keepdeck-purity"
+version = "0.1.0"
+edition = "2021"
+description = "A feature crate's domain held pure: a reading of its source for what does IO, keeps time, draws randomness, starts a thread or reaches the infrastructure. For tests."
+
+[dependencies]

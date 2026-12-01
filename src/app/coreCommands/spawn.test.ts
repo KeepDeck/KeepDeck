@@ -3,7 +3,7 @@
 // `ipc/worktree` in if it gets there first.
 import {
   AGENTS,
-  HOST,
+  PERSON,
   repoMode,
   resetCoreCommandTestState,
   settingsState,
@@ -29,13 +29,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("agent.spawn", () => {
-  it("spawns a bare pane in a non-repo workspace and selects it", async () => {
+/**
+ * What every door that starts an agent shares — the agent and its mode, its
+ * pane, the task, the landing and its refusals, the selection — asked here
+ * of `team.create`, whose first agent goes through it as `team.add`'s does.
+ */
+describe("a new agent, as a door starts it", () => {
+  it("starts a pane in a non-repo workspace and selects it", async () => {
     const { registry, deck } = setup([workspace({})]);
     const result = await registry.execute(
-      "agent.spawn",
-      { role: "lead", workspace: "web", agentType: "codex", name: "helper" },
-      HOST,
+      "team.create",
+      { role: "lead", workspace: "web", agentType: "codex", paneName: "helper" },
+      PERSON,
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -50,13 +55,13 @@ describe("agent.spawn", () => {
 
   it("asks for a new worktree at the machine's next free place in a repo workspace with a base dir", async () => {
     repoMode.isRepo = true;
-    const { registry, deck, createPane } = setup([
+    const { registry, deck, createTeam } = setup([
       workspace({ worktreeBaseDir: "/wt", panes: [{ id: "p0", agentType: "claude" }] }),
     ]);
-    const result = await registry.execute("agent.spawn", { role: "lead", workspace: "web" }, HOST);
+    const result = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(createPane.mock.calls[0][0].site).toEqual({ kind: "new", place: null, base: null });
+    expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "new", place: null, base: null });
     const pane = deck.workspaces[0].panes[1];
     const card = paneProvisioning(deck.workspaces[0], pane);
     // The answer names the pane the machine made and the worktree ahead —
@@ -69,19 +74,20 @@ describe("agent.spawn", () => {
 
   it("asks for the root without a base folder, or outside a repository", async () => {
     repoMode.isRepo = true;
-    const { registry, createPane } = setup([workspace({ worktreeBaseDir: null })]);
-    await registry.execute("agent.spawn", { role: "lead", workspace: "web" }, HOST);
-    expect(createPane.mock.calls[0][0].site).toBeUndefined();
+    const { registry, createTeam } = setup([workspace({ worktreeBaseDir: null })]);
+    await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
+    expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "root" });
   });
 
-  it("refuses a role the deck does not know, even for a team of its own", async () => {
-    // The facade holds team.add's contract: a role is an address some
-    // roster reads, and "wizard" is one nobody would.
-    const { registry, deck } = setup([workspace({})]);
+  it("says the catalog's refusal of a role it does not know, even for a team of its own", async () => {
+    // A role is an address some roster reads, and "wizard" is one the
+    // catalog accounts for nobody by.
+    const { registry, deck, roster } = setup([workspace({})]);
+    roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "unknown" }, address: "wizard", open: [] } });
     const result = await registry.execute(
-      "agent.spawn",
+      "team.create",
       { workspace: "web", role: "wizard" },
-      HOST,
+      PERSON,
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("wizard");
@@ -92,16 +98,16 @@ describe("agent.spawn", () => {
     // The landing's own refusals, which this command translates. Reporting a
     // paneId for a pane that is not in the deck is the failure this exists
     // to prevent.
-    const { registry, createPane } = setup([workspace({})]);
+    const { registry, createTeam } = setup([workspace({})]);
 
-    createPane.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "rejected", why: { kind: "teamFull" } } });
-    const full = await registry.execute("agent.spawn", { role: "lead", workspace: "web" }, HOST);
+    createTeam.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "rejected", why: { kind: "teamFull" } } });
+    const full = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
     expect(full.ok).toBe(false);
     if (!full.ok) expect(full.error.message).toBe(TEAM_FULL_MESSAGE);
 
     const held = { kind: "refused", refusal: { kind: "locationHeld" } } as const;
-    createPane.mockResolvedValueOnce(held);
-    const refused = await registry.execute("agent.spawn", { role: "lead", workspace: "web" }, HOST);
+    createTeam.mockResolvedValueOnce(held);
+    const refused = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.error.message).toBe(intentOutcomeText(held));
   });
@@ -111,43 +117,43 @@ describe("agent.spawn", () => {
     const { registry, deck } = setup([workspace({})]);
 
     await registry.execute(
-      "agent.spawn",
+      "team.create",
       { role: "lead", workspace: "web", agentType: "claude" },
-      HOST,
+      PERSON,
     );
     expect(deck.workspaces[0].panes[0].yolo).toBe(true);
 
     await registry.execute(
-      "agent.spawn",
-      { role: "lead", workspace: "web", agentType: "codex" },
-      HOST,
+      "team.create",
+      { role: "lead", workspace: "web", agentType: "codex", shared: true },
+      PERSON,
     );
     // codex's fixture declares no support — the default must not leak, and
     // off never lands as an explicit false (sparse like every other surface).
     expect("yolo" in deck.workspaces[0].panes[1]).toBe(false);
   });
 
-  it("refuses a blank workspace instead of spawning into the active one", async () => {
-    // The third site of the same fix, and the one that went in without a test:
-    // `workspace` is declared required, so reading it with the OPTIONAL reader
-    // turned a blank one into "omitted", which resolves to the ACTIVE workspace
-    // — a pane spawned somewhere the caller never named, reported as success.
-    const { registry, deck, createPane } = setup([workspace({})]);
+  it("refuses a blank workspace instead of starting one in the active one", async () => {
+    // `workspace` is declared required, so reading it with the OPTIONAL
+    // reader would turn a blank one into "omitted", which resolves to the
+    // ACTIVE workspace — a pane started somewhere the caller never named,
+    // reported as success.
+    const { registry, deck, createTeam } = setup([workspace({})]);
 
-    const blank = await registry.execute("agent.spawn", { role: "lead", workspace: "  " }, HOST);
+    const blank = await registry.execute("team.create", { role: "lead", workspace: "  " }, PERSON);
 
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toBe('argument "workspace" must not be blank');
-    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
     expect(deck.selectWorkspace).not.toHaveBeenCalled();
   });
 
   it("refuses an unknown agent type", async () => {
     const { registry } = setup([workspace({})]);
     const result = await registry.execute(
-      "agent.spawn",
+      "team.create",
       { role: "lead", workspace: "web", agentType: "gemini" },
-      HOST,
+      PERSON,
     );
     expect(result).toEqual({
       ok: false,
@@ -163,9 +169,9 @@ describe("agent.spawn", () => {
     ];
     try {
       const result = await registry.execute(
-        "agent.spawn",
+        "team.create",
         { role: "lead", workspace: "web", agentType: "codex" },
-        HOST,
+        PERSON,
       );
       expect(result).toEqual({
         ok: false,
@@ -180,11 +186,11 @@ describe("agent.spawn", () => {
   });
 
   it("refuses when no agent is there to run, before anything lands — none is assumed", async () => {
-    const { registry, deck, createPane } = setup([workspace({ panes: [{ id: "p0", agentType: "claude" }] })]);
+    const { registry, deck, createTeam } = setup([workspace({ panes: [{ id: "p0", agentType: "claude" }] })]);
     const catalog = AGENTS.splice(0);
     settingsState.current = { defaultAgent: "claude" };
     try {
-      const result = await registry.execute("agent.spawn", { role: "lead", workspace: "web" }, HOST);
+      const result = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
       expect(result).toEqual({
         ok: false,
         error: {
@@ -195,20 +201,20 @@ describe("agent.spawn", () => {
     } finally {
       AGENTS.push(...catalog);
     }
-    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
     expect(deck.workspaces[0].panes).toHaveLength(1);
   });
 
-  it("refuses to spawn into an archived workspace, and names it", async () => {
-    const { registry, createPane } = setup([
+  it("refuses to start one in an archived workspace, and names it", async () => {
+    const { registry, createTeam } = setup([
       workspace({ archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
     ]);
-    const result = await registry.execute("agent.spawn", { role: "lead", workspace: "web" }, HOST);
+    const result = await registry.execute("team.create", { role: "lead", workspace: "web" }, PERSON);
     expect(result).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "web" }) } });
-    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
   });
 
-  it("refuses a spawn whose workspace was archived while it waited", async () => {
+  it("refuses one whose workspace was archived while it waited", async () => {
     let finishInspect!: (value: { isRepo: boolean; head: string; branch: string }) => void;
     repoMode.inspect = () =>
       new Promise((resolve) => {
@@ -216,9 +222,10 @@ describe("agent.spawn", () => {
       });
     // A base folder: the repo inspect is the await the archive lands across.
     const workspaces = [workspace({ worktreeBaseDir: "/wt" })];
-    const { registry, createPane } = setup(workspaces);
+    const { registry, createTeam } = setup(workspaces);
 
-    const pending = registry.execute("agent.spawn", { role: "lead", workspace: "web", agentType: "codex" }, HOST);
+    const pending = registry.execute("team.create", { role: "lead", workspace: "web", agentType: "codex" }, PERSON);
+    await vi.waitFor(() => expect(finishInspect).toBeTypeOf("function"));
     workspaces[0] = { ...workspaces[0], archived: { at: "2026-11-16T00:00:00.000Z", phase: "archiving" } };
     finishInspect({ isRepo: false, head: "abc", branch: "main" });
 
@@ -226,10 +233,10 @@ describe("agent.spawn", () => {
       ok: false,
       error: { code: "failed", message: workspaceArchivedMessage({ name: "web" }) },
     });
-    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
   });
 
-  it("does not attach a delayed spawn to a replacement with the same id", async () => {
+  it("does not land a delayed one on a replacement with the same id", async () => {
     let finishInspect!: (value: {
       isRepo: boolean;
       head: string;
@@ -240,13 +247,14 @@ describe("agent.spawn", () => {
         finishInspect = resolve;
       });
     const workspaces = [workspace({ worktreeBaseDir: "/wt" })];
-    const { registry, deck, createPane } = setup(workspaces);
+    const { registry, deck, createTeam } = setup(workspaces);
 
     const pending = registry.execute(
-      "agent.spawn",
+      "team.create",
       { role: "lead", workspace: "web", agentType: "codex" },
-      HOST,
+      PERSON,
     );
+    await vi.waitFor(() => expect(finishInspect).toBeTypeOf("function"));
     const replacement = workspace({ name: "replacement", cwd: "/replacement" });
     workspaces.splice(0, 1, replacement);
     finishInspect({ isRepo: false, head: "abc", branch: "main" });
@@ -259,9 +267,9 @@ describe("agent.spawn", () => {
       },
     });
     expect(replacement.panes).toEqual([]);
-    // The pane is never even offered: the workspace the spawn started in is
+    // The pane is never even offered: the workspace the start began in is
     // gone, and the command notices before shaping anything for it.
-    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
     expect(deck.selectWorkspace).not.toHaveBeenCalled();
   });
 
@@ -269,9 +277,9 @@ describe("agent.spawn", () => {
     vi.useFakeTimers();
     const { registry, deck } = setup([workspace({})]);
     const result = await registry.execute(
-      "agent.spawn",
+      "team.create",
       { role: "lead", workspace: "web", task: "fix the header" },
-      HOST,
+      PERSON,
     );
     expect(result.ok).toBe(true);
     const paneId = deck.workspaces[0].panes[0].id;

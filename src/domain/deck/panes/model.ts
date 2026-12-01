@@ -149,11 +149,12 @@ export interface Pane {
   idle?: PaneIdle;
   /** The recorded agent session this pane resumes on revive ([F7]/[F8]). */
   session?: PaneSession;
-  /** Which team this agent belongs to, and under what role. Durable: a team
-   * describes a piece of work in progress, and a deck restored tomorrow
-   * should come back with the same one. Absent = not in a team, which is
-   * every pane until somebody says otherwise. */
-  team?: PaneTeam;
+  /** Which team this agent belongs to, and under what role. Every agent is on
+   * a team — the workspace's root team when it runs in the workspace's own
+   * folder — so there is no pane without one: a deck that holds one is
+   * damaged. Durable: a team describes a piece of work in progress, and a
+   * deck restored tomorrow comes back with the same one. */
+  team: PaneTeam;
   /** Persisted keys this build doesn't know (written by a newer revision) —
    * carried verbatim so a save round-trip never strips them. */
   extras?: Record<string, unknown>;
@@ -171,14 +172,17 @@ export interface Pane {
  * separate flag. One team per pane, because two would make "who is the lead
  * here" a question with more than one answer — structurally now, since a pane
  * has one field to hold one id.
+ *
+ * `roleId` names the role on the place when it is not the one the address
+ * spells: a role that implements a built-in's pseudonym sits at that one's
+ * address — the head's is always `lead`, held by one of the user's own
+ * (`chief`), and `deep-reviewer` sits at `reviewer-2`. Null for every other
+ * place — and for every place a deck written before it held. Required here,
+ * sparse on disk: a member made from parts that forgot it would sit as the
+ * built-in role its address spells, with that role's powers.
  */
 export interface PaneTeam {
   teamId: string;
   role: string;
-}
-
-/** The id for the pane numbered `seq` — the single mint point, since it's the
- * key every site must agree on. */
-export function paneId(seq: number): string {
-  return `pane-${seq}`;
+  roleId: string | null;
 }

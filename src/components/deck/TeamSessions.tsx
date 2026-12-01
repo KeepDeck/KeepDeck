@@ -1,13 +1,17 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { AgentInfo } from "../../domain/agents";
 import type { JournalRecords, SessionHandle } from "../../domain/journal";
 import { teamJournalLanes, type Workspace } from "../../domain/deck";
+import type { TeamSeat } from "../../domain/mail";
 import type { BrowserSharedSeam } from "../../app/useSessionsBrowser";
-import { NO_ROLE, ROLE_WORDS, roleChoiceView } from "../../presentation/roleChoiceView";
+import { NO_ROLE, ROLE_WORDS } from "../../presentation/roleChoiceView";
 import { TEAM_SESSIONS_WORDS, teamSessionsHint } from "../../presentation/stageView";
 import { Dropdown } from "../../ui/Dropdown";
-import { useRoleCatalog } from "../../app/useRoleCatalog";
+import { useRoleChoice } from "../../app/useRosterAnswers";
 import { WorkspaceSessionsBrowser } from "../history/SessionsBrowser";
+
+/** The roster of a team with nobody on it. */
+const NOBODY: readonly TeamSeat[] = [];
 
 interface TeamSessionsProps {
   ws: Workspace;
@@ -41,32 +45,25 @@ export function TeamSessions({
   const [askedWithout, setAskedWithout] = useState(false);
   // Nobody on the team: the roster is empty by the stage's own answer. The
   // catalog is live — the role editor can add or drop a role while the
-  // list is open — so the choice is rebuilt with it, and a pick it lost
-  // is no pick.
-  const catalog = useRoleCatalog();
-  // Rebuilt only when the catalog snapshot changes; the catalog is a real
-  // input (the view reads the live roles), so the cache is keyed by it.
-  const rolesCache = useRef<{ catalog: typeof catalog; roles: ReturnType<typeof roleChoiceView> } | null>(null);
-  if (rolesCache.current?.catalog !== catalog) {
-    rolesCache.current = { catalog, roles: roleChoiceView([]) };
-  }
-  const roles = rolesCache.current.roles;
+  // list is open — so the choice follows it, and a pick it lost is no pick.
+  const roles = useRoleChoice(NOBODY);
   const roleId = roles.pickOf(picked);
   // A lost pick is discarded, not hidden: the role coming back later is
   // not somebody choosing it again.
   if (roleId !== picked) setPicked(roleId);
   const address = roles.addressFor(roleId);
+  const ask = roles.askFor(roleId);
   const hint = teamSessionsHint(address, askedWithout);
   // Identity-stable: the browser's engines key on these.
   const lanes = useMemo(() => teamJournalLanes(journal, ws.id, cwd), [journal, ws.id, cwd]);
   const dirs = useMemo(() => new Set([cwd]), [cwd]);
   const team = useMemo(() => ({ cwd }), [cwd]);
   const continueAs = (mode: "resume" | "fork") => (record: SessionHandle) => {
-    if (address === null) {
+    if (ask === null) {
       setAskedWithout(true);
       return;
     }
-    onContinue(mode, record, address);
+    onContinue(mode, record, ask);
   };
   return (
     <div className="deck__setup">

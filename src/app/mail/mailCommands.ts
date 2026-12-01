@@ -20,8 +20,8 @@ import {
   type CommandSource,
 } from "../../domain/commands";
 import {
+  findTeamInDeck,
   findWorkspaceOfPane,
-  membersOf,
   teamOfPane,
   type AgentDown,
   type AgentReach,
@@ -32,23 +32,26 @@ import type { WriteSource } from "../../domain/lifecycle";
 import {
   SENDABLE_KINDS,
   WHEN_MAIL_LANDS,
+  headAddress,
   isMessageId,
   kindGuidance,
-  planTeam,
-  leadRole,
-  resolveMailRecipient,
-  resolveMailTarget,
+  seatsOnTeam,
   senderAddress,
   senderOf,
   teamOf,
-  teamRoles,
   type Mail,
+  type MailCaller,
   type MailSender,
-  type SendRefusal,
 } from "../../domain/mail";
-import { log } from "../../ipc/log";
+import type { AddressBook } from "../../ipc/generated/roles/AddressBook";
+import type { Reach } from "../../ipc/generated/roles/Reach";
+import type { Resolved } from "../../ipc/generated/roles/Resolved";
+import type { Sender } from "../../ipc/generated/roles/Sender";
+import { sendRefusalWords, unresolvedWords } from "../../presentation/mailWords";
+import { reassignRefusalWords } from "../../presentation/rosterWords";
+import type { DeckOwner } from "../lifecycle/deckCommands";
+import { addressBook, addressSender } from "./addressFacts";
 import type { MailManager } from "./mailManager";
-import { applyTeamPlan, type TeamSetupDeps } from "./teamSetup";
 import { isOneOf } from "../../domain/json";
 
 export interface MailCommandDeps {
@@ -61,10 +64,13 @@ export interface MailCommandDeps {
    * field it reads. What these commands need is a list of workspaces, and
    * saying so keeps them testable with a literal. */
   workspaces(): readonly Workspace[];
-  /** Just enough to name a pane the way its header does. */
-  agents(): readonly { id: string; label: string }[];
-  /** Write a team's settled roster — name and every role — as one change. */
-  settleRoster: TeamSetupDeps["settleRoster"];
+  /** Who an address names for `sender`, as far as `reach` goes, on the deck
+   * as `book` says it — the roles domain's answer, in Rust. */
+  resolve(book: AddressBook, sender: Sender, to: string, reach: Reach): Promise<Resolved>;
+  /** A member of a team takes a role from now on: the deck's owner plans
+   * the team as it would be, has the catalog judge its roster, and writes
+   * it — every role in one change — in one step of its queue. */
+  reassign: DeckOwner["reassign"];
   /** Whether a pane's agent would read something sent to it now — the
    * orchestrator's answer, which owns that question. */
   reachOf(paneId: string): AgentReach | null;
@@ -73,27 +79,11 @@ export interface MailCommandDeps {
   forgotten(source: WriteSource): boolean;
 }
 
-/**
- * What applying a roster means, from here.
- *
- * The one owner of applying a roster (`applyTeamPlan`), with the ports an
- * AGENT-driven settle can honestly supply: it records the roles. It cannot
- * start an agent — a roster settle asks for none, and a plan that did would
- * say so rather than skip it silently. Whoever's roster changed hears about
- * it the way every membership change is heard: off the deck, not from here.
- */
-function rosterPorts(deps: MailCommandDeps): TeamSetupDeps {
-  return {
-    settleRoster: deps.settleRoster,
-    report: (title, message) => log.warn("web:mail", `${title}: ${message}`),
-  };
-}
-
 /** Where the deck holds a caller's pane, or null for one it no longer
  * holds — a pane closed between the call and now. */
 function locateCaller(
   deps: MailCommandDeps,
-  sender: MailSender,
+  sender: MailCaller,
 ): { workspace: Workspace; pane: Pane } | null {
   const workspace = findWorkspaceOfPane(deps.workspaces(), sender.paneId);
   const pane = workspace?.panes.find((p) => p.id === sender.paneId);
@@ -105,20 +95,20 @@ function locateCaller(
  * who they are and how far they can reach. */
 function callerWorkspace(
   deps: MailCommandDeps,
-  sender: MailSender,
+  sender: MailCaller,
 ): { workspace: Workspace; pane: Pane } {
   const found = locateCaller(deps, sender);
   if (!found) throw new Error(NOT_AN_AGENT_MESSAGE);
   return found;
 }
 
-/** The team a reader stands on — its id, or null on no team. Null as well
- * for a pane the deck no longer holds: reading is not acting, and a closed
- * pane's inbox is answered (empty) rather than refused, so its addresses
- * are read the way a stranger would read them. */
-function readerTeamOf(deps: MailCommandDeps, reader: MailSender): string | null {
+/** The team a reader stands on — its id, or null for a pane the deck no
+ * longer holds: reading is not acting, and a closed pane's inbox is
+ * answered (empty) rather than refused, so its addresses are read the way a
+ * stranger would read them. */
+function readerTeamOf(deps: MailCommandDeps, reader: MailCaller): string | null {
   const found = locateCaller(deps, reader);
-  return found ? (teamOfPane(found.workspace, found.pane)?.id ?? null) : null;
+  return found ? teamOfPane(found.workspace, found.pane).id : null;
 }
 
 
@@ -128,7 +118,25 @@ const NOT_AN_AGENT_MESSAGE =
 /** A send from a pane the lifecycle is closing. */
 const FORGOTTEN_SENDER_MESSAGE = "not sent: this agent is being closed, so nothing it sends is kept";
 
-function requireSender(source: CommandSource): MailSender {
+/** Who `to` names for the agent at `pane`, as far as `reach` goes: its
+ * pane id, or the words why nobody — asked of the roles domain against the
+ * deck as it stands now. */
+async function resolveTo(deps: MailCommandDeps, workspace: Workspace, pane: Pane, to: string, reach: Reach): Promise<string> {
+  const workspaces = deps.workspaces();
+  const resolved = await deps.resolve(addressBook(workspaces), addressSender(workspace, pane), to, reach);
+  if (resolved.kind === "found") return resolved.pane;
+  throw new Error(unresolvedWords(resolved, (id) => findTeamInDeck(workspaces, id)?.team.name ?? id));
+}
+
+/** The name of the team pane `paneId` stands on as the deck holds it now,
+ * or nothing for a pane it no longer holds. */
+function teamNameOfPane(deps: MailCommandDeps, paneId: string): string {
+  const workspace = findWorkspaceOfPane(deps.workspaces(), paneId);
+  const pane = workspace?.panes.find((candidate) => candidate.id === paneId);
+  return workspace && pane ? teamOfPane(workspace, pane).name : "";
+}
+
+function requireSender(source: CommandSource): MailCaller {
   const sender = senderOf(source);
   if (!sender) throw new Error(NOT_AN_AGENT_MESSAGE);
   return sender;
@@ -197,7 +205,7 @@ export function registerMailCommands(
           // teammate can be sure of, while the briefing taught roles — so
           // the two surfaces an agent reads disagreed about how to answer.
           description:
-            "Recipient's address: a teammate's role (lead, impl-1); a member of another team as role@<team id> (impl-1@team-3f9a1c20) — the form a message from that team shows as `from.address`, so a reply copies it. A team id reaches another workspace as well; workspace.list shows every team's id. Inside your own workspace a team's name also works (impl-1@web), and a pane title or id resolves for an agent on no team",
+            "Recipient's address: a teammate's, as your briefing lists it (lead, impl-1, reviewer-2) — a role's name is not one; a member of another team as <address>@<team id> (impl-1@team-3f9a1c20) — the form a message from that team shows as `from.address`, so a reply copies it. A team id reaches another workspace as well; workspace.list shows every team's id. A team's name or a pane's title is no address",
         },
         {
           name: "kind",
@@ -216,7 +224,7 @@ export function registerMailCommands(
         // costs briefing lines, is checked by nothing, and taught agents to
         // hoard message ids they then fed to `mail.inbox`'s `since`.
       ],
-      run: (args, source) => {
+      run: async (args, source) => {
         const from = requireSender(source);
         const kind = str(args, "kind");
         if (!isOneOf(SENDABLE_KINDS, kind)) {
@@ -224,59 +232,57 @@ export function registerMailCommands(
             `unknown mail kind ${JSON.stringify(String(args.kind))} — expected one of ${SENDABLE_KINDS.join(", ")}`,
           );
         }
-        // The sender's OWN workspace is where a recipient is named — and a
-        // team's id reaches one in another workspace (lead to lead across
-        // projects, the user's case). No consent gate: the user ruled one
-        // needless. See `resolveMailRecipient`.
+        const to = str(args, "to") ?? "";
+        // Who `to` names is the roles domain's: a seat on the sender's own
+        // team, or one on any team by its id — across workspaces too (lead
+        // to lead across projects, the user's case). No consent gate: the
+        // user ruled one needless.
+        const asking = callerWorkspace(deps, from);
+        const toPaneId = await resolveTo(deps, asking.workspace, asking.pane, to, "deck");
+        // Everything below is read again AFTER the answer, in the one run
+        // that writes: while the door answered, the sender may have gone, or
+        // taken another seat, and a message sent under the old address
+        // would be judged on powers it no longer holds.
         const { workspace, pane } = callerWorkspace(deps, from);
-        // Stamp the ROLE the sender answers to, and the TEAM it answers on.
-        // The receiver replies to whatever it is shown as the sender, so
+        // Stamp the ADDRESS the sender answers to, and the TEAM it answers
+        // on. The receiver replies to whatever it is shown as the sender, so
         // showing anything that is not an address is showing it a dead end
-        // — and a bare role is an address only inside the sender's own team,
+        // — and a bare address reaches only inside the sender's own team,
         // so the team rides along for a receiver on another one.
         const standing = teamOf(workspace, pane);
-        const speaking: MailSender = standing
-          ? { ...from, role: standing.role, team: { id: standing.id, name: standing.name } }
-          : from;
-        // A teammate's ROLE outranks every other way to name a pane — see
-        // `resolveMailTarget`. A workspace with no teams behaves exactly as
-        // it did before teams existed.
-        const resolved = resolveMailRecipient(
-          deps.workspaces(),
-          workspace,
-          deps.agents(),
-          pane,
-          str(args, "to") ?? "",
-        );
-        if (!resolved.ok) throw new Error(resolved.message);
+        const speaking: MailSender = { ...from, role: standing.role, team: { id: standing.id } };
         // An agent that is down would not read it, and a queued message would
         // sit there while the deck told the sender it would land on its own —
         // the suspended team nobody noticed (task-557). Refused, so the sender
         // knows now and decides what to do.
-        const reach = deps.reachOf(resolved.value.id);
-        if (reach?.kind === "down") throw new Error(unreachableText(str(args, "to") ?? "", reach.why));
+        const reach = deps.reachOf(toPaneId);
+        if (reach?.kind === "down") throw new Error(unreachableText(to, reach.why));
         // The lifecycle's fence: a pane it has forgotten — its close under
         // way — neither writes mail nor is written to; what it had goes
         // with the close's cleanup.
-        if (deps.forgotten({ workspace: workspace.id, team: standing?.id ?? null, pane: pane.id })) {
+        if (deps.forgotten({ workspace: workspace.id, team: standing.id, pane: pane.id })) {
           throw new Error(FORGOTTEN_SENDER_MESSAGE);
         }
-        const recipientWs = findWorkspaceOfPane(deps.workspaces(), resolved.value.id);
-        const recipient = recipientWs?.panes.find((candidate) => candidate.id === resolved.value.id);
-        const recipientTeam = recipientWs && recipient ? teamOf(recipientWs, recipient) : null;
-        if (recipientWs && deps.forgotten({ workspace: recipientWs.id, team: recipientTeam?.id ?? null, pane: resolved.value.id })) {
-          throw new Error(unreachableText(str(args, "to") ?? "", "leaving"));
+        // The recipient the address named when asked: one closed while the
+        // door answered is gone, as one closing is.
+        const recipientWs = findWorkspaceOfPane(deps.workspaces(), toPaneId);
+        const recipient = recipientWs?.panes.find((candidate) => candidate.id === toPaneId);
+        if (!recipientWs || !recipient) throw new Error(unreachableText(to, "leaving"));
+        if (deps.forgotten({ workspace: recipientWs.id, team: teamOf(recipientWs, recipient).id, pane: toPaneId })) {
+          throw new Error(unreachableText(to, "leaving"));
         }
         // The registry has refused a missing or wrong-typed body already.
         const body = args.body;
         if (typeof body !== "string") throw new Error("body must be a string");
         const result = deps.mail.send({
           from: speaking,
-          toPaneId: resolved.value.id,
+          roleId: pane.team.roleId,
+          team: seatsOnTeam(workspace, standing.id),
+          toPaneId,
           kind,
           body,
         });
-        if (!result.ok) throw new Error(refusalText(result.refusal));
+        if (!result.ok) throw new Error(sendRefusalWords(result.refusal));
         // Said in a word rather than a boolean. Shown `delivered: false`, a
         // lead read it as failure and re-sent, while three perfectly good
         // messages sat in the queue. `queued` is every send's outcome — the
@@ -350,7 +356,7 @@ export function registerMailCommands(
             "Who you sent it to, as the address that reaches them today — confirms you mean this message and not another",
         },
       ],
-      run: (args, source) => {
+      run: async (args, source) => {
         const from = requireSender(source);
         const id = str(args, "id") ?? "";
         // Shape first, so a caller that passed a ROLE — the likeliest slip,
@@ -373,17 +379,11 @@ export function registerMailCommands(
           );
         }
         const { workspace, pane } = callerWorkspace(deps, from);
-        const resolved = resolveMailRecipient(
-          deps.workspaces(),
-          workspace,
-          deps.agents(),
-          pane,
-          str(args, "to") ?? "",
-        );
-        if (!resolved.ok) throw new Error(resolved.message);
+        const toPaneId = await resolveTo(deps, workspace, pane, str(args, "to") ?? "", "deck");
         // Its own traffic, so this one may be plain: the sender is being told
-        // where its own message went.
-        if (mail.toPaneId !== resolved.value.id) {
+        // where its own message went. One read meanwhile answers too-late
+        // below, as it would have a moment later.
+        if (mail.toPaneId !== toPaneId) {
           throw new Error(
             `${id} is yours but went somewhere else — check which message you meant`,
           );
@@ -399,83 +399,70 @@ export function registerMailCommands(
     }),
     registry.register({
       id: "team.role",
-      title: "Change a teammate's role on your own team",
+      title: "Change a teammate's role on your own team — it takes a role that grants changing roles, and the role given grants no more than yours",
       args: [
         {
           name: "agent",
           type: "string",
           required: true,
-          description:
-            "A member of your own team: its role (impl-1), or its pane title, name, or id",
+          description: "A member of your own team, by its address (impl-1). A pane's title or id is no address",
         },
         {
           name: "role",
           type: "string",
           required: true,
-          // Composed at REGISTRATION, so the enumeration is a snapshot; the
-          // trailing clause is what keeps the sentence true after the user
-          // edits the catalog mid-session.
-          description: `The role it takes from now on, which is also how teammates address it — one of ${teamRoles()
-            .map((role) => (role.repeatable ? `${role.id}-<n>` : role.id))
-            .join(", ")}, plus any role added in Settings → Team roles`,
+          // No list of the roles: one composed at registration is stale the
+          // moment the catalog changes — roles.list reads it as it stands. A
+          // role is held at its pseudonym's address, not at its own id.
+          description: `The role it takes from now on: an address (impl-2) as it is, or a role (impl, reviewer) at its next free address — the address teammates then write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, ${headAddress()}, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). A role of the pseudonym the member already sits at keeps its address. roles.list names every role and where it sits. Refused when the team cannot take it, or when your own role may not give it`,
         },
       ],
       /**
        * A roster settle, from an agent — the one way a role is written.
        *
-       * It goes through `planTeam` + `applyTeamPlan` rather than writing the
-       * role straight in, because the rules a roster obeys — one lead, unique
-       * addresses, known roles — live there, and are obeyed here by
-       * construction rather than by a second, weaker copy. The roster it
-       * settles is the team AS IT WILL BE: everyone on it, this member under
-       * what it was asked to become.
+       * It goes through the deck's owner, written as one deck change, rather
+       * than writing the role straight in: the team's plan and the shape its
+       * roster must have — one lead, unique addresses, known roles, the
+       * catalog's in Rust — are asked there, in one step of the owner's
+       * queue, rather than by a second, weaker copy. The roster it settles is
+       * the team AS IT WILL BE: everyone on it, this member under what it was
+       * asked to become.
        *
-       * The team is the CALLER'S own. A role is an address inside one team,
+       * The team is the CALLER'S own. An address is one member inside one team,
        * so the only agents whose address this may change are the caller's
        * teammates; a member of another team in the same workspace is refused
        * by name rather than quietly re-roled. Nothing here moves an agent or
        * takes it off a team: an agent runs where its team runs, ending it is
-       * `agent.close`, and moving work between teams is starting an agent on
-       * the target team (team.add).
+       * `agent.close`, and an agent puts members on its own team only
+       * (team.add) — another team's are that team's, or the person's.
        */
       run: async (args, source) => {
         const caller = requireSender(source);
         const { workspace, pane: me } = callerWorkspace(deps, caller);
-        const mine = teamOfPane(workspace, me);
-        if (!mine) {
-          throw new Error(
-            "you are on no team, so there is no roster to change — an agent joins a team when it starts (team.add)",
-          );
-        }
         const ref = str(args, "agent") ?? "";
-        // The resolver mail uses: a role names a teammate first, and a title
-        // or id reaches any pane in the workspace — which the check after it
-        // keeps inside the caller's team.
-        const target = resolveMailTarget(workspace, deps.agents(), me, ref);
-        if (!target.ok) throw new Error(target.message);
-        const held = teamOfPane(workspace, target.value);
-        if (!held || held.id !== mine.id) {
-          throw new Error(
-            `${ref} is ${held ? `on team "${held.name}"` : "on no team"}, not on "${mine.name}" — a role is changed by the team that holds it`,
-          );
-        }
-        // A member with no address is one no teammate can reach.
+        // The address mail reads, as far as the caller's own workspace and
+        // no further — the deck's owner keeps it inside the caller's team.
+        const paneId = await resolveTo(deps, workspace, me, ref, "workspace");
+        // The team it stood on when named — what a refusal says if it is
+        // gone by the time the owner looks.
+        const theirTeam = teamNameOfPane(deps, paneId);
+        // A member with no address — none given, or a blank one — is one
+        // no teammate can reach.
         const role = str(args, "role");
-        if (role === undefined) {
-          throw new Error(`${ref} needs a role — it is the address teammates use`);
+        if (role === undefined || role.trim() === "") {
+          throw new Error(`${ref} needs a role — its address is the one teammates use`);
         }
-        const paneId = target.value.id;
-        const members = membersOf(workspace, held.id).flatMap((pane) =>
-          pane.team ? [{ paneId: pane.id, role: pane.id === paneId ? role : pane.team.role }] : [],
-        );
-        const planned = planTeam(
-          workspace,
-          { name: held.name, members, recruits: [] },
-          held.id,
-        );
-        if (!planned.ok) throw new Error(planned.message);
-        await applyTeamPlan(rosterPorts(deps), workspace.id, planned.value);
-        return { paneId, team: { id: held.id, name: held.name, role } };
+        // The roster is one deck change, every role, so a handed-over
+        // address is free the moment its new holder takes it — and whose
+        // team it is, judged and written by the deck's owner against the
+        // deck as it stands then: it finds both panes again itself. Whoever's
+        // roster changed hears about it off the deck, not from here.
+        const reassigned = await deps.reassign(workspace.id, me.id, paneId, role);
+        if (!reassigned.ok) throw new Error(reassignRefusalWords(reassigned.refusal, ref, theirTeam));
+        // The role, said beside the address when the place holds another
+        // than the one its address spells: the head of `chief` is `lead`.
+        const holds = reassigned.roleId !== null && { roleId: reassigned.roleId };
+        return { paneId, team: { ...reassigned.team, role: reassigned.role, ...holds } };
       },
     }),
   ];
@@ -516,20 +503,4 @@ export function unreachableText(to: string, why: AgentDown): string {
     }
   })();
   return `not sent: ${to} ${state}, so its agent is not running and would not read it — ${remedy}, or write to somebody else`;
-}
-
-/** Why the deck would not take a message, said to the agent that tried.
- * Prose lives here rather than in the domain, the same split
- * `resumeRefusalText` draws. */
-function refusalText(refusal: SendRefusal): string {
-  switch (refusal.kind) {
-    case "self-addressed":
-      return "a pane cannot send mail to itself";
-    case "not-yours-to-assign":
-      // The honest next step differs by where the sender stands: a working
-      // role has a lead to ask, a peer's team has nobody who assigns at all.
-      return refusal.sender === "peer"
-        ? "this team is flat: nobody assigns work here — say it as a question or a note"
-        : `only ${leadRole().id} hands out work on a team — send a question or a note instead, or ask ${leadRole().id} to assign it`;
-  }
 }

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PANES, TEAM_FULL_MESSAGE, teamHeldPath, type GitPosition, type Team, type Workspace } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
-import { board as taskBoard, task } from "../domain/tasks/testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
-import { teamCardsView, teamHead, TEAM_CARD_WORDS } from "./teamCardView";
+import { teamCardsViewOn, teamHead, TEAM_CARD_WORDS } from "./teamCardView";
+import { heldAt } from "./tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const attached: Team = {
@@ -41,7 +41,7 @@ const ws = (teams: Team[], members: Record<string, number>): Workspace => ({
     Array.from({ length: members[team.id] ?? 0 }, (_, index) => ({
       id: `${team.id}-p${index + 1}`,
       agentType: "claude",
-      team: { teamId: team.id, role: `impl-${index + 1}` },
+      team: { roleId: null, teamId: team.id, role: `impl-${index + 1}` },
     })),
   ),
 });
@@ -60,14 +60,14 @@ function card(
   activities: (PaneActivity | undefined)[],
   head?: GitPosition,
 ) {
-  const members = deck.panes.filter((pane) => pane.team?.teamId === team.id);
+  const members = deck.panes.filter((pane) => pane.team.teamId === team.id);
   const live = new Map<string, PaneActivity>();
   members.forEach((pane, i) => {
     const activity = activities[i];
     if (activity) live.set(pane.id, activity);
   });
-  const heads = new Map(head ? [[teamHeldPath(team) ?? deck.cwd, head]] : []);
-  return present(teamCardsView(deck, live, heads, null, acts(deck)).find((c) => c.id === team.id), `the ${team.id} card`);
+  const heads = new Map(head ? [[teamHeldPath(team), head]] : []);
+  return present(teamCardsViewOn(deck, live, heads, null, acts(deck)).find((c) => c.id === team.id), `the ${team.id} card`);
 }
 
 /** The orchestrator's answer for `deck`, as a card is handed it. */
@@ -164,32 +164,29 @@ describe("TEAM_CARD_WORDS", () => {
   });
 });
 
-describe("teamCardsView and teamHead", () => {
-  it("builds every card in deck order, each with its own head and its tasks line", () => {
+describe("teamCardsViewOn and teamHead", () => {
+  it("builds every card in deck order, each with its own head, its dot and its tasks line from the counts the board publishes", () => {
     const deck = ws([attached, creating], { "team-1": 2, "team-2": 0 });
     const heads = new Map([["/repo/.wt/api", { branch: "kd/api-live", head: "abc" }]]);
-    const board = taskBoard([
-      task({ id: "task-1", teamId: "team-1", status: "todo" }),
-      task({ id: "task-2", teamId: "team-1", status: "review" }),
-    ]);
-    const cards = teamCardsView(deck, new Map([["team-1-p1", working]]), heads, board, acts(deck));
+    // Life 2 at 13: one task to do on each of the two teams' boards.
+    const { board } = heldAt(2, 13);
+    const cards = teamCardsViewOn(deck, new Map([["team-1-p1", working]]), heads, board, acts(deck));
     expect(cards.map((c) => [c.id, c.branch, c.dot, c.tasksLine])).toEqual([
-      ["team-1", "kd/api-live", "working", "1 open · 1 in review"],
-      ["team-2", "kd/web", "creating", null],
+      ["team-1", "kd/api-live", "working", "1 open"],
+      ["team-2", "kd/web", "creating", "1 open"],
     ]);
-    // With no board read, no card says anything about tasks.
-    expect(teamCardsView(deck, new Map(), heads, null, acts(deck)).map((c) => c.tasksLine)).toEqual([null, null]);
+    // A team the board holds no task of says nothing; nor does a board not held.
+    const { board: alone } = heldAt(1, 9);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), alone, acts(deck)).map((c) => c.tasksLine)).toEqual(["2 open", null]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), null, acts(deck)).map((c) => c.tasksLine)).toEqual([null, null]);
   });
 
-  it("reads a team's head at its own directory, else at the workspace's", () => {
+  it("reads a team's head at its own directory", () => {
     const heads = new Map([
       ["/repo/.wt/api", { branch: "kd/api", head: "a" }],
       ["/repo", { branch: "main", head: "b" }],
     ]);
-    const deck = ws([attached], {});
-    expect(teamHead(deck, attached, heads)?.branch).toBe("kd/api");
-    const bare: Team = { id: "t", name: "t" };
-    expect(teamHead(deck, bare, heads)?.branch).toBe("main");
+    expect(teamHead(attached, heads)?.branch).toBe("kd/api");
   });
 });
 
@@ -205,6 +202,6 @@ describe("a card's menu", () => {
 
   it("is empty for a team the orchestrator no longer holds", () => {
     const deck = ws([attached], { "team-1": 1 });
-    expect(teamCardsView(deck, new Map(), new Map(), null, () => null)[0].menu).toEqual([]);
+    expect(teamCardsViewOn(deck, new Map(), new Map(), null, () => null)[0].menu).toEqual([]);
   });
 });

@@ -1,9 +1,12 @@
 /**
- * What the new-task form holds and what it hands the owner — mapped here,
- * with the domain's own defaults, so no component re-spells "normal" or
- * turns an empty pick into the pool on its own.
+ * What the new-task form holds and what it hands the board — mapped here,
+ * with the defaults the board publishes, so no component re-spells
+ * "normal" or turns an empty pick into the pool on its own.
  */
-import { DEFAULT_PRIORITY, canHaveEpic, type CreateStatus, type CreateTaskInput, type TaskKind, type TaskPriority } from "../../domain/tasks";
+import type { NewTask } from "../../ipc/generated/tasks/NewTask";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 
 export interface TaskDraft {
   title: string;
@@ -11,33 +14,31 @@ export interface TaskDraft {
   /** A role address, or "" for the pool. */
   assignee: string;
   priority: TaskPriority;
-  /** Where it starts: ready to take, or parked in the backlog. */
-  status: CreateStatus;
+  /** Where it starts: ready to take, or parked in the backlog — one of
+   * the statuses the board makes tasks in. */
+  status: TaskStatus;
   /** Work, or an epic. */
   kind: TaskKind;
   /** The epic it goes under (a key), or "" for none — work only. */
   parent: string;
 }
 
-export const EMPTY_TASK_DRAFT: TaskDraft = {
-  title: "",
-  body: "",
-  assignee: "",
-  priority: DEFAULT_PRIORITY,
-  status: "todo",
-  kind: "task",
-  parent: "",
-};
-
-/** A draft as the form opens: empty, or in the epic it was opened in. */
-export function draftIn(epic: string | null): TaskDraft {
-  return epic === null ? EMPTY_TASK_DRAFT : { ...EMPTY_TASK_DRAFT, parent: epic };
+/** An empty draft, at the priority a new task takes unless told. */
+export function emptyDraft(defaultPriority: TaskPriority): TaskDraft {
+  return { title: "", body: "", assignee: "", priority: defaultPriority, status: "todo", kind: "task", parent: "" };
 }
 
-/** Whether the draft asks for an epic: the domain's answer for its kind
- * (`canHaveEpic`) — work does; an epic goes under none. */
-export function takesAnEpic(draft: Pick<TaskDraft, "kind">): boolean {
-  return canHaveEpic(draft.kind);
+/** A draft as the form opens on a board whose new tasks take
+ * `defaultPriority`: empty, or in the epic it was opened in. */
+export function draftUnder(epic: string | null, defaultPriority: TaskPriority): TaskDraft {
+  const empty = emptyDraft(defaultPriority);
+  return epic === null ? empty : { ...empty, parent: epic };
+}
+
+/** Whether the draft asks for an epic, on a board whose kinds that go
+ * under one are `underEpic`. */
+export function takesAnEpicOn(draft: Pick<TaskDraft, "kind">, underEpic: readonly TaskKind[]): boolean {
+  return underEpic.includes(draft.kind);
 }
 
 /** What a picker's value means: its empty pick is none — no assignee
@@ -51,7 +52,9 @@ export function assigneeOf(value: string): string | null {
   return pickedOrNone(value);
 }
 
-export function taskInputOf(draft: TaskDraft): Omit<CreateTaskInput, "teamId"> {
+/** The new task the draft asks the board for, on a board whose kinds that
+ * go under an epic are `underEpic`. */
+export function newTaskOf(draft: TaskDraft, underEpic: readonly TaskKind[]): Omit<NewTask, "teamId"> {
   return {
     title: draft.title,
     body: draft.body,
@@ -60,6 +63,6 @@ export function taskInputOf(draft: TaskDraft): Omit<CreateTaskInput, "teamId"> {
     status: draft.status,
     kind: draft.kind,
     // An epic picked, then the kind turned to epic: an epic goes under none.
-    ...(takesAnEpic(draft) && pickedOrNone(draft.parent) !== null ? { parent: draft.parent } : {}),
+    ...(takesAnEpicOn(draft, underEpic) && pickedOrNone(draft.parent) !== null ? { parent: draft.parent } : {}),
   };
 }

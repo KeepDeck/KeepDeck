@@ -23,12 +23,11 @@ import {
   sessionClaimant,
   type DirectoryHolder,
   type SessionClaimKey,
-  teamOfPane,
   type Workspace,
 } from "../domain/deck";
 import { handleFromHit, recordedYolo } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
-import { rolesOnTeam } from "../domain/mail";
+import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
 import { claimsOn, locationFor } from "../ipc/lifecycle";
@@ -43,7 +42,6 @@ import type {
   DoorName,
   DoorOutcome,
 } from "./agentDoors";
-import { roleChoiceView, type RoleChoice } from "../presentation/roleChoiceView";
 import type { Deck } from "./useDeck";
 import { errorMessage } from "@keepdeck/plugin-api";
 
@@ -100,14 +98,20 @@ export type AgentDialogOpening =
 
 /** Everything the agent dialog ("+ Team" / "Add member") needs to render,
  * captured at open time. */
+/** The seats the dialog's team holds on the deck as it stands now — none
+ * for a new team, or for a team gone: what the role catalog is asked which
+ * roles the team takes, kept current while the dialog stands. */
+export function dialogHeld(spec: AgentDialogSpec, workspaces: Workspace[]): TeamSeat[] {
+  if (spec.target.kind !== "member") return [];
+  const ws = findWorkspaceByRef(workspaces, spec.workspace);
+  return ws ? seatsOnTeam(ws, spec.target.teamId) : [];
+}
+
 export interface AgentDialogSpec {
   workspace: WorkspaceRef;
   /** What the dialog is for — a new team with a suggested name, or a member
    * of a team that exists, named so the title can say so. */
   target: AgentDialogTarget;
-  /** The role picker's data, built against what the target team holds —
-   * the view decides nothing about roles itself. */
-  roles: RoleChoice;
   /** The agent the picker opens on — null when there is none to offer (the
    * catalog loading, or no agent plugin installed): the dialog says so. */
   defaultAgentType: AgentType | null;
@@ -191,9 +195,8 @@ export function useAgentDialog(
           teamId: team.id,
           teamName: team.name,
           // Null while the create is out: nothing to resume in or fork into.
-          cwd: team.location?.kind === "attached" ? team.location.cwd : null,
+          cwd: team.location.kind === "attached" ? team.location.cwd : null,
         },
-        roles: roleChoiceView(rolesOnTeam(ws, team.id)),
         // A preset session is one agent's: the dialog opens on that agent.
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
@@ -243,9 +246,6 @@ export function useAgentDialog(
         kind: "new-team",
         suggestedName: nextAutoTeamName(live),
       },
-      // "+ Team" lands no agent, so it shows no picker; a team with nobody
-      // on it is what the data describes.
-      roles: roleChoiceView([]),
       defaultAgentType: defaultType,
       defaultYolo: nextYolo(),
       remoteEnabled: getSettings()?.remoteAgents === true,
@@ -431,16 +431,14 @@ export function useAgentDialog(
 
   /** A busy or stalled card's Fork: the member dialog for the pane's team,
    * its bound session already picked to fork — the role still the person's
-   * to choose. A pane on no team, or with nothing bound, has nothing to
-   * open it for. */
+   * to choose. A pane with nothing bound has nothing to open it for. */
   const forkPaneSession = (wsId: string, paneId: string) => {
     const ws = findWorkspace(deckRef.current.workspaces, wsId);
     const pane = ws?.panes.find((candidate) => candidate.id === paneId);
     if (!ws || !pane) return;
-    const team = teamOfPane(ws, pane);
     const handle = paneSessionHandle(ws, pane);
-    if (!team || !handle) return;
-    void openFor(ws, { kind: "member", teamId: team.id, session: { mode: "fork", handle } });
+    if (!handle) return;
+    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle } });
   };
 
   /** The empty team's sessions list: a recorded session continued onto the

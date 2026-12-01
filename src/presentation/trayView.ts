@@ -172,6 +172,12 @@ export function trayChipStatus(
   };
 }
 
+/** What a tray entry is called to a screen reader: the act its click does,
+ * the agent's title, and where it stands — every agent is on a team. */
+export function trayEntryLabel(action: string, title: string, team: { role: string; name: string }): string {
+  return `${action} ${title}, ${team.role} on team ${team.name}`;
+}
+
 /** The frame a tray chip wears — the ONE mark of its agent's state: the
  * pane's own frame, as an unselected pane that never fills the stage
  * wears it (`paneFrame`), and a dashed, muted one for a stopped agent,

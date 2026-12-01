@@ -22,7 +22,7 @@ import type { AgentMail, EventAttribution } from "./agentEvents.ts";
  * prompt is up; `question` = the agent itself asked for input. */
 export type StatusWaitReason = "permission" | "question";
 
-/** How freely an agent acts, as the host shows it (API 77) — a closed set
+/** How freely an agent acts, as the host shows it — a closed set
  * each plugin maps its own CLI's modes onto:
  * - `yolo`: it acts without asking — every permission prompt is off;
  * - `auto`: the CLI decides which actions need asking (claude's auto mode);
@@ -40,7 +40,7 @@ export type AgentPermissionMode = "yolo" | "auto" | "ask";
  * up to a poll interval, and only its honest age lets the reducer drop one
  * that predates the turn it would end. */
 export type AgentStatusEvent =
-  /** The agent is at its prompt with nothing running (API 81): a
+  /** The agent is at its prompt with nothing running: a
    * conversation began or was taken up — a launch, a resume, `/clear`, a
    * session picked inside the CLI. Emit it only where the CLI itself says
    * so, never on a guess: the host shows a pane that has said nothing as
@@ -136,7 +136,7 @@ export type AgentStatusEvent =
    * pane stuck on "Working" is the unrecoverable failure — a stale error
    * the user has already acted on is merely a loud one. */
   | { kind: "context-compacted"; at: number }
-  /** The agent says which permission mode it runs in now (API 77) — its
+  /** The agent says which permission mode it runs in now — its
    * EFFECTIVE mode, a policy's downgrade and the user's own switch inside the
    * CLI included. Raised by the main agent only. Bookkeeping, like the agent
    * turn brackets: it moves no activity, and the host keeps the latest one
@@ -225,7 +225,7 @@ export interface AgentStatus {
    * own — mail would sit out its life in the queue and be reported back to
    * its sender undelivered.
    *
-   * `"companion"` (API 61) rings the doorbell when the pane's process
+   * `"companion"` rings the doorbell when the pane's process
    * announced the agent's companion ([`AgentCompanion`]), and types into the
    * terminal when it did not — for an agent whose in-process reporter may be
    * absent (disabled, refused by policy) and whose hooks remain the floor. */
@@ -331,6 +331,13 @@ export function decodeStatusPayload(payload: unknown): StatusPayload | null {
 }
 
 /**
+ * The name a message from KeepDeck itself is signed with, where a teammate's
+ * address stands. No role may be made under it — the role catalog reserves
+ * it — or its holders' mail would read as KeepDeck's own.
+ */
+const HOST_SENDER = "KeepDeck";
+
+/**
  * Waiting messages as the words a model will read.
  *
  * The framing is the entire advantage this channel has over a paste: the tag
@@ -368,7 +375,7 @@ export function frameTeammateMail(
   return [
     "<teammate-message>",
     ...messages.map((mail) => {
-      const who = oneLine(mail.from ?? "KeepDeck");
+      const who = oneLine(mail.from ?? HOST_SENDER);
       const answering = mail.replyTo ? ` answering ${oneLine(mail.replyTo)}` : "";
       const header = `[${oneLine(mail.id)} · ${oneLine(mail.kind)} · from ${who}${answering}]`;
       return `${header}\n${quoted(mail.body)}`;
@@ -399,7 +406,7 @@ export function frameTeammateMail(
     // Only when a teammate actually spoke. A frame of pure host notices —
     // a briefing, a delivery report — names "KeepDeck" as the sender, and
     // telling an agent to reply to that sends it after an address
-    // `resolveMailTarget` will refuse.
+    // the deck's address resolve will refuse.
     // "The sender", singular, was wrong the moment a batch held two: one
     // hand-over drains a whole queue, so a lead can be given an answer from
     // one teammate and a question from another in the same breath, and each

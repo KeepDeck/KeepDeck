@@ -1,27 +1,90 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { AddressBook } from "./generated/roles/AddressBook";
+import type { Admission } from "./generated/roles/Admission";
+import type { Asked } from "./generated/roles/Asked";
+import type { ChangeForm } from "./generated/roles/ChangeForm";
+import type { CommandAsked } from "./generated/roles/CommandAsked";
+import type { CommandForm } from "./generated/roles/CommandForm";
+import type { Judged } from "./generated/roles/Judged";
+import type { OpenRole } from "./generated/roles/OpenRole";
+import type { Place } from "./generated/roles/Place";
+import type { Preview } from "./generated/roles/Preview";
+import type { Reach } from "./generated/roles/Reach";
+import type { Reassignment } from "./generated/roles/Reassignment";
+import type { Resolved } from "./generated/roles/Resolved";
+import type { RoleCatalog } from "./generated/roles/RoleCatalog";
+import type { Seat } from "./generated/roles/Seat";
+import type { Seating } from "./generated/roles/Seating";
+import type { Sender } from "./generated/roles/Sender";
+import type { SpawnRefusal } from "./generated/roles/SpawnRefusal";
+import type { Asker } from "./generated/shell/Asker";
 
-/** One stored role file (mirrors the Rust `RoleFileDto`): the id its file
- * NAME carries, and raw JSON content — parsed and judged by the domain
- * (`mergeRoleCatalog`), never here. */
-export interface StoredRoleFile {
-  id: string;
-  content: string;
+/** The role catalog, on one channel from now: as it stands once the folder
+ * was read, and every change of it, in the order it was told. Once per page
+ * life. */
+export async function rolesSubscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void> {
+  const channel = new Channel<RoleCatalog>();
+  channel.onmessage = onCatalog;
+  await invoke("roles_subscribe", { onCatalog: channel });
 }
 
-/** The raw library read — THROWS on a backend error, so the manager can
- * keep its last good catalog rather than install an empty lie. */
-export async function fetchRoleFiles(): Promise<StoredRoleFile[]> {
-  return await invoke<StoredRoleFile[]>("roles_list");
+/** Ask a change of the role files, as the person typed it: answered once it
+ * is written and read back, or refused with its code. */
+export async function rolesChange(change: ChangeForm): Promise<Asked> {
+  return await invoke<Asked>("roles_change", { change });
 }
 
-/** Write one role's file. Throws on failure — a save the user asked for
- * must not silently vanish. */
-export async function saveRoleFile(id: string, content: string): Promise<void> {
-  await invoke("roles_save", { id, content });
+/** Make a role as a command's arguments say it, asked by `asker` — an agent
+ * beside `held`, the seats every pane on the deck holds: answered once it is
+ * written and read back, or refused with its code; a fault of the arguments
+ * before anything is asked. */
+export async function rolesCreate(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked> {
+  return await invoke<CommandAsked>("roles_create", { asker, held, form });
 }
 
-/** Remove one role's file; missing is the outcome asked for. Throws on a
- * real failure. */
-export async function deleteRoleFile(id: string): Promise<void> {
-  await invoke("roles_delete", { id });
+/** Who `to` names for `sender`, as far as `reach` goes, on the deck as
+ * `book` says it: a pane, or the code why none. */
+export async function rolesResolve(book: AddressBook, sender: Sender, to: string, reach: Reach): Promise<Resolved> {
+  return await invoke<Resolved>("roles_resolve", { book, sender, to, reach });
 }
+
+/** What a role made under `label` at `place` would come to, as the folder
+ * stands: the id and pseudonym it would take, or the create's refusal. */
+export async function rolesPreview(label: string, place: Place): Promise<Judged<Preview>> {
+  return await invoke<Judged<Preview>>("roles_preview", { label, place });
+}
+
+/** Whether `asker` may start an agent under `role` onto team `onto`, which
+ * holds `held` — as the first of a new team, for null: the catalog's
+ * refusal, or null when it may. */
+export async function rolesSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null> {
+  return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, held, role })).verdict;
+}
+
+/** A brief with the catalog of `fingerprint` reached someone. */
+export async function rolesRebriefed(fingerprint: string): Promise<void> {
+  await invoke("roles_rebriefed", { fingerprint });
+}
+
+/** The doors that judge a team, each given the team's seats as they stand
+ * and answered against the catalog it names. */
+export interface RosterDoors {
+  /** Members asked onto a team holding `held`, together and in order —
+   * each a role or an address, or none. */
+  admit(held: readonly Seat[], asks: readonly (string | null)[]): Promise<Judged<Seating>>;
+  /** The seat a member moved onto a team holding `held` keeps. */
+  carry(held: readonly Seat[], seat: Seat): Promise<Judged<Admission>>;
+  /** The roles a team holding `held` takes its next member under. */
+  open(held: readonly Seat[]): Promise<Judged<OpenRole[]>>;
+  /** The seat a member at `current` takes when `caller`, a member of its
+   * team, changes its role to `asked` — the rest of its team holding
+   * `others` — or why not, the caller's powers among it. */
+  reassign(caller: Seat, others: readonly Seat[], current: Seat, asked: string): Promise<Judged<Reassignment>>;
+}
+
+export const rosterDoors: RosterDoors = {
+  admit: async (held, asks) => await invoke<Judged<Seating>>("roles_admit", { held, asks }),
+  carry: async (held, seat) => await invoke<Judged<Admission>>("roles_carry", { held, seat }),
+  open: async (held) => await invoke<Judged<OpenRole[]>>("roles_open", { held }),
+  reassign: async (caller, others, current, asked) => await invoke<Judged<Reassignment>>("roles_reassign", { caller, others, current, asked }),
+};

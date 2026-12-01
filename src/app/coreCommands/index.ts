@@ -4,12 +4,16 @@ import type { PaneActivity } from "../../domain/status";
 import type { AgentReach, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
+import type { Seat } from "../../ipc/generated/roles/Seat";
+import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import type { McpLibrary } from "../mcpLibrary";
 import type { SkillsLibrary } from "../skillsLibrary";
 import type { Deck } from "../useDeck";
 import { registerMcpCommands } from "./mcp";
 import { registerPaneCommands } from "./panes";
+import { registerRoleCommands, type RoleCommandPort } from "./roles";
 import { registerSkillsCommands } from "./skills";
 import { registerSpawnCommands } from "./spawn";
 import { registerSurfaceCommands } from "./surfaces";
@@ -66,10 +70,16 @@ export interface CoreCommandDeps {
    * the agent dialog uses, so a spawn asked for by voice or MCP goes
    * through the same sequence as one asked for by hand. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
-  /** Make a team that holds a directory and nobody yet — the same door
-   * "+ Team" goes through, so a team asked for by voice or MCP is born the
-   * way one asked for by hand is: empty, agents to follow one at a time. */
+  /** Make a team that holds a directory — the same door "+ Team" goes
+   * through, so a team asked for by voice or MCP is born the way one asked
+   * for by hand is; asked for there, with its first member seated as it
+   * lands. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
+  /** Whether `asker` may start an agent under `role` onto team `onto`,
+   * which holds `held` — or as the first of a new team, for null: the role
+   * catalog's refusal, or null when it may. Asked before either door above
+   * is. */
+  judgeSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null>;
   /** The teams the lifecycle machine says work in a folder — what an
    * occupied directory is refused by, naming its team. */
   teamsIn(path: string): Promise<string[]>;
@@ -96,6 +106,8 @@ export interface CoreCommandDeps {
   skills: SkillsLibrary;
   /** The MCP-server library, for the `mcp.*` set (see `./mcp`). */
   mcpLibrary: McpLibrary;
+  /** The role catalog, for the `roles.*` set (see `./roles`). */
+  roles: RoleCommandPort;
 }
 
 /**
@@ -118,6 +130,7 @@ export function registerCoreCommands(
     ...registerSurfaceCommands(registry, deps),
     ...registerSkillsCommands(registry, { deck: deps.deck, skills: deps.skills }),
     ...registerMcpCommands(registry, { deck: deps.deck, library: deps.mcpLibrary }),
+    ...registerRoleCommands(registry, { deck: deps.deck, roles: deps.roles }),
   ];
   return () => {
     for (const dispose of disposers) dispose();

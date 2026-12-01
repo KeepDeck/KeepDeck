@@ -1,11 +1,16 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
+import type { Shape } from "../../ipc/generated/roles/Shape";
+import { rolesChange } from "../../ipc/roles";
+import { unresolvedWords, type Unresolved } from "../../presentation/mailWords";
+import { formFaultWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
+import { reassignRefusalWords, spawnRefusalWords } from "../../presentation/rosterWords";
 import type { useAppCloseFlow as UseAppCloseFlow } from "../useApplicationUi";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
@@ -83,7 +88,7 @@ describe("the agents' lifecycle commands, on the host", () => {
   }
 
   const teamNamed = (ws: Workspace, name: string) => (ws.teams ?? []).find((team) => team.name === name);
-  const panesOf = (ws: Workspace, teamId: string) => ws.panes.filter((pane) => pane.team?.teamId === teamId);
+  const panesOf = (ws: Workspace, teamId: string) => ws.panes.filter((pane) => pane.team.teamId === teamId);
   const attachedAt = (d: Deck, teamId: string) => {
     const location = (d.workspace().teams ?? []).find((team) => team.id === teamId)?.location;
     return location?.kind === "attached" ? location.cwd : null;
@@ -125,13 +130,13 @@ describe("the agents' lifecycle commands, on the host", () => {
     return { flow: mounted.current, alerts };
   }
 
-  it("agent.spawn gives the agent a team of its own in a new worktree, and starts it there", async () => {
+  it("team.create gives its first agent a new worktree in a repository, and starts it there", async () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const made = answered(await ask("agent.spawn", { workspace: ws.id, agentType: STUB_AGENT, role: "lead" }));
+    const made = answered(await ask("team.create", { workspace: ws.id, agentType: STUB_AGENT, role: "lead" }));
     const paneId = text(made, "paneId");
     const teamId = text(made, "teamId");
     const worktree = worktreeIn(made);
@@ -145,37 +150,347 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.intents().map(({ kind }) => kind)).toContain("createTeam");
   });
 
-  it("team.create makes an empty team at the root, and refuses a second there unless it is meant to share", async () => {
+  it("team.create makes a team at the root with its first agent seated, and refuses a second there unless it is meant to share", async () => {
     const d = await open();
     const ws = await d.workspaceUp();
+    await uiOn(d);
     const ask = await driver(d);
-    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one" }));
+    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one", agentType: STUB_AGENT, role: "lead" }));
     await until("one is made at the root", () => attachedAt(d, text(one, "teamId")) === host().work);
-    expect(panesOf(d.workspace(), text(one, "teamId"))).toEqual([]);
+    // Born with its member, under the role asked for: the team lands with
+    // it seated, or not at all.
+    const [member] = panesOf(d.workspace(), text(one, "teamId"));
+    expect(member?.id).toBe(text(one, "paneId"));
+    expect(member?.team.role).toBe("lead");
 
-    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two" }))).toContain("one");
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", agentType: STUB_AGENT, role: "lead" }))).toContain("one");
     expect(teamNamed(d.workspace(), "two")).toBeUndefined();
 
-    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true }));
+    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true, agentType: STUB_AGENT, role: "peer" }));
     await until("two shares the root", () => attachedAt(d, text(two, "teamId")) === host().work);
+  });
+
+  it("team.create lands no team when its first agent cannot be seated", async () => {
+    const d = await open();
+    const ws = await d.workspaceUp();
+    await uiOn(d);
+    const ask = await driver(d);
+    const teams = d.workspace().teams?.length ?? 0;
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "odd", agentType: STUB_AGENT, role: "wizard" }))).toContain("wizard");
+    expect(d.workspace().teams?.length ?? 0).toBe(teams);
+    expect(teamNamed(d.workspace(), "odd")).toBeUndefined();
   });
 
   it("team.add puts an agent on a team where the team runs, and refuses a role the team already has", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();
-    const teamId = d.pane(lead).team?.teamId ?? "";
+    const teamId = d.pane(lead).team.teamId;
     await uiOn(d);
     // The lead puts the member on its own team.
     const ask = asAgent(d, lead);
     const added = answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl-1" }));
     const member = text(added, "paneId");
     await d.upAndBound(member);
-    expect(d.pane(member).team?.teamId).toBe(teamId);
+    expect(d.pane(member).team.teamId).toBe(teamId);
     expect(d.launches(member).map(({ cwd }) => cwd)).toEqual(d.launches(lead).map(({ cwd }) => cwd));
 
     const panes = d.workspace().panes.length;
-    expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "lead" }))).toContain('role "lead" is taken');
+    expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "lead" }))).toContain('"lead" is taken on that team');
     expect(d.workspace().panes).toHaveLength(panes);
+  });
+
+  it("two team.add of one role asked at once land under two addresses: judged one after another, each with the team as the one before left it", async () => {
+    const d = await open();
+    const { ws, paneId: lead } = await d.agentUp();
+    const teamId = d.pane(lead).team.teamId;
+    await uiOn(d);
+    const ask = asAgent(d, lead);
+    const both = await Promise.all([
+      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl" }),
+      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl" }),
+    ]);
+    const members = both.map((result) => text(answered(result), "paneId"));
+    await until("both are on the team", () => members.every((member) => d.workspace().panes.some((pane) => pane.id === member)));
+    expect(members.map((member) => d.pane(member).team.role).sort()).toEqual(["impl-1", "impl-2"]);
+  });
+
+  describe("who may start an agent", () => {
+    /** What a refused start leaves as it found it: the panes, the teams,
+     * and every intent asked of the machine. */
+    const untouched = (d: Deck) => ({ panes: d.workspace().panes.length, teams: (d.workspace().teams ?? []).length, intents: d.intents().length });
+    /** A peer on a flat team in a folder of its own, up and bound. */
+    async function peerUp(d: Deck) {
+      const folder = join(host().work, "flat");
+      mkdirSync(folder, { recursive: true });
+      const peer = await d.addAgent({ role: "peer", site: { kind: "existing", cwd: folder } });
+      await d.upAndBound(peer);
+      return peer;
+    }
+
+    it("refuses an agent whose role does not grant starting agents, through either door, and asks nothing of the machine", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      const teamId = d.pane(lead).team.teamId;
+      await uiOn(d);
+      const ask = asAgent(d, await d.memberUp(teamId, "impl-1"));
+      const before = untouched(d);
+      const words = spawnRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } });
+      expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "reviewer-1" }))).toBe(words);
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, role: "lead" }))).toBe(words);
+      expect(untouched(d)).toEqual(before);
+    });
+
+    it("refuses a lead adding onto a team that is not its own", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      const folder = join(host().work, "other");
+      mkdirSync(folder, { recursive: true });
+      const other = await d.teamUp("other", { kind: "existing", cwd: folder });
+      await uiOn(d);
+      const before = untouched(d);
+      expect(refused(await asAgent(d, lead)("team.add", { workspace: ws.id, team: other, agentType: STUB_AGENT, role: "lead" }))).toBe(spawnRefusalWords({ kind: "otherTeam" }));
+      expect(untouched(d)).toEqual(before);
+    });
+
+    it("lets a peer start peers, and nothing that stands otherwise", async () => {
+      const d = await open();
+      const ws = await d.workspaceUp();
+      const peer = await peerUp(d);
+      await uiOn(d);
+      const ask = asAgent(d, peer);
+      const before = untouched(d);
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", agentType: STUB_AGENT, role: "lead" }))).toBe(
+        spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "leads" }),
+      );
+      expect(untouched(d)).toEqual(before);
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "peer" })), "paneId");
+      expect(d.pane(added).team).toMatchObject({ teamId: d.pane(peer).team.teamId, role: "peer-2" });
+    });
+
+    it("refuses a role that grants more than the asker's own, naming what is beyond", async () => {
+      const d = await open();
+      const ws = await d.workspaceUp();
+      const peer = await peerUp(d);
+      await uiOn(d);
+      // A peer of the person's own that hands out work as well: the built-in
+      // peer does not.
+      const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
+      expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
+      const before = untouched(d);
+      expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
+        spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
+      );
+      expect(untouched(d)).toEqual(before);
+    });
+  });
+
+  describe("who may change a role", () => {
+    /** The roles on the deck's first workspace, by pane. */
+    const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
+
+    it("refuses an agent whose role does not grant changing roles, and changes nothing", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      const before = roles(d);
+      expect(refused(await asAgent(d, member)("team.role", { agent: "lead", role: "reviewer" }))).toBe(
+        reassignRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "manageRoster" } }, "lead", ""),
+      );
+      expect(roles(d)).toEqual(before);
+    });
+
+    it("refuses a role that grants more than the asker's own, and gives one within it", async () => {
+      const d = await open();
+      // A head of the person's own that changes roles and nothing else, and
+      // a working role that runs the board.
+      const keeper: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["manageRoster"] };
+      const tool: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
+      expect(await rolesChange({ kind: "create", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done", id: "keeper" });
+      expect(await rolesChange({ kind: "create", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done", id: "tool" });
+      await d.workspaceUp();
+      const head = await d.addAgent({ role: "keeper" });
+      await d.upAndBound(head);
+      const member = await d.memberUp(d.pane(head).team.teamId, "impl-1");
+      const ask = asAgent(d, head);
+      const before = roles(d);
+      expect(refused(await ask("team.role", { agent: "impl-1", role: "tool" }))).toBe(
+        reassignRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["manageBoard"] } }, "impl-1", ""),
+      );
+      expect(roles(d)).toEqual(before);
+      answered(await ask("team.role", { agent: "impl-1", role: "reviewer" }));
+      expect(d.pane(member).team.role).toBe("reviewer-1");
+    });
+  });
+
+  describe("who may make a role", () => {
+    /** The role files in the test's KeepDeck home. */
+    const roleFiles = () => (existsSync(join(host().home, "roles")) ? readdirSync(join(host().home, "roles")).filter((name) => name.endsWith(".json")) : []);
+    const deepReviewer = { label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", implements: "reviewer", grants: "manageBoard" };
+
+    it("lets a lead make one at a built-in's pseudonym, finds it in roles.list at once, and seats it there", async () => {
+      const d = await open();
+      const { ws, paneId: lead } = await d.agentUp();
+      const teamId = d.pane(lead).team.teamId;
+      await uiOn(d);
+      const ask = asAgent(d, lead);
+      // The id is the catalog's, made of the label.
+      expect(answered(await ask("roles.create", deepReviewer))).toEqual({ id: "deep-reviewer" });
+      // Read right after, it is there. That the page answers only once it
+      // holds the role — a catalog that comes late — is held where the
+      // catalog's timing is the test's: roleCatalogManager.test.
+      const listed = answered(await ask("roles.list", {}));
+      expect(Reflect.get(listed, "roles")).toContainEqual(expect.objectContaining({ id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"], origin: "own" }));
+      expect(answered(await ask("roles.read", { id: "deep-reviewer" }))).toMatchObject({ label: "Deep Reviewer", charter: ["You READ deeply."] });
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "deep-reviewer" })), "paneId");
+      expect(d.pane(added).team).toMatchObject({ teamId, role: "reviewer-1", roleId: "deep-reviewer" });
+    });
+
+    it("refuses a working role, and a role beyond the asker's own naming what is beyond, and writes nothing", async () => {
+      const d = await open();
+      // A head of the person's own that makes roles and nothing else.
+      const maker: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["createRoles"] };
+      expect(await rolesChange({ kind: "create", label: "Maker", summary: "makes roles", charter: "You MAKE roles.", shape: maker })).toEqual({ kind: "done", id: "maker" });
+      await d.workspaceUp();
+      const head = await d.addAgent({ role: "maker" });
+      await d.upAndBound(head);
+      const member = await d.memberUp(d.pane(head).team.teamId, "impl-1");
+      const before = roleFiles();
+      expect(refused(await asAgent(d, member)("roles.create", deepReviewer))).toBe(
+        roleNotDoneWords({ kind: "refused", refusal: { kind: "power", code: { kind: "mayNot", power: "createRoles" } } }),
+      );
+      expect(refused(await asAgent(d, head)("roles.create", deepReviewer))).toBe(
+        roleNotDoneWords({ kind: "refused", refusal: { kind: "power", code: { kind: "beyondOwn", excess: ["manageBoard"] } } }),
+      );
+      expect(roleFiles()).toEqual(before);
+      // Within its own, it makes one.
+      expect(answered(await asAgent(d, head)("roles.create", { ...deepReviewer, grants: "" }))).toEqual({ id: "deep-reviewer" });
+    });
+
+    it("refuses to make again a role the catalog lost while a pane still holds it", async () => {
+      const d = await open();
+      const docs: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] };
+      expect(await rolesChange({ kind: "create", label: "Docs", summary: "writes", charter: "You WRITE.", shape: docs })).toEqual({ kind: "done", id: "docs" });
+      const { paneId: lead } = await d.agentUp();
+      const holder = await d.memberUp(d.pane(lead).team.teamId, "docs");
+      expect(d.pane(holder).team.role).toBe("docs-1");
+      // The person removes it in Settings; its holder stays.
+      expect(await rolesChange({ kind: "remove", id: "docs" })).toEqual({ kind: "done", id: "docs" });
+      expect(refused(await asAgent(d, lead)("roles.create", { label: "Docs", summary: "writes", charter: "You WRITE." }))).toBe(roleNotDoneWords({ kind: "refused", refusal: { kind: "held" } }));
+      expect(roleFiles()).not.toContain("docs.json");
+    });
+
+    it("says a fault of the arguments before anything is asked", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const before = roleFiles();
+      expect(refused(await asAgent(d, lead)("roles.create", { ...deepReviewer, standing: "peer" }))).toBe(formFaultWords({ kind: "bothPlaces" }));
+      expect(roleFiles()).toEqual(before);
+    });
+  });
+
+  describe("a mail address", () => {
+    it("is a seat: another team's member is reached by its seat and that team's id, and a team's name or a pane's id names nobody", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const mine = d.pane(lead).team.teamId;
+      const mate = await d.memberUp(mine, "impl-1");
+      const folder = join(host().work, "other");
+      mkdirSync(folder, { recursive: true });
+      const other = await d.teamUp("other", { kind: "existing", cwd: folder });
+      const otherLead = await d.memberUp(other, "lead");
+      const asLead = asAgent(d, lead);
+      const named = (id: string) => (id === other ? "other" : id);
+
+      // By its seat and its team's id it is reached, and sees the sender the
+      // same way.
+      answered(await asLead("mail.send", { to: `lead@${other}`, kind: "note", body: "across" }));
+      const across = expect.objectContaining({ kind: "note", body: "across", from: expect.objectContaining({ address: `lead@${mine}` }) });
+      expect(answered(await asAgent(d, otherLead)("mail.inbox", {}))).toMatchObject({ messages: expect.arrayContaining([across]) });
+
+      // A seat nobody there holds is refused with the addresses that would
+      // reach that team, as the sender types them.
+      const missing: Unresolved = { kind: "noRoleOnTeam", address: "impl-1", team: other, open: [{ address: "lead", team: other, shown: `lead@${other}` }] };
+      expect(refused(await asLead("mail.send", { to: `impl-1@${other}`, kind: "note", body: "nobody" }))).toBe(unresolvedWords(missing, named));
+      // A team's name is no id; a pane's id is no seat.
+      expect(refused(await asLead("mail.send", { to: "lead@other", kind: "note", body: "by name" }))).toBe(unresolvedWords({ kind: "noTeam", given: "other" }, named));
+      const mates = [{ address: "impl-1", team: mine, shown: "impl-1" }];
+      expect(refused(await asLead("mail.send", { to: otherLead, kind: "note", body: "by pane" }))).toBe(unresolvedWords({ kind: "noRoleHere", address: otherLead, team: mine, open: mates }, named));
+      // Nor does a door on a member take a pane's id.
+      expect(refused(await asLead("team.role", { agent: mate, role: "reviewer" }))).toBe(unresolvedWords({ kind: "noRoleHere", address: mate, team: mine, open: mates }, named));
+      expect(d.pane(mate).team.role).toBe("impl-1");
+    });
+
+    it("reaches another workspace's team by its id and never a team named as that id, and a door on a member stays in its own workspace", async () => {
+      const d = await open();
+      const { paneId: lead, ws: one } = await d.agentUp();
+      const mine = d.pane(lead).team.teamId;
+      const two = await d.anotherWorkspace("two", host().trees);
+      const farLead = await d.addAgent({ role: "lead", workspace: two });
+      await d.upAndBound(farLead);
+      const far = d.pane(farLead).team.teamId;
+      d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: one.id });
+      await until("the first workspace is open again", () => d.runtime.deckStore.getSnapshot().activeId === one.id);
+      // In the sender's own workspace, a team named as the far team's id,
+      // with a lead of its own.
+      const folder = join(host().work, "impostor");
+      mkdirSync(folder, { recursive: true });
+      const impostor = await d.teamUp(far, { kind: "existing", cwd: folder }, one);
+      const impostorLead = await d.memberUp(impostor, "lead");
+      const asLead = asAgent(d, lead);
+
+      answered(await asLead("mail.send", { to: `lead@${far}`, kind: "note", body: "across" }));
+      const across = expect.objectContaining({ body: "across", from: expect.objectContaining({ address: `lead@${mine}` }) });
+      // Beside each one's briefing.
+      expect(answered(await asAgent(d, farLead)("mail.inbox", {}))).toMatchObject({ messages: expect.arrayContaining([across]) });
+      expect(answered(await asAgent(d, impostorLead)("mail.inbox", {}))).not.toMatchObject({ messages: expect.arrayContaining([across]) });
+      // The far team is no team of the caller's workspace, whatever a team
+      // here is named.
+      expect(refused(await asLead("team.role", { agent: `lead@${far}`, role: "reviewer" }))).toBe(unresolvedWords({ kind: "noTeam", given: far }, (id) => id));
+      expect(d.pane(farLead).team.role).toBe("lead");
+    });
+  });
+
+  describe("a role at a built-in's pseudonym", () => {
+    it("sits at that one's address: mail to the address reaches it, it does what its own role grants, and a change within the pseudonym keeps the address", async () => {
+      const d = await open();
+      const deep: Shape = { place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] };
+      expect(await rolesChange({ kind: "create", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", shape: deep })).toEqual({ kind: "done", id: "deep-reviewer" });
+      const { paneId: lead } = await d.agentUp();
+      const teamId = d.pane(lead).team.teamId;
+      const reviewer = await d.memberUp(teamId, "reviewer");
+      const deeper = await d.memberUp(teamId, "deep-reviewer");
+      // Numbered with the built-in's holders: the address is one member,
+      // whichever role of the pseudonym is on it.
+      expect(d.pane(reviewer).team).toMatchObject({ role: "reviewer-1", roleId: null });
+      expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
+      const asLead = asAgent(d, lead);
+      const asDeep = asAgent(d, deeper);
+      const asReviewer = asAgent(d, reviewer);
+
+      answered(await asLead("mail.send", { to: "reviewer-2", kind: "note", body: "Read it deeply." }));
+      const note = expect.objectContaining({ kind: "note", body: "Read it deeply.", from: expect.objectContaining({ address: "lead" }) });
+      // Briefed as the role on its seat, at its address.
+      const briefing = expect.objectContaining({ kind: "team", body: expect.stringContaining('as "reviewer-2" — the Deep Reviewer') });
+      expect(answered(await asDeep("mail.inbox", {}))).toMatchObject({ messages: expect.arrayContaining([note, briefing]) });
+      expect(answered(await asReviewer("mail.inbox", {}))).not.toMatchObject({ messages: expect.arrayContaining([note]) });
+
+      // Its own role's powers, never the built-in's its address spells.
+      await d.tasksOn();
+      const made = answered(await asLead("task.create", { title: "Sort the queue" }));
+      const id = text(made, "id");
+      expect(answered(await asDeep("task.update", { id, priority: "high" }))).toMatchObject({ priority: "high", saved: true });
+      refused(await asReviewer("task.update", { id, priority: "low" }));
+
+      // Within one pseudonym a member keeps its address, and with it its
+      // tasks and mail — even with a lower number free, which a newcomer
+      // would take.
+      answered(await asLead("team.role", { agent: "reviewer-1", role: "impl" }));
+      expect(d.pane(reviewer).team).toMatchObject({ role: "impl-1", roleId: null });
+      answered(await asLead("team.role", { agent: "reviewer-2", role: "reviewer" }));
+      expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: null });
+      answered(await asLead("team.role", { agent: "reviewer-2", role: "deep-reviewer" }));
+      expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
+    });
   });
 
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {
@@ -200,12 +515,13 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ws = await d.workspaceUp();
     const base = join(host().work, "..", "elsewhere");
     mkdirSync(base, { recursive: true });
+    await uiOn(d);
     const ask = await driver(d);
     const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));
     expect(updated).toMatchObject({ workspaceId: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base });
     expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R", worktreeBaseDir: base });
 
-    const team = answered(await ask("team.create", { workspace: ws.id, name: "next" }));
+    const team = answered(await ask("team.create", { workspace: ws.id, name: "next", agentType: STUB_AGENT, role: "lead" }));
     const worktree = worktreeIn(team);
     expect(worktree.path.startsWith(base)).toBe(true);
     await until("next is made under the new base", () => attachedAt(d, text(team, "teamId")) === worktree.path);
@@ -220,13 +536,14 @@ describe("the agents' lifecycle commands, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
+    await uiOn(d);
     const ask = await driver(d);
     mkdirSync(host().trees, { recursive: true });
     // git cannot make the worktree: its base folder takes no new entry.
     chmodSync(host().trees, 0o555);
     let teamId = "";
     try {
-      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked" }));
+      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked", agentType: STUB_AGENT, role: "lead" }));
       teamId = text(team, "teamId");
       // The create failed, and the machine has let it go: the team's Retry
       // is open, as its menu reads it.
@@ -247,7 +564,7 @@ describe("the agents' lifecycle commands, on the host", () => {
   it("agent.close opens the person's confirm, and the agent goes only once they confirm", async () => {
     const d = await open();
     const { ws, paneId: lead } = await d.agentUp();
-    const member = await d.memberUp(d.pane(lead).team?.teamId ?? "", "impl-1");
+    const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
     const { flow } = await uiOn(d);
     // The lead asks to close its member.
     const ask = asAgent(d, lead);
@@ -272,11 +589,12 @@ describe("the agents' lifecycle commands, on the host", () => {
     const { flow } = await uiOn(d);
     const ask = await driver(d);
     const teamUp = async (name: string) => {
-      const made = answered(await ask("team.create", { workspace: ws.id, name }));
+      // Born with its lead, which rises once the worktree is made.
+      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, role: "lead" }));
       const teamId = text(made, "teamId");
       const worktree = worktreeIn(made);
       await until(`${name} is made`, () => attachedAt(d, teamId) === worktree.path);
-      await d.memberUp(teamId, "lead");
+      await d.upAndBound(text(made, "paneId"));
       return { teamId, worktree };
     };
     const disband = async (teamId: string, deleting: boolean) => {

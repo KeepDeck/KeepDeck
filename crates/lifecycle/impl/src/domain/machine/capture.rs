@@ -79,7 +79,7 @@ impl State {
                 scope.panes.contains(pane)
                     || row.is_some_and(|row| {
                         scope.workspace.as_ref() == Some(&row.workspace)
-                            || row.team.as_ref().is_some_and(|team| scope.teams.contains(team))
+                            || scope.teams.contains(&row.team)
                     })
             })
             .map(|(&id, _)| id)

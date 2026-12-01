@@ -169,7 +169,7 @@ describe("a pane's reports through the bridge, on the host", () => {
     it("has nothing to forget for a pane bound to nothing, or one on another machine: their usage stays", async () => {
       const d = await open({ unbound: true });
       const local = await live(d);
-      const remote = await live(d, { role: "impl-1", endpoint: "ws://vps:4500" });
+      const remote = await live(d, { role: "impl-1", team: d.pane(local).team.teamId, endpoint: "ws://vps:4500" });
       for (const paneId of [local, remote]) {
         await d.report(paneId, usage(40));
         expect(await d.report(paneId, unbound)).toBe(204);

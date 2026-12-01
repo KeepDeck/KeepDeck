@@ -4,7 +4,7 @@ import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { NO_TEAMS_WORD, TEAM_SESSIONS_WORDS, stageContent, teamSessionsHint } from "./stageView";
 
-const member = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { teamId, role } });
+const member = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId, role } });
 
 const ws = (over: Partial<Workspace> = {}): Workspace => ({
   id: "ws-1",
@@ -27,11 +27,6 @@ const actsOf = (w: Workspace, facts: Partial<TeamActFacts> = {}) => (teamId: str
 describe("stageContent — what goes over the grid", () => {
   it("says there is no team when the workspace has none", () => {
     expect(stageContent(ws({ teams: [] }), undefined, 0, actsOf(ws({ teams: [] })))).toEqual({ kind: "no-teams", word: NO_TEAMS_WORD });
-    // A pane outside every team (a legacy file) has no card to be reached
-    // from; the stage says there is no team rather than showing nothing.
-    expect(
-      stageContent(ws({ teams: [], panes: [{ id: "loose", agentType: "claude" }] }), undefined, 0, () => null),
-    ).toEqual({ kind: "no-teams", word: NO_TEAMS_WORD });
   });
 
   it("shows the cards while no team is open, and the grid while somebody is on it", () => {

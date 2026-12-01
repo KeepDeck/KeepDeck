@@ -45,7 +45,7 @@ export type DeckAction =
       wsId: string;
       teamId: string;
       name: string;
-      members: readonly { paneId: string; role: string }[];
+      members: readonly { paneId: string; role: string; roleId: string | null }[];
     }
   | { type: "hydrate"; state: DeckState }
   | { type: "clearPaneIdle"; wsId: string; paneId: string }
@@ -97,5 +97,5 @@ export type DeckAction =
     }
   | { type: "setTeamProvisioningError"; wsId: string; teamId: string; error: string | null }
   | { type: "renameTeam"; wsId: string; teamId: string; name: string }
-  | { type: "joinTeam"; wsId: string; paneId: string; teamId: string; role: string }
+  | { type: "joinTeam"; wsId: string; paneId: string; teamId: string; role: string; roleId: string | null }
   | { type: "dissolveTeam"; wsId: string; teamId: string };

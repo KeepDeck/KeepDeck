@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ARM_CAPS, readManifest } from "@keepdeck/plugin-api";
+import { ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
 import {
   decodeAgentHistoryCall,
   isGitBlobAnswer,
@@ -18,6 +18,7 @@ import {
   decodeSessionEvent,
   decodeSpawnOptions,
   decodeReadFileOptions,
+  isCommandResult,
   isHttpAnswer,
   isRpcAnswer,
 } from "./decode";
@@ -180,6 +181,13 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       .toThrow("malformed command list[0].args: expected an array");
   });
 
+  it("reads a command's result by the contract's own codes, and no other", () => {
+    expect(isCommandResult({ ok: true, value: null })).toBe(true);
+    for (const code of COMMAND_ERROR_CODES) expect(isCommandResult({ ok: false, error: { code, message: "m" } }), code).toBe(true);
+    expect(isCommandResult({ ok: false, error: { code: "forbidden", message: "m" } })).toBe(false);
+    expect(isCommandResult({ ok: false, error: { code: "failed" } })).toBe(false);
+  });
+
   const spawn = {
     paneId: "pane-1",
     workspace: { id: "ws-1", instance: "workspace-a-b-1" },
@@ -256,7 +264,7 @@ describe("isGitBlobAnswer", () => {
     expect(isGitBlobAnswer({ text: 1, isBinary: false, truncated: false })).toBe(false);
   });
 
-  it("passes an external plugin's read options through — inflate included (API 78) — and refuses a malformed one", () => {
+  it("passes an external plugin's read options through — inflate included — and refuses a malformed one", () => {
     expect(decodeReadFileOptions(undefined)).toBeUndefined();
     expect(decodeReadFileOptions({ maxBytes: 5, offset: 1, inflate: true })).toEqual({
       maxBytes: 5,

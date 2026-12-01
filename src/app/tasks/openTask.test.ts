@@ -1,0 +1,388 @@
+import { describe, expect, it, vi } from "vitest";
+import { details, fresh, heard } from "../../ipc/generated/tasks/feedExamples";
+import type { Answered } from "../../ipc/generated/tasks/Answered";
+import type { Links } from "../../ipc/generated/tasks/Links";
+import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
+import type { PageRead } from "../../ipc/generated/tasks/PageRead";
+import type { Published } from "../../ipc/generated/tasks/Published";
+import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
+import { createBoardFeed } from "./boardFeed";
+import { openTask } from "./openTask";
+
+// The open task, followed on the board's real lives (`feedExamples.ts`): its
+// details, read at one state and carried on by the real Deltas, must be the
+// details the board gives at each later one.
+
+const WS = "ws-1";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+interface Ask {
+  id: string;
+  read: PageRead;
+  answer(value: Answered<PageAnswer>): void;
+  refuse(error: unknown): void;
+}
+
+/** A feed that heard `messages`, and the task `id` opened on it through a
+ * door whose every ask waits for the test to answer it. */
+function opened(messages: Published[], id: string) {
+  const channel: { send: ((message: Published) => void) | null } = { send: null };
+  const feed = createBoardFeed({
+    subscribe: (onPublished) => {
+      channel.send = onPublished;
+      return Promise.resolve();
+    },
+    open: () => Promise.resolve(1),
+    warn: vi.fn(),
+  });
+  void feed.start();
+  const send = (...more: Published[]) => {
+    for (const message of more) channel.send?.(message);
+  };
+  send(...messages);
+  const asks: Ask[] = [];
+  const task = (_ws: string, asked: string, read: PageRead) =>
+    new Promise<Answered<PageAnswer>>((resolve, reject) => asks.push({ id: asked, read, answer: resolve, refuse: reject }));
+  const warn = vi.fn();
+  const open = openTask({ feed, task, warn }, WS, id);
+  const of = (kind: PageRead["kind"]) => asks.filter((ask) => ask.read.kind === kind);
+  return { open, send, of, warn };
+}
+
+/** The details the board gives of `uid` at `(life, version)`. */
+function detailsAt(life: number, version: number, uid: string): TaskDetails | undefined {
+  return details.find((one) => one.life === life && one.version === version && one.task.uid === uid)?.task;
+}
+
+function answered(life: number, version: number, task: TaskDetails | undefined): Answered<PageAnswer> {
+  if (!task) throw new Error(`no details at ${life}@${version}`);
+  return { life, version, rev: null, answer: { kind: "details", task } };
+}
+
+function linked(life: number, version: number, links: Links): Answered<PageAnswer> {
+  return { life, version, rev: null, answer: { kind: "links", links } };
+}
+
+const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [] };
+const LATER_LINKS: Links = { canAddBlocker: false, canAddDependant: true, epics: [] };
+
+/** The state a message carries the view to. */
+function reaches(message: Published): { life: number; version: number } | null {
+  if (message.kind === "board") return { life: message.life, version: message.version };
+  if (message.kind === "delta") return { life: message.life, version: message.to };
+  return null;
+}
+
+/** The Board a page subscribing at `(life, version)` is shown first. */
+function shownAt(life: number, version: number): Published {
+  const entry = fresh.find((one) => one.life === life && one.version === version);
+  if (!entry) throw new Error(`no board shown at ${life}@${version}`);
+  return entry.board;
+}
+
+const goneAt = (life: number) => heard.findIndex((message) => message.kind === "gone" && message.life === life);
+/** Where the message carrying the view to `(life, version)` is heard. */
+const heardAt = (life: number, version: number) =>
+  heard.findIndex((message) => {
+    const reached = reaches(message);
+    return reached?.life === life && reached.version === version;
+  });
+
+describe("an open task's details (e)", () => {
+  it("read where the view stands are carried on by every later Delta to the details the board gives then", async () => {
+    let pairs = 0;
+    for (let at = 0; at < heard.length; at++) {
+      const reached = reaches(heard[at]);
+      if (!reached) continue;
+      for (const { task } of details.filter((one) => one.life === reached.life && one.version === reached.version)) {
+        const { open, send, of } = opened(heard.slice(0, at + 1), task.id);
+        of("details")[0].answer(answered(reached.life, reached.version, task));
+        await settle();
+        expect(open.details()).toEqual(task);
+        let left = false;
+        for (const message of heard.slice(at + 1, goneAt(reached.life))) {
+          send(message);
+          await settle();
+          const now = reaches(message);
+          if (!now) continue;
+          const there = detailsAt(now.life, now.version, task.uid);
+          if (!there) {
+            left = true;
+            break;
+          }
+          expect(open.details(), `${task.id} from ${reached.version} to ${now.version}`).toEqual(there);
+          pairs++;
+        }
+        expect(of("details"), "asked again only once the task left").toHaveLength(left ? 2 : 1);
+      }
+    }
+    expect(pairs).toBeGreaterThan(10);
+  });
+
+  it("read ahead of the view are taken, voided by the Delta that spans them, and asked again", async () => {
+    // Life 2: the view stands at 4; the board is read at 7, inside the next
+    // Delta's 4 to 12.
+    const { open, send, of } = opened(heard.slice(0, heardAt(2, 4) + 1), "task-1");
+    const ahead = answered(2, 7, detailsAt(2, 7, "uid-1"));
+    of("details")[0].answer(ahead);
+    await settle();
+    expect(open.details()).toEqual(detailsAt(2, 7, "uid-1"));
+    send(heard[heardAt(2, 12)]);
+    await settle();
+    expect(of("details")).toHaveLength(2);
+    of("details")[1].answer(answered(2, 12, detailsAt(2, 12, "uid-1")));
+    await settle();
+    expect(open.details()).toEqual(detailsAt(2, 12, "uid-1"));
+  });
+
+  it("read behind the view are asked again at once", async () => {
+    const { open, of } = opened(heard.slice(0, heardAt(1, 6) + 1), "task-1");
+    of("details")[0].answer(answered(1, 4, detailsAt(1, 4, "uid-1")));
+    await settle();
+    expect(open.details()).toBeNull();
+    expect(of("details")).toHaveLength(2);
+  });
+
+  it("are voided by a Board that does not stand where they do, and kept by one that does", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(1, 4) + 1), "task-1");
+    of("details")[0].answer(answered(1, 4, detailsAt(1, 4, "uid-1")));
+    await settle();
+    // The page shown the life over where it stands: the details hold.
+    send(shownAt(1, 4));
+    await settle();
+    expect(of("details")).toHaveLength(1);
+    // Shown it at another version: asked again.
+    send(shownAt(1, 5));
+    await settle();
+    expect(of("details")).toHaveLength(2);
+  });
+
+  it("of a task that left the board are asked again, and its refusal said", async () => {
+    // Life 2: the second task is taken away by another's write, at 4 to 12.
+    const { open, send, of } = opened(heard.slice(0, heardAt(2, 4) + 1), "task-2");
+    of("details")[0].answer(answered(2, 4, detailsAt(2, 4, "uid-4")));
+    await settle();
+    send(heard[heardAt(2, 12)]);
+    await settle();
+    expect(of("details")).toHaveLength(2);
+    const gone = { kind: "read", refusal: { kind: "unknown-task", id: "task-2" } };
+    of("details")[1].refuse(gone);
+    await settle();
+    expect(open.refused()).toEqual(gone);
+  });
+
+  it("are asked one at a time, each answer weighed against the view as it stands when it comes", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 4) + 1), "task-1");
+    send(heard[heardAt(1, 5)], heard[heardAt(1, 6)]);
+    await settle();
+    // Nothing held to void: the first ask is still the one out.
+    expect(of("details")).toHaveLength(1);
+    of("details")[0].answer(answered(1, 4, detailsAt(1, 4, "uid-1")));
+    await settle();
+    expect(of("details")).toHaveLength(2);
+    of("details")[1].answer(answered(1, 6, detailsAt(1, 6, "uid-1")));
+    await settle();
+    expect(open.details()).toEqual(detailsAt(1, 6, "uid-1"));
+  });
+
+  it("follow the task by uid, and ask by the key it has now", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    of("details")[0].answer(answered(1, 3, detailsAt(1, 3, "uid-1")));
+    await settle();
+    // The next real Delta, with the task decided again under another key.
+    const next = heard[heardAt(1, 4)];
+    if (next.kind !== "delta") throw new Error("a Delta to 4");
+    const changed = next.changed.map((view) => (view.head.uid === "uid-1" ? { ...view, head: { ...view.head, id: "task-9" } } : view));
+    send({ ...next, changed });
+    await settle();
+    expect(open.details()?.id).toBe("task-9");
+    expect(of("links").map((ask) => ask.id)).toEqual(["task-1", "task-9"]);
+  });
+
+  // Life 2: the copy is made as task-4 at 16, and decided again as task-5 at
+  // 18 when another's write takes its key.
+  it("follow the task the view holds when it is opened, a first read spanning its new key asked again under it", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
+    send(heard[heardAt(2, 18)], heard[heardAt(2, 19)]);
+    of("details")[0].answer(answered(2, 16, detailsAt(2, 16, "uid-copy")));
+    await settle();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+  });
+
+  it("follow the task a first answer names, read before the view held it", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(2, 15) + 1), "task-4");
+    send(heard[heardAt(2, 16)], heard[heardAt(2, 18)]);
+    of("details")[0].answer(answered(2, 16, detailsAt(2, 16, "uid-copy")));
+    await settle();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+  });
+
+  it("are asked again, not refused, when refused under a key the task has since left", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
+    send(heard[heardAt(2, 18)], heard[heardAt(2, 19)]);
+    of("details")[0].refuse({ kind: "read", refusal: { kind: "unknown-task", id: "task-4" } });
+    of("links")[0].refuse({ kind: "read", refusal: { kind: "unknown-task", id: "task-4" } });
+    await settle();
+    expect(open.refused()).toBeNull();
+    expect(of("details").map((ask) => ask.id)).toEqual(["task-4", "task-5"]);
+    expect(of("links").map((ask) => ask.id)).toContain("task-5");
+  });
+
+  it("log a throw that is no code, and hold no refusal for it", async () => {
+    const { open, of, warn } = opened(heard.slice(0, heardAt(1, 4) + 1), "task-1");
+    of("details")[0].refuse(new Error("the bridge is down"));
+    await settle();
+    expect(open.refused()).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is down"));
+  });
+});
+
+describe("an open task's links", () => {
+  it("are asked again on every Delta that changes tasks, and on no other", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    expect(of("links")).toHaveLength(1);
+    // 3 to 4 changes the task; 4 to 5 only says it was saved.
+    send(heard[heardAt(1, 4)]);
+    send(heard[heardAt(1, 5)]);
+    await settle();
+    expect(of("links")).toHaveLength(2);
+  });
+
+  it("keep the newest answer", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    send(heard[heardAt(1, 4)]);
+    of("links")[1].answer(linked(1, 4, LATER_LINKS));
+    of("links")[0].answer(linked(1, 3, LINKS));
+    await settle();
+    expect(open.links()).toEqual(LATER_LINKS);
+  });
+
+  it("say their refusal until newer links come, and never over them", async () => {
+    const off = { kind: "board", refusal: { kind: "off" } };
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    of("details")[0].answer(answered(1, 3, detailsAt(1, 3, "uid-1")));
+    of("links")[0].refuse(off);
+    await settle();
+    expect(open.refused()).toEqual(off);
+    // A Delta carries the details on, and newer links clear the refusal.
+    send(heard[heardAt(1, 4)]);
+    of("links")[1].answer(linked(1, 4, LINKS));
+    await settle();
+    expect(open.refused()).toBeNull();
+    // An older ask's refusal, come after a newer ask's links, says nothing.
+    send(...[5, 6, 7, 8].map((version) => heard[heardAt(1, version)]));
+    of("links")[3].answer(linked(1, 8, LATER_LINKS));
+    of("links")[2].refuse(off);
+    await settle();
+    expect(open.refused()).toBeNull();
+    expect(open.links()).toEqual(LATER_LINKS);
+  });
+
+  it("are asked again on a held Board, and not on one that holds none", async () => {
+    const { send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    send(heard[goneAt(1)], heard[heardAt(2, 0)]);
+    await settle();
+    expect(of("links")).toHaveLength(1);
+    send(heard[heardAt(2, 1)]);
+    await settle();
+    expect(of("links")).toHaveLength(2);
+  });
+});
+
+describe("an open task's pickers", () => {
+  /** What each ask of `asks` asks a picker for. */
+  const picks = (asks: Ask[]) => asks.map((ask) => (ask.read.kind === "candidates" ? ask.read.pick : null));
+  const offer = (life: number, version: number, keys: string[]): Answered<PageAnswer> => ({
+    life,
+    version,
+    rev: null,
+    answer: { kind: "candidates", candidates: keys },
+  });
+
+  it("are asked their candidates with the links, an epic's tasks only for an epic", async () => {
+    const task = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    expect(picks(task.of("candidates"))).toEqual([
+      { kind: "blockers", value: "blocked-by" },
+      { kind: "blockers", value: "blocks" },
+    ]);
+    // Life 3 at 13: task-6 is an epic.
+    const epic = opened(heard.slice(0, heardAt(3, 13) + 1), "task-6");
+    expect(picks(epic.of("candidates"))).toEqual([
+      { kind: "blockers", value: "blocked-by" },
+      { kind: "blockers", value: "blocks" },
+      { kind: "epic-tasks" },
+    ]);
+    // Asked again with the links.
+    task.send(heard[heardAt(1, 4)]);
+    await settle();
+    expect(task.of("candidates")).toHaveLength(4);
+  });
+
+  it("keep the newest answer for each picker, and only what was answered", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    send(heard[heardAt(1, 4)]);
+    const [blockedBy, blocks, laterBlockedBy] = of("candidates");
+    laterBlockedBy.answer(offer(1, 4, ["task-2"]));
+    blockedBy.answer(offer(1, 3, ["task-3"]));
+    await settle();
+    expect(open.candidates()).toEqual({ "blocked-by": ["task-2"] });
+    const before = open.candidates();
+    blocks.refuse({ kind: "board", refusal: { kind: "off" } });
+    await settle();
+    expect(open.candidates()).toBe(before);
+  });
+
+  it("tell whoever listens when an answer changes them", async () => {
+    const { open, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    const told = vi.fn();
+    open.subscribe(told);
+    of("candidates")[0].answer(offer(1, 3, ["task-2"]));
+    await settle();
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("are asked again, an epic's tasks among them, once the details first name a task the view held only after it was opened", async () => {
+    // Opened at 3@1, before task-6 is on the board: its kind is not known.
+    const { send, of } = opened(heard.slice(0, heardAt(3, 1) + 1), "task-6");
+    send(...heard.slice(heardAt(3, 1) + 1, heardAt(3, 13) + 1));
+    await settle();
+    expect(picks(of("candidates"))).not.toContainEqual({ kind: "epic-tasks" });
+    of("details")[0].answer(answered(3, 13, detailsAt(3, 13, "uid-epic")));
+    await settle();
+    expect(picks(of("candidates"))).toContainEqual({ kind: "epic-tasks" });
+  });
+
+  it("take no answer, tell nobody and log nothing once the task is closed", async () => {
+    const { open, of, warn } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    const told = vi.fn();
+    open.subscribe(told);
+    open.close();
+    const [blockedBy, blocks] = of("candidates");
+    blockedBy.answer(offer(1, 3, ["task-2"]));
+    blocks.refuse(new Error("the bridge is gone"));
+    await settle();
+    expect(open.candidates()).toEqual({});
+    expect(told).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("an open task closed", () => {
+  it("asks nothing more, and takes no answer", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    const told = vi.fn();
+    open.subscribe(told);
+    open.close();
+    of("details")[0].answer(answered(1, 3, detailsAt(1, 3, "uid-1")));
+    of("links")[0].answer(linked(1, 3, LINKS));
+    await settle();
+    expect(open.details()).toBeNull();
+    expect(open.links()).toBeNull();
+    send(heard[heardAt(1, 4)]);
+    await settle();
+    expect(of("details")).toHaveLength(1);
+    expect(of("links")).toHaveLength(1);
+    expect(told).not.toHaveBeenCalled();
+  });
+});

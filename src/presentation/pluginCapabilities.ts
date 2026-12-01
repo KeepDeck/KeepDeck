@@ -73,7 +73,7 @@ function capabilityInWords(cap: Exclude<Capability, NetCapability>): string {
     case "open":
       return "open links & files";
     case "commands":
-      return `drive the deck (${cap.execute.join(", ")})`;
+      return `drive the deck as you (${cap.execute.join(", ")}) — what it does there counts as yours, beyond the bounds of any agent's role`;
     case "mic":
       return "use the microphone (local speech-to-text)";
     case "notifications":

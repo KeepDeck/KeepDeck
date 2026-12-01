@@ -4,9 +4,6 @@
  * out).
  */
 import {
-  isApiVersion,
-  MCP_HTTP_API,
-  PLAN_YOLO_API,
   type AgentContribution,
   type ForkPlanInput,
   type McpServerSpec,
@@ -16,7 +13,6 @@ import {
   errorMessage,
 } from "@keepdeck/plugin-api";
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
-import type { InstalledPlugin } from "../../plugins/model/installed";
 import {
   BRIDGE_ENV,
   BRIDGE_PROTOCOL_VERSION,
@@ -117,36 +113,6 @@ export interface DeclaredDiscard {
 }
 
 /**
- * The servers a plugin can be trusted to render.
- *
- * A plugin built against a contract older than the remote arm has a
- * `mapMcpServers` that throws on it, and a throwing spawn hook degrades the
- * pane to a bare spawn — so one remote server would cost an older plugin
- * every server it DID know how to render. A built-in moves with the host; an
- * external plugin is judged by its declared floor, and one with no usable
- * floor counts as old (the gate fails closed, like the manifest gate does).
- */
-function renderableBy(
-  entries: McpAccess["entries"],
-  owner: Pick<InstalledPlugin, "source" | "manifest"> | undefined,
-  agentId: string,
-): McpAccess["entries"] {
-  if (!owner || owner.source !== "external") return entries;
-  const floor = owner.manifest.minApiVersion;
-  if (isApiVersion(floor) && floor >= MCP_HTTP_API) return entries;
-  const withheld = entries.filter(({ spec }) => spec.transport !== "stdio");
-  if (withheld.length > 0) {
-    log.warn(
-      "web:agents",
-      `${agentId}: ${owner.manifest.id} predates API ${MCP_HTTP_API} — remote MCP servers withheld: ${withheld.map(({ spec }) => spec.name).join(", ")}`,
-    );
-  }
-  // The whole entry goes, values included: a server this pane never hears of
-  // must not leave its token in the pane's environment either.
-  return entries.filter(({ spec }) => spec.transport === "stdio");
-}
-
-/**
  * The pane's environment, assembled in the order of who owns what. A
  * library server's variables come FIRST so the plugin's own and the host's
  * bridge variable win over them: those carry the pane's identity and config,
@@ -200,27 +166,6 @@ async function bareFloor(
     return none;
   }
   return { args: output.args, yolo: output.yolo === true };
-}
-
-/**
- * Whether a launch starts its CLI in YOLO: what its plan — or its floor —
- * says. A built-in moves with the host, and so is read by its word — as is a
- * contribution with no installed record, which only a built-in can be. An
- * external plugin whose floor predates [`PLAN_YOLO_API`] never says, so its
- * launch reads as the YOLO it was asked for, which is what every pane read
- * before; an external one with no usable floor counts as old, like the
- * manifest gate.
- */
-function startsInYolo(
-  owner: Pick<InstalledPlugin, "source" | "manifest"> | undefined,
-  asked: boolean,
-  said: boolean | undefined,
-): boolean {
-  if (owner?.source === "external") {
-    const floor = owner.manifest.minApiVersion;
-    if (!isApiVersion(floor) || floor < PLAN_YOLO_API) return asked;
-  }
-  return said === true;
 }
 
 /** One line per launch: whether it was asked for YOLO and whether it starts
@@ -291,12 +236,11 @@ export async function buildPlan(
       })
     : null;
   // The hook's owner, looked up BEFORE the hook runs: its manifest bounds
-  // what the hook may be handed (the servers it can render) as well as what
-  // it may answer (the command clamp below).
+  // what it may answer (the command clamp below).
   const owner = plugins.installed(pluginId);
   // The plugin renders every server it is handed — on argv, or in a file it
-  // declares for the cwd — so its floor bounds what it is handed.
-  const injected = access ? renderableBy(access.entries, owner, entry.id) : [];
+  // declares for the cwd: every plugin the host loads takes every arm.
+  const injected = access ? access.entries : [];
   const mcpServers = injected.map((item) => item.spec);
   // Owed by every plan, the bare one included: a file-fed CLI reads its
   // servers from its cwd whatever argv it was given, and their values live
@@ -386,7 +330,8 @@ export async function buildPlan(
     // secret rides along for the same reason — the planted config names it,
     // and dropping it would resolve that pane's every call to nobody.
     const floor = await bareFloor(entry, base);
-    const bareYolo = startsInYolo(owner, base.yolo === true, floor.yolo);
+    // Whether it starts its CLI in YOLO is the plan's own word.
+    const bareYolo = floor.yolo;
     logLaunchYolo(paneId, entry.id, "bare", base.yolo === true, bareYolo);
     return {
       plan: {
@@ -496,7 +441,8 @@ export async function buildPlan(
     variant.kind === "fork"
       ? { plugin: pluginId, onceStarted: output.discard?.onceStarted ?? [], ifNeverStarted: output.discard?.ifNeverStarted ?? [] }
       : undefined;
-  const yolo = startsInYolo(owner, base.yolo === true, output.yolo);
+  // Whether it starts its CLI in YOLO is the plan's own word.
+  const yolo = output.yolo === true;
   logLaunchYolo(paneId, entry.id, variant.kind, base.yolo === true, yolo);
   return {
     plan: {

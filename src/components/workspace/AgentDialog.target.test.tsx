@@ -5,6 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
 import { ROLE_WORDS, roleChoiceView } from "../../presentation/roleChoiceView";
 import { forkPickLine } from "../../presentation/sessionResumeView";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import type { OpenRole } from "../../ipc/generated/roles/OpenRole";
+
+/** What the catalog says a team holding a lead alone is open to. */
+const LED: OpenRole[] = [
+  { role: "impl", address: "impl-1" },
+  { role: "reviewer", address: "reviewer-1" },
+  { role: "tester", address: "tester-1" },
+  { role: "analyst", address: "analyst-1" },
+];
 import type { AgentDialogResult, AgentDialogTarget, PathProbe, SessionPreset } from "../../domain/agents";
 import { roleById } from "../../domain/mail";
 import { NO_AGENT_MESSAGE } from "../../domain/deck";
@@ -82,7 +92,7 @@ describe("AgentDialog targets", () => {
   const mount = (
     target: AgentDialogTarget,
     repo: { cwd: string; branch: string | null } | null,
-    heldRoles: readonly string[] = [],
+    open: readonly OpenRole[] = shipped.openToNew,
     preset?: SessionPreset,
   ) =>
     act(async () =>
@@ -90,7 +100,7 @@ describe("AgentDialog targets", () => {
         createElement(AgentDialog, {
           target,
           ...(preset && { preset }),
-          roles: roleChoiceView(heldRoles),
+          roles: roleChoiceView(open, shipped.roles),
           defaultAgentType,
           remoteEnabled: false,
           defaultYolo: false,
@@ -169,7 +179,7 @@ describe("AgentDialog targets", () => {
   it("a member with no agent installed says so in place of the list, and cannot be added", async () => {
     catalog.agents = [];
     defaultAgentType = null;
-    await mount(member(), null, ["lead"]);
+    await mount(member(), null, LED);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     expect(text()).toContain(NO_AGENT_MESSAGE);
     expect(document.querySelector(".form__agent-pick")).toBeNull();
@@ -182,18 +192,18 @@ describe("AgentDialog targets", () => {
     catalog.agents = [];
     catalog.loading = true;
     defaultAgentType = null;
-    await mount(member(), null, ["lead"]);
+    await mount(member(), null, LED);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     expect(text()).toContain("Looking for installed agents…");
     expect(createBtn().disabled).toBe(true);
 
     catalog.agents = [CLAUDE];
     catalog.loading = false;
-    await mount(member(), null, ["lead"]);
+    await mount(member(), null, LED);
     expect(document.querySelector(".form__agent-pick")).not.toBeNull();
     expect(createBtn().disabled).toBe(false);
     submit();
-    expect(confirmed[0]).toMatchObject({ agentType: "claude", role: "impl-1" });
+    expect(confirmed[0]).toMatchObject({ agentType: "claude", role: "impl" });
   });
 
   it("a cleared team name falls back to the suggestion rather than an empty team", async () => {
@@ -211,7 +221,7 @@ describe("AgentDialog targets", () => {
   };
 
   it("a member joins the team named in the title, picks a role, and chooses no location", async () => {
-    await mount(member(), null, ["lead"]);
+    await mount(member(), null, LED);
     expect(text()).toContain("New member of “api”");
     expect(byLabel("Team name")).toBeNull();
     expect(byLabel("Worktree path")).toBeNull();
@@ -227,22 +237,20 @@ describe("AgentDialog targets", () => {
     expect(text()).toContain("Start from");
     expect(createBtn().textContent).toBe("Add member");
     submit();
-    expect(confirmed[0]).toMatchObject({ role: "impl-1" });
+    expect(confirmed[0]).toMatchObject({ role: "impl" });
     expect("teamName" in confirmed[0]).toBe(false);
   });
 
-  it("offers a led team its working roles — never a second lead, never a peer — past the held addresses", async () => {
-    await mount(member(), null, ["lead", "impl-1"]);
-    const offered = roleOptions();
-    expect(offered).not.toContain(present(roleById("lead"), "roleById \"lead\"").label);
-    expect(offered).not.toContain(present(roleById("peer"), "roleById \"peer\"").label);
+  it("offers the roles the catalog says the team is open to, each at the address the catalog gives", async () => {
+    await mount(member(), null, [{ role: "impl", address: "impl-2" }]);
+    expect(roleOptions()).toEqual([ROLE_WORDS.prompt, present(roleById("impl"), "roleById \"impl\"").label]);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     expect(roleAddress()).toBe("impl-2");
     expect(createBtn().disabled).toBe(false);
   });
 
   it("keeps the role on offer for a continuation — a resumed member is a member", async () => {
-    await mount(member(), null, ["lead"]);
+    await mount(member(), null, LED);
     const resume = present([...document.querySelectorAll<HTMLButtonElement>(".form__type")].find(
       (button) => button.textContent === "Resume",
     ), "agent type button \"Resume\"");
@@ -251,8 +259,8 @@ describe("AgentDialog targets", () => {
     expect(roleAddress()).toBe("impl-1");
   });
 
-  it("offers a team with nobody on it a lead or a peer, and picks neither", async () => {
-    await mount(member(), null, []);
+  it("offers a team with nobody on it what the catalog says one takes, and picks neither", async () => {
+    await mount(member(), null, shipped.openToNew);
     expect(roleOptions()).toEqual([ROLE_WORDS.prompt, present(roleById("lead"), "roleById \"lead\"").label, present(roleById("peer"), "roleById \"peer\"").label]);
     expect(roleAddress()).toBeNull();
     pickRole(present(roleById("peer"), "roleById \"peer\"").label);
@@ -261,18 +269,18 @@ describe("AgentDialog targets", () => {
 
   it("opens on a card's own session, picked to fork — and still asks for the role", async () => {
     const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/repo/wt", title: "auth bug" };
-    await mount(member(), null, ["lead"], { mode: "fork", handle });
+    await mount(member(), null, LED, { mode: "fork", handle });
     expect(text()).toContain(forkPickLine(handle));
     expect(createBtn().disabled).toBe(true);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     submit();
-    expect(confirmed[0]).toMatchObject({ role: "impl-1", session: { mode: "fork", handle } });
+    expect(confirmed[0]).toMatchObject({ role: "impl", session: { mode: "fork", handle } });
   });
 
   it("offers no continuation while the team's directory is still being created", async () => {
     // Nothing to resume in, nothing to fork into — fresh only, until the
     // create lands.
-    await mount(member(null), null, []);
+    await mount(member(null), null, shipped.openToNew);
     expect(text()).not.toContain("Start from");
     expect(createBtn().textContent).toBe("Add member");
   });

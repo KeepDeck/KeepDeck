@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { board, task } from "../../domain/tasks/testSupport";
-import { IDLE, armRow, dragOutlived, escapeDrag, moveRow, taskOnScreen } from "./rowDrag";
+import { IDLE, armRow, dragOutlived, escapeDrag, moveRow } from "./rowDrag";
 import { DIALOG_WORDS, escapeTarget, selectionAfterClick, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
@@ -14,14 +13,7 @@ describe("dialogState", () => {
     expect(escapeDrag(IDLE)).toBeNull();
   });
 
-  it("holds a task on screen only while it is on the board and the team shown; a drag that outlived it ends", () => {
-    const b = board([task({ id: "task-1" }), task({ id: "task-2", teamId: "team-2" })]);
-    expect(taskOnScreen(b, "task-1", "team-1")?.id).toBe("task-1");
-    expect(taskOnScreen(b, "task-9", "team-1")).toBeNull();
-    // Moved to another team mid-drag: no task to drop on this board.
-    expect(taskOnScreen(b, "task-2", "team-1")).toBeNull();
-    expect(taskOnScreen(null, "task-1", "team-1")).toBeNull();
-    expect(taskOnScreen(b, null, "team-1")).toBeNull();
+  it("a drag that outlived its task ends", () => {
     const flying = moveRow(armRow("task-1", 0, 0, { width: 1, offsetX: 0, offsetY: 0 }), 50, 50, () => new Set());
     expect(dragOutlived(flying, null)).toEqual(IDLE);
     expect(dragOutlived(flying, { id: "task-1" })).toBeNull();

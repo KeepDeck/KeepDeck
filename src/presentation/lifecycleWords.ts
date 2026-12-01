@@ -8,8 +8,8 @@
  */
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import { ownerRefusalOf, type IntentOutcome, type NoAnswer, type OwnerRefusal, type Refusal, type Standing } from "../domain/lifecycle";
-import { roleRefusalMessage } from "../domain/mail";
 import { sessionHeldText } from "./resumeWords";
+import { roleRefusalWords } from "./rosterWords";
 
 export function refusalText(refusal: Refusal): string {
   switch (refusal.kind) {
@@ -58,7 +58,7 @@ export function ownerRefusalText(refusal: OwnerRefusal): string {
     case "teamFull":
       return TEAM_FULL_MESSAGE;
     case "role":
-      return roleRefusalMessage(refusal.why, refusal.role, refusal.open);
+      return roleRefusalWords(refusal.why, refusal.role, refusal.open, refusal.problem);
     case "sessionHeld":
       return sessionHeldText();
     case "noBranch":

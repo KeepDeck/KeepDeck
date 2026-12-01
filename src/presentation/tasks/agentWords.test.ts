@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { copiedNote, handedNote, notCarriedText, placedNote, unsavedNote } from "./agentWords";
+
+describe("the words beside a write's answer to an agent", () => {
+  it("say where a task landed, and that the board tells nobody", () => {
+    expect(placedNote({ id: "task-1", assignee: null })).toBe("in the team's pool — anyone on the team may take it; nobody is told by the board");
+    expect(placedNote({ id: "task-2", assignee: "impl-1" })).toBe("assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-2");
+  });
+
+  it("say what a copy came from, where it waits, and what it left at its default", () => {
+    expect(copiedNote("task-1", false, [])).toBe("copied from task-1, in the team's pool");
+    expect(copiedNote("task-1", true, [{ field: "parent", was: "task-3" }])).toBe(
+      "copied from task-1, parked in the team's backlog; not carried over: the epic task-3 — it is closed, and open work enters no closed epic",
+    );
+    expect(notCarriedText([])).toBeNull();
+    expect(notCarriedText([{ field: "priority", was: "high" }, { field: "labels", was: "docs" }])).toBe(
+      "not carried over: priority (high) — yours to set at creation is normal; labels (docs) — a pool task's are set by whoever runs the team's board",
+    );
+  });
+
+  it("say who a handed task's new team and old holder are to be told by, at the addresses the asker writes to them at", () => {
+    expect(handedNote("web", "task-4", null, ["lead@team-2"])).toBe("on web's board now, unassigned — the board tells nobody; tell lead@team-2 with mail.send, naming task-4");
+    expect(handedNote("web", "task-4", "impl-1", ["lead@team-2", "docs-1@team-2"])).toBe(
+      "on web's board now, unassigned — the board tells nobody; tell lead@team-2 or docs-1@team-2 with mail.send, naming task-4, and impl-1, who held it",
+    );
+    // Nobody there runs it: the asker's user is the one left to tell.
+    expect(handedNote("web", "task-4", null, [])).toBe("on web's board now, unassigned — the board tells nobody; nobody on web runs it right now, so tell your user, naming task-4");
+  });
+
+  it("say a write not saved yet, and whether the board tries it again", () => {
+    expect(unsavedNote(true, null, true)).toBe("");
+    expect(unsavedNote(false, "the disk is full", true)).toBe(" — NOT saved to disk yet (the disk is full); the board keeps it in memory and retries");
+    expect(unsavedNote(false, "a bad row", false)).toBe(" — NOT saved to disk yet (a bad row); the board keeps it in memory, and nothing tries it again");
+    expect(unsavedNote(false, null, true)).toContain("(unknown)");
+  });
+});

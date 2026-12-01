@@ -18,6 +18,8 @@ import {
 } from "./applicationController";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
 import type { PaneViewPort } from "../presentation/paneViewActions";
+import { shipped } from "../ipc/generated/roles/catalogExamples";
+import type { RoleCommandPort } from "./coreCommands/roles";
 import { fakeMcpLibrary } from "./mcpLibrary.fake";
 import { fakeSkillsLibrary } from "./skillsLibrary.fake";
 import { createPaneViewActions } from "../presentation/paneViewActions";
@@ -28,7 +30,11 @@ const workspace = (): Workspace => ({
   name: "Workspace",
   cwd: "/repo",
   worktreeBaseDir: null,
-  panes: [{ id: "pane-1", agentType: "claude" }, { id: "pane-2", agentType: "claude" }],
+  teams: [{ id: "team-1", name: "Workspace", location: { kind: "attached", cwd: "/repo" } }],
+  panes: [
+    { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
+  ],
 });
 
 function dependencies() {
@@ -78,6 +84,8 @@ function paneView(): PaneViewPort {
  * suites. */
 const noSkills = fakeSkillsLibrary;
 const noMcp = fakeMcpLibrary;
+/** The role catalog, as a conduit too: the `roles.*` set has its own suite. */
+const noRoles: RoleCommandPort = { catalog: () => shipped, create: async () => ({ kind: "asked", asked: { kind: "notSent" } }) };
 
 describe("application controller", () => {
   it("owns command registration and plugin bootstrap for its lifetime", async () => {
@@ -93,6 +101,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -121,8 +131,8 @@ describe("application controller", () => {
       ...workspace(),
       teams: [{ id: "team-1", name: "team-1", location: { kind: "attached", cwd: "/repo" } }],
       panes: [
-        { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-        { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
+        { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+        { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
       ],
     };
     const deck = createDeckStore({
@@ -144,6 +154,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry,
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     controller.bindUi(ui());
@@ -152,7 +164,7 @@ describe("application controller", () => {
     const result = await registry.execute(
       "agent.focus",
       { agent: "pane-2" },
-      { kind: "host" },
+      { kind: "plugin", pluginId: "keepdeck.voice" },
     );
 
     expect(result).toEqual({
@@ -194,6 +206,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -212,8 +226,10 @@ describe("application controller", () => {
 
     controller.openNotification(notification);
 
+    // The pane is on a team: reaching it opens that team's grid.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       select: "pane-2",
+      teamOpen: "team-1",
     });
     expect(view.setCreating).toHaveBeenCalledWith(false);
     expect(revealPane).toHaveBeenCalledWith("ws-1", "pane-2");
@@ -238,6 +254,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -284,6 +302,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -306,6 +326,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -337,6 +359,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -365,6 +389,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();
@@ -403,6 +429,8 @@ describe("application controller", () => {
       skills: noSkills(),
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
       teamsIn: async () => [],
     });
     const view = ui();

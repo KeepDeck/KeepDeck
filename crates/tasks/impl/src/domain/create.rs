@@ -1,0 +1,250 @@
+//! Putting a task on the board: made new, or copied from another. A task
+//! made here takes the next key the
+//! board's counter gives, and the uid the app drew for it — the domain draws
+//! no random numbers.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::blockers::validate_blockers;
+use super::board::{keys, Board};
+use super::change::{entry, joined, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
+use super::family::{parent_problem, Joining};
+use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
+use super::refusal::TaskRefusal;
+use super::board::COUNTER_MAX;
+use super::text::{body_problem, kept_title, normalize_labels, title_problem, trimmed};
+
+/// The statuses a task may be made in: on the ladder, or parked.
+pub const CREATE_STATUSES: [TaskStatus; 2] = [TaskStatus::Todo, TaskStatus::Backlog];
+
+/// What a caller asks a new task to be, spelled as the page's
+/// `CreateTaskInput`. Its status and kind are words as a caller sent them:
+/// this is where one the board does not know is refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub struct NewTask {
+    /// The team it is made on — the caller's own when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team_id: Option<String>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub body: Option<String>,
+    /// A role address, or the pool — absent or `null` alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub priority: Option<TaskPriority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked_by: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub artifacts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub labels: Option<Vec<String>>,
+    /// Where it starts: `todo`, the default, or parked in `backlog`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<String>,
+    /// Work, the default, or an epic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
+    /// The epic it is made under, by key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<String>,
+}
+
+/// Puts a task on the board, with `uid`, as `actor` asks — or says why not,
+/// and then the board is as it was. A role that does not run the board
+/// makes a task for itself or for the pool, at the default priority: what
+/// to do next is its to say, whom it goes to and how urgently is whoever
+/// runs the board's.
+pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Arc<Task>, TaskRefusal> {
+    let team_id = team_of(actor, input.team_id.as_deref())?;
+    on_team(actor, team_id)?;
+    if board.next_id() >= COUNTER_MAX {
+        return Err(TaskRefusal::CounterExhausted);
+    }
+    if let Some(problem) = title_problem(&input.title) {
+        return Err(problem);
+    }
+    let body = input.body.clone().unwrap_or_default();
+    if let Some(problem) = body_problem(&body) {
+        return Err(problem);
+    }
+    let assignee = input.assignee.clone();
+    let priority = input.priority.unwrap_or_default();
+    if !manages_board(actor) {
+        if assignee.as_deref().is_some_and(|assignee| assignee != actor.name()) {
+            return Err(TaskRefusal::NotYoursToAssign { field: TaskField::Assignee });
+        }
+        if priority != TaskPriority::default() {
+            return Err(TaskRefusal::NotYoursToAssign { field: TaskField::Priority });
+        }
+    }
+    validate_assignee(assignee.as_ref(), ctx.roster)?;
+    let blocked_by = normalize_ids(input.blocked_by.as_deref().unwrap_or_default());
+    validate_blockers(board, None, team_id, &blocked_by)?;
+    let status_word = input.status.as_deref().unwrap_or(TaskStatus::Todo.name());
+    let Some(status) = CREATE_STATUSES.into_iter().find(|status| status.name() == status_word) else {
+        return Err(TaskRefusal::BadCreateStatus { status: status_word.into(), allowed: CREATE_STATUSES.to_vec() });
+    };
+    let labels = normalize_labels(input.labels.as_deref().unwrap_or_default())?;
+    // The change's labelling rule: a member that does not run the board
+    // labels only what it holds — never a pool task it could not touch again.
+    if !labels.is_empty() && !may_label(actor, assignee.as_deref()) {
+        return Err(TaskRefusal::NotYoursToLabel { assignee });
+    }
+    let kind_word = input.kind.as_deref().unwrap_or(TaskKind::Task.name());
+    let Some(kind) = TaskKind::ALL.into_iter().find(|kind| kind.name() == kind_word) else {
+        return Err(TaskRefusal::BadCreateKind { value: kind_word.into(), allowed: TaskKind::ALL.to_vec() });
+    };
+    // Validated: every one is on the board.
+    let blocker_uids: Vec<String> = blocked_by.iter().filter_map(|id| board.find(id)).map(|blocker| blocker.uid.clone()).collect();
+    let blocker_uids: Vec<&str> = blocker_uids.iter().map(String::as_str).collect();
+    let parent = input.parent.as_deref().map(trimmed).filter(|parent| !parent.is_empty());
+    let epic = match parent {
+        None => None,
+        Some(parent) => {
+            let joining = Joining { kind, team_id, status, uid: None };
+            if let Some(problem) = parent_problem(board, joining, parent, &blocker_uids) {
+                return Err(problem);
+            }
+            board.find(parent).map(|epic| epic.uid.clone())
+        }
+    };
+    let task = Arc::new(Task {
+        uid: uid.into(),
+        id: format!("task-{}", board.next_id()),
+        team_id: team_id.to_owned(),
+        kind,
+        title: kept_title(&input.title),
+        body,
+        body_v: 1,
+        briefs: Vec::new(),
+        status,
+        priority,
+        assignee,
+        author: actor.name().into(),
+        artifacts: normalize_ids(input.artifacts.as_deref().unwrap_or_default()),
+        labels,
+        comments: Vec::new(),
+        log: Vec::new(),
+        created: ctx.at,
+        updated: ctx.at,
+    });
+    board.add(Arc::clone(&task));
+    board.set_blockers(&task, &blocker_uids, ctx.at, Some(actor.name()));
+    if let Some(epic) = epic {
+        board.set_epic(&task, Some(&epic), ctx.at, Some(actor.name()));
+    }
+    Ok(task)
+}
+
+/// A field a copy left at its default, and what its source had there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct NotCarried {
+    pub field: NotCarriedField,
+    pub was: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub enum NotCarriedField {
+    Priority,
+    Labels,
+    Parent,
+}
+
+/// A copy, as it was made: the copy, its source as it now stands, and what
+/// the copy left at its default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub copy: Arc<Task>,
+    pub source: Arc<Task>,
+    pub not_carried: Vec<NotCarried>,
+}
+
+/// Where a copy of `source` starts: parked with it in the backlog, else in
+/// todo — the one rule, for the copy made and the copy offered.
+pub fn copy_lands(source: &Task) -> TaskStatus {
+    if source.status == TaskStatus::Backlog {
+        TaskStatus::Backlog
+    } else {
+        TaskStatus::Todo
+    }
+}
+
+/// A copy of `source`, made as a fresh task with `uid`: its title, brief,
+/// priority, labels, artifacts and the blockers that still hold, on its
+/// team, in todo — or in the backlog when the source is parked — and held by
+/// no one. Not its comments, its log, its dates or its assignee: a copy
+/// starts its own history, which opens with where it came from, and the
+/// source's log says where it was copied to.
+///
+/// By the create's own rules: what the actor may not set at creation is left
+/// at its default rather than refusing the copy, and said (`not_carried`). A
+/// copy of an epic is an epic with no tasks; a copy of work goes under the
+/// source's epic while that epic is open. A copy is nearly a read of the
+/// source: its log records it, but its `updated` stays.
+pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
+    let priority = if manages_board(actor) { source.priority } else { TaskPriority::default() };
+    let labels = if may_label(actor, None) { source.labels.clone() } else { Vec::new() };
+    let status = copy_lands(source);
+    let epic = board.epic_of(source).map(|epic| epic.id.clone());
+    let joining = Joining { kind: source.kind, team_id: &source.team_id, status, uid: None };
+    let parent = epic.clone().filter(|epic| parent_problem(board, joining, epic, &[]).is_none());
+    let input = NewTask {
+        team_id: Some(source.team_id.clone()),
+        title: source.title.clone(),
+        body: Some(source.body.clone()),
+        assignee: None,
+        priority: Some(priority),
+        blocked_by: Some(keys(board.open_blockers_of(source))),
+        artifacts: Some(source.artifacts.clone()),
+        labels: Some(labels.clone()),
+        status: Some(status.name().into()),
+        kind: Some(source.kind.name().into()),
+        parent: parent.clone(),
+    };
+    let made = create_task(board, &input, actor, ctx, uid)?;
+    let by = actor.name();
+    let copy = Arc::new(logged(&made, [entry(ctx.at, by, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
+    let original = Arc::new(logged(source, [entry(ctx.at, by, LogLink::CopiedTo, None, Some(copy.id.clone()))], source.updated));
+    board.replace_task(Arc::clone(&copy));
+    board.replace_task(Arc::clone(&original));
+    board.link(TaskRelation {
+        kind: RelationTag::Known(RelationKind::CopiedFrom),
+        from: copy.uid.clone(),
+        to: source.uid.clone(),
+        at: ctx.at,
+        by: Some(actor.name().to_owned()),
+    });
+    let mut not_carried = Vec::new();
+    if priority != source.priority {
+        not_carried.push(NotCarried { field: NotCarriedField::Priority, was: source.priority.name().into() });
+    }
+    if labels.len() < source.labels.len() {
+        not_carried.push(NotCarried { field: NotCarriedField::Labels, was: joined(&source.labels).unwrap_or_default() });
+    }
+    if let (Some(epic), None) = (epic, parent) {
+        not_carried.push(NotCarried { field: NotCarriedField::Parent, was: epic });
+    }
+    Ok(Copied { copy, source: original, not_carried })
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
 import {
-  HOST,
+  PERSON,
   resetCoreCommandTestState,
   setup,
   twoWorkspaces,
@@ -38,7 +38,7 @@ async function projectSkillTools(
   const reply = await handleMcpLine(
     {
       list: () => registry.list(),
-      bind: () => ({ execute: (id, args) => registry.execute(id, args, HOST) }),
+      bind: () => ({ execute: (id, args) => registry.execute(id, args, PERSON) }),
     },
     () => ({ name: "KeepDeck", version: "test" }),
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
@@ -94,7 +94,7 @@ describe("skills.list", () => {
     const { registry, skills } = setup([workspace({})]);
     vi.mocked(skills.list).mockResolvedValue([row()]);
 
-    const result = await registry.execute("skills.list", { scope: "global" }, HOST);
+    const result = await registry.execute("skills.list", { scope: "global" }, PERSON);
 
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -120,7 +120,7 @@ describe("skills.list", () => {
     // the active one.
     const { registry, skills } = setup(twoWorkspaces());
 
-    await registry.execute("skills.list", { scope: "workspace" }, HOST);
+    await registry.execute("skills.list", { scope: "workspace" }, PERSON);
 
     expect(skills.list).toHaveBeenCalledWith({ kind: "workspace", wsId: "ws-1" });
   });
@@ -129,7 +129,7 @@ describe("skills.list", () => {
     // The registry validates the TYPE; only the handler knows the two values.
     const { registry, skills } = setup([workspace({})]);
 
-    const result = await registry.execute("skills.list", { scope: "everywhere" }, HOST);
+    const result = await registry.execute("skills.list", { scope: "everywhere" }, PERSON);
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain('"global" or "workspace"');
@@ -139,7 +139,7 @@ describe("skills.list", () => {
   it("refuses a call with no scope at all — the registry's own guard", async () => {
     const { registry } = setup([workspace({})]);
 
-    const result = await registry.execute("skills.list", {}, HOST);
+    const result = await registry.execute("skills.list", {}, PERSON);
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("invalid-args");
@@ -151,7 +151,7 @@ describe("skills.list", () => {
     // exists nowhere, answered with a cheerful empty list.
     const { registry, skills } = setup([]);
 
-    const result = await registry.execute("skills.list", { scope: "workspace" }, HOST);
+    const result = await registry.execute("skills.list", { scope: "workspace" }, PERSON);
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain('scope "global"');
@@ -164,7 +164,7 @@ describe("skills.list", () => {
     const { registry, deck, skills } = setup([workspace({ id: "ws-1" })]);
     deck.activeId = "ws-gone";
 
-    const result = await registry.execute("skills.list", { scope: "workspace" }, HOST);
+    const result = await registry.execute("skills.list", { scope: "workspace" }, PERSON);
 
     expect(result.ok).toBe(false);
     expect(skills.list).not.toHaveBeenCalled();
@@ -184,7 +184,7 @@ describe("skills.read", () => {
     const result = await registry.execute(
       "skills.read",
       { scope: "global", name: "review" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -261,7 +261,7 @@ describe("skills.create", () => {
     const result = await registry.execute(
       "skills.create",
       { scope: "global", name: "Deploy It", description: "d", body: "b" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(false);
@@ -279,7 +279,7 @@ describe("skills.update", () => {
     const result = await registry.execute(
       "skills.update",
       { scope: "global", name: "review", description: "New", body: "New body\n" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -304,7 +304,7 @@ describe("skills.update", () => {
     const result = await registry.execute(
       "skills.update",
       { scope: "global", name: "ghost", description: "d", body: "b" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(false);
@@ -319,7 +319,7 @@ describe("skills.rename and skills.delete", () => {
     const result = await registry.execute(
       "skills.rename",
       { scope: "global", from: "review", to: "deep-review" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -334,7 +334,7 @@ describe("skills.rename and skills.delete", () => {
     const result = await registry.execute(
       "skills.delete",
       { scope: "global", name: "review" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -351,12 +351,12 @@ describe("skills.rename and skills.delete", () => {
     const renamed = await registry.execute(
       "skills.rename",
       { scope: "global", from: "ghost", to: "shade" },
-      HOST,
+      PERSON,
     );
     const deleted = await registry.execute(
       "skills.delete",
       { scope: "global", name: "ghost" },
-      HOST,
+      PERSON,
     );
 
     expect(renamed.ok).toBe(false);
@@ -374,7 +374,7 @@ describe("arguments are read the same way as everywhere else in the set", () => 
     const result = await registry.execute(
       "skills.create",
       { scope: " global ", name: " deploy ", description: " Ships it ", body: " Run it\n" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -393,7 +393,7 @@ describe("arguments are read the same way as everywhere else in the set", () => 
     const result = await registry.execute(
       "skills.delete",
       { scope: "global", name: "   " },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(false);
@@ -411,7 +411,7 @@ describe("the agent door's bundled negative pin", () => {
     const result = await registry.execute(
       "skills.list",
       { scope: "bundled" },
-      HOST,
+      PERSON,
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {

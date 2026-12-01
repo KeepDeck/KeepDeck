@@ -22,7 +22,7 @@ const ws = (members = 2): Workspace => ({
   panes: Array.from({ length: members }, (_, i) => ({
     id: `p${i + 1}`,
     agentType: "claude",
-    team: { teamId: "team-1", role: `impl-${i + 1}` },
+    team: { roleId: null, teamId: "team-1", role: `impl-${i + 1}` },
   })),
 });
 

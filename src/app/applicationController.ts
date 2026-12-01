@@ -6,7 +6,7 @@ import type { Notification } from "../domain/notifications";
 import type { PaneActivity } from "../domain/status";
 import type { StatsTab } from "../domain/usage/statsTabs";
 import { commands } from "./commandRegistry";
-import { registerCoreCommands } from "./coreCommands";
+import { registerCoreCommands, type CoreCommandDeps } from "./coreCommands";
 import { createDeckActions } from "./deckActions";
 import { readDeck } from "./deckSurface";
 import type { DeckStore } from "./deckStore";
@@ -110,6 +110,10 @@ export interface ApplicationControllerDeps {
    * roster degrades to what it always was rather than becoming a required
    * wiring step for every caller. */
   activityOf?: (paneId: string) => PaneActivity | undefined;
+  /** The role catalog's word on whether whoever asks may start an agent. */
+  judgeSpawn: CoreCommandDeps["judgeSpawn"];
+  /** The role catalog, for the roles commands. */
+  roles: CoreCommandDeps["roles"];
   /** The teams the lifecycle machine says work in a folder. */
   teamsIn(path: string): Promise<string[]>;
 }
@@ -124,6 +128,8 @@ export function createApplicationController({
   mcpLibrary,
   registry = commands,
   activityOf = () => undefined,
+  judgeSpawn,
+  roles,
   teamsIn,
 }: ApplicationControllerDeps): ApplicationController {
   const actions = createDeckActions(deck);
@@ -182,6 +188,7 @@ export function createApplicationController({
         updateWorkspace: orchestrator.updateWorkspace,
         createPane: orchestrator.createPane,
         createTeam: orchestrator.createTeam,
+        judgeSpawn,
         teamsIn,
         activateTeam,
         requestDisbandTeam: (wsId, teamId) => requireUi().requestDisbandTeam(wsId, teamId),
@@ -191,6 +198,7 @@ export function createApplicationController({
         openUsage: () => ui?.openUsage(null) ?? false,
         skills,
         mcpLibrary,
+        roles,
       });
     },
 

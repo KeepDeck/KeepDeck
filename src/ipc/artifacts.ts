@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ArtifactMetaRow } from "../domain/artifacts/rowRef";
 import type { ArtifactVersionRow } from "../domain/artifacts/model";
+import { taggedAs } from "./codes";
+import type { ArtifactsEnabling } from "./generated/artifacts/ArtifactsEnabling";
 
-export type { ArtifactMetaRow, ArtifactVersionRow };
+export type { ArtifactMetaRow, ArtifactVersionRow, ArtifactsEnabling };
 
 /**
  * The artifacts feature's Rust surface — the enable pair (§B11: the
@@ -13,9 +15,17 @@ export type { ArtifactMetaRow, ArtifactVersionRow };
  */
 
 /** Claim the artifacts store root and start the display server
- * (idempotent). Resolves to the display server's port. */
+ * (idempotent). Resolves to the display server's port; refused with an
+ * `ArtifactsEnabling` (./generated/artifacts). */
 export async function artifactsEnable(): Promise<number> {
   return await invoke<number>("artifacts_enable");
+}
+
+const ENABLING: Record<ArtifactsEnabling["kind"], true> = { "no-root": true, claim: true, listen: true, tick: true };
+
+/** Whether a thrown value is the artifacts' coded refusal to go on. */
+export function isArtifactsEnabling(value: unknown): value is ArtifactsEnabling {
+  return taggedAs(value, "kind", ENABLING);
 }
 
 /** Tear the display server down (bye to open pages) and release the

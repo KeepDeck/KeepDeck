@@ -32,7 +32,8 @@ vi.mock("./settingsManager", () => ({
 }));
 
 const STORED = JSON.stringify({
-  version: 1,
+  version: 11,
+  minVersion: 11,
   activeId: "ws-1",
   focusByWs: {},
   selectByWs: {},
@@ -42,10 +43,13 @@ const STORED = JSON.stringify({
       name: "restored",
       cwd: "/repo",
       worktreeBaseDir: null,
-      panes: [{ id: "pane-1", agentType: "claude" }],
+      teams: [{ id: "team-1", name: "restored", cwd: "/repo" }],
+      panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
     },
   ],
 });
+/** A new agent on STORED's team. */
+const NEW_AGENT = { id: "pane-9", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "impl-1" } };
 
 let deck: Deck;
 let persistence: DeckPersistence;
@@ -185,7 +189,7 @@ describe("usePersistence", () => {
     ipc.saveDeckState.mockClear(); // drop the boot save
 
     act(() =>
-      deck.addAgentPane("ws-1", { id: "pane-9", agentType: "codex" }),
+      deck.addAgentPane("ws-1", NEW_AGENT),
     );
     // No timer advance: the save must not wait for any debounce.
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
@@ -341,7 +345,7 @@ describe("usePersistence", () => {
 
     ipc.saveDeckState.mockRejectedValueOnce(new Error("disk full"));
     act(() =>
-      deck.addAgentPane("ws-1", { id: "pane-9", agentType: "codex" }),
+      deck.addAgentPane("ws-1", NEW_AGENT),
     );
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1); // the failed attempt
     await act(async () => {}); // let the rejection settle → retry scheduled
@@ -372,7 +376,7 @@ describe("usePersistence", () => {
       }),
     );
     act(() =>
-      deck.addAgentPane("ws-1", { id: "pane-9", agentType: "codex" }),
+      deck.addAgentPane("ws-1", NEW_AGENT),
     );
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1); // in flight
 
@@ -425,7 +429,8 @@ describe("usePersistence", () => {
         name: "unsaved",
         cwd: "/repo",
         worktreeBaseDir: null,
-        panes: [{ id: "pane-9", agentType: "claude" }],
+        teams: [{ id: "team-9", name: "unsaved", location: { kind: "attached", cwd: "/repo" } }],
+        panes: [{ id: "pane-9", agentType: "claude", team: { roleId: null, teamId: "team-9", role: "lead" } }],
       }),
     );
     await act(async () => vi.runOnlyPendingTimers());
@@ -476,7 +481,8 @@ describe("usePersistence", () => {
             cwd: "/repo",
             worktreeBaseDir: null,
             futureWsField: 7,
-            panes: [{ id: "pane-1", agentType: "claude", futurePaneField: "x" }],
+            teams: [{ id: "team-1", name: "restored", cwd: "/repo" }],
+            panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, futurePaneField: "x" }],
           },
         ],
       }),
@@ -494,6 +500,31 @@ describe("usePersistence", () => {
     expect(saved.futureTopLevel).toEqual({ theyKnow: true });
     expect(saved.workspaces[0].futureWsField).toBe(7);
     expect(saved.workspaces[0].panes[0].futurePaneField).toBe("x");
+  });
+
+  it("keeps the floor a NEWER deck declared across its saves and the next launch, whatever this build would write", async () => {
+    // A revision after this one may shut out builds before it for a reason
+    // this build cannot see: its file must not open to them by our saves —
+    // this launch's, or the next one's, which reads what this one wrote.
+    ipc.loadDeckState.mockResolvedValue(STORED.replace('"version":11,"minVersion":11', '"version":99,"minVersion":16'));
+    await mount();
+    await act(async () => vi.runOnlyPendingTimers());
+    act(() => deck.addAgentPane("ws-1", NEW_AGENT));
+    await act(async () => vi.runOnlyPendingTimers());
+    const first: string = ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0];
+    expect(JSON.parse(first)).toMatchObject({ version: 16, minVersion: 16, newer: { version: 99, minVersion: 16 } });
+
+    act(() => root.unmount());
+    persistence.dispose();
+    ipc.loadDeckState.mockResolvedValue(first);
+    root = createRoot(present(document.getElementById("host"), "the host element"));
+    await mount();
+    await act(async () => vi.runOnlyPendingTimers());
+    act(() => deck.addAgentPane("ws-1", { ...NEW_AGENT, id: "pane-10" }));
+    await act(async () => vi.runOnlyPendingTimers());
+    const second = JSON.parse(ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0]);
+    expect(second.workspaces[0].panes).toHaveLength(3);
+    expect(second).toMatchObject({ version: 16, minVersion: 16, newer: { version: 99, minVersion: 16 } });
   });
 
   it("starts empty on first run (no stored state, nothing quarantined)", async () => {

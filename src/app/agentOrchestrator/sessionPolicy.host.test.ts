@@ -101,10 +101,10 @@ describe("how an agent comes up, on the host", () => {
     const { lone } = await quitAfter(
       host(),
       async (d) => {
-        const { session } = await d.agentUp();
+        const { paneId, session } = await d.agentUp();
         // Its agent reports nothing: it never binds a conversation.
         d.stub.unbound = true;
-        const lone = await d.addAgent({ role: "impl-1" });
+        const lone = await d.addAgent({ role: "impl-1", team: d.pane(paneId).team.teamId });
         await host().until("its process is up", () => d.slot(lone) === "live", 15_000);
         return { session, lone };
       },
@@ -220,7 +220,7 @@ describe("how an agent comes up, on the host", () => {
     // with one; the page writes nothing of its own around the refusal.
     expect(await d.runtime.orchestrator.startFresh(ws.id, paneId)).toMatchObject({ kind: "refused", refusal: { kind: "archived" } });
     await aWhile();
-    expect(d.pane(paneId).team?.teamId).toBe(team);
+    expect(d.pane(paneId).team.teamId).toBe(team);
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(d.workspace().teams?.map((row) => row.id)).toEqual(teams);
     expect(d.pane(paneId).idle).not.toMatchObject({ reason: "waking", origin: "manual" });
@@ -249,22 +249,22 @@ describe("how an agent comes up, on the host", () => {
     // Its own role carried: impl-1 is held on the root's team, so it lands
     // as impl-2 there.
     expect((await d.runtime.orchestrator.startFresh(ws.id, impl)).kind).toBe("accepted");
-    await host().until("on the root's team", () => d.pane(impl).team?.teamId === root, 15_000);
-    expect(d.pane(impl).team).toEqual({ teamId: root, role: "impl-2" });
+    await host().until("on the root's team", () => d.pane(impl).team.teamId === root, 15_000);
+    expect(d.pane(impl).team).toEqual({ teamId: root, role: "impl-2", roleId: null });
     // A lead cannot join a team that has one: it stays where it is, and its
     // card says why.
     const own = d.pane(lead).team;
     const session = d.pane(lead).session?.id;
     expect((await d.runtime.orchestrator.startFresh(ws.id, lead)).kind).toBe("refused");
-    expect(view(d).wakeFailed[lead]).toContain('role "lead" is taken');
+    expect(view(d).wakeFailed[lead]).toContain('"lead" is taken on that team');
     expect(d.pane(lead).team).toEqual(own);
     expect(d.pane(lead).session?.id).toBe(session);
     // Its folder is still gone, and its card still says so beside the why.
     expect(view(d).blocked[lead]).toBe(folder);
     // Then under the role the person picks.
     expect((await d.runtime.orchestrator.startFresh(ws.id, lead, "reviewer-1")).kind).toBe("accepted");
-    await host().until("on the root's team, as picked", () => d.pane(lead).team?.teamId === root, 15_000);
-    expect(d.pane(lead).team).toEqual({ teamId: root, role: "reviewer-1" });
+    await host().until("on the root's team, as picked", () => d.pane(lead).team.teamId === root, 15_000);
+    expect(d.pane(lead).team).toEqual({ teamId: root, role: "reviewer-1", roleId: null });
   });
 
   describe("an agent whose plugin cannot resume", () => {

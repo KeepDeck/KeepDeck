@@ -1,7 +1,6 @@
 import type { ArgSpec, CommandArgs, RawArgs } from "./args";
 import { checkedArgs, validateArgs } from "./args";
-import { isValidCommandId } from "./ids";
-import { errorMessage } from "@keepdeck/plugin-api";
+import { errorMessage, isCommandId, type CommandError, type CommandInfo, type CommandResult } from "@keepdeck/plugin-api";
 
 /**
  * The command registry — the deck's single point of command execution.
@@ -26,22 +25,27 @@ export interface CommandSpec {
    * value must be serializable — it crosses plugin RPC and external
    * transports verbatim. Throwing reports `failed`. */
   run(args: CommandArgs, source: CommandSource): Promise<unknown> | unknown;
+  /** The plugin that registered it, by id; absent for the deck's own. Set
+   * by the plugin's port, the one door a plugin registers through — never
+   * read off the id. A plugin's command acts for the person, so it is never
+   * offered to an agent. */
+  plugin?: string;
 }
 
-/** A command as invokers see it — the spec minus its handler. */
-export interface CommandInfo {
-  id: string;
-  title: string;
-  args: ArgSpec[];
-}
+/** A command as invokers see it — the spec minus its handler; its result
+ * and its errors. Declared once, in the plugin contract, which every
+ * invoker — a plugin, the MCP projection — reads them by. */
+export type { CommandError, CommandInfo, CommandResult };
 
 /** Who asked. Journaled with every call — the voice history reads it, and
- * an audit trail needs it verbatim. The `external` arm arrived WITH its
- * transport, as its removal note asked: the MCP socket mints it, and
- * nothing else may (`client` is that transport's name). Its door admits a
- * caller per request, by the pane it runs in. */
+ * an audit trail needs it verbatim. A `plugin` asks on the person's
+ * gesture, within what its manifest was consented to; an `external` caller
+ * is an agent in a pane. The `external` arm arrived WITH its transport, as
+ * its removal note asked: the MCP socket mints it, and nothing else may
+ * (`client` is that transport's name). Its door admits a caller per
+ * request, by the pane it runs in. There is no third: what the app does by
+ * itself it does without a command. */
 export type CommandSource =
-  | { kind: "host" }
   | { kind: "plugin"; pluginId: string }
   | {
       kind: "external";
@@ -54,15 +58,6 @@ export type CommandSource =
        * closed. */
       pane: { id: string; workspaceId: string; label: string };
     };
-
-export type CommandError =
-  | { code: "unknown-command"; message: string }
-  | { code: "invalid-args"; message: string }
-  | { code: "failed"; message: string };
-
-export type CommandResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: CommandError };
 
 export interface JournalEntry {
   seq: number;
@@ -152,7 +147,7 @@ export function createCommandRegistry(
 
   return {
     register(spec) {
-      if (!isValidCommandId(spec.id))
+      if (!isCommandId(spec.id))
         throw new Error(`invalid command id "${spec.id}"`);
       if (commands.has(spec.id))
         throw new Error(`command "${spec.id}" is already registered`);
@@ -171,6 +166,7 @@ export function createCommandRegistry(
         id: s.id,
         title: s.title,
         args: s.args,
+        ...(s.plugin !== undefined && { plugin: s.plugin }),
       })),
 
     async execute(id, args, source) {

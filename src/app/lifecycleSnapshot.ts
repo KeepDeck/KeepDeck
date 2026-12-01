@@ -15,6 +15,7 @@ import { isForgotten, type OwnerRefusal, type WriteSource } from "../domain/life
 import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
 import type { Due } from "../ipc/generated/lifecycle/Due";
 import type { Outcome } from "../ipc/generated/lifecycle/Outcome";
+import type { CARRIED } from "../ipc/generated/lifecycle/carried";
 import type { Owner } from "../ipc/generated/lifecycle/Owner";
 import type { Snapshot } from "../ipc/generated/lifecycle/Snapshot";
 import type { Versioned } from "../ipc/generated/lifecycle/Versioned";
@@ -27,7 +28,11 @@ export interface CommandOwner {
   carry(due: Due): Promise<Outcome>;
 }
 
-export type CommandOwners = Record<Owner, CommandOwner>;
+/** The owners the page carries the commands of: every owner but those the
+ * app carries in Rust (`CARRIED`, written by the app) — the page is not
+ * shown their commands. An owner that moves to Rust fails this record's
+ * compile where it is still supplied. */
+export type CommandOwners = Record<Exclude<Owner, (typeof CARRIED)[number]>, CommandOwner>;
 
 /** An owner's refusal, as the machine carries it back: its kind and data,
  * never words. */
@@ -126,7 +131,11 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     carrying.add(name);
     let carried: Promise<Outcome>;
     try {
-      carried = deps.owners[command.owner].carry(command);
+      const reachable: Partial<Record<Owner, CommandOwner>> = deps.owners;
+      const owner = reachable[command.owner];
+      // Shown a command it does not carry, the page fails it and says so.
+      if (owner === undefined) throw new Error("the page carries none of this owner's commands");
+      carried = owner.carry(command);
     } catch (error) {
       carried = Promise.resolve(failed(command, error));
     }

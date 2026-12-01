@@ -1,5 +1,6 @@
 mod agents;
 mod apps;
+mod asker;
 mod app_updater;
 mod artifacts;
 mod bridge;
@@ -12,7 +13,6 @@ mod forgotten;
 mod fswatch;
 mod fs_beneath;
 mod fs_claim;
-mod fs_names;
 #[cfg(feature = "host-harness")]
 pub mod harness;
 mod head_watch;
@@ -235,7 +235,6 @@ fn compose<R: tauri::Runtime>(
         .manage(history::HistoryIndex::default())
         .manage(usage_ledger::UsageLedgerState::default())
         .manage(artifacts::ArtifactsState::new())
-        .manage(tasks::TasksState::new())
         .manage(exec_once::OnceRunner::new())
         .manage(worktree::RepoLocks::default())
         .manage(skills::SkillsLocks::default())
@@ -272,14 +271,34 @@ fn compose<R: tauri::Runtime>(
             let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks, stores));
             let lifecycle = tauri::async_runtime::block_on(async move { lifecycle::Lifecycle::start(doors, home) });
             // The sessions' watcher and the stores' commit gate hold the
-            // machine's door rather than look it up in the managed state, so
-            // the order of `manage` calls cannot make either lose it.
-            sessions.link(lifecycle.door());
+            // machine's requester rather than look it up in the managed
+            // state, so the order of `manage` calls cannot make either lose it.
+            sessions.link(lifecycle.requester());
             // The stores' commit gate answers from the machine's forgotten set.
-            let forgetting = lifecycle::MachineForgetting::new(lifecycle.door());
+            let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
+            let gate = forgotten::Gate::new(forgetting);
+            // The tasks' boards follow the machine's facts of their
+            // workspaces, and write through the same gate.
+            let states = lifecycle.requester().machine().state();
+            let tasks_gate = gate.clone();
+            let carried_from = lifecycle.requester();
+            let answer: tasks::Answer = std::sync::Arc::new(move |id, outcome| {
+                carried_from.send(keepdeck_lifecycle::domain::machine::Event::Answered { id, outcome });
+            });
+            let tasks = tauri::async_runtime::block_on(async move {
+                let tasks = tasks::TasksState::start(tasks_gate, states.clone());
+                // Its commands to the boards (`lifecycle::CARRIED`).
+                tasks.carry_lifecycle(states, answer);
+                tasks
+            });
+            // The role catalog, read at once: the page waits for it before
+            // anything that reads roles starts.
+            let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
             app.manage(lifecycle);
-            app.manage(forgotten::Gate::new(forgetting));
+            app.manage(gate);
+            app.manage(tasks);
             app.manage(sessions);
+            app.manage(roles);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
             // so it opens only now. The lock and the door live as managed
@@ -307,18 +326,15 @@ fn compose<R: tauri::Runtime>(
             artifacts::artifact_resolve_urls,
             tasks::tasks_enable,
             tasks::tasks_disable,
-            tasks::tasks_drop_workspace,
+            tasks::tasks_subscribe,
+            tasks::tasks_open,
+            tasks::tasks_intent,
+            tasks::tasks_read,
+            tasks::tasks_find,
+            tasks::tasks_task,
+            tasks::tasks_measure,
+            tasks::tasks_measure_label,
             tasks::tasks_status,
-            tasks::tasks_load,
-            tasks::tasks_load_all,
-            tasks::tasks_apply,
-            tasks::tasks_search,
-            tasks::tasks_legacy_boards,
-            tasks::tasks_import,
-            tasks::tasks_migration_sources,
-            tasks::tasks_activate_migration,
-            tasks::tasks_retire_legacy,
-            tasks::tasks_discard_migration,
             tasks::tasks_restore_backup,
             tasks::tasks_start_empty,
             bridge::bridge_nudge,
@@ -403,9 +419,17 @@ fn compose<R: tauri::Runtime>(
             skills::skills_rename,
             exec_once::exec_run_once,
             skills::skills_stage,
-            roles::roles_list,
-            roles::roles_save,
-            roles::roles_delete,
+            roles::roles_subscribe,
+            roles::roles_change,
+            roles::roles_create,
+            roles::roles_resolve,
+            roles::roles_rebriefed,
+            roles::roles_admit,
+            roles::roles_carry,
+            roles::roles_open,
+            roles::roles_preview,
+            roles::roles_reassign,
+            roles::roles_spawn,
             ports::ports_allocate,
             plugins_fs::plugins_scan,
             plugins_fs::plugins_resolve_dir,
@@ -598,8 +622,12 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
-        // `app.manage(forgotten::Gate::new(forgetting));`
+        // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",
+        // `let tasks = … tasks::TasksState::start(tasks_gate, states) …; app.manage(tasks);`
+        "TasksState",
+        // `let roles = … roles::RolesState::start() …; app.manage(roles);`
+        "RolesState",
     ];
 
     /// The final path segment of a type expression: `crate::artifacts::

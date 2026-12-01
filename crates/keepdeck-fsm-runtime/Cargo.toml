@@ -8,7 +8,8 @@ description = "Runs a keepdeck-fsm machine on its own tokio task: its handler, i
 keepdeck-fsm = { path = "../keepdeck-fsm" }
 # rt: the machine, its timers and the work it spawns are tokio tasks.
 # sync: its mailbox and the stream of its states. time: the timers.
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+# sync and macros: the request-reply module's pending replies and its wait.
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 
 [dev-dependencies]
 # The rules are tested under paused time (test-util), and the races on many

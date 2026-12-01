@@ -1,0 +1,223 @@
+/**
+ * The board's commands' answers to an agent, from what the boards'
+ * machines answer: each in the shape and the key order agents read today,
+ * which the committed transcripts pin. Every value is the board's; this
+ * only lays it out — a row, a task, its past, what changed, the brief, a
+ * search's hits, and a write's answer with its notes.
+ */
+import type { Brief } from "../../ipc/generated/tasks/Brief";
+import type { CopySource } from "../../ipc/generated/tasks/CopySource";
+import type { Full } from "../../ipc/generated/tasks/Full";
+import type { Hit } from "../../ipc/generated/tasks/Hit";
+import type { More } from "../../ipc/generated/tasks/More";
+import type { NotCarried } from "../../ipc/generated/tasks/NotCarried";
+import type { NotSaved } from "../../ipc/generated/tasks/NotSaved";
+import type { Row } from "../../ipc/generated/tasks/Row";
+import type { Since } from "../../ipc/generated/tasks/Since";
+import type { Task } from "../../ipc/generated/tasks/Task";
+import type { TaskField } from "../../ipc/generated/tasks/TaskField";
+import type { TaskPast } from "../../ipc/generated/tasks/TaskPast";
+import { copiedNote, handedNote, placedNote, unsavedNote } from "./agentWords";
+import { notSavedWords } from "./boardWords";
+
+type Answer = Record<string, unknown>;
+
+/** What a task's history holds, as a count is taken of it. */
+interface Histories {
+  comments: readonly { n: number }[];
+  log: readonly unknown[];
+  briefs: readonly unknown[];
+}
+
+/** A task a write's answer is about, as the board answered it. */
+type Written = Pick<Task, "id" | "teamId" | "kind" | "status" | "priority" | "assignee"> & Histories;
+
+/** What a task leaves for another call, counted: its comments, its change
+ * log and its earlier briefs. */
+export function moreOf(task: Histories): More {
+  return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
+}
+
+/** A task as a list shows it: identity and standing, an epic's progress
+ * and a task's epic where they are. */
+export function rowAnswer(row: Row): Answer {
+  return {
+    id: row.id,
+    title: row.title,
+    ...(row.kind === "epic" ? { kind: row.kind, progress: row.progress } : {}),
+    ...(row.parent !== undefined ? { parent: row.parent } : {}),
+    status: row.status,
+    priority: row.priority,
+    assignee: row.assignee,
+    author: row.author,
+    blockedBy: row.blockedBy,
+    labels: row.labels,
+    issuable: row.issuable,
+    artifacts: row.artifacts,
+    updated: row.updated,
+    more: row.more,
+  };
+}
+
+/** Where a copy came from, as an agent reads it: the key, "gone" for a
+ * source no longer on the board, null for a task that is no copy. */
+function copiedFromAnswer(source: CopySource | null): string | null {
+  if (source === null) return null;
+  return source.kind === "gone" ? "gone" : source.id;
+}
+
+/** One task as it stands, its brief whole and its thread while it is open. */
+export function fullAnswer(full: Full): Answer {
+  return {
+    id: full.id,
+    teamId: full.teamId,
+    kind: full.kind,
+    title: full.title,
+    body: full.body,
+    bodyV: full.bodyV,
+    status: full.status,
+    priority: full.priority,
+    assignee: full.assignee,
+    author: full.author,
+    artifacts: full.artifacts,
+    labels: full.labels,
+    created: full.created,
+    updated: full.updated,
+    parent: full.parent,
+    ...(full.progress !== undefined ? { progress: full.progress } : {}),
+    ...(full.comments !== undefined ? { comments: full.comments } : {}),
+    more: full.more,
+    blockedBy: full.blockedBy,
+    issuable: full.issuable,
+    blockers: full.blockers,
+    unblocks: full.unblocks,
+    copiedFrom: copiedFromAnswer(full.copiedFrom),
+    copies: full.copies,
+  };
+}
+
+/** A task's past, one kind at a time. */
+export function pastAnswer(past: TaskPast): Answer {
+  switch (past.kind) {
+    case "log":
+      return { id: past.id, log: past.log, more: past.more };
+    case "comments":
+      return { id: past.id, comments: past.comments, more: past.more };
+    case "briefs":
+      return { id: past.id, current: past.current, briefs: past.briefs, more: past.more };
+  }
+}
+
+/** The tasks touched since a mark, each as its row with what changed. */
+export function sinceAnswer(tasks: readonly Since[]): Answer {
+  return { count: tasks.length, tasks: tasks.map((task) => ({ ...rowAnswer(task), changed: task.changed })) };
+}
+
+/** The board at a glance, for whoever runs it. */
+export function briefAnswer(brief: Brief): Answer {
+  return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer) };
+}
+
+/** A search's hits, best first, each with where it matched. */
+export function hitsAnswer(hits: readonly Hit[]): Answer {
+  return {
+    count: hits.length,
+    hits: hits.map((hit) => ({
+      ...rowAnswer(hit),
+      matched: hit.matched.kind === "brief" ? "brief" : `comment ${hit.matched.n}`,
+      snippet: hit.snippet,
+    })),
+  };
+}
+
+/** A list's rows. */
+export function listAnswer(rows: readonly Row[]): Answer {
+  return { count: rows.length, tasks: rows.map(rowAnswer) };
+}
+
+/** Every answer's tail: the counts of what the task it is about left for
+ * another call, when it is about one, and the board's rev for the next
+ * task.since. */
+export function answered(body: Answer, rev: number | null, about?: Histories): Answer {
+  return { ...body, ...(about === undefined ? {} : { more: moreOf(about) }), rev };
+}
+
+/** What a write's answer says of being saved: whether it is, and the note
+ * when it is not. */
+export interface Saved {
+  saved: boolean;
+  /** Its words when not saved yet, or "" when saved. */
+  unsaved: string;
+}
+
+/** A write's being saved, as the board answered it. */
+export function savedOf(unsaved: NotSaved | null, retrying: boolean): Saved {
+  return { saved: unsaved === null, unsaved: unsavedNote(unsaved === null, unsaved === null ? null : notSavedWords(unsaved), retrying) };
+}
+
+/** A task made: where it stands, under the epic the call asked for. */
+export function createdAnswer(task: Written, parent: string | null, saved: Saved, rev: number | null): Answer {
+  return answered(
+    {
+      id: task.id,
+      teamId: task.teamId,
+      ...(task.kind === "epic" ? { kind: task.kind } : {}),
+      ...(parent !== null ? { parent } : {}),
+      status: task.status,
+      priority: task.priority,
+      assignee: task.assignee,
+      saved: saved.saved,
+      note: placedNote(task) + saved.unsaved,
+    },
+    rev,
+    task,
+  );
+}
+
+/** A task copied: what it came from, and what it left at its default. */
+export function copiedAnswer(copy: Written, source: string, left: readonly NotCarried[], saved: Saved, rev: number | null): Answer {
+  return answered(
+    {
+      id: copy.id,
+      copiedFrom: source,
+      status: copy.status,
+      priority: copy.priority,
+      saved: saved.saved,
+      note: copiedNote(source, copy.status === "backlog", left) + saved.unsaved,
+    },
+    rev,
+    copy,
+  );
+}
+
+/** A task handed to another team, who held it before, and who runs that
+ * team's board. */
+export function handedAnswer(task: Written, team: string, heldBy: string | null, runners: readonly string[], saved: Saved, rev: number | null): Answer {
+  return answered({ id: task.id, team, saved: saved.saved, note: handedNote(team, task.id, heldBy, runners) + saved.unsaved }, rev, task);
+}
+
+/** A task changed: what of it changed, and where it stands. */
+export function changedAnswer(task: Written, changed: readonly TaskField[], saved: Saved, rev: number | null): Answer {
+  return answered(
+    {
+      id: task.id,
+      changed,
+      status: task.status,
+      assignee: task.assignee,
+      priority: task.priority,
+      saved: saved.saved,
+      ...(saved.saved ? {} : { note: saved.unsaved.trim() }),
+    },
+    rev,
+    task,
+  );
+}
+
+/** A comment added: its number in the thread. */
+export function commentedAnswer(task: Written, saved: Saved, rev: number | null): Answer {
+  return answered(
+    { id: task.id, n: task.comments[task.comments.length - 1]?.n ?? 0, saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
+    rev,
+    task,
+  );
+}

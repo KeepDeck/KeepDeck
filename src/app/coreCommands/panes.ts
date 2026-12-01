@@ -31,7 +31,7 @@ export function registerPaneCommands(
         return {
           workspaceId: workspace.id,
           paneId: pane.id,
-          teamId: teamOfPane(workspace, pane)?.id ?? null,
+          teamId: teamOfPane(workspace, pane).id,
         };
       },
     }),

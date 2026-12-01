@@ -4,8 +4,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { useAgentDialog as UseAgentDialog } from "./useAgentDialog";
+import { dialogHeld, type useAgentDialog as UseAgentDialog } from "./useAgentDialog";
 import { presetPick } from "../domain/agents";
+import { rosterDoors } from "../ipc/roles";
 import { callsOf, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { mountInPage } from "../testing/host/page";
@@ -408,13 +409,13 @@ describe("the agent dialog, on the host", () => {
 
       // Each pane up, launched as its own ask said — its card, and the plan
       // its fork was built with — and no fork refused.
-      const forked = () => d.workspace().panes.filter((pane) => /^impl-/.test(pane.team?.role ?? ""));
+      const forked = () => d.workspace().panes.filter((pane) => /^impl-/.test(pane.team.role));
       await until("the three forks are up", () => forked().length === 3);
       for (const pane of forked()) await d.upAndBound(pane.id);
       const launched = Object.fromEntries(
         forked().map((pane) => {
           const plan = d.stub.plans.find((asked) => asked.hook === "fork" && asked.input.paneId === pane.id);
-          return [pane.team?.role, { card: pane.yolo === true, plan: plan?.input.yolo === true }];
+          return [pane.team.role, { card: pane.yolo === true, plan: plan?.input.yolo === true }];
         }),
       );
       expect(launched).toEqual({
@@ -500,7 +501,8 @@ describe("the agent dialog, on the host", () => {
         defaultAgentType: "stub",
         preset: { mode: "fork", handle: { agent: "stub", sessionId: session, cwd: host().work } },
       });
-      expect(flow().dialog?.roles.addressFor("lead")).toBeNull();
+      const dialog = flow().dialog;
+      expect(dialog && dialogHeld(dialog, [d.workspace()])).toEqual([{ address: "lead", roleId: null }]);
     });
 
     it("opens a Fork carrying how its source pane ran: the toggle starts there, not at the global default", async () => {
@@ -536,9 +538,14 @@ describe("the agent dialog, on the host", () => {
       // No repo inspection, no suggestion: a member runs where its team runs.
       expect(callsOf(host(), "worktree_inspect", from)).toEqual([]);
       expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId, teamName, cwd: host().work }, repo: null, suggestedPath: "" });
-      // The picker knows the roster the team holds.
-      expect(flow().dialog?.roles.addressFor("lead")).toBeNull();
-      expect(flow().dialog?.roles.addressFor("impl")).toBe("impl-1");
+      // The picker asks the catalog with the roster the team holds, and the
+      // catalog answers what it is open to.
+      const dialog = flow().dialog;
+      const held = dialog ? dialogHeld(dialog, [d.workspace()]) : [];
+      expect(held).toEqual([{ address: "lead", roleId: null }]);
+      const offered = (await rosterDoors.open(held)).verdict.map((role) => role.address);
+      expect(offered).toContain("impl-1");
+      expect(offered).not.toContain("lead");
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "impl-1" });
       });

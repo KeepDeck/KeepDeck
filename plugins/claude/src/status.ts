@@ -412,7 +412,7 @@ const turnEdge = (
       // running — a launch, a resume, `/clear`, a fork — and say so before
       // any turn: never at the first prompt (measured on 2.1.318: one
       // SessionStart at boot, none with the first UserPromptSubmit). That is
-      // `ready` (API 81), which the host never cards — the reason these
+      // `ready`, which the host never cards — the reason these
       // four used to mint nothing. A folder claude does not trust yet holds
       // the event until the user answers its dialog, and the pane reads
       // "Started" until then, which is what it is.

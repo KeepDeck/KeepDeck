@@ -12,11 +12,12 @@ import { useWallClock } from "../../ui/useWallClock";
 import { NewTaskForm } from "./NewTaskForm";
 import { TaskDetail } from "./TaskDetail";
 import { RowLead, TaskList, TaskRowLine } from "./TaskList";
-import { useTasksBoard, type EpicFolds, type TasksAccess } from "../../app/tasks/useTasksBoard";
+import type { EpicFolds } from "../../app/tasks/boardDialogParts";
+import { useBoardDialog, type BoardAccess } from "../../app/tasks/useBoardDialog";
 
 interface TasksDialogProps {
-  /** The board's owner as the runtime hands it out. */
-  tasks: TasksAccess;
+  /** The boards as the runtime hands them out: the feed and their doors. */
+  tasks: BoardAccess;
   /** The workspace whose boards these are; null when none is open. */
   workspace: Workspace | null;
   /** The team the stage has open as the dialog opens — the board it
@@ -65,7 +66,7 @@ function WorkspaceBoard({
   epicFolds,
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
-  const board = useTasksBoard(tasks, workspace, stageTeam, focus, onFocus, onClose, now, artifactReads, epicFolds);
+  const board = useBoardDialog(tasks, workspace, stageTeam, focus, onFocus, onClose, now, artifactReads, epicFolds);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -84,12 +85,13 @@ function WorkspaceBoard({
     nothingFound: board.nothingFound,
   });
   const panel =
-    view.panel === "form" ? (
+    view.panel === "form" && board.form ? (
     <NewTaskForm
       // Opened in another epic, the form starts over in it.
       key={board.form.draft.parent}
       view={board.form}
-      onCreate={(input) => void board.create(input)}
+      measure={board.measure}
+      onCreate={(draft) => void board.create(draft)}
       onCancel={board.cancelCompose}
     />
   ) : view.panel === "detail" && board.detail ? (
@@ -98,6 +100,8 @@ function WorkspaceBoard({
       // not survive a switch to another task and be sent under its id.
       key={board.detail.id}
       view={board.detail}
+      measure={board.measure}
+      measureLabel={board.measureLabel}
       wide={board.wide}
       onToggleWide={board.toggleWide}
       onDuplicate={board.duplicate}

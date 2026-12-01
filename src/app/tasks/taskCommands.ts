@@ -16,6 +16,11 @@
  * CALLING and refuses anyone it cannot place on a team: the caller's team
  * is the board it may read and write, and nothing else.
  *
+ * The board's machine decides every call: each command reads the caller's
+ * arguments, asks the machine through its door — a read, a search or an
+ * intent — and lays its answer out as agents read it (`agentAnswerView`).
+ * What it refuses, and why, is the machine's; the words are presentation's.
+ *
  * Answers are FACTS about the board. The one sentence that offers a next
  * step — telling the assignee by mail — offers; it does not oblige. The
  * board delivers nothing to anyone.
@@ -27,103 +32,96 @@ import {
   type CommandSource,
   type CommandSpec,
 } from "../../domain/commands";
-import {
-  findWorkspaceOfPane,
-  teamOfPane,
-  type Team,
-  type Workspace,
-} from "../../domain/deck";
+import { type Team, type Workspace } from "../../domain/deck";
+import { listed } from "../../domain/listed";
 import type { WriteSource } from "../../domain/lifecycle";
-import { senderOf } from "../../domain/mail";
+import { formatAddress, holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
+import { isNotRead } from "../../ipc/tasks";
+import type { Asker } from "../../ipc/generated/shell/Asker";
+import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
+import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
+import type { Answered } from "../../ipc/generated/tasks/Answered";
+import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { Filters } from "../../ipc/generated/tasks/Filters";
+import type { Hit } from "../../ipc/generated/tasks/Hit";
+import type { Mark } from "../../ipc/generated/tasks/Mark";
+import type { Op } from "../../ipc/generated/tasks/Op";
+import type { Task } from "../../ipc/generated/tasks/Task";
+import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
+import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { POOL, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { parseInstant } from "@keepdeck/plugin-api";
 import {
-  TASK_FIELDS,
-  acceptsWork,
-  awaitingDecision,
-  changeSince,
-  sinceMark,
-  isOpen,
-  agentActor,
-  blockerIdsOf,
-  epicOf,
-  epicProgress,
-  copiedFromOf,
-  copiesOf,
-  findTask,
-  isTaskId,
-  isTaskKind,
-  isTaskPriority,
-  TASK_STATUSES,
-  WORKER_STEPS,
-  isTaskStatus,
-  issuable,
-  normalizeLabel,
-  countByStatus,
-  tasksOfTeam,
-  unblocks,
-  type Task,
-  type TaskActor,
-  type TaskBoard,
-  type TaskChange,
-  type TaskField,
-  type TaskKind,
-  type TaskPriority,
-  type TaskStatus,
-} from "../../domain/tasks";
-import { notCarriedText, refusalText } from "./refusalText";
-import type { TaskResult, TasksService } from "./tasksService";
+  answered,
+  briefAnswer,
+  changedAnswer,
+  commentedAnswer,
+  copiedAnswer,
+  createdAnswer,
+  fullAnswer,
+  handedAnswer,
+  hitsAnswer,
+  listAnswer,
+  pastAnswer,
+  savedOf,
+  sinceAnswer,
+} from "../../presentation/tasks/agentAnswerView";
+import { notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
+import { mintTaskUid } from "../ids";
+import { agentCaller } from "./boardCaller";
 import { isOneOf } from "../../domain/json";
 
+/** The boards' doors an agent's call goes through. */
+export interface AgentDoors {
+  /** A read of `team`'s board — the caller's own for null; refused with a
+   * `NotRead`. */
+  read(source: WriteSource, asker: Asker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
+  /** A search of `team`'s tasks — the caller's own for null; refused with
+   * a `NotRead`. */
+  find(source: WriteSource, asker: Asker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
+  /** An intent, decided by the board of `source`'s workspace. */
+  intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
+}
+
 export interface TaskCommandDeps {
-  tasks: TasksService;
   /** The deck as it stands, as workspaces and nothing else. */
   workspaces(): readonly Workspace[];
-  /** Whether the lifecycle has forgotten what a write is for — a close of
-   * its pane, team or workspace under way. */
-  forgotten(source: WriteSource): boolean;
+  doors: AgentDoors;
 }
 
 const NOT_AN_AGENT =
   "only an agent pane can use the task board — this connection is not attached to one";
 
-/** A call from a pane the lifecycle is closing: the board takes nothing
- * from it, so nothing it writes outlives the close. */
-const BEING_CLOSED = "this agent is being closed, so the board takes nothing from it";
-
-/** Who is calling, placed on the deck: its workspace, its team and the
- * actor the domain judges it as. */
+/** Who is calling, placed on the deck: its workspace, its team, and how it
+ * asks its board. */
 interface Caller {
   workspace: Workspace;
-  team: Team | undefined;
-  role: string | undefined;
-  actor: TaskActor;
+  team: Team;
+  source: WriteSource;
+  asker: Asker;
+  roster: string[];
 }
 
 function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   const sender = senderOf(source);
   if (!sender) throw new Error(NOT_AN_AGENT);
-  const workspace = findWorkspaceOfPane(deps.workspaces(), sender.paneId);
-  const pane = workspace?.panes.find((candidate) => candidate.id === sender.paneId);
-  if (!workspace || !pane) throw new Error(NOT_AN_AGENT);
-  const team = teamOfPane(workspace, pane);
-  if (deps.forgotten({ workspace: workspace.id, team: team?.id ?? null, pane: pane.id })) throw new Error(BEING_CLOSED);
-  const role = pane.team?.role;
-  return { workspace, team, role, actor: agentActor(role, team?.id) };
+  const placed = agentCaller(deps.workspaces(), sender.paneId);
+  if (!placed) throw new Error(NOT_AN_AGENT);
+  return { workspace: placed.workspace, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster };
 }
 
-/** The team a call is about: the caller's own, or the one it named — which
- * must be its own. A board is read and written by its team only. */
-function teamFor(args: CommandArgs, who: Caller): Team {
+/** The team a call names — by its name or id, in the caller's workspace —
+ * or null when it names none. Whose board the caller may read and write is
+ * the board's to judge (it refuses another team's), not this reading's. */
+function namedTeam(args: CommandArgs, who: Caller): Team | null {
   const named = str(args, "team");
-  if (!who.team) throw new Error(refusalText({ kind: "not-an-agent-on-a-team" }));
-  if (named === undefined) return who.team;
+  if (named === undefined) return null;
   const resolved = resolveTeamRef(who.workspace, named);
   if (!resolved.ok) throw new Error(resolved.message);
-  if (resolved.value.id !== who.team.id) {
-    throw new Error(
-      `a board is read and written by its own team — you stand on "${who.team.name}", not "${resolved.value.name}"`,
-    );
-  }
-  return who.team;
+  return resolved.value;
 }
 
 function str(args: CommandArgs, name: string): string | undefined {
@@ -144,9 +142,12 @@ function ids(args: CommandArgs, name: string): string[] | undefined {
 function priorityArg(args: CommandArgs): TaskPriority | undefined {
   const value = str(args, "priority");
   if (value === undefined) return undefined;
-  if (!isTaskPriority(value)) throw new Error(`priority must be high, normal or low, not "${value}"`);
+  if (!isOneOf(TASK_PRIORITIES, value)) throw new Error(`priority must be ${listed(TASK_PRIORITIES, "or")}, not "${value}"`);
   return value;
 }
+
+/** Whether an argument is a status word, as the ladder spells it. */
+const isTaskStatus = (value: string): value is TaskStatus => isOneOf(TASK_STATUSES, value);
 
 function statusArg(args: CommandArgs): TaskStatus | undefined {
   const value = str(args, "status");
@@ -160,7 +161,7 @@ function statusArg(args: CommandArgs): TaskStatus | undefined {
 function kindArg(args: CommandArgs): TaskKind | undefined {
   const value = str(args, "kind");
   if (value === undefined) return undefined;
-  if (!isTaskKind(value)) throw new Error(`kind must be task or epic, not "${value}"`);
+  if (!isOneOf(TASK_KINDS, value)) throw new Error(`kind must be ${listed(TASK_KINDS, "or")}, not "${value}"`);
   return value;
 }
 
@@ -172,108 +173,54 @@ function parentArg(args: CommandArgs): string | null | undefined {
   return value === "none" ? null : value;
 }
 
+/** A task's key as an argument spells it: `task-N`. Read as the call's
+ * argument, so a call that passed a role or prose is told what it did. */
 function taskIdArg(args: CommandArgs): string {
   const value = str(args, "id") ?? "";
-  if (!isTaskId(value)) throw new Error(`"${value}" is not a task id — ids look like task-N`);
+  if (!/^task-\d+$/.test(value)) throw new Error(`"${value}" is not a task id — ids look like task-N`);
   return value;
 }
 
-/** What an answer leaves for another call, counted: the agent sees it is
- * there. Comments, the change log and earlier briefs come by `task.history`
- * (a closed task's comments too); an open task's comments come in `task.get`. */
-function more(task: Task) {
-  return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
-}
-
-/** A task as a list shows it: identity and standing, never the body or
- * the thread — `task.get` and `task.history` carry those. What only some
- * tasks have is said only where it is: an epic's row says so, with its
- * progress; a task under an epic names it. */
-function row(task: Task, board: TaskBoard) {
-  const epic = epicOf(task, board);
-  return {
-    id: task.id,
-    title: task.title,
-    ...(task.kind === "epic" ? { kind: task.kind, progress: epicProgress(task, board) } : {}),
-    ...(epic !== null ? { parent: epic.id } : {}),
-    status: task.status,
-    priority: task.priority,
-    assignee: task.assignee,
-    author: task.author,
-    blockedBy: blockerIdsOf(task, board),
-    labels: task.labels,
-    issuable: issuable(task, board),
-    artifacts: task.artifacts.length,
-    updated: task.updated,
-    more: more(task),
-  };
-}
-
-/** A task as it stands now, plus what the board knows around it: its
- * brief whole, and — while it is open — its discussion. Its log and earlier
- * briefs are `task.history`'s; a closed task's comments are too (closed
- * work is read when asked for, and its threads are the board's longest).
- * Its uid stays out: an agent addresses a task by its key alone. */
-function full(task: Task, board: TaskBoard) {
-  const { uid: _uid, log: _log, briefs: _briefs, comments, ...shown } = task;
-  const source = copiedFromOf(task, board);
-  const blockedBy = blockerIdsOf(task, board);
-  const epic = epicOf(task, board);
-  return {
-    ...shown,
-    parent: epic === null ? null : { id: epic.id, title: epic.title },
-    // An epic's own tasks are asked for by status, as any work is
-    // (task.list parent=<epic>): its card says only how far it has come.
-    ...(task.kind === "epic" ? { progress: epicProgress(task, board) } : {}),
-    ...(isOpen(task.status) ? { comments } : {}),
-    more: more(task),
-    blockedBy,
-    issuable: issuable(task, board),
-    blockers: blockedBy.map((id) => ({ id, status: findTask(board, id)?.status ?? null })),
-    unblocks: unblocks(task, board).map((other) => other.id),
-    /** The key of the task this was copied from — null for a task that is
-     * no copy, "gone" when the source has left the board. */
-    copiedFrom: source === null ? null : source === "absent" ? "gone" : source.id,
-    copies: copiesOf(task, board).map((copy) => copy.id),
-  };
-}
-
-/** A field as a change reads it — `blockedBy` and `parent` from the
- * board's links. */
-function fieldOf(task: Task, board: TaskBoard, field: TaskField): unknown {
-  if (field === "blockedBy") return blockerIdsOf(task, board);
-  if (field === "parent") return epicOf(task, board)?.id ?? null;
-  return task[field];
-}
-
-/** The one sentence a caller hears when its change is held but not yet
- * on disk. Empty when it landed. */
-function unsavedNote(saved: boolean, saveError: string | null): string {
-  return saved ? "" : ` — NOT saved to disk yet (${saveError ?? "unknown"}); the board keeps it in memory and retries`;
-}
-
-function settled(result: TaskResult): Extract<TaskResult, { ok: true }> {
-  if (!result.ok) throw new Error(refusalText(result.refusal));
-  return result;
-}
-
-/** The board a read is about, or the refusal that stands in for it. */
-async function boardOf(deps: TaskCommandDeps, workspaceId: string): Promise<TaskBoard> {
-  const state = await deps.tasks.ready(workspaceId);
-  if (state.kind === "unreadable") {
-    throw new Error(refusalText({ kind: "board-unreadable", error: state.error }));
+/** A read of the board of the team the call names — the caller's own when
+ * it names none; what the board would not read, said in its words. */
+async function read(deps: TaskCommandDeps, who: Caller, args: CommandArgs, query: AgentRead): Promise<Answered<AgentAnswer>> {
+  try {
+    return await deps.doors.read(who.source, who.asker, namedTeam(args, who)?.id ?? null, query);
+  } catch (refused: unknown) {
+    if (isNotRead(refused)) throw new Error(notReadWords(refused));
+    throw refused;
   }
-  if (state.kind !== "ready") throw new Error("the board is still loading — ask again");
-  return state.board;
 }
 
-/** A task the caller may see: on the board, and on the caller's team. */
-function visible(board: TaskBoard, id: string, team: Team): Task {
-  const task = findTask(board, id);
-  if (!task) throw new Error(refusalText({ kind: "unknown-task", id }));
-  if (task.teamId !== team.id) throw new Error(refusalText({ kind: "not-on-team" }));
-  return task;
+/** The read's answer of kind `kind` — the only kind its read is answered
+ * with. */
+function answerOf<K extends AgentAnswer["kind"]>(answered: Answered<AgentAnswer>, kind: K): Extract<AgentAnswer, { kind: K }> {
+  const answer = answered.answer;
+  if (!isAnswerOf(answer, kind)) throw new Error(`the board answered a ${kind} read with a ${answer.kind}`);
+  return answer;
 }
+
+const isAnswerOf = <K extends AgentAnswer["kind"]>(answer: AgentAnswer, kind: K): answer is Extract<AgentAnswer, { kind: K }> =>
+  answer.kind === kind;
+
+type Applied = Extract<Asked, { kind: "applied" }>;
+
+/** An intent asked as the caller; refused, or not decided, said in words. */
+async function intend(deps: TaskCommandDeps, who: Caller, op: Op): Promise<Applied> {
+  const asked = await deps.doors.intent(who.source, who.asker, who.roster, op);
+  if (asked.kind !== "applied") throw new Error(notAppliedWords(asked));
+  return asked;
+}
+
+/** The task an applied intent touched first — the one it was about. */
+function touched(applied: Applied): { task: Task; changed: Applied["tasks"][number]["changed"]; heldBy: string | null } {
+  const first = applied.tasks[0];
+  if (!first) throw new Error("the board applied the intent and named no task");
+  return first;
+}
+
+/** A write's being saved, as the board answered it. */
+const savedFrom = (applied: Applied) => savedOf(applied.unsaved, applied.retrying);
 
 const TEAM_ARG = {
   name: "team",
@@ -288,57 +235,41 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "title", type: "string", required: true, description: "What to do, in one line (≤120 characters)" },
       { name: "body", type: "string", description: "The brief, markdown (≤8 KiB); a long one belongs in an artifact named under artifacts" },
-      { name: "assignee", type: "string", description: "A role address on the team (impl-1); omit for the pool. A working role may name only itself" },
-      { name: "priority", type: "string", description: "high | normal | low — normal by default; a working role creates at normal" },
+      { name: "assignee", type: "string", description: "A role address on the team (impl-1); omit for the pool. Unless your role runs the team's board, only yourself" },
+      { name: "priority", type: "string", description: "high | normal | low — normal by default; unless your role runs the team's board, normal" },
       { name: "blockedBy", type: "string", description: "Task ids this one waits on, comma-separated — same board only" },
       { name: "artifacts", type: "string", description: "Artifact ids to attach, comma-separated" },
       { name: "labels", type: "string", description: "Labels, comma-separated — at most 5 words (lowercase, dashes between, ≤24 characters); \"Copy Edit\" is kept as copy-edit" },
-      { name: "status", type: "string", description: "todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever hands out work moves it to todo" },
+      { name: "status", type: "string", description: "todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever runs the team's board moves it to todo" },
       { name: "kind", type: "string", description: "task (default) | epic — an epic groups tasks under it, one level deep; it walks the statuses as any task does, and closes only once every task under it is closed" },
       { name: "parent", type: "string", description: "The epic to make it under (task-N), \"none\" or absent for none: an open epic of the team; a task, not an epic, goes under one" },
       TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      // Where it may start is the domain's to judge (createTask).
-      const status = str(args, "status");
-      const { task, saved, saveError } = settled(
-        await deps.tasks.create(
-          who.workspace.id,
-          {
-            teamId: team.id,
-            title: str(args, "title") ?? "",
-            body: typeof args.body === "string" ? args.body : undefined,
-            assignee: str(args, "assignee") ?? null,
-            priority: priorityArg(args),
-            blockedBy: ids(args, "blockedBy"),
-            artifacts: ids(args, "artifacts"),
-            labels: ids(args, "labels"),
-            status,
-            kind: kindArg(args),
-            parent: parentArg(args) ?? undefined,
-          },
-          who.actor,
-        ),
-      );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        teamId: task.teamId,
-        ...(task.kind === "epic" ? { kind: task.kind } : {}),
-        ...(parentArg(args) ? { parent: parentArg(args) } : {}),
-        status: task.status,
-        priority: task.priority,
-        assignee: task.assignee,
-        saved,
-        // The board delivers nothing. Said once, as an offer — the
-        // assignee learns of the task only if somebody tells them.
-        note:
-          (task.assignee === null
-            ? "in the team's pool — anyone on the team may take it; nobody is told by the board"
-            : `assigned to ${task.assignee} — the board tells nobody; you can tell them with mail.send, naming ${task.id}`) +
-          unsavedNote(saved, saveError),
-      }, task);
+      const parent = parentArg(args);
+      // Where it may start, and on which team — the caller's own when it
+      // names none — is the board's to judge.
+      const applied = await intend(deps, who, {
+        kind: "create",
+        task: {
+          teamId: namedTeam(args, who)?.id,
+          title: str(args, "title") ?? "",
+          body: typeof args.body === "string" ? args.body : undefined,
+          assignee: str(args, "assignee") ?? null,
+          priority: priorityArg(args),
+          blockedBy: ids(args, "blockedBy"),
+          artifacts: ids(args, "artifacts"),
+          labels: ids(args, "labels"),
+          status: str(args, "status"),
+          kind: kindArg(args),
+          parent: parent ?? undefined,
+        },
+        uid: mintTaskUid(),
+      });
+      // The board delivers nothing. Said once, as an offer — the assignee
+      // learns of the task only if somebody tells them.
+      return createdAnswer(touched(applied).task, parent ?? null, savedFrom(applied), applied.storeRev);
     },
   };
 }
@@ -348,25 +279,15 @@ function duplicateCommand(deps: TaskCommandDeps): CommandSpec {
     id: "task.duplicate",
     title:
       "Copy a task as a fresh one under the SAME title: its brief, priority, labels, artifacts and the blockers still open, in todo (the backlog if it is parked), held by no one — not its comments, log or assignee. A copy of work stays under its epic while the epic is open; a copy of an epic is an epic with no tasks. The copy is linked to its source (task.get: copiedFrom on the copy, copies on the source), and both logs say so",
-    args: [{ name: "id", type: "string", required: true, description: "The task to copy (task-N)" }, TEAM_ARG],
+    // No team to name: a copy is made on its source's board, and whose that
+    // board may be copied from is the board's to judge.
+    args: [{ name: "id", type: "string", required: true, description: "The task to copy (task-N)" }],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      const board = await boardOf(deps, who.workspace.id);
-      const original = visible(board, taskIdArg(args), team);
-      const result = await deps.tasks.duplicate(who.workspace.id, original.id, who.actor);
-      const { task, saved, saveError } = settled(result);
-      // What the create's rules left out is the domain's answer, said here.
-      const left = result.ok ? notCarriedText(result.notCarried) : null;
-      const where = task.status === "backlog" ? "parked in the team's backlog" : "in the team's pool";
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        copiedFrom: original.id,
-        status: task.status,
-        priority: task.priority,
-        saved,
-        note: `copied from ${original.id}, ${where}` + (left ? `; ${left}` : "") + unsavedNote(saved, saveError),
-      }, task);
+      const id = taskIdArg(args);
+      const applied = await intend(deps, who, { kind: "duplicate", id, uid: mintTaskUid() });
+      // What the create's rules left out is the board's answer, said here.
+      return copiedAnswer(touched(applied).task, id, applied.notCarried, savedFrom(applied), applied.storeRev);
     },
   };
 }
@@ -375,33 +296,33 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.transfer",
     title:
-      "Hand a task to another team of this workspace: the same task (id, brief, labels, comments and log kept) on their board, unassigned, back in todo (the backlog if it is parked). An epic goes with every task under it (closed ones stay closed); a task handed over alone leaves its epic. Yours to do if you hand out work; refused for a closed task, or one still linked by blockers to your team",
+      "Hand a task to another team of this workspace: the same task (id, brief, labels, comments and log kept) on their board, unassigned, back in todo (the backlog if it is parked). An epic goes with every task under it (closed ones stay closed); a task handed over alone leaves its epic. Yours to do if your role runs the team's board; refused for a closed task, or one still linked by blockers to your team",
+    // No team to name: a task is handed over from its own team's board, the
+    // caller's, which the board holds it to.
     args: [
       { name: "id", type: "string", required: true, description: "The task to hand over (task-N)" },
       { name: "to", type: "string", required: true, description: "The team to hand it to — its name or id, in this workspace" },
-      TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      const board = await boardOf(deps, who.workspace.id);
-      const task = visible(board, taskIdArg(args), team);
+      // The team a hand-over leaves, by its name as the deck has it: the
+      // caller's own, whose board the task is on.
+      const team = who.team;
+      const id = taskIdArg(args);
       const target = resolveTeamRef(who.workspace, str(args, "to") ?? "");
       if (!target.ok) throw new Error(target.message);
-      const { task: moved, saved, saveError } = settled(
-        await deps.tasks.transfer(who.workspace.id, task.id, target.value.id, who.actor),
-      );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        team: target.value.name,
-        saved,
-        // The board delivers nothing — the new team hears of it only if told.
-        note:
-          `on ${target.value.name}'s board now, unassigned — the board tells nobody; tell its lead with mail.send, naming ${task.id}` +
-          // Who held it loses it without a word from the board, too.
-          (task.assignee !== null ? `, and ${task.assignee}, who held it` : "") +
-          unsavedNote(saved, saveError),
-      }, moved);
+      const applied = await intend(deps, who, {
+        kind: "transfer",
+        id,
+        teams: { from: { id: team.id, name: team.name }, to: { id: target.value.id, name: target.value.name } },
+      });
+      const moved = touched(applied);
+      // The board delivers nothing — the new team hears of it only if told,
+      // nor does whoever held it — so the answer names who runs that board.
+      // Addressed from outside that team, as the mail's grammar spells it:
+      // by the team's id, which a rename does not move.
+      const runners = holdersOf(seatsOnTeam(who.workspace, target.value.id), "manageBoard").map((runner) => formatAddress(runner, target.value));
+      return handedAnswer(moved.task, target.value.name, moved.heldBy, runners, savedFrom(applied), applied.storeRev);
     },
   };
 }
@@ -422,45 +343,27 @@ function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undef
   return statuses;
 }
 
-/** A team's tasks matching the filters every list-shaped answer shares. */
-function matching(board: TaskBoard, team: Team, args: CommandArgs, statuses: readonly TaskStatus[] | undefined): Task[] {
+/** The filters every list-shaped answer shares, as the call names them. */
+function filtersOf(args: CommandArgs, statuses: readonly TaskStatus[] | undefined): Filters {
   const assignee = str(args, "assignee");
-  const priority = priorityArg(args);
-  const label = str(args, "label");
-  const wanted = label === undefined ? undefined : normalizeLabel(label);
-  if (wanted === "") throw new Error(`"${label}" is not a label`);
-  const kind = kindArg(args);
   const parent = parentArg(args);
-  return tasksOfTeam(board, team.id).filter(
-    (task) =>
-      (statuses === undefined || statuses.includes(task.status)) &&
-      (assignee === undefined || task.assignee === (assignee === "pool" ? null : assignee)) &&
-      (priority === undefined || task.priority === priority) &&
-      (wanted === undefined || task.labels.includes(wanted)) &&
-      (kind === undefined || task.kind === kind) &&
-      (parent === undefined || (epicOf(task, board)?.id ?? null) === parent),
-  );
+  return {
+    statuses: statuses === undefined ? null : [...statuses],
+    assignee: assignee === undefined ? null : assignee === POOL ? { kind: "pool" } : { kind: "role", value: assignee },
+    priority: priorityArg(args) ?? null,
+    label: str(args, "label") ?? null,
+    kind: kindArg(args) ?? null,
+    parent: parent === undefined ? null : parent === null ? { kind: "no-epic" } : { kind: "epic", value: parent },
+  };
 }
 
 const FILTER_ARGS = [
-  { name: "assignee", type: "string", description: "Only this role's tasks; \"pool\" for the unassigned" },
+  { name: "assignee", type: "string", description: `Only this role's tasks; "${POOL}" for the unassigned` },
   { name: "priority", type: "string", description: "Only tasks of this priority: high | normal | low" },
   { name: "label", type: "string", description: "Only tasks carrying this label" },
   { name: "kind", type: "string", description: "Only tasks of this kind: task | epic" },
   { name: "parent", type: "string", description: "Only the tasks under this epic (task-N); \"none\" for those under no epic" },
 ] as const;
-
-/** The board's latest change number — what `task.since` takes next. */
-function revOf(deps: TaskCommandDeps, workspaceId: string): number | null {
-  return deps.tasks.revisions(workspaceId)?.board ?? null;
-}
-
-/** Every answer's one shape (v10 §06): what it says; when it is about one
- * task, the counts of what that task left for another call (`more`); and
- * always the board's rev, for the next task.since. */
-function reply(deps: TaskCommandDeps, workspaceId: string, body: Record<string, unknown>, about?: Task) {
-  return { ...body, ...(about === undefined ? {} : { more: more(about) }), rev: revOf(deps, workspaceId) };
-}
 
 const MORE_NOTE = "`more` counts what is left for task.history: comments, the change log, earlier briefs";
 
@@ -475,19 +378,15 @@ function listCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      const statuses = statusesArg(args, true);
-      const board = await boardOf(deps, who.workspace.id);
-      const tasks = matching(board, team, args, statuses);
-      return reply(deps, who.workspace.id, { count: tasks.length, tasks: tasks.map((task) => row(task, board)) });
+      const filters = filtersOf(args, statusesArg(args, true));
+      const done = await read(deps, who, args, { kind: "list", filters });
+      return answered(listAnswer(answerOf(done, "list").tasks), done.rev);
     },
   };
 }
 
 /** How many hits a search returns unless told otherwise. */
 const SEARCH_LIMIT = 20;
-/** How many more the store is asked for than are wanted, each round. */
-const SEARCH_OVERFETCH = 4;
 
 function searchCommand(deps: TaskCommandDeps): CommandSpec {
   return {
@@ -502,37 +401,19 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
+      const team = namedTeam(args, who);
       const query = str(args, "query");
       if (query === undefined) throw new Error("say what to find");
-      const statuses = statusesArg(args, false);
+      const filters = filtersOf(args, statusesArg(args, false));
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : SEARCH_LIMIT;
-      const board = await boardOf(deps, who.workspace.id);
-      // Asked of the whole board, then held to this caller's team and
-      // filters — asked again, for more, while fewer than `limit` are kept
-      // and the board had more to give.
-      const allowed = new Map(matching(board, team, args, statuses).map((task) => [task.uid, task]));
-      let asked = limit * SEARCH_OVERFETCH;
-      let hits: { hit: Awaited<ReturnType<TasksService["search"]>>[number]; task: Task }[];
-      for (;;) {
-        const found = await deps.tasks.search(who.workspace.id, query, asked);
-        hits = found
-          .flatMap((hit) => {
-            const task = allowed.get(hit.uid);
-            return task ? [{ hit, task }] : [];
-          })
-          .slice(0, limit);
-        if (hits.length >= limit || found.length < asked) break;
-        asked *= SEARCH_OVERFETCH;
+      let found: Answered<Hit[]>;
+      try {
+        found = await deps.doors.find(who.source, who.asker, team?.id ?? null, { query, filters, limit });
+      } catch (refused: unknown) {
+        if (isNotRead(refused)) throw new Error(notReadWords(refused));
+        throw refused;
       }
-      return reply(deps, who.workspace.id, {
-        count: hits.length,
-        hits: hits.map(({ hit, task }) => ({
-          ...row(task, board),
-          matched: hit.comment === null ? "brief" : `comment ${hit.comment}`,
-          snippet: hit.snippet,
-        })),
-      });
+      return answered(hitsAnswer(found.answer), found.rev);
     },
   };
 }
@@ -544,9 +425,8 @@ function getCommand(deps: TaskCommandDeps): CommandSpec {
     args: [{ name: "id", type: "string", required: true, description: "The task id (task-N)" }],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      const board = await boardOf(deps, who.workspace.id);
-      return reply(deps, who.workspace.id, { task: full(visible(board, taskIdArg(args), team), board) });
+      const done = await read(deps, who, args, { kind: "get", id: taskIdArg(args) });
+      return answered({ task: fullAnswer(answerOf(done, "get").task) }, done.rev);
     },
   };
 }
@@ -564,18 +444,21 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const kind = str(args, "kind") ?? "log";
       if (!isOneOf(HISTORY_KINDS, kind)) throw new Error(`kind must be ${HISTORY_KINDS.join(", ")}, not "${kind}"`);
-      const board = await boardOf(deps, who.workspace.id);
-      const task = visible(board, taskIdArg(args), team);
-      const answer = (body: Record<string, unknown>) => reply(deps, who.workspace.id, { id: task.id, ...body }, task);
-      if (kind === "comments") return answer({ comments: task.comments });
-      if (kind === "briefs") return answer({ current: task.bodyV, briefs: task.briefs });
-      const field = str(args, "field");
-      return answer({ log: field === undefined ? task.log : task.log.filter((entry) => entry.field === field) });
+      const id = taskIdArg(args);
+      const past = kind === "log" ? { kind, field: str(args, "field") ?? null } : { kind };
+      const done = await read(deps, who, args, { kind: "history", id, past });
+      return answered(pastAnswer(answerOf(done, "history").past), done.rev);
     },
   };
+}
+
+/** A mark as the call gives it, as the board takes it. */
+function markOf(text: string): Mark | null {
+  if (/^\d+$/.test(text)) return { kind: "rev", value: Number(text) };
+  const at = parseInstant(text);
+  return at === null ? null : { kind: "at", value: at };
 }
 
 function sinceCommand(deps: TaskCommandDeps): CommandSpec {
@@ -588,17 +471,11 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const text = str(args, "since") ?? "";
-      const mark = sinceMark(text);
+      const mark = markOf(text);
       if (mark === null) throw new Error(`"${text}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`);
-      const board = await boardOf(deps, who.workspace.id);
-      const revisions = deps.tasks.revisions(who.workspace.id);
-      const changed = tasksOfTeam(board, team.id).flatMap((task) => {
-        const change = changeSince(task, mark, revisions?.tasks.get(task.uid));
-        return change === null ? [] : [{ ...row(task, board), changed: change }];
-      });
-      return reply(deps, who.workspace.id, { count: changed.length, tasks: changed });
+      const done = await read(deps, who, args, { kind: "since", mark });
+      return answered(sinceAnswer(answerOf(done, "since").tasks), done.rev);
     },
   };
 }
@@ -606,29 +483,20 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
 function briefCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.brief",
-    title: "For whoever hands out work: the team's board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since",
+    title: "For whoever runs the team's board: the board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since",
     args: [TEAM_ARG],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
-      if (who.actor.kind === "agent" && !acceptsWork(who.actor.standing)) {
-        throw new Error("task.brief is for whoever hands out work — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>");
-      }
-      const board = await boardOf(deps, who.workspace.id);
-      const counts = countByStatus(tasksOfTeam(board, team.id));
-      const open = Object.fromEntries(TASK_STATUSES.filter(isOpen).map((status) => [status, counts[status]]));
-      return reply(deps, who.workspace.id, {
-        board: open,
-        waitingOnYou: awaitingDecision(board, team.id).map((task) => row(task, board)),
-      });
+      const done = await read(deps, who, args, { kind: "brief" });
+      return answered(briefAnswer(answerOf(done, "brief").brief), done.rev);
     },
   };
 }
 
 /** The status argument as task.update describes it — the assignee's steps
- * read off the domain's own table, so the words cannot drift from the
- * moves the domain allows. */
-export const STATUS_ARG = `${TASK_STATUSES.join(" | ")}. Your own task: ${WORKER_STEPS.map(([from, to]) => `${from} → ${to}`).join(", ")}. A pool task is taken by whoever starts it. Whoever hands out work also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is`;
+ * read off the board's own table, so the words cannot drift from the moves
+ * the board allows. */
+export const STATUS_ARG = `${TASK_STATUSES.join(" | ")}. Your own task: ${WORKER_STEPS.map(([from, to]) => `${from} → ${to}`).join(", ")}. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is`;
 
 function updateCommand(deps: TaskCommandDeps): CommandSpec {
   return {
@@ -637,22 +505,23 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "id", type: "string", required: true, description: "The task id (task-N)" },
       { name: "status", type: "string", description: STATUS_ARG },
-      { name: "assignee", type: "string", description: "A role address on the team; \"pool\" to unassign" },
+      { name: "assignee", type: "string", description: `A role address on the team; "${POOL}" to unassign` },
       { name: "priority", type: "string", description: "high | normal | low" },
       { name: "title", type: "string", description: "A new title" },
       { name: "body", type: "string", description: "A new brief" },
       { name: "blockedBy", type: "string", description: "Task ids this one waits on, comma-separated; empty string for none" },
       { name: "artifacts", type: "string", description: "Artifact ids attached, comma-separated; empty string for none" },
-      { name: "labels", type: "string", description: "The task's labels, comma-separated, replacing the set; empty string for none. The assignee labels its own task; the lead any" },
-      { name: "parent", type: "string", description: "The epic it is under (task-N), \"none\" for none — whoever hands out work moves a task between epics. Applied before status: to close a task and put it under a closed epic, close it first in its own call" },
+      { name: "labels", type: "string", description: "The task's labels, comma-separated, replacing the set; empty string for none. The assignee labels its own task; whoever runs the team's board any" },
+      { name: "parent", type: "string", description: "The epic it is under (task-N), \"none\" for none — whoever runs the team's board moves a task between epics. Applied before status: to close a task and put it under a closed epic, close it first in its own call" },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const id = taskIdArg(args);
+      // The board applies a status move after the rest of the batch,
+      // whatever order the changes come in.
       const changes: TaskChange[] = [];
       const assignee = str(args, "assignee");
-      if (assignee !== undefined) changes.push({ kind: "assign", assignee: assignee === "pool" ? null : assignee });
+      if (assignee !== undefined) changes.push({ kind: "assign", assignee: assignee === POOL ? null : assignee });
       const priority = priorityArg(args);
       if (priority !== undefined) changes.push({ kind: "priority", to: priority });
       if (typeof args.title === "string") changes.push({ kind: "title", to: args.title });
@@ -670,21 +539,9 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       if (changes.length === 0) {
         throw new Error("nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent");
       }
-      const board = await boardOf(deps, who.workspace.id);
-      const before = visible(board, id, team);
-      const { task, board: after, saved, saveError } = settled(await deps.tasks.apply(who.workspace.id, id, changes, who.actor));
-      const changed = TASK_FIELDS.filter(
-        (field) => JSON.stringify(fieldOf(before, board, field)) !== JSON.stringify(fieldOf(task, after, field)),
-      );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        changed,
-        status: task.status,
-        assignee: task.assignee,
-        priority: task.priority,
-        saved,
-        ...(saved ? {} : { note: unsavedNote(saved, saveError).trim() }),
-      }, task);
+      const applied = await intend(deps, who, { kind: "change", id, changes });
+      const { task, changed } = touched(applied);
+      return changedAnswer(task, changed, savedFrom(applied), applied.storeRev);
     },
   };
 }
@@ -699,20 +556,10 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = teamFor(args, who);
       const id = taskIdArg(args);
-      const board = await boardOf(deps, who.workspace.id);
-      visible(board, id, team);
       const body = typeof args.body === "string" ? args.body : "";
-      const { task, saved, saveError } = settled(
-        await deps.tasks.apply(who.workspace.id, id, [{ kind: "comment", body }], who.actor),
-      );
-      return reply(deps, who.workspace.id, {
-        id: task.id,
-        n: task.comments[task.comments.length - 1]?.n ?? 0,
-        saved,
-        ...(saved ? {} : { note: unsavedNote(saved, saveError).trim() }),
-      }, task);
+      const applied = await intend(deps, who, { kind: "change", id, changes: [{ kind: "comment", body }] });
+      return commentedAnswer(touched(applied).task, savedFrom(applied), applied.storeRev);
     },
   };
 }

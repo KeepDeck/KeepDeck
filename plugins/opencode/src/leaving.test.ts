@@ -140,12 +140,14 @@ describe("leaving a conversation, and mail on the home screen", () => {
     dir = mkdtempSync(join(tmpdir(), "kd-leave-"));
     pending = [];
     holdBound = undefined;
-    arrived = {};
+    boundHeld = false;
+    askedWhileBoundHeld = undefined;
     deck = await startDeck((envelope) => {
       const type = envelope?.payload?.event?.type;
-      arrived[envelope?.type === "agent.status" ? type : envelope?.type] ??= Date.now();
+      if (type === "mail.ask") askedWhileBoundHeld ??= boundHeld;
       if (envelope?.type === "session.bound" && envelope?.payload?.sessionId === holdBound) {
-        return { status: 204, holdMs: BOUND_HOLD_MS };
+        boundHeld = true;
+        return { status: 204, holdMs: BOUND_HOLD_MS, onGiven: () => (boundHeld = false) };
       }
       if (type !== "mail.ask" && type !== "mail.ask.tool") return { status: 204 };
       const answer = pending.shift();
@@ -181,8 +183,10 @@ describe("leaving a conversation, and mail on the home screen", () => {
   const BOUND_HOLD_MS = 300;
   /** A binding whose post the deck holds open — the wire is busy with it. */
   let holdBound: string | undefined;
-  /** When each kind of envelope first arrived. */
-  let arrived: Record<string, number>;
+  /** Whether that binding's response is still being held. */
+  let boundHeld: boolean;
+  /** Whether it was, when the first ask for mail arrived. */
+  let askedWhileBoundHeld: boolean | undefined;
 
   const kinds = () =>
     deck.envelopes.map((e) => (e.type === "agent.status" ? e.payload?.event?.type : e.type));
@@ -350,7 +354,7 @@ describe("leaving a conversation, and mail on the home screen", () => {
   it("asks for the home screen's mail only once the new session's binding has gone out", async () => {
     await inA();
     await newSession();
-    arrived = {};
+    askedWhileBoundHeld = undefined;
     holdBound = "ses_c";
     duringCreate = async () => {
       await reporter.event(created("ses_c"));
@@ -360,9 +364,10 @@ describe("leaving a conversation, and mail on the home screen", () => {
     await ringUntil(() => calls.create > 0);
     await until(() => calls.prompts.length === 1);
     // The ask is not on the wire's queue: without waiting for it to drain,
-    // it would reach the deck while the binding is still in flight. Not a
-    // moment later — only once the binding's response was given.
-    expect(arrived["mail.ask"] - arrived["session.bound"]).toBeGreaterThanOrEqual(BOUND_HOLD_MS);
+    // it would reach the deck while the binding is still in flight. It
+    // arrives only once the binding's response was given — told by the
+    // deck itself, not by two clocks' arithmetic.
+    expect(askedWhileBoundHeld).toBe(false);
   });
 
   it("on the home screen, mail gets a session of its own — shown first, asked for after", async () => {

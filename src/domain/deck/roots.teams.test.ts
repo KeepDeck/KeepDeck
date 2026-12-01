@@ -32,7 +32,6 @@ const creating: Team = {
   name: "web",
   location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/pending", index: 2 } },
 };
-const rosterOnly: Team = { id: "team-3", name: "mail" };
 const onRoot: Team = {
   id: "team-4",
   name: "root",
@@ -42,7 +41,7 @@ const onRoot: Team = {
 const member = (teamId: string, own?: Pane["location"]): Pane => ({
   id: `pane-${teamId}`,
   agentType: "claude",
-  team: { teamId, role: "lead" },
+  team: { roleId: null, teamId, role: "lead" },
   ...(own && { location: own }),
 });
 
@@ -66,17 +65,6 @@ describe("panePlacement is the team's", () => {
     expect(skillRootsOf(ws({ teams: [creating], panes: [member("team-2")] }))).toEqual([]);
   });
 
-  it("a member of a roster-only team, and a pane on no team, run in the workspace root", () => {
-    // The transition's leftover: a team the mail minted by name holds no
-    // directory; its members answer as the root, like a pane on no team.
-    const workspace = ws({ teams: [rosterOnly] });
-    expect(panePlacement(workspace, member("team-3"))).toEqual({ kind: "root" });
-    expect(paneExecutionCwd(workspace, member("team-3"))).toBe("/repo");
-    expect(paneBranch(workspace, member("team-3"))).toBeUndefined();
-    expect(paneExecutionCwd(workspace, { id: "pane-9", agentType: "claude" })).toBe("/repo");
-    expect(paneExecutionCwd(ws(), member("team-404"))).toBe("/repo");
-    expect(paneBranch(workspace, { id: "pane-9", agentType: "claude", location: { kind: "remote", endpoint: "e" } })).toBeUndefined();
-  });
 
   it("paneWorktree names a team's directory apart from the root, and nothing for the root", () => {
     const workspace = ws({ teams: [owner, onRoot] });
@@ -85,7 +73,6 @@ describe("panePlacement is the team's", () => {
     expect(paneBranch(workspace, member("team-4"))).toBe("main");
     expect(paneWorktree(workspace, member("team-4"))).toBeNull();
     expect(paneWorktree(ws({ cwd: "/repo/" , teams: [onRoot] }), member("team-4"))).toBeNull();
-    expect(paneWorktree(workspace, { id: "pane-9", agentType: "claude" })).toBeNull();
   });
 });
 
@@ -110,6 +97,6 @@ describe("every placement question reads the team", () => {
   it("a remote member is refused a suspend by name, whatever its team is doing", () => {
     const remote = member("team-1", { kind: "remote", endpoint: "ws://vps" });
     expect(paneSuspendBlock(ws({ teams: [owner] }), remote, false)).toBe("remote");
-    expect(paneSuspendBlock(ws({ teams: [creating] }), { ...remote, team: { teamId: "team-2", role: "lead" } }, false)).toBe("remote");
+    expect(paneSuspendBlock(ws({ teams: [creating] }), { ...remote, team: { roleId: null, teamId: "team-2", role: "lead" } }, false)).toBe("remote");
   });
 });

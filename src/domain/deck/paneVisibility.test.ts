@@ -9,7 +9,11 @@ import {
 } from "./paneVisibility";
 
 const seed = (count: number): Pane[] =>
-  Array.from({ length: count }, (_, index) => ({ id: `pane-${index + 1}`, agentType: "claude" }));
+  Array.from({ length: count }, (_, index) => ({
+    id: `pane-${index + 1}`,
+    agentType: "claude",
+    team: { roleId: null, teamId: "team-1", role: `r${index + 1}` },
+  }));
 
 describe("hiddenBy", () => {
   it("names each reason a pane is off the grid, in a fixed order, and none for a pane on it", () => {

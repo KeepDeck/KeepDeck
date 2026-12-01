@@ -29,7 +29,8 @@ export type RowTeam =
 /** What the session journal says about teams, read once per journal change. */
 export interface TeamHistory {
   /** By agent session, the team of its latest binding anywhere — null when
-   * that binding was on no team. */
+   * that binding named none: a record from before every agent was on a
+   * team, which the journal still reads. */
   bySession: ReadonlyMap<string, string | null>;
   /** Per workspace SLOT and worktree branch, the teams bound on it over
    * time, oldest first. */

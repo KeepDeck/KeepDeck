@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace } from "../../domain/deck";
+import { seatOnRoot, type SeatedPane } from "../../domain/deck/teams/testSupport";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { createPaneIdentity } from "./paneIdentity";
 
-const ws = (panes: Workspace["panes"]): Workspace => ({
-  id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "web",
-  cwd: "/repo",
-  worktreeBaseDir: null,
-  panes,
-});
+const ws = (panes: SeatedPane[]): Workspace =>
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, panes });
 
 const agents = () => [
   { id: "claude", label: "Claude Code" },

@@ -1,4 +1,3 @@
-import type { TaskStatus } from "../tasks";
 import type { AgentType } from "../agents";
 
 /**
@@ -141,13 +140,11 @@ export interface TasksBoardSettings {
 }
 
 export interface TasksListSettings {
-  /** The folded status groups, in ladder order, each once. */
-  folded: readonly TaskStatus[];
+  /** The folded status groups, by the codes the board names them, each
+   * once — absent until the person folds one. Which of them are statuses,
+   * their order and the groups folded before any is chosen are the views'. */
+  folded?: readonly string[];
 }
-
-/** The groups a list folds until the person says otherwise: the parked
- * work and the closed — the ones that only grow and are not read first. */
-export const TASKS_FOLDED_DEFAULT: readonly TaskStatus[] = ["backlog", "done", "cancelled"];
 
 /** Every settings key. `keyof Settings` here, and the codec table is checked
  * against it, so the key set has exactly one home. */

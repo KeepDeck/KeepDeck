@@ -118,7 +118,7 @@ const readKimiStatus = (
   const event = decoded.event;
   switch (event.hook_event_name) {
     case "SessionStart":
-      // A conversation opened at the prompt, nothing running (API 81). Only
+      // A conversation opened at the prompt, nothing running. Only
       // two sources reach a hook, and both fire while idle (2.5.1, measured;
       // task-618, task-619): `resume` for `--session`/`-c` at launch,
       // `/reload`, a session picked in `/sessions` and a fork; `startup` for

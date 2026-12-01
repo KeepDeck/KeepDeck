@@ -2,6 +2,8 @@
 
 use keepdeck_fsm::{Next, Owed, Work};
 use std::future::Future;
+
+pub mod request;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -132,14 +134,16 @@ where
         F: Clone + PartialEq + Send + 'static,
         X: Effects<F, E>,
     {
-        let (mailbox, mut mail) = mpsc::unbounded_channel();
+        let (mailbox, mail) = mpsc::unbounded_channel();
         let (publish, state) = watch::channel(At { version: 0, value: initial });
         let events = Events(mailbox.downgrade());
+        let mut ends = Ends { mail, publish };
         tokio::spawn(async move {
+            let publish = &ends.publish;
             let mut started = Started::none();
             let owed = work(&publish.borrow().value);
             started.reconcile(owed, &mut effects, &events);
-            while let Some(mail) = mail.recv().await {
+            while let Some(mail) = ends.mail.recv().await {
                 let Some(event) = started.event_of(mail) else {
                     continue;
                 };
@@ -163,11 +167,11 @@ where
     }
 
     /// Send the machine an event. Needs no tokio runtime, so a plain
-    /// synchronous command can call it.
-    pub fn send(&self, event: E) {
-        // Fails only once the machine's task is gone, and then there is
-        // nobody to tell: whoever cares watches the state stream end.
-        let _ = self.mailbox.send(Mail::Event(event));
+    /// synchronous command can call it. False once the machine's task is
+    /// gone: the event reached nobody. Whoever only tells may ignore it;
+    /// [`request::Requester`] answers `NotSent` by it.
+    pub fn send(&self, event: E) -> bool {
+        self.mailbox.send(Mail::Event(event)).is_ok()
     }
 
     /// The stream of states: the latest one, then each change. It keeps only
@@ -187,6 +191,22 @@ where
     /// publish, and a one-thread runtime stops whole.
     pub fn state(&self) -> watch::Receiver<At<S>> {
         self.state.clone()
+    }
+}
+
+/// The machine's task's two ends: the mailbox it reads and the stream of
+/// states it publishes. However the task ends — its last handle dropped, or a
+/// panic — the mailbox closes BEFORE the stream does, so whoever sees the
+/// stream end finds every send refused: an event sent after the machine is
+/// gone reaches nobody and says so, never "sent, and not answered".
+struct Ends<S, E> {
+    mail: mpsc::UnboundedReceiver<Mail<E>>,
+    publish: watch::Sender<At<S>>,
+}
+
+impl<S, E> Drop for Ends<S, E> {
+    fn drop(&mut self) {
+        self.mail.close();
     }
 }
 
@@ -325,6 +345,33 @@ mod tests {
         let firing = mail.recv().await.expect("the timer fired");
         started.reconcile(work(&Wait::Left), &mut Nothing, &events);
         assert_eq!(started.event_of(firing), None);
+    }
+
+    /// An event left in the mailbox when the machine ends, which says — as
+    /// the mailbox drops it — whether the stream of states had ended first.
+    struct Witness {
+        states: watch::Receiver<At<()>>,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<bool>>>,
+    }
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            self.seen.lock().unwrap().push(self.states.has_changed().is_err());
+        }
+    }
+
+    /// Whoever sees the stream of states end must find the mailbox gone:
+    /// an event still in it is dropped while the stream stands.
+    #[test]
+    fn the_mailbox_is_gone_before_the_stream_of_states_ends() {
+        let seen = std::sync::Arc::default();
+        let (publish, mut states) = watch::channel(At { version: 0, value: () });
+        states.borrow_and_update();
+        let (mailbox, mail) = mpsc::unbounded_channel();
+        assert!(mailbox.send(Mail::Event(Witness { states, seen: std::sync::Arc::clone(&seen) })).is_ok());
+        drop(Ends { mail, publish });
+        assert!(mailbox.is_closed());
+        assert_eq!(*seen.lock().unwrap(), [false], "the stream of states ended over a live mailbox");
     }
 
     /// The machine's first timer is armed under 1, so its firing carries 1.

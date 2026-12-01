@@ -1,5 +1,5 @@
 import { useRestart } from "./useRestart";
-import type { RoleChoice } from "../../presentation/roleChoiceView";
+import type { StartFreshRoles } from "../../presentation/startFreshView";
 import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import {
@@ -98,9 +98,9 @@ export interface AgentPaneProps {
   /** The missing directory blocking revival, when the pane can't wake where it
    * was ([F7] restore reconcile). */
   blockedDir?: string | null;
-  /** The roles Start fresh asks for, when the pane's own cannot come along
-   * to the workspace folder's team; null when it can. */
-  startFreshRoles?: RoleChoice | null;
+  /** What Start fresh asks before the move: a role, when the pane's own
+   * cannot come along to the workspace folder's team; null when it can. */
+  startFreshRoles?: StartFreshRoles | null;
   /** Detach from the missing worktree and start fresh in the workspace cwd —
    * under `role` when the card asked for one. */
   onStartFresh?(role?: string): void;

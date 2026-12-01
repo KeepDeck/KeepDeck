@@ -39,7 +39,7 @@ function toPaneSnapshot(ws: Workspace, pane: Pane) {
     ...(worktree !== null && { cwd: worktree.cwd }),
     ...(branch !== undefined && { branch }),
     agentType: pane.agentType,
-    ...(pane.team !== undefined && { team: pane.team.teamId }),
+    team: pane.team.teamId,
   };
 }
 
@@ -48,13 +48,8 @@ function toPaneSnapshot(ws: Workspace, pane: Pane) {
  * heading for is the one it will have. */
 function toTeamSnapshot(team: Team): TeamSnapshot {
   const location = team.location;
-  const cwd = location?.kind === "attached" ? location.cwd : undefined;
-  const branch =
-    location?.kind === "attached"
-      ? location.branch
-      : location?.kind === "provisioning"
-        ? location.intent.branch
-        : undefined;
+  const cwd = location.kind === "attached" ? location.cwd : undefined;
+  const branch = location.kind === "attached" ? location.branch : location.intent.branch;
   return {
     id: team.id,
     name: team.name,

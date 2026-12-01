@@ -44,9 +44,10 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::write_atomic;
+use keepdeck_fs::{require_safe, write_atomic, UnsafeSegment};
 
-use crate::fs_claim::{claim, ClaimedRoot};
+use crate::fs_claim::{claim_within, ClaimedRoot, Refused};
+use keepdeck_lifecycle::domain::single::ORDINARY_PATIENCE;
 use super::token::{self, mint_token};
 
 /// Caps mirrored from the TS domain (its `model.ts` owns the canonical
@@ -152,6 +153,13 @@ impl StoreError {
     }
 }
 
+/// A path segment the shared wall refused, said as the store says it.
+impl From<UnsafeSegment> for StoreError {
+    fn from(refused: UnsafeSegment) -> Self {
+        StoreError::new(refused.to_string())
+    }
+}
+
 type StoreResult<T> = Result<T, StoreError>;
 
 /// The store's lifecycle half: claimed-or-not. Data mutations live on the
@@ -177,14 +185,14 @@ impl Default for ArtifactsStore {
 
 impl ArtifactsStore {
     /// Enable: claim the root (idempotent — enabling while enabled IS the
-    /// state asked for). Contention surfaces the refusal text verbatim so
-    /// the toggle can report WHY.
-    pub fn enable(&self, root: &Path, gate: Gate) -> Result<(), String> {
+    /// state asked for). A refusal is the claim's code, so the toggle can
+    /// say WHY.
+    pub fn enable(&self, root: &Path, gate: Gate) -> Result<(), Refused> {
         let mut enabled = self.enabled.lock().expect("artifacts store poisoned");
         if enabled.is_some() {
             return Ok(());
         }
-        let claimed = claim(root, "artifact store")?;
+        let claimed = claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| refusal.refused(root))?;
         *enabled = Some(Enabled {
             _root: claimed,
             data: Mutex::new(()),
@@ -505,7 +513,10 @@ impl ArtifactsStore {
             Err(e) => return Err(StoreError::new(format!("reading the artifact store for {workspace_id} failed: {e}"))),
             Ok(_) => {}
         }
-        let _claimed = claim(root, "artifact store").map_err(StoreError::new)?;
+        // The lifecycle's door answers text, for its log: the claim's code
+        // as it is.
+        let _claimed =
+            claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| StoreError::new(format!("{:?}", refusal.refused(root))))?;
         remove_workspace(root, workspace_id)
     }
 }
@@ -669,18 +680,6 @@ fn artifact_dir(root: &Path, workspace_id: &str, slug: &str) -> PathBuf {
     workspaces_root(root).join(workspace_id).join(slug)
 }
 
-/// One path-segment safety check, judged by the ONE shared wall
-/// (`fs_names`) — the skills library's rule as a CALL now, not the copy
-/// this used to be. Workspace ids arrive from the deck model, so the
-/// permissive segment rule fits them.
-fn require_safe(segment: &str, what: &str) -> StoreResult<()> {
-    if crate::fs_names::is_safe_segment(segment) {
-        Ok(())
-    } else {
-        Err(StoreError::new(format!("unsafe {what}: {segment:?}")))
-    }
-}
-
 /// The SLUG wall — the grammar `^[a-z0-9-]{1,64}$`, and its one home.
 /// Stricter than [`require_safe`] on purpose: a slug is agent-facing
 /// vocabulary (mail names artifacts by it) AND a directory name, safe on
@@ -710,11 +709,11 @@ fn validate_title(title: &str) -> StoreResult<&str> {
 }
 
 /// Subdirectories of `dir`, name-sorted; a missing dir is just empty
-/// (NotFound = absence, the shared `fs_names` listing). The wrapper
+/// (NotFound = absence, the shared `keepdeck_fs` listing). The wrapper
 /// keeps the store's error TYPE; the traversal of the dir is the one
 /// shared home.
 fn sorted_dirs(dir: &Path) -> StoreResult<Vec<PathBuf>> {
-    crate::fs_names::sorted_dirs(dir)
+    keepdeck_fs::sorted_dirs(dir)
         .map_err(|e| StoreError::new(format!("reading {dir:?} failed: {e}")))
 }
 

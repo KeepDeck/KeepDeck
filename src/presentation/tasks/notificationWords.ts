@@ -5,7 +5,10 @@
  * place; the producer (app/tasks/producers) only delivers them.
  */
 import type { NotificationSeverity } from "../../domain/notifications";
-import { isOpen, type Task, type TaskStatus } from "../../domain/tasks";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { refusalWords } from "./refusalWords";
 
 export interface TaskNotificationWords {
   title: string;
@@ -17,7 +20,7 @@ export interface TaskNotificationWords {
  * so the center says it is not one to take. `by` is the role, or null for
  * an agent with none. */
 export function createdWords(
-  task: Pick<Task, "id" | "title" | "status">,
+  task: Pick<TaskHead, "id" | "title" | "status">,
   by: string | null,
   team: string,
   /** The task this one is a copy of, when it is one. */
@@ -35,7 +38,7 @@ export function createdWords(
 /** A task an agent handed from one team to another — the board it is on
  * now is `to`'s, in its pool. */
 export function transferredWords(
-  task: Pick<Task, "id" | "title">,
+  task: Pick<TaskHead, "id" | "title">,
   by: string | null,
   from: string,
   to: string,
@@ -47,26 +50,41 @@ export function transferredWords(
   };
 }
 
-/** A task's move, from `from` to where it stands now. */
-export function movedWords(
-  task: Pick<Task, "id" | "title" | "status" | "assignee">,
+/** A change withdrawn after its caller heard it taken: the board read
+ * itself again, and the change no longer passed — what it was about, and
+ * why. */
+export function withdrawnWords(notice: Pick<Notice, "tasks" | "refusal">): TaskNotificationWords {
+  const about = notice.tasks.length === 0 ? "the board" : notice.tasks.join(", ");
+  return {
+    title: `A change to ${about} was withdrawn`,
+    body: refusalWords(notice.refusal),
+    severity: "warning",
+  };
+}
+
+/** A task's move, from `from` to where it stands now, on a board whose
+ * open statuses are `open`. */
+export function movedWordsIn(
+  task: Pick<TaskHead, "id" | "title" | "status" | "assignee">,
   from: TaskStatus,
   team: string,
+  open: readonly TaskStatus[],
 ): TaskNotificationWords {
   return {
-    title: moveTitle(task.id, from, task.status),
+    title: moveTitle(task.id, from, task.status, open.includes(from)),
     body: `${task.title} · ${task.assignee ?? "unassigned"} · ${team}`,
     severity: task.status === "blocked" ? "warning" : "info",
   };
 }
 
-function moveTitle(id: string, from: TaskStatus, to: TaskStatus): string {
+/** The title of a move to `to` from `from`, which was `wasOpen` or not. */
+function moveTitle(id: string, from: TaskStatus, to: TaskStatus, wasOpen: boolean): string {
   switch (to) {
     case "backlog":
-      return isOpen(from) ? `${id} moved to the backlog` : `${id} reopened into the backlog`;
+      return wasOpen ? `${id} moved to the backlog` : `${id} reopened into the backlog`;
     case "todo":
       // Reopened only what was closed; work sent back is back in the queue.
-      if (!isOpen(from)) return `${id} reopened`;
+      if (!wasOpen) return `${id} reopened`;
       return from === "backlog" ? `${id} is ready to start` : `${id} is back in the queue`;
     case "in-progress":
       // From the ladder's start — waiting, or parked — it started; from

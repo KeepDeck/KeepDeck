@@ -42,20 +42,27 @@ import {
 import type { Team } from "./teams";
 import { createWorkspaceInstance } from "../workspaceInstance";
 
+/** The workspace's root team: where its agents run in its own folder. */
+const rootOf = (wsId: string): Team => ({ id: `team-${wsId}`, name: wsId, location: { kind: "attached", cwd: "/tmp" } });
+/** A seat on workspace `wsId`'s root team, addressed by the pane's own id —
+ * every agent is on a team. */
+const seat = (paneId: string, wsId = "a") => ({ teamId: `team-${wsId}`, role: paneId, roleId: null });
+
 const ws = (id: string, paneNums: number[]): Workspace => ({
   id,
   instance: createWorkspaceInstance(),
   name: id,
   cwd: "/tmp",
   worktreeBaseDir: null,
-  panes: paneNums.map((n) => ({ id: `${id}-p${n}`, agentType: "claude" })),
+  teams: [rootOf(id)],
+  panes: paneNums.map((n) => ({ id: `${id}-p${n}`, agentType: "claude", team: seat(`${id}-p${n}`, id) })),
 });
 
 describe("addAgentPane", () => {
   it("appends a pane (with its membership) to the target only", () => {
-    const pane: Pane = { id: "a-p2", agentType: "claude", team: { teamId: "team-1", role: "lead" } };
+    const pane: Pane = { id: "a-p2", agentType: "claude", team: seat("a-p2") };
     const after = addAgentPane([ws("a", [1]), ws("b", [])], "a", pane);
-    expect(after[0].panes).toEqual([{ id: "a-p1", agentType: "claude" }, pane]);
+    expect(after[0].panes).toEqual([{ id: "a-p1", agentType: "claude", team: seat("a-p1") }, pane]);
     expect(after[1].panes).toHaveLength(0); // b untouched
   });
 
@@ -66,7 +73,7 @@ describe("addAgentPane", () => {
       "a",
       Array.from({ length: MAX_PANES }, (_, i) => i + 1),
     );
-    const after = addAgentPane([full], "a", { id: "overflow", agentType: "claude" });
+    const after = addAgentPane([full], "a", { id: "overflow", agentType: "claude", team: seat("overflow") });
     expect(after[0].panes).toHaveLength(MAX_PANES + 1);
   });
 });
@@ -124,8 +131,12 @@ describe("updateWorkspace", () => {
     return result.workspaces;
   };
   const refused = (result: WorkspaceUpdateResult) => (result.ok ? null : result.refusal);
-  const empty = (id: string) => ws(id, []);
-  const withTeam = (id: string): Workspace => ({ ...empty(id), teams: [{ id: "team-1", name: "api" }] });
+  /** A workspace nothing has run in yet: no agent, so no team either. */
+  const empty = (id: string): Workspace => {
+    const { teams: _none, ...bare } = ws(id, []);
+    return bare;
+  };
+  const withTeam = (id: string): Workspace => ({ ...empty(id), teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/tmp" } }] });
 
   it("an empty name reverts to the auto name from the workspace's folder, not its id", () => {
     const target = { ...ws("ws-a1b2c3d4", [1]), cwd: "/repo/site" };
@@ -160,17 +171,17 @@ describe("updateWorkspace", () => {
     expect(ok(updateWorkspace([a], a, { cwd: " /moved " }))[0].cwd).toBe("/moved");
   });
 
-  it("refuses to move the working directory under a team, or under a pane on no team", () => {
+  it("refuses to move the working directory under a team, with its agents or without them", () => {
     const teamed = withTeam("a");
     expect(refused(updateWorkspace([teamed], teamed, { cwd: "/elsewhere" }))).toEqual({
       kind: "cwd-not-empty",
       teams: 1,
       panes: 0,
     });
-    const legacy = ws("b", [1]);
-    expect(refused(updateWorkspace([legacy], legacy, { cwd: "/elsewhere" }))).toEqual({
+    const working = ws("b", [1]);
+    expect(refused(updateWorkspace([working], working, { cwd: "/elsewhere" }))).toEqual({
       kind: "cwd-not-empty",
-      teams: 0,
+      teams: 1,
       panes: 1,
     });
   });
@@ -223,7 +234,7 @@ describe("updateWorkspace", () => {
   it("cwdLocked: what holds the directory, or null when nothing does", () => {
     expect(cwdLocked(empty("a"))).toBeNull();
     expect(cwdLocked(withTeam("a"))).toEqual({ teams: 1, panes: 0 });
-    expect(cwdLocked(ws("a", [1, 2]))).toEqual({ teams: 0, panes: 2 });
+    expect(cwdLocked(ws("a", [1, 2]))).toEqual({ teams: 1, panes: 2 });
   });
 });
 
@@ -317,11 +328,11 @@ describe("archive, settle, restore", () => {
     const before: Workspace = {
       ...ws("a", []),
       panes: [
-        { id: "running", agentType: "claude" },
-        { id: "parked", agentType: "claude", idle: { reason: "parked" } },
-        { id: "rising", agentType: "claude", idle: { reason: "waking", origin: "manual", from: { reason: "parked" } } },
-        { id: "mine", agentType: "claude", idle: { reason: "suspended", at: EARLIER } },
-        { id: "remote", agentType: "codex", location: { kind: "remote", endpoint: "ws://vps" } },
+        { id: "running", agentType: "claude", team: seat("running") },
+        { id: "parked", agentType: "claude", team: seat("parked"), idle: { reason: "parked" } },
+        { id: "rising", agentType: "claude", team: seat("rising"), idle: { reason: "waking", origin: "manual", from: { reason: "parked" } } },
+        { id: "mine", agentType: "claude", team: seat("mine"), idle: { reason: "suspended", at: EARLIER } },
+        { id: "remote", agentType: "codex", team: seat("remote"), location: { kind: "remote", endpoint: "ws://vps" } },
       ],
     };
     // Which agents an archive stops is the lifecycle machine's to say: here
@@ -384,18 +395,19 @@ describe("renamePane", () => {
       "Build",
     );
     expect(after[0].panes).toEqual([
-      { id: "a-p1", agentType: "claude" },
-      { id: "a-p2", agentType: "claude", name: "Build" },
+      { id: "a-p1", agentType: "claude", team: seat("a-p1") },
+      { id: "a-p2", agentType: "claude", team: seat("a-p2"), name: "Build" },
     ]);
-    expect(after[1].panes).toEqual([{ id: "b-p1", agentType: "claude" }]); // b untouched
+    expect(after[1].panes).toEqual([{ id: "b-p1", agentType: "claude", team: seat("b-p1", "b") }]); // b untouched
   });
 
   it("clears the name (reverts to auto) on an empty/whitespace name", () => {
     const named = renamePane([ws("a", [1])], "a", "a-p1", "X");
-    expect(named[0].panes[0]).toEqual({ id: "a-p1", agentType: "claude", name: "X" });
+    expect(named[0].panes[0]).toEqual({ id: "a-p1", agentType: "claude", team: seat("a-p1"), name: "X" });
     expect(renamePane(named, "a", "a-p1", "   ")[0].panes[0]).toEqual({
       id: "a-p1",
       agentType: "claude",
+      team: seat("a-p1"),
     });
   });
 });
@@ -418,8 +430,8 @@ describe("findWorkspace / findWorkspaceOfPane", () => {
 describe("setPaneAutoTitle", () => {
   it("sets the (trimmed) auto title in the target pane only", () => {
     const after = setPaneAutoTitle([ws("a", [1, 2])], "a", "a-p1", "  ~/proj  ");
-    expect(after[0].panes[0]).toEqual({ id: "a-p1", agentType: "claude", autoTitle: "~/proj" });
-    expect(after[0].panes[1]).toEqual({ id: "a-p2", agentType: "claude" });
+    expect(after[0].panes[0]).toEqual({ id: "a-p1", agentType: "claude", team: seat("a-p1"), autoTitle: "~/proj" });
+    expect(after[0].panes[1]).toEqual({ id: "a-p2", agentType: "claude", team: seat("a-p2") });
   });
 
   it("clears the auto title when empty", () => {
@@ -427,6 +439,7 @@ describe("setPaneAutoTitle", () => {
     expect(setPaneAutoTitle(set, "a", "a-p1", "")[0].panes[0]).toEqual({
       id: "a-p1",
       agentType: "claude",
+      team: seat("a-p1"),
     });
   });
 
@@ -452,13 +465,13 @@ const creatingTeam = (id: string, path: string): Team => ({
   name: id,
   location: { kind: "provisioning", intent: { repo: "/repo", path, index: 1 } },
 });
-const memberOf = (id: string, teamId: string): Pane => ({ id, agentType: "claude", team: { teamId, role: "lead" } });
+const memberOf = (id: string, teamId: string): Pane => ({ id, agentType: "claude", team: { teamId, role: "lead", roleId: null } });
 
 describe("paneExecutionCwd", () => {
-  it("uses the team's directory when the pane is on one, otherwise the workspace cwd", () => {
-    const workspace: Workspace = { ...ws("a", [1]), teams: [teamAt("team-1", "/wt/one")] };
+  it("is the directory of the pane's team — the workspace's own folder for its root team", () => {
+    const workspace: Workspace = { ...ws("a", [1]), teams: [rootOf("a"), teamAt("team-1", "/wt/one")] };
     expect(paneExecutionCwd(workspace, memberOf("a-p1", "team-1"))).toBe("/wt/one");
-    expect(paneExecutionCwd(workspace, { id: "a-p1", agentType: "claude" })).toBe("/tmp");
+    expect(paneExecutionCwd(workspace, { id: "a-p1", agentType: "claude", team: seat("a-p1") })).toBe("/tmp");
   });
 
   it("returns null while the team's create is still out", () => {
@@ -472,10 +485,10 @@ describe("gitWatchPaths", () => {
     const deck: Workspace[] = [
       {
         ...ws("a", []),
-        teams: [teamAt("team-1", "/wt/one", "kd/a/1")],
+        teams: [rootOf("a"), teamAt("team-1", "/wt/one", "kd/a/1")],
         panes: [
           memberOf("a-p1", "team-1"),
-          { id: "a-p2", agentType: "claude" }, // runs in the workspace folder
+          { id: "a-p2", agentType: "claude", team: seat("a-p2") }, // on the root team, in the workspace folder
         ],
       },
       {
@@ -618,10 +631,10 @@ describe("requestPanesWake — a team's cohort asked back, one change", () => {
       ...ws("a", []),
       ...(archived && { archived: { at: AT, phase: "archived" as const } }),
       panes: [
-        { id: "a-p1", agentType: "claude", idle: { reason: "parked" } },
-        { id: "a-p2", agentType: "claude", idle: { reason: "suspended", at: AT } },
-        { id: "a-p3", agentType: "claude" },
-        { id: "a-p4", agentType: "claude", idle: { reason: "suspended", at: AT } },
+        { id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } },
+        { id: "a-p2", agentType: "claude", team: seat("a-p2"), idle: { reason: "suspended", at: AT } },
+        { id: "a-p3", agentType: "claude", team: seat("a-p3") },
+        { id: "a-p4", agentType: "claude", team: seat("a-p4"), idle: { reason: "suspended", at: AT } },
       ],
     },
   ];
@@ -647,7 +660,7 @@ describe("requestPanesWake — a team's cohort asked back, one change", () => {
 describe("suspendPane", () => {
   const AT = "2026-07-25T10:00:00.000Z";
   const withPanes = (panes: Pane[]): Workspace[] => [
-    { ...ws("a", []), panes },
+    { ...ws("a", []), teams: [rootOf("a"), teamAt("team-1", "/wt/one")], panes },
     ws("b", [1]),
   ];
 
@@ -656,10 +669,10 @@ describe("suspendPane", () => {
       {
         id: "a-p1",
         agentType: "claude",
-        team: { teamId: "team-1", role: "lead" },
+        team: { teamId: "team-1", role: "lead", roleId: null },
         session: { id: "s1", boundAt: "2026-07-25T09:00:00.000Z" },
       },
-      { id: "a-p2", agentType: "claude" },
+      { id: "a-p2", agentType: "claude", team: seat("a-p2") },
     ]);
     const after = suspendPane(start, "a", "a-p1", AT);
     // The membership (the pane's directory is its team's) and the resume key
@@ -667,28 +680,28 @@ describe("suspendPane", () => {
     expect(after[0].panes[0]).toEqual({
       id: "a-p1",
       agentType: "claude",
-      team: { teamId: "team-1", role: "lead" },
+      team: { teamId: "team-1", role: "lead", roleId: null },
       session: { id: "s1", boundAt: "2026-07-25T09:00:00.000Z" },
       idle: { reason: "suspended", at: AT },
     });
-    expect(after[0].panes[1]).toEqual({ id: "a-p2", agentType: "claude" });
+    expect(after[0].panes[1]).toEqual({ id: "a-p2", agentType: "claude", team: seat("a-p2") });
     expect(after[1]).toBe(start[1]); // the other workspace keeps its identity
   });
 
   it("is a no-op (same ref) for an unknown pane or workspace", () => {
-    const start = withPanes([{ id: "a-p1", agentType: "claude" }]);
+    const start = withPanes([{ id: "a-p1", agentType: "claude", team: seat("a-p1") }]);
     expect(suspendPane(start, "a", "nope", AT)).toBe(start);
     expect(suspendPane(start, "nope", "a-p1", AT)).toBe(start);
   });
 
   it("is a no-op for a pane that is already STAYING down", () => {
     const suspended = withPanes([
-      { id: "a-p1", agentType: "claude", idle: { reason: "suspended", at: AT } },
+      { id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } },
     ]);
     expect(suspendPane(suspended, "a", "a-p1", "2026-07-25T11:00:00.000Z")).toBe(
       suspended,
     );
-    const parked = withPanes([{ id: "a-p1", agentType: "claude", idle: { reason: "parked" } }]);
+    const parked = withPanes([{ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }]);
     expect(suspendPane(parked, "a", "a-p1", AT)).toBe(parked);
   });
 
@@ -696,7 +709,7 @@ describe("suspendPane", () => {
     // Panes in a workspace the user isn't looking at stay `waking` until it is
     // activated, so refusing every idle pane made those agents unparkable.
     const rising = withPanes([
-      { id: "a-p1", agentType: "claude", idle: { reason: "waking", origin: "restore" } },
+      { id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "waking", origin: "restore" } },
     ]);
     expect(suspendPane(rising, "a", "a-p1", AT)[0].panes[0].idle).toEqual({
       reason: "suspended",
@@ -728,7 +741,7 @@ describe("suspendPane", () => {
     // The sweep can be out on a probe when the user stops the pane; clearing
     // then would spawn the process they just stopped.
     const rising = withPanes([
-      { id: "a-p1", agentType: "claude", idle: { reason: "waking", origin: "manual" } },
+      { id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "waking", origin: "manual" } },
     ]);
     const stopped = suspendPane(rising, "a", "a-p1", AT);
     expect(clearPaneIdle(stopped, "a", "a-p1")).toBe(stopped);
@@ -738,7 +751,7 @@ describe("suspendPane", () => {
     // The action is exported through the deck barrel, so a future "suspend
     // every agent here" must not park the panes the predicate protects.
     const remote = withPanes([
-      { id: "a-p1", agentType: "claude", location: { kind: "remote", endpoint: "ws://vps:4500" } },
+      { id: "a-p1", agentType: "claude", team: seat("a-p1"), location: { kind: "remote", endpoint: "ws://vps:4500" } },
     ]);
     expect(suspendPane(remote, "a", "a-p1", AT)).toBe(remote);
   });
@@ -750,7 +763,7 @@ describe("requestPaneWake", () => {
 
   it("hands a suspended pane back to the sweep, marked as the user's doing", () => {
     const after = requestPaneWake(
-      withPane({ id: "a-p1", agentType: "claude", idle: { reason: "suspended", at: AT } }),
+      withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } }),
       "a",
       "a-p1",
     );
@@ -769,7 +782,7 @@ describe("requestPaneWake", () => {
 
   it("does the same for a pane parked by the launch policy", () => {
     const after = requestPaneWake(
-      withPane({ id: "a-p1", agentType: "claude", idle: { reason: "parked" } }),
+      withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }),
       "a",
       "a-p1",
     );
@@ -791,6 +804,7 @@ describe("requestPaneWake", () => {
     const restored = withPane({
       id: "a-p1",
       agentType: "claude",
+      team: seat("a-p1"),
       idle: { reason: "waking", origin: "restore" },
     });
     expect(requestPaneWake(restored, "a", "a-p1")[0].panes[0].idle).toEqual({
@@ -800,10 +814,10 @@ describe("requestPaneWake", () => {
   });
 
   it("is a no-op (same ref) for a live pane, one already asked for, or an unknown id", () => {
-    const live = withPane({ id: "a-p1", agentType: "claude" });
+    const live = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1") });
     expect(requestPaneWake(live, "a", "a-p1")).toBe(live);
     // A second click while the sweep is still working must not re-mark it.
-    const asked = withPane({ id: "a-p1", agentType: "claude", idle: { reason: "waking", origin: "manual" } });
+    const asked = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "waking", origin: "manual" } });
     expect(requestPaneWake(asked, "a", "a-p1")).toBe(asked);
     expect(requestPaneWake(asked, "a", "nope")).toBe(asked);
     expect(requestPaneWake(asked, "nope", "a-p1")).toBe(asked);
@@ -818,6 +832,7 @@ describe("parkPane", () => {
     const before = withPane({
       id: "pane-1",
       agentType: "claude",
+      team: seat("pane-1"),
       idle: { reason: "waking", origin: "restore" },
     });
     expect(parkPane(before, "a", "pane-1")[0].panes[0].idle).toEqual({
@@ -831,13 +846,14 @@ describe("parkPane", () => {
     const before = withPane({
       id: "pane-1",
       agentType: "claude",
+      team: seat("pane-1"),
       idle: { reason: "waking", origin: "manual" },
     });
     expect(parkPane(before, "a", "pane-1")).toBe(before);
   });
 
   it("does not touch a RUNNING pane — a preference must not kill a live agent", () => {
-    const before = withPane({ id: "pane-1", agentType: "claude" });
+    const before = withPane({ id: "pane-1", agentType: "claude", team: seat("pane-1") });
     expect(parkPane(before, "a", "pane-1")).toBe(before);
   });
 
@@ -845,13 +861,14 @@ describe("parkPane", () => {
     const before = withPane({
       id: "pane-1",
       agentType: "claude",
+      team: seat("pane-1"),
       idle: { reason: "suspended", at: AT },
     });
     expect(parkPane(before, "a", "pane-1")).toBe(before);
   });
 
   it("returns the same array for an unknown pane", () => {
-    const before = withPane({ id: "pane-1", agentType: "claude" });
+    const before = withPane({ id: "pane-1", agentType: "claude", team: seat("pane-1") });
     expect(parkPane(before, "a", "pane-9")).toBe(before);
   });
 });
@@ -864,7 +881,7 @@ describe("failPaneWake", () => {
     // The lifecycle machine cleared its flag for the resume this wake served;
     // a marker written here would be the deck's alone, and the next Resume
     // would be refused (task-917). The machine's Suspend puts it back.
-    const suspended = withPane({ id: "a-p1", agentType: "claude", idle: { reason: "suspended", at: AT } });
+    const suspended = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } });
     const waking = requestPaneWake(suspended, "a", "a-p1");
     expect(failPaneWake(waking, "a", "a-p1")).toBe(waking);
   });
@@ -873,7 +890,7 @@ describe("failPaneWake", () => {
     // What the machine's Suspend writes for a pane rising from a suspension:
     // the card reads as it did before the failed attempt — restamping it
     // "just now" would misdate a suspend the user made hours ago.
-    const suspended = withPane({ id: "a-p1", agentType: "claude", idle: { reason: "suspended", at: AT } });
+    const suspended = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } });
     const waking = requestPaneWake(suspended, "a", "a-p1");
     expect(suspendPane(waking, "a", "a-p1", "2026-07-25T11:30:00.000Z")[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
@@ -883,7 +900,7 @@ describe("failPaneWake", () => {
     // forge a decision the user never made and make it survive restarts, so
     // turning the launch policy off could never bring this pane back.
     const waking = requestPaneWake(
-      withPane({ id: "a-p1", agentType: "claude", idle: { reason: "parked" } }),
+      withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }),
       "a",
       "a-p1",
     );
@@ -896,7 +913,7 @@ describe("failPaneWake", () => {
     // Restored → "Look again" upgrades it to a manual wake with no stamp;
     // a failure leaves it stopped and waiting, not falsely suspended.
     const upgraded = requestPaneWake(
-      withPane({ id: "a-p1", agentType: "claude", idle: { reason: "waking", origin: "restore" } }),
+      withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "waking", origin: "restore" } }),
       "a",
       "a-p1",
     );
@@ -910,7 +927,7 @@ describe("failPaneWake", () => {
     // probing: the agent never came back up, so it has been down since the
     // first suspension, and that is the date its card keeps.
     const LATER = "2026-07-25T11:30:00.000Z";
-    const suspended = withPane({ id: "a-p1", agentType: "claude", idle: { reason: "suspended", at: AT } });
+    const suspended = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } });
     const rising = requestPaneWake(suspended, "a", "a-p1");
     expect(suspendPane(rising, "a", "a-p1", LATER)[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
@@ -919,16 +936,17 @@ describe("failPaneWake", () => {
     const booting = withPane({
       id: "a-p1",
       agentType: "claude",
+      team: seat("a-p1"),
       idle: { reason: "waking", origin: "restore" },
     });
     expect(failPaneWake(booting, "a", "a-p1")).toBe(booting);
   });
 
   it("is a no-op (same ref) for a live pane or an unknown id", () => {
-    const live = withPane({ id: "a-p1", agentType: "claude" });
+    const live = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1") });
     expect(failPaneWake(live, "a", "a-p1")).toBe(live);
     expect(failPaneWake(live, "a", "nope")).toBe(live);
-    const suspended = withPane({ id: "a-p1", agentType: "claude", idle: { reason: "suspended", at: AT } });
+    const suspended = withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } });
     expect(failPaneWake(suspended, "a", "a-p1")).toBe(suspended);
   });
 });

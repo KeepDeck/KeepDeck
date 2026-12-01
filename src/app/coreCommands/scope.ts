@@ -60,13 +60,15 @@ export function libraryScopeOf(
 }
 
 /** Who a library write is from, as the store's gate reads it: the agent's
- * pane, its team and workspace as the deck holds them — or null for a host
- * or plugin caller, which writes as the person. */
+ * pane, its team and workspace as the deck holds them — or null for a
+ * plugin caller, which writes as the person. */
 export function libraryWriterOf(source: CommandSource, deck: () => CommandDeck): WriteSource | null {
   if (source.kind !== "external") return null;
   const paneId = source.pane.id;
   const ws = findWorkspaceOfPane(deck().workspaces, paneId);
   const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-  const team = ws && pane ? teamOfPane(ws, pane) : undefined;
-  return { workspace: ws?.id ?? source.pane.workspaceId, team: team?.id ?? null, pane: paneId };
+  // A pane the deck no longer holds writes with its workspace alone, which
+  // the store's gate still reads.
+  const team = ws && pane ? teamOfPane(ws, pane).id : null;
+  return { workspace: ws?.id ?? source.pane.workspaceId, team, pane: paneId };
 }

@@ -135,7 +135,7 @@ pub fn cwd_arm(
     if !crate::plugin_workspaces::is_plugin_id(&plugin_id) {
         return Err(format!("unsafe plugin id: {plugin_id:?}"));
     }
-    if !crate::fs_names::is_safe_segment(&ws_id) {
+    if !keepdeck_fs::is_safe_segment(&ws_id) {
         return Err(format!("unsafe workspace id: {ws_id:?}"));
     }
     let home = home()?;

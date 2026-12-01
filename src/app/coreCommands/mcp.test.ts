@@ -1,6 +1,6 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
 import {
-  HOST,
+  PERSON,
   resetCoreCommandTestState,
   setup,
   twoWorkspaces,
@@ -43,7 +43,7 @@ async function projectMcpTools(registry: CommandRegistry): Promise<Map<string, u
   const reply = await handleMcpLine(
     {
       list: () => registry.list(),
-      bind: () => ({ execute: (id, args) => registry.execute(id, args, HOST) }),
+      bind: () => ({ execute: (id, args) => registry.execute(id, args, PERSON) }),
     },
     () => ({ name: "KeepDeck", version: "test" }),
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
@@ -95,7 +95,7 @@ describe("mcp.list and mcp.read", () => {
       row({ name: "broken", verdict: { kind: "malformed", reason: "unknown field \"x\"" } }),
     ]);
 
-    const result = await registry.execute("mcp.list", { scope: "global" }, HOST);
+    const result = await registry.execute("mcp.list", { scope: "global" }, PERSON);
 
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -149,7 +149,7 @@ describe("mcp.create and mcp.update", () => {
     const result = await registry.execute(
       "mcp.create",
       { scope: "global", name: "github", spec: JSON.stringify(github) },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -171,7 +171,7 @@ describe("mcp.create and mcp.update", () => {
         name: "github",
         spec: '{"transport":"stdio","command":"npx","startup_timeout_sec":"30"}',
       },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(false);
@@ -186,7 +186,7 @@ describe("mcp.create and mcp.update", () => {
     const result = await registry.execute(
       "mcp.update",
       { scope: "global", name: "github", spec: JSON.stringify(github) },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(false);
@@ -206,7 +206,7 @@ describe("an agent's MCP library write names its writer", () => {
 
     await registry.execute("mcp.create", { scope: "global", name: "github", spec: JSON.stringify(github) }, paneIn("ws-1"));
     await registry.execute("mcp.delete", { scope: "global", name: "github" }, paneIn("ws-1"));
-    await registry.execute("mcp.delete", { scope: "global", name: "github" }, HOST);
+    await registry.execute("mcp.delete", { scope: "global", name: "github" }, PERSON);
 
     const writer = expect.objectContaining({ workspace: "ws-1", pane: "p1" });
     expect(mcpLibrary.create).toHaveBeenCalledWith({ kind: "global" }, { name: "github", body: github }, writer);
@@ -222,7 +222,7 @@ describe("mcp.rename and mcp.delete", () => {
     const result = await registry.execute(
       "mcp.rename",
       { scope: "global", from: "github", to: "gh" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);
@@ -236,7 +236,7 @@ describe("mcp.rename and mcp.delete", () => {
     const result = await registry.execute(
       "mcp.delete",
       { scope: "workspace", name: "github" },
-      HOST,
+      PERSON,
     );
 
     expect(result.ok).toBe(true);

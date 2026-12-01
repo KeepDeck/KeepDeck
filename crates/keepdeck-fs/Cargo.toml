@@ -1,0 +1,8 @@
+[package]
+name = "keepdeck-fs"
+version = "0.1.0"
+edition = "2021"
+description = "The filesystem rules KeepDeck's features share: the path-segment wall, the sorted listing and the sweep of directories, and the durable atomic write."
+
+[dev-dependencies]
+tempfile = "3"

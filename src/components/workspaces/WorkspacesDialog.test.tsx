@@ -142,7 +142,7 @@ describe("WorkspacesDialog", () => {
   });
 
   it("keeps the folder of a workspace that has teams, and says why", () => {
-    render({ workspaces: [ws("ws-1", "Web", { teams: [{ id: "t1", name: "api" }] }), DECK[1]] });
+    render({ workspaces: [ws("ws-1", "Web", { teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] }), DECK[1]] });
     expect(document.querySelector("[aria-label=\"Choose the workspace's working directory\"]")).toBeNull();
     expect(document.body.textContent).toContain("Can be changed only while the workspace has no teams and no agents.");
   });

@@ -16,7 +16,7 @@ export interface PluginStorage {
 }
 
 /**
- * A private directory for this plugin and one workspace (API 71), outside
+ * A private directory for this plugin and one workspace, outside
  * every repository, so nothing in it needs a git exclude. Made on the first
  * `dir()` call, never at activation; the plugin may write inside it through
  * `services.fsWrite` without declaring a write capability, and nowhere else

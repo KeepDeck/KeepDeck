@@ -59,7 +59,7 @@ function isArgs(launch: ForkLaunch | ResumeLaunch): launch is readonly string[] 
 }
 
 /**
- * A CLI's own YOLO switch for a launch that was asked for YOLO (API 77): the
+ * A CLI's own YOLO switch for a launch that was asked for YOLO: the
  * arguments to place wherever the CLI wants them — none when it was not
  * asked — with the plan's word that it starts in YOLO set in the same breath,
  * so no plan can carry the switch without saying so, nor say so without it.
@@ -75,7 +75,7 @@ export function yoloSwitch(
 }
 
 /**
- * A `bare.plan` that carries the CLI's YOLO switch (API 77): the floor a
+ * A `bare.plan` that carries the CLI's YOLO switch: the floor a
  * launch keeps when its plan threw, so a pane asked for YOLO is not started
  * without it — and says it starts in it, through [`yoloSwitch`]. A plugin
  * whose floor carries more puts `yoloSwitch` into its own instead.

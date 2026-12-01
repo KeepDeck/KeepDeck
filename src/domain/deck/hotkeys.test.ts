@@ -21,9 +21,9 @@ const agents: AgentInfo[] = [
   },
 ];
 
-/** A pane literal as the cases write it: the agent defaults to claude here,
- * once, rather than at every call site. */
-type PaneSeed = Omit<Pane, "agentType"> & Partial<Pick<Pane, "agentType">>;
+/** A pane literal as the cases write it: the agent defaults to claude and
+ * the seat to team-1 here, once, rather than at every call site. */
+type PaneSeed = Omit<Pane, "agentType" | "team"> & Partial<Pick<Pane, "agentType" | "team">>;
 
 const team = (id: string): Team => ({
   id,
@@ -42,7 +42,7 @@ const ws = (id: string, panes: PaneSeed[], teams: Team[] = [team("team-1")]): Wo
   cwd: "/tmp/repo",
   worktreeBaseDir: null,
   teams,
-  panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id } })),
+  panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id, roleId: null } })),
 });
 
 /** ws-1's view with team-1 open, plus whatever the case sets. */
@@ -121,9 +121,9 @@ describe("closeHotkeyTarget", () => {
       ws(
         "ws-1",
         [
-          { id: "pane-1", team: { teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "claude", team: { teamId: "team-2", role: "lead" } },
-          { id: "pane-3", team: { teamId: "team-2", role: "impl-1" } },
+          { id: "pane-1", team: { roleId: null, teamId: "team-1", role: "lead" } },
+          { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" } },
+          { id: "pane-3", team: { roleId: null, teamId: "team-2", role: "impl-1" } },
         ],
         [team("team-1"), team("team-2")],
       ),

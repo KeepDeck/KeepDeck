@@ -6,7 +6,7 @@
  * the dialog to close). The hook holds one state and applies what this
  * answers; it decides nothing.
  */
-import type { TaskStatus } from "../../domain/tasks";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
 import type { RestoreView } from "./words";

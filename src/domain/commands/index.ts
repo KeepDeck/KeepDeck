@@ -1,11 +1,5 @@
 export type { ArgSpec, ArgType, CommandArgs, RawArgs } from "./args";
 export { validateArgs } from "./args";
-export {
-  isValidCommandId,
-  isValidCommandPattern,
-  matchesAnyPattern,
-  matchesPattern,
-} from "./ids";
 export type {
   CommandError,
   CommandInfo,

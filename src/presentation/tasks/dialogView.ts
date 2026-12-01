@@ -49,7 +49,7 @@ export interface TasksDialogView {
 export function tasksDialogView(input: {
   ladder: TasksLadder;
   drag: DragState;
-  /** The task in flight's row (`rowInFlight`). */
+  /** The task in flight's row (`rowInFlightOf`). */
   inFlight: RowInFlight | null;
   teams: readonly { id: string; name: string }[];
   teamId: string | null;

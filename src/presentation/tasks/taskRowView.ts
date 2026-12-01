@@ -1,5 +1,9 @@
 import { formatAge } from "../../domain/usage";
-import { blockerResolved, blockersOf, epicCounts, progressOf, type StatusCounts, type Task, type TaskBoard, type TaskStatus } from "../../domain/tasks";
+import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { taskByKey, type HeldBoard } from "./boardView";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { BOARD_ORDER, EPIC_CHIP, POOL_LABEL, STATUS_LABEL, priorityMark, statusTone, type StatusTone } from "./words";
@@ -44,11 +48,12 @@ export interface EpicMarkView {
  * board's own, read from its finished end. Cancelled work is not counted. */
 const EPIC_ORDER: readonly TaskStatus[] = [...BOARD_ORDER].reverse().filter((status) => status !== "cancelled");
 
-/** An epic's mark from its tasks' counts (`epicCounts`). The bar paints
- * the statuses that wear a hue; the rest of the counted work (to do,
- * backlog) is the bare track, and is named only in the words. */
-export function epicMark(counts: StatusCounts): EpicMarkView {
-  const { done, open } = progressOf(counts);
+/** An epic's mark from how its tasks stand, as the board publishes it. The
+ * bar paints the statuses that wear a hue; the rest of the counted work
+ * (to do, backlog) is the bare track, and is named only in the words. */
+export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicMarkView {
+  const { counts } = tasks;
+  const { done, open } = tasks.progress;
   const counted = done + open;
   const present = EPIC_ORDER.filter((status) => counts[status] > 0);
   const parts = present.flatMap((status): StatusBarPart[] => {
@@ -75,11 +80,12 @@ export interface BlockerChip {
   className: string;
 }
 
-/** THE blocker chip — a row's, the open task's — for a blocker
- * on this board (one that is not has no key here to show; task-224). A
- * resolved one (done, cancelled) holds nothing and is struck through. */
-export function blockerChip(blocker: Task): BlockerChip {
-  const resolved = blockerResolved(blocker.status);
+/** THE blocker chip — a row's, the open task's — for a blocker on this
+ * board (one that is not has no key here to show; task-224). Resolved once
+ * its status is none of the board's `open` ones: it holds nothing and is
+ * struck through. */
+export function blockerChipOf(blocker: Pick<TaskHead, "id" | "status">, open: readonly TaskStatus[]): BlockerChip {
+  const resolved = !open.includes(blocker.status);
   return {
     id: blocker.id,
     text: `${blocker.id} · ${STATUS_LABEL[blocker.status].toLowerCase()}`,
@@ -118,7 +124,16 @@ export function statusMark(status: TaskStatus): StatusRingProps {
   return { ...statusRing(status), decorative: true };
 }
 
-export function taskRowView(task: Task, board: TaskBoard, now: number): TaskRowView {
+/** One task as a list row says it, over what the board publishes: its
+ * blockers named by its facts, each found on `board`, and an epic's mark
+ * from how its tasks stand. */
+export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): TaskRowView {
+  const task = view.head;
+  const blockerChips = view.facts.blockedBy.flatMap((key) => {
+    const blocker = taskByKey(board, key);
+    return blocker ? [blockerChipOf(blocker.head, board.facts.open)] : [];
+  });
+  const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   return {
     id: task.id,
     title: task.title,
@@ -129,7 +144,7 @@ export function taskRowView(task: Task, board: TaskBoard, now: number): TaskRowV
     assignee: task.assignee ?? POOL_LABEL,
     age: formatAge(task.updated, now),
     ring: statusRing(task.status),
-    blockerChips: blockersOf(task, board).map(blockerChip),
-    epic: task.kind === "epic" ? epicMark(epicCounts(task, board)) : null,
+    blockerChips,
+    epic,
   };
 }

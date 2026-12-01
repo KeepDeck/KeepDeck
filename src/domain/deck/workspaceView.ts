@@ -22,7 +22,7 @@ export interface WorkspaceView {
   teamOpen?: string;
   /** The epics whose tasks the Tasks list folds away on this workspace's
    * board, by uid — absent, every epic shows its tasks. Written whole by
-   * the dialog (`epicFoldsAfter`, which drops the epics the board no
+   * the dialog (`epicFoldsAfterOn`, which drops the epics the board no
    * longer has); it leaves with the workspace. */
   foldedEpics?: readonly string[];
   /** The stored view's fields this build does not know (a newer

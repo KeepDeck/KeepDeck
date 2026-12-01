@@ -34,8 +34,7 @@ describe("the status channel, on the host", () => {
   };
   /** A second agent beside the first, on its team, at its prompt too. */
   const neighbour = async (d: Deck, first: string) => {
-    const teamId = d.pane(first).team?.teamId;
-    if (!teamId) throw new Error("the first agent is on no team");
+    const teamId = d.pane(first).team.teamId;
     const paneId = await d.memberUp(teamId, "reviewer");
     await until("the neighbour is ready", () => stateOf(d, paneId) === "ready");
     return paneId;

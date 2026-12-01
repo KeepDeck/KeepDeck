@@ -12,7 +12,7 @@ import {
 
 /**
  * Validate the manifest's one feature declaration against concrete runtime
- * ports. Runtime objects never repeat the feature ids for API 30+ plugins.
+ * ports. Runtime objects never repeat the feature ids.
  */
 export function validateAgentFeatureImplementations(
   summary: AgentContributionSummary,

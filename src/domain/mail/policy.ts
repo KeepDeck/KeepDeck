@@ -8,7 +8,7 @@
  */
 import type { PaneActivity } from "../status";
 import type { Mail, MailKind, MailSender } from "./message";
-import { isLeadAddress, parseRoleAddress } from "./roles";
+import { holdersOf, roleOfSeat, seatMay, type TeamSeat } from "./roles";
 
 export interface MailLimits {
   /** How long a message stays worth delivering after it was spoken. */
@@ -494,15 +494,19 @@ function reportToSender(mail: Mail, id: string, at: number, body: string): Mail 
   };
 }
 
-/** Why a send was refused, carried as data so the command layer can render
- * it honestly. `not-yours-to-assign` says where the SENDER stands, because
- * the honest instruction differs: a working role is told to ask its lead,
- * a peer is told its team has nobody who assigns at all. Typed rather than
- * prose: rendering for the calling agent is the command layer's job, the
- * same split `resumeRefusalText` already draws. */
+/** Why a send was refused, carried as data so presentation can word it
+ * honestly. `not-yours-to-assign` carries who the sender can turn to: the
+ * members of its team whose roles hand out work, or — for a seat whose role
+ * the catalog cannot place — nobody but its user. Not where it stands: a
+ * standing says nothing of who assigns once a role's powers are its own. */
 export type SendRefusal =
   | { kind: "self-addressed" }
-  | { kind: "not-yours-to-assign"; sender: "reports" | "peer" };
+  /** A sender whose role the catalog cannot place: its user is the one to
+   * ask, not a teammate. */
+  | { kind: "not-yours-to-assign"; sender: "unknown" }
+  /** A sender whose role grants no handing out of work, with the addresses
+   * on its team whose roles do — none when nobody there does now. */
+  | { kind: "not-yours-to-assign"; sender: "ungranted"; assigners: string[] };
 
 /**
  * Why this send is refused, or null when nothing stands in its way.
@@ -544,30 +548,30 @@ export type SendRefusal =
  */
 export function sendRefusal(
   from: MailSender,
+  /** The role beside the sender's address as it spoke, when its place held
+   * another than the address spells: the head of `chief` speaks at `lead`. */
+  roleId: string | null,
   toPaneId: string,
-  /** What is being sent. Only `task` is restricted, and only on a team. */
-  kind: MailKind = "note",
+  /** What is being sent. Only `task` is restricted. */
+  kind: MailKind,
+  /** The seats on the sender's team, as they stand: who it can turn to. */
+  team: readonly TeamSeat[],
 ): SendRefusal | null {
+  const seat = { address: from.role, roleId };
   // A pane mailing itself wakes itself, forever, for money. There is no
   // legitimate shape of it — anything an agent wants to tell itself, it can
   // simply keep thinking.
   if (from.paneId === toPaneId) return { kind: "self-addressed" };
-  // A task is a WORK ORDER, and only a role that leads its team gives those.
-  // This is the rule that makes the hierarchy mean something rather than
+  // A task is a WORK ORDER, and only a role that hands out work gives those.
+  // This is the rule that makes the power mean something rather than
   // describe something: told-but-unenforced, it lasts until the first
-  // agent decides it disagrees. A sender on no team is under no hierarchy
-  // and keeps the behaviour it had before teams existed.
-  if (kind === "task" && from.role !== undefined && !isLeadAddress(from.role)) {
-    // A peer is refused because its team is FLAT; anything else — a working
-    // role, or a role the catalog has since lost — is refused toward its
-    // lead. The unknown role lands on the reports side deliberately: its
-    // standing cannot be read, and "ask the lead" at least names a next
-    // step, where "your team is flat" would assert a shape nobody checked.
-    const standing = parseRoleAddress(from.role)?.role.standing;
-    return {
-      kind: "not-yours-to-assign",
-      sender: standing === "peer" ? "peer" : "reports",
-    };
+  // agent decides it disagrees.
+  if (kind === "task" && !seatMay(seat, "assignWork")) {
+    // A seat whose role the catalog cannot place — one since lost, the
+    // head's included — is sent to its user: a teammate cannot give it a
+    // role. Everyone else is told who on its team does hand out work.
+    if (roleOfSeat(seat) === null) return { kind: "not-yours-to-assign", sender: "unknown" };
+    return { kind: "not-yours-to-assign", sender: "ungranted", assigners: holdersOf(team, "assignWork") };
   }
   return null;
 }

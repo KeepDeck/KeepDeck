@@ -27,8 +27,8 @@ describe("the host harness — the page's IPC against the app itself", () => {
     worktreeBase: null,
     archived: false,
     archiving: false,
-    teams: [],
-    panes: [{ id: "pane-1", team: null, remote: false, suspended: false }],
+    teams: [{ id: "team-1", at: { kind: "attached", cwd, branch: null } }],
+    panes: [{ id: "pane-1", team: "team-1", remote: false, suspended: false }],
   });
 
   it("answers a command the page calls by its name", async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CommandSpec, JournalEntry } from "./registry";
 import { createCommandRegistry } from "./registry";
 
-const HOST = { kind: "host" } as const;
+const PERSON = { kind: "plugin", pluginId: "keepdeck.voice" } as const;
 
 function spawnSpec(overrides: Partial<CommandSpec> = {}): CommandSpec {
   return {
@@ -55,7 +55,7 @@ describe("createCommandRegistry", () => {
     const result = await reg.execute(
       "agent.spawn",
       { workspace: "web", task: "fix header" },
-      HOST,
+      PERSON,
     );
     expect(result).toEqual({ ok: true, value: { paneId: "p1" } });
   });
@@ -63,13 +63,13 @@ describe("createCommandRegistry", () => {
   it("normalizes a void handler result to null", async () => {
     const reg = createCommandRegistry();
     reg.register(spawnSpec({ run: () => undefined }));
-    const result = await reg.execute("agent.spawn", { workspace: "w" }, HOST);
+    const result = await reg.execute("agent.spawn", { workspace: "w" }, PERSON);
     expect(result).toEqual({ ok: true, value: null });
   });
 
   it("rejects an unknown command", async () => {
     const reg = createCommandRegistry();
-    const result = await reg.execute("agent.spawn", {}, HOST);
+    const result = await reg.execute("agent.spawn", {}, PERSON);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("unknown-command");
   });
@@ -78,7 +78,7 @@ describe("createCommandRegistry", () => {
     const run = vi.fn();
     const reg = createCommandRegistry();
     reg.register(spawnSpec({ run }));
-    const result = await reg.execute("agent.spawn", {}, HOST);
+    const result = await reg.execute("agent.spawn", {}, PERSON);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("invalid-args");
     expect(run).not.toHaveBeenCalled();
@@ -93,7 +93,7 @@ describe("createCommandRegistry", () => {
         },
       }),
     );
-    const result = await reg.execute("agent.spawn", { workspace: "x" }, HOST);
+    const result = await reg.execute("agent.spawn", { workspace: "x" }, PERSON);
     expect(result).toEqual({
       ok: false,
       error: { code: "failed", message: "no such workspace" },
@@ -104,7 +104,7 @@ describe("createCommandRegistry", () => {
     let t = 0;
     const reg = createCommandRegistry({ now: () => ++t });
     reg.register(spawnSpec());
-    await reg.execute("agent.spawn", { workspace: "web" }, HOST);
+    await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
     await reg.execute("nope.nope", {}, { kind: "plugin", pluginId: "voice" });
     await reg.execute("agent.spawn", {}, { kind: "plugin", pluginId: "mcp" });
 
@@ -121,9 +121,9 @@ describe("createCommandRegistry", () => {
   it("caps the journal, dropping oldest entries", async () => {
     const reg = createCommandRegistry({ journalCap: 2 });
     reg.register(spawnSpec({ args: [] , run: () => null }));
-    await reg.execute("agent.spawn", {}, HOST);
-    await reg.execute("agent.spawn", {}, HOST);
-    await reg.execute("agent.spawn", {}, HOST);
+    await reg.execute("agent.spawn", {}, PERSON);
+    await reg.execute("agent.spawn", {}, PERSON);
+    await reg.execute("agent.spawn", {}, PERSON);
     expect(reg.journal().map((e) => e.seq)).toEqual([2, 3]);
   });
 
@@ -132,9 +132,9 @@ describe("createCommandRegistry", () => {
     reg.register(spawnSpec());
     const seen: JournalEntry[] = [];
     const off = reg.onDidExecute((e) => seen.push(e));
-    await reg.execute("agent.spawn", { workspace: "web" }, HOST);
+    await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
     off();
-    await reg.execute("agent.spawn", { workspace: "web" }, HOST);
+    await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
     expect(seen).toHaveLength(1);
     expect(seen[0].commandId).toBe("agent.spawn");
   });
@@ -154,7 +154,7 @@ describe("createCommandRegistry", () => {
     // The command's side effects already happened by the time listeners run —
     // an {ok:false} here would invite the caller to re-run a done (possibly
     // destructive) action.
-    const result = await reg.execute("agent.spawn", { workspace: "web" }, HOST);
+    const result = await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
     expect(result.ok).toBe(true);
     // One journal entry, outcome "ok" — not a second "error" re-record.
     expect(reg.journal().map((e) => e.outcome)).toEqual(["ok"]);
@@ -172,7 +172,7 @@ describe("createCommandRegistry", () => {
     // Refusal paths record outside execute's try — unguarded, the throw would
     // escape and break the documented "returns a result" contract that RPC
     // callers rely on.
-    const result = await reg.execute("nope.nope", {}, HOST);
+    const result = await reg.execute("nope.nope", {}, PERSON);
     expect(result).toMatchObject({ ok: false, error: { code: "unknown-command" } });
   });
 });

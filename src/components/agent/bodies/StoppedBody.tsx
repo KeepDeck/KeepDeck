@@ -10,9 +10,12 @@
 import { useState } from "react";
 import type { PaneIdle } from "../../../domain/deck";
 import { formatAge } from "../../../domain/usage";
-import { NO_ROLE, ROLE_WORDS, type RoleChoice } from "../../../presentation/roleChoiceView";
-import { START_FRESH_WORDS, startFreshPick } from "../../../presentation/startFreshView";
+import { NO_ROLE, ROLE_WORDS } from "../../../presentation/roleChoiceView";
+import { START_FRESH_WORDS, startFreshPick, startFreshPickOf, type StartFreshRoles } from "../../../presentation/startFreshView";
 import { Dropdown } from "../../../ui/Dropdown";
+
+/** The pane's own role comes along: nothing to ask. */
+const CARRIES: StartFreshRoles = { kind: "carries" };
 
 export function StoppedBody({
   idle,
@@ -36,20 +39,21 @@ export function StoppedBody({
   resumeSessionId?: string | null;
   now: number;
   onResume?: () => void;
-  /** The roles to pick from before Start fresh, when the pane's own role
-   * cannot come along to the workspace folder's team; null when it can. */
-  startFreshRoles?: RoleChoice | null;
+  /** What Start fresh asks before the move: a role to pick, when the pane's
+   * own cannot come along to the workspace folder's team; null when it can. */
+  startFreshRoles?: StartFreshRoles | null;
   /** Start fresh — under `role` when the card asked for one. */
   onStartFresh?: (role?: string) => void;
 }) {
   const [picked, setRoleId] = useState(NO_ROLE);
+  const fresh: StartFreshRoles = startFreshRoles ?? CARRIES;
   // The roster under the card can change while it stands: a pick the
   // team is no longer open to is no pick.
-  const roleId = startFreshRoles ? startFreshRoles.pickOf(picked) : NO_ROLE;
+  const roleId = startFreshPickOf(fresh, picked);
   // A lost pick is discarded, not hidden: the role coming back later is
   // not somebody choosing it again.
   if (roleId !== picked) setRoleId(roleId);
-  const pick = startFreshPick(startFreshRoles ?? null, roleId);
+  const pick = startFreshPick(fresh, roleId);
   return (
     <div className="pane__card" role="status">
       {blockedDir ? (
@@ -68,12 +72,12 @@ export function StoppedBody({
           )}
           {/* A refused move says why here, beside the button that asked. */}
           {wakeError && <span className="pane__exit-sub pane__wake-error">{wakeError}</span>}
-          {onStartFresh && startFreshRoles && (
+          {onStartFresh && fresh.kind === "pick" && (
             <>
               <span className="pane__exit-sub">{START_FRESH_WORDS.pickRole}</span>
               <Dropdown
                 className="pane__card-role"
-                options={startFreshRoles.optionsFor(roleId)}
+                options={fresh.roles.optionsFor(roleId)}
                 value={roleId}
                 onChange={setRoleId}
                 ariaLabel={ROLE_WORDS.label}

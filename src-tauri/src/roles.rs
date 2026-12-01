@@ -1,181 +1,199 @@
-//! The role catalog's stored half: the user's role files and their CRUD.
-//!
-//! One role is one file — `<keepdeck_home>/roles/<id>.json` — the same
-//! class of data as the skills library (user-authored content, edited by
-//! hand or through the settings dialog) and kept the same way. What the
-//! bytes MEAN — field shapes, the id grammar, the merge over the built-in
-//! roles — is the webview's business (`src/domain/mail/catalog.ts`); this
-//! adapter moves bytes and refuses unsafe path segments, nothing more.
+//! The role catalog's doors for the page: its catalog told down a channel,
+//! a change asked as a person typed it, the word that a brief reached
+//! someone, a team's seats judged — who may join it, at which seat, and
+//! which seat a member takes when its role changes — and whether whoever
+//! asks may start an agent at all. The catalog — its
+//! machine, its folder `<keepdeck home>/roles`, every rule — is
+//! `keepdeck-roles`; these decode, call it, and encode. A team is given as
+//! its facts: the seats its members hold.
 
-use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::skills::require_safe;
-use crate::state::write_atomic;
+use keepdeck_roles::domain::address::{self, AddressBook, Reach, Resolved, Sender};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
+use keepdeck_roles::domain::role::{Grants, Place, Role};
+use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
+use keepdeck_roles::infrastructure::publisher::CatalogSink;
+use keepdeck_roles::infrastructure::reader::{self, Judged};
+use keepdeck_roles::infrastructure::{Asked, Catalog, CommandAsked};
+use tauri::ipc::Channel;
+use tauri::State;
 
-/// One stored role on the wire: the id its file NAME carries — so a record
-/// cannot disagree with its own address — and the raw JSON content, parsed
-/// and judged on the TS side.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoleFileDto {
-    pub id: String,
-    pub content: String,
+use crate::asker::Asker;
+
+/// The role catalog of this run — none with no KeepDeck home to hold it,
+/// which a running app always has: it leaves before setup without one.
+pub struct RolesState {
+    catalog: Option<Catalog>,
 }
 
-/// Every stored role, ids alphabetical — a deterministic order the manager
-/// hands straight to the merge.
-#[tauri::command(async)]
-pub fn roles_list() -> Result<Vec<RoleFileDto>, String> {
-    list(&roles_root()?).map_err(|e| e.to_string())
-}
-
-/// Write one role's file. Content is composed and validated by the
-/// webview; this side refuses unsafe path segments.
-#[tauri::command(async)]
-pub fn roles_save(id: String, content: String) -> Result<(), String> {
-    save(&roles_root()?, &id, &content)
-}
-
-/// Remove one role's file. Missing is fine — it is the outcome asked for.
-#[tauri::command(async)]
-pub fn roles_delete(id: String) -> Result<(), String> {
-    delete(&roles_root()?, &id)
-}
-
-fn save(root: &Path, id: &str, content: &str) -> Result<(), String> {
-    require_safe(id, "role id")?;
-    write_atomic(&root.join(format!("{id}.json")), content.as_bytes()).map_err(|e| e.to_string())
-}
-
-fn delete(root: &Path, id: &str) -> Result<(), String> {
-    require_safe(id, "role id")?;
-    match fs::remove_file(root.join(format!("{id}.json"))) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.to_string()),
+impl RolesState {
+    /// The catalog of this run, reading its folder at once. Call where a
+    /// tokio runtime is entered.
+    pub fn start() -> RolesState {
+        RolesState { catalog: crate::paths::keepdeck_home().map(|home| Catalog::start_at(&home.join("roles"))) }
     }
 }
 
-fn list(root: &Path) -> io::Result<Vec<RoleFileDto>> {
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        // No directory yet is an empty catalog, not a failure — the folder
-        // appears with the first save.
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
+/// The page's end of the catalog's channel. A page gone is no failure: the
+/// next page subscribes anew.
+struct PageChannel(Channel<RoleCatalog>);
+
+impl CatalogSink for PageChannel {
+    fn send(&self, catalog: RoleCatalog) {
+        let _ = self.0.send(catalog);
+    }
+}
+
+/// The page's channel for the catalog: told it as it stands, once the
+/// folder was read, and every change of it.
+#[tauri::command]
+pub fn roles_subscribe(state: State<RolesState>, on_catalog: Channel<RoleCatalog>) {
+    if let Some(catalog) = &state.catalog {
+        catalog.subscribe(Arc::new(PageChannel(on_catalog)));
+    }
+}
+
+/// A change of the role files, answered once it is written and read back.
+/// The page's door is the person's: Settings.
+#[tauri::command]
+pub async fn roles_change(state: State<'_, RolesState>, change: ChangeForm) -> Result<Asked, ()> {
+    Ok(match &state.catalog {
+        Some(catalog) => catalog.ask(Caller::Person, change).await,
+        None => Asked::NotSent,
+    })
+}
+
+/// A role made as a command's arguments say it, asked by `asker` — an agent
+/// by its seat, beside `held`, the seats every pane on the deck holds, whose
+/// roles it may not make again — answered once it is written and read
+/// back, or refused; a fault of its arguments before anything is asked.
+#[tauri::command]
+pub async fn roles_create(state: State<'_, RolesState>, asker: Asker, held: Vec<Seat>, form: CommandForm) -> Result<CommandAsked, ()> {
+    let caller = match asker {
+        Asker::User => Caller::Person,
+        Asker::Agent { seat, .. } => Caller::Agent { seat, held },
     };
-    let mut roles = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        // Only `<id>.json` FILES with a path-safe stem are records; anything
-        // else in the folder — an editor backup, a directory that happens to
-        // end in .json — is simply not a role, and could never be addressed
-        // as one. An UNSAFE-named .json is skipped too, diverging from the
-        // skills library's list-and-refuse policy on purpose: no write
-        // command could ever touch such a file (require_safe gates delete as
-        // well), so listing it would offer a deletion that cannot work.
-        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-            continue;
-        }
-        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        if require_safe(id, "role id").is_err() {
-            continue;
-        }
-        // Read LOSSILY, and the two failure classes part ways. Bad BYTES
-        // (a hand edit in the wrong encoding) become a record that will not
-        // parse — visible, named in the webview's problems, deletable from
-        // its orphan row — instead of a silently absent one whose built-in
-        // stand-in invites the very overwrite the manager's gate exists to
-        // prevent. A real IO failure propagates: the gate can only refuse
-        // to write over what it KNOWS it could not read.
-        let content = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
-        roles.push(RoleFileDto {
-            id: id.to_string(),
-            content,
-        });
-    }
-    roles.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(roles)
+    Ok(match &state.catalog {
+        Some(catalog) => catalog.create(caller, form).await,
+        None => CommandAsked::without_catalog(form),
+    })
 }
 
-fn roles_root() -> Result<PathBuf, String> {
-    let home = crate::paths::keepdeck_home().ok_or("no home directory for roles")?;
-    Ok(home.join("roles"))
+/// Who `to` names for `sender`, as far as `reach` goes, on the deck as
+/// `book` says it: a pane, or why none. No catalog is asked: an address is
+/// a seat, compared as it is held.
+#[tauri::command]
+pub fn roles_resolve(book: AddressBook, sender: Sender, to: String, reach: Reach) -> Resolved {
+    address::resolve(&book, &sender, &to, reach)
+}
+
+/// `judgement` against the catalog as it stands — the roles the page is
+/// told with no catalog this run.
+async fn judged<T>(state: &RolesState, judgement: impl FnOnce(&[Role]) -> T) -> Judged<T> {
+    match &state.catalog {
+        Some(catalog) => catalog.judge(judgement).await,
+        None => reader::without_catalog(judgement),
+    }
+}
+
+/// What the role on `seat` grants as the catalog stands — waiting for its
+/// first read, as every judgement of it does. The board's doors ask it of
+/// the agent that calls them.
+pub(crate) async fn grants_of(state: &RolesState, seat: &Seat) -> Grants {
+    judged(state, |roles| roster::seat_grants(roles, seat)).await.verdict
+}
+
+/// Members asked onto a team holding `held`, together and in order: every
+/// seat they take, or the first refusal.
+#[tauri::command]
+pub async fn roles_admit(state: State<'_, RolesState>, held: Vec<Seat>, asks: Vec<Option<String>>) -> Result<Judged<Seating>, ()> {
+    Ok(judged(&state, |roles| roster::admit_all(roles, &held, &asks)).await)
+}
+
+/// The seat a member moved onto a team holding `held` keeps.
+#[tauri::command]
+pub async fn roles_carry(state: State<'_, RolesState>, held: Vec<Seat>, seat: Seat) -> Result<Judged<Admission>, ()> {
+    Ok(judged(&state, |roles| roster::carry(roles, &held, &seat)).await)
+}
+
+/// The roles a team holding `held` takes its next member under.
+#[tauri::command]
+pub async fn roles_open(state: State<'_, RolesState>, held: Vec<Seat>) -> Result<Judged<Vec<OpenRole>>, ()> {
+    Ok(judged(&state, |roles| roster::open_to(roles, &held)).await)
+}
+
+/// What a role made under `label` at `place` would come to, as the folder
+/// stands: the id and pseudonym it would take, or the create's refusal —
+/// nothing with no catalog this run.
+#[tauri::command]
+pub async fn roles_preview(state: State<'_, RolesState>, label: String, place: Place) -> Result<Judged<Preview>, ()> {
+    Ok(match &state.catalog {
+        Some(catalog) => catalog.preview(&label, &place).await,
+        None => reader::without_catalog(|_| Preview::NotRunning),
+    })
+}
+
+/// The seat a member at `current` takes when `caller`, a member of its team,
+/// changes its role to `asked` — the rest of its team holding `others` — or
+/// why not, the caller's powers among it.
+#[tauri::command]
+pub async fn roles_reassign(state: State<'_, RolesState>, caller: Seat, others: Vec<Seat>, current: Seat, asked: String) -> Result<Judged<Reassignment>, ()> {
+    Ok(judged(&state, |roles| roster::reassign(roles, &caller, &others, &current, &asked)).await)
+}
+
+/// Whether `asker` may start an agent under `role` onto the team `onto`,
+/// which holds `held` — as the first of a new team, for none: the refusal,
+/// or none when it may. Every door an agent can start one through asks it
+/// before the lifecycle is asked; the person's dialog does not, as the
+/// person starts any.
+#[tauri::command]
+pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Option<String>, held: Vec<Seat>, role: String) -> Result<Judged<Option<SpawnRefusal>>, ()> {
+    Ok(judged(&state, |roles| {
+        let spawner = match &asker {
+            Asker::User => Spawner::Person,
+            Asker::Agent { seat, team_id } => Spawner::Agent { seat, team: team_id },
+        };
+        let onto = onto.as_deref().map_or(Onto::NewTeam, |team| Onto::Team { team, held: &held });
+        roster::judge_spawn(roles, spawner, onto, &role)
+    })
+    .await)
+}
+
+/// A brief with the catalog of `fingerprint` reached someone.
+#[tauri::command]
+pub fn roles_rebriefed(state: State<RolesState>, fingerprint: String) {
+    if let Some(catalog) = &state.catalog {
+        if !catalog.rebriefed(&fingerprint) {
+            log::warn!("roles: a brief's word named no catalog: {fingerprint:?}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn root() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("roles");
-        (dir, root)
+    /// The two features meet here, so here their words are held apart: the
+    /// board signs the person with a name no role may take, or a role of
+    /// that id would be read as the person.
+    #[test]
+    fn no_role_takes_the_name_the_board_signs_the_person_with() {
+        assert!(keepdeck_roles::domain::check::RESERVED.contains(&keepdeck_tasks::domain::model::USER_NAME));
     }
 
+    /// Nor the word an agent writes for nobody: a role of that id would
+    /// have its tasks read as the pool's.
     #[test]
-    fn a_missing_folder_is_an_empty_catalog() {
-        let (_tmp, root) = root();
-        assert_eq!(list(&root).unwrap(), Vec::new());
+    fn no_role_takes_the_word_for_nobody() {
+        assert!(keepdeck_roles::domain::check::RESERVED.contains(&keepdeck_tasks::domain::model::POOL));
     }
 
+    /// Nor the word a pane's id says before its number: a holder seated at
+    /// `pane-N` would read as a pane's id wherever the deck names a pane.
     #[test]
-    fn saves_lists_and_deletes_one_role_by_its_file() {
-        let (_tmp, root) = root();
-        save(&root, "docs", "{\"label\":\"Docs\"}").unwrap();
-        save(&root, "buddy", "{}").unwrap();
-        let listed = list(&root).unwrap();
-        // Alphabetical, and the id comes from the file name.
-        assert_eq!(
-            listed.iter().map(|role| role.id.as_str()).collect::<Vec<_>>(),
-            ["buddy", "docs"],
-        );
-        assert_eq!(listed[1].content, "{\"label\":\"Docs\"}");
-
-        delete(&root, "docs").unwrap();
-        assert_eq!(list(&root).unwrap().len(), 1);
-        // Deleting what is already gone is the outcome asked for.
-        delete(&root, "docs").unwrap();
-    }
-
-    #[test]
-    fn refuses_an_unsafe_id_before_touching_the_disk() {
-        let (_tmp, root) = root();
-        assert!(save(&root, "../escape", "{}").is_err());
-        assert!(delete(&root, "a/b").is_err());
-        assert!(!root.exists());
-    }
-
-    #[test]
-    fn lists_only_json_records_with_addressable_names() {
-        let (_tmp, root) = root();
-        save(&root, "docs", "{}").unwrap();
-        fs::write(root.join("notes.txt"), "not a role").unwrap();
-        fs::create_dir(root.join("stray.json")).unwrap();
-        let listed = list(&root).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "docs");
-    }
-
-    #[test]
-    fn non_utf8_bytes_become_a_visible_record_rather_than_an_absence() {
-        // Propagated, one bad file failed the whole list; SKIPPED, it
-        // vanished — its built-in stand-in showed no "edited" badge and
-        // invited an overwrite. Listed lossily, the webview sees a record
-        // that will not parse, names it, and offers its deletion.
-        let (_tmp, root) = root();
-        save(&root, "docs", "{}").unwrap();
-        fs::write(root.join("binary.json"), [0xff, 0xfe, 0x00]).unwrap();
-        let listed = list(&root).unwrap();
-        assert_eq!(
-            listed.iter().map(|role| role.id.as_str()).collect::<Vec<_>>(),
-            ["binary", "docs"],
-        );
-        // The lossy content is still THERE to fail a JSON parse loudly.
-        assert!(listed[0].content.contains('\u{fffd}'));
+    fn no_role_takes_the_word_a_pane_s_id_is_written_with() {
+        let printed = keepdeck_lifecycle::domain::ids::PaneId(7).to_string();
+        let (word, number) = printed.rsplit_once('-').expect("a pane's id numbers it after a dash");
+        assert_eq!(number, "7");
+        assert!(keepdeck_roles::domain::check::RESERVED.contains(&word), "{word}");
     }
 }

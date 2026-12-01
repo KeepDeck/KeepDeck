@@ -130,7 +130,7 @@ function buildDeckActions(store: DeckStore) {
       wsId: string,
       teamId: string,
       name: string,
-      members: readonly { paneId: string; role: string }[],
+      members: readonly { paneId: string; role: string; roleId: string | null }[],
     ) => dispatch({ type: "settleRoster", wsId, teamId, name, members }),
     hydrate: (state: DeckState) => dispatch({ type: "hydrate", state }),
     clearPaneIdle: (wsId: string, paneId: string) =>
@@ -186,8 +186,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "setTeamProvisioningError", wsId, teamId, error }),
     renameTeam: (wsId: string, teamId: string, name: string) =>
       dispatch({ type: "renameTeam", wsId, teamId, name }),
-    joinTeam: (wsId: string, paneId: string, teamId: string, role: string) =>
-      dispatch({ type: "joinTeam", wsId, paneId, teamId, role }),
+    joinTeam: (wsId: string, paneId: string, teamId: string, role: string, roleId: string | null) =>
+      dispatch({ type: "joinTeam", wsId, paneId, teamId, role, roleId }),
     dissolveTeam: (wsId: string, teamId: string) =>
       dispatch({ type: "dissolveTeam", wsId, teamId }),
     hydrateJournal: (records: JournalRecords) =>

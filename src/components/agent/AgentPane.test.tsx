@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { roleChoiceView } from "../../presentation/roleChoiceView";
 import { START_FRESH_WORDS } from "../../presentation/startFreshView";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleById } from "../../domain/mail";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,14 +111,19 @@ function PaneUnderTest(
         props.body ??
         paneBody(
           // The card is the pane's TEAM's: a provisioning prop stands for a
-          // team still creating its directory, with this pane on it.
-          props.provisioning
-            ? { teams: [{ id: "team-1", name: "making", location: props.provisioning }] }
-            : {},
+          // team still creating its directory, with this pane on it; without
+          // one the pane is on a team in a directory that stands.
+          {
+            teams: [
+              props.provisioning
+                ? { id: "team-1", name: "making", location: props.provisioning }
+                : { id: "team-1", name: "root", location: { kind: "attached", cwd: "/repo" } },
+            ],
+          },
           {
             id: props.paneId,
             agentType: "claude",
-            ...(props.provisioning ? { team: { teamId: "team-1", role: "lead" } } : {}),
+            team: { roleId: null, teamId: "team-1", role: "lead" },
             ...(props.idle ? { idle: props.idle } : {}),
           },
           {
@@ -1346,14 +1352,15 @@ describe("AgentPane — a refused resume explains itself", () => {
           ...baseProps,
           idle: { reason: "suspended", at: new Date().toISOString() } as const,
           blockedDir: "/gone/worktree",
-          wakeError: 'role "lead" is taken on that team',
-          // The root's team has its lead already.
-          startFreshRoles: roleChoiceView(["lead"]),
+          wakeError: '"lead" is taken on that team',
+          // The root's team has its lead already: the catalog offers what
+          // the team is open to.
+          startFreshRoles: { kind: "pick", roles: roleChoiceView([{ role: "impl", address: "impl-1" }], shipped.roles) },
           onStartFresh,
         }),
       ),
     );
-    expect(present(document.querySelector(".pane__wake-error"), "the .pane__wake-error element").textContent).toContain('role "lead" is taken');
+    expect(present(document.querySelector(".pane__wake-error"), "the .pane__wake-error element").textContent).toContain('"lead" is taken on that team');
     expect(document.body.textContent).toContain(START_FRESH_WORDS.pickRole);
     const startFresh = () =>
       present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find(
@@ -1368,6 +1375,36 @@ describe("AgentPane — a refused resume explains itself", () => {
     act(() => impl.click());
     expect(startFresh().disabled).toBe(false);
     act(() => startFresh().click());
-    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith("impl-1");
+    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith("impl");
+  });
+
+  it("keeps the pick through the catalog being asked again, and lets it go only when the answer excludes it", () => {
+    const onStartFresh = vi.fn();
+    const open = (roles: { role: string; address: string }[]) =>
+      act(() =>
+        root.render(
+          createElement(PaneUnderTest, {
+            ...baseProps,
+            idle: { reason: "suspended", at: new Date().toISOString() } as const,
+            blockedDir: "/gone/worktree",
+            startFreshRoles: roles.length > 0 ? { kind: "pick", roles: roleChoiceView(roles, shipped.roles) } : { kind: "reading" },
+            onStartFresh,
+          }),
+        ),
+      );
+    const startFresh = () =>
+      present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find((b) => b.textContent === START_FRESH_WORDS.action), "Start fresh");
+    open([{ role: "impl", address: "impl-1" }]);
+    act(() => present(document.querySelector<HTMLButtonElement>(".pane__card-role .dropdown__button"), "the role picker").click());
+    act(() => present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent === "Implementer"), "Implementer").click());
+    // The catalog is asked again — while it reads, Start fresh waits; once
+    // it answers the same, the pick stands without a second one.
+    open([]);
+    expect(startFresh().disabled).toBe(true);
+    open([{ role: "impl", address: "impl-1" }]);
+    expect(startFresh().disabled).toBe(false);
+    // An answer that excludes it is what lets it go.
+    open([{ role: "reviewer", address: "reviewer-1" }]);
+    expect(startFresh().disabled).toBe(true);
   });
 });

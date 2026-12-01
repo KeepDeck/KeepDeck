@@ -96,11 +96,11 @@ export function registerWorkspaceCommands(
             id: team.id,
             name: team.name,
             status: teamStatus(team),
-            cwd: team.location?.kind === "attached" ? team.location.cwd : null,
+            cwd: team.location.kind === "attached" ? team.location.cwd : null,
             branch:
-              team.location?.kind === "attached"
+              team.location.kind === "attached"
                 ? (team.location.branch ?? null)
-                : (team.location?.intent.branch ?? null),
+                : (team.location.intent.branch ?? null),
             members: membersOf(ws, team.id).map((pane) => pane.id),
           })),
           panes: ws.panes.map((p, i) => ({
@@ -112,9 +112,9 @@ export function registerWorkspaceCommands(
             // before writing to it. Null only for a running agent the deck
             // has no status voice for: absent information, not an absent pane.
             activity: rosterActivity(deps.reachOf(p.id), deps.activityOf(p.id)),
-            // Who this agent is on the team, when it is on one. The roster
-            // is where an agent learns the roles it may write to, so the
-            // field is here rather than behind a command of its own.
+            // Who this agent is on its team. The roster is where an agent
+            // learns the roles it may write to, so the field is here rather
+            // than behind a command of its own.
             team: teamOf(ws, p),
           })),
         }));

@@ -22,6 +22,6 @@ pub fn usage_reports_append(lines: Vec<String>) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn usage_reports_compact(lines: Vec<String>) -> Result<(), String> {
     let joined = jsonl_log::join(&lines).map_err(|error| error.to_string())?;
-    crate::state::write_atomic(&jsonl_log::log_path(USAGE_REPORTS_FILE)?, joined.as_bytes())
+    keepdeck_fs::write_atomic(&jsonl_log::log_path(USAGE_REPORTS_FILE)?, joined.as_bytes())
         .map_err(|error| error.to_string())
 }

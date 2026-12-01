@@ -1,9 +1,9 @@
-//! The lifecycle's IPC commands: thin doors. Each one sends an event, or asks
-//! through the waiting door, or reads the published state — and decides
-//! nothing itself.
+//! The lifecycle's IPC commands, thin: each one sends an event, or requests
+//! through the machine's requester, or reads the published state — and
+//! decides nothing itself.
 
 use super::Lifecycle;
-use keepdeck_lifecycle::domain::command::{Outcome, Revision};
+use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, Location, PlaceHeld, Preview};
@@ -12,6 +12,7 @@ use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::{Event, LeaseAsk, Load, State};
 use keepdeck_lifecycle::domain::model::{Intent, Place, Reply};
 use keepdeck_lifecycle::domain::world::DeckFacts;
+use keepdeck_lifecycle::infrastructure::requester::reply;
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 
@@ -20,26 +21,29 @@ const SUGGEST_TRIES: u32 = 100;
 
 fn state_now(lifecycle: &Lifecycle) -> State {
     // Copied out, the borrow let go at once: the machine publishes under it.
-    lifecycle.door().machine().state().borrow().value.clone()
+    lifecycle.requester().machine().state().borrow().value.clone()
 }
 
 /// The snapshot now, then each change, on this channel — the one channel TS
 /// hears the machine on — and that the machine stopped, if it does.
 #[tauri::command]
 pub async fn lifecycle_subscribe(lifecycle: tauri::State<'_, Lifecycle>, on_heard: Channel<Heard>) -> Result<(), String> {
-    let states = lifecycle.door().machine().state();
-    tauri::async_runtime::spawn(publish(states, move |heard| on_heard.send(heard).is_ok()));
+    let states = lifecycle.requester().machine().state();
+    tauri::async_runtime::spawn(publish(states, super::CARRIED, move |heard| on_heard.send(heard).is_ok()));
     Ok(())
 }
 
-/// Each state of the machine as a snapshot, while `send` is heard. When the
-/// machine's stream ends, the page is told it stopped: the app has one
-/// machine, and nothing starts another.
-pub(super) async fn publish(mut states: watch::Receiver<At<State>>, mut send: impl FnMut(Heard) -> bool) {
+/// Each state of the machine as a snapshot, while `send` is heard: its due
+/// commands but those of the owners the app carries itself (`carried`).
+/// When the machine's stream ends, the page is told it stopped: the app has
+/// one machine, and nothing starts another.
+pub(super) async fn publish(mut states: watch::Receiver<At<State>>, carried: &[Owner], mut send: impl FnMut(Heard) -> bool) {
     loop {
         let heard = {
             let at = states.borrow_and_update();
-            Heard::Snapshot { versioned: Box::new(Versioned { version: at.version, snapshot: snapshot(&at.value) }) }
+            let mut shown = snapshot(&at.value);
+            shown.commands.retain(|due| !carried.contains(&due.owner));
+            Heard::Snapshot { versioned: Box::new(Versioned { version: at.version, snapshot: shown }) }
         };
         if !send(heard) {
             return;
@@ -56,8 +60,7 @@ pub async fn lifecycle_boot_handshake(lifecycle: tauri::State<'_, Lifecycle>, mu
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
-    let door = lifecycle.door();
-    Ok(door.ask(|ask| Event::Handshake { ask, deck, load }).await)
+    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load }).await))
 }
 
 #[tauri::command]
@@ -65,8 +68,7 @@ pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent
     if let Intent::CreateWorkspace { cwd, repo, .. } | Intent::Describe { cwd, repo, .. } = &mut intent {
         *repo = repo_of(cwd);
     }
-    let door = lifecycle.door();
-    Ok(door.ask(|ask| Event::Intent { ask, intent }).await)
+    Ok(reply(lifecycle.requester().request(|ask| Event::Intent { ask, intent }).await))
 }
 
 /// The repository a workspace's folder is a checkout of — its common git
@@ -80,28 +82,27 @@ fn repo_of(cwd: &Dir) -> Option<Dir> {
 
 #[tauri::command]
 pub async fn lifecycle_lease(lifecycle: tauri::State<'_, Lifecycle>, lease: LeaseAsk) -> Result<Reply, String> {
-    let door = lifecycle.door();
-    Ok(door.ask(|ask| Event::Lease { ask, lease }).await)
+    Ok(reply(lifecycle.requester().request(|ask| Event::Lease { ask, lease }).await))
 }
 
 #[tauri::command]
 pub fn lifecycle_release(lifecycle: tauri::State<'_, Lifecycle>, permit: PermitId) {
-    lifecycle.door().tell(Event::Release { permit });
+    lifecycle.requester().send(Event::Release { permit });
 }
 
 #[tauri::command]
 pub fn lifecycle_applied(lifecycle: tauri::State<'_, Lifecycle>, id: CommandId, outcome: Outcome) {
-    lifecycle.door().tell(Event::Answered { id, outcome });
+    lifecycle.requester().send(Event::Answered { id, outcome });
 }
 
 #[tauri::command]
 pub fn lifecycle_hook_ended(lifecycle: tauri::State<'_, Lifecycle>, op: OpId) {
-    lifecycle.door().tell(Event::HookEnded { op });
+    lifecycle.requester().send(Event::HookEnded { op });
 }
 
 #[tauri::command]
 pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, revision: Revision) {
-    lifecycle.door().tell(Event::DeckSaved { revision });
+    lifecycle.requester().send(Event::DeckSaved { revision });
 }
 
 #[tauri::command]

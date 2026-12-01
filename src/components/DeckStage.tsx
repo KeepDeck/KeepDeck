@@ -19,7 +19,6 @@ import {
   paneBody,
   paneProvisioning,
   stagePanes,
-  teamOfPane,
   visibleWorkspaces,
 } from "../domain/deck";
 import type { PaneActivity, PaneFramePlace } from "../domain/status";
@@ -29,14 +28,19 @@ import { gitBadge } from "../ui/gitBadge";
 import { AgentPane, type UnavailableAgent } from "./agent/AgentPane";
 import { MinimizedTray, type MinimizedTrayEntry } from "./deck/MinimizedTray";
 import { TeamCards } from "./deck/TeamCards";
-import { trayView, type ShelfEntry } from "../presentation/trayView";
+import { trayEntryLabel, trayView, type ShelfEntry } from "../presentation/trayView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
-import { startFreshRoles } from "../presentation/startFreshView";
+import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
+import { useCarried } from "../app/useRosterAnswers";
+import { useRoleCatalog } from "../app/useRoleCatalog";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
+
+/** No catalog yet: no labels to give. */
+const NO_ROLES: readonly { id: string; label: string }[] = [];
 
 /** The per-pane positioning the grid resolves to; the rest of a pane's props
  * (command, spec, cwd, badge) are the same everywhere. */
@@ -239,12 +243,17 @@ export function DeckStage({
   restartEpochs,
   onRetryPlanBuild,
 }: DeckStageProps) {
+  const shown = visibleWorkspaces(workspaces);
+  // Whether each blocked pane's role comes along to its workspace folder's
+  // team is the role catalog's answer, asked before the card offers the
+  // move.
+  const carried = useCarried(startFreshAsks(shown, idleBlocked));
+  const roles = useRoleCatalog()?.roles ?? NO_ROLES;
   return (
     <>
       {/* An archived workspace is not on the stage, not even hidden: nothing
-          in it runs, so there is no terminal to keep mounted. The whole list
-          still answers whose a directory is (`startFreshRoles`). */}
-      {visibleWorkspaces(workspaces).map((ws) => {
+          in it runs, so there is no terminal to keep mounted. */}
+      {shown.map((ws) => {
         const isActive = ws.id === activeId;
 
         const view = viewByWs[ws.id];
@@ -395,9 +404,7 @@ export function DeckStage({
             team,
             yolo: paneYoloStart(pane.yolo, specByPane[pane.id]),
             stopped: stoppedById.get(pane.id) ?? false,
-            label: team
-              ? `${label} ${title}, ${team.role} on team ${team.name}`
-              : `${label} ${title}`,
+            label: trayEntryLabel(label, title, team),
             onRestore,
           };
         };
@@ -488,14 +495,13 @@ export function DeckStage({
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}
               startFreshRoles={
-                idleBlocked[pane.id] ? startFreshRoles(ws, pane) : null
+                idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
               onResume={() => onResumeAgent(ws.id, pane.id)}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
-                const team = teamOfPane(ws, pane);
-                if (team) onRetryProvision(ws.id, team.id);
+                onRetryProvision(ws.id, pane.team.teamId);
               }}
               onExited={(code) => onAgentExited(ws.id, pane.id, code)}
               onSpawnFailed={(message) =>

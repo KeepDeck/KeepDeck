@@ -323,8 +323,8 @@ export type WorkspaceUpdateResult =
  * Whether a workspace's working directory is fixed now — THE rule, asked by
  * the edit that would change it and by every surface that offers to.
  *
- * Only an EMPTY workspace may move: a team, and a pane on no team, run in
- * the root or were planted against its repository (their worktrees are torn
+ * Only an EMPTY workspace may move: its teams, and their agents, run in the
+ * root or were planted against its repository (their worktrees are torn
  * down with git run in `cwd`), so moving it under them would leave their
  * processes behind and point their cleanup at another repository. Null
  * when the directory may change; otherwise what holds it.

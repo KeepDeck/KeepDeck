@@ -46,7 +46,7 @@ import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
 export type { AgentDialogResult } from "../../domain/agents";
 
-interface AgentDialogProps {
+export interface AgentDialogProps {
   /** What the dialog is opened for: a new team, born with this agent (and
    * named here), or a member joining a team that exists — in that team's
    * directory, so no location is asked, and fresh only: a continuation
@@ -179,6 +179,7 @@ export function AgentDialog({
   // answers, handed in as `roles`; the form only shows them.
   const [roleId, setRoleId] = useState(NO_ROLE);
   const roleAddress = roles.addressFor(roleId);
+  const roleAsk = roles.askFor(roleId);
   // The person's own flip of the YOLO toggle, once there is one: it then
   // stands whatever is picked (see `yolo` below). It survives switching
   // through a non-supporting agent — only the SUBMITTED value is gated (see
@@ -379,7 +380,7 @@ export function AgentDialog({
               ...(target.kind === "new-team" && {
                 teamName: teamName.trim() || target.suggestedName,
               }),
-              ...(member && roleAddress !== null && { role: roleAddress }),
+              ...(member && roleAsk !== null && { role: roleAsk }),
             });
         }}
       >

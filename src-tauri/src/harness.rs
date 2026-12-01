@@ -17,6 +17,8 @@
 //! commands. When the pipe closes, the host stops its sessions and exits.
 
 use crate::session_machine::SessionMachine;
+use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::io::BufRead;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
@@ -43,17 +45,47 @@ impl log::Log for Stderr {
 
 static LOG: Stderr = Stderr;
 
-fn say(line: Value) {
-    println!("{line}");
+fn say(line: impl Serialize) {
+    match serde_json::to_string(&line) {
+        Ok(line) => println!("{line}"),
+        Err(e) => println!("{}", json!({ "fault": format!("a line that is not JSON: {e}") })),
+    }
 }
 
-/// A response's body as the page would read it. No command answers with
-/// raw bytes; one that does is said, not lost.
-fn body(body: &InvokeResponseBody) -> Result<Value, String> {
+/// A response's body as the page would read it: the text the app wrote,
+/// handed on whole. Parsed into a `Value`, its objects' keys would come out
+/// sorted — and the page reads them in the order the app wrote them. The
+/// pipe is one line per message, so a body written over several lines is
+/// said, not split. No command answers with raw bytes; one that does is
+/// said, not lost.
+fn body(body: &InvokeResponseBody) -> Result<Box<RawValue>, String> {
     match body {
-        InvokeResponseBody::Json(text) => serde_json::from_str(text).map_err(|e| format!("a response that is not JSON: {e}")),
+        InvokeResponseBody::Json(text) if text.contains('\n') => Err("a response written over several lines: the pipe carries one line each".to_owned()),
+        InvokeResponseBody::Json(text) => RawValue::from_string(text.clone()).map_err(|e| format!("a response that is not JSON: {e}")),
         InvokeResponseBody::Raw(bytes) => Err(format!("a raw response of {} bytes: the pipe carries JSON", bytes.len())),
     }
+}
+
+/// A command's answer, on the pipe.
+#[derive(Serialize)]
+struct Answered<'a> {
+    id: &'a Value,
+    ok: &'a RawValue,
+}
+
+/// A message of a channel a command was handed, on the pipe.
+#[derive(Serialize)]
+struct Message<'a> {
+    channel: u32,
+    index: usize,
+    message: &'a RawValue,
+}
+
+/// A watched event, on the pipe; a payload that is not JSON as null.
+#[derive(Serialize)]
+struct Heard<'a> {
+    event: &'a str,
+    payload: Option<&'a RawValue>,
 }
 
 /// Serve the app over the pipe until it closes.
@@ -84,7 +116,7 @@ pub fn serve() {
     let app = crate::compose(mock_builder(), |_| Ok(()), owned)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
-                Ok(message) => say(json!({ "channel": callback.0, "index": index, "message": message })),
+                Ok(message) => say(Message { channel: callback.0, index, message: &message }),
                 Err(error) => say(json!({ "channel": callback.0, "index": index, "fault": error })),
             }
             true
@@ -113,8 +145,8 @@ pub fn serve() {
             if let Some(name) = request.get("watch").and_then(Value::as_str) {
                 let event = name.to_owned();
                 handle.listen_any(name, move |heard| {
-                    let payload = serde_json::from_str::<Value>(heard.payload()).unwrap_or(Value::Null);
-                    say(json!({ "event": event, "payload": payload }));
+                    let payload = serde_json::from_str::<&RawValue>(heard.payload()).ok();
+                    say(Heard { event: &event, payload });
                 });
                 continue;
             }
@@ -132,7 +164,7 @@ pub fn serve() {
                 invoke,
                 Box::new(move |_webview, _cmd, response, _callback, _error| match response {
                     InvokeResponse::Ok(answer) => match body(&answer) {
-                        Ok(ok) => say(json!({ "id": id, "ok": ok })),
+                        Ok(ok) => say(Answered { id: &id, ok: &ok }),
                         Err(error) => say(json!({ "id": id, "error": error })),
                     },
                     InvokeResponse::Err(error) => say(json!({ "id": id, "error": error.0 })),

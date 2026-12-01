@@ -1,4 +1,4 @@
-import { deckImmediateKey, hydrateDeck, serializeDeck } from "../domain/deck";
+import { deckImmediateKey, hydrateDeck, serializeDeck, type DeckNotice } from "../domain/deck";
 import { emptyJournal } from "../domain/journal";
 import type { DeckLoad } from "../domain/lifecycle";
 import { log } from "../ipc/log";
@@ -35,13 +35,13 @@ export interface DeckPersistence {
 
 /** App-lifetime owner of deck loading, hydration and ordered durable writes.
  *
- * `onNotices` hears what the migration ladder did to the file that the
- * person should know about — once, on the launch that did it: hydration
- * hands the notices over and never writes them back. `onSaved` hears the
- * deck revision of every snapshot once it is on disk. */
+ * `onNotice` hears, as a code, what the person should know about how the
+ * stored deck was read — a file older than this build reads, set aside —
+ * once, on the launch that did it. `onSaved` hears the deck revision of
+ * every snapshot once it is on disk. */
 export function createDeckPersistence(
   deck: DeckStore,
-  onNotices: (notices: readonly string[]) => void = () => {},
+  onNotice: (notice: DeckNotice) => void = () => {},
   onSaved: (revision: number) => void = () => {},
 ): DeckPersistence {
   const actions = createDeckActions(deck);
@@ -57,6 +57,9 @@ export function createDeckPersistence(
   let dirtySince: number | null = null;
   let saving = false;
   let docExtras: Record<string, unknown> = {};
+  /** The revision and floor a newer revision wrote the stored document at,
+   * kept. */
+  let newer: { version: number; floor: number } | null = null;
   let serialized = serializeSnapshot();
   let immediate = deckImmediateKey(deck.getSnapshot());
 
@@ -82,6 +85,7 @@ export function createDeckPersistence(
         journal: emptyJournal,
       },
       docExtras,
+      newer,
     );
   }
 
@@ -188,16 +192,20 @@ export function createDeckPersistence(
         });
         return;
       }
-      if (result.kind === "corrupt") {
+      if (result.kind === "corrupt" || result.kind === "tooOld") {
         log.error(
           "web:persist",
-          "deck state unusable → quarantined, starting empty",
+          result.kind === "tooOld"
+            ? `deck revision ${result.version} is older than this build reads → quarantined, starting empty`
+            : "deck state unusable → quarantined, starting empty",
         );
         // Waited on: whether the unreadable file was set aside is part of
         // how the deck loaded.
         return quarantineDeckState().then(
           () => {
             load = "quarantined";
+            // Told only once the file is set aside: the notice says it was.
+            if (result.kind === "tooOld") onNotice(result);
           },
           (error) => {
             // The unreadable file is still there and could not be set
@@ -214,14 +222,8 @@ export function createDeckPersistence(
         );
       }
       docExtras = result.deck.docExtras;
+      newer = result.deck.newer;
       actions.hydrate(result.deck.state);
-      if (result.deck.notices.length > 0) {
-        // In the log as well as on screen: the notification lives one
-        // launch, and a team that went missing is a question somebody asks
-        // a day later.
-        for (const note of result.deck.notices) log.info("web:persist", `migrated: ${note}`);
-        onNotices(result.deck.notices);
-      }
     })
     .catch((error) => {
       if (disposed) return;

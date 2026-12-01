@@ -30,7 +30,7 @@ describe("a workspace's edits, on the host", () => {
   const newWorktree = async (d: Deck, ws: WorkspaceRef) => {
     const paneId = await d.addAgent({ role: "lead", workspace: ws, site: { kind: "new", place: null, base: null } });
     await d.upAndBound(paneId);
-    const teamId = d.pane(paneId).team?.teamId;
+    const teamId = d.pane(paneId).team.teamId;
     const team = d.runtime.deckStore.getSnapshot().workspaces.flatMap((candidate) => candidate.teams ?? []).find((candidate) => candidate.id === teamId);
     if (team?.location?.kind !== "attached") throw new Error(`no worktree for ${paneId}: ${JSON.stringify(team)}`);
     return { paneId, cwd: team.location.cwd, branch: team.location.branch ?? "" };

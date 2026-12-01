@@ -35,7 +35,7 @@ export interface PluginContext {
   readonly agents: PluginAgents;
   readonly commands: PluginCommands;
   readonly storage: PluginStorage;
-  /** This plugin's private directory per workspace (API 71). */
+  /** This plugin's private directory per workspace. */
   readonly workspaces: PluginWorkspaces;
   readonly resources: PluginResources;
   readonly events: PluginEvents;

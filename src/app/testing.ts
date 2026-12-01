@@ -7,8 +7,10 @@
  *   AppRuntimeProvider: they are cheap and deterministic, and a typed fake
  *   of each would only drift from the real one.
  * - The seed and reset of the module singletons behind the view ports
- *   (settings, role catalog, updater, the tasks enable status), so a test
- *   starts from a known state and leaves none behind.
+ *   (settings, updater, the tasks enable status), so a test starts from a
+ *   known state and leaves none behind; and the role catalog's own boot,
+ *   which a test drives over a fake channel, as the app drives it over the
+ *   real one.
  * - The app's test doubles, and stand-ins for the view port hooks.
  */
 import { useSyncExternalStore } from "react";
@@ -26,13 +28,12 @@ export {
   type SessionIndexManager,
   type SessionIndexSnapshot,
 } from "./sessionIndexManager";
-export { createTasksService, type TasksService } from "./tasks";
 /** The artifacts change signal a registry view re-reads on. */
 export { artifactChanges } from "./artifacts/changes";
 
 // Singletons behind the view ports: seed, read back, reset.
 export { getSettings, initSettings, resetSettingsManager, updateSettings } from "./settingsManager";
-export { initRoleCatalog, resetRoleCatalogManager, saveStoredRole } from "./roleCatalogManager";
+export { initRoleCatalog } from "./roleCatalogManager";
 export { initUpdates, resetUpdateManager } from "./updateManager";
 export { tasksEnableStatus } from "./tasks/enableStatus";
 export { armRefusals } from "./armRefusals";
@@ -40,7 +41,7 @@ export { stagingTrims } from "./stagingTrims";
 
 // Doubles.
 export { sharedOf } from "./browserShared.test-support";
-export { fakeStore, teamedWorkspaces } from "./tasks/testSupport";
+export { appliedAs, boardRig, boardsOff, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
 
 /** Where a view test keeps the settings its view reads. */
 export interface SettingsStand {

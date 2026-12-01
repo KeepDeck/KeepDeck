@@ -35,7 +35,7 @@ describe("which agents rise, and when, on the host", () => {
    * open workspace, goes through every step a start would — the passes, its
    * plan, its lease, its open. Once it runs, a start decided before it would
    * have gone out. */
-  const raisedBeside = (d: Deck, of: string) => d.memberUp(d.pane(of).team?.teamId ?? "", "impl-1");
+  const raisedBeside = (d: Deck, of: string) => d.memberUp(d.pane(of).team.teamId, "impl-1");
   const probedSince = (mark: number) => callsOf(host(), "worktree_probe", mark);
   const select = async (d: Deck, ws: WorkspaceRef) => {
     d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: ws.id });
@@ -100,7 +100,7 @@ describe("which agents rise, and when, on the host", () => {
     it("starts no second process for an agent that has one, whatever the deck does", async () => {
       const d = await open();
       const { one, here } = await oneOpen(d);
-      d.runtime.deckStore.dispatch({ type: "renameTeam", wsId: one.id, teamId: d.pane(here).team?.teamId ?? "", name: "renamed" });
+      d.runtime.deckStore.dispatch({ type: "renameTeam", wsId: one.id, teamId: d.pane(here).team.teamId, name: "renamed" });
       await raisedBeside(d, here);
       expect(d.launches(here)).toHaveLength(1);
     });
@@ -270,7 +270,7 @@ describe("which agents rise, and when, on the host", () => {
       expect(d.launches(paneId)[launched]?.cwd).toBe(host().work);
       expect(d.pane(paneId).session?.id).not.toBe(session);
       // A team of its own at the root; the one whose folder went keeps its card.
-      expect(d.pane(paneId).team?.teamId).not.toBe(team);
+      expect(d.pane(paneId).team.teamId).not.toBe(team);
       expect(d.workspace().teams?.map((row) => row.id)).toEqual(expect.arrayContaining([team, d.pane(paneId).team?.teamId]));
       expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended again", () => putBack(d, paneId) && d.slot(paneId) === "none", 15_000);
@@ -285,11 +285,12 @@ describe("which agents rise, and when, on the host", () => {
           const one = await d.workspaceUp();
           const running = await d.addAgent({ role: "lead" });
           await d.upAndBound(running);
-          const suspended = await d.addAgent({ role: "impl-1" });
+          const team = d.pane(running).team.teamId;
+          const suspended = await d.addAgent({ role: "impl-1", team });
           await d.upAndBound(suspended);
           expect(await d.runtime.orchestrator.suspend(one.id, suspended)).toEqual({ kind: "suspending" });
           await host().until("suspended", () => d.phase(suspended) === "suspended" && d.settled() && d.slot(suspended) === "none", 15_000);
-          const lost = await d.addAgent({ role: "reviewer-1" });
+          const lost = await d.addAgent({ role: "reviewer-1", team });
           await d.upAndBound(lost);
           const two = await d.anotherWorkspace("two", host().trees);
           const away = await d.addAgent({ role: "lead", workspace: two });

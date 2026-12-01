@@ -1,20 +1,46 @@
 import { describe, expect, it } from "vitest";
-import type { StatusCounts } from "../../domain/tasks";
-import { board, relation, task } from "../../domain/tasks/testSupport";
-import { epicMark, statusRing, taskRowView } from "./taskRowView";
+import type { EpicProgress } from "../../ipc/generated/tasks/EpicProgress";
+import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
+import { epicMarkOf, statusRing, taskRowViewOf } from "./taskRowView";
+import { taskByKey, type HeldBoard } from "./boardView";
+import { LAST_LIFE, heldAt } from "./published.test-support";
+import { present } from "@keepdeck/plugin-api/testing";
 
 const NOW = 100_000;
 
-describe("taskRowView", () => {
-  it("says the priority, the assignee or the pool, the age, and every blocker as a chip", () => {
-    const b = board([
-      task({ id: "task-1", status: "in-progress", assignee: "impl-1" }),
-      task({ id: "task-2", status: "done" }),
-      task({ id: "task-3", blockedBy: ["task-1", "task-2"], priority: "high", updated: NOW - 120_000 }),
-    ]);
-    expect(taskRowView(b.tasks[2], b, NOW)).toMatchObject({
-      id: "task-3",
-      title: "Task task-3",
+describe("a row over what the board publishes", () => {
+  it("names each blocker as a chip, standing while the board calls its status open", () => {
+    // Life 1 at 9: task-2 waits on task-1, still to do.
+    const { board } = heldAt(1, 9);
+    const waiting = taskByKey(board, "task-2");
+    if (!waiting) throw new Error("task-2 on the board");
+    const row = taskRowViewOf(waiting, board, NOW);
+    expect(row).toMatchObject({ id: "task-2", title: "Review the brief", assignee: "unassigned", epic: null });
+    expect(row.blockerChips).toEqual([{ id: "task-1", text: "task-1 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking" }]);
+  });
+
+  it("marks an epic by how its tasks stand, as the board counts them", () => {
+    // Life 3: the epic task-6 holds task-1, to do at 4 and done at 10.
+    const at = (version: number) => {
+      const { board } = heldAt(3, version);
+      const epic = taskByKey(board, "task-6");
+      if (!epic) throw new Error("the epic on the board");
+      return taskRowViewOf(epic, board, NOW).epic;
+    };
+    expect(at(4)).toMatchObject({ chip: "EPIC", count: "0/1", summary: "0 of 1 done", label: "0 of 1 tasks done — 1 to do" });
+    expect(at(10)).toMatchObject({ count: "1/1", summary: "1 of 1 done", label: "1 of 1 tasks done" });
+  });
+});
+
+describe("a row's own fields", () => {
+  /** The row of `key` on `board`, two minutes after task-7 last moved. */
+  const row = (board: HeldBoard, key: string) => taskRowViewOf(present(taskByKey(board, key), key), board, 1060 + 120_000);
+
+  it("says the priority, the assignee or the pool, the age and the labels", () => {
+    // Life 3 at 13: task-7, the one high task, last moved at 1060; task-4 labelled docs.
+    const { board } = heldAt(3, 13);
+    expect(row(board, "task-7")).toMatchObject({
+      id: "task-7",
       priority: "HIGH",
       tone: "none",
       cancelled: false,
@@ -23,21 +49,34 @@ describe("taskRowView", () => {
       age: "2m ago",
       ring: { fill: 0, tone: "none", barred: false, label: "To do" },
     });
-    // Every blocker as a chip, a resolved one struck.
-    expect(taskRowView(b.tasks[2], b, NOW).blockerChips.map((c) => [c.id, c.resolved])).toEqual([
-      ["task-1", false],
-      ["task-2", true],
+    expect(row(board, "task-4")).toMatchObject({ priority: null, labels: ["docs"] });
+    // The last life: task-4 is held by impl-1, blocked.
+    const { board: last } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    expect(row(last, "task-4")).toMatchObject({ assignee: "impl-1", tone: "failed", ring: { barred: true } });
+    expect(row(last, "task-3")).toMatchObject({ cancelled: true });
+  });
+
+  it("names every blocker, a standing one in the failed hue, one the board no longer calls open struck", () => {
+    // The last life: task-4 waits on task-2, to do, and task-3, cancelled.
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    expect(row(board, "task-4").blockerChips).toEqual([
+      { id: "task-2", text: "task-2 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking" },
+      { id: "task-3", text: "task-3 · cancelled", resolved: true, className: "kd-tag kd-tag--outline tasks__tag--resolved" },
     ]);
-    expect(taskRowView(b.tasks[0], b, NOW).blockerChips).toEqual([]);
-    expect(taskRowView({ ...b.tasks[0], labels: ["ui"] }, b, NOW).labels).toEqual(["ui"]);
+    expect(row(board, "task-2").blockerChips).toEqual([]);
   });
 });
 
-describe("epicMark — what says a row is an epic", () => {
-  const counts = (over: Partial<StatusCounts>): StatusCounts => ({ backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0, ...over });
+describe("epicMarkOf — what says a row is an epic", () => {
+  /** The mark of an epic whose tasks stand as `over` counts them, its
+   * progress as the board publishes it: done, open and cancelled. */
+  const mark = (over: Partial<StatusCounts>, progress: EpicProgress) =>
+    epicMarkOf({ counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0, ...over }, progress });
 
-  it("counts done of the work it counts — cancelled work aside — as a count, a bar of status shares and words", () => {
-    expect(epicMark(counts({ done: 2, review: 1, "in-progress": 1, todo: 1, cancelled: 4 }))).toEqual({
+  // What the board counts — done and open, cancelled apart — is its own
+  // (`EpicProgress`); the mark neither paints nor names cancelled work.
+  it("says done of the work the board counts as a count, a bar of status shares and words — cancelled work neither painted nor named", () => {
+    expect(mark({ done: 2, review: 1, "in-progress": 1, todo: 1, cancelled: 4 }, { done: 2, open: 3, cancelled: 4 })).toEqual({
       chip: "EPIC",
       count: "2/5",
       parts: [
@@ -51,7 +90,7 @@ describe("epicMark — what says a row is an epic", () => {
   });
 
   it("paints every hued status in the board's order from its finished end — blocked last — each its own share", () => {
-    const one = epicMark(counts({ backlog: 1, todo: 1, "in-progress": 1, blocked: 1, review: 1, done: 1, cancelled: 1 }));
+    const one = mark({ backlog: 1, todo: 1, "in-progress": 1, blocked: 1, review: 1, done: 1, cancelled: 1 }, { done: 1, open: 5, cancelled: 1 });
     expect(one.count).toBe("1/6");
     expect(one.parts).toEqual([
       { tone: "done", share: 100 / 6 },
@@ -64,28 +103,22 @@ describe("epicMark — what says a row is an epic", () => {
   });
 
   it("leaves to do and backlog as bare track — never stretches the painted parts over it", () => {
-    expect(epicMark(counts({ done: 1, todo: 1 }))).toMatchObject({ parts: [{ tone: "done", share: 50 }], label: "1 of 2 tasks done — 1 to do" });
-    expect(epicMark(counts({ backlog: 1, todo: 1 }))).toMatchObject({ count: "0/2", parts: [], label: "0 of 2 tasks done — 1 to do, 1 backlog" });
-    expect(epicMark(counts({ todo: 1, "in-progress": 1 }))).toMatchObject({ parts: [{ tone: "working", share: 50 }], label: "0 of 2 tasks done — 1 in progress, 1 to do" });
-    expect(epicMark(counts({ done: 1, todo: 99 })).parts).toEqual([{ tone: "done", share: 1 }]);
+    expect(mark({ done: 1, todo: 1 }, { done: 1, open: 1, cancelled: 0 })).toMatchObject({ parts: [{ tone: "done", share: 50 }], label: "1 of 2 tasks done — 1 to do" });
+    expect(mark({ backlog: 1, todo: 1 }, { done: 0, open: 2, cancelled: 0 })).toMatchObject({ count: "0/2", parts: [], label: "0 of 2 tasks done — 1 to do, 1 backlog" });
+    expect(mark({ todo: 1, "in-progress": 1 }, { done: 0, open: 2, cancelled: 0 })).toMatchObject({ parts: [{ tone: "working", share: 50 }], label: "0 of 2 tasks done — 1 in progress, 1 to do" });
+    expect(mark({ done: 1, todo: 99 }, { done: 1, open: 99, cancelled: 0 }).parts).toEqual([{ tone: "done", share: 1 }]);
   });
 
   it("keeps a share unrounded: thirds are thirds and fill the track together", () => {
-    const { parts } = epicMark(counts({ done: 1, review: 1, "in-progress": 1 }));
+    const { parts } = mark({ done: 1, review: 1, "in-progress": 1 }, { done: 1, open: 2, cancelled: 0 });
     expect(parts.map((part) => part.share)).toEqual([100 / 3, 100 / 3, 100 / 3]);
   });
 
   it("with nothing counted — no tasks, or only cancelled ones — paints nothing and says 0 of 0", () => {
-    for (const nothing of [counts({}), counts({ cancelled: 3 })]) {
-      expect(epicMark(nothing)).toEqual({ chip: "EPIC", count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done" });
-    }
-    expect(epicMark(counts({ done: 3, cancelled: 1 }))).toMatchObject({ parts: [{ tone: "done", share: 100 }], label: "3 of 3 tasks done" });
-  });
-
-  it("is a row's for an epic only", () => {
-    const b = board([task({ id: "task-1", kind: "epic" }), task({ id: "task-2", status: "done" })], 3, [relation("child-of", "task-2", "task-1")]);
-    expect(taskRowView(b.tasks[0], b, NOW).epic).toMatchObject({ count: "1/1", parts: [{ tone: "done", share: 100 }] });
-    expect(taskRowView(b.tasks[1], b, NOW).epic).toBeNull();
+    const zero = { chip: "EPIC", count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done" };
+    expect(mark({}, { done: 0, open: 0, cancelled: 0 })).toEqual(zero);
+    expect(mark({ cancelled: 3 }, { done: 0, open: 0, cancelled: 3 })).toEqual(zero);
+    expect(mark({ done: 3, cancelled: 1 }, { done: 3, open: 0, cancelled: 1 })).toMatchObject({ parts: [{ tone: "done", share: 100 }], label: "3 of 3 tasks done" });
   });
 });
 

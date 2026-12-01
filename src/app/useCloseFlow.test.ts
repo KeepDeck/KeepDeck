@@ -46,7 +46,7 @@ function machinePreview(intent: Intent): Preview {
   switch (intent.kind) {
     case "closeAgent": {
       const pane = ws.panes.find((candidate) => candidate.id === intent.pane);
-      const teamId = pane?.team?.teamId;
+      const teamId = pane?.team.teamId;
       const team = teamId ? teamsOf(ws).find((candidate) => candidate.id === teamId) : undefined;
       const last = team && membersOf(ws, team.id).length === 1 ? team : undefined;
       return {
@@ -162,14 +162,14 @@ function seed(extra: { id: string; cwd: string; branch: string }[] = []) {
       cwd: "/repo",
       worktreeBaseDir: null,
       panes: [
-        { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-        { id: "pane-0", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
-        { id: "pane-2", agentType: "claude", team: { teamId: "team-2", role: "lead" } },
+        { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+        { id: "pane-0", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
+        { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" } },
         ...extra.map(
           (p, i): Pane => ({
             id: p.id,
             agentType: "claude",
-            team: { teamId: `team-${i + 3}`, role: "lead" },
+            team: { roleId: null, teamId: `team-${i + 3}`, role: "lead" },
           }),
         ),
       ],
@@ -199,7 +199,7 @@ function creating() {
       name: "two",
       cwd: "/repo",
       worktreeBaseDir: "/wt",
-      panes: [{ id: "pane-9", agentType: "claude", team: { teamId: "team-9", role: "lead" } }],
+      panes: [{ id: "pane-9", agentType: "claude", team: { roleId: null, teamId: "team-9", role: "lead" } }],
       teams: [
         {
           id: "team-9",
@@ -368,7 +368,7 @@ describe("useCloseFlow", () => {
     // No binding, no conversation to be carried: the ask is skipped, not
     // defaulted — and the sentence stays the plain one.
     const wsId = seed();
-    act(() => deck.addAgentPane("ws-1", { id: "pane-3", agentType: "claude" }));
+    act(() => deck.addAgentPane("ws-1", { id: "pane-3", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } }));
     await act(async () => flow.requestCloseAgent(wsId, "pane-3", "Agent 3"));
     expect(backgroundCarriers).not.toHaveBeenCalled();
     expect(flow.closeMessage).not.toContain("background");
@@ -542,7 +542,7 @@ describe("useCloseFlow", () => {
     await act(async () => flow.requestDisbandTeam(wsId, "team-1"));
     expect(flow.closing).toMatchObject({ kind: "team", count: 2 });
     // While the dialog stood, an agent was seated on the team.
-    act(() => deck.addAgentPane(wsId, { id: "pane-7", agentType: "claude", team: { teamId: "team-1", role: "impl-2" } }));
+    act(() => deck.addAgentPane(wsId, { id: "pane-7", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } }));
     closeAgents.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "changed" } });
     preview.mockClear();
 
@@ -678,10 +678,12 @@ describe("useCloseFlow", () => {
           name: "remote",
           cwd: "/repo",
           worktreeBaseDir: null,
+          teams: [{ id: "team-rr", name: "remote", location: { kind: "attached", cwd: "/repo" } }],
           panes: [
             {
               id: "pane-r",
               agentType: "codex",
+              team: { roleId: null, teamId: "team-rr", role: "lead" },
               location: { kind: "remote", endpoint: "ws://vps:4500" },
             },
           ],
@@ -820,6 +822,7 @@ describe("what the dialog promises is what confirming does", () => {
       deck.addAgentPane("ws-1", {
         id: "pane-remote",
         agentType: "claude",
+        team: { roleId: null, teamId: "team-1", role: "remote" },
         location: { kind: "remote", endpoint: "ws://vps:4500" },
       }),
     );

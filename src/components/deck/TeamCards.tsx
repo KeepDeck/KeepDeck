@@ -17,10 +17,10 @@
  * where it is used, like the usage chips'.
  */
 import { useRuntimePart } from "../../app/runtimeContext";
-import { useReadyTasksBoard } from "../../app/tasks/useBoardState";
+import { useHeldBoard } from "../../app/tasks/useHeldBoard";
 import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
-import { TEAM_CARD_WORDS, teamCardsView, type TeamCardView } from "../../presentation/teamCardView";
+import { TEAM_CARD_WORDS, teamCardsViewOn, type TeamCardView } from "../../presentation/teamCardView";
 import { TEAM_MENU_WORDS } from "../../presentation/teamMenuView";
 import { BranchBadge } from "../../ui/badges";
 import { RenameInput } from "../../ui/RenameInput";
@@ -68,8 +68,8 @@ export function TeamCards({
   onSuspend,
 }: TeamCardsProps) {
   const tasks = useRuntimePart("tasks");
-  const board = useReadyTasksBoard(tasks, workspace.id);
-  const cards = teamCardsView(workspace, activities, gitHeads, board, actsOf);
+  const board = useHeldBoard(tasks.feed, workspace.id);
+  const cards = teamCardsViewOn(workspace, activities, gitHeads, board, actsOf);
   // One rename behaviour for every surface that has one ([F11]); an empty
   // commit is "back to the auto name", which renameTeam implements.
   const rename = useInlineRename((teamId, name) => onRename(teamId, name), keyboardFocusEnabled);

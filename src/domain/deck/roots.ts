@@ -24,20 +24,13 @@ export type DirectoryOwner = Pick<Workspace, "cwd" | "teams">;
 /**
  * Where a pane runs — ONE reading of its placement: its TEAM's.
  *
- * A pane on a team runs where the team runs: the team's directory, or a
- * create still in flight. A pane on no team, or on a team that holds no
- * directory yet (a roster the mail minted by name — a transition case
- * stage C5 ends), runs in the workspace root: `root` here, so a caller that
- * only needs the KIND of place — is there a process yet, can it be
- * suspended — asks without a workspace cwd to hand. Every question about
- * where a pane runs — its directory, its branch, its card — reads this, so
- * no two of them can disagree about whose placement counts.
+ * A pane runs where its team runs: the team's directory — the workspace's
+ * own for its root team — or a create still in flight. Every question
+ * about where a pane runs — its directory, its branch, its card — reads
+ * this, so no two of them can disagree about whose placement counts.
  */
-export function panePlacement(
-  ws: Pick<DirectoryOwner, "teams">,
-  pane: Pane,
-): TeamLocation | { kind: "root" } {
-  return teamOfPane(ws, pane)?.location ?? { kind: "root" };
+export function panePlacement(ws: Pick<DirectoryOwner, "teams">, pane: Pane): TeamLocation {
+  return teamOfPane(ws, pane).location;
 }
 
 /**
@@ -49,14 +42,7 @@ export function panePlacement(
  */
 export function paneExecutionCwd(ws: DirectoryOwner, pane: Pane): string | null {
   const location = panePlacement(ws, pane);
-  switch (location.kind) {
-    case "provisioning":
-      return null;
-    case "attached":
-      return location.cwd;
-    case "root":
-      return ws.cwd;
-  }
+  return location.kind === "attached" ? location.cwd : null;
 }
 
 /** The branch a pane's work is on — its team's, whether the team owns a
@@ -79,8 +65,8 @@ export function paneProvisioning(
 }
 
 /** The worktree a pane's team runs in — a directory of the team's OWN,
- * apart from the workspace root — or null: for a team on the root, one
- * still creating its directory, or a pane on no team. The projection the
+ * apart from the workspace root — or null: for a team on the root, or one
+ * still creating its directory. The projection the
  * readers that want "the pane's own directory, if it has one" ask: a usage
  * record's worktree column, a dialect's search root, a plugin's snapshot. */
 export function paneWorktree(
@@ -127,7 +113,7 @@ export function skillRootsOf(ws: Workspace): string[] {
       // live team was still working in. A create still heading for a
       // directory claims nothing — there is no directory yet to plant into.
       ...teamsOf(ws).flatMap((team) =>
-        team.location?.kind === "attached" ? [team.location.cwd] : [],
+        team.location.kind === "attached" ? [team.location.cwd] : [],
       ),
     ]),
   ];

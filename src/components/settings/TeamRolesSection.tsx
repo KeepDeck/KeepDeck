@@ -1,85 +1,38 @@
 import { useEffect, useState } from "react";
-import { useRoleCatalog, useRoleCatalogWrite } from "../../app/useRoleCatalog";
-import {
-  builtInRoles,
-  leadRole,
-  peerRole,
-  roleIdProblem,
-  roleTextsProblem,
-  teamRoles,
-  type StoredRole,
-  type TeamRole,
-} from "../../domain/mail";
+import { useRoleCatalog, useRoleCatalogWrite, useRolePreview } from "../../app/useRoleCatalog";
+import type { Role } from "../../ipc/generated/roles/Role";
+import { NEW_ROLE_LABEL_HINT, roleAskedWords } from "../../presentation/roleCatalogWords";
+import { grantsView } from "../../presentation/roleGrantsView";
+import { offersSeveral, PLACE_FIXED_HINT, pickPlace, placeOptions, placeValue, previewWords, withSeveral } from "../../presentation/rolePlaceView";
+import { draftOf, FRESH_DRAFT, ROLE_FORM_WORDS, roleChangeOf, roleEditorView, teamRolesView, type RoleDraft, type RoleSelection } from "../../presentation/teamRolesView";
 
 import { noAutoCorrect } from "../../ui/inputProps";
 import { HintList } from "./HintList";
-import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { errorMessage } from "@keepdeck/plugin-api";
-
-/** What the form holds while the person types. The charter travels as ONE
- * text here — a paragraph per line — because that is what a textarea is;
- * it becomes the domain's list at the door. */
-interface RoleDraft {
-  id: string;
-  label: string;
-  summary: string;
-  charter: string;
-  repeatable: boolean;
-  standing: "reports" | "peer";
-}
-
-type Selection = { kind: "edit"; id: string } | { kind: "create" };
-
-const draftOf = (role: TeamRole): RoleDraft => ({
-  id: role.id,
-  label: role.label,
-  summary: role.summary,
-  charter: role.charter.join("\n"),
-  repeatable: role.repeatable,
-  standing: role.standing === "peer" ? "peer" : "reports",
-});
-
-const FRESH: RoleDraft = {
-  id: "",
-  label: "",
-  summary: "",
-  charter: "",
-  repeatable: true,
-  standing: "reports",
-};
 
 /**
  * Team roles — the catalog behind the team dialog's picker and every
  * briefing, editable. A built-in role opens on its CURRENT texts (edits
- * included) and saves only texts; a role of the user's own carries its
- * standing and repeatability too. All rules are the domain's, asked
- * through `roleIdProblem` / `roleTextsProblem`, so this form refuses in
- * exactly the words the file merge would; the writes go through the
- * catalog manager, which re-installs the catalog and re-briefs live
- * teams — nothing here does either.
+ * included) and saves only texts; a role of the user's own carries where
+ * its holders sit too, set at its creation and never moved. Every rule is the
+ * catalog's, in Rust: this form sends what the person typed and says the
+ * answer in the catalog's words — nothing here judges a role.
  */
 export function TeamRolesSection() {
   const catalog = useRoleCatalog();
   const roleWrite = useRoleCatalogWrite();
-  const [selected, setSelected] = useState<Selection | null>(null);
+  const [selected, setSelected] = useState<RoleSelection | null>(null);
   const [draft, setDraft] = useState<RoleDraft | null>(null);
   /** Whether the person has TYPED into the draft — the line between a seed
-   * that follows a late-loading catalog and words that are theirs. */
+   * that follows a catalog that moved and words that are theirs. */
   const [dirty, setDirty] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Asked of the catalog while a new role is typed: what it would be.
+  const preview = useRolePreview(selected?.kind === "create" && draft ? { label: draft.label, place: draft.place } : null);
 
-  // Fresh on every render: the catalog notification that re-rendered this
-  // section is the same one that re-installed the list.
-  const roles = teamRoles();
-  const builtinIds = new Set(builtInRoles().map((role) => role.id));
-  // Stored records the merge could not turn into a role — a broken custom
-  // file. Listed so the one thing left to do with it stays reachable.
-  const orphans = [...catalog.storedIds].filter(
-    (id) => !builtinIds.has(id) && !roles.some((role) => role.id === id),
-  );
-
-  const open = (role: TeamRole) => {
+  const open = (role: Role) => {
     setSelected({ kind: "edit", id: role.id });
     setDraft(draftOf(role));
     setDirty(false);
@@ -96,109 +49,72 @@ export function TeamRolesSection() {
     setDraft((current) => (current ? { ...current, ...patch } : current));
   };
 
-  // The catalog can land or change UNDER an open editor — the boot load
-  // resolving late, another surface saving. An UNTOUCHED draft follows it:
-  // seeded from the pre-load built-ins and saved, it would overwrite
-  // stored texts the user never saw. A draft they typed into is theirs and
-  // stays; a role deleted underneath closes the editor.
+  // The catalog can change UNDER an open editor — another surface saving, a
+  // file edited by hand. An UNTOUCHED draft follows it: saved, it would
+  // overwrite texts the user never saw. A draft they typed into is theirs and
+  // stays; a role gone underneath closes the editor.
   useEffect(() => {
-    if (dirty || selected?.kind !== "edit") return;
-    const role = teamRoles().find((candidate) => candidate.id === selected.id);
+    if (dirty || selected?.kind !== "edit" || !catalog) return;
+    const role = catalog.roles.find((candidate) => candidate.id === selected.id);
     if (role) setDraft(draftOf(role));
     else close();
   }, [catalog, dirty, selected]);
 
+  if (!catalog) return null;
+  const view = teamRolesView(catalog);
+  const selectedRole = selected?.kind === "edit" ? (catalog.roles.find((role) => role.id === selected.id) ?? null) : null;
+  const editor = roleEditorView(selectedRole);
   const creating = selected?.kind === "create";
-  const isCustom =
-    creating || (selected?.kind === "edit" && !builtinIds.has(selected.id));
+  const places = placeOptions(catalog);
+  const previewLine = creating ? previewWords(preview) : null;
+  const grants = draft === null ? null : grantsView(draft, selectedRole);
 
-  const submit = async () => {
-    if (!draft || !selected || busy) return;
-    const id = selected.kind === "edit" ? selected.id : draft.id.trim().toLowerCase();
-    // The same demands the file merge makes, asked before anything is
-    // written — plus the one rule only this gesture has: a CREATE must not
-    // silently become an edit of a role that already exists.
-    const record: StoredRole = {
-      label: draft.label.trim(),
-      summary: draft.summary.trim(),
-      charter: draft.charter
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      ...(isCustom ? { repeatable: draft.repeatable, standing: draft.standing } : {}),
-    };
-    const refused =
-      (selected.kind === "create"
-        ? (roleIdProblem(id) ??
-          (roles.some((role) => role.id === id)
-            ? `"${id}" is already a role this deck knows`
-            : null))
-        : null) ?? roleTextsProblem(record);
-    if (refused) {
-      setProblem(refused);
-      return;
-    }
+  /** Ask `change` of the catalog; the answer's words, if it was not done. */
+  const ask = async (change: Parameters<typeof roleWrite.change>[0]): Promise<string | null> => {
     setBusy(true);
     try {
-      await roleWrite.save(id, record);
-      close();
+      return roleAskedWords(await roleWrite.change(change));
     } catch (e) {
-      setProblem(errorMessage(e));
+      return errorMessage(e);
     } finally {
       setBusy(false);
     }
   };
 
-  /** One verb for both gestures the record's absence means: a built-in's
-   * reset to defaults, a custom role's removal. */
-  const removeRecord = async (id: string) => {
+  const submit = async () => {
+    if (!draft || !selected || busy) return;
+    const refused = await ask(roleChangeOf(selected, draft));
+    if (refused) setProblem(refused);
+    else close();
+  };
+
+  /** One verb for every gesture a file's removal means: a built-in's reset
+   * to its shipped texts, a role of one's own removed, a file that briefs
+   * nobody cleared away. */
+  const removeFile = async (id: string) => {
     if (busy) return;
-    setBusy(true);
-    try {
-      await roleWrite.remove(id);
-      // Close only the editor this deletion is ABOUT: an orphan's Delete
-      // beside an open, unrelated draft must not discard that draft.
-      if (selected?.kind === "edit" && selected.id === id) close();
-      else setProblem(null);
-    } catch (e) {
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const refused = await ask({ kind: "remove", id });
+    if (refused) setProblem(refused);
+    // Close only the editor this removal is ABOUT: an orphan's Delete beside
+    // an open, unrelated draft must not discard that draft.
+    else if (selected?.kind === "edit" && selected.id === id) close();
+    else setProblem(null);
   };
 
   return (
     <>
       <span className="form__label">Team roles</span>
-      <span className="settings__hint">
-        A role is a team member's address AND the words the deck briefs it
-        with. Edit a built-in role's texts, or add roles of your own — each
-        is a file under KeepDeck's home, and deleting the file restores the
-        default.
-      </span>
+      <span className="settings__hint">{ROLE_FORM_WORDS.intro}</span>
       {/* Where to actually build a team. The gesture is in the workspace
           bar and nothing else announces it, so the page about roles is the
           one place guaranteed to be read by someone looking for it. */}
-      <span className="settings__hint">
-        To build a team: use the team button in the workspace bar. Name the
-        team, put agents on it, and give each a role —{" "}
-        {roles.map((role) => role.label).join(", ")}. The role says what a
-        member is for AND is the address teammates write to. A led team
-        needs exactly one {leadRole().label.toLowerCase()}, the member that
-        hands out the work — or make everyone a{" "}
-        {peerRole().label.toLowerCase()} for a flat team, where agents work
-        as equals and nobody assigns.
-      </span>
+      <span className="settings__hint">{view.teamHint}</span>
 
-      {/* The person reading this is the one who can fix the file, so the
-          refusals arrive verbatim — the same words the merge produced. */}
-      <HintList
-        title="Problems with the stored role files:"
-        lines={catalog.problems.map((refusal) => ({ key: refusal, text: refusal }))}
-      />
+      {/* The person reading this is the one who can fix the file. */}
+      <HintList title="Problems with the stored role files:" lines={view.problems} />
 
       <ul className="roles__list">
-        {roles.map((role) => (
+        {view.rows.map(({ role, address, id, standing, note }) => (
           <li key={role.id}>
             <button
               type="button"
@@ -210,27 +126,22 @@ export function TeamRolesSection() {
               onClick={() => open(role)}
             >
               <span className="roles__row-label">{role.label}</span>
-              <span className="roles__row-id">{role.id}</span>
-              <span className="roles__row-standing">{role.standing}</span>
-              {builtinIds.has(role.id) ? (
-                catalog.storedIds.has(role.id) && (
-                  <span className="roles__row-note">edited</span>
-                )
-              ) : (
-                <span className="roles__row-note">yours</span>
-              )}
+              <span className="roles__row-address">{address}</span>
+              {id && <span className="roles__row-id">{id}</span>}
+              <span className="roles__row-standing">{standing}</span>
+              {note && <span className="roles__row-note">{note}</span>}
             </button>
           </li>
         ))}
-        {orphans.map((id) => (
+        {view.orphans.map((id) => (
           <li key={id} className="roles__orphan">
             <span className="roles__row-id">{id}</span>
             <span className="roles__row-note">unreadable — see above</span>
             <button
               type="button"
               className="form__cancel"
-              disabled={busy}
-              onClick={() => void removeRecord(id)}
+              disabled={busy || !view.writable}
+              onClick={() => void removeFile(id)}
             >
               Delete
             </button>
@@ -249,31 +160,18 @@ export function TeamRolesSection() {
 
       {draft && selected ? (
         <div className="roles__editor">
-          {selected.kind === "create" && (
-            <>
-              <span className="form__label">Id</span>
-              <input
-                {...noAutoCorrect}
-                className="form__input"
-                value={draft.id}
-                onChange={(e) => edit({ id: e.target.value })}
-                placeholder="e.g. docs"
-                aria-label="Role id"
-              />
-              <span className="settings__hint">
-                The address teammates write to — lowercase, dashes allowed,
-                and no numbered tail (that is how holders are counted).
-              </span>
-            </>
-          )}
           <span className="form__label">Label</span>
           <input
             {...noAutoCorrect}
             className="form__input"
             value={draft.label}
             onChange={(e) => edit({ label: e.target.value })}
+            placeholder={creating ? ROLE_FORM_WORDS.labelExample : undefined}
             aria-label="Role label"
           />
+          {creating && <span className="settings__hint">{NEW_ROLE_LABEL_HINT}</span>}
+          {editor.addressStays && <span className="settings__hint roles__address-stays">{editor.addressStays}</span>}
+          {previewLine && <span className="settings__hint roles__preview">{previewLine}</span>}
           <span className="form__label">Summary</span>
           <input
             {...noAutoCorrect}
@@ -282,10 +180,7 @@ export function TeamRolesSection() {
             onChange={(e) => edit({ summary: e.target.value })}
             aria-label="Role summary"
           />
-          <span className="settings__hint">
-            One line the OTHER members see in their roster, beside this
-            role's address.
-          </span>
+          <span className="settings__hint">{ROLE_FORM_WORDS.summary}</span>
           <span className="form__label">Charter</span>
           <textarea
             className="form__input roles__charter"
@@ -294,68 +189,57 @@ export function TeamRolesSection() {
             rows={6}
             aria-label="Role charter"
           />
-          <span className="settings__hint">
-            Told to the role's HOLDER, a paragraph per line. Say what it
-            does not do as well — that is the half an agent invents when it
-            is not said.
-          </span>
-          {isCustom && (
+          <span className="settings__hint">{ROLE_FORM_WORDS.charter}</span>
+          {editor.ownShape && (
             <>
-              <span className="form__label">Standing</span>
-              <Segmented
-                ariaLabel="Standing"
-                options={[
-                  { value: "reports" as const, label: "Works under the lead" },
-                  { value: "peer" as const, label: "A peer — flat teams only" },
-                ]}
-                value={draft.standing}
+              <span className="form__label">{ROLE_FORM_WORDS.place}</span>
+              <Dropdown
+                ariaLabel={ROLE_FORM_WORDS.place}
+                options={places}
+                value={placeValue(draft.place)}
                 disabled={!creating}
-                onChange={(standing) => edit({ standing })}
+                onChange={(value) => edit({ place: pickPlace(places, value, draft.place) })}
               />
-              <label className="roles__repeatable">
-                <input
-                  type="checkbox"
-                  checked={draft.repeatable}
-                  disabled={!creating}
-                  onChange={(e) => edit({ repeatable: e.target.checked })}
-                />
-                a team may hold several ({draft.id.trim() || "role"}-1,{" "}
-                {draft.id.trim() || "role"}-2, …)
-              </label>
-              {!creating && (
-                // The rules run on these, and live teams were planned
-                // against them: flipped underneath, a led team's member
-                // would be refused as "flat" while its briefing still
-                // names the lead. Text stays editable; shape does not.
-                <span className="settings__hint">
-                  Standing and repeatability are set at creation — the team
-                  rules run on them. Delete the role and recreate it to
-                  change them.
-                </span>
+              {offersSeveral(draft.place) && (
+                <label className="roles__repeatable">
+                  <input
+                    type="checkbox"
+                    checked={draft.place.kind === "declares" && draft.place.repeatable}
+                    disabled={!creating}
+                    onChange={(e) => edit({ place: withSeveral(draft.place, e.target.checked) })}
+                  />
+                  {editor.several}
+                </label>
               )}
+              {/* The rules run on it, and live teams were planned against
+                  it: moved underneath, a member's address would change
+                  while its tasks and mail keep the old one. */}
+              {!creating && <span className="settings__hint">{PLACE_FIXED_HINT}</span>}
+            </>
+          )}
+          {grants && (
+            <>
+              <span className="form__label">{ROLE_FORM_WORDS.grants}</span>
+              <div className="roles__grants">
+                {grants.rows.map((row) => (
+                  <label key={row.power} className="roles__grant">
+                    <input type="checkbox" checked={row.ticked} disabled={row.flipped === null} onChange={() => edit({ grants: row.flipped })} />
+                    {row.label}
+                  </label>
+                ))}
+              </div>
+              <span className="settings__hint">{grants.hint}</span>
             </>
           )}
           <div className="form__actions roles__actions">
-            {selected.kind === "edit" &&
-              builtinIds.has(selected.id) &&
-              catalog.storedIds.has(selected.id) && (
-                <button
-                  type="button"
-                  className="form__cancel"
-                  disabled={busy}
-                  onClick={() => void removeRecord(selected.id)}
-                >
-                  Reset to default
-                </button>
-              )}
-            {selected.kind === "edit" && !builtinIds.has(selected.id) && (
+            {selected.kind === "edit" && editor.removal && (
               <button
                 type="button"
                 className="form__cancel"
-                disabled={busy}
-                onClick={() => void removeRecord(selected.id)}
+                disabled={busy || !view.writable}
+                onClick={() => void removeFile(selected.id)}
               >
-                Delete role
+                {editor.removal}
               </button>
             )}
             <button type="button" className="form__cancel" onClick={close}>
@@ -364,7 +248,7 @@ export function TeamRolesSection() {
             <button
               type="button"
               className="form__create"
-              disabled={busy || !catalog.writable}
+              disabled={busy || !view.writable}
               onClick={() => void submit()}
             >
               Save
@@ -379,10 +263,10 @@ export function TeamRolesSection() {
           <button
             type="button"
             className="form__type"
-            disabled={!catalog.writable}
+            disabled={!view.writable}
             onClick={() => {
               setSelected({ kind: "create" });
-              setDraft(FRESH);
+              setDraft(FRESH_DRAFT);
               setProblem(null);
             }}
           >

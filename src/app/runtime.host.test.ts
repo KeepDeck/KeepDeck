@@ -24,10 +24,11 @@ describe("the page on the host", () => {
     expect(made.kind).toBe("accepted");
     const ws = runtime.deckStore.getSnapshot().workspaces[0];
     if (!ws) throw new Error("no workspace on the deck");
-    const added = await runtime.orchestrator.createPane({
+    const added = await runtime.orchestrator.createTeam({
       workspace: { id: ws.id, instance: ws.instance },
-      pane: { agentType: STUB_AGENT },
-      role: "lead",
+      name: "",
+      site: { kind: "root" },
+      member: { pane: { agentType: STUB_AGENT }, role: "lead" },
     });
     expect(added.kind).toBe("accepted");
     await host().until("the agent bound its conversation", () => runtime.deckStore.getSnapshot().workspaces[0]?.panes[0]?.session !== undefined, 15_000);

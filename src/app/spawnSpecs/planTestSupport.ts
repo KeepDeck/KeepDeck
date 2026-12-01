@@ -17,7 +17,8 @@ import type {
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
-import type { Workspace } from "../../domain/deck";
+import type { Team, Workspace } from "../../domain/deck";
+import { seatOnRoot, type SeatedPane } from "../../domain/deck/teams/testSupport";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { InstalledPlugin } from "../../plugins/model/installed";
 import {
@@ -160,16 +161,18 @@ export const adopting: AgentContribution = {
   },
 };
 
-export const ws = (panes: Workspace["panes"], teams?: Workspace["teams"]): Workspace[] => [
-  {
+/** One workspace on /repo holding `teams`; a pane that names no seat sits
+ * on its root team (`seatOnRoot`). */
+export const ws = (panes: SeatedPane[], teams?: Team[]): Workspace[] => [
+  seatOnRoot({
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "ws",
     cwd: "/repo",
     worktreeBaseDir: null,
-    panes,
     ...(teams && { teams }),
-  },
+    panes,
+  }),
 ];
 
 /** Let the build→cache→tick chain settle. */

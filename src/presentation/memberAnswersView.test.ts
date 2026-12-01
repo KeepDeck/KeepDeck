@@ -9,9 +9,10 @@ const ws: Workspace = {
   name: "Web",
   cwd: "/repo",
   worktreeBaseDir: null,
+  teams: [{ id: "team-1", name: "Web", location: { kind: "attached", cwd: "/repo" } }],
   panes: [
-    { id: "a", agentType: "claude" },
-    { id: "b", agentType: "claude", name: "reviewer" },
+    { id: "a", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
+    { id: "b", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" }, name: "reviewer" },
   ],
 };
 

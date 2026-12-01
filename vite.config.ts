@@ -76,7 +76,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
     // tests (e.g. portaled dialogs).
     test: {
       environment: "node",
-      setupFiles: ["src/actEnvironment.test-support.ts"],
+      setupFiles: ["src/actEnvironment.test-support.ts", "src/roleCatalog.test-support.ts"],
       include: [
         "src/**/*.test.{ts,tsx}",
         "scripts/**/*.test.mjs",

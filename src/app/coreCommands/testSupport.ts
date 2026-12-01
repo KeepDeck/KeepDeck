@@ -9,10 +9,9 @@
  */
 import { vi } from "vitest";
 import type { AgentInfo } from "../../domain/agents";
-import { createCommandRegistry } from "../../domain/commands";
+import { createCommandRegistry, type CommandSource } from "../../domain/commands";
 import {
   nextAutoTeamName,
-  paneId,
   sameDirectory,
   teamFull,
   teamIdsOf,
@@ -22,10 +21,17 @@ import {
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
-import { testTeamId } from "../../domain/deck/teams/testSupport";
-import { memberDraft, roleRefused, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
-import { admitRole } from "../../domain/mail";
+import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
+import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
+import type { CommandForm } from "../../ipc/generated/roles/CommandForm";
+import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
+import type { Seating } from "../../ipc/generated/roles/Seating";
+import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
+import type { Asker } from "../../ipc/generated/shell/Asker";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import { fakeMcpLibrary } from "../mcpLibrary.fake";
@@ -57,7 +63,9 @@ function locationAt(ws: Workspace, site: Site): TeamLocation {
   }
 }
 
-export const HOST = { kind: "host" } as const;
+/** The person's call, as it reaches a command: through a plugin it drives
+ * — voice — which acts on the person's gesture. */
+export const PERSON: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
 // Repo inspection is per-test switchable; probes report every path free.
 const hoistedRepoMode = vi.hoisted(() => ({
@@ -115,15 +123,10 @@ export const AGENTS: AgentInfo[] = [
   },
 ];
 
-export const workspace = (over: Partial<Workspace>): Workspace => ({
-  id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "web",
-  cwd: "/repo",
-  worktreeBaseDir: null,
-  panes: [],
-  ...over,
-});
+/** A workspace as a case writes it — a pane that names no seat on its root
+ * team (`seatOnRoot`). */
+export const workspace = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] }): Workspace =>
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
 
 /** Two workspaces, ws-1 active and ws-2 not — what every case about addressing
  * one workspace rather than another needs. Beside `workspace` because three
@@ -181,57 +184,76 @@ export function setup(workspaces: Workspace[]) {
     ops += 1;
     return { kind: "accepted", op: ops, minted: { workspace: null, team: null, panes: [], ...minted } };
   };
-  /** The next pane id no workspace holds. */
+  /** The next pane id no workspace holds, as the machine mints one. */
   const nextPaneId = () =>
-    paneId(1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0)))));
+    `pane-${1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0))))}`;
+  /**
+   * The role catalog's seating, as the landing asks it of Rust: by default
+   * every member under the role as asked, trimmed. Who may stand on a team
+   * is the catalog's, tested in `keepdeck-roles` — no copy of it lives
+   * here; a test that needs a refusal says which one the catalog gives.
+   */
+  const roster = {
+    admit: vi.fn((_held: readonly TeamSeat[], asks: readonly string[]): Seating => ({ kind: "seated", seats: asks.map((asked) => ({ address: asked.trim(), roleId: null })) })),
+  };
   // The landing, as a double of the machine and the deck owner together: a
-  // request naming a team joins it (a team not here refuses), any other
-  // request makes a team at the site it asked for (the root when it asked
-  // for none) under the name it gave, and the pane joins under the role it
-  // asked for — refused by the deck's own cap and role rule, in their own
-  // words, before anything is written. The ids are the test's predictable
-  // ones where production's are the machine's.
-  const createPane = vi.fn(async ({ workspace: ref, pane, site, team, role, teamName }: CreatePaneRequest): Promise<IntentOutcome> => {
-    const ws = lifetime(ref);
-    if (!ws) return GONE;
-    if (team !== undefined && !ws.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
-    const teamId = team ?? testTeamId(teamIdsOf(workspaces));
-    const fresh = team === undefined ? { id: teamId, name: teamName ?? nextAutoTeamName(ws), location: locationAt(ws, site ?? { kind: "root" }) } : null;
-    const landing: Workspace = fresh ? { ...ws, teams: [...(ws.teams ?? []), fresh] } : ws;
+  // pane joins the team it names (a team not here refuses), or the team
+  // `createTeam` makes, under the role the catalog seats it with — refused
+  // by the deck's own cap and the catalog, before anything is written. The
+  // ids are the test's predictable ones where production's are the
+  // machine's.
+  /** `pane` seated under `role` on team `teamId` of `landing` — the team
+   * a new one when `fresh` — as the deck's cap and the catalog allow,
+   * written into `ws`; or the refusal, with nothing written. */
+  const seat = (ws: Workspace, landing: Workspace, teamId: string, fresh: string | null, pane: AgentDraft, role: string): IntentOutcome => {
     if (teamFull(landing, teamId)) return rejected({ kind: "teamFull" });
-    // The one rule the real deck owner asks, asked here too rather than
-    // re-spelled: a hand-rolled "taken → suggest" lived here once and
-    // answered "created" for a role the landing would refuse.
-    const admitted = admitRole(landing, teamId, role);
-    if (!admitted.ok) return rejected(roleRefused(admitted));
+    const seated = roster.admit(seatsOnTeam(landing, teamId), [role]);
+    if (seated.kind === "refused") {
+      const { why, address, open } = seated.refusal;
+      return rejected(roleRefused(why.kind, address, open.map((offered) => offered.address)));
+    }
+    const address = seated.seats[0].address;
     const id = nextPaneId();
     ws.teams = landing.teams;
-    // The member as the real door writes it — trimmed and sparse — asked
-    // of the same rule; the role is the team's.
-    const { role: _asked, session: _none, ...kept } = memberDraft(pane, admitted.role);
-    ws.panes.push({ id, ...kept, team: { teamId, role: admitted.role } });
-    return accepted({ team: fresh?.id ?? null, panes: [id] });
+    // The member as the real door writes it — trimmed and sparse — under
+    // the address the catalog seated it with.
+    const { role: _asked, session: _none, ...kept } = memberDraft(pane, address);
+    ws.panes.push({ id, ...kept, team: { teamId, role: address, roleId: seated.seats[0].roleId } });
+    return accepted({ team: fresh, panes: [id] });
+  };
+  const createPane = vi.fn(async ({ workspace: ref, pane, team, role }: CreatePaneRequest): Promise<IntentOutcome> => {
+    const ws = lifetime(ref);
+    if (!ws) return GONE;
+    if (!ws.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
+    return seat(ws, ws, team, null, pane, role);
   });
   /**
-   * The team door, as a double: a team made EMPTY at the site it asked for,
-   * under the name it gave ("Team N" for none) — refused, as the deck
-   * refuses it, under a name a team here holds.
+   * The team door, as a double: a team made at the site it asked for,
+   * under the name it gave ("Team N" for none), with its first member
+   * seated as `createPane` seats one — or EMPTY, from the person's door —
+   * refused, as the deck refuses it, under a name a team here holds.
    */
-  const createTeam = vi.fn(async ({ workspace: ref, name, site }: CreateTeamRequest): Promise<IntentOutcome> => {
+  const createTeam = vi.fn(async ({ workspace: ref, name, site, member }: CreateTeamRequest): Promise<IntentOutcome> => {
     const ws = lifetime(ref);
     if (!ws) return GONE;
     const teamName = name.trim() || nextAutoTeamName(ws);
     if (teamNameTaken(ws, teamName)) return rejected({ kind: "notTaken", what: "team" });
     const id = testTeamId(teamIdsOf(workspaces));
-    ws.teams = [...(ws.teams ?? []), { id, name: teamName, location: locationAt(ws, site) }];
+    const landing: Workspace = { ...ws, teams: [...(ws.teams ?? []), { id, name: teamName, location: locationAt(ws, site) }] };
+    if (member) return seat(ws, landing, id, id, member.pane, member.role);
+    ws.teams = landing.teams;
     return accepted({ team: id });
   });
+  /** The spawn judge, as the catalog would answer: by default nothing in
+   * the way. Who may start what is the catalog's, tested in
+   * `keepdeck-roles`; a test that needs a refusal says which one it gives. */
+  const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _held: readonly TeamSeat[], _role: string): Promise<SpawnRefusal | null> => null);
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
   const teamsIn = vi.fn(async (path: string) =>
     workspaces.flatMap((ws) =>
       (ws.teams ?? [])
-        .filter((candidate) => candidate.location?.kind === "attached" && sameDirectory(candidate.location.cwd, path))
+        .filter((candidate) => candidate.location.kind === "attached" && sameDirectory(candidate.location.cwd, path))
         .map((candidate) => candidate.id),
     ),
   );
@@ -248,6 +270,14 @@ export function setup(workspaces: Workspace[]) {
   );
   /** Every agent running unless a test says otherwise. */
   const reachOf = vi.fn<(paneId: string) => AgentReach | null>(() => ({ kind: "running" }));
+  /** The role catalog as the page holds it — the shipped one — and a create
+   * as Rust answers it. What a create comes to is the catalog's, tested in
+   * `keepdeck-roles`, so no answer is made up here: by default none is
+   * sent, and a test says the one the catalog gives. */
+  const roles = {
+    catalog: vi.fn<() => RoleCatalog | null>(() => shipped),
+    create: vi.fn(async (_asker: Asker, _held: readonly TeamSeat[], _form: CommandForm): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
+  };
   const dispose = registerCoreCommands(registry, {
     deck: () => deck,
     agents: () => AGENTS,
@@ -260,6 +290,7 @@ export function setup(workspaces: Workspace[]) {
     updateWorkspace,
     createPane,
     createTeam,
+    judgeSpawn,
     teamsIn,
     activateTeam,
     requestDisbandTeam,
@@ -268,12 +299,14 @@ export function setup(workspaces: Workspace[]) {
     openUsage,
     skills,
     mcpLibrary,
+    roles,
   });
   return {
     registry,
     deck,
     skills,
     mcpLibrary,
+    roles,
     activityOf,
     reachOf,
     activatePane,
@@ -281,8 +314,10 @@ export function setup(workspaces: Workspace[]) {
     suspendAgent,
     resumeAgent,
     updateWorkspace,
+    roster,
     createPane,
     createTeam,
+    judgeSpawn,
     teamsIn,
     activateTeam,
     requestDisbandTeam,

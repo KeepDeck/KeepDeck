@@ -87,15 +87,14 @@ export function stageContent(
   /** Whom a team's acts would take right now — the orchestrator's answer. */
   actsOf: (teamId: string) => TeamActs | null,
 ): StageContent {
-  // No team is no team, whatever panes a legacy file still carries: a pane
-  // outside every team has no card to be reached from, so the cards level
-  // would be a blank stage. The word says what to do instead.
+  // A workspace with no team has no card to show, so the cards level would
+  // be a blank stage. The word says what to do instead.
   if (teamsOf(ws).length === 0) return { kind: "no-teams", word: NO_TEAMS_WORD };
   const team = openTeamOf(ws, view);
   if (!team) return { kind: "cards" };
   if (liveCount > 0) return { kind: "grid" };
   const panes = stagePanes(ws, view);
-  if (panes.length === 0 && team.location?.kind === "attached") {
+  if (panes.length === 0 && team.location.kind === "attached") {
     return { kind: "team-sessions", teamId: team.id, cwd: team.location.cwd };
   }
   return { kind: "word", word: emptyGridMessage(panes, view), resume: stageResume(team.id, actsOf(team.id)) };

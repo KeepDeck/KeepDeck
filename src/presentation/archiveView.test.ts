@@ -1,19 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace } from "../domain/deck";
+import { seatOnRoot, type SeatedPane } from "../domain/deck/teams/testSupport";
 import type { IntentOutcome } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { archiveConfirmView, archiveRefusalText } from "./archiveView";
 import { intentOutcomeText } from "./lifecycleWords";
 
 const AT = "2026-11-16T00:00:00.000Z";
-const ws = (panes: Workspace["panes"]): Workspace => ({
-  id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "Web",
-  cwd: "/repo",
-  worktreeBaseDir: null,
-  panes,
-});
+const ws = (panes: SeatedPane[]): Workspace =>
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "Web", cwd: "/repo", worktreeBaseDir: null, panes });
 const first = (view: { message: string }) => view.message.split("\n\n")[0];
 
 describe("archiveConfirmView", () => {

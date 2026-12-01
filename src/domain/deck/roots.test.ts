@@ -22,7 +22,7 @@ const ws = (over: Partial<Workspace>): Workspace => ({
  * team's, and the pane runs in it. */
 const teamed = (id: string, cwd: string): { team: Team; pane: Pane } => ({
   team: { id: `team-${id}`, name: id, location: { kind: "attached", cwd } },
-  pane: { id, agentType: "claude", team: { teamId: `team-${id}`, role: "lead" } },
+  pane: { id, agentType: "claude", team: { roleId: null, teamId: `team-${id}`, role: "lead" } },
 });
 /** A workspace whose teams hold the given directories, one member each. */
 const holding = (over: Partial<Workspace>, dirs: [string, string][]): Workspace => {
@@ -87,7 +87,7 @@ describe("workspaceDirectories", () => {
             location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/a", index: 1 } },
           },
         ],
-        panes: [{ id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead" } }],
+        panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
       }),
     );
     expect([...set]).toEqual(["/repo"]);
@@ -96,13 +96,14 @@ describe("workspaceDirectories", () => {
 
 describe("skillRootsOf", () => {
   it("names every directory a CLI starts in, once each, and none for a create in flight", () => {
-    // A pane on no team and a remote pane start in the workspace cwd; a
+    // The root team's agent and a remote pane start in the workspace cwd; a
     // team's members in its worktree, once between them; a member of a
     // team mid-create nowhere yet. Through the one formula, so the four
     // answers cannot drift from the sweep's and the plan's.
     const roots = skillRootsOf(
       ws({
         teams: [
+          { id: "team-r", name: "root", location: { kind: "attached", cwd: "/repo" } },
           { id: "team-a", name: "a", location: { kind: "attached", cwd: "/wt/a" } },
           {
             id: "team-b",
@@ -111,11 +112,11 @@ describe("skillRootsOf", () => {
           },
         ],
         panes: [
-          { id: "bare", agentType: "claude" },
-          { id: "remote", agentType: "claude", location: { kind: "remote", endpoint: "ws://vps" } },
-          { id: "wt", agentType: "claude", team: { teamId: "team-a", role: "lead" } },
-          { id: "wt-again", agentType: "claude", team: { teamId: "team-a", role: "impl-1" } },
-          { id: "pending", agentType: "claude", team: { teamId: "team-b", role: "lead" } },
+          { id: "bare", agentType: "claude", team: { roleId: null, teamId: "team-r", role: "lead" } },
+          { id: "remote", agentType: "claude", team: { roleId: null, teamId: "team-r", role: "impl-1" }, location: { kind: "remote", endpoint: "ws://vps" } },
+          { id: "wt", agentType: "claude", team: { roleId: null, teamId: "team-a", role: "lead" } },
+          { id: "wt-again", agentType: "claude", team: { roleId: null, teamId: "team-a", role: "impl-1" } },
+          { id: "pending", agentType: "claude", team: { roleId: null, teamId: "team-b", role: "lead" } },
         ],
       }),
     );

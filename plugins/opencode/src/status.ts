@@ -71,7 +71,7 @@ export const normalizeOpencodeStatus: StatusNormalizer = (
       // Not an opencode event — opencode says nothing before a conversation
       // exists. The plugin's own word that the process is up and the TUI
       // waits for a prompt: both generations, fresh and resumed alike, the
-      // only word a pane gets before its first turn (API 81).
+      // only word a pane gets before its first turn.
       return { kind: "ready", at };
     case "session.status":
       return sessionStatusEdge(properties.status, at);
