@@ -3,8 +3,8 @@ import { easeFold } from "./foldMotion";
 /**
  * THE eased motion a fold drawn by hand runs on: one progress from 0 to 1
  * on the folds' curve (easeFold), frame by frame from an injected clock.
- * The strip's team lists and FoldBlock both paint from it — a height, and
- * the strip's scroll on the very same progress. What is painted is the
+ * The strip's team lists paint from it — a height, and the strip's scroll
+ * on the very same progress. What is painted is the
  * caller's; when, and how far along, is this. (useFoldMotion's clock is its
  * own: it runs many folds that start apart and merge mid-flight.)
  */
