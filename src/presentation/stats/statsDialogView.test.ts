@@ -92,6 +92,14 @@ describe("statsPanelView", () => {
     });
   });
 
+  it("lays out a tab that scrolls its own rows under a warning, and leaves the rest to the panel's scroll", () => {
+    const partial = history({ error: "a newer build's lines" });
+    expect(statsPanelView("breakdown", partial, SCOPE)).toMatchObject({ kind: "tab", fills: true });
+    expect(statsPanelView("breakdown", history(), SCOPE)).toMatchObject({ kind: "tab", fills: true });
+    expect(statsPanelView("overview", partial, SCOPE)).toMatchObject({ kind: "tab", fills: false });
+    expect(statsPanelView("weekly", partial, SCOPE)).toMatchObject({ kind: "tab", fills: false });
+  });
+
   it("says an empty period only for a tab whose whole body is the period", () => {
     // Nothing in the last 7 days: one row, a year back.
     const empty = history({ rows: [usageEvent({ occurredAt: TEST_NOW - 400 * 86_400_000 })] });

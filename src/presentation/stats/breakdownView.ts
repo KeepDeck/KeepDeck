@@ -1,3 +1,4 @@
+import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import { formatAge, formatLocalDay, formatShare, formatTokens } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { dimensionKey, type StatsDimension } from "../../domain/usage/stats/dimensions";
@@ -15,7 +16,8 @@ import { agentName, modelNames, sessionName, teamName, workspaceName, type Group
 /**
  * The Breakdown tab, settled: one table, any dimension, in the reader's
  * measure, each group against the same group in the days just before; a
- * group opens into its sessions.
+ * group opens into its sessions, listed right under it in the table's one
+ * list of rows.
  * The component renders the rows and emits the reader's picks.
  */
 
@@ -49,14 +51,24 @@ const ORDER_LABELS: Record<StatsMeasure, Record<BreakdownOrder, string>> = {
 /** The amount column's heading, by measure. */
 const AMOUNT_COLUMNS: Record<StatsMeasure, string> = { spend: "Cost", tokens: "Tokens" };
 
-/** How many groups the table names before folding the rest, and how many
- * sessions an opened group lists. */
+/** How many groups the table names before folding the rest. An opened
+ * group folds nothing: it lists every session it holds. */
 export const BREAKDOWN_TOP = 8;
-export const SESSIONS_TOP = 3;
+
+/** A row's height: 38px of content, 5px of padding above and below, a 1px
+ * rule — the list's first-paint guess, and the room the pinned group
+ * covers. */
+export const BREAKDOWN_ROW_ESTIMATE_PX = 49;
 
 export interface BreakdownRowView extends GroupName {
+  /** The row's identity in the table: its group's key, or — for a session
+   * under an opened group — the group's and the session's together. */
   key: string;
-  /** The bar's length, relative to the widest group's share, 0–1. */
+  /** A session listed under its opened group. */
+  child: boolean;
+  /** The bar's length, 0–1, relative to the widest share in its own list —
+   * the groups', or an opened group's sessions', each share taken of that
+   * list's total as its percentage is. */
   width: number;
   shareText: string;
   /** The bar, split by agent — weights, not widths. */
@@ -76,7 +88,25 @@ export interface BreakdownRowView extends GroupName {
   opens: boolean;
   open: boolean;
   toggle: string | null;
-  sessions: BreakdownRowView[];
+}
+
+/** A row's identity, for the list that windows the table. */
+export function breakdownRowKey(row: BreakdownRowView): string {
+  return row.key;
+}
+
+/** Whether a row starts a group — the next one, reaching the top, pushes
+ * the pinned group out. */
+export function isBreakdownGroup(row: BreakdownRowView): boolean {
+  return !row.child;
+}
+
+/** The opened group the row at `index` belongs to — what stays pinned over
+ * the table while its sessions scroll under it. Null under a group that is
+ * not open, or before any group. */
+export function openGroupOf(rows: readonly BreakdownRowView[], index: number): BreakdownRowView | null {
+  const group = headingAt(rows, index, isBreakdownGroup);
+  return group?.open ? group : null;
 }
 
 /** One row of choices: what it picks, and each choice. */
@@ -121,8 +151,25 @@ export function breakdownView(
   const keyOf = (row: UsageRow) => dimensionKey(dimension, row, teams);
   const groups = sortGroups(breakdown(current, prior, keyOf, BREAKDOWN_TOP, measure), order);
   const names = nameGroups(dimension, groups, teams, teamProvenance(current, teams));
-  const widest = Math.max(...groups.filter((group) => group.folded === 0).map((group) => group.share), 1e-9);
-  const rowView = (group: BreakdownRow, nameOf: (group: BreakdownRow) => GroupName, child: boolean): BreakdownRowView => {
+  /** A list's rows, each bar measured against the list's own widest; a
+   * session's row is keyed under its group's. */
+  const listView = (list: readonly BreakdownRow[], nameOf: (group: BreakdownRow) => GroupName, parent: string | null) => {
+    const widest = widestShare(list);
+    return list.map((group) => rowView(group, nameOf, parent, widest));
+  };
+  const sessionsOf = (groupKey: string) =>
+    listView(
+      breakdown(current.filter((row) => keyOf(row) === groupKey), [], (row) => dimensionKey("session", row), Infinity, measure),
+      sessionName,
+      groupKey,
+    );
+  const rowView = (
+    group: BreakdownRow,
+    nameOf: (group: BreakdownRow) => GroupName,
+    parent: string | null,
+    widest: number,
+  ): BreakdownRowView => {
+    const child = parent !== null;
     const opens = !child && dimension !== "session" && group.folded === 0;
     const isOpen = opens && group.key === open;
     const comparable = !child && group.folded === 0 && spans.prior !== null;
@@ -132,7 +179,8 @@ export function breakdownView(
       ? { agent: group.latest.agent, sessionId: group.latest.sessionId }
       : null;
     return {
-      key: group.key,
+      key: parent === null ? group.key : `${parent}\0${group.key}`,
+      child,
       ...nameOf(group),
       width: group.folded > 0 ? 0 : group.share / widest,
       shareText: formatShare(group.share),
@@ -149,10 +197,6 @@ export function breakdownView(
       opens,
       open: isOpen,
       toggle: isOpen ? null : group.key,
-      sessions: isOpen
-        ? breakdown(current.filter((row) => keyOf(row) === group.key), [], (row) => dimensionKey("session", row), SESSIONS_TOP, measure)
-            .map((session) => rowView(session, sessionName, true))
-        : [],
     };
   };
   const totals = statsTotals(current);
@@ -174,7 +218,9 @@ export function breakdownView(
       output: "Output",
       last: "Last",
     },
-    rows: groups.map((group) => rowView(group, (row) => names.get(row.key) ?? { name: row.key, source: null }, false)),
+    // An opened group's sessions follow it: one list, which the table windows.
+    rows: listView(groups, (row) => names.get(row.key) ?? { name: row.key, source: null }, null)
+      .flatMap((row) => (row.open ? [row, ...sessionsOf(row.key)] : [row])),
     notes: [
       measureNote(totals, measure),
       ...(modelNote === null ? [] : [modelNote]),
@@ -202,6 +248,13 @@ export function perModelNote(
     `tokens is listed by model id, and a session's ${BOOKED[measure]} under the model it ran on. ` +
     "Earlier usage keeps the model names shown at the time."
   );
+}
+
+/** The share a list's bars are measured against: its widest own group's.
+ * No share in the list exceeds it, so no bar outruns its track; the closing
+ * row draws no bar and is left out. */
+function widestShare(list: readonly BreakdownRow[]): number {
+  return list.reduce((widest, group) => (group.folded === 0 ? Math.max(widest, group.share) : widest), 1e-9);
 }
 
 /** By amount is the fold's own order; by change ranks the biggest rise

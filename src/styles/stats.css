@@ -46,6 +46,13 @@
   padding-right: 12px;
 }
 
+/* A tab that scrolls its own rows takes the room left under a warning: the
+   panel lays it out rather than scrolling it by the warning's height. */
+.stats__tabpanel--fill {
+  display: flex;
+  flex-direction: column;
+}
+
 .stats__head {
   display: flex;
   align-items: flex-start;
@@ -595,7 +602,17 @@
 
 /* Breakdown: the choices above, one table below — a grid per row with
    FIXED numeric tracks, so the columns line up down the table (a
-   content-sized track would let each row pick its own positions). */
+   content-sized track would let each row pick its own positions).
+   The tab is a column as tall as its panel: the table's rows scroll in
+   their own window while the choices, the column heads and the notes
+   stay put. */
+.stats__bd-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .stats__bd-head {
   display: flex;
   align-items: center;
@@ -629,9 +646,23 @@
 }
 
 .stats__bd {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   border-radius: var(--kd-radius-tile);
   background: var(--kd-tile);
   overflow: hidden;
+}
+
+/* The windowed rows: as tall as they are, shrinking to scroll when the tab
+   has less room. A row is ruled from below; the last one's rule would sit
+   on the tile's bottom edge, so the list reaches a pixel past it, where the
+   tile clips it. */
+.stats__bd-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin-bottom: -1px;
+  overflow-y: auto;
 }
 
 .stats__bd-row {
@@ -641,21 +672,12 @@
   gap: 12px;
   min-height: 38px;
   padding: 5px 14px;
-  border-top: 1px solid var(--kd-seam);
+  border-bottom: 1px solid var(--kd-seam);
   font-size: var(--kd-font-small);
 }
 
-/* Rows are ruled from above: a group's sessions sit in their own fold box
-   (FoldBlock), so "the last row" is no longer the table's last child — and
-   a session rolling up carries its rule with it. The head owns the rule
-   under it, so the first row after it draws none. */
-.stats__bd-row--head + .stats__bd-row {
-  border-top: 0;
-}
-
 .stats__bd-row--head {
-  border-top: 0;
-  border-bottom: 1px solid var(--kd-seam);
+  flex: none;
   min-height: 30px;
   color: var(--kd-text-3);
   font-weight: 600;
@@ -719,6 +741,12 @@
 
 .stats__bd-row--child {
   background: color-mix(in srgb, var(--kd-canvas) 30%, var(--kd-tile));
+}
+
+/* The opened group pinned over its sessions — on the table's own surface,
+   so they pass beneath it rather than through it. */
+.stats__bd-pinned .stats__bd-row {
+  background: var(--kd-tile);
 }
 
 .stats__bd-row--folded .stats__bd-name b {

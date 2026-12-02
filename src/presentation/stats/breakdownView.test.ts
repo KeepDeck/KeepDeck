@@ -4,7 +4,7 @@ import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import { inZone } from "../../domain/usage/time.testSupport";
 import { NO_TEAM_HISTORY } from "../../domain/usage/stats/teams";
-import { breakdownView, perModelNote, type BreakdownOrder } from "./breakdownView";
+import { breakdownView, openGroupOf, perModelNote, type BreakdownOrder } from "./breakdownView";
 
 const at = (iso: string) => new Date(iso).getTime();
 const NOW = at("2026-11-10T21:00:00+02:00");
@@ -74,6 +74,13 @@ describe("the Breakdown table", () => {
     expect(shown.rows.map((row) => row.width)).toEqual([1, 1 / 3]);
   });
 
+  it("measures the groups' bars against the widest group, never the closing row", () => {
+    // Ten even groups: eight named, two folded into a closing row twice as wide.
+    const rows = Array.from({ length: 10 }, (_, i) => ({ workspaceName: `W${i}`, costUsd: 1 }));
+    const shown = view(rows).rows;
+    expect(shown.map((row) => [row.folded, row.width])).toEqual([...Array.from({ length: 8 }, () => [false, 1]), [true, 0]]);
+  });
+
   it("orders by the biggest rise when asked, groups without a change after, the closing row last", () => {
     const rows = [
       { workspaceName: "Steady", costUsd: 50 }, { workspaceName: "Steady", costUsd: 50, occurredAt: LAST_WEEK },
@@ -95,19 +102,51 @@ describe("the Breakdown table", () => {
     ]);
   });
 
-  it("opens a group into its sessions, and closes it on a second click", () => {
+  it("opens a group into every one of its sessions, right under it, and closes it on a second click", () => {
     const rows = ["s1", "s2", "s3", "s4", "s5"].map((sessionId, i) => ({ sessionId, paneName: sessionId, costUsd: 9 - i }));
     const closed = view(rows);
     const [group] = closed.rows;
-    expect(group).toMatchObject({ opens: true, open: false, sessions: [] });
+    expect(closed.rows).toHaveLength(1);
+    expect(group).toMatchObject({ child: false, opens: true, open: false });
     const opened = view(rows, { open: group?.toggle ?? null });
-    const [openGroup] = opened.rows;
+    const [openGroup, ...sessions] = opened.rows;
     expect(openGroup?.open).toBe(true);
     expect(openGroup?.toggle).toBeNull();
-    // Three sessions and a closing row; no change is claimed under a group.
-    expect(openGroup?.sessions.map((session) => [session.name, session.change, session.noChange])).toEqual([
-      ["s1", null, null], ["s2", null, null], ["s3", null, null], ["2 more", null, null],
+    // Every session, none folded into a closing row; no change is claimed
+    // under a group, and a session opens into nothing.
+    expect(sessions.map((session) => [session.name, session.child, session.folded, session.change, session.noChange, session.opens])).toEqual([
+      ["s1", true, false, null, null, false], ["s2", true, false, null, null, false], ["s3", true, false, null, null, false],
+      ["s4", true, false, null, null, false], ["s5", true, false, null, null, false],
     ]);
+  });
+
+  it("keys every row apart in the table's one list, a session under its group", () => {
+    // Grouped by model, a group's key is agent and model, a session's agent
+    // and session id: a model named like a session would share its key.
+    const rows = [
+      { model: "m1", sessionId: "s1", costUsd: 2 },
+      { model: "s1", sessionId: "s2", costUsd: 1 },
+    ];
+    const opened = view(rows, { dimension: "model", open: "codex\0m1" }).rows;
+    expect(opened.map((row) => [row.name, row.child])).toEqual([["m1", false], ["Agent 1", true], ["s1", false]]);
+    const keys = opened.map((row) => row.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("measures an opened group's session bars against its own widest session, never past the track", () => {
+    // Big holds 60% of the span and Lone 40% — all of it one session, which
+    // holds the whole of its group: measured against Big, it would run to
+    // 1 / 0.6 of its track, over the cells beside it.
+    const rows = [
+      { workspaceName: "Big", sessionId: "b1", paneName: "b1", costUsd: 4 },
+      { workspaceName: "Big", sessionId: "b2", paneName: "b2", costUsd: 2 },
+      { workspaceName: "Lone", sessionId: "l1", paneName: "l1", costUsd: 4 },
+    ];
+    const widths = (name: string) =>
+      view(rows, { open: name }).rows.filter((row) => row.child).map((session) => [session.name, session.shareText, session.width]);
+    expect(widths("Lone")).toEqual([["l1", "100%", 1]]);
+    // The bar says what the percentage beside it says: of the group.
+    expect(widths("Big")).toEqual([["b1", "67%", 1], ["b2", "33%", 0.5]]);
   });
 
   it("names a session by its pane and where it ran, and never opens it further", () => {
@@ -195,6 +234,22 @@ describe("a Breakdown narrowed to one workspace", () => {
   });
 });
 
+describe("the group pinned over the table", () => {
+  it("is the opened group of the row at the top — none under a shut group, nor with nothing open", () => {
+    const rows = [
+      { workspaceName: "A", sessionId: "a1", paneName: "a1", costUsd: 4 },
+      { workspaceName: "A", sessionId: "a2", paneName: "a2", costUsd: 3 },
+      { workspaceName: "B", sessionId: "b1", paneName: "b1", costUsd: 1 },
+    ];
+    const opened = view(rows, { open: "A" }).rows;
+    expect(opened.map((row) => row.name)).toEqual(["A", "a1", "a2", "B"]);
+    // Past the end reads as the last row.
+    expect([0, 1, 2, 3, 9].map((index) => openGroupOf(opened, index)?.name ?? null)).toEqual(["A", "A", "A", null, null]);
+    expect(openGroupOf(view(rows).rows, 0)).toBeNull();
+    expect(openGroupOf([], 0)).toBeNull();
+  });
+});
+
 describe("opening a session's pane", () => {
   it("is offered on a session a pane still holds, and on no group", () => {
     const rows = [
@@ -208,7 +263,7 @@ describe("opening a session's pane", () => {
     ]);
     const [group] = view(rows, { held: new Set(["live"]) }).rows;
     expect(group?.reveal).toBeNull();
-    const opened = view(rows, { held: new Set(["live"]), open: group?.key ?? null }).rows[0];
-    expect(opened?.sessions.map((row) => row.reveal?.label ?? null)).toEqual(["Open ↗", null]);
+    const opened = view(rows, { held: new Set(["live"]), open: group?.key ?? null }).rows.filter((row) => row.child);
+    expect(opened.map((row) => row.reveal?.label ?? null)).toEqual(["Open ↗", null]);
   });
 });

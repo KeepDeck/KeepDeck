@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { HeldBoard } from "./boardView";
@@ -6,7 +7,6 @@ import { LAST_LIFE, heldAt, teamAt } from "./published.test-support";
 import {
   LIST_HEAD_ESTIMATE_PX,
   LIST_ROW_ESTIMATE_PX,
-  headingOf,
   isListHeading,
   listHeadingClassName,
   listItemEstimate,
@@ -145,13 +145,8 @@ describe("the team's tasks as one list", () => {
 
   it("names the group any index is in — a heading heads itself; nothing before the first", () => {
     const items = listOf(last());
-    expect(headingOf(items, 0)?.status).toBe("blocked");
-    expect(headingOf(items, 1)?.status).toBe("blocked");
-    expect(headingOf(items, 2)?.status).toBe("backlog");
-    expect(headingOf(items, 6)?.status).toBe("todo");
-    expect(headingOf(items, 8)?.status).toBe("in-progress");
-    expect(headingOf(items, 99)?.status).toBe("cancelled");
-    expect(headingOf([], 0)).toBeNull();
+    const headingOf = (index: number) => headingAt(items, index, isListHeading)?.status;
+    expect([0, 1, 2, 6, 8, 99].map(headingOf)).toEqual(["blocked", "blocked", "backlog", "todo", "in-progress", "cancelled"]);
     // A group starts at its heading, never at one of its rows.
     expect(isListHeading(items[0])).toBe(true);
     expect(isListHeading(items[1])).toBe(false);

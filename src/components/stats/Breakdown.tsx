@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
-import { FoldBlock } from "@keepdeck/ui-kit/FoldBlock";
+import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import type { UsageLedger } from "../../domain/usage/history/ledger";
 import type { StatsSessions } from "../../app/useStatsView";
 import type { SessionClaimKey } from "../../domain/deck";
@@ -9,7 +9,11 @@ import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
 import {
+  BREAKDOWN_ROW_ESTIMATE_PX,
+  breakdownRowKey,
   breakdownView,
+  isBreakdownGroup,
+  openGroupOf,
   type BreakdownOrder,
   type BreakdownRowView,
   type ChoicesView,
@@ -18,8 +22,10 @@ import {
 /** The Breakdown tab body: one table over any dimension. What it shows is
  * settled in presentation/stats/breakdownView.ts; the group the reader
  * opened is this table's own UI state, the dimension and order are the
- * app-level view's. A group's sessions unroll under it in the house's fold
- * (FoldBlock) — the table is a dozen rows at most, nothing to window. */
+ * app-level view's. An opened group lists every session it holds — a few
+ * hundred rows — so the rows are windowed (VirtualList), as the tracker's
+ * are: a group's sessions unroll under it in the list's own fold, and the
+ * opened group stays pinned over them while they scroll. */
 export function Breakdown({
   ledger,
   period,
@@ -62,7 +68,7 @@ export function Breakdown({
     [ledger, period, now, dimension, order, open, colors, perModelSince, teams, workspace, sessions.held, measure],
   );
   return (
-    <>
+    <div className="stats__bd-panel">
       <div className="stats__bd-head">
         <Choices view={view.dimensions} onPick={onSelectDimension} />
         <Choices view={view.orders} onPick={onSelectOrder} />
@@ -77,14 +83,33 @@ export function Breakdown({
           <span role="columnheader">{view.columns.last}</span>
           <span role="columnheader" />
         </div>
-        {view.rows.map((row) => (
-          <Group key={row.key} row={row} onToggle={() => setOpen(row.toggle)} onReveal={sessions.reveal} />
-        ))}
+        <VirtualList
+          items={view.rows}
+          itemKey={breakdownRowKey}
+          estimate={BREAKDOWN_ROW_ESTIMATE_PX}
+          className="stats__bd-list"
+          role="rowgroup"
+          // Only the reader's toggle moves it: a new period or grouping
+          // lands still, an opened or closed group folds.
+          easeKey={open}
+          sticky={{
+            className: "stats__bd-pinned",
+            height: BREAKDOWN_ROW_ESTIMATE_PX,
+            heads: isBreakdownGroup,
+            render: (first) => {
+              const group = openGroupOf(view.rows, first);
+              return group && <Row row={group} pinned onToggle={() => setOpen(group.toggle)} onReveal={sessions.reveal} />;
+            },
+          }}
+          render={(row) => (
+            <Row row={row} onToggle={row.opens ? () => setOpen(row.toggle) : undefined} onReveal={sessions.reveal} />
+          )}
+        />
       </div>
       {view.notes.map((note) => (
         <p key={note} className="stats__coverage">{note}</p>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -106,37 +131,17 @@ function Choices<T extends string>({ view, onPick }: { view: ChoicesView<T>; onP
   );
 }
 
-function Group({
-  row,
-  onToggle,
-  onReveal,
-}: {
-  row: BreakdownRowView;
-  onToggle(): void;
-  onReveal(session: SessionClaimKey): void;
-}) {
-  return (
-    <>
-      <Row row={row} onToggle={row.opens ? onToggle : undefined} onReveal={onReveal} />
-      {row.opens && (
-        <FoldBlock open={row.open} role="rowgroup">
-          {row.sessions.map((session) => (
-            <Row key={session.key} row={session} child onReveal={onReveal} />
-          ))}
-        </FoldBlock>
-      )}
-    </>
-  );
-}
-
+/** A row of the table. Pinned, it is a copy over the list's top edge — the
+ * pointer's alone: the real row is the one the keyboard and a reader
+ * reach. */
 function Row({
   row,
-  child = false,
+  pinned = false,
   onToggle,
   onReveal,
 }: {
   row: BreakdownRowView;
-  child?: boolean;
+  pinned?: boolean;
   onToggle?: () => void;
   onReveal(session: SessionClaimKey): void;
 }) {
@@ -148,12 +153,19 @@ function Row({
   );
   return (
     <div
-      className={`stats__bd-row${child ? " stats__bd-row--child" : ""}${row.folded ? " stats__bd-row--folded" : ""}`}
+      className={`stats__bd-row${row.child ? " stats__bd-row--child" : ""}${row.folded ? " stats__bd-row--folded" : ""}`}
       role="row"
+      aria-hidden={pinned || undefined}
     >
       <span className="stats__bd-name" role="cell">
         {onToggle ? (
-          <button type="button" className="stats__bd-toggle" aria-expanded={row.open} onClick={onToggle}>
+          <button
+            type="button"
+            className="stats__bd-toggle"
+            aria-expanded={pinned ? undefined : row.open}
+            tabIndex={pinned ? -1 : undefined}
+            onClick={onToggle}
+          >
             <DisclosureChevron open={row.open} />
             {name}
           </button>
