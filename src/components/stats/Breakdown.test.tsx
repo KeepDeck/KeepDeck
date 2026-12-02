@@ -105,6 +105,13 @@ describe("Breakdown", () => {
     expect(pick).toHaveBeenCalledWith("agent");
   });
 
+  it("says its notes in the panel's foot, after the table — not under its rows, where an opened group would move them", () => {
+    render("workspace");
+    const notes = present(host.querySelector(".stats__bd-panel > .stats__bd-notes"), "the panel's notes");
+    expect(notes.previousElementSibling?.classList.contains("stats__bd")).toBe(true);
+    expect([...notes.querySelectorAll(".stats__coverage")].map((note) => note.textContent)).not.toEqual([]);
+  });
+
   it("opens a group into its sessions and closes it again, the sessions rolling up into it", () => {
     render("workspace");
     const group = () => toggleOf("KeepDeck");
