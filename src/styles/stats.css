@@ -613,6 +613,14 @@
   min-height: 0;
 }
 
+/* The notes stand at the panel's foot, wherever the table ends: a group
+   opened or closed, or another period, moves the rows — never the words
+   under them. */
+.stats__bd-notes {
+  flex: none;
+  margin-top: auto;
+}
+
 .stats__bd-head {
   display: flex;
   align-items: center;

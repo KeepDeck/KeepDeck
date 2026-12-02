@@ -106,9 +106,11 @@ export function Breakdown({
           )}
         />
       </div>
-      {view.notes.map((note) => (
-        <p key={note} className="stats__coverage">{note}</p>
-      ))}
+      <div className="stats__bd-notes">
+        {view.notes.map((note) => (
+          <p key={note} className="stats__coverage">{note}</p>
+        ))}
+      </div>
     </div>
   );
 }
