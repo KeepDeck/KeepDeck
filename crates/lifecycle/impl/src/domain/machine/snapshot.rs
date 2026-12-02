@@ -38,6 +38,20 @@ pub enum TeamPhase {
     Owed,
 }
 
+impl TeamPhase {
+    /// Where a team stands by its folder alone, no Close counted: still
+    /// being made, failed to be, or standing. Unplaced reads as standing,
+    /// though no door meets it: boot keeps the barrier up until it has said
+    /// what became of every such team.
+    pub fn of_folder(at: &TeamAt) -> TeamPhase {
+        match at {
+            TeamAt::Creating { .. } => TeamPhase::Creating,
+            TeamAt::Failed { .. } => TeamPhase::Failed,
+            TeamAt::Attached { .. } | TeamAt::Unplaced => TeamPhase::Live,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -109,36 +123,61 @@ pub enum Heard {
     Stopped,
 }
 
-pub fn snapshot(state: &State) -> Snapshot {
-    let mut workspaces = BTreeMap::new();
-    for (id, ws) in &state.world.workspaces {
-        let phase = if capture::workspace_leaving(state, id) {
-            WorkspacePhase::Closing
-        } else if capture::archiving(state, id) {
-            WorkspacePhase::Archiving
-        } else if state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::Restore)) {
-            WorkspacePhase::Restoring
-        } else if ws.archived {
-            WorkspacePhase::Archived
-        } else {
-            WorkspacePhase::Live
-        };
-        workspaces.insert(id.clone(), phase);
+/// Where a workspace stands. The snapshot shows it, and every door that
+/// makes, lands or launches something reads it: one reading, so what the
+/// page is shown and what it is told cannot disagree.
+pub fn workspace_phase(state: &State, id: &WorkspaceId) -> Option<WorkspacePhase> {
+    let ws = state.world.workspaces.get(id)?;
+    Some(if capture::workspace_leaving(state, id) {
+        WorkspacePhase::Closing
+    } else if capture::archiving(state, id) {
+        WorkspacePhase::Archiving
+    } else if state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::Restore)) {
+        WorkspacePhase::Restoring
+    } else if ws.archived {
+        WorkspacePhase::Archived
+    } else {
+        WorkspacePhase::Live
+    })
+}
+
+/// Where a team stands: what a Close of it, or of its workspace, is doing;
+/// forgotten — a fork's team being taken back — it is leaving; else where
+/// its folder is. Read as [`workspace_phase`] is.
+pub fn team_phase(state: &State, id: &TeamId) -> Option<TeamPhase> {
+    let team = state.world.teams.get(id)?;
+    let closing = state.ops.values().find(|op| op.closing() && (op.scope().teams.contains(id) || op.scope().workspace.as_ref() == Some(&team.workspace)));
+    Some(match closing.and_then(|op| op.teardown().map(|t| (op.owed, t.phase))) {
+        Some((true, _)) => TeamPhase::Owed,
+        Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
+        Some(_) => TeamPhase::Leaving,
+        None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
+        None => TeamPhase::of_folder(&team.at),
+    })
+}
+
+/// Where a pane stands: forgotten, it is leaving; else what a teardown is
+/// doing to it, or its rest. Read as [`workspace_phase`] is.
+pub fn pane_phase(state: &State, id: &PaneId) -> Option<PanePhase> {
+    let pane = state.world.panes.get(id)?;
+    if state.forgotten.pane(&state.world, id) {
+        return Some(PanePhase::Leaving);
     }
+    let holder = state.ops.values().find_map(|op| op.teardown().filter(|t| t.panes.contains(id)).map(|t| t.kind));
+    Some(match holder {
+        Some(Teardown::Restart) => PanePhase::Restarting,
+        Some(Teardown::Suspend) => PanePhase::Suspending,
+        Some(Teardown::Archive) | None if pane.suspended => PanePhase::Suspended,
+        Some(Teardown::Archive) | None => PanePhase::Live,
+        Some(_) => PanePhase::Leaving,
+    })
+}
+
+pub fn snapshot(state: &State) -> Snapshot {
+    let workspaces = state.world.workspaces.keys().filter_map(|id| Some((id.clone(), workspace_phase(state, id)?))).collect();
     let mut teams = BTreeMap::new();
     let mut gates = BTreeMap::new();
     for (id, team) in &state.world.teams {
-        let closing = state.ops.values().find(|op| op.closing() && op.scope().teams.contains(id) || (op.closing() && op.scope().workspace.as_ref() == Some(&team.workspace)));
-        let phase = match closing.and_then(|op| op.teardown().map(|t| (op.owed, t.phase))) {
-            Some((true, _)) => TeamPhase::Owed,
-            Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
-            Some(_) => TeamPhase::Leaving,
-            None => match &team.at {
-                TeamAt::Creating { .. } => TeamPhase::Creating,
-                TeamAt::Failed { .. } => TeamPhase::Failed,
-                TeamAt::Attached { .. } | TeamAt::Unplaced => TeamPhase::Live,
-            },
-        };
         // The barrier first, as every intent meets it.
         let gate = |refusal: Option<Refusal>| if state.open() { refusal } else { Some(Refusal::BarrierUp) };
         gates.insert(
@@ -149,20 +188,11 @@ pub fn snapshot(state: &State) -> Snapshot {
                 retry: gate(capture::retry_blocked(state, &team.workspace, id)),
             },
         );
-        teams.insert(id.clone(), phase);
+        if let Some(phase) = team_phase(state, id) {
+            teams.insert(id.clone(), phase);
+        }
     }
-    let mut panes = BTreeMap::new();
-    for (&id, pane) in &state.world.panes {
-        let holder = state.ops.values().find_map(|op| op.teardown().filter(|t| t.panes.contains(&id)).map(|t| t.kind));
-        let phase = match holder {
-            Some(Teardown::Restart) => PanePhase::Restarting,
-            Some(Teardown::Suspend) => PanePhase::Suspending,
-            Some(Teardown::Archive) | None if pane.suspended => PanePhase::Suspended,
-            Some(Teardown::Archive) | None => PanePhase::Live,
-            Some(_) => PanePhase::Leaving,
-        };
-        panes.insert(id, phase);
-    }
+    let panes = state.world.panes.keys().filter_map(|&id| Some((id, pane_phase(state, &id)?))).collect();
     let saved = state.saved;
     let mut commands = Vec::new();
     for (&op_id, op) in &state.ops {

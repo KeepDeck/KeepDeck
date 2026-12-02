@@ -6,10 +6,11 @@
 //! Close may take over a creation and an archive; a workspace close joins a
 //! disband under way, a disband a member's close. Additive operations go one
 //! after another and are refused only when their target is leaving or
-//! archived.
+//! archived — as where it stands says, the snapshot's one reading.
 
 use super::create::{self, Seat};
 use super::queries;
+use super::snapshot::{self, TeamPhase, WorkspacePhase};
 use super::teardown::{self, Teardown, Unheld};
 use super::{answer_op, Fx, Kind, Op, Session, State};
 use crate::domain::dir::Dir;
@@ -135,19 +136,21 @@ pub fn workspace_leaving(state: &State, workspace: &WorkspaceId) -> bool {
         || state.ops.values().any(|op| op.closing() && op.scope().workspace.as_ref() == Some(workspace))
 }
 
-pub fn team_leaving(state: &State, team: &TeamId) -> bool {
-    state.forgotten.teams.contains(team)
-        || state.world.teams.get(team).is_some_and(|row| workspace_leaving(state, &row.workspace))
-        || state.ops.values().any(|op| op.closing() && op.scope().teams.contains(team))
-}
-
 pub fn folder_leaving(state: &State, dir: &Dir) -> bool {
     state.ops.values().any(|op| op.scope().folders.contains(dir))
 }
 
-/// The pane is held by an exclusive operation, or its team or workspace is.
-pub fn pane_taken(state: &State, pane: &PaneId) -> bool {
-    !state.holders_of_pane(pane).is_empty()
+/// Why nothing may be made, landed or launched in this workspace now, if
+/// nothing may: where it stands, as the snapshot shows it. What an operation
+/// holds is for the exclusive intents it meets; what may start reads where
+/// things stand. A workspace with no row is not found, never live.
+pub fn workspace_refusal(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
+    let Some(phase) = snapshot::workspace_phase(state, workspace) else { return Some(Refusal::NotFound) };
+    match phase {
+        WorkspacePhase::Live => None,
+        WorkspacePhase::Closing => Some(Refusal::TargetLeaving),
+        WorkspacePhase::Archiving | WorkspacePhase::Archived | WorkspacePhase::Restoring => Some(Refusal::Archived),
+    }
 }
 
 /// A teardown under way covers this session: it stops it when its steps say so.
@@ -169,29 +172,33 @@ fn refuse(fx: &mut Fx, ask: AskId, refusal: Refusal) {
     fx.answer(ask, Answer::refused(refusal));
 }
 
-/// The workspace is archived, or an archive of it is under way: nothing new
-/// is made or started in it.
-fn shelved(state: &State, workspace: &WorkspaceId) -> bool {
-    archiving(state, workspace) || state.world.workspaces.get(workspace).is_some_and(|ws| ws.archived)
+/// The workspace is put away — archived, being archived, or being restored
+/// and not back yet: nothing new is made or started in it. The workspace
+/// refusal's reading, not a second one.
+fn put_away(state: &State, workspace: &WorkspaceId) -> bool {
+    workspace_refusal(state, workspace) == Some(Refusal::Archived)
 }
 
 fn team_in(state: &State, workspace: &WorkspaceId, team: &TeamId) -> bool {
     state.world.teams.get(team).is_some_and(|row| &row.workspace == workspace)
 }
 
-/// Why an additive operation may not land on `team`, if it may not. The
-/// snapshot's add-member gate reads the same rule.
+/// Why an additive operation may not land on `team`, if it may not: where
+/// the team and its workspace stand. The snapshot's add-member gate reads
+/// the same rule. A team still being made, or waiting for its Retry, takes
+/// members: they start once it stands.
 pub fn landing_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
     if !team_in(state, workspace, team) {
         return Some(Refusal::NotFound);
     }
-    if shelved(state, workspace) {
-        return Some(Refusal::Archived);
+    if let Some(refusal) = workspace_refusal(state, workspace) {
+        return Some(refusal);
     }
-    if team_leaving(state, team) {
-        return Some(Refusal::TargetLeaving);
+    match snapshot::team_phase(state, team) {
+        None => Some(Refusal::NotFound),
+        Some(TeamPhase::Leaving | TeamPhase::TearingDown | TeamPhase::Owed) => Some(Refusal::TargetLeaving),
+        Some(TeamPhase::Creating | TeamPhase::Failed | TeamPhase::Live) => None,
     }
-    None
 }
 
 /// Why a Retry of `team`'s creation would be refused now, if it would. The
@@ -200,7 +207,7 @@ pub fn retry_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) -> O
     if !team_in(state, workspace, team) || !matches!(state.world.teams[team].at, TeamAt::Failed { .. }) {
         return Some(Refusal::NotFound);
     }
-    if shelved(state, workspace) {
+    if put_away(state, workspace) {
         return Some(Refusal::Archived);
     }
     conflict(state, &state.holders_of_team(team))
@@ -251,7 +258,7 @@ pub fn close_workspace_blocked(state: &State, workspace: &WorkspaceId) -> Option
 /// Why an archive would be refused now, if it would. Its preview reads the
 /// same rule.
 pub fn archive_blocked(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
-    if shelved(state, workspace) {
+    if put_away(state, workspace) {
         return Some(Refusal::Archived);
     }
     conflict(state, &state.holders_of_workspace(workspace))
@@ -295,7 +302,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if id_taken(state, &team) {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            if let Some(refusal) = workspace_blocked(state, &workspace) {
+            if let Some(refusal) = workspace_refusal(state, &workspace) {
                 return refuse(fx, ask, refusal);
             }
             let members = members.into_iter().map(|draft| crate::domain::command::Member { pane: state.mint_pane(), draft }).collect();
@@ -340,7 +347,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                     if id_taken(state, &team) {
                         return refuse(fx, ask, Refusal::Busy);
                     }
-                    if let Some(refusal) = workspace_blocked(state, &workspace) {
+                    if let Some(refusal) = workspace_refusal(state, &workspace) {
                         return refuse(fx, ask, refusal);
                     }
                     let members = vec![crate::domain::command::Member { pane, draft: member }];
@@ -361,7 +368,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                             if id_taken(state, team) {
                                 return refuse(fx, ask, Refusal::Busy);
                             }
-                            if let Some(refusal) = workspace_blocked(state, &workspace) {
+                            if let Some(refusal) = workspace_refusal(state, &workspace) {
                                 return refuse(fx, ask, refusal);
                             }
                             Some(create::Create::new(team.clone(), draft.clone(), site.clone(), Vec::new(), None, true))
@@ -379,6 +386,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
                 return refuse(fx, ask, Refusal::NotFound);
             };
+            // Put away before busy: an archive's hold on the pane would
+            // otherwise answer for where the workspace stands.
+            if put_away(state, &workspace) {
+                return refuse(fx, ask, Refusal::Archived);
+            }
             if let Some(refusal) = conflict(state, &state.holders_of_pane(&pane)) {
                 return refuse(fx, ask, refusal);
             }
@@ -395,7 +407,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             let blocked = match &existing_root {
                 Some(team) => landing_blocked(state, &workspace, team),
                 None if id_taken(state, &root) => Some(Refusal::Busy),
-                None => workspace_blocked(state, &workspace),
+                None => workspace_refusal(state, &workspace),
             };
             if let Some(refusal) = blocked {
                 return refuse(fx, ask, refusal);
@@ -484,7 +496,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
                 return refuse(fx, ask, Refusal::NotFound);
             };
-            if state.world.workspaces[&workspace].archived {
+            if put_away(state, &workspace) {
                 return refuse(fx, ask, Refusal::Archived);
             }
             // A suspend still under way is busy, not "nothing to resume": the
@@ -523,7 +535,7 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, ki
     let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
         return refuse(fx, ask, Refusal::NotFound);
     };
-    if state.world.workspaces[&workspace].archived {
+    if put_away(state, &workspace) {
         return refuse(fx, ask, Refusal::Archived);
     }
     if kind == model::Teardown::Suspend && row.suspended {
@@ -534,17 +546,6 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, ki
     }
     let teardown = Teardown::new(kind, crate::domain::journal::Target::Agent { pane }, Vec::new(), vec![pane], model::Consent::default());
     open_teardown(state, ask, workspace, teardown, Vec::new(), false);
-}
-
-/// Why nothing new may be made in this workspace now, if it may not.
-fn workspace_blocked(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
-    if shelved(state, workspace) {
-        return Some(Refusal::Archived);
-    }
-    if workspace_leaving(state, workspace) {
-        return Some(Refusal::TargetLeaving);
-    }
-    None
 }
 
 /// What a new Close meets: a Close of the same objects; anything exclusive

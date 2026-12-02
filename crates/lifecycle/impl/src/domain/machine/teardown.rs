@@ -10,6 +10,7 @@
 
 use super::boundary::Boundary;
 use super::launch::{LaunchOwner, Session};
+use super::snapshot::TeamPhase;
 use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning};
 use super::{LEASE_WAIT, RETIRE_WAIT};
 use crate::domain::command::Cmd;
@@ -381,7 +382,7 @@ fn begin_retiring(state: &mut State, id: OpId) {
 /// what the archive marks on the deck and in the world, and what its dialog
 /// says it stops.
 pub fn archive_suspends(world: &World, workspace: &WorkspaceId) -> Vec<PaneId> {
-    let stands = |team: &TeamId| world.teams.get(team).is_none_or(|team| !matches!(team.at, TeamAt::Creating { .. } | TeamAt::Failed { .. }));
+    let stands = |team: &TeamId| world.teams.get(team).is_none_or(|team| TeamPhase::of_folder(&team.at) == TeamPhase::Live);
     world
         .panes_of(workspace)
         .into_iter()

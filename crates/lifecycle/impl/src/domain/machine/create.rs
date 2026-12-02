@@ -116,7 +116,7 @@ impl Create {
         create
     }
 
-    fn worktree(&self) -> bool {
+    pub fn worktree(&self) -> bool {
         self.retry || matches!(self.site, Site::New { .. })
     }
 
@@ -295,6 +295,17 @@ pub fn landing(op: &Op, saved: Option<Revision>) -> Option<(TeamId, PaneId)> {
         Kind::Seat(seat) => Some((seat.team.clone(), seat.pane)),
         Kind::Fork(fork) => fork.team.clone().map(|team| (team, fork.pane)),
         Kind::Relocate(relocate) => Some((relocate.to.clone(), relocate.pane)),
+        _ => None,
+    }
+}
+
+/// The team `op` brings `pane` in on, and the creation that makes that
+/// team when `op` makes it too.
+pub fn brings_in(op: &Op, pane: PaneId) -> Option<(&TeamId, Option<&Create>)> {
+    match &op.kind {
+        Kind::Seat(seat) if seat.pane == pane => Some((&seat.team, None)),
+        Kind::Fork(fork) if fork.pane == pane => fork.team.as_ref().map(|team| (team, fork.create.as_ref())),
+        Kind::Create(create) if create.members.iter().any(|member| member.pane == pane) => Some((&create.team, Some(&**create))),
         _ => None,
     }
 }

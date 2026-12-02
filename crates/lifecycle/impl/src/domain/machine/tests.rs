@@ -2,12 +2,12 @@
 //! plays the world: it hands the machine the events its effects and owners
 //! would send, one step at a time or all of them until nothing is owed.
 
-use super::snapshot::{snapshot, Due, TeamGates, TeamPhase};
+use super::snapshot::{snapshot, Due, PanePhase, TeamGates, TeamPhase, WorkspacePhase};
 use super::*;
 use crate::domain::command::{Cmd, Outcome, Revision, Why};
 use crate::domain::journal::{Discard, Entry, Step, Target, Work};
 use crate::domain::model::{self, Answer, Consent, Continuation, Draft, Folder, Intent, Landing, Place, Refusal, SessionKey, Site};
-use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use crate::domain::world::{DeckFacts, PaneFacts, TeamAt, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_fsm::Work as Owe;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1145,6 +1145,36 @@ fn five_seats_in_a_row_land_on_a_team_still_being_created() {
     assert_eq!(sim.state.world.members(&team("n")).len(), 5);
 }
 
+/// A team whose checkout git failed to make waits for its Retry, and takes
+/// members meanwhile: they start once it stands.
+#[test]
+fn a_team_waiting_for_its_retry_takes_members() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![] });
+    applied_unsaved(&mut sim);
+    let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("n")].at else { panic!("its checkout is being made") };
+    sim.send(Event::Created { op, result: Err("refused".into()) });
+    assert_eq!(snapshot(&sim.state).teams[&team("n")], TeamPhase::Failed);
+    assert_eq!(snapshot(&sim.state).gates[&team("n")].add_member, None);
+    let ask = sim.intent(seat("n"));
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), "{:?}", sim.answer(ask));
+}
+
+/// A fork's own team taken back is forgotten before its row goes: it shows
+/// leaving, and takes no member.
+#[test]
+fn a_forks_own_team_taken_back_shows_leaving_and_takes_no_member() {
+    let (mut sim, _op, pane, checkout) = forked_into_its_own_worktree();
+    let made = sim.state.world.panes[&pane].team.clone();
+    let session = sim.appear(LaunchOwner::Pane { pane }, None, Some(checkout.as_str()));
+    sim.send(Event::SessionEnded { session });
+    assert!(sim.state.forgotten.teams.contains(&made) && sim.state.world.teams.contains_key(&made), "forgotten, its row not gone yet");
+    let shown = snapshot(&sim.state);
+    assert_eq!(shown.teams[&made], TeamPhase::Leaving);
+    assert_eq!(shown.gates[&made].add_member, Some(Refusal::TargetLeaving));
+}
+
 #[test]
 fn a_seat_on_a_leaving_or_archived_target_is_refused() {
     let mut sim = Sim::booted();
@@ -1676,6 +1706,310 @@ fn one_permit_admits_exactly_one_launch_and_only_for_its_owner_and_target() {
     assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Admitted { .. }));
     assert_eq!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::refused(Refusal::NotFound), "spent");
     assert_eq!(admit(&mut sim, PermitId(77), 1, "/wt/kd-app-1"), Answer::refused(Refusal::NotFound), "forged");
+}
+
+/// The pane AddPane brings in, as its command names it.
+fn pane_added(sim: &Sim) -> PaneId {
+    sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. }))
+        .into_iter()
+        .find_map(|due| match due.cmd {
+            Cmd::AddPane { pane, .. } => Some(pane),
+            _ => None,
+        })
+        .expect("a pane being added")
+}
+
+/// A creation whose team is made waits only for its deck save, which spoils
+/// nothing a launch needs. A pane landed on that team launches, as the
+/// landing and the snapshot already say. Leased before its row is on the
+/// deck and admitted after, which is how the page asks; leased after, too.
+/// The creation's own member launches as well.
+#[test]
+fn a_pane_on_a_team_whose_creation_waits_only_for_its_save_launches() {
+    let mut sim = Sim::booted();
+    let create = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Existing { cwd: Dir::new("/else") }, draft: draft(), members: vec![draft()] });
+    sim.write_journals();
+    sim.apply(|cmd| matches!(cmd, Cmd::AddTeam { .. }));
+    let Some(Answer::Accepted { minted, .. }) = sim.answer(create) else { panic!("{:?}", sim.answer(create)) };
+    let member = minted.panes[0];
+    let seat = sim.intent(seat("n"));
+    let landed = pane_added(&sim);
+    let Answer::Leased { permit } = lease(&mut sim, landed.0, "/else") else { panic!("leased before its row is on the deck") };
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    assert!(matches!(sim.answer(seat), Some(Answer::Accepted { .. })));
+    assert!(sim.state.ops.values().any(|op| matches!(op.kind, Kind::Create(_))), "the creation still waits for its save");
+
+    let shown = snapshot(&sim.state);
+    assert_eq!(shown.gates[&team("n")].add_member, None, "the landing goes");
+    assert_eq!(shown.panes[&landed], PanePhase::Live);
+    assert!(matches!(admit(&mut sim, permit, landed.0, "/else"), Answer::Admitted { .. }), "admitted after its row is on the deck");
+    assert!(matches!(lease(&mut sim, member.0, "/else"), Answer::Leased { .. }), "the creation's own member");
+}
+
+/// A team whose checkout is still being made keeps every launch out: there
+/// is no folder to start in yet. Once git made it, its creation waits only
+/// for its save, and the pane launches.
+#[test]
+fn a_pane_on_a_team_whose_checkout_is_being_made_launches_only_once_git_made_it() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![] });
+    applied_unsaved(&mut sim);
+    let TeamAt::Creating { op, ticket } = sim.state.world.teams[&team("n")].at.clone() else { panic!("its checkout is being made") };
+    sim.intent(seat("n"));
+    let landed = pane_added(&sim);
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    assert_eq!(lease(&mut sim, landed.0, ticket.path.as_str()), Answer::refused(Refusal::Busy));
+
+    sim.send(Event::Created { op, result: Ok(()) });
+    assert!(sim.state.ops.contains_key(&op), "the creation still waits for its save");
+    let Answer::Leased { permit } = lease(&mut sim, landed.0, ticket.path.as_str()) else { panic!("leased once git made it") };
+    assert!(matches!(admit(&mut sim, permit, landed.0, ticket.path.as_str()), Answer::Admitted { .. }));
+}
+
+/// A pane the machine has no row for yet — the page asks for it the moment
+/// it applies its addition, before it reports it — is judged by the team
+/// the operation bringing it in lands it on, so its lease reads what its
+/// admission will once the row is there.
+#[test]
+fn a_pane_with_no_row_yet_is_judged_by_the_team_its_operation_brings_it_in_on() {
+    let unseen = |sim: &Sim, pane: PaneId| assert!(!sim.state.world.panes.contains_key(&pane), "no row yet");
+
+    // A seat onto a team whose disband waits for it: the team is leaving.
+    let mut sim = Sim::booted();
+    sim.intent(seat("1"));
+    let landed = pane_added(&sim);
+    sim.close(disband("1", Consent::default()));
+    unseen(&sim, landed);
+    assert_eq!(lease(&mut sim, landed.0, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "a seat on a leaving team");
+
+    // A fork onto a team, its pane asked of the deck — the page's way for
+    // every fork: the plan is there before the row.
+    let forked_into = |name: &str| {
+        let mut sim = Sim::booted();
+        sim.intent(fork_into(name));
+        sim.write_journals();
+        let op = *sim.state.ops.keys().next().expect("the fork");
+        sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+        sim.send(Event::HookEnded { op });
+        sim.flush_journals();
+        let pane = pane_added(&sim);
+        (sim, pane)
+    };
+    let (mut sim, pane) = forked_into("r");
+    unseen(&sim, pane);
+    assert!(matches!(lease(&mut sim, pane.0, "/elsewhere"), Answer::Leased { .. }), "a fork onto a team that stands");
+    let (mut sim, pane) = forked_into("1");
+    sim.close(disband("1", Consent::default()));
+    unseen(&sim, pane);
+    assert_eq!(lease(&mut sim, pane.0, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "a fork onto a leaving team");
+
+    // A creation's member, its team asked of the deck and not added yet.
+    let member_of = |site: Site| {
+        let mut sim = Sim::booted();
+        sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site, draft: draft(), members: vec![draft()] });
+        for _ in 0..3 {
+            sim.write_journals();
+            for effect in sim.owed() {
+                if let Effect::Probe { op, path, .. } = effect {
+                    sim.send(Event::Probed { op, path, taken: false });
+                }
+            }
+            sim.apply(|cmd| !matches!(cmd, Cmd::AddTeam { .. }));
+        }
+        let member = sim
+            .pending_matching(|cmd| matches!(cmd, Cmd::AddTeam { .. }))
+            .into_iter()
+            .find_map(|due| match due.cmd {
+                Cmd::AddTeam { members, .. } => Some(members[0].pane),
+                _ => None,
+            })
+            .expect("the team asked of the deck");
+        unseen(&sim, member);
+        (sim, member)
+    };
+    let (mut sim, member) = member_of(Site::New { place: None, base: None });
+    assert_eq!(lease(&mut sim, member.0, "/elsewhere"), Answer::refused(Refusal::Busy), "a checkout still to make");
+    let (mut sim, member) = member_of(Site::Root);
+    assert!(matches!(lease(&mut sim, member.0, "/elsewhere"), Answer::Leased { .. }), "a team that stands once added");
+    sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
+    assert_eq!(lease(&mut sim, member.0, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "a creation a Close took over");
+
+    // A pane nothing brings in, and one forgotten.
+    let mut sim = Sim::booted();
+    assert_eq!(lease(&mut sim, 99, "/elsewhere"), Answer::refused(Refusal::NotFound), "not known");
+    sim.close(close_agent(2));
+    sim.drive();
+    unseen(&sim, PaneId(2));
+    assert_eq!(lease(&mut sim, 2, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "forgotten");
+}
+
+/// Every command an owner is due answered, every place free — but no
+/// worktree made and nothing saved: what the deck shows before git and the
+/// save catch up.
+fn applied_unsaved(sim: &mut Sim) {
+    for _ in 0..3 {
+        sim.write_journals();
+        for effect in sim.owed() {
+            if let Effect::Probe { op, path, .. } = effect {
+                sim.send(Event::Probed { op, path, taken: false });
+            }
+        }
+        sim.apply(|_| true);
+    }
+}
+
+/// What a pane is shown and what its launch is told are one reading: the
+/// launch is refused exactly when the snapshot shows the pane's workspace,
+/// its team or the pane itself anything but live. A suspended pane is at
+/// rest: no operation has it, and whether it rises is not the door's to say.
+/// A team gets to tearing down or owed only once its Close is accepted, and
+/// that forgets it: every pane on it shows leaving already, so the team's
+/// own reading never decides there, and no case here could tell it apart.
+#[test]
+fn a_launch_is_refused_exactly_when_the_snapshot_shows_its_pane_its_team_or_its_workspace_not_live() {
+    let root = |members| Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Root, draft: draft(), members };
+    let worktree = || Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![draft()] };
+    let fork_into_new_worktree = Intent::Continue {
+        workspace: ws(),
+        landing: Landing::NewTeam { team: team("n"), site: Site::New { place: None, base: None }, draft: draft() },
+        source: SessionKey { agent: "claude".into(), session: "s1".into() },
+        how: Continuation::Fork,
+        member: draft(),
+    };
+    let other = WorkspaceId("ws-b".into());
+    let new_workspace = Intent::CreateWorkspace { workspace: other.clone(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, draft: draft(), repo: None };
+    let first_team = Intent::CreateTeam { workspace: other.clone(), team: team("b"), site: Site::Root, draft: draft(), members: vec![draft()] };
+
+    use PanePhase as P;
+    use TeamPhase as T;
+    use WorkspacePhase as W;
+    // Each case: what it is, what the snapshot shows of the pane's
+    // workspace, team and pane — so a case cannot drift off the reading it
+    // names — and how to get there from the booted deck, returning the pane.
+    type Arrange = Box<dyn Fn(&mut Sim) -> PaneId>;
+    let cases: Vec<(&str, (W, T, P), Arrange)> = vec![
+        ("a live pane", (W::Live, T::Live, P::Live), Box::new(|_| PaneId(1))),
+        ("a pane whose team is being disbanded", (W::Live, T::Leaving, P::Leaving), Box::new(|sim| {
+            sim.close(disband("1", Consent::default()));
+            PaneId(1)
+        })),
+        // The team's reading alone: the pane landed by a seat the disband
+        // waits for is neither captured nor forgotten yet.
+        ("a live pane seated on a team whose disband waits for the seat", (W::Live, T::Leaving, P::Live), Box::new(|sim| {
+            sim.intent(seat("1"));
+            let landed = pane_added(sim);
+            sim.close(disband("1", Consent::default()));
+            sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+            landed
+        })),
+        ("a pane being restarted", (W::Live, T::Live, P::Restarting), Box::new(|sim| {
+            sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1) });
+            PaneId(1)
+        })),
+        ("a pane being suspended", (W::Live, T::Live, P::Suspending), Box::new(|sim| {
+            sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+            PaneId(1)
+        })),
+        ("a suspended pane", (W::Live, T::Live, P::Suspended), Box::new(|sim| {
+            sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+            sim.drive();
+            PaneId(1)
+        })),
+        ("a forgotten pane no teardown has: a fork being taken back", (W::Live, T::Live, P::Leaving), Box::new(|sim| {
+            let ask = sim.intent(fork_into("r"));
+            sim.write_journals();
+            let op = *sim.state.ops.keys().next().expect("the fork");
+            sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+            sim.send(Event::HookEnded { op });
+            sim.flush_journals();
+            sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+            sim.save();
+            let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("the fork landed") };
+            let pane = minted.panes[0];
+            let session = sim.appear(LaunchOwner::Pane { pane }, None, Some("/repo"));
+            sim.send(Event::SessionEnded { session });
+            assert!(sim.state.forgotten.panes.contains(&pane) && sim.state.world.panes.contains_key(&pane), "forgotten, its row not gone yet");
+            pane
+        })),
+        ("a pane in a workspace being closed", (W::Closing, T::Leaving, P::Leaving), Box::new(|sim| {
+            sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
+            PaneId(3)
+        })),
+        ("a pane in a workspace being archived", (W::Archiving, T::Live, P::Live), Box::new(|sim| {
+            sim.intent(Intent::Archive { workspace: ws() });
+            PaneId(3)
+        })),
+        ("a pane in an archived workspace", (W::Archived, T::Live, P::Suspended), Box::new(|sim| {
+            sim.intent(Intent::Archive { workspace: ws() });
+            sim.drive();
+            PaneId(3)
+        })),
+        ("a pane in a workspace being restored", (W::Restoring, T::Live, P::Suspended), Box::new(|sim| {
+            sim.intent(Intent::Archive { workspace: ws() });
+            sim.drive();
+            sim.intent(Intent::Restore { workspace: ws() });
+            PaneId(3)
+        })),
+        ("the member of a team whose checkout git failed to make", (W::Live, T::Failed, P::Live), Box::new(move |sim| {
+            sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![draft()] });
+            applied_unsaved(sim);
+            let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("n")].at else { panic!("its checkout is being made") };
+            sim.send(Event::Created { op, result: Err("refused".into()) });
+            sim.state.world.members(&team("n"))[0]
+        })),
+        ("the member of a team made at the root, its save not done", (W::Live, T::Live, P::Live), Box::new(move |sim| {
+            sim.intent(root(vec![draft()]));
+            applied_unsaved(sim);
+            sim.state.world.members(&team("n"))[0]
+        })),
+        ("a pane seated on a team made at the root, its save not done", (W::Live, T::Live, P::Live), Box::new(move |sim| {
+            sim.intent(root(Vec::new()));
+            applied_unsaved(sim);
+            sim.intent(seat("n"));
+            sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+            sim.state.world.members(&team("n"))[0]
+        })),
+        ("the member of a team whose checkout git is still making", (W::Live, T::Creating, P::Live), Box::new(move |sim| {
+            sim.intent(worktree());
+            applied_unsaved(sim);
+            sim.state.world.members(&team("n"))[0]
+        })),
+        ("the pane of a fork onto a team whose checkout git is still making", (W::Live, T::Creating, P::Live), Box::new(move |sim| {
+            sim.intent(fork_into_new_worktree.clone());
+            applied_unsaved(sim);
+            sim.state.world.members(&team("n"))[0]
+        })),
+        ("the member of the first team of a workspace not saved yet", (W::Live, T::Live, P::Live), Box::new(move |sim| {
+            sim.intent(new_workspace.clone());
+            sim.apply(|cmd| matches!(cmd, Cmd::AddWorkspace { .. }));
+            sim.intent(first_team.clone());
+            applied_unsaved(sim);
+            sim.state.world.members(&team("b"))[0]
+        })),
+        ("the member of a team being retried, git making its checkout again", (W::Live, T::Creating, P::Live), Box::new(move |sim| {
+            sim.intent(worktree());
+            applied_unsaved(sim);
+            let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("n")].at else { panic!("its checkout is being made") };
+            sim.send(Event::Created { op, result: Err("refused".into()) });
+            sim.drive_leaving(&|_| false);
+            sim.intent(Intent::Retry { workspace: ws(), team: team("n") });
+            applied_unsaved(sim);
+            sim.state.world.members(&team("n"))[0]
+        })),
+    ];
+    for (case, expected, arrange) in cases {
+        let mut sim = Sim::booted();
+        let pane = arrange(&mut sim);
+        let shown = snapshot(&sim.state);
+        let row = sim.state.world.panes[&pane].clone();
+        let reading = (shown.workspaces[&row.workspace], shown.teams[&row.team], shown.panes[&pane]);
+        assert_eq!(reading, expected, "{case}: the case shows what it names");
+        let live = matches!(reading, (W::Live, T::Live, P::Live | P::Suspended));
+        let ask = sim.next_ask();
+        sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: row.workspace.clone(), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/elsewhere")) } });
+        let answer = sim.answer(ask).expect("an answer");
+        assert_eq!(matches!(answer, Answer::Leased { .. }), live, "{case}: {answer:?}");
+    }
 }
 
 #[test]
@@ -3781,6 +4115,74 @@ fn a_fork_whose_plan_lands_during_its_teams_disband_leaves_with_the_team() {
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: forked }));
     assert!(!sim.state.world.panes.contains_key(&forked) && !sim.state.world.teams.contains_key(&team("r")));
     assert!(sim.state.forgotten.panes.contains(&forked));
+}
+
+/// A launch with no pane — a plugin's own process — and a planting read
+/// where their workspace stands, and nothing else decides for them: a
+/// closing workspace is leaving, one being archived is put away.
+#[test]
+fn a_launch_with_no_pane_and_a_planting_read_where_their_workspace_stands() {
+    let asks = |sim: &mut Sim| -> Vec<Answer> {
+        let leases = [
+            LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() }, dir: Some(Dir::new("/repo")) },
+            LeaseAsk::Arm { workspace: ws(), dir: Dir::new("/repo") },
+        ];
+        leases
+            .into_iter()
+            .map(|lease| {
+                let ask = sim.next_ask();
+                sim.send(Event::Lease { ask, lease });
+                sim.answer(ask).expect("an answer")
+            })
+            .collect()
+    };
+    let mut sim = Sim::booted();
+    assert!(asks(&mut sim).iter().all(|answer| matches!(answer, Answer::Leased { .. })), "a live workspace");
+
+    let mut sim = Sim::booted();
+    sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
+    assert_eq!(asks(&mut sim), vec![Answer::refused(Refusal::TargetLeaving); 2], "a closing workspace");
+
+    let mut sim = Sim::booted();
+    sim.intent(Intent::Archive { workspace: ws() });
+    assert_eq!(asks(&mut sim), vec![Answer::refused(Refusal::Archived); 2], "a workspace being archived");
+}
+
+/// A workspace both put away and being closed is leaving: its close is what
+/// happens to it next, and every door says so, as the snapshot does.
+#[test]
+fn an_archived_workspace_being_closed_is_leaving_at_every_door() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::Archive { workspace: ws() });
+    sim.drive();
+    assert!(sim.state.world.workspaces[&ws()].archived);
+    sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
+    let shown = snapshot(&sim.state);
+    assert_eq!(shown.workspaces[&ws()], WorkspacePhase::Closing);
+    assert_eq!(shown.gates[&team("r")].add_member, Some(Refusal::TargetLeaving));
+    let ask = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Root, draft: draft(), members: vec![] });
+    assert_eq!(sim.refusal(ask), Some(Refusal::TargetLeaving));
+}
+
+/// A workspace being archived is put away for every intent alike: a
+/// restart, a suspend, a resume and a start fresh hear Archived, as a seat
+/// and a retry do. One reading of where the workspace stands — not the
+/// flag an archive sets only once it is over, nor the archive's hold on the
+/// pane.
+#[test]
+fn a_restart_a_suspend_a_resume_and_a_start_fresh_in_a_workspace_being_archived_hear_archived() {
+    let intents = [
+        ("a restart", Intent::Restart { workspace: ws(), pane: PaneId(1) }),
+        ("a suspend", Intent::Suspend { workspace: ws(), pane: PaneId(1) }),
+        ("a resume", Intent::Resume { workspace: ws(), pane: PaneId(2) }),
+        ("a start fresh", Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team("n4"), role: None }),
+    ];
+    for (what, intent) in intents {
+        let mut sim = Sim::booted();
+        sim.intent(Intent::Archive { workspace: ws() });
+        let ask = sim.intent(intent);
+        assert_eq!(sim.refusal(ask), Some(Refusal::Archived), "{what}");
+    }
 }
 
 #[test]
