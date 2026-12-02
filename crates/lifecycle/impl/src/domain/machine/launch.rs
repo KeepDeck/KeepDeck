@@ -7,6 +7,7 @@
 //! revocation stands, and the attempt it makes is under the start boundary
 //! and under Close like any other.
 
+use super::snapshot::{self, PanePhase, TeamPhase};
 use super::{capture, Effect, Event, Fx, State, Timer, PERMIT_LIFE};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, OpId, PaneId, PermitId, SessionId, WorkspaceId};
@@ -83,7 +84,9 @@ fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
     fx.answer(ask, Answer::refused(refusal));
 }
 
-/// Why a launch or a planting may not go to this target now, if it may not.
+/// Why a launch or a planting may not go to this target now, if it may not:
+/// where its workspace, its team and its pane stand, as the snapshot shows
+/// them, and whether its folder is leaving.
 fn blocked(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
     if !state.open() {
         return Some(Refusal::BarrierUp);
@@ -91,19 +94,38 @@ fn blocked(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, 
     if owner.is_some() && state.sessions_down {
         return Some(Refusal::SessionsDown);
     }
-    let Some(ws) = state.world.workspaces.get(workspace) else { return Some(Refusal::NotFound) };
-    if ws.archived || capture::archiving(state, workspace) {
-        return Some(Refusal::Archived);
+    if !state.world.workspaces.contains_key(workspace) {
+        return Some(Refusal::NotFound);
     }
-    if capture::workspace_leaving(state, workspace) || dir.is_some_and(|dir| capture::folder_leaving(state, dir)) {
+    if let Some(refusal) = capture::workspace_refusal(state, workspace) {
+        return Some(refusal);
+    }
+    if dir.is_some_and(|dir| capture::folder_leaving(state, dir)) {
         return Some(Refusal::TargetLeaving);
     }
-    if let Some(pane) = owner.and_then(LaunchOwner::pane) {
-        if state.forgotten.pane(&state.world, &pane) || capture::pane_taken(state, &pane) {
-            return Some(Refusal::TargetLeaving);
-        }
+    owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(state, &pane))
+}
+
+/// Why this pane may not start now, if it may not. It starts only on a team
+/// that stands, and only while no teardown is taking it down. A pane the
+/// machine has no row for yet is one whose addition the page applied and
+/// has not reported: it is asked again at its admission.
+fn pane_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
+    let Some(row) = state.world.panes.get(pane) else {
+        return state.forgotten.panes.contains(pane).then_some(Refusal::TargetLeaving);
+    };
+    match snapshot::team_phase(state, &row.team) {
+        Some(TeamPhase::Live) => {}
+        // Its checkout is still being made: there is no folder to start in.
+        Some(TeamPhase::Creating) => return Some(Refusal::Busy),
+        Some(TeamPhase::Failed) | None => return Some(Refusal::NotFound),
+        Some(TeamPhase::Leaving | TeamPhase::TearingDown | TeamPhase::Owed) => return Some(Refusal::TargetLeaving),
     }
-    None
+    match snapshot::pane_phase(state, pane)? {
+        // A suspended pane is at rest: no operation has it.
+        PanePhase::Live | PanePhase::Suspended => None,
+        PanePhase::Leaving | PanePhase::Restarting | PanePhase::Suspending => Some(Refusal::TargetLeaving),
+    }
 }
 
 /// A pane has one session at a time: while its last one is still alive —
