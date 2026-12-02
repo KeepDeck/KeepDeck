@@ -28,12 +28,14 @@ describe("one copy per settings folder, on the host", () => {
     return { child, said: () => said, ready: () => ready, exited };
   }
 
-  /** Every file under `root`, with its size and when it last changed. */
+  /** Every file under `root`, with its size and when it last changed. A name
+   * gone by the time it is looked at is not there: an atomic write's
+   * temporary file, listed a moment before it is renamed over its own. */
   function tree(root: string): Record<string, string> {
     const files: Record<string, string> = {};
     for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
-      const stat = statSync(join(root, name));
-      if (stat.isFile()) files[name] = `${String(stat.size)}@${String(stat.mtimeMs)}`;
+      const stat = statSync(join(root, name), { throwIfNoEntry: false });
+      if (stat?.isFile()) files[name] = `${String(stat.size)}@${String(stat.mtimeMs)}`;
     }
     return files;
   }
