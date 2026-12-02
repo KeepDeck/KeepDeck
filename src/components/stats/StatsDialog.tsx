@@ -252,7 +252,7 @@ export function UsageStats({
         id="stats-tabpanel"
         role="tabpanel"
         aria-labelledby={`stats-tab-${tab}`}
-        className="stats__tabpanel"
+        className={`stats__tabpanel${panel.kind === "tab" && panel.fills ? " stats__tabpanel--fill" : ""}`}
       >
         {panel.kind === "loading" ? (
           <p className="stats__empty">{panel.text}</p>

@@ -33,13 +33,16 @@ export interface StatsTabSpec {
   scoped?: true;
   /** The tab counts in the measure the reader picked: money, or tokens. */
   measured?: true;
+  /** The tab scrolls its own rows: the panel lays it out in the room left
+   * under a warning, instead of scrolling it by the warning's height. */
+  fills?: true;
 }
 
 export const TAB_SPECS: Record<StatsTab, StatsTabSpec> = {
   overview: { label: "Overview", data: "period-lens", scoped: true, measured: true },
   limits: { label: "Limits", data: "live-accounts", note: "Account-wide · each window runs on its provider's clock" },
   weekly: { label: "Weekly", data: "all-ledger", note: "Calendar weeks, local time · all workspaces", measured: true },
-  breakdown: { label: "Breakdown", data: "period-ledger", scoped: true, measured: true },
+  breakdown: { label: "Breakdown", data: "period-ledger", scoped: true, measured: true, fills: true },
   achievements: { label: "Achievements", data: "all-ledger", note: "All time · all workspaces" },
 };
 

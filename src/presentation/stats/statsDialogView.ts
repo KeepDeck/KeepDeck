@@ -100,13 +100,14 @@ export interface StatsPanelScope {
  * never a hand-listed tab: a dead ledger (an error and no row at all)
  * blocks every ledger-backed tab — Limits renders from the independent
  * account snapshot regardless — and an empty period blocks only a tab whose
- * whole body is period-scoped. A partial history warns above whatever shows.
+ * whole body is period-scoped. A partial history warns above whatever shows,
+ * and a tab that scrolls its own rows fills what room the warning leaves.
  */
 export type StatsPanelView =
   | { kind: "loading"; text: string }
   | { kind: "unavailable"; text: string }
   | { kind: "empty"; warning: string | null; text: string }
-  | { kind: "tab"; tab: StatsTab; warning: string | null };
+  | { kind: "tab"; tab: StatsTab; warning: string | null; fills: boolean };
 
 export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope: StatsPanelScope): StatsPanelView {
   if (!history.ready) return { kind: "loading", text: "Loading usage history…" };
@@ -124,5 +125,5 @@ export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope:
       return { kind: "empty", warning, text: "No usage recorded in this period yet." };
     }
   }
-  return { kind: "tab", tab, warning };
+  return { kind: "tab", tab, warning, fills: spec.fills === true };
 }

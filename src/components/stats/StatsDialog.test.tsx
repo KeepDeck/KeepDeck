@@ -302,6 +302,16 @@ describe("UsageStats", () => {
     expect(host.textContent).not.toContain("Usage history is unavailable");
   });
 
+  it("lays Breakdown out under a partial-history warning, and scrolls the other tabs", () => {
+    history.snapshot = { ...ledger([usageEvent({ occurredAt: NOW - 60_000 })]), error: "a newer build's lines", complete: false };
+    act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
+    const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
+    expect(panel().textContent).toContain("Some history could not be loaded");
+    expect(panel().classList.contains("stats__tabpanel--fill")).toBe(true);
+    clickTab("Overview");
+    expect(panel().classList.contains("stats__tabpanel--fill")).toBe(false);
+  });
+
   it("seats the streak chip in the footer, outside the tab body", () => {
     // WHERE it sits is the dialog's decision — the chip takes no props
     // precisely so it can live outside the tabs. What it then says is its own
