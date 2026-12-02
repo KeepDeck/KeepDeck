@@ -1766,6 +1766,83 @@ fn a_pane_on_a_team_whose_checkout_is_being_made_launches_only_once_git_made_it(
     assert!(matches!(admit(&mut sim, permit, landed.0, ticket.path.as_str()), Answer::Admitted { .. }));
 }
 
+/// A pane the machine has no row for yet — the page asks for it the moment
+/// it applies its addition, before it reports it — is judged by the team
+/// the operation bringing it in lands it on, so its lease reads what its
+/// admission will once the row is there.
+#[test]
+fn a_pane_with_no_row_yet_is_judged_by_the_team_its_operation_brings_it_in_on() {
+    let unseen = |sim: &Sim, pane: PaneId| assert!(!sim.state.world.panes.contains_key(&pane), "no row yet");
+
+    // A seat onto a team whose disband waits for it: the team is leaving.
+    let mut sim = Sim::booted();
+    sim.intent(seat("1"));
+    let landed = pane_added(&sim);
+    sim.close(disband("1", Consent::default()));
+    unseen(&sim, landed);
+    assert_eq!(lease(&mut sim, landed.0, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "a seat on a leaving team");
+
+    // A fork onto a team, its pane asked of the deck — the page's way for
+    // every fork: the plan is there before the row.
+    let forked_into = |name: &str| {
+        let mut sim = Sim::booted();
+        sim.intent(fork_into(name));
+        sim.write_journals();
+        let op = *sim.state.ops.keys().next().expect("the fork");
+        sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+        sim.send(Event::HookEnded { op });
+        sim.flush_journals();
+        let pane = pane_added(&sim);
+        (sim, pane)
+    };
+    let (mut sim, pane) = forked_into("r");
+    unseen(&sim, pane);
+    assert!(matches!(lease(&mut sim, pane.0, "/elsewhere"), Answer::Leased { .. }), "a fork onto a team that stands");
+    let (mut sim, pane) = forked_into("1");
+    sim.close(disband("1", Consent::default()));
+    unseen(&sim, pane);
+    assert_eq!(lease(&mut sim, pane.0, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "a fork onto a leaving team");
+
+    // A creation's member, its team asked of the deck and not added yet.
+    let member_of = |site: Site| {
+        let mut sim = Sim::booted();
+        sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site, draft: draft(), members: vec![draft()] });
+        for _ in 0..3 {
+            sim.write_journals();
+            for effect in sim.owed() {
+                if let Effect::Probe { op, path, .. } = effect {
+                    sim.send(Event::Probed { op, path, taken: false });
+                }
+            }
+            sim.apply(|cmd| !matches!(cmd, Cmd::AddTeam { .. }));
+        }
+        let member = sim
+            .pending_matching(|cmd| matches!(cmd, Cmd::AddTeam { .. }))
+            .into_iter()
+            .find_map(|due| match due.cmd {
+                Cmd::AddTeam { members, .. } => Some(members[0].pane),
+                _ => None,
+            })
+            .expect("the team asked of the deck");
+        unseen(&sim, member);
+        (sim, member)
+    };
+    let (mut sim, member) = member_of(Site::New { place: None, base: None });
+    assert_eq!(lease(&mut sim, member.0, "/elsewhere"), Answer::refused(Refusal::Busy), "a checkout still to make");
+    let (mut sim, member) = member_of(Site::Root);
+    assert!(matches!(lease(&mut sim, member.0, "/elsewhere"), Answer::Leased { .. }), "a team that stands once added");
+    sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
+    assert_eq!(lease(&mut sim, member.0, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "a creation a Close took over");
+
+    // A pane nothing brings in, and one forgotten.
+    let mut sim = Sim::booted();
+    assert_eq!(lease(&mut sim, 99, "/elsewhere"), Answer::refused(Refusal::NotFound), "not known");
+    sim.close(close_agent(2));
+    sim.drive();
+    unseen(&sim, PaneId(2));
+    assert_eq!(lease(&mut sim, 2, "/elsewhere"), Answer::refused(Refusal::TargetLeaving), "forgotten");
+}
+
 /// Every command an owner is due answered, every place free — but no
 /// worktree made and nothing saved: what the deck shows before git and the
 /// save catch up.
