@@ -86,16 +86,14 @@ fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
 
 /// Why a launch or a planting may not go to this target now, if it may not:
 /// where its workspace, its team and its pane stand, as the snapshot shows
-/// them, and whether its folder is leaving.
+/// them. Two things have no phase and are read otherwise: a folder, by the
+/// hold of the operation removing it; and a pane with no row yet, below.
 fn blocked(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
     if !state.open() {
         return Some(Refusal::BarrierUp);
     }
     if owner.is_some() && state.sessions_down {
         return Some(Refusal::SessionsDown);
-    }
-    if !state.world.workspaces.contains_key(workspace) {
-        return Some(Refusal::NotFound);
     }
     if let Some(refusal) = capture::workspace_refusal(state, workspace) {
         return Some(refusal);

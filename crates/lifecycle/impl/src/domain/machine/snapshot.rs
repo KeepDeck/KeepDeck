@@ -38,6 +38,20 @@ pub enum TeamPhase {
     Owed,
 }
 
+impl TeamPhase {
+    /// Where a team stands by its folder alone, no Close counted: still
+    /// being made, failed to be, or standing. Unplaced reads as standing,
+    /// though no door meets it: boot keeps the barrier up until it has said
+    /// what became of every such team.
+    pub fn of_folder(at: &TeamAt) -> TeamPhase {
+        match at {
+            TeamAt::Creating { .. } => TeamPhase::Creating,
+            TeamAt::Failed { .. } => TeamPhase::Failed,
+            TeamAt::Attached { .. } | TeamAt::Unplaced => TeamPhase::Live,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -128,8 +142,8 @@ pub fn workspace_phase(state: &State, id: &WorkspaceId) -> Option<WorkspacePhase
 }
 
 /// Where a team stands: what a Close of it, or of its workspace, is doing;
-/// forgotten, it is leaving; else where its folder is. Read as
-/// [`workspace_phase`] is.
+/// forgotten — a fork's team being taken back — it is leaving; else where
+/// its folder is. Read as [`workspace_phase`] is.
 pub fn team_phase(state: &State, id: &TeamId) -> Option<TeamPhase> {
     let team = state.world.teams.get(id)?;
     let closing = state.ops.values().find(|op| op.closing() && (op.scope().teams.contains(id) || op.scope().workspace.as_ref() == Some(&team.workspace)));
@@ -137,12 +151,8 @@ pub fn team_phase(state: &State, id: &TeamId) -> Option<TeamPhase> {
         Some((true, _)) => TeamPhase::Owed,
         Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
         Some(_) => TeamPhase::Leaving,
-        None if state.forgotten.teams.contains(id) || workspace_phase(state, &team.workspace) == Some(WorkspacePhase::Closing) => TeamPhase::Leaving,
-        None => match &team.at {
-            TeamAt::Creating { .. } => TeamPhase::Creating,
-            TeamAt::Failed { .. } => TeamPhase::Failed,
-            TeamAt::Attached { .. } | TeamAt::Unplaced => TeamPhase::Live,
-        },
+        None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
+        None => TeamPhase::of_folder(&team.at),
     })
 }
 
