@@ -219,11 +219,12 @@
   margin-left: auto;
 }
 
-/* The Worktrees table: the folder takes what the other columns leave,
-   cut at its end; every cell on one line, in the page's reading size. */
+/* The Worktrees table, every cell on one line in the page's reading size.
+   Laid out by its content: the state and the act are as wide as their
+   widest chip or button — a width guessed for them cut "4 uncommitted"
+   mid-word — and the folder takes what the other columns leave. */
 .worktrees {
   width: 100%;
-  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--kd-font-normal);
 }
@@ -236,33 +237,43 @@
   letter-spacing: 0.04em;
   text-align: left;
   text-transform: uppercase;
+  /* A column's name is the least it narrows to — never two lines. */
+  white-space: nowrap;
 }
 
 .worktrees th:nth-child(2) {
-  width: 22%;
+  width: 25%;
 }
 
 .worktrees th:nth-child(3) {
   width: 24%;
 }
 
-.worktrees th:nth-child(4) {
-  width: 16%;
-}
-
-/* Drawn only when a row has an act: room for one button, two at most. */
+/* The state, and the act (drawn only when a row has one): as narrow as
+   their cells let them be — which is as wide as what those hold. */
+.worktrees th:nth-child(4),
 .worktrees__acts-col {
-  width: 112px;
+  width: 1%;
 }
 
 .worktrees td {
   overflow: hidden;
+  /* Its text claims no width: in a table laid out by its content, a long
+     name would widen its column rather than be cut. */
+  max-width: 0;
   height: 24px;
   padding: 8px 10px;
   color: var(--kd-text-2);
   vertical-align: middle;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* A chip or a button is never cut: these cells give their columns the
+   width of what they hold. */
+.worktrees td.worktrees__state,
+.worktrees td.worktrees__act {
+  max-width: none;
 }
 
 /* Lines only BETWEEN rows: the section's own rule already sits above the
@@ -285,6 +296,11 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
+}
+
+/* The name in a box of its own: a flex row's bare text cannot end in an
+   ellipsis — it was cut mid-letter, "kd/KeepDeck/12" passing for /1. */
+.worktrees__branch-name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
