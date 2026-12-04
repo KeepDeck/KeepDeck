@@ -105,13 +105,13 @@ export function WorktreesSection({
                 <td title={row.branch}>
                   <span className={`worktrees__branch${row.detached ? " worktrees__branch--detached" : ""}`}>
                     {!row.detached && <GitBranchIcon />}
-                    {row.branch}
+                    <span className="worktrees__branch-name">{row.branch}</span>
                   </span>
                 </td>
                 <td className={`worktrees__holder worktrees__holder--${row.holderKind}`} title={row.holder}>
                   {row.holder}
                 </td>
-                <td>
+                <td className="worktrees__state">
                   {row.stateKind === "changed" ? (
                     <Chip size="inline" tone="warn" label={row.state} />
                   ) : (
