@@ -26,7 +26,7 @@ export const WORKSPACES_WORDS = {
   inStrip: "Active",
   archived: "Archived",
   noMatch: "No workspace matches.",
-  restore: "Restore to the strip",
+  restore: "Restore",
   archive: "Archive",
   closeWorkspace: "Close workspace",
   archivedBanner: (when: string) =>

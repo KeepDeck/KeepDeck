@@ -97,19 +97,24 @@ describe("WorkspacesDialog", () => {
     expect(rows().map((row) => row.querySelector(".workspaces__row-name")?.textContent)).toEqual(["Blog"]);
   });
 
-  it("offers Restore on an archive's page, and says nobody is woken", () => {
+  it("offers Restore on an archive's page where Archive stands on a page in use, and says nobody is woken", () => {
     render({ focus: "ws-2" });
-    expect(document.querySelector(".workspaces__banner")?.textContent).toContain("nobody is woken");
-    act(() => button("Restore to the strip").click());
+    const banner = present(document.querySelector(".workspaces__banner"), "the archive's banner");
+    expect(banner.textContent).toContain("nobody is woken");
+    // The banner says; the foot acts — beside Close, as Archive does.
+    expect(banner.querySelector("button")).toBeNull();
+    const foot = present(document.querySelector(".workspaces__page > .workspaces__foot"), "the page's foot");
+    expect(Array.from(foot.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Restore", "Close workspace"]);
+    act(() => button("Restore").click());
     expect(acts.onRestore).toHaveBeenCalledWith("ws-2");
-    expect(Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "Archive")).toBe(false);
   });
 
   it("hands Archive and Close back to the flows that own them", () => {
     render();
     // The acts sit beneath the scrolling content, not inside it.
     expect(document.querySelector(".workspaces__pane .workspaces__foot")).toBeNull();
-    expect(document.querySelector(".workspaces__page > .workspaces__foot")).not.toBeNull();
+    const foot = present(document.querySelector(".workspaces__page > .workspaces__foot"), "the page's foot");
+    expect(Array.from(foot.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Archive", "Close workspace"]);
     act(() => button("Archive").click());
     expect(acts.onArchive).toHaveBeenCalledWith("ws-1");
     act(() => button("Close workspace").click());
