@@ -209,9 +209,6 @@ function Page({
               <b>{state.banner}</b> {WORKSPACES_WORDS.restoreNote}
               {state.kind === "archived" && state.owed && <span className="workspaces__owed">{state.owed}</span>}
             </span>
-            <Button size="sm" variant="primary" onClick={() => onRestore(page.id)}>
-              {WORKSPACES_WORDS.restore}
-            </Button>
           </div>
         )}
         <section className="workspaces__sec">
@@ -314,6 +311,13 @@ function Page({
       <footer className="workspaces__foot">
         {/* Why Close is refused, read before the buttons it is about. */}
         {acts.close.refusal && <span className="settings__hint workspaces__refusal">{acts.close.refusal}</span>}
+        {/* Restore where an archive's page has Archive: one place for the
+            act that moves a workspace in or out of the strip. */}
+        {acts.restore && (
+          <Button variant="secondary" onClick={() => onRestore(page.id)}>
+            {WORKSPACES_WORDS.restore}
+          </Button>
+        )}
         {acts.archive && (
           <Button variant="secondary" onClick={() => onArchive(page.id)}>
             {WORKSPACES_WORDS.archive}
