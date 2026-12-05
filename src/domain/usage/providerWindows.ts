@@ -77,8 +77,8 @@ export interface ProviderWindowGroup {
    * reset, so nothing here describes the present — never for a group of
    * Extra Usage alone. A domain question, not a rendering one — a
    * `keepdeck status` printer needs the same answer to know whether to
-   * qualify the percentages it prints. Guaranteed meaningful because a
-   * group with no rows is never emitted; `[].every()` would say yes. */
+   * qualify the percentages it prints. It asks for a row first: a group
+   * of Extra Usage alone has none, and `[].every()` would say yes. */
   idle: boolean;
 }
 
