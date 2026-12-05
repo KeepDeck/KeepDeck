@@ -1,4 +1,4 @@
-//! The Frame: what one pane shows at one moment, and the inputs [`build`]
+//! The Frame: what one pane shows at one moment, and the inputs [`build()`]
 //! makes one from.
 
 mod build;
