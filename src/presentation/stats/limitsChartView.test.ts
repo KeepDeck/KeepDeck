@@ -213,6 +213,14 @@ describe("the Limits chart", () => {
     // one, however many December left in the segment.
     const early = present(chart({ windows: [january], journal: journal.slice(0, 652), now: at("2027-01-01T00:12:00Z") }), "a chart");
     expect(early.current.lone?.label).toBe("1 report so far");
+    // Before any reading of its own, the account's figure — January's 0%,
+    // answered under December's clock — stands at January's start, not in
+    // December.
+    const first = present(
+      chart({ windows: [{ ...january, usedPct: 0 }], journal: journal.slice(0, 651), now: at("2027-01-01T00:00:30Z") }),
+      "a chart",
+    );
+    expect(first.current.geometry.observed.map((point) => new Date(point.at).toISOString())).toEqual(["2027-01-01T00:00:00.000Z"]);
   });
 
   it("names every n-th day of a long window rather than none", () => {
