@@ -118,8 +118,8 @@ export function providerWindowGroups(
     // A card with zero rows has nothing to say — headless, it would render
     // a name over nothing AND suppress the honest "no provider reports
     // yet" empty state. One guard covers both ways rows can vanish: an
-    // empty report (normalizers never send one; enforced, not assumed)
-    // and the identity-miss drop above.
+    // empty report (an account with no limit to show — codex's uncapped
+    // member) and the identity-miss drop above.
     if (rows.length === 0) continue;
     groups.push({
       agent,

@@ -392,9 +392,10 @@ describe("normalizeCodexRateLimits", () => {
     expect(result.windows).toEqual([{ usedPct: 50, resetsAt: null, windowMinutes: 43_200 }]);
   });
 
-  it("reports no window for an uncapped account, rather than 0% of nothing forever", () => {
+  it("claims no windows for an uncapped account, rather than 0% of nothing forever", () => {
     // codex's own shape for a member with no spend cap: the limit is the
     // word, and the 100% remaining beside it is no reading of a ceiling.
+    // A claim, not silence: it must replace a cap reported before.
     expect(
       normalizeCodexRateLimits(
         JSON.stringify({
@@ -406,7 +407,7 @@ describe("normalizeCodexRateLimits", () => {
         }),
         AT,
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "reported", reportedAt: AT, sourcePaneId: "", windows: [] });
   });
 
   it("never lets an allowance crowd a plan that reports rolling windows", () => {

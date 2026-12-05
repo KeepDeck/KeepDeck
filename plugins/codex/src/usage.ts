@@ -148,14 +148,16 @@ function appServerSnapshot(response: Record<string, unknown>): unknown {
  *
  * An uncapped account reports `limit: "unlimited"` (with 100% remaining),
  * and codex asks its clients to draw no bar for it: a share of no ceiling
- * is no reading, so it is no window — not a 0% one forever.
+ * is no reading, so it is no window — not a 0% one forever. It is still an
+ * answer, though: "uncapped" lets the caller claim the account has no
+ * limit, so a cap reported before does not stay standing.
  *
  * `credits` (prepaid balance) is left unread: no such account has been
  * observed, and a balance without a limit makes no percentage.
  */
-function planAllowanceWindow(value: unknown): UsageWindow | null {
+function planAllowanceWindow(value: unknown): UsageWindow | "uncapped" | null {
   if (!isJsonRecord(value)) return null;
-  if (value.limit === "unlimited") return null;
+  if (value.limit === "unlimited") return "uncapped";
   // A limit that is PRESENT but zero (or negative) is an account with no
   // usable quota — kimi's sibling reads the same shape as null, and a
   // percentage of nothing is not a reading. Only a limit that is genuinely
@@ -205,6 +207,9 @@ export const normalizeCodexRateLimits: LimitsNormalizer = (body, at) => {
     // when both positions yield nothing, so an allowance can never crowd a
     // Plus/Pro chip (the month would sort after its week there).
     const plan = planAllowanceWindow(snapshot.individualLimit);
+    // No ceiling is a claim of no windows — it replaces whatever cap was
+    // reported before, where silence would leave that cap on screen.
+    if (plan === "uncapped") return reportedLimits([], at);
     if (!plan) return null;
     return reportedLimits([plan], at);
   }
