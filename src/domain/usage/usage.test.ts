@@ -74,7 +74,8 @@ describe("foldAccount", () => {
 
   it("folds an account's Extra Usage by a window's rules, with its own reading time", () => {
     const wallet = (usedThisMonth: number): ExtraUsage => ({ currency: "USD", usedThisMonth, monthlyCap: null });
-    const spending = (account: AccountUsage, extraUsage: ExtraUsage): AccountUsage => ({ ...account, extraUsage }) as AccountUsage;
+    const spending = (account: AccountUsage, extraUsage: ExtraUsage): AccountUsage =>
+      account.kind === "reported" ? { ...account, extraUsage } : account;
     const extraOf = (account: AccountUsage) => (account.kind === "reported" ? account.extraUsage : undefined);
     // Whole at 100 with it; a partial at 120 leaves it out: it stands, read at 100.
     const kept = fold(spending(report([week], 100), wallet(5)), report([{ ...week, usedPct: 43 }], 120, true), 100);

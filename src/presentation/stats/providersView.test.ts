@@ -69,7 +69,7 @@ describe("providersView", () => {
 
   it("says a card's Extra Usage when its account has some, and only then", () => {
     const extraUsage = { currency: "USD", usedThisMonth: 5, monthlyCap: null };
-    const spending: AccountUsage = { ...account([week(43)]), extraUsage } as AccountUsage;
+    const spending: AccountUsage = { kind: "reported", windows: [week(43)], reportedAt: NOW - 60_000, sourcePaneId: "", extraUsage };
     expect(cardOf(viewOf(new Map([["kimi", spending]]))).extraUsage).toMatchObject({ label: "Extra Usage", used: "$5.00" });
     expect(cardOf(viewOf(new Map([["kimi", account([week(43)])]]))).extraUsage).toBeNull();
   });

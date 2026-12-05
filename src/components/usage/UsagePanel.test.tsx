@@ -126,7 +126,7 @@ describe("UsagePanel", () => {
 
   it("shows the account's Extra Usage as a row under its windows: spend, cap's bar and lines", () => {
     const extraUsage = { currency: "USD", usedThisMonth: 12.5, monthlyCap: 50, balance: 3 };
-    const host = render(new Map(), { ...account, extraUsage } as AccountUsage);
+    const host = render(new Map(), { kind: "reported", windows: [window], reportedAt: NOW, sourcePaneId: "pane-1", extraUsage });
     const rows = [...host.querySelectorAll(".usage-window")];
     expect(rows).toHaveLength(2);
     const extra = rows[1];

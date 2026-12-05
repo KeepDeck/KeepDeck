@@ -138,20 +138,23 @@ export function foldAccount(current: AccountState | undefined, incoming: Account
     read.every((entry, index) => entry.window === ours.windows[index]);
   if (unchanged) return restated(current, ours, statedAt);
   const { extraUsage: _extraUsage, ...newest } = withoutPartial(theirs.reportedAt > ours.reportedAt ? theirs : ours);
-  const stamped = <T extends { readAt?: number }>(reading: T, readAt: number): T => {
-    const { readAt: _readAt, ...rest } = reading;
-    return (readAt < reportedAt ? { ...rest, readAt } : rest) as T;
-  };
-  const windows = read.map(({ window, readAt }) => stamped(window, readAt));
+  const windows = read.map(({ window, readAt }) => stamped(window, readAt, reportedAt));
   return {
     account: {
       ...newest,
       windows,
       reportedAt,
-      ...(extra ? { extraUsage: stamped(extra.extraUsage, extra.readAt) } : {}),
+      ...(extra ? { extraUsage: stamped(extra.extraUsage, extra.readAt, reportedAt) } : {}),
     },
     statedAt,
   };
+}
+
+/** A reading held in an account reported at `reportedAt`: with its own
+ * time when that is older, without one when it is the account's. */
+function stamped<T extends { readAt?: number }>(reading: T, readAt: number, reportedAt: number): Omit<T, "readAt"> & { readAt?: number } {
+  const { readAt: _readAt, ...rest } = reading;
+  return readAt < reportedAt ? { ...rest, readAt } : rest;
 }
 
 /** The account's Extra Usage after a fold — one more reading, by a
