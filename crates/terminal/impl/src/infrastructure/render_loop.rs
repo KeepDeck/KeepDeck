@@ -7,9 +7,9 @@
 //!
 //! Its rules are mechanism, decided between a tick and its present on the
 //! thread that runs it: what is dirty (a Frame unequal to the one shown, or
-//! none shown yet), when to sleep, that nothing is drawn while the window is
-//! hidden or the machine asleep, and that a lost device means a new painter
-//! and every pane dropped.
+//! none shown yet), when to sleep (after a tick that found nothing to draw),
+//! that nothing is drawn while the window is hidden or the machine asleep,
+//! and that a lost device means a new painter and every pane dropped.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -164,10 +164,18 @@ impl RenderLoop {
     }
 
     /// Carry out `input`; what to do about it.
+    ///
+    /// The ticks start when something is to be drawn and stop after a tick
+    /// that found nothing to draw — not after the tick that drew the last
+    /// change: Frames that come once per refresh, in whatever phase against
+    /// the ticks, are then drawn on every refresh instead of every other one
+    /// (a paused display link resumes only at its next refresh). They stop at
+    /// once when nothing may be drawn.
     pub(crate) fn handle(&mut self, input: Input) -> Vec<Output> {
         let mut outputs = Vec::new();
+        let mut idle_tick = false;
         match input {
-            Input::Tick => self.tick(&mut outputs),
+            Input::Tick => idle_tick = !self.tick(&mut outputs),
             Input::Submitted | Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
             Input::Release(view) => {
@@ -178,7 +186,8 @@ impl RenderLoop {
             Input::Rescale(scale) => self.rescale(scale),
             Input::Fault(fault) => self.fault(fault, &mut outputs),
         }
-        let wanted = self.drawing() && self.panes.keys().any(|&view| self.dirty(view));
+        let dirty = self.panes.keys().any(|&view| self.dirty(view));
+        let wanted = self.drawing() && (dirty || (self.ticking && !idle_tick));
         if wanted != self.ticking {
             self.ticking = wanted;
             outputs.push(Output::Ticks(wanted));
@@ -230,9 +239,10 @@ impl RenderLoop {
         );
     }
 
-    fn tick(&mut self, outputs: &mut Vec<Output>) {
+    /// Draw every dirty pane; whether there was one.
+    fn tick(&mut self, outputs: &mut Vec<Output>) -> bool {
         if !self.drawing() {
-            return;
+            return false;
         }
         let views: Vec<ViewId> = self
             .panes
@@ -240,6 +250,7 @@ impl RenderLoop {
             .copied()
             .filter(|&view| self.dirty(view))
             .collect();
+        let found = !views.is_empty();
         for view in views {
             let Some(frame) = lock(&self.shared.latest).get(&view).cloned() else {
                 continue;
@@ -252,6 +263,7 @@ impl RenderLoop {
         if let Some(painter) = lock(&self.shared.painting).painter.as_mut() {
             painter.end_tick();
         }
+        found
     }
 
     /// Draw `frame` into `view`'s pane, resized to its grid first. A hidden

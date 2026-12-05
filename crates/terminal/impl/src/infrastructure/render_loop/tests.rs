@@ -179,7 +179,31 @@ fn a_changed_frame_is_drawn_once_then_the_loop_sleeps() {
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
     let outputs = rig.handle(Input::Tick);
     assert_eq!(layer.drawableSize(), rig.grid(100, 30, 2.0));
-    assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
+    assert!(outputs.is_empty(), "{outputs:?}");
+    let outputs = rig.handle(Input::Tick);
+    assert!(
+        matches!(outputs[..], [Output::Ticks(false)]),
+        "a tick with nothing to draw stops the ticks: {outputs:?}"
+    );
+}
+
+#[test]
+fn frames_that_come_once_per_refresh_keep_the_ticks_on() {
+    let mut rig = Rig::new(sf_mono());
+    lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
+    let (layer, _) = rig.adopt(VIEW, 0, Some(blank(80, 24)));
+    let outputs = rig.submit(VIEW, blank(81, 24));
+    assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
+
+    // Each Frame lands just after the tick that drew the one before it.
+    for columns in 82..90 {
+        let outputs = rig.handle(Input::Tick);
+        assert!(outputs.is_empty(), "a tick that drew: {outputs:?}");
+        let outputs = rig.submit(VIEW, blank(columns, 24));
+        assert!(outputs.is_empty(), "still ticking: {outputs:?}");
+    }
+    rig.handle(Input::Tick);
+    assert_eq!(layer.drawableSize(), rig.grid(89, 24, 2.0));
 }
 
 #[test]
@@ -202,6 +226,8 @@ fn glyphs_missing_are_drawn_again_on_the_next_tick() {
         "drawn with glyphs missing, it is still dirty: {outputs:?}"
     );
     let outputs = rig.handle(Input::Tick);
+    assert!(outputs.is_empty(), "drawn whole: {outputs:?}");
+    let outputs = rig.handle(Input::Tick);
     assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
 }
 
@@ -212,8 +238,9 @@ fn an_adopted_pane_without_a_shown_frame_is_drawn_on_the_next_tick() {
     let (layer, outputs) = rig.adopt(VIEW, 0, None);
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
 
-    let outputs = rig.handle(Input::Tick);
+    rig.handle(Input::Tick);
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
+    let outputs = rig.handle(Input::Tick);
     assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
 }
 
@@ -235,9 +262,13 @@ fn an_occluded_window_draws_nothing_until_it_shows() {
 
         let outputs = rig.handle(hide(false));
         assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
-        let outputs = rig.handle(Input::Tick);
+        rig.handle(Input::Tick);
         assert_eq!(layer.drawableSize(), rig.grid(100, 30, 2.0));
-        assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
+        let outputs = rig.handle(hide(true));
+        assert!(
+            matches!(outputs[..], [Output::Ticks(false)]),
+            "hidden again, the ticks stop at once: {outputs:?}"
+        );
     }
 }
 
@@ -262,6 +293,7 @@ fn a_rescale_resizes_to_the_new_cell() {
     let (layer, _) = rig.adopt(VIEW, 0, None);
     rig.handle(Input::Tick);
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
+    rig.handle(Input::Tick);
 
     let outputs = rig.handle(Input::Rescale(1.0));
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
