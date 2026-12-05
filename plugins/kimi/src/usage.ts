@@ -9,6 +9,7 @@ import {
   parseJsonRecord,
   PERIOD_MINUTES,
   reportedLimits,
+  toHundredths,
   utcMonthBefore,
   type CallTokens,
   type CarriedRecord,
@@ -204,16 +205,20 @@ export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   const raw = parseJsonRecord(body);
   const usages = raw && isJsonRecord(raw.usages) ? raw.usages : undefined;
   if (!usages) return null;
-  const windows = QUOTA_WINDOWS.flatMap(([key, windowMinutes]) => {
+  const windows: UsageWindow[] = [];
+  let unread = false;
+  for (const [key, windowMinutes] of QUOTA_WINDOWS) {
+    if (usages[key] === undefined) continue;
     const window = quotaWindow(usages[key], windowMinutes);
-    return window ? [window] : [];
-  });
-  return windows.length > 0 ? reportedLimits(windows, at) : null;
+    if (window) windows.push(window);
+    else unread = true;
+  }
+  // A limit the document names but that cannot be read is not one the plan
+  // lacks: a partial claim leaves its last reading standing.
+  return windows.length > 0 ? reportedLimits(windows, at, { partial: unread }) : null;
 };
 
-/** One `usages` entry → its window, or null without a readable share. In
- * hundredths of a percent: a ratio times 100 leaves float residue (0.07 →
- * 7.000000000000001) that would reach the journal verbatim. */
+/** One `usages` entry → its window, or null without a readable share. */
 function quotaWindow(entry: unknown, windowMinutes: number): UsageWindow | null {
   if (!isJsonRecord(entry)) return null;
   const ratio = asCount(entry.used_ratio);
@@ -221,7 +226,7 @@ function quotaWindow(entry: unknown, windowMinutes: number): UsageWindow | null 
   const resetsAt = parseInstant(entry.reset_time) ?? null;
   const monthly = windowMinutes === PERIOD_MINUTES.month && resetsAt !== null;
   return {
-    usedPct: clampPercent(Math.round(ratio * 10_000) / 100),
+    usedPct: toHundredths(clampPercent(ratio * 100)),
     resetsAt,
     windowMinutes,
     ...(monthly ? { startsAt: utcMonthBefore(resetsAt) } : {}),

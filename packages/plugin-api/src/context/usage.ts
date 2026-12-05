@@ -514,10 +514,11 @@ export function asCount(value: unknown): number | undefined {
   return undefined;
 }
 
-/** Hundredths, not whole percents: count division leaves float residue
- * (7/100*100 = 7.000000000000001) that would otherwise reach the store and
- * the journal verbatim, while a real 0.4% of a large allowance must survive. */
-function toHundredths(pct: number): number {
+/** A percent a plugin computed, in hundredths: division leaves float
+ * residue (7/100*100 = 7.000000000000001, 0.07*100 likewise) that would
+ * otherwise reach the store and the journal verbatim, while a real 0.4% of
+ * a large allowance must survive. */
+export function toHundredths(pct: number): number {
   return Math.round(pct * 100) / 100;
 }
 

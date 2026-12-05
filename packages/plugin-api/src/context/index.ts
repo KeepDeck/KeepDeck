@@ -111,6 +111,7 @@ export {
   percentWindow,
   reportedLimits,
   tailWatches,
+  toHundredths,
   utcMonthBefore,
   windowBounds,
 } from "./usage.ts";

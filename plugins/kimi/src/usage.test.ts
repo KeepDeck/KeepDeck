@@ -216,15 +216,24 @@ describe("normalizeKimiUsages", () => {
   });
 
   it("skips an entry without a readable share and keeps the rest; a missing reset is unknown", () => {
-    expect(
-      windowsOf({
-        usages: {
-          limit_5h: "half",
-          limit_7d: { reset_time: "2026-09-17T00:00:00Z" },
-          limit_month_total: { used_ratio: 0.4 },
-        },
-      }),
-    ).toEqual([{ usedPct: 40, resetsAt: null, windowMinutes: 43_200 }]);
+    const document = {
+      usages: {
+        limit_5h: "half",
+        limit_7d: { reset_time: "2026-09-17T00:00:00Z" },
+        limit_month_total: { used_ratio: 0.4 },
+      },
+    };
+    // Partial: the 5h and the week are named but unreadable, not gone — their
+    // last readings stand.
+    expect(normalizeKimiUsages(JSON.stringify(document), AT)).toEqual({
+      kind: "reported",
+      reportedAt: AT,
+      sourcePaneId: "",
+      partial: true,
+      windows: [{ usedPct: 40, resetsAt: null, windowMinutes: 43_200 }],
+    });
+    // Every named entry read: a whole claim, so a limit the plan dropped goes.
+    expect(normalizeKimiUsages(JSON.stringify({ usages: { limit_month_total: { used_ratio: 0.4 } } }), AT)).not.toHaveProperty("partial");
   });
 
   it("reports a share in hundredths of a percent, without float residue, within 0–100", () => {

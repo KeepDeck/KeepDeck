@@ -10,9 +10,9 @@
  *   87 — `UsageWindow.startsAt` (where a window's current period began, for a
  *        period that is not a fixed length back from its reset), the
  *        contract's `windowBounds`, `utcMonthBefore`, `PERIOD_MINUTES`, and
- *        `allowanceWindow`'s `startsAt`; a `partial` account report
- *        (`reportedLimits`' option) that leaves the windows it does not name
- *        standing, each with its `readAt`. Additive.
+ *        `allowanceWindow`'s `startsAt`, `toHundredths`; a `partial` account
+ *        report (`reportedLimits`' option) that leaves the windows it does
+ *        not name standing, each with its `readAt`. Additive.
  *   86 — the floor (BREAKING, user decision 2026-11-29): a plugin is built
  *        against this contract or is not loaded; the host keeps no shim.
  *
