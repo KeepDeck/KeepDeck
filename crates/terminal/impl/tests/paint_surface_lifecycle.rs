@@ -16,7 +16,7 @@ use keepdeck_terminal::domain::frame::{
 };
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
-use keepdeck_terminal::infrastructure::paint::{Acquired, Painter, PixelSize, TextSize};
+use keepdeck_terminal::infrastructure::paint::{Acquired, Painted, Painter, PixelSize, TextSize};
 use keepdeck_vt::LineNo;
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -134,7 +134,10 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
         let Acquired::Ready(drawable) = surface.acquire(painter).expect("a drawable") else {
             panic!("a layer of no window is neither hidden nor late");
         };
-        painter.draw(&mut pane, drawable.view(), frame);
+        assert_eq!(
+            painter.draw(&mut pane, drawable.view(), frame),
+            Painted::Whole
+        );
         drawable.present(painter);
         painter.end_tick();
     }

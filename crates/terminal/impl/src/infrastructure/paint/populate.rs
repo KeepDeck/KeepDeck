@@ -12,7 +12,7 @@
 
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, Style, SwashCache, Weight};
 
-use super::atlas::GlyphAtlas;
+use super::atlas::{AtlasFull, GlyphAtlas};
 use super::block::{block_rects, mono_symbol_substitute};
 use super::instances::{GlyphInstance, RectInstance};
 use super::pane::CellLayout;
@@ -36,6 +36,8 @@ pub(super) struct Drawn {
     /// How many of `rects` are drawn under the text.
     pub under: usize,
     pub glyphs: Vec<GlyphInstance>,
+    /// Some glyph found no room in the atlas, so `glyphs` lacks it.
+    pub glyphs_missing: bool,
 }
 
 /// Where a pane's glyphs come from: the face's shaping, and what rasterises
@@ -61,6 +63,7 @@ pub(super) fn populate(
 ) {
     drawn.rects.clear();
     drawn.glyphs.clear();
+    drawn.glyphs_missing = false;
     let (w, h) = cell.size_px();
     for (row, frame_row) in frame.rows.iter().enumerate() {
         let y = row as f32 * h;
@@ -95,7 +98,7 @@ pub(super) fn populate(
                         },
                         color: fg,
                     };
-                    glyphs.set(text, &pen, &mut drawn.glyphs);
+                    glyphs.set(text, &pen, drawn);
                 }
             }
             decorations(frame_cell, [x, y], cell, &mut drawn.rects);
@@ -126,7 +129,7 @@ impl Glyphs<'_> {
     /// The glyphs of a cell's text. A character goes through the face's own
     /// glyph when it has one, else it is shaped, which falls back to another
     /// face; a cluster is shaped.
-    fn set(&mut self, text: &CellText, pen: &Pen, out: &mut Vec<GlyphInstance>) {
+    fn set(&mut self, text: &CellText, pen: &Pen, out: &mut Drawn) {
         match text {
             CellText::Blank => {}
             CellText::Char(ch) => {
@@ -144,7 +147,7 @@ impl Glyphs<'_> {
 
     /// `ch` through the face's cmap, without shaping; `false` when the face
     /// has no glyph for it.
-    fn char(&mut self, ch: char, pen: &Pen, out: &mut Vec<GlyphInstance>) -> bool {
+    fn char(&mut self, ch: char, pen: &Pen, out: &mut Drawn) -> bool {
         let Some(glyph) = self
             .shapes
             .shape_char(self.raster.fonts, ch, pen.weight, pen.style)
@@ -163,7 +166,7 @@ impl Glyphs<'_> {
     }
 
     /// `text` shaped, its glyphs set from the pen on the baseline.
-    fn cluster(&mut self, text: &str, pen: &Pen, out: &mut Vec<GlyphInstance>) {
+    fn cluster(&mut self, text: &str, pen: &Pen, out: &mut Drawn) {
         let shaped = self.shapes.shape(
             self.raster.fonts,
             text,
@@ -182,30 +185,25 @@ impl Glyphs<'_> {
 
 impl Raster<'_> {
     /// The glyph `key` with its pen at `x, y`, from the atlas — rasterised
-    /// into it on a miss. A glyph with no pixels, or no room left in the
-    /// atlas, draws nothing.
-    fn place(
-        &mut self,
-        key: CacheKey,
-        x: i32,
-        y: i32,
-        color: [f32; 4],
-        out: &mut Vec<GlyphInstance>,
-    ) {
+    /// into it on a miss. A glyph with no pixels draws nothing; one with no
+    /// room left in the atlas is missing, and `out` says so.
+    fn place(&mut self, key: CacheKey, x: i32, y: i32, color: [f32; 4], out: &mut Drawn) {
         let Raster {
             fonts,
             swash,
             atlas,
         } = self;
-        if let Some(placed) = atlas.get_or_insert(key, || rasterize_glyph(fonts, swash, key)) {
-            out.push(GlyphInstance {
+        match atlas.get_or_insert(key, || rasterize_glyph(fonts, swash, key)) {
+            Ok(Some(placed)) => out.glyphs.push(GlyphInstance {
                 pos: [x as f32 + placed.offset_x, y as f32 - placed.offset_y],
                 size: [placed.width, placed.height],
                 uv_min: placed.uv_min,
                 uv_max: placed.uv_max,
                 color,
                 layer: placed.layer,
-            });
+            }),
+            Ok(None) => {}
+            Err(AtlasFull) => out.glyphs_missing = true,
         }
     }
 }

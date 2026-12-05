@@ -56,7 +56,10 @@ mod support {
                 a: 255,
             },
         };
-        painter.draw(&mut pane, &target.view, &nothing);
+        assert_eq!(
+            painter.draw(&mut pane, &target.view, &nothing),
+            Painted::Whole
+        );
         painter.end_tick();
     }
 

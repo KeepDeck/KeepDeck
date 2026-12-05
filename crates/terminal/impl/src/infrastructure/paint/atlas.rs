@@ -150,6 +150,11 @@ pub(super) struct PlacedGlyph {
     pub layer: u32,
 }
 
+/// Every layer of the atlas is full: a glyph not in it finds no room this
+/// tick. The tick's end compacts the atlas, and the next draw has room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AtlasFull;
+
 /// RGBA8 glyph atlas backed by a `wgpu` texture **array** plus its CPU mirror
 /// and a lookup map from cosmic-text `CacheKey` to placement.
 pub(super) struct GlyphAtlas {
@@ -214,26 +219,31 @@ impl GlyphAtlas {
     }
 
     /// Look up `key` in the cache, or rasterize and insert it. The
-    /// `rasterize` closure is only invoked on a miss. Returns `None` if the
-    /// glyph has no visual representation or every layer is full (in which case
-    /// `end_tick()` will compact). A hit counts as a use on this tick.
-    pub(super) fn get_or_insert<F>(&mut self, key: CacheKey, rasterize: F) -> Option<PlacedGlyph>
+    /// `rasterize` closure is only invoked on a miss. `Ok(None)` when the
+    /// glyph has no visual representation; [`AtlasFull`] when every layer is
+    /// full (`end_tick()` will compact). A hit counts as a use on this tick.
+    pub(super) fn get_or_insert<F>(
+        &mut self,
+        key: CacheKey,
+        rasterize: F,
+    ) -> Result<Option<PlacedGlyph>, AtlasFull>
     where
         F: FnOnce() -> Option<RasterizedGlyph>,
     {
         if let Some(kept) = self.entries.get_mut(&key) {
-            return Some(*kept.used(self.tick));
+            return Ok(Some(*kept.used(self.tick)));
         }
-        let raster = rasterize()?;
+        let Some(raster) = rasterize() else {
+            return Ok(None);
+        };
         let Some(placed) = self.insert_raw(&raster) else {
-            // Every layer is full. Flag it so `end_tick()` compacts; drop this
-            // glyph for the current tick (rendered blank until the pane is
-            // drawn again).
+            // Every layer is full. Flag it so `end_tick()` compacts; the
+            // glyph is not drawn this tick, and the caller says so.
             self.out_of_space = true;
-            return None;
+            return Err(AtlasFull);
         };
         self.entries.insert(key, Kept::new(placed, self.tick));
-        Some(placed)
+        Ok(Some(placed))
     }
 
     /// Advance the tick counter, then evict stale entries and reclaim empty
@@ -372,4 +382,4 @@ impl GlyphAtlas {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

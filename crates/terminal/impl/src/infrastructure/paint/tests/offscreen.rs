@@ -2,14 +2,15 @@
 //! drawn into a texture and read back. SF Mono 13 on a 16 px line at 2×: cells
 //! of 16 × 32 px; the target is 10 columns × 4 rows.
 
-use super::{painter, Target};
+use super::{drawing_tick, painter, Target};
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
     FrameSpan, Underline, UnderlineStyle,
 };
 use crate::domain::metrics::CellMetrics;
 use crate::domain::theme::Rgba;
-use crate::infrastructure::paint::{Face, PaintError, Painter, PixelSize, TextSize};
+use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
+use crate::infrastructure::paint::{Face, PaintError, Painted, Painter, PixelSize, TextSize};
 use keepdeck_vt::LineNo;
 
 const TEXT: TextSize = TextSize {
@@ -105,7 +106,7 @@ fn draw(frame: &Frame) -> Pixels {
     let mut painter = painter();
     let mut pane = painter.pane(SCALE, TEXT);
     let target = Target::new(&painter, SIZE);
-    painter.draw(&mut pane, &target.view, frame);
+    assert_eq!(painter.draw(&mut pane, &target.view, frame), Painted::Whole);
     Pixels(target.read(&painter))
 }
 
@@ -552,4 +553,80 @@ fn block_elements_fill_their_fraction() {
         let want = if x >= CELL_W / 2 { ink } else { BACKGROUND };
         assert_eq!(pixel, want, "▐ at ({x}, {y})");
     }
+}
+
+/// Fill what is left of the painter's atlas with glyphs no text draws: a
+/// glyph not yet in it finds no room until the tick ends.
+fn fill_atlas(painter: &mut Painter) {
+    for glyph in 60_000.. {
+        if painter
+            .atlas
+            .get_or_insert(filler(glyph), whole_layer)
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Empty the painter's atlas: full, it is compacted at the end of a tick that
+/// drew.
+fn empty_atlas(painter: &mut Painter) {
+    fill_atlas(painter);
+    drawing_tick(painter);
+}
+
+#[test]
+fn a_glyph_packed_into_a_later_layer_draws_as_in_the_first() {
+    let mut frame = frame();
+    frame.rows[1].cells[3] = text('M', FOREGROUND);
+    let mut painter = painter();
+    let mut pane = painter.pane(SCALE, TEXT);
+    let target = Target::new(&painter, SIZE);
+
+    empty_atlas(&mut painter);
+    assert_eq!(
+        painter.draw(&mut pane, &target.view, &frame),
+        Painted::Whole
+    );
+    assert_eq!(pane.drawn.glyphs[0].layer, 0);
+    let in_the_first = target.read(&painter);
+
+    empty_atlas(&mut painter);
+    assert!(matches!(
+        painter.atlas.get_or_insert(filler(60_000), whole_layer),
+        Ok(Some(_))
+    ));
+    assert_eq!(
+        painter.draw(&mut pane, &target.view, &frame),
+        Painted::Whole
+    );
+    assert_eq!(pane.drawn.glyphs[0].layer, 1, "layer 0 is full");
+    assert!(target.read(&painter) == in_the_first);
+    empty_atlas(&mut painter);
+}
+
+#[test]
+fn a_glyph_the_full_atlas_has_no_room_for_is_missing_until_the_tick_ends() {
+    let mut frame = frame();
+    frame.rows[0].cells[0] = text('M', FOREGROUND);
+    let whole = draw(&frame);
+    let mut painter = painter();
+    let mut pane = painter.pane(SCALE, TEXT);
+    let target = Target::new(&painter, SIZE);
+
+    empty_atlas(&mut painter);
+    fill_atlas(&mut painter);
+    assert_eq!(
+        painter.draw(&mut pane, &target.view, &frame),
+        Painted::GlyphsMissing
+    );
+    assert!(Pixels(target.read(&painter)).cell_is(0, 0, BACKGROUND));
+
+    painter.end_tick();
+    assert_eq!(
+        painter.draw(&mut pane, &target.view, &frame),
+        Painted::Whole
+    );
+    assert!(target.read(&painter) == whole.0, "drawn again, it is whole");
 }

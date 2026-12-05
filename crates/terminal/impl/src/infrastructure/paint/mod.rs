@@ -58,6 +58,19 @@ pub struct PixelSize {
     pub height: u32,
 }
 
+/// What a draw showed of its Frame.
+#[must_use = "a pane drawn with glyphs missing is drawn again after the tick ends"]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Painted {
+    /// All the Frame says.
+    Whole,
+    /// All but glyphs the atlas had no room for this tick: they show when the
+    /// pane is drawn again after [`Painter::end_tick`], which compacts the
+    /// atlas. Until then the pane's pixels are not its Frame's, so it is
+    /// drawn again even though its Frame did not change.
+    GlyphsMissing,
+}
+
 /// Codes; wgpu's own error travels as data.
 #[derive(Debug)]
 pub enum PaintError {
@@ -250,8 +263,8 @@ impl Painter {
     }
 
     /// Draw `frame` into `target`, of [`Self::FORMAT`] and as big as the pane
-    /// shows, and submit it.
-    pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) {
+    /// shows, and submit it; whether all of it was drawn.
+    pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) -> Painted {
         self.drew = true;
         let mut glyphs = Glyphs {
             shapes: &mut self.shapes,
@@ -309,6 +322,11 @@ impl Painter {
             instances(&mut pass, &self.rects, pane.rects.buffer(), under..total);
         }
         queue.submit([encoder.finish()]);
+        if drawn.glyphs_missing {
+            Painted::GlyphsMissing
+        } else {
+            Painted::Whole
+        }
     }
 
     /// The end of a display tick: the atlas and the shape cache age, and the

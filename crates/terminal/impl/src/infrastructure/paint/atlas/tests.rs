@@ -7,6 +7,44 @@ use cosmic_text::{fontdb, CacheKey, CacheKeyFlags};
 use super::*;
 use crate::infrastructure::paint::Gpu;
 
+/// The key of glyph `glyph` of no font: no text draws it.
+pub(in crate::infrastructure::paint) fn filler(glyph: u16) -> CacheKey {
+    CacheKey::new(
+        fontdb::ID::dummy(),
+        glyph,
+        26.0,
+        (0.0, 0.0),
+        CacheKeyFlags::empty(),
+    )
+    .0
+}
+
+/// A 4 × 4 glyph.
+pub(in crate::infrastructure::paint) fn square() -> Option<RasterizedGlyph> {
+    Some(RasterizedGlyph {
+        data: vec![255; 4 * 4],
+        width: 4,
+        height: 4,
+        left: 0,
+        top: 4,
+        format: GlyphFormat::Alpha,
+    })
+}
+
+/// A glyph as big as a layer, its padding included: it fills an empty layer
+/// and fits in no other.
+pub(in crate::infrastructure::paint) fn whole_layer() -> Option<RasterizedGlyph> {
+    let side = ATLAS_SIZE - 2 * GLYPH_PAD;
+    Some(RasterizedGlyph {
+        data: vec![0; (side * side) as usize],
+        width: side,
+        height: side,
+        left: 0,
+        top: 0,
+        format: GlyphFormat::Alpha,
+    })
+}
+
 #[test]
 fn fresh_packer_is_empty() {
     assert!(ShelfPacker::new(64, 64).is_empty());
@@ -63,32 +101,12 @@ fn row_overflow_advances_to_a_new_shelf() {
 fn an_entry_unused_for_ten_ticks_is_evicted_and_one_in_use_stays() {
     let gpu = Gpu::new().expect("a Metal device");
     let mut atlas = GlyphAtlas::new(&gpu.device);
-    let key = |glyph| {
-        CacheKey::new(
-            fontdb::ID::dummy(),
-            glyph,
-            26.0,
-            (0.0, 0.0),
-            CacheKeyFlags::empty(),
-        )
-        .0
-    };
-    let square = || {
-        Some(RasterizedGlyph {
-            data: vec![255; 4 * 4],
-            width: 4,
-            height: 4,
-            left: 0,
-            top: 4,
-            format: GlyphFormat::Alpha,
-        })
-    };
-    let (used, unused) = (key(1), key(2));
-    assert!(atlas.get_or_insert(used, square).is_some());
-    assert!(atlas.get_or_insert(unused, square).is_some());
+    let (used, unused) = (filler(1), filler(2));
+    assert!(matches!(atlas.get_or_insert(used, square), Ok(Some(_))));
+    assert!(matches!(atlas.get_or_insert(unused, square), Ok(Some(_))));
 
     for _ in 0..10 {
-        atlas.get_or_insert(used, || None);
+        assert!(matches!(atlas.get_or_insert(used, || None), Ok(Some(_))));
         atlas.end_tick();
     }
     assert!(
@@ -96,7 +114,7 @@ fn an_entry_unused_for_ten_ticks_is_evicted_and_one_in_use_stays() {
         "ten ticks unused: kept"
     );
 
-    atlas.get_or_insert(used, || None);
+    assert!(matches!(atlas.get_or_insert(used, || None), Ok(Some(_))));
     atlas.end_tick();
     assert!(atlas.entries.contains_key(&used), "in use: kept");
     assert!(
@@ -113,25 +131,11 @@ fn the_painter_ages_its_atlas_on_the_ticks_that_drew_and_only_on_those() {
     let mut painter = painter();
     // The tick another test left open ends first.
     painter.end_tick();
-    let key = CacheKey::new(
-        fontdb::ID::dummy(),
-        7,
-        26.0,
-        (0.0, 0.0),
-        CacheKeyFlags::empty(),
-    )
-    .0;
-    let square = || {
-        Some(RasterizedGlyph {
-            data: vec![255; 4 * 4],
-            width: 4,
-            height: 4,
-            left: 0,
-            top: 4,
-            format: GlyphFormat::Alpha,
-        })
-    };
-    assert!(painter.atlas.get_or_insert(key, square).is_some());
+    let key = filler(7);
+    assert!(matches!(
+        painter.atlas.get_or_insert(key, square),
+        Ok(Some(_))
+    ));
 
     for _ in 0..100 {
         painter.end_tick();
@@ -152,4 +156,41 @@ fn the_painter_ages_its_atlas_on_the_ticks_that_drew_and_only_on_those() {
         !painter.atlas.entries.contains_key(&key),
         "eleven drawing ticks unused: evicted"
     );
+}
+
+#[test]
+fn a_full_layer_sends_packing_to_the_next_and_past_the_last_the_atlas_is_full() {
+    let gpu = Gpu::new().expect("a Metal device");
+    let mut atlas = GlyphAtlas::new(&gpu.device);
+    let mut glyphs = 0..;
+    let mut place = |atlas: &mut GlyphAtlas, raster: fn() -> Option<RasterizedGlyph>| {
+        atlas.get_or_insert(filler(glyphs.next().expect("a glyph")), raster)
+    };
+
+    let mut placed = place(&mut atlas, square);
+    while matches!(placed, Ok(Some(PlacedGlyph { layer: 0, .. }))) {
+        placed = place(&mut atlas, square);
+    }
+    assert!(
+        matches!(placed, Ok(Some(PlacedGlyph { layer: 1, .. }))),
+        "layer 0 full, the next glyph is packed into layer 1: {placed:?}"
+    );
+    for layer in 2..MAX_LAYERS as u32 {
+        let placed = place(&mut atlas, whole_layer);
+        assert!(
+            matches!(placed, Ok(Some(PlacedGlyph { layer: l, .. })) if l == layer),
+            "layer {layer}: {placed:?}"
+        );
+    }
+    assert!(
+        matches!(place(&mut atlas, square), Err(AtlasFull)),
+        "every layer full"
+    );
+
+    atlas.end_tick();
+    assert!(atlas.entries.is_empty(), "the full atlas is compacted");
+    assert!(matches!(
+        place(&mut atlas, square),
+        Ok(Some(PlacedGlyph { layer: 0, .. }))
+    ));
 }

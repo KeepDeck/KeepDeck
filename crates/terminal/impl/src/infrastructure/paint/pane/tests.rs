@@ -6,7 +6,7 @@ use super::*;
 use crate::domain::frame::{CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::tests::{painter, Target};
-use crate::infrastructure::paint::PixelSize;
+use crate::infrastructure::paint::{Painted, PixelSize};
 
 const TEXT: TextSize = TextSize {
     size: 13.0,
@@ -74,11 +74,17 @@ fn drawing_again_keeps_the_pane_s_buffers() {
         background,
     };
 
-    painter.draw(&mut pane, &target.view, &frame);
+    assert_eq!(
+        painter.draw(&mut pane, &target.view, &frame),
+        Painted::Whole
+    );
     let rects = pane.rects.buffer().cloned().expect("the rects' buffer");
     let glyphs = pane.glyphs.buffer().cloned().expect("the glyphs' buffer");
     for _ in 0..9 {
-        painter.draw(&mut pane, &target.view, &frame);
+        assert_eq!(
+            painter.draw(&mut pane, &target.view, &frame),
+            Painted::Whole
+        );
         assert_eq!(pane.rects.buffer(), Some(&rects));
         assert_eq!(pane.glyphs.buffer(), Some(&glyphs));
     }

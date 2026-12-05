@@ -11,7 +11,8 @@ use crate::domain::theme::Rgba;
 
 /// What one pane shows at one moment: everything the painter draws, nothing it
 /// decides. Equal Frames draw equal pixels (for the same pane size and
-/// CellMetrics): a pane whose Frame equals the last one shown is not repainted.
+/// CellMetrics): a pane whose Frame equals the last one shown is not repainted
+/// — unless the painter said its last draw left glyphs out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     /// Top to bottom: the screen's rows, one more when `offset_px` is above

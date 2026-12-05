@@ -13,9 +13,11 @@ first lines. What changed, file by file:
   shaders/shadow.wgsl and shaders/roundrect.wgsl are not taken.
 - atlas.rs: the packer, the layers and the counter eviction are term_gpu's.
   On wgpu 31 the texture binds as a 2D array whatever its layer count.
-  `size()`, the eviction generation and the compaction's return value have no
-  reader yet and are gone; `insert_raw` is private. `end_frame` is `end_tick`,
-  counting the display ticks that drew. The packer's tests (tests/atlas.rs)
+  `size()` and the eviction generation have no reader yet and are gone;
+  `insert_raw` is private. `end_frame` is `end_tick`, counting the display
+  ticks that drew, and returns nothing: a glyph that finds no room is reported
+  where it is looked up (`AtlasFull`), so `Painter::draw` tells which pane was
+  drawn with glyphs missing. The packer's tests (tests/atlas.rs)
   moved beside it, bodies unchanged.
 - aging.rs (new): the eviction the atlas and both tiers of the shape cache
   had each written out — a tick count, a stamp per entry, the entries unused
