@@ -21,11 +21,75 @@ export interface UsageWindow {
    * Countdowns are computed client-side from this — an idle pane stops
    * reporting, the clock must keep ticking. */
   resetsAt: number | null;
-  /** Window length in minutes (300 = 5h, 10080 = weekly, 43200 = monthly). */
+  /** Where the current period began, unix MILLISECONDS — stated by a plugin
+   * whose provider's period is not a fixed length back from its reset (a
+   * calendar month: 28 to 31 days; a billing cycle). Absent, the period is
+   * `windowMinutes` long. Where a window lies is [`windowBounds`]'. */
+  startsAt?: number;
+  /** The period's length in minutes ([`PERIOD_MINUTES`]: 300 = 5h, 10080 =
+   * weekly, 43200 = monthly) — nominal for a calendar period: it names the
+   * window, keys its history and paces its forecast; a month of 31 days is
+   * still 43200 here, its real bounds are `startsAt` to `resetsAt`. */
   windowMinutes: number | null;
   /** Model- or bucket-scoped windows carry their scope (e.g. a per-model
    * weekly, a plan quota); account-wide windows leave it undefined. */
   scope?: string;
+}
+
+/** The period lengths the host names — 5h, day, week, month — in minutes:
+ * one place for the host's labels and every plugin's windows. */
+export const PERIOD_MINUTES = {
+  fiveHours: 300,
+  day: 1_440,
+  week: 10_080,
+  month: 43_200,
+} as const;
+
+/**
+ * Where a window lies — the contract's one definition of it, read by the
+ * host to place a window on the calendar and open to every plugin: from the
+ * start the plugin stated, else its length back from the reset. None without
+ * a reset, without a start or a length, or when the start is not before the
+ * reset — a window of no time has nowhere to be drawn.
+ */
+export function windowBounds(
+  window: Pick<UsageWindow, "resetsAt" | "startsAt" | "windowMinutes">,
+): { from: number; to: number } | null {
+  const to = window.resetsAt;
+  if (to === null) return null;
+  const from =
+    window.startsAt !== undefined
+      ? window.startsAt
+      : window.windowMinutes !== null
+        ? to - window.windowMinutes * 60_000
+        : null;
+  return from !== null && from < to ? { from, to } : null;
+}
+
+/**
+ * The same instant one calendar month earlier, in UTC — where a monthly
+ * period that resets at `at` began, for a provider that counts its months
+ * on the UTC calendar: a reset on Mar 1 began on Feb 1, 28 or 29 days
+ * before, one on Jan 1 on Dec 1, 31 days before. A day the earlier month
+ * lacks becomes its last (a reset on Mar 31 began on Feb 28). UTC, never the
+ * machine's zone: a reader's daylight-saving shift moves no provider's month.
+ */
+export function utcMonthBefore(at: number): number {
+  const date = new Date(at);
+  const year = date.getUTCFullYear();
+  // Date.UTC carries a month of -1 into December of the year before.
+  const month = date.getUTCMonth() - 1;
+  // Day 0 of the month after is the last day of this one.
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(
+    year,
+    month,
+    Math.min(date.getUTCDate(), lastDay),
+    date.getUTCHours(),
+    date.getUTCMinutes(),
+    date.getUTCSeconds(),
+    date.getUTCMilliseconds(),
+  );
 }
 
 /** The account-level state of one provider — a claim, or the reasoned
@@ -499,14 +563,16 @@ export function parseJsonRecord(text: string): Record<string, unknown> | null {
  * quota document, codex's business/Enterprise `individualLimit`), distinct
  * from the rolling-window shape that already arrives as a percentage.
  * `null` without a positive limit or any consumed/remaining count — a
- * percentage cannot be made from less. The reset instant and window length
- * stay the caller's: providers disagree on where and in what unit they live.
+ * percentage cannot be made from less. The reset instant, the period and
+ * where it began stay the caller's: providers disagree on where and in what
+ * unit they live.
  */
 export function allowanceWindow(
   value: unknown,
   opts: {
     resetsAt?: number | null;
     windowMinutes: number | null;
+    startsAt?: number;
     scope?: string;
   },
 ): UsageWindow | null {
@@ -526,6 +592,7 @@ export function allowanceWindow(
     usedPct: toHundredths(clampPercent(usedPct)),
     resetsAt: opts.resetsAt ?? null,
     windowMinutes: opts.windowMinutes,
+    ...(opts.startsAt !== undefined ? { startsAt: opts.startsAt } : {}),
     ...(opts.scope ? { scope: opts.scope } : {}),
   };
 }

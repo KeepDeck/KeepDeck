@@ -7,6 +7,10 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   87 — `UsageWindow.startsAt` (where a window's current period began, for a
+ *        period that is not a fixed length back from its reset), the
+ *        contract's `windowBounds`, `utcMonthBefore`, `PERIOD_MINUTES`, and
+ *        `allowanceWindow`'s `startsAt`. Additive.
  *   86 — the floor (BREAKING, user decision 2026-11-29): a plugin is built
  *        against this contract or is not loaded; the host keeps no shim.
  *
@@ -14,7 +18,7 @@
  * non-empty and is trimmed to a label's length, and one id holds one live
  * registration — refusals at registration, naming the contribution.
  */
-export const API_VERSION = 86;
+export const API_VERSION = 87;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

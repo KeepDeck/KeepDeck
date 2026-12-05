@@ -107,9 +107,12 @@ export {
   clampPercent,
   collectTokenCounts,
   parseJsonRecord,
+  PERIOD_MINUTES,
   percentWindow,
   reportedLimits,
   tailWatches,
+  utcMonthBefore,
+  windowBounds,
 } from "./usage.ts";
 export {
   COMMAND_ARG_TYPES,
