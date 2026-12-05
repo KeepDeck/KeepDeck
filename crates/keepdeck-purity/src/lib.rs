@@ -2,7 +2,10 @@
 //! does IO, keeps time, draws randomness or starts a thread, and nothing of
 //! `infrastructure`. A feature's layers are modules of one crate, so its
 //! `Cargo.toml` cannot say that; a test of the crate reads its domain's
-//! source through [`read`] and does.
+//! source through [`read`] and does. A utility crate that claims the same of
+//! itself (keepdeck-vt) is read whole through [`read_utility`]: every module
+//! under its `src` is its own to name, and the rest below holds as for a
+//! domain.
 //!
 //! Every path in the domain's code is read by its root — a `use` line and a
 //! path written inline alike, `::std` too:
@@ -11,7 +14,8 @@
 //!   it climbs out of the domain, and none needs it; nor does
 //!   `domain/mod.rs` use `super`;
 //! - `std`, `core` and `alloc` only for borrowing, comparing, collections,
-//!   formatting, iterators, `mem` and slices, and of their other parts a span
+//!   formatting, iterators, `mem`, operators and ranges, slices and string
+//!   slices, and of their other parts a span
 //!   of time (`time::Duration`), shared ownership of a value (`sync::Arc`)
 //!   and a value computed once (`sync::LazyLock`, `sync::OnceLock`) — each
 //!   item named on its own path, so no lock or atomic comes in beside it;
@@ -39,7 +43,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What the domain may take from the standard library.
-const STD: &[&str] = &["borrow", "cmp", "collections", "fmt", "iter", "mem", "slice"];
+const STD: &[&str] = &["borrow", "cmp", "collections", "fmt", "iter", "mem", "ops", "slice", "str"];
 
 /// The items the domain may take from parts of the standard library it may
 /// not take whole: none of them keeps time, does IO or holds state that
@@ -59,10 +63,10 @@ const KEYWORDS: &[&str] = &[
     "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "trait", "type", "unsafe", "use", "where", "while", "yield",
 ];
 
-/// One crate's domain as it was read.
+/// What a reading of a crate's source found.
 #[derive(Debug)]
-pub struct Domain {
-    /// The domain's files that were read, test files left out.
+pub struct Reading {
+    /// The files that were read, test files left out.
     pub files: Vec<PathBuf>,
     /// The names the crate's own dependencies give, as Rust spells them.
     pub dependencies: BTreeSet<String>,
@@ -73,17 +77,40 @@ pub struct Domain {
 
 /// Read the domain of the crate at `crate_dir` — its `src/domain` — with
 /// `allowed` the crate's dependencies the domain may name.
-pub fn read(crate_dir: &Path, allowed: &[&str]) -> Domain {
+pub fn read(crate_dir: &Path, allowed: &[&str]) -> Reading {
+    read_source(crate_dir, Scope::Domain, allowed)
+}
+
+/// Read the whole source of the utility crate at `crate_dir` — its `src` —
+/// with `allowed` the dependencies it may name.
+pub fn read_utility(crate_dir: &Path, allowed: &[&str]) -> Reading {
+    read_source(crate_dir, Scope::Crate, allowed)
+}
+
+/// What is read, and how far its code may reach within its crate.
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    /// `src/domain`: nothing of the crate beyond it.
+    Domain,
+    /// `src`: the whole crate.
+    Crate,
+}
+
+fn read_source(crate_dir: &Path, scope: Scope, allowed: &[&str]) -> Reading {
     let manifest = fs::read_to_string(crate_dir.join("Cargo.toml")).expect("Cargo.toml");
     let dependencies = dependencies(&manifest);
+    let root = match scope {
+        Scope::Domain => "src/domain",
+        Scope::Crate => "src",
+    };
     let mut files = Vec::new();
-    rust_files(&crate_dir.join("src/domain"), &mut files);
+    rust_files(&crate_dir.join(root), &mut files);
     let mut breaches = Vec::new();
     for file in &files {
-        let source = fs::read_to_string(file).expect("read a domain file");
-        breaches.extend(breaches_in(file.strip_prefix(crate_dir).unwrap_or(file), &source, &dependencies, allowed));
+        let source = fs::read_to_string(file).expect("read a source file");
+        breaches.extend(breaches_in(file.strip_prefix(crate_dir).unwrap_or(file), scope, &source, &dependencies, allowed));
     }
-    Domain { files, dependencies, breaches }
+    Reading { files, dependencies, breaches }
 }
 
 /// The names a manifest's dependencies give, as Rust spells them: every
@@ -108,7 +135,7 @@ fn dependencies(manifest: &str) -> BTreeSet<String> {
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir).expect("read the domain").map(|entry| entry.expect("entry").path()).collect();
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir).expect("read the source").map(|entry| entry.expect("entry").path()).collect();
     entries.sort();
     for path in entries {
         if path.is_dir() {
@@ -119,10 +146,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Why each path or macro in one domain file, `file` its path from the
-/// crate's root, breaks the domain's purity.
-fn breaches_in(file: &Path, source: &str, dependencies: &BTreeSet<String>, allowed: &[&str]) -> Vec<String> {
+/// Why each path or macro in one file read in `scope`, `file` its path from
+/// the crate's root, breaks its purity.
+fn breaches_in(file: &Path, scope: Scope, source: &str, dependencies: &BTreeSet<String>, allowed: &[&str]) -> Vec<String> {
     let code = without_tests(&code_of(source));
+    let in_domain = scope == Scope::Domain;
     let is_domain_root = file.ends_with("src/domain/mod.rs");
     let tokens = tokens(&code);
     let ident = |i: usize| match tokens.get(i) {
@@ -160,11 +188,11 @@ fn breaches_in(file: &Path, source: &str, dependencies: &BTreeSet<String>, allow
         let then = if is_path(i + 3) { ident(i + 4) } else { None };
         let path = format!("{root}::{}", next.unwrap_or("…"));
         match root.as_str() {
-            "crate" if next != Some("domain") => found.push(format!("{at}: `{path}` leaves the domain")),
-            "super" if next == Some("super") => found.push(format!("{at}: `super::super` climbs out of the domain")),
-            "super" if is_domain_root => found.push(format!("{at}: `super` from the domain's root is the crate's root")),
+            "crate" if in_domain && next != Some("domain") => found.push(format!("{at}: `{path}` leaves the domain")),
+            "super" if in_domain && next == Some("super") => found.push(format!("{at}: `super::super` climbs out of the domain")),
+            "super" if in_domain && is_domain_root => found.push(format!("{at}: `super` from the domain's root is the crate's root")),
             // `self::super…` is the same climb, spelled from here.
-            "self" if next == Some("super") && (then == Some("super") || is_domain_root) => {
+            "self" if in_domain && next == Some("super") && (then == Some("super") || is_domain_root) => {
                 found.push(format!("{at}: `self::super` climbs out of the domain"))
             }
             "std" | "core" | "alloc" => {
@@ -352,7 +380,13 @@ mod tests {
     /// What one file of a domain whose crate depends on serde, diesel, libc
     /// and ts-rs, and lets its domain name serde and ts-rs, breaks.
     fn breaches(file: &str, source: &str) -> Vec<String> {
-        breaches_in(Path::new(file), source, &dependencies(MANIFEST), &["serde", "ts_rs"])
+        breaches_in(Path::new(file), Scope::Domain, source, &dependencies(MANIFEST), &["serde", "ts_rs"])
+    }
+
+    /// What one file of a utility crate with the same dependencies, read
+    /// whole, breaks.
+    fn utility_breaches(source: &str) -> Vec<String> {
+        breaches_in(Path::new("src/grid.rs"), Scope::Crate, source, &dependencies(MANIFEST), &["serde", "ts_rs"])
     }
 
     fn breaches_of(source: &str) -> Vec<String> {
@@ -367,8 +401,17 @@ mod tests {
 
     #[test]
     fn the_pure_parts_of_the_standard_library_and_the_allowed_dependencies_pass() {
-        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse std::cmp::Ordering;\nuse core::fmt;\nuse std::time::Duration;\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
+        let source = "use std::collections::BTreeMap;\nuse std::borrow::Cow;\nuse std::cmp::Ordering;\nuse core::fmt;\nuse std::time::Duration;\nuse std::ops::Range;\nfn f(b: &[u8]) { let _ = std::str::from_utf8(b); }\nuse serde::Serialize;\nuse ts_rs::TS;\nuse crate::domain::model::Task;\nuse super::model;\n";
         assert_eq!(breaches_of(source), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_utility_names_its_own_modules_and_is_held_to_the_rest() {
+        assert_eq!(utility_breaches("use crate::grid::Row;\nuse super::super::parser;\nuse self::super::super::lines;\n"), Vec::<String>::new());
+        assert_eq!(utility_breaches("fn go() { std::thread::spawn(|| {}); }").len(), 1);
+        assert_eq!(utility_breaches("use std::time::Instant;").len(), 1);
+        assert_eq!(utility_breaches("use diesel::prelude::*;").len(), 1);
+        assert_eq!(utility_breaches("use std::collections::HashMap;").len(), 1);
     }
 
     #[test]

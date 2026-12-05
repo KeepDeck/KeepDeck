@@ -5,6 +5,7 @@ terminal, parsed (a Paul Williams state machine) and applied to a screen of
 fixed-width cells with its scrollback, its modes and the replies the terminal
 owes the program. It is a utility: no IO, no clock, no threads, no product
 rule and no machine — a caller feeds it bytes and reads the screen.
+`tests/pure.rs` reads its source and holds it to that.
 
 ## What it offers
 

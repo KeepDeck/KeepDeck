@@ -7,3 +7,7 @@ description = "A VT emulator by the xterm standard — parser, screen grid and l
 [dependencies]
 # How many cells a character takes (wide CJK and emoji take two).
 unicode-width = "0.2"
+
+[dev-dependencies]
+# Its source read for IO, a clock, randomness and threads.
+keepdeck-purity = { path = "../keepdeck-purity" }

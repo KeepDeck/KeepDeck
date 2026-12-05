@@ -1,5 +1,6 @@
 //! The domain is pure, as `keepdeck-purity` reads a domain's source: it names
-//! only the VT screen it builds a Frame from.
+//! only the VT screen it builds a Frame from, and keepdeck-vt holds itself
+//! pure by its own test (its `tests/pure.rs`).
 
 use std::path::Path;
 
