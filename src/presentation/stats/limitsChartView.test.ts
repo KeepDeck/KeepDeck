@@ -21,8 +21,9 @@ function chart(over: { windows?: UsageWindow[]; journal?: WindowReport[]; events
   const windows = over.windows ?? [FIVE_H, WEEK];
   const keys = accountWindowKeys("codex", windows);
   const byKey = new Map<string, WindowReport[]>();
-  const week = windows.find((window) => window.windowMinutes === WEEK.windowMinutes);
-  if (over.journal && week) byKey.set(present(keys.get(week), "the week's key").key, over.journal);
+  // The journal is the charted window's: the week when there is one.
+  const charted = windows.find((window) => window.windowMinutes === WEEK.windowMinutes) ?? windows[0];
+  if (over.journal && charted) byKey.set(present(keys.get(charted), "the charted window's key").key, over.journal);
   let view: ReturnType<typeof limitsChartView> = null;
   inZone("Asia/Nicosia", () => {
     const [group] = providerWindowGroups(
@@ -176,6 +177,38 @@ describe("the Limits chart", () => {
     expect([view.start, view.end]).toEqual(["started Dec 1, 02:00", "resets Jan 1, 02:00"]);
     // A local midnight for every day from Dec 2 to Jan 1.
     expect(view.grid).toHaveLength(31);
+  });
+
+  it("draws only this window's readings, though a poll across the reset filed the last one's beside them", () => {
+    // A poll sent at Dec 31, 23:59:59 and answered after midnight carries
+    // January's 0% and Feb 1 reset, stamped before December ended: the
+    // journal keeps December's readings in January's segment.
+    const january: UsageWindow = {
+      usedPct: 4,
+      resetsAt: at("2027-02-01T00:00:00Z"),
+      startsAt: at("2027-01-01T00:00:00Z"),
+      windowMinutes: 43_200,
+    };
+    const report = (iso: string, usedPct: number, resetsAt: string): WindowReport => ({
+      agent: "codex", windowMinutes: 43_200, usedPct, reportedAt: at(iso), resetsAt: at(resetsAt),
+    });
+    const journal = [
+      report("2026-12-20T12:00:00Z", 40, "2027-01-01T00:00:00Z"),
+      report("2026-12-31T23:00:00Z", 90, "2027-01-01T00:00:00Z"),
+      report("2026-12-31T23:59:59Z", 0, "2027-02-01T00:00:00Z"),
+      report("2027-01-02T00:00:00Z", 2, "2027-02-01T00:00:00Z"),
+      report("2027-01-03T11:00:00Z", 4, "2027-02-01T00:00:00Z"),
+    ];
+    const view = present(chart({ windows: [january], journal, now: at("2027-01-03T12:00:00Z") }), "a chart");
+    expect(view.current.geometry.observed.map((point) => [new Date(point.at).toISOString(), point.usedPct])).toEqual([
+      ["2027-01-02T00:00:00.000Z", 2],
+      ["2027-01-03T11:00:00.000Z", 4],
+    ]);
+    expect(view.current.lone).toBeNull();
+    // A day in, January has one reading of its own: said as the only one,
+    // however many December left in the segment.
+    const early = present(chart({ windows: [january], journal: journal.slice(0, 4), now: at("2027-01-02T06:00:00Z") }), "a chart");
+    expect(early.current.lone?.label).toBe("1 report so far");
   });
 
   it("names every n-th day of a long window rather than none", () => {
