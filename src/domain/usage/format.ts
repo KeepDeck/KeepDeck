@@ -153,7 +153,7 @@ export function windowLevel(
 /** The caption under a window's percentage — the full window-kind semantics
  * in ONE place (its label sibling is [`windowLabel`]): a live countdown, a
  * rolling window whose reset the CLI didn't share, or a clockless plan BALANCE
- * (kimi's totalQuota — spent and topped up, never reset). An EXPIRED window
+ * (spent and topped up, never reset). An EXPIRED window
  * splits by surface, and both answers are deliberate: the chip popover
  * ("short") stays EMPTY — the dimmed percentage reads as stale and the extra
  * note was noise (field decision) — while the Stats card ("long") spells the

@@ -1,14 +1,15 @@
 import {
-  allowanceWindow,
   asCount,
   asFiniteNumber,
   asNonEmptyString,
   carriedRecord,
+  clampPercent,
   isJsonRecord,
   parseInstant,
   parseJsonRecord,
   PERIOD_MINUTES,
   reportedLimits,
+  utcMonthBefore,
   type CallTokens,
   type CarriedRecord,
   type LimitsNormalizer,
@@ -182,74 +183,47 @@ function normalizeKimiWire(
   };
 }
 
-/** One window from {limit, used?, remaining?, resetTime?} counts. The
- * count-math lives in plugin-api's [`allowanceWindow`] (codex's plan quota
- * shares the shape, strings and all); kimi's part is only where its reset
- * instant lives — an ISO string on the same record. */
-function quotaWindow(
-  value: unknown,
-  windowMinutes: number | null,
-  scope?: string,
-): UsageWindow | null {
-  if (!isJsonRecord(value)) return null;
-  return allowanceWindow(value, {
-    resetsAt: parseInstant(value.resetTime),
-    windowMinutes,
-    ...(scope ? { scope } : {}),
-  });
-}
-
-function windowMinutesOf(window: unknown): number | null {
-  if (!isJsonRecord(window)) return null;
-  const duration = asCount(window.duration);
-  if (duration === undefined) return null;
-  switch (window.timeUnit) {
-    case "TIME_UNIT_SECOND":
-      return Math.round(duration / 60);
-    case "TIME_UNIT_MINUTE":
-      return duration;
-    case "TIME_UNIT_HOUR":
-      return duration * 60;
-    case "TIME_UNIT_DAY":
-      return duration * PERIOD_MINUTES.day;
-    default:
-      return null;
-  }
-}
-
 /**
- * The usages document → account windows: `limits[]` are the rolling windows
- * (duration-labeled, e.g. 300 min = 5h); the top-level `usage{}` is the
- * plan's primary window — the document carries no duration for it, but
- * kimi's own console titles it "Weekly usage" and its reset cadence agrees,
- * so it is stamped as 7 days here; `totalQuota{}` is the overall plan
- * quota, scoped so it shows in the panel but never crowds the chip.
+ * The usages document → account windows. kimi serves its plan's limits
+ * under `usages`, each as a share (`used_ratio`, 0–1, a number or a numeric
+ * string) with its own `reset_time`, and each only when the plan has it:
+ * the rolling 5h and week, and the month — `limit_month_total`, the whole
+ * subscription's, chat and Code together. The month is a calendar month: it
+ * began one UTC month before its reset. `limit_month_code` is Code's share
+ * OF that month, not a limit of its own, so it is no window. This is all
+ * kimi itself reads (kimi-code ≥ 0.43.1); the older `usage`, `limits[]` and
+ * `totalQuota` keys are not read.
  */
-const PLAN_WINDOW_MINUTES = PERIOD_MINUTES.week;
+const QUOTA_WINDOWS = [
+  ["limit_5h", PERIOD_MINUTES.fiveHours],
+  ["limit_7d", PERIOD_MINUTES.week],
+  ["limit_month_total", PERIOD_MINUTES.month],
+] as const;
+
 export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   const raw = parseJsonRecord(body);
-  if (!raw) return null;
-
-  const windows: UsageWindow[] = [];
-  if (Array.isArray(raw.limits)) {
-    for (const entry of raw.limits) {
-      if (!isJsonRecord(entry)) continue;
-      // The row's own name, when it has one: kimi labels its limit windows,
-      // and dropping the label left the panel showing durations with nothing
-      // saying what they limit.
-      const parsed = quotaWindow(
-        entry.detail,
-        windowMinutesOf(entry.window),
-        asNonEmptyString(entry.name),
-      );
-      if (parsed) windows.push(parsed);
-    }
-  }
-  const plan = quotaWindow(raw.usage, PLAN_WINDOW_MINUTES);
-  if (plan) windows.push(plan);
-  const quota = quotaWindow(raw.totalQuota, null, "quota");
-  if (quota) windows.push(quota);
-
-  if (windows.length === 0) return null;
-  return reportedLimits(windows, at);
+  const usages = raw && isJsonRecord(raw.usages) ? raw.usages : undefined;
+  if (!usages) return null;
+  const windows = QUOTA_WINDOWS.flatMap(([key, windowMinutes]) => {
+    const window = quotaWindow(usages[key], windowMinutes);
+    return window ? [window] : [];
+  });
+  return windows.length > 0 ? reportedLimits(windows, at) : null;
 };
+
+/** One `usages` entry → its window, or null without a readable share. In
+ * hundredths of a percent: a ratio times 100 leaves float residue (0.07 →
+ * 7.000000000000001) that would reach the journal verbatim. */
+function quotaWindow(entry: unknown, windowMinutes: number): UsageWindow | null {
+  if (!isJsonRecord(entry)) return null;
+  const ratio = asCount(entry.used_ratio);
+  if (ratio === undefined) return null;
+  const resetsAt = parseInstant(entry.reset_time) ?? null;
+  const monthly = windowMinutes === PERIOD_MINUTES.month && resetsAt !== null;
+  return {
+    usedPct: clampPercent(Math.round(ratio * 10_000) / 100),
+    resetsAt,
+    windowMinutes,
+    ...(monthly ? { startsAt: utcMonthBefore(resetsAt) } : {}),
+  };
+}

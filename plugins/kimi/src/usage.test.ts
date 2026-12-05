@@ -164,139 +164,87 @@ describe("normalizeKimiWire", () => {
 });
 
 describe("normalizeKimiUsages", () => {
-  /** The live response shape: every quota number is a JSON STRING. */
-  const BODY = JSON.stringify({
-    user: { userId: "u", region: "REGION_OVERSEA" },
-    usage: {
-      limit: "50",
-      used: "12",
-      remaining: "38",
-      resetTime: "2026-07-21T00:00:00Z",
+  /** kimi's own fixture for the full document (kimi-code's managed-usage
+   * test): shares, as numbers or numeric strings, each with its reset. */
+  const FULL = {
+    goods_version: 2,
+    usages: {
+      limit_5h: { used_ratio: 0.3, reset_time: "2026-09-11T18:00:00Z" },
+      limit_7d: { used_ratio: "0.2", reset_time: "2026-09-17T00:00:00Z" },
+      limit_month_total: { used_ratio: 0.4, reset_time: "2026-10-01T00:00:00Z" },
+      limit_month_code: { used_ratio: 0.25, reset_time: "2026-10-01T00:00:00Z" },
     },
-    limits: [
-      {
-        window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
-        detail: {
-          limit: "30",
-          used: "3",
-          remaining: "27",
-          resetTime: "2026-07-18T21:00:00Z",
-        },
-      },
-    ],
-    parallel: { limit: "20", details: [] },
-    totalQuota: { limit: "100", remaining: "80" },
-    subType: "TYPE_PURCHASE",
-  });
+  };
+  const windowsOf = (document: unknown) => {
+    const account = normalizeKimiUsages(JSON.stringify(document), AT);
+    if (account?.kind !== "reported") throw new Error("expected a report");
+    return account.windows;
+  };
 
-  it("maps rolling windows, the plan window and the quota", () => {
-    const account = normalizeKimiUsages(BODY, AT);
-    expect(account).toEqual({
+  it("reports every limit the plan has: 5h, week and the calendar month", () => {
+    expect(normalizeKimiUsages(JSON.stringify(FULL), AT)).toEqual({
       kind: "reported",
       reportedAt: AT,
       sourcePaneId: "",
       windows: [
+        { usedPct: 30, resetsAt: Date.parse("2026-09-11T18:00:00Z"), windowMinutes: 300 },
+        { usedPct: 20, resetsAt: Date.parse("2026-09-17T00:00:00Z"), windowMinutes: 10_080 },
+        // The whole month, chat and Code together; Code's share is no window.
         {
-          usedPct: 10,
-          resetsAt: Date.parse("2026-07-18T21:00:00Z"),
-          windowMinutes: 300,
+          usedPct: 40,
+          resetsAt: Date.parse("2026-10-01T00:00:00Z"),
+          startsAt: Date.parse("2026-09-01T00:00:00Z"),
+          windowMinutes: 43_200,
         },
-        // The document reports no duration for the plan window — the
-        // normalizer stamps it weekly (kimi console: "Weekly usage").
-        {
-          usedPct: 24,
-          resetsAt: Date.parse("2026-07-21T00:00:00Z"),
-          windowMinutes: 10_080,
-        },
-        // No `used` on totalQuota — derived from remaining; panel-only scope.
-        { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota" },
       ],
     });
   });
 
-  it("keeps a limit row's own name, so a window is not just a duration", () => {
-    // kimi labels its limit windows; dropping the label left the panel
-    // showing "5h" with nothing saying what it limits.
-    const account = normalizeKimiUsages(
-      JSON.stringify({
-        limits: [
-          {
-            name: "requests",
-            window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
-            detail: { limit: "30", used: "3" },
-          },
-        ],
-      }),
-      AT,
-    );
-    if (account?.kind !== "reported") throw new Error("expected a report");
-    expect(account.windows[0]).toMatchObject({ scope: "requests" });
-  });
-
-  it("leaves a nameless limit row nameless rather than inventing one", () => {
-    const account = normalizeKimiUsages(
-      JSON.stringify({
-        limits: [
-          {
-            window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
-            detail: { limit: "30", used: "3" },
-          },
-        ],
-      }),
-      AT,
-    );
-    if (account?.kind !== "reported") throw new Error("expected a report");
-    expect("scope" in account.windows[0]).toBe(false);
-  });
-
-  it("converts window units and skips malformed entries", () => {
-    const account = normalizeKimiUsages(
-      JSON.stringify({
-        limits: [
-          {
-            window: { duration: 7, timeUnit: "TIME_UNIT_DAY" },
-            detail: { limit: "10", used: "5", resetTime: "2026-07-21T00:00:00Z" },
-          },
-          { window: { duration: 1, timeUnit: "TIME_UNIT_LIGHTYEAR" }, detail: { limit: "10", used: "1" } },
-          { detail: { limit: "0", used: "0" } },
-          "garbage",
-        ],
-      }),
-      AT,
-    );
-    if (account?.kind !== "reported") throw new Error("expected a report");
-    expect(account.windows).toEqual([
-      {
-        usedPct: 50,
-        resetsAt: Date.parse("2026-07-21T00:00:00Z"),
-        windowMinutes: 10_080,
-      },
-      { usedPct: 10, resetsAt: null, windowMinutes: null },
+  it("reports only the limits the plan has, under the keys the history already uses", () => {
+    // A plan with no month: the 5h and the week, unscoped, as before.
+    const { limit_5h, limit_7d } = FULL.usages;
+    expect(windowsOf({ usages: { limit_5h, limit_7d } })).toEqual([
+      { usedPct: 30, resetsAt: Date.parse("2026-09-11T18:00:00Z"), windowMinutes: 300 },
+      { usedPct: 20, resetsAt: Date.parse("2026-09-17T00:00:00Z"), windowMinutes: 10_080 },
     ]);
   });
 
-  it("reports a count-derived percentage without float residue, sub-percent kept", () => {
-    // 7/100*100 is 7.000000000000001 in floating point — it reached the
-    // window journal verbatim. Rounding must not erase a real 0.4% either.
-    const account = normalizeKimiUsages(
-      JSON.stringify({
-        usage: { limit: "100", used: "7" },
-        limits: [
-          {
-            window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
-            detail: { limit: "16000", used: "64" },
-          },
-        ],
-      }),
-      AT,
-    );
-    if (account?.kind !== "reported") throw new Error("expected a report");
-    expect(account.windows.map((window) => window.usedPct)).toEqual([0.4, 7]);
+  it("places a month by its own calendar: February is 28 days", () => {
+    const [month] = windowsOf({ usages: { limit_month_total: { used_ratio: 0.5, reset_time: "2027-03-01T00:00:00Z" } } });
+    expect(month?.startsAt).toBe(Date.parse("2027-02-01T00:00:00Z"));
+    expect((month?.resetsAt ?? 0) - (month?.startsAt ?? 0)).toBe(28 * 24 * 3_600_000);
   });
 
-  it("returns null for garbage or an empty document", () => {
+  it("skips an entry without a readable share and keeps the rest; a missing reset is unknown", () => {
+    expect(
+      windowsOf({
+        usages: {
+          limit_5h: "half",
+          limit_7d: { reset_time: "2026-09-17T00:00:00Z" },
+          limit_month_total: { used_ratio: 0.4 },
+        },
+      }),
+    ).toEqual([{ usedPct: 40, resetsAt: null, windowMinutes: 43_200 }]);
+  });
+
+  it("reports a share in hundredths of a percent, without float residue, within 0–100", () => {
+    expect(
+      windowsOf({ usages: { limit_5h: { used_ratio: 0.07 }, limit_7d: { used_ratio: 0.004 }, limit_month_total: { used_ratio: 1.3 } } }).map(
+        (window) => window.usedPct,
+      ),
+    ).toEqual([7, 0.4, 100]);
+  });
+
+  it("reads nothing from the legacy document, garbage or an empty one", () => {
+    // The keys kimi no longer reads: a usage row, limit rows and a quota.
+    const legacy = {
+      usage: { limit: "50", used: "12", resetTime: "2026-07-21T00:00:00Z" },
+      limits: [{ window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" }, detail: { limit: "30", used: "3" } }],
+      totalQuota: { limit: "100", remaining: "80" },
+    };
+    expect(normalizeKimiUsages(JSON.stringify(legacy), AT)).toBeNull();
     expect(normalizeKimiUsages("not json", AT)).toBeNull();
     expect(normalizeKimiUsages("{}", AT)).toBeNull();
-    expect(normalizeKimiUsages('{"usage":{"limit":"0"}}', AT)).toBeNull();
+    expect(normalizeKimiUsages(JSON.stringify({ usages: {} }), AT)).toBeNull();
   });
 });
