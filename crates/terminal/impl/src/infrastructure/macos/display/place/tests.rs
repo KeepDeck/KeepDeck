@@ -1,5 +1,6 @@
 use super::*;
 use crate::domain::layout::ViewId;
+use crate::infrastructure::macos::display::marker::MARKER;
 
 const TOP_LEFT: Point = Point { x: 0.0, y: 0.0 };
 
@@ -117,13 +118,9 @@ fn no_clip_means_the_hole() {
 
 #[test]
 fn the_marker_s_untranslated_corner_is_the_viewport_origin() {
-    let format = MarkerFormat {
-        width: 3,
-        height: 5,
-        period: 128,
-    };
+    // Five marker widths of 3 points.
     assert_eq!(
-        marker_origin(Point { x: 15.0, y: 28.0 }, 5, format),
+        marker_origin(Point { x: 15.0, y: 28.0 }, 5, MARKER),
         Point { x: 0.0, y: 28.0 }
     );
 }
