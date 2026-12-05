@@ -178,6 +178,17 @@ describe("reportJournal", () => {
     expect(currentSegment(rows([0, 0, 0]), {})).toHaveLength(3);
   });
 
+  it("paces a calendar month by its own length, not its nominal thirty days", () => {
+    // February: 28 days, so 1% of it is 6h43m of evidence — 6h50m is
+    // enough, where a nominal month would want 7h12m.
+    const month: UsageWindow = { usedPct: 20, resetsAt: NOW + 18 * 24 * 60 * MIN, startsAt: NOW - 10 * 24 * 60 * MIN, windowMinutes: 43_200 };
+    const steady = ramp(0.002, 42, 10, 20, month.resetsAt).map((row) => ({ ...row, windowMinutes: 43_200 }));
+    expect(windowForecast(steady, month, NOW).kind).toBe("lasts");
+    // The same readings in a 31-day month are not yet evidence: 1% is 7h26m.
+    const long: UsageWindow = { ...month, startsAt: NOW - 13 * 24 * 60 * MIN };
+    expect(windowForecast(steady, long, NOW).kind).toBe("unknown");
+  });
+
   it("keeps a window that states its start to its own readings, though the reset was not cut", () => {
     // December polled every five minutes, then a poll sent at Dec 31,
     // 23:59:59 answered with January's 0% and its Feb 1 reset — stamped
