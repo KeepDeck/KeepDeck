@@ -19,3 +19,12 @@ futures-executor = "0.3"
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
+
+# A real CAMetalLayer for the surface's life-cycle test, and the process's
+# physical footprint. The same requirement strings as src-tauri and
+# keepdeck-pty: one version of each in the lock.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATransaction", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+libc = "0.2"

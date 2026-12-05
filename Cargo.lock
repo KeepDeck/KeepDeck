@@ -2994,6 +2994,10 @@ dependencies = [
  "futures-executor",
  "keepdeck-purity",
  "keepdeck-vt",
+ "libc",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-quartz-core",
  "wgpu",
 ]
 

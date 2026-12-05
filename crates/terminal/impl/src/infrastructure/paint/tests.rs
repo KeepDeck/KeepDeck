@@ -6,6 +6,7 @@ fn send<T: Send>() {}
 fn painter_pane_and_surface_move_to_another_thread() {
     send::<Painter>();
     send::<Pane>();
+    send::<PaneSurface>();
 }
 
 #[cfg(target_os = "macos")]
@@ -67,7 +68,7 @@ mod support {
 
         /// Its pixels, rows top to bottom, each left to right.
         pub fn read(&self, painter: &Painter) -> Vec<Rgba> {
-            let Gpu { device, queue } = &painter.gpu;
+            let Gpu { device, queue, .. } = &painter.gpu;
             let row = self.size.width * 4;
             let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
                 * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

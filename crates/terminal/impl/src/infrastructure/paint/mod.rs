@@ -2,11 +2,13 @@
 //! Metal. Derived from ClaudeWrapper's term_gpu at b44ab96d (Apache-2.0; see
 //! NOTICE): its shaders, glyph atlas, instance pipelines and text shaping,
 //! with term_gpu's window renderer rewritten as the process's [`Painter`] and
-//! a [`Pane`] per terminal.
+//! a [`Pane`] per terminal, and a [`PaneSurface`] for a pane on screen.
 //!
-//! It knows wgpu only — no window, no AppKit. A target is any texture view of
-//! [`Painter::FORMAT`]. Everything is in the pane's physical pixels, and every
-//! colour comes from the Frame: the painter decides nothing a Frame says.
+//! It knows wgpu only — no window, no AppKit: a pane's layer reaches it as
+//! wgpu's surface target. A target is any texture view of [`Painter::FORMAT`]
+//! — a drawable's or an offscreen texture's. Everything is in the pane's
+//! physical pixels, and every colour comes from the Frame: the painter decides
+//! nothing a Frame says.
 
 mod atlas;
 mod block;
@@ -14,6 +16,7 @@ mod instances;
 mod pane;
 mod pipeline;
 mod populate;
+mod surface;
 mod text;
 
 use std::path::PathBuf;
@@ -22,6 +25,7 @@ use cosmic_text::{FontSystem, Style, SwashCache, Weight};
 use futures_executor::block_on;
 
 pub use pane::Pane;
+pub use surface::{Acquired, Drawable, PaneSurface};
 
 use self::atlas::GlyphAtlas;
 use self::instances::{GlyphInstance, RectInstance, Uniforms};
@@ -61,10 +65,19 @@ pub enum PaintError {
     /// A face file could not be read, or no loaded face has the family: the
     /// painter does not fall back to another font silently.
     FontMissing,
+    SurfaceCreate(wgpu::CreateSurfaceError),
+    /// The surface cannot take [`Painter::FORMAT`].
+    SurfaceFormat,
+    SurfaceLost,
+    SurfaceOutdated,
+    SurfaceInvalid,
 }
 
-/// The GPU the painter draws with.
+/// The GPU the painter draws with: the instance surfaces are made on, the
+/// adapter they are checked against, the device and its queue.
 struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
 }
@@ -90,7 +103,12 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(PaintError::NoDevice)?;
-        Ok(Gpu { device, queue })
+        Ok(Gpu {
+            instance,
+            adapter,
+            device,
+            queue,
+        })
     }
 }
 
@@ -208,6 +226,23 @@ impl Painter {
         }
     }
 
+    /// A surface for a pane on screen, configured for `size`.
+    ///
+    /// # Safety
+    /// `target` must name a live object of its kind — for
+    /// `CoreAnimationLayer`, a `CAMetalLayer`. The surface retains the layer:
+    /// the caller's reference may go first.
+    pub unsafe fn surface(
+        &self,
+        target: wgpu::SurfaceTargetUnsafe,
+        size: PixelSize,
+    ) -> Result<PaneSurface, PaintError> {
+        // SAFETY: the caller's contract above.
+        let surface = unsafe { self.gpu.instance.create_surface_unsafe(target) }
+            .map_err(PaintError::SurfaceCreate)?;
+        PaneSurface::new(surface, self, size)
+    }
+
     /// Draw `frame` into `target` — of [`Self::FORMAT`], the pane's size —
     /// and submit it.
     pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) {
@@ -221,7 +256,7 @@ impl Painter {
         };
         populate(frame, &pane.cell, &mut glyphs, &mut pane.drawn);
 
-        let Gpu { device, queue } = &self.gpu;
+        let Gpu { device, queue, .. } = &self.gpu;
         self.atlas.upload(queue);
         let uniforms = Uniforms {
             screen_size: [pane.size.width.max(1), pane.size.height.max(1)].map(|side| side as f32),
