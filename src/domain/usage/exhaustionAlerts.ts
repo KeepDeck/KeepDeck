@@ -31,6 +31,9 @@ import { accountWindowForecasts, runOutPhrase } from "./windowForecast";
 export interface ExhaustionAlert {
   resetsAt: number | null;
   usedPct: number;
+  /** The fold that anchored it — how far the clock moved since, for a
+   * reset that leaps further than that. */
+  reportedAt: number;
 }
 
 /** How deep a single-step fall counts as a refill when the window has no
@@ -99,6 +102,7 @@ export function foldExhaustionAlerts(
         alerts.set(row.key, {
           resetsAt: window.resetsAt ?? null,
           usedPct: window.usedPct,
+          reportedAt: now,
         });
         // Everything the old `!== "ok"` covered: the window has not been
         // shown to survive, so the alarm stays armed and its memory has to
@@ -114,6 +118,7 @@ export function foldExhaustionAlerts(
         alerts.set(row.key, {
           resetsAt: window.resetsAt ?? null,
           usedPct: window.usedPct,
+          reportedAt: now,
         });
       }
       // Anything else drops the memory: a real recovery, or an instance

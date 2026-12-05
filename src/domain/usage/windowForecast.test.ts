@@ -154,15 +154,34 @@ describe("reportJournal", () => {
     expect(currentSegment(journal, {}).map((row) => row.usedPct)).toEqual([1, 4]);
   });
 
-  it("turns a window over only once its old reset has passed", () => {
+  it("turns a window over at its reset, or before it when the next window's end arrives early", () => {
     const old = report({ reportedAt: NOW - 10 * MIN, usedPct: 40, resetsAt: NOW });
-    const jumpAt = (reportedAt: number) =>
-      report({ reportedAt, usedPct: 2, resetsAt: reportedAt + 300 * MIN });
+    const at = (reportedAt: number, resetsAt: number) => report({ reportedAt, usedPct: 2, resetsAt });
     // Arriving exactly at the old reset carrying a new one IS a turnover.
-    expect(currentSegment([old, jumpAt(NOW)], {})).toHaveLength(1);
-    // One millisecond earlier the old window is still alive, and a live
-    // window cannot move its end: the jump is not a boundary.
-    expect(currentSegment([old, jumpAt(NOW - 1)], {})).toHaveLength(2);
+    expect(currentSegment([old, at(NOW, NOW + 300 * MIN)], {})).toHaveLength(1);
+    // A second before it, stamped when the poll was sent: the answer is the
+    // next window's, ending a whole window on — a turnover too.
+    expect(currentSegment([old, at(NOW - 1_000, NOW - 1_000 + 300 * MIN)], {})).toHaveLength(1);
+    // A live window's end moved an hour and a half: a correction, not a
+    // new window — under half the window beyond the clock.
+    expect(currentSegment([old, at(NOW - 5 * MIN, NOW + 90 * MIN)], {})).toHaveLength(2);
+    // A window waiting for first use, polled four hours apart: its end
+    // walked exactly as far as the clock did — no leap, no turnover.
+    const idle = (reportedAt: number) => report({ reportedAt, usedPct: 0, resetsAt: reportedAt + 300 * MIN });
+    expect(currentSegment([idle(NOW - 240 * MIN), idle(NOW)], {})).toHaveLength(2);
+  });
+
+  it("cuts a week at a reply that crossed its reset, with no start stated", () => {
+    // A rolling week states no start: the cut alone keeps its readings apart.
+    const reset = NOW - 30 * MIN;
+    const WEEK = 7 * 24 * 60 * MIN;
+    const journal = [
+      report({ windowMinutes: 10_080, reportedAt: reset - 60 * MIN, usedPct: 70, resetsAt: reset }),
+      report({ windowMinutes: 10_080, reportedAt: reset - 1_000, usedPct: 0, resetsAt: reset + WEEK }),
+      report({ windowMinutes: 10_080, reportedAt: reset + 10 * MIN, usedPct: 1, resetsAt: reset + WEEK }),
+      report({ windowMinutes: 10_080, reportedAt: reset + 20 * MIN, usedPct: 2, resetsAt: reset + WEEK }),
+    ];
+    expect(currentSegment(journal, {}).map((row) => row.usedPct)).toEqual([1, 2]);
   });
 
   it("starts the trajectory at the first spend, and keeps an idle one whole", () => {
