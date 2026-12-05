@@ -13,23 +13,22 @@ use super::{
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 /// The Frame `screen` shows through `viewport`, in `theme`'s colours, with
-/// `highlights` laid over. `first` is the number of `screen.rows[0]`
-/// (`LineNo(VtEmulator::lines_evicted())`).
+/// `highlights` laid over. Its rows are numbered as keepdeck-vt numbers the
+/// screen's (`screen.first` the first's).
 pub fn build(
     screen: RenderView<'_>,
-    first: LineNo,
     viewport: Viewport,
     theme: &TerminalTheme,
     highlights: &[Highlight],
 ) -> Frame {
-    let shown = Shown::of(&screen, first, viewport);
+    let shown = Shown::of(&screen, viewport);
     let cursor = cursor(&screen, &shown, theme);
     let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
     let rows: Vec<FrameRow> = screen.rows[shown.start..shown.end]
         .iter()
         .enumerate()
         .map(|(index, row)| FrameRow {
-            line: LineNo(first.0 + (shown.start + index) as u64),
+            line: LineNo(screen.first.0 + (shown.start + index) as u64),
             cells: row
                 .cells
                 .iter()
@@ -63,7 +62,7 @@ impl Shown {
     /// `Bottom` shows the screen. `At` shows as many rows from `top`, clamped
     /// to the lines held, and one more when it is drawn a part of a row up and
     /// a row is held below; with none below there is nothing to offset by.
-    fn of(screen: &RenderView<'_>, first: LineNo, viewport: Viewport) -> Shown {
+    fn of(screen: &RenderView<'_>, viewport: Viewport) -> Shown {
         let held = screen.rows.len();
         let bottom = screen.visible_start();
         match viewport {
@@ -73,7 +72,7 @@ impl Shown {
                 offset_px: 0.0,
             },
             Viewport::At { top, offset_px } => {
-                let start = usize::try_from(top.0.saturating_sub(first.0))
+                let start = usize::try_from(top.0.saturating_sub(screen.first.0))
                     .map_or(bottom, |from_first| from_first.min(bottom));
                 let end = start + (held - bottom);
                 if offset_px > 0.0 && offset_px.is_finite() && end < held {

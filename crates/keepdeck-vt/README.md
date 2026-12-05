@@ -9,15 +9,16 @@ rule and no machine — a caller feeds it bytes and reads the screen.
 ## What it offers
 
 - `VtEmulator` — `process` the program's bytes, `resize` the screen, `view`
-  the rows (scrollback first, then the screen), `take_responses` to write back
-  to the program, and the modes and facts the program set: mouse protocol,
-  bracketed paste, application cursor keys, focus reporting, the title, the
-  working directory (OSC 7), and how many lines were evicted off the top.
+  the rows (scrollback first, then the screen) with the first one's line
+  number, `take_responses` to write back to the program, and the modes and
+  facts the program set: mouse protocol, bracketed paste, application cursor
+  keys, focus reporting, the title and the working directory (OSC 7).
 - `Cell`, `Row`, `CellFlags`, `TermColor` — what a cell holds. Colours stay
   codes: `Default`, an index, or a 24-bit value. `xterm_256` gives the xterm
   standard's colour for indexes 16–255; the sixteen below are a theme's.
 - `LineNo` — a line of output's number, the one type every layer above keys a
-  line by.
+  line by. The view numbers its rows: whoever reads it never counts evicted
+  lines itself.
 
 ## What it does not know
 

@@ -31,6 +31,9 @@ formatted with rustfmt. What changed in the fork:
   named indexes `TermColor::BLACK` … `TermColor::WHITE` are removed.
 - `Grid::scroll_offset_y` is removed (never read) and `content_seq()` with it.
 - `LineNo` is added in `src/lines/mod.rs`: a line of output's number.
+  `RenderView` carries its first row's, `first`, set by `view()` from the
+  lines evicted; `VtEmulator::lines_evicted()` is removed, the view's number
+  being the one way to read it.
 - Clippy findings are fixed where they stand: the DEC-mode loops in the parser
   iterate the parameters, a manual `div_ceil` is `div_ceil`, a doc line no
   longer reads as a list item, and a test loop iterates its cells.

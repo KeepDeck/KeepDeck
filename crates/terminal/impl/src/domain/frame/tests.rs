@@ -38,13 +38,7 @@ fn history() -> VtEmulator {
 }
 
 fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame {
-    build(
-        em.view(),
-        LineNo(em.lines_evicted()),
-        viewport,
-        &theme(),
-        highlights,
-    )
+    build(em.view(), viewport, &theme(), highlights)
 }
 
 fn at(top: u64, offset_px: f32) -> Viewport {
@@ -322,7 +316,7 @@ fn the_viewport_shows_lines_from_its_top() {
 fn top_is_clamped_to_the_lines_held() {
     let mut em = VtEmulator::new(4, 2, 2);
     em.process(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
-    assert_eq!(em.lines_evicted(), 2, "the fork keeps lines 2–5");
+    assert_eq!(em.view().first, LineNo(2), "the fork keeps lines 2–5");
     assert_eq!(lines(&frame(&em, at(0, 0.0), &[])), [2, 3]);
     assert_eq!(lines(&frame(&em, at(3, 0.0), &[])), [3, 4]);
     assert_eq!(lines(&frame(&em, at(99, 0.0), &[])), [4, 5]);
@@ -425,6 +419,7 @@ fn row_of(cells: Vec<Cell>) -> Frame {
     let screen = RenderView {
         rows: &rows,
         visible_rows: 1,
+        first: LineNo(0),
         cursor: CursorState {
             row: 0,
             col: 0,
@@ -432,7 +427,7 @@ fn row_of(cells: Vec<Cell>) -> Frame {
             style: CursorStyle::BlockSteady,
         },
     };
-    build(screen, LineNo(0), Viewport::Bottom, &theme(), &[])
+    build(screen, Viewport::Bottom, &theme(), &[])
 }
 
 #[test]

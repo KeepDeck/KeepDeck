@@ -8,7 +8,7 @@ use crate::grid::{
     CursorStyle, Grid, MouseEncoding, MouseProtocol, MouseTracking, PromptMarker, Row,
 };
 use crate::parser::{Action, EraseMode, Parser, PromptKind, SgrAction};
-use crate::{CellFlags, TermColor};
+use crate::{CellFlags, LineNo, TermColor};
 
 /// Cursor state surfaced to the renderer.
 #[derive(Debug, Clone, Copy)]
@@ -22,8 +22,9 @@ pub struct CursorState {
 /// Zero-copy borrowed view of the buffer for the per-frame render path —
 /// the Warp model (the renderer borrows the grid; it never clones it each
 /// frame). Carries only what the renderer + selection + hit-testing read:
-/// the rows slice, the visible-row count, and the cursor. Produced cheaply by
-/// [`VtEmulator::view`] (no allocation) and consumed within the frame.
+/// the rows slice, the visible-row count, the first row's line number and the
+/// cursor. Produced cheaply by [`VtEmulator::view`] (no allocation) and
+/// consumed within the frame.
 ///
 /// `rows` is the **entire** buffer (scrollback first, then visible); the
 /// renderer windows it to the on-screen rows itself.
@@ -31,6 +32,9 @@ pub struct CursorState {
 pub struct RenderView<'a> {
     pub rows: &'a [Row],
     pub visible_rows: usize,
+    /// The number of `rows[0]`: the lines evicted off the top before it.
+    /// Row `i` is line `first + i`.
+    pub first: LineNo,
     pub cursor: CursorState,
 }
 
@@ -352,6 +356,7 @@ impl VtEmulator {
         RenderView {
             rows: self.grid.all_rows(),
             visible_rows: self.grid.visible_rows(),
+            first: LineNo(self.grid.lines_evicted()),
             cursor: self.cursor_state(),
         }
     }
@@ -382,11 +387,5 @@ impl VtEmulator {
     /// it; `None` until it does, and again after a full reset.
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
-    }
-
-    /// Monotonic count of scrollback lines evicted off the top (buffer full).
-    /// Used to keep a scrolled-up viewport anchored as old lines erode.
-    pub fn lines_evicted(&self) -> u64 {
-        self.grid.lines_evicted()
     }
 }
