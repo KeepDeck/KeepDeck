@@ -13,6 +13,7 @@ import {
   utcMonthBefore,
   type CallTokens,
   type CarriedRecord,
+  type ExtraUsage,
   type LimitsNormalizer,
   type TailWatch,
   type UsageCall,
@@ -194,8 +195,9 @@ function normalizeKimiWire(
  * began one UTC month before its reset. `limit_month_code` is Code's share
  * OF that month, not a limit of its own: no window, but the month's parts —
  * kimi's chat (the total less Code) and Code, as kimi shows them. This is all
- * kimi itself reads (kimi-code ≥ 0.43.1); the older `usage`, `limits[]` and
- * `totalQuota` keys are not read.
+ * kimi itself reads (kimi-code ≥ 0.43.1), with the booster wallet beside
+ * it ([`boosterWallet`]); the older `usage`, `limits[]` and `totalQuota`
+ * keys are not read.
  */
 const QUOTA_WINDOWS = [
   ["limit_5h", PERIOD_MINUTES.fiveHours],
@@ -205,8 +207,9 @@ const QUOTA_WINDOWS = [
 
 export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   const raw = parseJsonRecord(body);
-  const usages = raw && isJsonRecord(raw.usages) ? raw.usages : undefined;
-  if (!usages) return null;
+  if (!raw) return null;
+  const usages = isJsonRecord(raw.usages) ? raw.usages : {};
+  const extraUsage = boosterWallet(raw.boosterWallet);
   const windows: UsageWindow[] = [];
   let unread = false;
   for (const [key, windowMinutes] of QUOTA_WINDOWS) {
@@ -218,8 +221,55 @@ export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   }
   // A limit the document names but that cannot be read is not one the plan
   // lacks: a partial claim leaves its last reading standing.
-  return windows.length > 0 ? reportedLimits(windows, at, { partial: unread }) : null;
+  return windows.length > 0 || extraUsage
+    ? reportedLimits(windows, at, { partial: unread, ...(extraUsage ? { extraUsage } : {}) })
+    : null;
 };
+
+/**
+ * kimi's booster wallet → the account's Extra Usage, read as kimi reads it
+ * (kimi-code's managed usage): a BOOSTER balance with an amount above zero,
+ * or none. The balance is fixed point, a million to the cent, a sliver under
+ * a cent counting as one; the month's spend and cap are cents, the cap
+ * holding only when enabled and above zero; the currency is the cap's, else
+ * the spend's, else USD. Cents become major units as kimi shows them: a
+ * hundred to the unit.
+ */
+function boosterWallet(raw: unknown): ExtraUsage | undefined {
+  if (!isJsonRecord(raw) || !isJsonRecord(raw.balance) || raw.balance.type !== "BOOSTER") return undefined;
+  const amount = wholeNumber(raw.balance.amount);
+  if (amount === undefined || amount <= 0) return undefined;
+  const left = wholeNumber(raw.balance.amountLeft);
+  const cap = money(raw.monthlyChargeLimit);
+  const used = money(raw.monthlyUsed);
+  const capped = raw.monthlyChargeLimitEnabled === true && cap !== undefined && cap.cents > 0;
+  return {
+    currency: asNonEmptyString(cap?.currency) ?? asNonEmptyString(used?.currency) ?? "USD",
+    usedThisMonth: (used?.cents ?? 0) / 100,
+    monthlyCap: capped ? cap.cents / 100 : null,
+    balance: (left === undefined ? 0 : fixedPointCents(left)) / 100,
+  };
+}
+
+/** A `{priceInCents, currency}` amount, or undefined without its cents. */
+function money(raw: unknown): { cents: number; currency: unknown } | undefined {
+  if (!isJsonRecord(raw)) return undefined;
+  const cents = wholeNumber(raw.priceInCents);
+  return cents === undefined ? undefined : { cents, currency: raw.currency };
+}
+
+/** A whole number from a number or a numeric string, its fraction dropped. */
+function wholeNumber(value: unknown): number | undefined {
+  const number = asCount(value);
+  return number === undefined ? undefined : Math.trunc(number);
+}
+
+/** A fixed-point amount in cents: a million to the cent, a sliver under a
+ * cent counting as one. */
+function fixedPointCents(value: number): number {
+  const cents = value / 1_000_000;
+  return cents > 0 && cents < 1 ? 1 : Math.round(cents);
+}
 
 /** The month's use, split as kimi splits it: Code's share, read from its
  * own entry (none read is none spent), and the rest of the total — chat. */

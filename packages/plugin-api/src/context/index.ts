@@ -85,6 +85,7 @@ export type {
   ApiActivity,
   AgentLimits,
   CallTokens,
+  ExtraUsage,
   CarriedRecord,
   LimitsNormalizer,
   LimitsRead,

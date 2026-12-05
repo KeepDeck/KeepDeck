@@ -25,6 +25,7 @@ const card = (over: Partial<ProviderCardView> = {}): ProviderCardView => ({
   windows: [windowView()],
   charted: [],
   others: [],
+  extraUsage: null,
   ...over,
 });
 

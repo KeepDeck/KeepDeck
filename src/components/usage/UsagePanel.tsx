@@ -6,13 +6,14 @@ import {
   windowLabel,
   type AccountUsage,
 } from "../../domain/usage";
+import { extraUsageView, type ExtraUsageView } from "../../presentation/extraUsageView";
 import { seriesColorFor } from "../../presentation/usagePalette";
 import { panelWindowCaptions, reportedAgeCaption } from "../../presentation/usageView";
 import { type WindowReport } from "../../domain/usage/reportJournal";
 import { windowBurn } from "../../domain/usage/windowBurn";
 import { accountWindowForecasts } from "../../domain/usage/windowForecast";
 import { useSettingsWrite } from "../../app/useSettings";
-import { UsageWindowBar } from "./UsageWindowBar";
+import { UsageBar, UsageWindowBar } from "./UsageWindowBar";
 import { WindowBurn } from "./WindowBurn";
 import { WindowValue } from "./WindowValue";
 
@@ -139,6 +140,7 @@ export function UsagePanel({
                   </div>
                 );
               })}
+              {account.extraUsage && <ExtraUsageRow view={extraUsageView(account.extraUsage)} />}
             </div>
           );
         })}
@@ -153,6 +155,23 @@ export function UsagePanel({
         Open statistics
         <span aria-hidden>→</span>
       </button>
+    </div>
+  );
+}
+
+/** The account's Extra Usage, laid out as a window's row: its name, the
+ * cap's bar when there is a cap, the month's spend, and its lines under. */
+function ExtraUsageRow({ view }: { view: ExtraUsageView }) {
+  return (
+    <div className="usage-window">
+      <span className="usage-window__label">{view.label}</span>
+      {view.bar ? <UsageBar fillPct={view.bar.fillPct} className={view.bar.className} /> : <span />}
+      <span className="usage-window__detail">{view.used}</span>
+      <span className="usage-window__lines">
+        {view.lines.map((line) => (
+          <small key={line}>{line}</small>
+        ))}
+      </span>
     </div>
   );
 }

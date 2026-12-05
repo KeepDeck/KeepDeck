@@ -15,6 +15,7 @@ import {
   type PaneUsage,
   type UsageWindow,
 } from "./usage";
+import type { ExtraUsage } from "@keepdeck/plugin-api";
 
 /* The per-agent normalizers live (and are tested) with their plugins; this
  * file covers what no plugin decides — how reports combine. */
@@ -69,6 +70,28 @@ describe("foldAccount", () => {
     // And when the poll says the cap is gone, a cap read before it goes.
     const capped = fold(report([week, { ...month, usedPct: 99 }], 40), live, 40);
     expect(fold(capped, report([week], 100), 40)).toEqual(report([{ ...week, usedPct: 43 }], 102));
+  });
+
+  it("folds an account's Extra Usage by a window's rules, with its own reading time", () => {
+    const wallet = (usedThisMonth: number): ExtraUsage => ({ currency: "USD", usedThisMonth, monthlyCap: null });
+    const spending = (account: AccountUsage, extraUsage: ExtraUsage): AccountUsage => ({ ...account, extraUsage }) as AccountUsage;
+    const extraOf = (account: AccountUsage) => (account.kind === "reported" ? account.extraUsage : undefined);
+    // Whole at 100 with it; a partial at 120 leaves it out: it stands, read at 100.
+    const kept = fold(spending(report([week], 100), wallet(5)), report([{ ...week, usedPct: 43 }], 120, true), 100);
+    expect(kept).toMatchObject({ reportedAt: 120 });
+    expect(extraOf(kept)).toEqual({ ...wallet(5), readAt: 100 });
+    // A late whole report stamped 110 leaves it out, newer than its reading: it goes.
+    expect(extraOf(fold(kept, report([week], 110), 100))).toBeUndefined();
+    // One stamped 90, older than its reading, does not take it.
+    expect(extraOf(fold(kept, report([week], 90), 100))).toEqual({ ...wallet(5), readAt: 100 });
+    // A newer reading replaces it; an older one does not.
+    expect(extraOf(fold(kept, spending(report([], 130, true), wallet(7)), 100))).toEqual(wallet(7));
+    expect(extraOf(fold(kept, spending(report([], 95, true), wallet(7)), 100))).toEqual({ ...wallet(5), readAt: 100 });
+    // Sent alone, it joins when read after the account was last stated whole…
+    expect(extraOf(fold(report([week], 100), spending(report([], 105, true), wallet(2)), 100))).toEqual(wallet(2));
+    // …and not when a whole statement since has left it out.
+    const stated = report([week], 120);
+    expect(fold(stated, spending(report([], 110, true), wallet(2)), 120)).toBe(stated);
   });
 
   it("lets no late report bring back what a newer whole one removed", () => {
@@ -432,6 +455,8 @@ describe("usage cache", () => {
     ],
     reportedAt: 1_738_400_000_000,
     sourcePaneId: "pane-7",
+    // Extra Usage keeps its amounts, and when it was read.
+    extraUsage: { currency: "CNY", usedThisMonth: 50, monthlyCap: null, balance: 100, readAt: 1_738_390_000_000 },
   };
 
   it("round-trips accounts with when they were stated whole, blanking the pane attribution", () => {
@@ -471,13 +496,19 @@ describe("usage cache", () => {
         },
         // An account with no limits is a state, not damage.
         noWindows: { kind: "reported", reportedAt: 5, windows: [] },
+        // Extra Usage that does not read goes alone; the windows stay.
+        badExtra: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 9 }], extraUsage: { currency: "", usedThisMonth: 1, monthlyCap: null } },
+        capless: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 9 }], extraUsage: { currency: "USD", usedThisMonth: 1 } },
         badPct: { kind: "reported", reportedAt: 5, windows: [{ usedPct: "x" }] },
         unavailable: { kind: "unavailable", reason: "api-key", reportedAt: 5 },
         junk: 7,
       },
     });
     const back = hydrateUsageCache(json);
-    expect([...back.keys()]).toEqual(["good", "parts", "noWindows"]);
+    expect([...back.keys()]).toEqual(["good", "parts", "noWindows", "badExtra", "capless"]);
+    for (const provider of ["badExtra", "capless"]) {
+      expect(back.get(provider)?.account).toEqual({ kind: "reported", reportedAt: 5, sourcePaneId: "", windows: [{ usedPct: 9, resetsAt: null, windowMinutes: null }] });
+    }
     expect(back.get("parts")?.account).toMatchObject({
       windows: [{ usedPct: 9, parts: [{ name: "code", usedPct: 100 }] }, { usedPct: 9 }, { usedPct: 9 }],
     });

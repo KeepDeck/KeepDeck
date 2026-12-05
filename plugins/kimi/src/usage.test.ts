@@ -281,6 +281,65 @@ describe("normalizeKimiUsages", () => {
     ).toEqual([7, 0.4, 100]);
   });
 
+  describe("the booster wallet", () => {
+    /** kimi's own fixture (kimi-code's managed-usage test): a CNY booster,
+     * capped at ¥200, ¥50 spent this month, ¥100 left of ¥200. */
+    const WALLET = {
+      balance: { type: "BOOSTER", amount: "20000000000", amountLeft: "10000000000" },
+      monthlyChargeLimitEnabled: true,
+      monthlyChargeLimit: { currency: "CNY", priceInCents: "20000" },
+      monthlyUsed: { currency: "CNY", priceInCents: "5000" },
+    };
+    const extraOf = (boosterWallet: unknown, usages: unknown = FULL.usages) => {
+      const account = normalizeKimiUsages(JSON.stringify({ usages, boosterWallet }), AT);
+      return account?.kind === "reported" ? account.extraUsage : account;
+    };
+
+    it("is the account's Extra Usage, in major units, beside the windows", () => {
+      const account = normalizeKimiUsages(JSON.stringify({ ...FULL, boosterWallet: WALLET }), AT);
+      expect(account).toMatchObject({ windows: windowsOf(FULL) });
+      expect(account?.kind === "reported" ? account.extraUsage : null).toEqual({
+        currency: "CNY",
+        usedThisMonth: 50,
+        monthlyCap: 200,
+        balance: 100,
+      });
+    });
+
+    it("has no cap unless one is enabled above zero", () => {
+      expect(extraOf({ ...WALLET, monthlyChargeLimitEnabled: false })).toMatchObject({ monthlyCap: null });
+      expect(extraOf({ ...WALLET, monthlyChargeLimit: { currency: "CNY", priceInCents: "0" } })).toMatchObject({ monthlyCap: null });
+      expect(extraOf({ ...WALLET, monthlyChargeLimit: undefined })).toMatchObject({ monthlyCap: null });
+    });
+
+    it("takes the cap's currency, else the spend's, else USD", () => {
+      expect(extraOf({ ...WALLET, monthlyChargeLimit: { priceInCents: 100 } })).toMatchObject({ currency: "CNY" });
+      expect(extraOf({ ...WALLET, monthlyChargeLimit: undefined, monthlyUsed: { priceInCents: 100, currency: "" } })).toMatchObject({
+        currency: "USD",
+        usedThisMonth: 1,
+      });
+    });
+
+    it("counts a sliver of a cent left as a cent, and nothing left as nothing", () => {
+      const balance = (amountLeft: unknown) => extraOf({ ...WALLET, balance: { ...WALLET.balance, amountLeft } });
+      expect(balance(1)).toMatchObject({ balance: 0.01 });
+      expect(balance(2_500_000)).toMatchObject({ balance: 0.03 });
+      expect(balance(undefined)).toMatchObject({ balance: 0 });
+    });
+
+    it("is none without a booster balance above zero", () => {
+      expect(extraOf({})).toBeUndefined();
+      expect(extraOf({ ...WALLET, balance: { type: "PLAN", amount: "20000000000" } })).toBeUndefined();
+      expect(extraOf({ ...WALLET, balance: { type: "BOOSTER", amount: "0" } })).toBeUndefined();
+      expect(extraOf({ ...WALLET, balance: { type: "BOOSTER" } })).toBeUndefined();
+    });
+
+    it("is a claim on its own when the document names no limit", () => {
+      expect(extraOf(WALLET, {})).toMatchObject({ currency: "CNY" });
+      expect(normalizeKimiUsages(JSON.stringify({ boosterWallet: WALLET }), AT)).toMatchObject({ windows: [] });
+    });
+  });
+
   it("reads nothing from the legacy document, garbage or an empty one", () => {
     // The keys kimi no longer reads: a usage row, limit rows and a quota.
     const legacy = {

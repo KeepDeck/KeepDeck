@@ -55,6 +55,24 @@ export interface UsagePart {
   usedPct: number;
 }
 
+/** Money an account can spend beyond its plan's limits, as its provider
+ * states it (kimi's booster wallet). No window: no reset, no forecast.
+ * Amounts in MAJOR units of `currency` — 12.5 is $12.50 — the plugin
+ * converts its provider's fixed point once. */
+export interface ExtraUsage {
+  /** ISO 4217 code, as the provider sends it. */
+  currency: string;
+  /** Spent beyond the plan this month. */
+  usedThisMonth: number;
+  /** The month's spending cap, above zero; null — none set ("Unlimited"). */
+  monthlyCap: number | null;
+  /** What is left of a prepaid top-up, when the provider keeps one. */
+  balance?: number;
+  /** When it was read, if earlier than its account's report — as a
+   * window's [`UsageWindow.readAt`]. The host fills it. */
+  readAt?: number;
+}
+
 /** The period lengths the host names — 5h, day, week, month — in minutes:
  * one place for the host's labels and every plugin's windows. */
 export const PERIOD_MINUTES = {
@@ -128,6 +146,10 @@ export type AccountUsage =
        * may carry its rolling windows and never a monthly allowance that
        * only an account read has. */
       partial?: true;
+      /** Money the account can spend beyond its plan's limits, when its
+       * provider has it. Absent: none. A partial report that does not name
+       * it leaves the last reading standing, as it does a window. */
+      extraUsage?: ExtraUsage;
     }
   | {
       kind: "unavailable";
@@ -567,9 +589,16 @@ export function percentWindow(fields: {
 export function reportedLimits(
   windows: UsageWindow[],
   at: number,
-  opts: { partial?: boolean } = {},
+  opts: { partial?: boolean; extraUsage?: ExtraUsage } = {},
 ): AccountUsage {
-  return { kind: "reported", windows, reportedAt: at, sourcePaneId: "", ...(opts.partial ? { partial: true } : {}) };
+  return {
+    kind: "reported",
+    windows,
+    reportedAt: at,
+    sourcePaneId: "",
+    ...(opts.partial ? { partial: true } : {}),
+    ...(opts.extraUsage ? { extraUsage: opts.extraUsage } : {}),
+  };
 }
 
 /** A response body as a JSON object, or null when it is not JSON or not an

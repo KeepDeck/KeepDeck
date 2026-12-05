@@ -1,6 +1,6 @@
 import { isObjectLike } from "../json";
 import { accountWindowKeys, windowReportKey } from "./reportJournal";
-import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
+import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type ExtraUsage, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
  * Usage domain — the host-side rules over the usage contract. The TYPES and
@@ -129,18 +129,47 @@ export function foldAccount(current: AccountState | undefined, incoming: Account
     const freshAt = windowReadAt(theirs, fresh);
     if (freshAt > current.statedAt) read.push({ window: fresh, readAt: freshAt });
   }
+  const extra = foldExtraUsage(ours, theirs, incoming.statedAt, current.statedAt);
   const reportedAt = Math.max(ours.reportedAt, theirs.reportedAt);
   const unchanged =
     reportedAt === ours.reportedAt &&
+    extra?.extraUsage === ours.extraUsage &&
     read.length === ours.windows.length &&
     read.every((entry, index) => entry.window === ours.windows[index]);
   if (unchanged) return restated(current, ours, statedAt);
-  const newest = withoutPartial(theirs.reportedAt > ours.reportedAt ? theirs : ours);
-  const windows = read.map(({ window, readAt }) => {
-    const { readAt: _readAt, ...rest } = window;
-    return readAt < reportedAt ? { ...rest, readAt } : rest;
-  });
-  return { account: { ...newest, windows, reportedAt }, statedAt };
+  const { extraUsage: _extraUsage, ...newest } = withoutPartial(theirs.reportedAt > ours.reportedAt ? theirs : ours);
+  const stamped = <T extends { readAt?: number }>(reading: T, readAt: number): T => {
+    const { readAt: _readAt, ...rest } = reading;
+    return (readAt < reportedAt ? { ...rest, readAt } : rest) as T;
+  };
+  const windows = read.map(({ window, readAt }) => stamped(window, readAt));
+  return {
+    account: {
+      ...newest,
+      windows,
+      reportedAt,
+      ...(extra ? { extraUsage: stamped(extra.extraUsage, extra.readAt) } : {}),
+    },
+    statedAt,
+  };
+}
+
+/** The account's Extra Usage after a fold — one more reading, by a
+ * window's rules: named by both, the fresher reading; held alone, it goes
+ * once a whole statement newer than its reading leaves it out; sent alone,
+ * it joins when read after the account was last stated whole. */
+function foldExtraUsage(
+  ours: Extract<AccountUsage, { kind: "reported" }>,
+  theirs: Extract<AccountUsage, { kind: "reported" }>,
+  incomingStatedAt: number,
+  currentStatedAt: number,
+): { extraUsage: ExtraUsage; readAt: number } | null {
+  const held = ours.extraUsage && { extraUsage: ours.extraUsage, readAt: ours.extraUsage.readAt ?? ours.reportedAt };
+  const sent = theirs.extraUsage && { extraUsage: theirs.extraUsage, readAt: theirs.extraUsage.readAt ?? theirs.reportedAt };
+  if (held && sent) return sent.readAt > held.readAt ? sent : held;
+  if (held) return incomingStatedAt <= held.readAt ? held : null;
+  if (sent) return sent.readAt > currentStatedAt ? sent : null;
+  return null;
 }
 
 /** The same state when nothing moved — its identity is how the host knows
@@ -399,6 +428,28 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
   };
 }
 
+/** A cached account's Extra Usage, or undefined when it has none or it does
+ * not read — the account's windows stand either way. An entry written
+ * before the field existed has none. */
+function readExtraUsage(value: unknown): ExtraUsage | undefined {
+  if (!isObjectLike(value)) return undefined;
+  const amount = (field: unknown) => (typeof field === "number" && Number.isFinite(field) ? field : undefined);
+  const usedThisMonth = amount(value.usedThisMonth);
+  const monthlyCap = value.monthlyCap === null ? null : amount(value.monthlyCap);
+  if (typeof value.currency !== "string" || value.currency === "" || usedThisMonth === undefined || monthlyCap === undefined) {
+    return undefined;
+  }
+  const balance = amount(value.balance);
+  const readAt = amount(value.readAt);
+  return {
+    currency: value.currency,
+    usedThisMonth,
+    monthlyCap,
+    ...(balance !== undefined ? { balance } : {}),
+    ...(readAt !== undefined ? { readAt } : {}),
+  };
+}
+
 /** Where a cached window's use went: a part that does not read is dropped
  * alone, and an entry written before the field existed has none. */
 function readParts(value: unknown): { parts?: UsagePart[] } {
@@ -452,7 +503,8 @@ export function hydrateUsageCache(json: string): Map<string, AccountState> {
         : typeof e.statedAt === "number" && Number.isFinite(e.statedAt)
           ? Math.min(e.statedAt, e.reportedAt)
           : e.reportedAt;
-    out.set(provider, { account: reportedLimits(windows, e.reportedAt), statedAt });
+    const extraUsage = readExtraUsage(e.extraUsage);
+    out.set(provider, { account: reportedLimits(windows, e.reportedAt, extraUsage ? { extraUsage } : {}), statedAt });
   }
   return out;
 }

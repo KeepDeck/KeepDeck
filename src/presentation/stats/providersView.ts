@@ -3,6 +3,7 @@ import type { UsageRow } from "../../domain/usage/history/event";
 import { providerWindowGroups, type ProviderWindowGroup, type ProviderWindowRow } from "../../domain/usage/providerWindows";
 import type { WindowReport } from "../../domain/usage/reportJournal";
 import { windowVerdict } from "../../domain/usage/windowForecast";
+import { extraUsageView, type ExtraUsageView } from "../extraUsageView";
 import { seriesColorFor } from "../usagePalette";
 import { reportedAgeCaption, usageLevelClass, windowPartsCaption, windowReadingAge, type ToneText } from "../usageView";
 import { limitsChartView, type LimitsChartView } from "./limitsChartView";
@@ -49,6 +50,8 @@ export interface ProviderCardView {
   /** Each live window with a clock to draw, beside its own chart — the 5h
    * window on its hours, the week on its days — the most urgent on top. */
   charted: { window: ProviderWindowView; chart: LimitsChartView }[];
+  /** Money the account can spend beyond its plan, when it has any. */
+  extraUsage: ExtraUsageView | null;
   /** The windows with no chart to draw — reset, or without a span — as
    * small tiles in a row. */
   others: ProviderWindowView[];
@@ -148,6 +151,7 @@ export function providersView(
       windows,
       charted,
       others: windows.filter((window) => !drawn.has(window)),
+      extraUsage: group.extraUsage ? extraUsageView(group.extraUsage) : null,
     };
   });
   return {

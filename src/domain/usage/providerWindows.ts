@@ -1,4 +1,4 @@
-import { windowBounds } from "@keepdeck/plugin-api";
+import { windowBounds, type ExtraUsage } from "@keepdeck/plugin-api";
 import { panelWindows, usageStale } from "./format";
 import type { WindowReport } from "./reportJournal";
 import type { UsageRow } from "./history/event";
@@ -71,6 +71,8 @@ export interface ProviderWindowGroup {
   reportedAt: number;
   stale: boolean;
   rows: ProviderWindowRow[];
+  /** Money the account can spend beyond its plan, when its provider has it. */
+  extraUsage: ExtraUsage | null;
   /** Every window this account reported has since reset, so nothing here
    * describes the present. A domain question, not a rendering one — a
    * `keepdeck status` printer needs the same answer to know whether to
@@ -128,6 +130,7 @@ export function providerWindowGroups(
       reportedAt: account.reportedAt,
       stale: usageStale(account.reportedAt, now),
       rows,
+      extraUsage: account.extraUsage ?? null,
       idle: rows.every((row) => row.expired),
     });
   }
