@@ -134,6 +134,7 @@ describe("UsagePanel", () => {
     expect(extra?.querySelector(".usage-window__detail")?.textContent).toBe("$12.50");
     expect(extra?.querySelector<HTMLElement>(".usage-bar i")?.style.width).toBe("25%");
     expect([...(extra?.querySelectorAll(".usage-window__lines small") ?? [])].map((line) => line.textContent)).toEqual([
+      "Used this month",
       "Monthly limit $50.00",
       "Balance $3.00",
     ]);

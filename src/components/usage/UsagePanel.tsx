@@ -140,7 +140,7 @@ export function UsagePanel({
                   </div>
                 );
               })}
-              {account.extraUsage && <ExtraUsageRow view={extraUsageView(account.extraUsage)} />}
+              {account.extraUsage && <ExtraUsageRow view={extraUsageView(account, account.extraUsage, now)} />}
             </div>
           );
         })}
@@ -169,7 +169,9 @@ function ExtraUsageRow({ view }: { view: ExtraUsageView }) {
       <span className="usage-window__detail">{view.used}</span>
       <span className="usage-window__lines">
         {view.lines.map((line) => (
-          <small key={line}>{line}</small>
+          <small key={line.text} className={line.className}>
+            {line.text}
+          </small>
         ))}
       </span>
     </div>

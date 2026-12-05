@@ -5,7 +5,7 @@ import type { WindowReport } from "../../domain/usage/reportJournal";
 import { windowVerdict } from "../../domain/usage/windowForecast";
 import { extraUsageView, type ExtraUsageView } from "../extraUsageView";
 import { seriesColorFor } from "../usagePalette";
-import { reportedAgeCaption, usageLevelClass, windowPartsCaption, windowReadingAge, type ToneText } from "../usageView";
+import { reportedAgeCaption, usageLevelClass, readingAge, windowPartsCaption, type ToneText } from "../usageView";
 import { limitsChartView, type LimitsChartView } from "./limitsChartView";
 
 /**
@@ -34,7 +34,7 @@ export interface ProviderWindowView {
    * window that has reset. */
   verdict: ToneText | null;
   /** How old this window's own reading is, when older than its card says
-   * and stale ([`windowReadingAge`]). */
+   * and stale ([`readingAge`]). */
   age: ToneText | null;
 }
 
@@ -82,7 +82,7 @@ function windowView(row: ProviderWindowRow, group: ProviderWindowGroup, now: num
       ? "reset — waiting for its next report"
       : [windowResetCaption(window, now, "long"), window.resetsAt === null ? "" : formatMoment(window.resetsAt, now)].filter(Boolean).join(" · "),
     verdict: verdict === null ? null : tone(verdict.text, usageLevelClass(verdict.level)),
-    age: windowReadingAge(group, window, now),
+    age: readingAge(group, window, now),
   };
 }
 
@@ -151,7 +151,7 @@ export function providersView(
       windows,
       charted,
       others: windows.filter((window) => !drawn.has(window)),
-      extraUsage: group.extraUsage ? extraUsageView(group.extraUsage) : null,
+      extraUsage: group.extraUsage ? extraUsageView(group, group.extraUsage, now) : null,
     };
   });
   return {

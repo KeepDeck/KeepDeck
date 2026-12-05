@@ -99,7 +99,9 @@ function ExtraUsageTile({ view }: { view: ExtraUsageView }) {
         </span>
       )}
       {view.lines.map((line) => (
-        <small key={line}>{line}</small>
+        <small key={line.text} className={line.className}>
+          {line.text}
+        </small>
       ))}
     </div>
   );

@@ -24,15 +24,15 @@ export function reportedAgeCaption(reportedAt: number, now: number): string {
   return `Updated ${formatAge(reportedAt, now)}`;
 }
 
-/** The age of a window older than its account's report — one a partial
- * report left alone — once that age is stale: the account's own caption
- * would call it fresh. Null for every other window. */
-export function windowReadingAge(
+/** The age of a reading older than its account's report — a window or
+ * Extra Usage a partial report left alone — once that age is stale: the
+ * account's own caption would call it fresh. Null for every other one. */
+export function readingAge(
   account: { reportedAt: number },
-  window: Pick<UsageWindow, "readAt">,
+  reading: { readAt?: number },
   now: number,
 ): ToneText | null {
-  const readAt = windowReadAt(account, window);
+  const readAt = windowReadAt(account, reading);
   if (readAt >= account.reportedAt || !usageStale(readAt, now)) return null;
   return { text: reportedAgeCaption(readAt, now), className: usageLevelClass("warn") };
 }
@@ -49,7 +49,7 @@ export function windowPartsCaption(window: Pick<UsageWindow, "parts">): string |
 /** Everything the popover says under a window, in order: where its use
  * went ([`windowPartsCaption`]), the run-out that beats the reset, the reset
  * ([`panelWindowLines`]), and how old the window's reading is when older
- * than its account says ([`windowReadingAge`]). */
+ * than its account says ([`readingAge`]). */
 export function panelWindowCaptions(
   account: { reportedAt: number },
   window: UsageWindow,
@@ -61,6 +61,6 @@ export function panelWindowCaptions(
     const className = usageLevelClass(level);
     return className ? { text, className } : { text };
   });
-  const age = windowReadingAge(account, window, now);
+  const age = readingAge(account, window, now);
   return [...(parts ? [{ text: parts }] : []), ...lines, ...(age ? [age] : [])];
 }
