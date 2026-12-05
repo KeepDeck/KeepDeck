@@ -234,6 +234,10 @@ describe("the limits lane's reads across agents and runs", () => {
   });
 
   const ANSWER: LimitsRead = { body: "{}", sourceAt: 1 };
+  /** An answer that is no account — a document the plugin cannot read. */
+  const UNREAD: LimitsRead = { body: "legacy", sourceAt: 1 };
+  /** An answer the plugin's normalizer throws on. */
+  const BROKEN: LimitsRead = { body: "broken", sourceAt: 1 };
 
   /** A lane over agents with these reads, `live` of them with a live pane
    * from the start; counts each agent's reads. */
@@ -267,7 +271,10 @@ describe("the limits lane's reads across agents and runs", () => {
           count[agentId] = (count[agentId] ?? 0) + 1;
           return read();
         },
-        normalize: () => ACCOUNT,
+        normalize: (body) => {
+          if (body === BROKEN.body) throw new Error("cannot read it");
+          return body === ANSWER.body ? ACCOUNT : null;
+        },
       },
     });
     let declared = new Map(Object.entries(reads).map(([agentId, read]) => [agentId, declaration(agentId, read)]));
@@ -277,6 +284,7 @@ describe("the limits lane's reads across agents and runs", () => {
       declared = new Map([...declared, [agentId, declaration(agentId, read)]]);
       for (const listener of listeners) listener();
     };
+    const usage = createUsageManager();
     const limits = createUsageLimitsLane({
       deck: store,
       attribution: createPaneAttribution({
@@ -289,12 +297,13 @@ describe("the limits lane's reads across agents and runs", () => {
         current: () => declared,
         subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
       },
-      usage: createUsageManager(),
+      usage,
       sightings: createUsageSightings(),
       tailOf: () => undefined,
       companionOf: () => undefined,
     });
-    return { limits, count, start, stop, redeclare };
+    const account = (agentId: string) => usage.getSnapshot().accounts.get(agentId);
+    return { limits, count, start, stop, redeclare, account };
   }
 
   it("lets one answer serve the boot and a start right after it; a second pane asks nothing", async () => {
@@ -312,6 +321,57 @@ describe("the limits lane's reads across agents and runs", () => {
       expect(count.kimi).toBe(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(count.kimi).toBe(2);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("counts only an answer that gave an account: a start after one that gave none reads at once", async () => {
+    let answer = UNREAD;
+    const { limits, count, start } = lane({ kimi: () => Promise.resolve(answer) });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      answer = ANSWER;
+      await vi.advanceTimersByTimeAsync(1_000);
+      start("kimi");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(2);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("retries an answer that is no account, or that the plugin throws on, as a failed read", async () => {
+    const answers = [UNREAD, BROKEN, ANSWER];
+    const { limits, count, account } = lane({ kimi: () => Promise.resolve(answers.shift() ?? ANSWER) }, ["kimi"]);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      await vi.advanceTimersByTimeAsync(LIMITS_RETRY_MS[0]);
+      expect(count.kimi).toBe(2);
+      await vi.advanceTimersByTimeAsync(LIMITS_RETRY_MS[1]);
+      expect(count.kimi).toBe(3);
+      expect(account("kimi")).toEqual(ACCOUNT);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("reads a replaced source at once, whatever the one before it answered", async () => {
+    const { limits, count, redeclare } = lane({ kimi: () => Promise.resolve(ANSWER) }, ["kimi"]);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      redeclare("kimi", () => Promise.resolve(ANSWER));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(2);
+      // One poller still: the next read is a poll after the new answer.
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 1);
+      expect(count.kimi).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(count.kimi).toBe(3);
     } finally {
       limits.dispose();
     }
@@ -405,17 +465,18 @@ describe("the limits lane's reads across agents and runs", () => {
 
   it("reads the new source at once when the source changes while a read is out", async () => {
     let answer: (read: LimitsRead) => void = () => {};
-    const { limits, count, redeclare } = lane(
+    const { limits, count, redeclare, account } = lane(
       { kimi: () => new Promise<LimitsRead>((resolve) => (answer = resolve)) },
       ["kimi"],
     );
     try {
       await vi.advanceTimersByTimeAsync(0);
       expect(count.kimi).toBe(1);
-      redeclare("kimi", () => Promise.resolve(ANSWER));
+      redeclare("kimi", () => new Promise<LimitsRead>(() => {}));
       // The old source's answer is dropped, and the new source asked.
       answer(ANSWER);
       await vi.advanceTimersByTimeAsync(0);
+      expect(account("kimi")).toBeUndefined();
       expect(count.kimi).toBe(2);
     } finally {
       limits.dispose();

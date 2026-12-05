@@ -1,6 +1,7 @@
 import { paneHasProcess } from "../domain/deck";
 import { log } from "../ipc/log";
 import { usageSourceTimestamp } from "./usageProvenance";
+import type { AgentUsage } from "@keepdeck/plugin-api";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
 export const LIMITS_POLL_MS = 60_000;
@@ -14,17 +15,22 @@ export const LIMITS_POLL_MS = 60_000;
  * once a poll until it answers or starts anew. */
 export const LIMITS_RETRY_MS = [5_000, 15_000, 30_000] as const;
 
-/** How a read went, for the poller that asked: `fresh` — another read
- * answered less than a poll ago, so this one was not sent; `skipped` — the
- * page is hidden or the source is gone, so nothing was asked; `superseded` —
- * the source changed while the read was out, so its answer was dropped. */
-type ReadOutcome = "answered" | "failed" | "fresh" | "skipped" | "superseded";
+type LimitsSource = NonNullable<AgentUsage["limits"]>;
 
-/** One live agent's polling, from its first live pane to its last: the
- * pending read, whether a read is out, and the retries after failed reads
- * spent so far. The agent started anew is a new poller, with no retries
- * spent; another agent's start changes nothing here. */
+/** How a read went, for the poller that asked: `answered` — the source
+ * answered with an account; `failed` — it threw, or what it answered is no
+ * account; `fresh` — the source answered less than a poll ago, so this read
+ * was not sent; `skipped` — the page is hidden, or the source is gone or
+ * was replaced, so nothing was asked or the answer was dropped. */
+type ReadOutcome = "answered" | "failed" | "fresh" | "skipped";
+
+/** One live agent's polling of one source, from the agent's first live
+ * pane to its last: the pending read, whether a read is out, and the
+ * retries after failed reads spent so far. The agent started anew, or its
+ * source replaced, is a new poller with no retries spent; another agent's
+ * start changes nothing here. */
 interface Poller {
+  source: LimitsSource;
   timer: ReturnType<typeof setTimeout> | null;
   reading: boolean;
   retries: number;
@@ -39,10 +45,12 @@ export function createUsageLimitsLane({
   let disposed = false;
   const pollers = new Map<string, Poller>();
   const booted = new Set<string>();
-  /** When each agent's last answered read was asked. A read within a poll
-   * of it is not sent: the boot read, a start and the poll ask the same
-   * question, and one answer serves them all. */
-  const answeredAt = new Map<string, number>();
+  /** Each agent's last read that gave an account: of which source, asked
+   * when. A read of that source within a poll of it is not sent — the boot
+   * read, a start and the poll ask the same question, and one answer serves
+   * them all. A read that failed, or answered no account, is no answer: the
+   * account it would have refreshed is as old as before. */
+  const answered = new Map<string, { source: LimitsSource; at: number }>();
   /** The agents whose last read came back and did not normalize. */
   const unread = new Set<string>();
   /** The agents whose last read failed outright. */
@@ -73,16 +81,18 @@ export function createUsageLimitsLane({
       const limits = declarations.current().get(agentId)?.limits;
       if (!limits) return "skipped";
       const requestedAt = Date.now();
-      if (requestedAt < (answeredAt.get(agentId) ?? -Infinity) + LIMITS_POLL_MS) return "fresh";
+      const last = answered.get(agentId);
+      if (last?.source === limits && requestedAt < last.at + LIMITS_POLL_MS) return "fresh";
       try {
         const read = await limits.read();
+        // A replaced source's answer is dropped. Any other usable answer of
+        // the agent's source stands, whichever ask sent it.
         if (
           disposed ||
           declarations.current().get(agentId)?.limits !== limits
         ) {
-          return "superseded";
+          return "skipped";
         }
-        answeredAt.set(agentId, requestedAt);
         if (failing.delete(agentId)) {
           log.info("web:usage", `${agentId} limits ${phase}: reads again`);
         }
@@ -98,17 +108,20 @@ export function createUsageLimitsLane({
         // line per poll would bury the log.
         if (account) {
           usage.setAccount(agentId, account);
+          answered.set(agentId, { source: limits, at: requestedAt });
           if (unread.delete(agentId)) {
             log.info("web:usage", `${agentId} limits ${phase}: the response normalizes again`);
           }
-        } else if (!unread.has(agentId)) {
+          return "answered";
+        }
+        if (!unread.has(agentId)) {
           unread.add(agentId);
           log.info(
             "web:usage",
             `${agentId} limits ${phase}: response did not normalize — no account claim recorded until it does`,
           );
         }
-        return "answered";
+        return "failed";
       } catch (error) {
         // Said once when reads start failing — the release log is where a
         // stale chip gets explained.
@@ -136,9 +149,7 @@ export function createUsageLimitsLane({
         return retry;
       }
       case "fresh":
-        return (answeredAt.get(agentId) ?? 0) + LIMITS_POLL_MS - Date.now();
-      case "superseded":
-        return 0;
+        return (answered.get(agentId)?.at ?? 0) + LIMITS_POLL_MS - Date.now();
       case "skipped":
         return null;
     }
@@ -183,18 +194,20 @@ export function createUsageLimitsLane({
       ),
     );
 
-    for (const agentId of [...pollers.keys()]) {
-      if (!live.has(agentId)) stopPolling(agentId);
+    // A poller goes with its agent's last live pane, or with its source.
+    for (const [agentId, poller] of [...pollers]) {
+      if (!live.has(agentId) || usage.get(agentId)?.limits !== poller.source) stopPolling(agentId);
     }
     for (const agentId of declared) {
       if (booted.has(agentId)) continue;
       booted.add(agentId);
       if (!live.has(agentId)) void readLimits(agentId, "boot fetch");
     }
-    // Only an agent whose own liveness changed starts polling.
+    // Only an agent whose own liveness or source changed starts polling.
     for (const agentId of live) {
-      if (pollers.has(agentId)) continue;
-      const poller: Poller = { timer: null, reading: false, retries: 0 };
+      const source = usage.get(agentId)?.limits;
+      if (pollers.has(agentId) || !source) continue;
+      const poller: Poller = { source, timer: null, reading: false, retries: 0 };
       pollers.set(agentId, poller);
       poll(agentId, poller);
     }
