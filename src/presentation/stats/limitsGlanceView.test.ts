@@ -12,6 +12,7 @@ const windowView = (over: Partial<ProviderWindowView> = {}): ProviderWindowView 
   expired: false,
   window: { usedPct: 12, resetsAt: NOW + 2 * HOUR + 30 * 60_000, windowMinutes: 300 },
   reset: "resets in 2h 30m",
+  age: null,
   verdict: null,
   ...over,
 });

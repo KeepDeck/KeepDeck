@@ -53,6 +53,20 @@ describe("providersView", () => {
     expect(staleCard?.age).toEqual({ text: "2h ago", className: "usage-level--warn" });
   });
 
+  it("says how old a window is when it is older than its card says, and only then", () => {
+    // A fresh card whose month a partial report left standing for two hours.
+    const month: UsageWindow = { usedPct: 99, resetsAt: NOW + 20 * DAY, windowMinutes: 43_200, readAt: NOW - 2 * HOUR };
+    const card = cardOf(viewOf(new Map([["codex", account([week(43), month])]])));
+    expect(card.updated).toEqual({ text: `Updated ${formatAge(NOW - 60_000, NOW)}` });
+    expect(card.windows.map((window) => [window.label, window.age])).toEqual([
+      [windowLabel(week(43), "long"), null],
+      [windowLabel(month, "long"), { text: "Updated 2h ago", className: "usage-level--warn" }],
+    ]);
+    // A few minutes behind its card is not yet worth saying.
+    const recent = cardOf(viewOf(new Map([["codex", account([week(43), { ...month, readAt: NOW - 5 * 60_000 }])]])));
+    expect(recent.windows.every((window) => window.age === null)).toBe(true);
+  });
+
   it("gives each live window its own chart, the most pressing one on top", () => {
     const card = cardOf(viewOf(new Map([["claude", account([live(30), week(10)])]])));
     expect(card.windows.map((window) => window.label)).toEqual(["5h", "week"]);

@@ -1,4 +1,4 @@
-import { formatAge, type UsageLevel } from "../domain/usage";
+import { formatAge, usageStale, windowReadAt, type UsageLevel, type UsageWindow } from "../domain/usage";
 
 /**
  * Presentation rules every usage surface shares — the top-bar panel, the
@@ -12,7 +12,26 @@ export function usageLevelClass(level: Exclude<UsageLevel, "ok"> | null | undefi
   return level ? `usage-level--${level}` : undefined;
 }
 
+/** A piece of text and the class that colours it, if any. */
+export interface ToneText {
+  text: string;
+  className?: string;
+}
+
 /** How long ago an account last reported: "Updated 5m ago". */
 export function reportedAgeCaption(reportedAt: number, now: number): string {
   return `Updated ${formatAge(reportedAt, now)}`;
+}
+
+/** The age of a window older than its account's report — one a partial
+ * report left alone — once that age is stale: the account's own caption
+ * would call it fresh. Null for every other window. */
+export function windowReadingAge(
+  account: { reportedAt: number },
+  window: Pick<UsageWindow, "readAt">,
+  now: number,
+): ToneText | null {
+  const readAt = windowReadAt(account, window);
+  if (readAt >= account.reportedAt || !usageStale(readAt, now)) return null;
+  return { text: reportedAgeCaption(readAt, now), className: usageLevelClass("warn") };
 }

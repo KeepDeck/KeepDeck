@@ -4,7 +4,7 @@ import { providerWindowGroups, type ProviderWindowGroup, type ProviderWindowRow 
 import type { WindowReport } from "../../domain/usage/reportJournal";
 import { windowVerdict } from "../../domain/usage/windowForecast";
 import { seriesColorFor } from "../usagePalette";
-import { reportedAgeCaption, usageLevelClass } from "../usageView";
+import { reportedAgeCaption, usageLevelClass, windowReadingAge, type ToneText } from "../usageView";
 import { limitsChartView, type LimitsChartView } from "./limitsChartView";
 
 /**
@@ -16,11 +16,7 @@ import { limitsChartView, type LimitsChartView } from "./limitsChartView";
  * The component renders this and decides nothing.
  */
 
-/** A piece of text and the class that colours it, if any. */
-export interface ToneText {
-  text: string;
-  className?: string;
-}
+export type { ToneText } from "../usageView";
 
 export interface ProviderWindowView {
   id: string;
@@ -34,6 +30,9 @@ export interface ProviderWindowView {
   /** The forecast in words; a warning carries its level's class. Null for a
    * window that has reset. */
   verdict: ToneText | null;
+  /** How old this window's own reading is, when older than its card says
+   * and stale ([`windowReadingAge`]). */
+  age: ToneText | null;
 }
 
 export interface ProviderCardView {
@@ -64,7 +63,7 @@ export type ProvidersView =
 const tone = (text: string, className: string | undefined): ToneText =>
   className ? { text, className } : { text };
 
-function windowView(row: ProviderWindowRow, now: number): ProviderWindowView {
+function windowView(row: ProviderWindowRow, group: ProviderWindowGroup, now: number): ProviderWindowView {
   const { window } = row;
   const verdict = row.expired ? null : windowVerdict(window, row.forecast, now);
   return {
@@ -77,6 +76,7 @@ function windowView(row: ProviderWindowRow, now: number): ProviderWindowView {
       ? "reset — waiting for its next report"
       : [windowResetCaption(window, now, "long"), window.resetsAt === null ? "" : formatMoment(window.resetsAt, now)].filter(Boolean).join(" · "),
     verdict: verdict === null ? null : tone(verdict.text, usageLevelClass(verdict.level)),
+    age: windowReadingAge(group, window, now),
   };
 }
 
@@ -127,7 +127,7 @@ export function providersView(
     .sort((left, right) => moreUrgentFirst(mostUrgent(left), mostUrgent(right)))
     .map((group): ProviderCardView => {
     const stale = usageLevelClass(group.stale ? "warn" : null);
-    const views = new Map(group.rows.map((row) => [row, windowView(row, now)]));
+    const views = new Map(group.rows.map((row) => [row, windowView(row, group, now)]));
     const charted = [...group.rows]
       .sort((left, right) => moreUrgentFirst(urgency(left), urgency(right)))
       .flatMap((row) => {

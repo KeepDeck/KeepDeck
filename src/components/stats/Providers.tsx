@@ -96,6 +96,7 @@ function WindowTile({ view, now, lead }: { view: ProviderWindowView; now: number
       </span>
       <small>{view.reset}</small>
       {view.verdict && <small className={view.verdict.className}>{view.verdict.text}</small>}
+      {view.age && <small className={view.age.className}>{view.age.text}</small>}
     </div>
   );
 }

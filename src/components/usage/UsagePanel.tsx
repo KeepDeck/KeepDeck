@@ -7,7 +7,7 @@ import {
   type AccountUsage,
 } from "../../domain/usage";
 import { seriesColorFor } from "../../presentation/usagePalette";
-import { reportedAgeCaption, usageLevelClass } from "../../presentation/usageView";
+import { reportedAgeCaption, usageLevelClass, windowReadingAge } from "../../presentation/usageView";
 import { type WindowReport } from "../../domain/usage/reportJournal";
 import { windowBurn } from "../../domain/usage/windowBurn";
 import {
@@ -117,6 +117,7 @@ export function UsagePanel({
                 const { reports, forecast } = row;
                 // The run-out when the pace beats the reset, and the reset.
                 const lines = panelWindowLines(window, forecast, now);
+                const age = windowReadingAge(account, window, now);
                 return (
                   <div key={i} className="usage-window">
                     <span className="usage-window__label">
@@ -126,13 +127,14 @@ export function UsagePanel({
                     <span className="usage-window__detail">
                       <WindowValue window={window} display={display} now={now} />
                     </span>
-                    {lines.length > 0 && (
+                    {(lines.length > 0 || age) && (
                       <span className="usage-window__lines">
                         {lines.map((line) => (
                           <small key={line.text} className={usageLevelClass(line.level)}>
                             {line.text}
                           </small>
                         ))}
+                        {age && <small className={age.className}>{age.text}</small>}
                       </span>
                     )}
                     <WindowBurn
