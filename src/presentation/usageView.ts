@@ -1,4 +1,5 @@
 import { formatAge, usageStale, windowReadAt, type UsageLevel, type UsageWindow } from "../domain/usage";
+import { panelWindowLines, type WindowForecast } from "../domain/usage/windowForecast";
 
 /**
  * Presentation rules every usage surface shares — the top-bar panel, the
@@ -34,4 +35,21 @@ export function windowReadingAge(
   const readAt = windowReadAt(account, window);
   if (readAt >= account.reportedAt || !usageStale(readAt, now)) return null;
   return { text: reportedAgeCaption(readAt, now), className: usageLevelClass("warn") };
+}
+
+/** Everything the popover says under a window, in order: the run-out that
+ * beats the reset, the reset ([`panelWindowLines`]), and how old the
+ * window's reading is when older than its account says ([`windowReadingAge`]). */
+export function panelWindowCaptions(
+  account: { reportedAt: number },
+  window: UsageWindow,
+  forecast: WindowForecast,
+  now: number,
+): ToneText[] {
+  const lines = panelWindowLines(window, forecast, now).map(({ text, level }) => {
+    const className = usageLevelClass(level);
+    return className ? { text, className } : { text };
+  });
+  const age = windowReadingAge(account, window, now);
+  return age ? [...lines, age] : lines;
 }
