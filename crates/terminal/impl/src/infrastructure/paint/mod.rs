@@ -32,7 +32,7 @@ use self::atlas::GlyphAtlas;
 use self::instances::{GlyphInstance, RectInstance, Uniforms};
 use self::pane::CellLayout;
 use self::pipeline::{create_atlas_bind_group_layout, create_uniform_bind_group_layout, instanced};
-use self::populate::{populate, rgba, Glyphs, Raster};
+use self::populate::{populate, rgba, Raster, Typesetter};
 use self::text::{FaceInfo, TextShapeCache};
 use crate::domain::frame::Frame;
 use crate::domain::metrics::CellMetrics;
@@ -136,10 +136,10 @@ impl Gpu {
 /// atlas and the text shaping.
 pub struct Painter {
     gpu: Gpu,
-    rects: wgpu::RenderPipeline,
-    glyphs: wgpu::RenderPipeline,
+    rect_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
     /// The layout of a pane's uniforms.
-    uniforms: wgpu::BindGroupLayout,
+    uniform_layout: wgpu::BindGroupLayout,
     atlas: GlyphAtlas,
     atlas_group: wgpu::BindGroup,
     fonts: FontSystem,
@@ -172,7 +172,7 @@ impl Painter {
 
         let gpu = Gpu::new()?;
         let device = &gpu.device;
-        let uniforms = create_uniform_bind_group_layout(device);
+        let uniform_layout = create_uniform_bind_group_layout(device);
         let atlas_layout = create_atlas_bind_group_layout(device);
         let atlas = GlyphAtlas::new(device);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -198,25 +198,25 @@ impl Painter {
                 },
             ],
         });
-        let rects = instanced(
+        let rect_pipeline = instanced(
             device,
             "keepdeck-terminal/prim",
             include_str!("shaders/prim.wgsl"),
-            &[Some(&uniforms)],
+            &[Some(&uniform_layout)],
             RectInstance::layout(),
         );
-        let glyphs = instanced(
+        let glyph_pipeline = instanced(
             device,
             "keepdeck-terminal/text",
             include_str!("shaders/text.wgsl"),
-            &[Some(&uniforms), Some(&atlas_layout)],
+            &[Some(&uniform_layout), Some(&atlas_layout)],
             GlyphInstance::layout(),
         );
         Ok(Painter {
             gpu,
-            rects,
-            glyphs,
-            uniforms,
+            rect_pipeline,
+            glyph_pipeline,
+            uniform_layout,
             atlas,
             atlas_group,
             fonts,
@@ -237,7 +237,7 @@ impl Painter {
     /// It draws into a target of any size: the target's is the pane's.
     pub fn pane(&self, scale: f32, text: TextSize) -> Pane {
         let cell = CellLayout::measure(&self.face, text, scale);
-        Pane::new(&self.gpu.device, &self.uniforms, cell)
+        Pane::new(&self.gpu.device, &self.uniform_layout, cell)
     }
 
     /// A pane's new scale: its cell is measured again.
@@ -266,7 +266,7 @@ impl Painter {
     /// shows, and submit it; whether all of it was drawn.
     pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) -> Painted {
         self.drew = true;
-        let mut glyphs = Glyphs {
+        let mut typesetter = Typesetter {
             shapes: &mut self.shapes,
             raster: Raster {
                 fonts: &mut self.fonts,
@@ -274,7 +274,7 @@ impl Painter {
                 atlas: &mut self.atlas,
             },
         };
-        populate(frame, &pane.cell, &mut glyphs, &mut pane.drawn);
+        populate(frame, &pane.cell, &mut typesetter, &mut pane.drawn);
 
         let Gpu { device, queue, .. } = &self.gpu;
         self.atlas.upload(queue);
@@ -285,8 +285,8 @@ impl Painter {
         };
         queue.write_buffer(&pane.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let drawn = &pane.drawn;
-        pane.rects.upload(device, queue, &drawn.rects);
-        pane.glyphs.upload(device, queue, &drawn.glyphs);
+        pane.rect_instances.upload(device, queue, &drawn.rects);
+        pane.glyph_instances.upload(device, queue, &drawn.glyphs);
 
         let [r, g, b, a] = rgba(frame.background).map(f64::from);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -309,17 +309,18 @@ impl Painter {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &pane.bind_group, &[]);
+            pass.set_bind_group(0, &pane.uniform_group, &[]);
+            let rects = pane.rect_instances.buffer();
             let (under, total) = (drawn.under as u32, drawn.rects.len() as u32);
-            instances(&mut pass, &self.rects, pane.rects.buffer(), 0..under);
+            draw_range(&mut pass, &self.rect_pipeline, rects, 0..under);
             pass.set_bind_group(1, &self.atlas_group, &[]);
-            instances(
+            draw_range(
                 &mut pass,
-                &self.glyphs,
-                pane.glyphs.buffer(),
+                &self.glyph_pipeline,
+                pane.glyph_instances.buffer(),
                 0..drawn.glyphs.len() as u32,
             );
-            instances(&mut pass, &self.rects, pane.rects.buffer(), under..total);
+            draw_range(&mut pass, &self.rect_pipeline, rects, under..total);
         }
         queue.submit([encoder.finish()]);
         if drawn.glyphs_missing {
@@ -345,7 +346,7 @@ impl Painter {
 
 /// Draw the instances `range` of `buffer` with `pipeline`; an empty range is
 /// not drawn.
-fn instances(
+fn draw_range(
     pass: &mut wgpu::RenderPass<'_>,
     pipeline: &wgpu::RenderPipeline,
     buffer: Option<&wgpu::Buffer>,

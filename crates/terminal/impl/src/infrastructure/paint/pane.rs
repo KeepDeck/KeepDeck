@@ -16,9 +16,9 @@ use crate::domain::metrics::CellMetrics;
 pub struct Pane {
     pub(super) cell: CellLayout,
     pub(super) uniforms: wgpu::Buffer,
-    pub(super) bind_group: wgpu::BindGroup,
-    pub(super) rects: Instances<RectInstance>,
-    pub(super) glyphs: Instances<GlyphInstance>,
+    pub(super) uniform_group: wgpu::BindGroup,
+    pub(super) rect_instances: Instances<RectInstance>,
+    pub(super) glyph_instances: Instances<GlyphInstance>,
     pub(super) drawn: Drawn,
 }
 
@@ -34,7 +34,7 @@ impl Pane {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let uniform_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("keepdeck-terminal/pane_uniforms"),
             layout,
             entries: &[wgpu::BindGroupEntry {
@@ -45,9 +45,9 @@ impl Pane {
         Pane {
             cell,
             uniforms,
-            bind_group,
-            rects: Instances::new("keepdeck-terminal/pane_rects"),
-            glyphs: Instances::new("keepdeck-terminal/pane_glyphs"),
+            uniform_group,
+            rect_instances: Instances::new("keepdeck-terminal/pane_rects"),
+            glyph_instances: Instances::new("keepdeck-terminal/pane_glyphs"),
             drawn: Drawn::default(),
         }
     }

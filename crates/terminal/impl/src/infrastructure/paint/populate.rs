@@ -40,9 +40,9 @@ pub(super) struct Drawn {
     pub glyphs_missing: bool,
 }
 
-/// Where a pane's glyphs come from: the face's shaping, and what rasterises
+/// What sets a cell's text as glyphs: the face's shaping, and what rasterises
 /// a shaped glyph into the atlas.
-pub(super) struct Glyphs<'a> {
+pub(super) struct Typesetter<'a> {
     pub shapes: &'a mut TextShapeCache,
     pub raster: Raster<'a>,
 }
@@ -58,7 +58,7 @@ pub(super) struct Raster<'a> {
 pub(super) fn populate(
     frame: &Frame,
     cell: &CellLayout,
-    glyphs: &mut Glyphs<'_>,
+    typesetter: &mut Typesetter<'_>,
     drawn: &mut Drawn,
 ) {
     drawn.rects.clear();
@@ -98,7 +98,7 @@ pub(super) fn populate(
                         },
                         color: fg,
                     };
-                    glyphs.set(text, &pen, drawn);
+                    typesetter.set(text, &pen, drawn);
                 }
             }
             decorations(frame_cell, [x, y], cell, &mut drawn.rects);
@@ -125,7 +125,7 @@ struct Pen {
     color: [f32; 4],
 }
 
-impl Glyphs<'_> {
+impl Typesetter<'_> {
     /// The glyphs of a cell's text. A character goes through the face's own
     /// glyph when it has one, else it is shaped, which falls back to another
     /// face; a cluster is shaped.

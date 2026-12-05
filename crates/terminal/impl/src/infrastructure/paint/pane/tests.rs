@@ -78,14 +78,22 @@ fn drawing_again_keeps_the_pane_s_buffers() {
         painter.draw(&mut pane, &target.view, &frame),
         Painted::Whole
     );
-    let rects = pane.rects.buffer().cloned().expect("the rects' buffer");
-    let glyphs = pane.glyphs.buffer().cloned().expect("the glyphs' buffer");
+    let rects = pane
+        .rect_instances
+        .buffer()
+        .cloned()
+        .expect("the rects' buffer");
+    let glyphs = pane
+        .glyph_instances
+        .buffer()
+        .cloned()
+        .expect("the glyphs' buffer");
     for _ in 0..9 {
         assert_eq!(
             painter.draw(&mut pane, &target.view, &frame),
             Painted::Whole
         );
-        assert_eq!(pane.rects.buffer(), Some(&rects));
-        assert_eq!(pane.glyphs.buffer(), Some(&glyphs));
+        assert_eq!(pane.rect_instances.buffer(), Some(&rects));
+        assert_eq!(pane.glyph_instances.buffer(), Some(&glyphs));
     }
 }
