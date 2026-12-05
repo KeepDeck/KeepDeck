@@ -443,6 +443,44 @@ describe("the limits lane's reads across agents and runs", () => {
     }
   });
 
+  it("drops a stopped run's late answer: the run after it asks for itself", async () => {
+    // Started anew — perhaps under another login — while its read was out.
+    let answer: (read: LimitsRead) => void = () => {};
+    const { limits, count, start, stop, account } = lane(
+      { kimi: () => new Promise<LimitsRead>((resolve) => (answer = resolve)) },
+      ["kimi"],
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      stop({ wsId: "ws-1", paneId: "pane-1" });
+      start("kimi");
+      answer(ANSWER);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(account("kimi")).toBeUndefined();
+      expect(count.kimi).toBe(2);
+      answer(ANSWER);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(account("kimi")).toEqual(ACCOUNT);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("says a failing agent reads again only once an answer gives an account", async () => {
+    const answers = [BROKEN, BROKEN, ANSWER];
+    const { limits } = lane({ kimi: () => Promise.resolve(answers.shift() ?? ANSWER) }, ["kimi"]);
+    try {
+      await vi.advanceTimersByTimeAsync(LIMITS_RETRY_MS[0] + LIMITS_RETRY_MS[1]);
+      expect(vi.mocked(log.info).mock.calls.map(([, message]) => message)).toEqual([
+        expect.stringContaining("kimi limits poll failed: Error: cannot read it"),
+        expect.stringContaining("kimi limits poll: reads again"),
+      ]);
+    } finally {
+      limits.dispose();
+    }
+  });
+
   it("asks nothing for a run that stops while its read waits for another", async () => {
     const pending: ((error: Error) => void)[] = [];
     const { limits, count, start, stop } = lane({

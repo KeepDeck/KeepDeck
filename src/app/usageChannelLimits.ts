@@ -85,16 +85,15 @@ export function createUsageLimitsLane({
       if (last?.source === limits && requestedAt < last.at + LIMITS_POLL_MS) return "fresh";
       try {
         const read = await limits.read();
-        // A replaced source's answer is dropped. Any other usable answer of
-        // the agent's source stands, whichever ask sent it.
+        // An answer to a run that has stopped, or of a source since
+        // replaced, is dropped: the agent may have started anew under
+        // another login, and the run that replaced it asks for itself.
         if (
           disposed ||
+          (poller && pollers.get(agentId) !== poller) ||
           declarations.current().get(agentId)?.limits !== limits
         ) {
           return "skipped";
-        }
-        if (failing.delete(agentId)) {
-          log.info("web:usage", `${agentId} limits ${phase}: reads again`);
         }
         const sourceAt =
           usageSourceTimestamp(read.sourceAt, Date.now()) ?? requestedAt;
@@ -109,6 +108,9 @@ export function createUsageLimitsLane({
         if (account) {
           usage.setAccount(agentId, account);
           answered.set(agentId, { source: limits, at: requestedAt });
+          if (failing.delete(agentId)) {
+            log.info("web:usage", `${agentId} limits ${phase}: reads again`);
+          }
           if (unread.delete(agentId)) {
             log.info("web:usage", `${agentId} limits ${phase}: the response normalizes again`);
           }
