@@ -1,3 +1,4 @@
+import { PERIOD_MINUTES } from "@keepdeck/plugin-api";
 import {
   windowExpired,
   type AccountUsage,
@@ -82,13 +83,13 @@ export function windowLabel(
   form: "short" | "long" = "short",
 ): string {
   switch (window.windowMinutes) {
-    case 300:
+    case PERIOD_MINUTES.fiveHours:
       return "5h";
-    case 1440:
+    case PERIOD_MINUTES.day:
       return "day";
-    case 10_080:
+    case PERIOD_MINUTES.week:
       return form === "long" ? "week" : "wk";
-    case 43_200:
+    case PERIOD_MINUTES.month:
       return form === "long" ? "month" : "mo";
     default:
       return window.scope ?? "plan";

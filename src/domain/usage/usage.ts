@@ -265,6 +265,11 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
         typeof raw.windowMinutes === "number" && Number.isFinite(raw.windowMinutes)
           ? raw.windowMinutes
           : null,
+      // Where its period began, when its plugin said — an entry written
+      // before the field existed has none, and lies where its length puts it.
+      ...(typeof raw.startsAt === "number" && Number.isFinite(raw.startsAt)
+        ? { startsAt: raw.startsAt }
+        : {}),
       ...(typeof raw.scope === "string" && raw.scope !== ""
         ? { scope: raw.scope }
         : {}),

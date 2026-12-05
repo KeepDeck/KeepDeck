@@ -16,7 +16,8 @@ const WEEK: UsageWindow = { usedPct: 3, resetsAt: at("2026-11-21T17:00:00+02:00"
 const FIVE_H: UsageWindow = { usedPct: 17, resetsAt: at("2026-11-15T18:49:00+02:00"), windowMinutes: 300 };
 const WEEK_RESET = at("2026-11-21T17:00:00+02:00");
 
-function chart(over: { windows?: UsageWindow[]; journal?: WindowReport[]; events?: Parameters<typeof usageEvent>[0][] } = {}) {
+function chart(over: { windows?: UsageWindow[]; journal?: WindowReport[]; events?: Parameters<typeof usageEvent>[0][]; now?: number } = {}) {
+  const now = over.now ?? NOW;
   const windows = over.windows ?? [FIVE_H, WEEK];
   const keys = accountWindowKeys("codex", windows);
   const byKey = new Map<string, WindowReport[]>();
@@ -25,14 +26,14 @@ function chart(over: { windows?: UsageWindow[]; journal?: WindowReport[]; events
   let view: ReturnType<typeof limitsChartView> = null;
   inZone("Asia/Nicosia", () => {
     const [group] = providerWindowGroups(
-      new Map([["codex", { kind: "reported", reportedAt: NOW - 60_000, sourcePaneId: "", windows }]]),
+      new Map([["codex", { kind: "reported", reportedAt: now - 60_000, sourcePaneId: "", windows }]]),
       (over.events ?? []).map((event) => usageEvent({ agent: "codex", ...event })),
       byKey,
-      NOW,
+      now,
     );
     const rows = group?.rows ?? [];
     const main = rows.find((row) => row.window === WEEK) ?? rows[0];
-    if (main) view = limitsChartView(main, NOW);
+    if (main) view = limitsChartView(main, now);
   });
   return view as ReturnType<typeof limitsChartView>;
 }
@@ -160,6 +161,21 @@ describe("the Limits chart", () => {
     const view = present(chart({ windows: [WEEK], journal: twin }), "a chart");
     expect(view.current.lone).toBeNull();
     expect(view.summary).not.toContain("report so far");
+  });
+
+  it("draws a calendar month from the start its plugin stated, every day of it", () => {
+    // Dec 5 in Nicosia, inside a monthly allowance on the UTC calendar: Dec 1
+    // to Jan 1, 31 days — its nominal 30 would start it a day late.
+    const month: UsageWindow = {
+      usedPct: 3,
+      resetsAt: at("2027-01-01T00:00:00Z"),
+      startsAt: at("2026-12-01T00:00:00Z"),
+      windowMinutes: 43_200,
+    };
+    const view = present(chart({ windows: [month], now: at("2026-12-05T12:00:00+02:00") }), "a chart");
+    expect([view.start, view.end]).toEqual(["started Dec 1, 02:00", "resets Jan 1, 02:00"]);
+    // A local midnight for every day from Dec 2 to Jan 1.
+    expect(view.grid).toHaveLength(31);
   });
 
   it("names every n-th day of a long window rather than none", () => {

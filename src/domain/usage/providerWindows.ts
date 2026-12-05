@@ -1,3 +1,4 @@
+import { windowBounds } from "@keepdeck/plugin-api";
 import { panelWindows, usageStale } from "./format";
 import type { WindowReport } from "./reportJournal";
 import type { UsageRow } from "./history/event";
@@ -45,14 +46,14 @@ export interface ProviderWindowRow {
 
 /**
  * A window's span — from its start to its reset — when it can be placed on
- * the calendar: alive, with a reset and a length. "Since the last known
- * reset" is no fallback for an expired one — a long-expired 5h window once
- * rendered a week of usage as its own.
+ * the calendar: alive, and where the contract's [`windowBounds`] puts it
+ * (the start its plugin stated, else its length back from the reset). "Since
+ * the last known reset" is no fallback for an expired one — a long-expired
+ * 5h window once rendered a week of usage as its own.
  */
 export function windowSpan(window: UsageWindow, now: number): Span | null {
   if (windowExpired(window, now)) return null;
-  if (window.resetsAt === null || window.windowMinutes === null) return null;
-  return { from: window.resetsAt - window.windowMinutes * 60_000, to: window.resetsAt };
+  return windowBounds(window);
 }
 
 /** A window of two days or more is told by the reader's calendar days, a

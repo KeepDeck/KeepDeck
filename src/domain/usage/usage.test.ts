@@ -317,6 +317,8 @@ describe("usage cache", () => {
     kind: "reported",
     windows: [
       { usedPct: 42, resetsAt: 1_738_425_600_000, windowMinutes: 300 },
+      // A calendar month keeps where its period began across a restart.
+      { usedPct: 3, resetsAt: 1_798_761_600_000, startsAt: 1_796_083_200_000, windowMinutes: 43_200 },
       { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota" },
     ],
     reportedAt: 1_738_400_000_000,
@@ -330,6 +332,15 @@ describe("usage cache", () => {
       ...reported,
       sourcePaneId: "",
     });
+  });
+
+  it("reads an entry written before windows said where their period began", () => {
+    const json = JSON.stringify({
+      version: 1,
+      accounts: { codex: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 3, resetsAt: 9, windowMinutes: 43_200 }] } },
+    });
+    const back = hydrateUsageCache(json).get("codex");
+    expect(back?.kind === "reported" ? back.windows : null).toEqual([{ usedPct: 3, resetsAt: 9, windowMinutes: 43_200 }]);
   });
 
   it("drops damaged entries individually and survives garbage", () => {
