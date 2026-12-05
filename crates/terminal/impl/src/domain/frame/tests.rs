@@ -1,0 +1,486 @@
+//! The builder's rules, each on a screen keepdeck-vt drew from real bytes (or,
+//! where the fork cannot yet produce one, on rows written by hand).
+
+use keepdeck_vt::{
+    Cell, CellExtra, CellFlags, CursorState, CursorStyle, LineNo, RenderView, Row, VtEmulator,
+};
+
+use super::*;
+use crate::domain::theme::{Rgba, TerminalTheme};
+
+fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
+    Rgba { r, g, b, a }
+}
+
+fn theme() -> TerminalTheme {
+    TerminalTheme {
+        foreground: rgba(212, 212, 216, 255),
+        background: rgba(18, 18, 20, 255),
+        cursor: rgba(236, 236, 239, 255),
+        cursor_text: rgba(1, 2, 3, 255),
+        selection: rgba(114, 165, 243, 82),
+        ansi: std::array::from_fn(|i| {
+            let i = 10 * i as u8;
+            rgba(i, i + 1, i + 2, 255)
+        }),
+    }
+}
+
+fn screen(cols: usize, rows: usize, bytes: &[u8]) -> VtEmulator {
+    let mut em = VtEmulator::new(cols, rows, 100);
+    em.process(bytes);
+    em
+}
+
+/// 4 × 2 with lines 0–3 written: `1`, `2` in history, `3`, `4` on screen.
+fn history() -> VtEmulator {
+    screen(4, 2, b"1\r\n2\r\n3\r\n4")
+}
+
+fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame {
+    build(
+        em.view(),
+        LineNo(em.lines_evicted()),
+        viewport,
+        &theme(),
+        highlights,
+    )
+}
+
+fn at(top: u64, offset_px: f32) -> Viewport {
+    Viewport::At {
+        top: LineNo(top),
+        offset_px,
+    }
+}
+
+fn lines(frame: &Frame) -> Vec<u64> {
+    frame.rows.iter().map(|row| row.line.0).collect()
+}
+
+/// The first cell's text of every row.
+fn texts(frame: &Frame) -> Vec<CellText> {
+    frame
+        .rows
+        .iter()
+        .map(|row| row.cells[0].text.clone())
+        .collect()
+}
+
+fn cell(frame: &Frame, row: usize, col: usize) -> &FrameCell {
+    &frame.rows[row].cells[col]
+}
+
+fn selection(start: (u64, u16), end: (u64, u16)) -> Highlight {
+    let point = |(line, col): (u64, u16)| TextPoint {
+        line: LineNo(line),
+        col,
+    };
+    Highlight {
+        kind: HighlightKind::Selection,
+        start: point(start),
+        end: point(end),
+    }
+}
+
+#[test]
+fn text_fills_its_row_in_the_theme_s_default_colours() {
+    // The cursor is hidden: a block cursor's colours are its cell's.
+    let f = frame(&screen(4, 2, b"\x1b[?25lhi"), Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(f.rows.len(), 2);
+    assert_eq!(f.rows[0].cells.len(), 4);
+    assert_eq!(cell(&f, 0, 0).text, CellText::Char('h'));
+    assert_eq!(cell(&f, 0, 1).text, CellText::Char('i'));
+    assert_eq!(cell(&f, 0, 2).text, CellText::Blank);
+    for c in f.rows.iter().flat_map(|row| &row.cells) {
+        assert_eq!(c.fg, t.foreground);
+        assert_eq!(c.bg, t.background);
+        assert_eq!(c.width, CellWidth::Single);
+        assert_eq!(c.style, CellStyle::default());
+    }
+}
+
+#[test]
+fn a_wide_char_takes_its_cell_and_a_tail() {
+    let f = frame(&screen(4, 1, "日x".as_bytes()), Viewport::Bottom, &[]);
+    assert_eq!(
+        (&cell(&f, 0, 0).text, cell(&f, 0, 0).width),
+        (&CellText::Char('日'), CellWidth::Wide)
+    );
+    assert_eq!(
+        (&cell(&f, 0, 1).text, cell(&f, 0, 1).width),
+        (&CellText::Blank, CellWidth::WideTail)
+    );
+    assert_eq!(cell(&f, 0, 2).text, CellText::Char('x'));
+}
+
+#[test]
+fn palette_colours_come_from_the_theme_and_the_xterm_table() {
+    let em = screen(10, 1, b"\x1b[31mA\x1b[38;5;196mB\x1b[38;2;1;2;3mC\x1b[41mD");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(cell(&f, 0, 0).fg, t.ansi[1]);
+    assert_eq!(cell(&f, 0, 1).fg, rgba(255, 0, 0, 255));
+    assert_eq!(cell(&f, 0, 2).fg, rgba(1, 2, 3, 255));
+    assert_eq!(cell(&f, 0, 3).bg, t.ansi[1]);
+}
+
+#[test]
+fn bold_makes_the_eight_base_colours_bright() {
+    let em = screen(10, 1, b"\x1b[1;31mA\x1b[22;31mB\x1b[1;38;5;9mC\x1b[0;1mD");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(cell(&f, 0, 0).fg, t.ansi[9]);
+    assert!(cell(&f, 0, 0).style.bold);
+    assert_eq!(cell(&f, 0, 1).fg, t.ansi[1]);
+    assert_eq!(cell(&f, 0, 2).fg, t.ansi[9]);
+    assert_eq!(cell(&f, 0, 3).fg, t.foreground);
+    assert!(cell(&f, 0, 3).style.bold);
+}
+
+#[test]
+fn inverse_swaps_the_resolved_colours() {
+    let f = frame(
+        &screen(10, 1, b"\x1b[7mA\x1b[31;42;7mB"),
+        Viewport::Bottom,
+        &[],
+    );
+    let t = theme();
+    assert_eq!(
+        (cell(&f, 0, 0).fg, cell(&f, 0, 0).bg),
+        (t.background, t.foreground)
+    );
+    assert_eq!(
+        (cell(&f, 0, 1).fg, cell(&f, 0, 1).bg),
+        (t.ansi[2], t.ansi[1])
+    );
+}
+
+#[test]
+fn faint_halves_the_foreground_alpha_rounding_up() {
+    let f = frame(&screen(10, 1, b"\x1b[2mA"), Viewport::Bottom, &[]);
+    assert_eq!(
+        cell(&f, 0, 0).fg,
+        Rgba {
+            a: 128,
+            ..theme().foreground
+        }
+    );
+}
+
+#[test]
+fn hidden_text_keeps_only_its_background() {
+    let f = frame(&screen(10, 1, b"\x1b[8;4;9;41mA"), Viewport::Bottom, &[]);
+    let a = cell(&f, 0, 0);
+    assert_eq!(a.text, CellText::Blank);
+    assert_eq!(a.bg, theme().ansi[1]);
+    assert_eq!(a.style.underline, None);
+    assert!(!a.style.strike);
+}
+
+#[test]
+fn underline_styles_and_strike() {
+    let f = frame(
+        &screen(10, 1, b"\x1b[4mA\x1b[4:2mB\x1b[24;9mC"),
+        Viewport::Bottom,
+        &[],
+    );
+    assert_eq!(
+        cell(&f, 0, 0).style.underline,
+        Some(Underline {
+            style: UnderlineStyle::Single,
+            color: theme().foreground
+        })
+    );
+    assert_eq!(
+        cell(&f, 0, 1).style.underline.map(|u| u.style),
+        Some(UnderlineStyle::Double)
+    );
+    assert!(cell(&f, 0, 2).style.strike);
+    assert_eq!(cell(&f, 0, 2).style.underline, None);
+}
+
+#[test]
+fn italic_is_carried() {
+    let f = frame(&screen(10, 1, b"\x1b[3mA"), Viewport::Bottom, &[]);
+    assert!(cell(&f, 0, 0).style.italic);
+}
+
+#[test]
+fn a_block_cursor_paints_its_cell_in_cursor_colours() {
+    let f = frame(&screen(4, 2, b"ab\x1b[D"), Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(
+        f.cursor,
+        Some(FrameCursor {
+            row: 0,
+            col: 1,
+            columns: 1,
+            shape: CursorShape::Block,
+            color: t.cursor
+        })
+    );
+    assert_eq!(
+        (cell(&f, 0, 1).fg, cell(&f, 0, 1).bg),
+        (t.cursor_text, t.cursor)
+    );
+    assert_eq!(
+        (cell(&f, 0, 0).fg, cell(&f, 0, 0).bg),
+        (t.foreground, t.background)
+    );
+}
+
+#[test]
+fn an_underline_under_a_block_cursor_takes_the_cursor_s_text_colour() {
+    let f = frame(&screen(4, 2, b"\x1b[4mab\x1b[D"), Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(
+        cell(&f, 0, 1).style.underline.map(|u| u.color),
+        Some(t.cursor_text)
+    );
+    assert_eq!(
+        cell(&f, 0, 0).style.underline.map(|u| u.color),
+        Some(t.foreground)
+    );
+}
+
+#[test]
+fn cursor_shape_follows_decscusr() {
+    let t = theme();
+    for (decscusr, shape) in [
+        (1, CursorShape::Block),
+        (2, CursorShape::Block),
+        (3, CursorShape::Underline),
+        (4, CursorShape::Underline),
+        (5, CursorShape::Beam),
+        (6, CursorShape::Beam),
+    ] {
+        let bytes = format!("ab\x1b[D\x1b[{decscusr} q");
+        let f = frame(&screen(4, 2, bytes.as_bytes()), Viewport::Bottom, &[]);
+        assert_eq!(
+            f.cursor.map(|c| c.shape),
+            Some(shape),
+            "DECSCUSR {decscusr}"
+        );
+        if shape != CursorShape::Block {
+            assert_eq!(
+                (cell(&f, 0, 1).fg, cell(&f, 0, 1).bg),
+                (t.foreground, t.background),
+                "DECSCUSR {decscusr} leaves the cell's colours"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hidden_cursor_is_not_in_the_frame() {
+    let f = frame(&screen(4, 2, b"ab\x1b[?25l"), Viewport::Bottom, &[]);
+    assert_eq!(f.cursor, None);
+    let cursor = theme().cursor;
+    assert!(f
+        .rows
+        .iter()
+        .flat_map(|row| &row.cells)
+        .all(|c| c.bg != cursor));
+}
+
+#[test]
+fn a_cursor_at_a_pending_wrap_stands_on_the_last_column() {
+    let em = screen(4, 2, b"abcd");
+    assert_eq!(em.view().cursor.col, 4, "the fork reports the pending wrap");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    assert_eq!(f.cursor.map(|c| c.col), Some(3));
+}
+
+#[test]
+fn a_cursor_on_a_wide_char_covers_both_cells() {
+    let f = frame(&screen(4, 2, "日\x1b[2D".as_bytes()), Viewport::Bottom, &[]);
+    let cursor = theme().cursor;
+    assert_eq!(f.cursor.map(|c| (c.col, c.columns)), Some((0, 2)));
+    assert_eq!(cell(&f, 0, 0).bg, cursor);
+    assert_eq!(cell(&f, 0, 1).bg, cursor);
+    assert_ne!(cell(&f, 0, 2).bg, cursor);
+}
+
+#[test]
+fn the_cursor_outside_the_viewport_is_not_drawn() {
+    let f = frame(&history(), at(0, 0.0), &[]);
+    assert_eq!(f.cursor, None);
+}
+
+#[test]
+fn the_viewport_shows_lines_from_its_top() {
+    let em = history();
+    let top = frame(&em, at(0, 0.0), &[]);
+    assert_eq!(lines(&top), [0, 1]);
+    assert_eq!(texts(&top), [CellText::Char('1'), CellText::Char('2')]);
+    assert_eq!(lines(&frame(&em, Viewport::Bottom, &[])), [2, 3]);
+}
+
+#[test]
+fn top_is_clamped_to_the_lines_held() {
+    let mut em = VtEmulator::new(4, 2, 2);
+    em.process(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    assert_eq!(em.lines_evicted(), 2, "the fork keeps lines 2–5");
+    assert_eq!(lines(&frame(&em, at(0, 0.0), &[])), [2, 3]);
+    assert_eq!(lines(&frame(&em, at(3, 0.0), &[])), [3, 4]);
+    assert_eq!(lines(&frame(&em, at(99, 0.0), &[])), [4, 5]);
+    let bottom = frame(&em, Viewport::Bottom, &[]);
+    assert_eq!(lines(&bottom), [4, 5]);
+    assert_eq!(texts(&bottom), [CellText::Char('5'), CellText::Char('6')]);
+}
+
+#[test]
+fn a_sub_row_offset_adds_the_row_below_and_none_at_the_bottom() {
+    let em = history();
+    let up = frame(&em, at(0, 7.5), &[]);
+    assert_eq!(lines(&up), [0, 1, 2]);
+    assert_eq!(up.offset_px, 7.5);
+    let bottom = frame(&em, at(2, 7.5), &[]);
+    assert_eq!(lines(&bottom), [2, 3]);
+    assert_eq!(bottom.offset_px, 0.0);
+    for offset_px in [-3.0, f32::NAN, f32::INFINITY] {
+        let f = frame(&em, at(0, offset_px), &[]);
+        assert_eq!(lines(&f), [0, 1], "offset {offset_px}");
+        assert_eq!(f.offset_px, 0.0, "offset {offset_px}");
+    }
+}
+
+#[test]
+fn a_selection_is_one_span_per_row_clipped_to_the_frame() {
+    let f = frame(&history(), at(1, 0.0), &[selection((1, 2), (3, 1))]);
+    let color = theme().selection;
+    assert_eq!(lines(&f), [1, 2]);
+    assert_eq!(
+        f.highlights,
+        [
+            FrameSpan {
+                row: 0,
+                start_col: 2,
+                end_col: 4,
+                color
+            },
+            FrameSpan {
+                row: 1,
+                start_col: 0,
+                end_col: 4,
+                color
+            },
+        ]
+    );
+    // From a line above the frame to one inside it: nothing past its end.
+    let f = frame(&history(), at(1, 0.0), &[selection((0, 1), (1, 3))]);
+    assert_eq!(
+        f.highlights,
+        [FrameSpan {
+            row: 0,
+            start_col: 0,
+            end_col: 3,
+            color
+        }]
+    );
+}
+
+#[test]
+fn a_selection_is_clipped_to_the_row_s_columns() {
+    let f = frame(&history(), at(1, 0.0), &[selection((1, 9), (2, 7))]);
+    assert_eq!(
+        f.highlights
+            .iter()
+            .map(|s| (s.row, s.start_col, s.end_col))
+            .collect::<Vec<_>>(),
+        [(1, 0, 4)]
+    );
+}
+
+#[test]
+fn a_reversed_highlight_is_normalised_and_an_empty_one_draws_nothing() {
+    let em = history();
+    let forward = frame(&em, at(1, 0.0), &[selection((1, 2), (3, 1))]);
+    let reversed = frame(&em, at(1, 0.0), &[selection((3, 1), (1, 2))]);
+    assert_eq!(reversed.highlights, forward.highlights);
+    let empty = frame(&em, at(1, 0.0), &[selection((1, 2), (1, 2))]);
+    assert_eq!(empty.highlights, []);
+}
+
+#[test]
+fn highlights_keep_the_order_given() {
+    let em = history();
+    let f = frame(
+        &em,
+        at(1, 0.0),
+        &[selection((2, 0), (2, 1)), selection((1, 0), (1, 1))],
+    );
+    assert_eq!(
+        f.highlights.iter().map(|s| s.row).collect::<Vec<_>>(),
+        [1, 0]
+    );
+}
+
+/// The Frame of one row written by hand, for what the fork cannot yet put on
+/// its screen.
+fn row_of(cells: Vec<Cell>) -> Frame {
+    let rows = [Row { cells }];
+    let screen = RenderView {
+        rows: &rows,
+        visible_rows: 1,
+        cursor: CursorState {
+            row: 0,
+            col: 0,
+            visible: false,
+            style: CursorStyle::BlockSteady,
+        },
+    };
+    build(screen, LineNo(0), Viewport::Bottom, &theme(), &[])
+}
+
+#[test]
+fn a_wide_tail_draws_no_glyph_whatever_it_holds() {
+    let mut tail = Cell {
+        c: 'x',
+        ..Cell::default()
+    };
+    tail.flags.set(CellFlags::WIDE_CHAR_SPACER);
+    let f = row_of(vec![tail]);
+    assert_eq!(cell(&f, 0, 0).text, CellText::Blank);
+    assert_eq!(cell(&f, 0, 0).width, CellWidth::WideTail);
+}
+
+#[test]
+fn a_cluster_is_one_cell_of_text() {
+    // The fork stores no combining marks yet.
+    let marked = |c: char| Cell {
+        c,
+        extra: Some(Box::new(CellExtra {
+            zerowidth: vec!['\u{301}'],
+            ..CellExtra::default()
+        })),
+        ..Cell::default()
+    };
+    let f = row_of(vec![marked('e'), marked(' '), Cell::default()]);
+    assert_eq!(cell(&f, 0, 0).text, CellText::Cluster("e\u{301}".into()));
+    assert_eq!(cell(&f, 0, 1).text, CellText::Cluster(" \u{301}".into()));
+    assert_eq!(cell(&f, 0, 2).text, CellText::Blank);
+}
+
+#[test]
+fn the_frame_background_is_the_theme_s() {
+    let f = frame(&screen(4, 2, b"\x1b[41mx"), Viewport::Bottom, &[]);
+    assert_eq!(f.background, theme().background);
+}
+
+#[test]
+fn a_redraw_of_the_same_screen_builds_an_equal_frame() {
+    // A beam cursor leaves its cell's colours, so moving it changes no row.
+    let mut em = screen(4, 2, b"\x1b[5 qhi");
+    let first = frame(&em, Viewport::Bottom, &[]);
+    em.process(b"\x1b[H\x1b[2Jhi");
+    let again = frame(&em, Viewport::Bottom, &[]);
+    assert_eq!(again, first);
+    em.process(b"\x1b[2;1Hx");
+    let changed = frame(&em, Viewport::Bottom, &[]);
+    assert_ne!(changed, again);
+    assert_eq!(changed.rows[0], again.rows[0]);
+    assert_ne!(changed.rows[1], again.rows[1]);
+}

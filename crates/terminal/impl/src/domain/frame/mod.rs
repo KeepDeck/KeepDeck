@@ -1,0 +1,157 @@
+//! The Frame: what one pane shows at one moment, and the inputs [`build`]
+//! makes one from.
+
+mod build;
+
+pub use build::build;
+
+use keepdeck_vt::LineNo;
+
+use crate::domain::theme::Rgba;
+
+/// What one pane shows at one moment: everything the painter draws, nothing it
+/// decides. Equal Frames draw equal pixels (for the same pane size and
+/// CellMetrics): a pane whose Frame equals the last one shown is not repainted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    /// Top to bottom: the screen's rows, one more when `offset_px` is above
+    /// zero.
+    pub rows: Vec<FrameRow>,
+    /// How far the first row is drawn above the pane's top edge, physical px:
+    /// 0 or more, below one cell's height.
+    pub offset_px: f32,
+    /// Where the cursor stands and how it looks; a Block cursor's colours are
+    /// already in its cells.
+    pub cursor: Option<FrameCursor>,
+    /// Tinted runs, one per frame row they cover, drawn over the text in this
+    /// order.
+    pub highlights: Vec<FrameSpan>,
+    /// What no cell paints: the pane's clear colour (the theme's background).
+    pub background: Rgba,
+}
+
+/// One row. A row cache keys by `line` and keeps a row's instances only while
+/// its `cells` are equal: the same line may have changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameRow {
+    pub line: LineNo,
+    pub cells: Vec<FrameCell>,
+}
+
+/// One column of a row, every colour resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameCell {
+    pub text: CellText,
+    pub width: CellWidth,
+    pub fg: Rgba,
+    pub bg: Rgba,
+    pub style: CellStyle,
+}
+
+/// The grapheme a cell draws.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CellText {
+    /// Nothing: a space, hidden text, the tail of a wide character.
+    Blank,
+    Char(char),
+    /// A base character and its combining marks (VS16, ZWJ, accents), shaped
+    /// as one cluster.
+    Cluster(Box<str>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellWidth {
+    Single,
+    /// Its glyph spans this cell and the next.
+    Wide,
+    /// The second column of a wide character: background only.
+    WideTail,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub underline: Option<Underline>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Underline {
+    pub style: UnderlineStyle,
+    pub color: Rgba,
+}
+
+/// Curly, dotted and dashed arrive with SGR 4:3–4:5 and 58 as cases of this
+/// enum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderlineStyle {
+    Single,
+    Double,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameCursor {
+    /// The frame row and column it stands on.
+    pub row: u16,
+    pub col: u16,
+    /// 2 on a wide character.
+    pub columns: u16,
+    pub shape: CursorShape,
+    pub color: Rgba,
+}
+
+/// Blinking and the hollow cursor of an unfocused pane arrive with focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    Underline,
+    Beam,
+}
+
+/// Columns `start_col..end_col` (half-open) of one frame row, tinted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameSpan {
+    pub row: u16,
+    pub start_col: u16,
+    pub end_col: u16,
+    pub color: Rgba,
+}
+
+// ---- the builder's inputs ----
+
+/// Which part of the screen a Frame shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Viewport {
+    /// The live screen, as the program drew it.
+    Bottom,
+    /// History: line `top` in the first row, drawn `offset_px` physical px
+    /// above the pane's top edge.
+    At { top: LineNo, offset_px: f32 },
+}
+
+/// A highlighted run of text, linear in reading order, `start` included, `end`
+/// not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    pub kind: HighlightKind,
+    pub start: TextPoint,
+    pub end: TextPoint,
+}
+
+/// What a highlight is; its colour comes from the theme by kind. Search's kinds
+/// and a rectangular selection are added as cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HighlightKind {
+    Selection,
+}
+
+/// A place in the text: a line and a column of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextPoint {
+    pub line: LineNo,
+    pub col: u16,
+}
+
+#[cfg(test)]
+mod tests;

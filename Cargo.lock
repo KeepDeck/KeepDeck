@@ -2883,6 +2883,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-terminal"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-purity",
+ "keepdeck-vt",
+]
+
+[[package]]
 name = "keepdeck-usage"
 version = "0.1.0"
 dependencies = [

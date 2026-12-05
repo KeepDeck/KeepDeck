@@ -1,0 +1,14 @@
+//! The terminal feature: what a pane shows.
+//!
+//! [`domain`] holds it as a value — a [`domain::frame::Frame`]: the rows by
+//! line number with every cell's grapheme, width, resolved colours and style,
+//! the cursor, the highlighted runs and the sub-row scroll offset — and the
+//! rules that build one from keepdeck-vt's screen, in a
+//! [`domain::theme::TerminalTheme`]'s colours. Whatever draws a pane draws
+//! only what its Frame says, so a pane whose Frame equals the last one shown
+//! is not drawn again.
+//!
+//! The domain is pure: no IO, clock, threads or GPU, and a test that reads its
+//! source holds it to that. The feature knows no Tauri.
+
+pub mod domain;

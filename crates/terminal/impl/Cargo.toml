@@ -1,0 +1,13 @@
+[package]
+name = "keepdeck-terminal"
+version = "0.1.0"
+edition = "2021"
+description = "The terminal: what a pane shows, as a pure domain — the Frame and the rules that build it from the VT screen."
+
+[dependencies]
+# The VT screen the domain builds a Frame from.
+keepdeck-vt = { path = "../../keepdeck-vt" }
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
