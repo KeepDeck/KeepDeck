@@ -20,6 +20,8 @@ use keepdeck_terminal::infrastructure::paint::{Acquired, Painted, Painter, Pixel
 use keepdeck_vt::LineNo;
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
+use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
 
 const CYCLES: u32 = 150;
@@ -113,7 +115,14 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
         assert_eq!(layer.maximumDrawableCount(), 2, "two drawables");
         assert!(layer.framebufferOnly(), "only drawn into");
         assert!(layer.displaySyncEnabled(), "Fifo");
-        assert_eq!(layer.pixelFormat().0, 80, "BGRA8Unorm");
+        assert_eq!(layer.pixelFormat(), MTLPixelFormat::BGRA8Unorm);
+        // SAFETY: a CoreGraphics constant, set before any code runs.
+        let srgb = unsafe { kCGColorSpaceSRGB };
+        assert_eq!(
+            CGColorSpace::name(layer.colorspace().as_deref()).as_deref(),
+            Some(srgb),
+            "tagged sRGB like the page"
+        );
         assert_eq!(layer.drawableSize(), CGSize::new(256.0, 256.0));
         surface.resize(
             painter,
