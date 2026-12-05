@@ -1,0 +1,538 @@
+//! The painter on the GPU: Frames written by hand — the painter's contract —
+//! drawn into a texture and read back. SF Mono 13 on a 16 px line at 2×: cells
+//! of 16 × 32 px; the target is 10 columns × 4 rows.
+
+use super::{painter, Target};
+use crate::domain::frame::{
+    CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
+    FrameSpan, Underline, UnderlineStyle,
+};
+use crate::domain::metrics::CellMetrics;
+use crate::domain::theme::Rgba;
+use crate::infrastructure::paint::{Face, PaintError, Painter, PixelSize, TextSize};
+use keepdeck_vt::LineNo;
+
+const TEXT: TextSize = TextSize {
+    size: 13.0,
+    line_height: 16.0,
+};
+const SCALE: f32 = 2.0;
+const COLS: usize = 10;
+const ROWS: usize = 4;
+const CELL_W: u32 = 16;
+const CELL_H: u32 = 32;
+const SIZE: PixelSize = PixelSize {
+    width: COLS as u32 * CELL_W,
+    height: ROWS as u32 * CELL_H,
+};
+
+const FOREGROUND: Rgba = rgb(212, 212, 216);
+const BACKGROUND: Rgba = rgb(18, 18, 20);
+const CURSOR: Rgba = rgb(236, 236, 239);
+const CURSOR_TEXT: Rgba = rgb(1, 2, 3);
+const SELECTION: Rgba = Rgba {
+    r: 114,
+    g: 165,
+    b: 243,
+    a: 82,
+};
+const ANSI_1: Rgba = rgb(10, 11, 12);
+
+const fn rgb(r: u8, g: u8, b: u8) -> Rgba {
+    Rgba { r, g, b, a: 255 }
+}
+
+fn blank() -> FrameCell {
+    FrameCell {
+        text: CellText::Blank,
+        width: CellWidth::Single,
+        fg: FOREGROUND,
+        bg: BACKGROUND,
+        style: CellStyle::default(),
+    }
+}
+
+fn text(ch: char, fg: Rgba) -> FrameCell {
+    FrameCell {
+        text: CellText::Char(ch),
+        fg,
+        ..blank()
+    }
+}
+
+/// A blank Frame of the target's rows and columns in the theme's background.
+fn frame() -> Frame {
+    Frame {
+        rows: (0..ROWS)
+            .map(|row| FrameRow {
+                line: LineNo(row as u64),
+                cells: vec![blank(); COLS],
+            })
+            .collect(),
+        offset_px: 0.0,
+        cursor: None,
+        highlights: Vec::new(),
+        background: BACKGROUND,
+    }
+}
+
+/// What a target shows after `frame` is drawn into it.
+struct Pixels(Vec<Rgba>);
+
+impl Pixels {
+    fn at(&self, x: u32, y: u32) -> Rgba {
+        self.0[(y * SIZE.width + x) as usize]
+    }
+
+    /// The pixel `x, y` of cell `row, col`, from its top left.
+    fn in_cell(&self, row: u32, col: u32, x: u32, y: u32) -> Rgba {
+        self.at(col * CELL_W + x, row * CELL_H + y)
+    }
+
+    /// Every pixel of cell `row, col`, with its place in the cell.
+    fn cell(&self, row: u32, col: u32) -> impl Iterator<Item = (u32, u32, Rgba)> + '_ {
+        (0..CELL_H)
+            .flat_map(move |y| (0..CELL_W).map(move |x| (x, y, self.in_cell(row, col, x, y))))
+    }
+
+    /// Whether every pixel of cell `row, col` is `color`.
+    fn cell_is(&self, row: u32, col: u32, color: Rgba) -> bool {
+        self.cell(row, col).all(|(_, _, pixel)| pixel == color)
+    }
+}
+
+fn draw(frame: &Frame) -> Pixels {
+    let mut painter = painter();
+    let mut pane = painter.pane(SIZE, SCALE, TEXT);
+    let target = Target::new(&painter, SIZE);
+    painter.draw(&mut pane, &target.view, frame);
+    Pixels(target.read(&painter))
+}
+
+/// `over` with alpha `a` blended onto `under`, as the GPU blends in gamma
+/// space.
+fn blend(over: Rgba, under: Rgba) -> [f32; 3] {
+    let a = f32::from(over.a) / 255.0;
+    let mix = |o: u8, u: u8| f32::from(o) * a + f32::from(u) * (1.0 - a);
+    [
+        mix(over.r, under.r),
+        mix(over.g, under.g),
+        mix(over.b, under.b),
+    ]
+}
+
+fn within_one(pixel: Rgba, expected: [f32; 3]) -> bool {
+    [pixel.r, pixel.g, pixel.b]
+        .iter()
+        .zip(expected)
+        .all(|(&got, want)| (f32::from(got) - want).abs() <= 1.0)
+        && pixel.a == 255
+}
+
+#[test]
+fn cell_metrics_come_from_sf_mono_on_a_16px_line() {
+    let painter = painter();
+    assert_eq!(
+        painter.cell_metrics(TEXT, 2.0),
+        CellMetrics {
+            width: 16,
+            height: 32
+        }
+    );
+    assert_eq!(
+        painter.cell_metrics(TEXT, 1.0),
+        CellMetrics {
+            width: 8,
+            height: 16
+        }
+    );
+    // 14 px: an advance of 8.64 px is floored, as xterm.js floors it.
+    assert_eq!(
+        painter.cell_metrics(
+            TextSize {
+                size: 14.0,
+                line_height: 17.0
+            },
+            1.0
+        ),
+        CellMetrics {
+            width: 8,
+            height: 17
+        }
+    );
+}
+
+#[test]
+fn a_face_not_loaded_is_refused() {
+    let missing = Painter::new(Face {
+        family: "No Such Mono".to_string(),
+        files: Vec::new(),
+    });
+    assert!(matches!(missing, Err(PaintError::FontMissing)));
+
+    // A family the system has, but a file of it that cannot be read.
+    let unreadable = Painter::new(Face {
+        family: "Menlo".to_string(),
+        files: vec!["/nonexistent/Menlo-Regular.ttf".into()],
+    });
+    assert!(matches!(unreadable, Err(PaintError::FontMissing)));
+}
+
+#[test]
+fn the_background_is_the_frame_s_exactly() {
+    for background in [BACKGROUND, rgb(250, 240, 230)] {
+        let mut frame = frame();
+        frame.background = background;
+        for cell in frame.rows.iter_mut().flat_map(|row| &mut row.cells) {
+            cell.bg = background;
+        }
+        let pixels = draw(&frame);
+        assert!(
+            pixels.0.iter().all(|&pixel| pixel == background),
+            "{background:?}"
+        );
+    }
+}
+
+#[test]
+fn a_glyph_paints_its_cell_and_a_blank_cell_paints_nothing() {
+    for fg in [FOREGROUND, rgb(239, 111, 111)] {
+        let mut frame = frame();
+        frame.rows[0].cells[0] = text('M', fg);
+        let pixels = draw(&frame);
+        let inked: Vec<Rgba> = pixels
+            .cell(0, 0)
+            .map(|(_, _, pixel)| pixel)
+            .filter(|&pixel| pixel != BACKGROUND)
+            .collect();
+        assert!(inked.contains(&fg), "the glyph is in its colour: {fg:?}");
+        assert!(
+            inked.len() >= 20,
+            "the glyph is drawn: {} pixels",
+            inked.len()
+        );
+        assert!(pixels.cell_is(0, 1, BACKGROUND), "the blank cell is empty");
+    }
+}
+
+#[test]
+fn a_glyph_stands_on_the_cell_s_baseline() {
+    // 25 px from the cell's top at 2×: `M` has no descender, so its lowest
+    // row is the one just above the baseline.
+    let mut frame = frame();
+    frame.rows[1].cells[0] = text('M', FOREGROUND);
+    let pixels = draw(&frame);
+    let inked: Vec<u32> = pixels
+        .cell(1, 0)
+        .filter(|&(_, _, pixel)| pixel != BACKGROUND)
+        .map(|(_, y, _)| y)
+        .collect();
+    assert_eq!(inked.iter().max(), Some(&24));
+}
+
+#[test]
+fn a_media_symbol_is_drawn_in_the_text_colour() {
+    // ⏺ is drawn as ●, a glyph of the text's colour, not an emoji bitmap.
+    let ink = rgb(239, 111, 111);
+    let mut frame = frame();
+    frame.rows[0].cells[0] = text('\u{23FA}', ink);
+    let pixels = draw(&frame);
+    assert!(pixels.cell(0, 0).any(|(_, _, pixel)| pixel == ink));
+}
+
+#[test]
+fn a_cell_background_fills_exactly_its_cell() {
+    let mut frame = frame();
+    frame.rows[1].cells[3].bg = ANSI_1;
+    let pixels = draw(&frame);
+    assert!(pixels.cell_is(1, 3, ANSI_1));
+    assert!(pixels.cell_is(1, 2, BACKGROUND));
+    assert!(pixels.cell_is(1, 4, BACKGROUND));
+    assert!(pixels.cell_is(0, 3, BACKGROUND));
+    assert!(pixels.cell_is(2, 3, BACKGROUND));
+}
+
+#[test]
+fn the_cursor_draws_in_its_shape_and_colour() {
+    let cursor = |row, col, shape| FrameCursor {
+        row,
+        col,
+        columns: 1,
+        shape,
+        color: CURSOR,
+    };
+
+    // A block cursor's cell is coloured by the builder; the painter adds
+    // nothing.
+    let mut block = frame();
+    block.cursor = Some(cursor(2, 1, CursorShape::Block));
+    block.rows[2].cells[1] = FrameCell {
+        fg: CURSOR_TEXT,
+        bg: CURSOR,
+        ..blank()
+    };
+    let pixels = draw(&block);
+    assert!(pixels.cell_is(2, 1, CURSOR));
+    assert!(pixels.cell_is(2, 2, BACKGROUND));
+    // Its text shows through in the cursor's text colour.
+    block.rows[2].cells[1].text = CellText::Char('M');
+    let pixels = draw(&block);
+    assert!(
+        pixels.cell(2, 1).any(|(_, _, pixel)| pixel == CURSOR_TEXT),
+        "the text under a block cursor is drawn over it"
+    );
+
+    let mut beam = frame();
+    beam.cursor = Some(cursor(2, 4, CursorShape::Beam));
+    let pixels = draw(&beam);
+    for (x, y, pixel) in pixels.cell(2, 4) {
+        let want = if x < 2 { CURSOR } else { BACKGROUND };
+        assert_eq!(pixel, want, "beam at ({x}, {y})");
+    }
+
+    let mut underline = frame();
+    underline.cursor = Some(cursor(3, 1, CursorShape::Underline));
+    let pixels = draw(&underline);
+    for (x, y, pixel) in pixels.cell(3, 1) {
+        let want = if y >= CELL_H - 2 { CURSOR } else { BACKGROUND };
+        assert_eq!(pixel, want, "underline at ({x}, {y})");
+    }
+}
+
+#[test]
+fn an_underline_cursor_on_a_wide_character_spans_both_cells() {
+    let mut frame = frame();
+    frame.cursor = Some(FrameCursor {
+        row: 0,
+        col: 2,
+        columns: 2,
+        shape: CursorShape::Underline,
+        color: CURSOR,
+    });
+    let pixels = draw(&frame);
+    for col in [2, 3] {
+        assert_eq!(
+            pixels.in_cell(0, col, 8, CELL_H - 1),
+            CURSOR,
+            "column {col}"
+        );
+    }
+    assert_eq!(pixels.in_cell(0, 4, 0, CELL_H - 1), BACKGROUND);
+}
+
+#[test]
+fn a_selection_span_tints_its_cells_and_nothing_else() {
+    let mut frame = frame();
+    frame.highlights = vec![FrameSpan {
+        row: 1,
+        start_col: 2,
+        end_col: 5,
+        color: SELECTION,
+    }];
+    let pixels = draw(&frame);
+    let tint = blend(SELECTION, BACKGROUND);
+    for col in 2..5 {
+        for (x, y, pixel) in pixels.cell(1, col) {
+            assert!(within_one(pixel, tint), "({col}: {x}, {y}) is {pixel:?}");
+        }
+    }
+    assert!(pixels.cell_is(1, 1, BACKGROUND));
+    assert!(pixels.cell_is(1, 5, BACKGROUND));
+    assert!(pixels.cell_is(0, 3, BACKGROUND));
+    assert!(pixels.cell_is(2, 3, BACKGROUND));
+}
+
+#[test]
+fn a_selection_tints_the_glyph_under_it() {
+    let ink = rgb(239, 111, 111);
+    let mut plain = frame();
+    plain.rows[1].cells[2] = text('M', ink);
+    let mut selected = plain.clone();
+    selected.highlights = vec![FrameSpan {
+        row: 1,
+        start_col: 2,
+        end_col: 3,
+        color: SELECTION,
+    }];
+    let (before, after) = (draw(&plain), draw(&selected));
+
+    let tint = blend(SELECTION, ink);
+    let mut inked = 0;
+    for (x, y, pixel) in before.cell(1, 2) {
+        if pixel == ink {
+            inked += 1;
+            let over = after.in_cell(1, 2, x, y);
+            assert!(within_one(over, tint), "({x}, {y}) is {over:?}");
+        }
+    }
+    assert!(inked > 0, "the glyph has pixels in its colour");
+}
+
+#[test]
+fn a_wide_glyph_reaches_into_its_tail() {
+    // Both cells in a background of their own: the tail's is drawn under the
+    // glyph, never over it.
+    let mut frame = frame();
+    frame.rows[0].cells[0] = FrameCell {
+        width: CellWidth::Wide,
+        bg: ANSI_1,
+        ..text('日', FOREGROUND)
+    };
+    frame.rows[0].cells[1] = FrameCell {
+        width: CellWidth::WideTail,
+        bg: ANSI_1,
+        ..blank()
+    };
+    let pixels = draw(&frame);
+    for col in [0, 1] {
+        assert!(
+            pixels
+                .cell(0, col)
+                .any(|(_, _, pixel)| pixel != ANSI_1 && pixel != BACKGROUND),
+            "the glyph reaches cell {col}"
+        );
+    }
+}
+
+#[test]
+fn rows_move_up_by_the_sub_row_offset() {
+    let marked = rgb(40, 200, 90);
+    let mut frame = frame();
+    frame.rows.push(FrameRow {
+        line: LineNo(ROWS as u64),
+        cells: vec![blank(); COLS],
+    });
+    for cell in &mut frame.rows[1].cells {
+        cell.bg = marked;
+    }
+    for (offset, first_marked) in [(0.0, 32), (10.0, 22)] {
+        frame.offset_px = offset;
+        let pixels = draw(&frame);
+        assert_eq!(pixels.at(5, first_marked), marked, "offset {offset}");
+        assert_eq!(
+            pixels.at(5, first_marked - 1),
+            BACKGROUND,
+            "offset {offset}"
+        );
+    }
+}
+
+#[test]
+fn a_cluster_sits_on_the_char_s_baseline() {
+    let mut frame = frame();
+    frame.rows[0].cells[0] = text('e', FOREGROUND);
+    frame.rows[0].cells[1] = FrameCell {
+        text: CellText::Cluster("e\u{301}".into()),
+        ..blank()
+    };
+    let pixels = draw(&frame);
+    let lowest = |col| {
+        pixels
+            .cell(0, col)
+            .filter(|&(_, _, pixel)| pixel != BACKGROUND)
+            .map(|(_, y, _)| y)
+            .max()
+            .expect("the glyph is drawn")
+    };
+    assert_eq!(lowest(1), lowest(0));
+}
+
+#[test]
+fn bold_and_italic_draw_other_faces() {
+    let styled = |bold, italic| {
+        let mut frame = frame();
+        frame.rows[0].cells[0] = FrameCell {
+            style: CellStyle {
+                bold,
+                italic,
+                ..CellStyle::default()
+            },
+            ..text('M', FOREGROUND)
+        };
+        let pixels = draw(&frame);
+        pixels
+            .cell(0, 0)
+            .map(|(_, _, pixel)| pixel)
+            .collect::<Vec<_>>()
+    };
+    let regular = styled(false, false);
+    let bold = styled(true, false);
+    let italic = styled(false, true);
+    let inked = |pixels: &[Rgba]| pixels.iter().filter(|&&pixel| pixel != BACKGROUND).count();
+    assert!(inked(&bold) > inked(&regular), "bold is heavier");
+    assert_ne!(italic, regular, "italic is another face");
+}
+
+#[test]
+fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
+    let underline_color = rgb(200, 100, 50);
+    let underlined = |style| FrameCell {
+        style: CellStyle {
+            underline: Some(Underline {
+                style,
+                color: underline_color,
+            }),
+            ..CellStyle::default()
+        },
+        ..blank()
+    };
+    let mut frame = frame();
+    frame.rows[0].cells[2] = underlined(UnderlineStyle::Single);
+    frame.rows[0].cells[3] = underlined(UnderlineStyle::Double);
+    frame.rows[0].cells[4] = FrameCell {
+        style: CellStyle {
+            strike: true,
+            ..CellStyle::default()
+        },
+        ..blank()
+    };
+    let pixels = draw(&frame);
+    let row_is =
+        |col: u32, y: u32, color: Rgba| (0..CELL_W).all(|x| pixels.in_cell(0, col, x, y) == color);
+
+    for (y, color) in [
+        (24, BACKGROUND),
+        (25, underline_color),
+        (26, underline_color),
+        (27, BACKGROUND),
+    ] {
+        assert!(row_is(2, y, color), "single underline, row {y}");
+    }
+    for (y, color) in [
+        (22, BACKGROUND),
+        (23, underline_color),
+        (24, underline_color),
+        (25, BACKGROUND),
+        (26, BACKGROUND),
+        (27, underline_color),
+        (28, underline_color),
+        (29, BACKGROUND),
+    ] {
+        assert!(row_is(3, y, color), "double underline, row {y}");
+    }
+    for (y, color) in [
+        (12, BACKGROUND),
+        (13, FOREGROUND),
+        (14, FOREGROUND),
+        (15, BACKGROUND),
+    ] {
+        assert!(row_is(4, y, color), "strike, row {y}");
+    }
+}
+
+#[test]
+fn block_elements_fill_their_fraction() {
+    let ink = rgb(30, 220, 120);
+    let mut frame = frame();
+    frame.rows[2].cells[0] = text('▀', ink);
+    frame.rows[2].cells[2] = text('▐', ink);
+    let pixels = draw(&frame);
+    for (x, y, pixel) in pixels.cell(2, 0) {
+        let want = if y < CELL_H / 2 { ink } else { BACKGROUND };
+        assert_eq!(pixel, want, "▀ at ({x}, {y})");
+    }
+    for (x, y, pixel) in pixels.cell(2, 2) {
+        let want = if x >= CELL_W / 2 { ink } else { BACKGROUND };
+        assert_eq!(pixel, want, "▐ at ({x}, {y})");
+    }
+}

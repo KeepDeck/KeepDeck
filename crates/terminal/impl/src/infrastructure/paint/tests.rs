@@ -1,0 +1,132 @@
+use super::*;
+
+fn send<T: Send>() {}
+
+#[test]
+fn painter_pane_and_surface_move_to_another_thread() {
+    send::<Painter>();
+    send::<Pane>();
+}
+
+#[cfg(target_os = "macos")]
+mod offscreen;
+
+#[cfg(target_os = "macos")]
+pub(super) use support::*;
+
+/// What the tests that draw share: one painter (a painter per test would
+/// build a FontSystem and a 32 MiB atlas each), and a texture to draw into
+/// and read back.
+#[cfg(target_os = "macos")]
+mod support {
+    use std::sync::mpsc;
+    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+    use super::*;
+    use crate::domain::theme::Rgba;
+    use crate::infrastructure::macos::fonts::sf_mono;
+
+    /// The painter of SF Mono the tests share. A test that failed holding it
+    /// leaves it as it was: the next takes it over.
+    pub(in crate::infrastructure::paint) fn painter() -> MutexGuard<'static, Painter> {
+        static PAINTER: OnceLock<Mutex<Painter>> = OnceLock::new();
+        PAINTER
+            .get_or_init(|| Mutex::new(Painter::new(sf_mono()).expect("a painter of SF Mono")))
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A texture of [`Painter::FORMAT`] on the painter's device that can be
+    /// read back.
+    pub(in crate::infrastructure::paint) struct Target {
+        texture: wgpu::Texture,
+        pub view: wgpu::TextureView,
+        size: PixelSize,
+    }
+
+    impl Target {
+        pub fn new(painter: &Painter, size: PixelSize) -> Target {
+            let texture = painter.gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("test/target"),
+                size: extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: Painter::FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Target {
+                texture,
+                view,
+                size,
+            }
+        }
+
+        /// Its pixels, rows top to bottom, each left to right.
+        pub fn read(&self, painter: &Painter) -> Vec<Rgba> {
+            let Gpu { device, queue } = &painter.gpu;
+            let row = self.size.width * 4;
+            let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+                * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("test/readback"),
+                size: u64::from(padded * self.size.height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("test/readback"),
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded),
+                        rows_per_image: Some(self.size.height),
+                    },
+                },
+                extent(self.size),
+            );
+            queue.submit([encoder.finish()]);
+
+            let slice = buffer.slice(..);
+            let (mapped, map) = mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = mapped.send(result);
+            });
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("the copy finishes");
+            map.recv()
+                .expect("the map answers")
+                .expect("the buffer maps");
+            let bytes = slice.get_mapped_range().expect("the mapped bytes");
+            let pixels = bytes
+                .chunks(padded as usize)
+                .flat_map(|line| line[..row as usize].as_chunks::<4>().0)
+                .map(|&[b, g, r, a]| Rgba { r, g, b, a })
+                .collect();
+            drop(bytes);
+            buffer.unmap();
+            pixels
+        }
+    }
+
+    fn extent(size: PixelSize) -> wgpu::Extent3d {
+        wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: 1,
+        }
+    }
+}

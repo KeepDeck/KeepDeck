@@ -2,11 +2,19 @@
 name = "keepdeck-terminal"
 version = "0.1.0"
 edition = "2021"
-description = "The terminal: what a pane shows, as a pure domain — the Frame and the rules that build it from the VT screen."
+description = "The terminal: what a pane shows, as a pure domain (the Frame and the rules that build it from the VT screen), and the GPU painter that draws it, as its infrastructure."
 
 [dependencies]
 # The VT screen the domain builds a Frame from.
 keepdeck-vt = { path = "../../keepdeck-vt" }
+# The infrastructure only — the domain names none of these, and a test holds it
+# to that: the painter's GPU (Metal through wgpu, only the backend and shader
+# language it uses), its text shaping and rasterising, its instance bytes, and
+# the one wait for the adapter and the device.
+wgpu = { version = "31", default-features = false, features = ["std", "metal", "wgsl"] }
+cosmic-text = "0.14"
+bytemuck = { version = "1", features = ["derive"] }
+futures-executor = "0.3"
 
 [dev-dependencies]
 # The domain held pure, read from its source.

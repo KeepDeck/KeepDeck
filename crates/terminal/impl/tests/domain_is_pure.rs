@@ -11,6 +11,11 @@ fn the_domain_names_nothing_that_does_io_and_nothing_of_the_infrastructure() {
         "the manifest's dependencies were read: {:?}",
         domain.dependencies
     );
+    assert!(
+        domain.dependencies.contains("wgpu"),
+        "the infrastructure's dependencies were read too: {:?}",
+        domain.dependencies
+    );
     // mod, frame/mod, frame/build, theme, metrics
     assert!(
         domain.files.len() >= 5,

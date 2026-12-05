@@ -1,0 +1,277 @@
+//! Rewritten from ClaudeWrapper term_gpu panel_render.rs `populate_panel` at
+//! b44ab96d (Apache-2.0): it reads a [`Frame`] — every colour resolved, the
+//! block cursor's cells already coloured, the highlights already split per row
+//! — where term_gpu read term_core's grid through a palette and colour
+//! constants; it lays cells out in the pane's physical pixels; both glyph
+//! paths set glyphs on the cell's baseline; highlights and bar cursors are
+//! drawn over the text.
+//!
+//! The instances one pane draws for one Frame, in drawing order: the rects
+//! under the text (cell backgrounds, block elements, decorations), the glyphs,
+//! the rects over the text (highlights, a bar cursor).
+
+use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, Style, SwashCache, Weight};
+
+use super::atlas::GlyphAtlas;
+use super::block::{block_rects, mono_symbol_substitute};
+use super::instances::{GlyphInstance, RectInstance};
+use super::pane::CellLayout;
+use super::text::{rasterize_glyph, TextShapeCache};
+use crate::domain::frame::{CellText, CursorShape, Frame, FrameCell, UnderlineStyle};
+use crate::domain::theme::Rgba;
+
+/// Where a single underline lies on the cell, as a fraction of its height.
+const UNDERLINE: f32 = 0.78;
+/// Where the two lines of a double underline lie.
+const DOUBLE_UNDERLINE: [f32; 2] = [0.72, 0.84];
+/// Where a strike-through lies.
+const STRIKE: f32 = 0.42;
+
+/// What one pane draws for one Frame. Kept with the pane, so its lists are
+/// not allocated anew for every frame.
+#[derive(Default)]
+pub(super) struct Drawn {
+    /// The rects under the text, then those over it.
+    pub rects: Vec<RectInstance>,
+    /// How many of `rects` are drawn under the text.
+    pub under: usize,
+    pub glyphs: Vec<GlyphInstance>,
+}
+
+/// Where a pane's glyphs come from: the face's shaping, and what rasterises
+/// a shaped glyph into the atlas.
+pub(super) struct Glyphs<'a> {
+    pub shapes: &'a mut TextShapeCache,
+    pub raster: Raster<'a>,
+}
+
+/// What turns a shaped glyph into its place in the atlas.
+pub(super) struct Raster<'a> {
+    pub fonts: &'a mut FontSystem,
+    pub swash: &'a mut SwashCache,
+    pub atlas: &'a mut GlyphAtlas,
+}
+
+/// Fill `drawn` with what `frame` shows, in cells laid out as `cell`.
+pub(super) fn populate(
+    frame: &Frame,
+    cell: &CellLayout,
+    glyphs: &mut Glyphs<'_>,
+    drawn: &mut Drawn,
+) {
+    drawn.rects.clear();
+    drawn.glyphs.clear();
+    let (w, h) = (cell.metrics.width as f32, cell.metrics.height as f32);
+    for (row, frame_row) in frame.rows.iter().enumerate() {
+        let y = row as f32 * h;
+        for (col, frame_cell) in frame_row.cells.iter().enumerate() {
+            let x = col as f32 * w;
+            let fg = rgba(frame_cell.fg);
+            if frame_cell.bg != frame.background {
+                drawn.rects.push(RectInstance {
+                    pos: [x, y],
+                    size: [w, h],
+                    color: rgba(frame_cell.bg),
+                });
+            }
+            match &frame_cell.text {
+                CellText::Blank => {}
+                CellText::Char(ch) if block_rects(*ch, x, y, w, h, fg, &mut drawn.rects) => {}
+                text => {
+                    let pen = Pen {
+                        x,
+                        baseline: y + cell.baseline,
+                        font_size: cell.font_size,
+                        scale: cell.scale,
+                        weight: if frame_cell.style.bold {
+                            Weight::BOLD
+                        } else {
+                            Weight::NORMAL
+                        },
+                        style: if frame_cell.style.italic {
+                            Style::Italic
+                        } else {
+                            Style::Normal
+                        },
+                        color: fg,
+                    };
+                    glyphs.set(text, &pen, &mut drawn.glyphs);
+                }
+            }
+            decorations(frame_cell, [x, y], cell, &mut drawn.rects);
+        }
+    }
+    drawn.under = drawn.rects.len();
+    over(frame, cell, &mut drawn.rects);
+}
+
+/// A colour as the shaders take it: straight alpha, each channel in 0..=1.
+pub(super) fn rgba(color: Rgba) -> [f32; 4] {
+    [color.r, color.g, color.b, color.a].map(|channel| f32::from(channel) / 255.0)
+}
+
+/// Where and how one cell's text is set: the pen on the cell's baseline,
+/// physical px, the font size (CSS px) and scale, the face and the colour.
+struct Pen {
+    x: f32,
+    baseline: f32,
+    font_size: f32,
+    scale: f32,
+    weight: Weight,
+    style: Style,
+    color: [f32; 4],
+}
+
+impl Glyphs<'_> {
+    /// The glyphs of a cell's text. A character goes through the face's own
+    /// glyph when it has one, else it is shaped, which falls back to another
+    /// face; a cluster is shaped.
+    fn set(&mut self, text: &CellText, pen: &Pen, out: &mut Vec<GlyphInstance>) {
+        match text {
+            CellText::Blank => {}
+            CellText::Char(ch) => {
+                // Substitute symbols the mono font lacks (else they fall to
+                // the colour-emoji font and render as a boxed bitmap); only
+                // the glyph lookup is remapped.
+                let ch = mono_symbol_substitute(*ch);
+                if !self.char(ch, pen, out) {
+                    self.cluster(ch.encode_utf8(&mut [0; 4]), pen, out);
+                }
+            }
+            CellText::Cluster(text) => self.cluster(text, pen, out),
+        }
+    }
+
+    /// `ch` through the face's cmap, without shaping; `false` when the face
+    /// has no glyph for it.
+    fn char(&mut self, ch: char, pen: &Pen, out: &mut Vec<GlyphInstance>) -> bool {
+        let Some(glyph) = self
+            .shapes
+            .shape_char(self.raster.fonts, ch, pen.weight, pen.style)
+        else {
+            return false;
+        };
+        let (key, x, y) = CacheKey::new(
+            glyph.font_id,
+            glyph.glyph_id,
+            pen.font_size * pen.scale,
+            (pen.x, pen.baseline),
+            CacheKeyFlags::empty(),
+        );
+        self.raster.place(key, x, y, pen.color, out);
+        true
+    }
+
+    /// `text` shaped, its glyphs set from the pen on the baseline.
+    fn cluster(&mut self, text: &str, pen: &Pen, out: &mut Vec<GlyphInstance>) {
+        let shaped = self.shapes.shape(
+            self.raster.fonts,
+            text,
+            pen.font_size,
+            pen.scale,
+            pen.weight,
+            pen.style,
+        );
+        for glyph in &shaped.glyphs {
+            let physical = glyph.physical((pen.x, pen.baseline), 1.0);
+            self.raster
+                .place(physical.cache_key, physical.x, physical.y, pen.color, out);
+        }
+    }
+}
+
+impl Raster<'_> {
+    /// The glyph `key` with its pen at `x, y`, from the atlas — rasterised
+    /// into it on a miss. A glyph with no pixels, or no room left in the
+    /// atlas, draws nothing.
+    fn place(
+        &mut self,
+        key: CacheKey,
+        x: i32,
+        y: i32,
+        color: [f32; 4],
+        out: &mut Vec<GlyphInstance>,
+    ) {
+        let Raster {
+            fonts,
+            swash,
+            atlas,
+        } = self;
+        if let Some(placed) = atlas.get_or_insert(key, || rasterize_glyph(fonts, swash, key)) {
+            out.push(GlyphInstance {
+                pos: [x as f32 + placed.offset_x, y as f32 - placed.offset_y],
+                size: [placed.width, placed.height],
+                uv_min: placed.uv_min,
+                uv_max: placed.uv_max,
+                color,
+                layer: placed.layer,
+            });
+        }
+    }
+}
+
+/// A cell's underline and strike-through, across its own width, each a
+/// stroke thick on whole pixel rows.
+fn decorations(
+    cell: &FrameCell,
+    [x, y]: [f32; 2],
+    layout: &CellLayout,
+    rects: &mut Vec<RectInstance>,
+) {
+    let (w, h) = (layout.metrics.width as f32, layout.metrics.height as f32);
+    let mut line = |fraction: f32, color: Rgba| {
+        rects.push(RectInstance {
+            pos: [x, y + (fraction * h).round()],
+            size: [w, layout.stroke],
+            color: rgba(color),
+        });
+    };
+    if let Some(underline) = cell.style.underline {
+        match underline.style {
+            UnderlineStyle::Single => line(UNDERLINE, underline.color),
+            UnderlineStyle::Double => {
+                for fraction in DOUBLE_UNDERLINE {
+                    line(fraction, underline.color);
+                }
+            }
+        }
+    }
+    if cell.style.strike {
+        line(STRIKE, cell.fg);
+    }
+}
+
+/// What is drawn over the text: each highlighted run across its row, then a
+/// beam or underline cursor. A block cursor draws nothing here: its cells
+/// already carry its colours.
+fn over(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
+    let (w, h) = (cell.metrics.width as f32, cell.metrics.height as f32);
+    for span in &frame.highlights {
+        rects.push(RectInstance {
+            pos: [f32::from(span.start_col) * w, f32::from(span.row) * h],
+            size: [
+                f32::from(span.end_col.saturating_sub(span.start_col)) * w,
+                h,
+            ],
+            color: rgba(span.color),
+        });
+    }
+    let Some(cursor) = frame.cursor else {
+        return;
+    };
+    let (x, y, stroke) = (
+        f32::from(cursor.col) * w,
+        f32::from(cursor.row) * h,
+        cell.stroke,
+    );
+    let (pos, size) = match cursor.shape {
+        CursorShape::Block => return,
+        CursorShape::Beam => ([x, y], [stroke, h]),
+        CursorShape::Underline => ([x, y + h - stroke], [f32::from(cursor.columns) * w, stroke]),
+    };
+    rects.push(RectInstance {
+        pos,
+        size,
+        color: rgba(cursor.color),
+    });
+}

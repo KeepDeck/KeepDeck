@@ -1,0 +1,296 @@
+//! The painter: draws a [`Frame`] into a texture on the GPU, with wgpu on
+//! Metal. Derived from ClaudeWrapper's term_gpu at b44ab96d (Apache-2.0; see
+//! NOTICE): its shaders, glyph atlas, instance pipelines and text shaping,
+//! with term_gpu's window renderer rewritten as the process's [`Painter`] and
+//! a [`Pane`] per terminal.
+//!
+//! It knows wgpu only — no window, no AppKit. A target is any texture view of
+//! [`Painter::FORMAT`]. Everything is in the pane's physical pixels, and every
+//! colour comes from the Frame: the painter decides nothing a Frame says.
+
+mod atlas;
+mod block;
+mod instances;
+mod pane;
+mod pipeline;
+mod populate;
+mod text;
+
+use std::path::PathBuf;
+
+use cosmic_text::{FontSystem, Style, SwashCache, Weight};
+use futures_executor::block_on;
+
+pub use pane::Pane;
+
+use self::atlas::GlyphAtlas;
+use self::instances::{GlyphInstance, RectInstance, Uniforms};
+use self::pane::CellLayout;
+use self::pipeline::{create_atlas_bind_group_layout, create_uniform_bind_group_layout, instanced};
+use self::populate::{populate, rgba, Glyphs, Raster};
+use self::text::{FaceInfo, TextShapeCache};
+use crate::domain::frame::Frame;
+use crate::domain::metrics::CellMetrics;
+
+/// The face every terminal is drawn in: one per process, so one glyph atlas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub family: String,
+    pub files: Vec<PathBuf>,
+}
+
+/// How big a terminal's text is, in CSS px: its font size and its line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextSize {
+    pub size: f32,
+    pub line_height: f32,
+}
+
+/// A target's size in physical pixels (a zero is taken as one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Codes; wgpu's own error travels as data.
+#[derive(Debug)]
+pub enum PaintError {
+    NoAdapter(wgpu::RequestAdapterError),
+    NoDevice(wgpu::RequestDeviceError),
+    /// A face file could not be read, or no loaded face has the family: the
+    /// painter does not fall back to another font silently.
+    FontMissing,
+}
+
+/// The GPU the painter draws with.
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+impl Gpu {
+    /// A Metal device; the low-power adapter is enough for text.
+    fn new() -> Result<Gpu, PaintError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .map_err(PaintError::NoAdapter)?;
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("keepdeck-terminal/device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..Default::default()
+        }))
+        .map_err(PaintError::NoDevice)?;
+        Ok(Gpu { device, queue })
+    }
+}
+
+/// The process's painter: the GPU, the rect and glyph pipelines, the glyph
+/// atlas and the text shaping.
+pub struct Painter {
+    gpu: Gpu,
+    rects: wgpu::RenderPipeline,
+    glyphs: wgpu::RenderPipeline,
+    /// The layout of a pane's uniforms.
+    uniforms: wgpu::BindGroupLayout,
+    atlas: GlyphAtlas,
+    atlas_group: wgpu::BindGroup,
+    fonts: FontSystem,
+    swash: SwashCache,
+    shapes: TextShapeCache,
+    /// The regular face: what cells are measured from.
+    face: FaceInfo,
+}
+
+impl Painter {
+    /// Every target the painter draws into has this format: blending in gamma
+    /// space, as term_gpu (and iTerm2, Windows Terminal, Warp) does.
+    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+    /// The painter of `face`: its files loaded beside the system's faces
+    /// (which glyphs it lacks fall back to), and the GPU.
+    pub fn new(face: Face) -> Result<Painter, PaintError> {
+        let mut fonts = FontSystem::new();
+        for file in &face.files {
+            fonts
+                .db_mut()
+                .load_font_file(file)
+                .map_err(|_| PaintError::FontMissing)?;
+        }
+        let mut shapes = TextShapeCache::new(face.family);
+        let regular = shapes
+            .resolve_face(&mut fonts, Weight::NORMAL, Style::Normal)
+            .ok_or(PaintError::FontMissing)?;
+
+        let gpu = Gpu::new()?;
+        let device = &gpu.device;
+        let uniforms = create_uniform_bind_group_layout(device);
+        let atlas_layout = create_atlas_bind_group_layout(device);
+        let atlas = GlyphAtlas::new(device);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("keepdeck-terminal/atlas_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let atlas_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("keepdeck-terminal/atlas_bind_group"),
+            layout: &atlas_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(atlas.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        let rects = instanced(
+            device,
+            "keepdeck-terminal/prim",
+            include_str!("shaders/prim.wgsl"),
+            &[Some(&uniforms)],
+            RectInstance::layout(),
+        );
+        let glyphs = instanced(
+            device,
+            "keepdeck-terminal/text",
+            include_str!("shaders/text.wgsl"),
+            &[Some(&uniforms), Some(&atlas_layout)],
+            GlyphInstance::layout(),
+        );
+        Ok(Painter {
+            gpu,
+            rects,
+            glyphs,
+            uniforms,
+            atlas,
+            atlas_group,
+            fonts,
+            swash: SwashCache::new(),
+            shapes,
+            face: regular,
+        })
+    }
+
+    /// One cell of `text` at `scale`, measured from the face: as wide as its
+    /// advance, floored, as tall as the text's line.
+    pub fn cell_metrics(&self, text: TextSize, scale: f32) -> CellMetrics {
+        CellLayout::measure(&self.face, text, scale).metrics
+    }
+
+    /// A pane's GPU state, empty until its first draw.
+    pub fn pane(&self, size: PixelSize, scale: f32, text: TextSize) -> Pane {
+        let cell = CellLayout::measure(&self.face, text, scale);
+        Pane::new(&self.gpu.device, &self.uniforms, size, text, cell)
+    }
+
+    /// A pane's new size or scale; its cell is measured again when the scale
+    /// changes.
+    pub fn resize(&self, pane: &mut Pane, size: PixelSize, scale: f32) {
+        pane.size = size;
+        if scale != pane.cell.scale {
+            pane.cell = CellLayout::measure(&self.face, pane.text, scale);
+        }
+    }
+
+    /// Draw `frame` into `target` — of [`Self::FORMAT`], the pane's size —
+    /// and submit it.
+    pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) {
+        let mut glyphs = Glyphs {
+            shapes: &mut self.shapes,
+            raster: Raster {
+                fonts: &mut self.fonts,
+                swash: &mut self.swash,
+                atlas: &mut self.atlas,
+            },
+        };
+        populate(frame, &pane.cell, &mut glyphs, &mut pane.drawn);
+
+        let Gpu { device, queue } = &self.gpu;
+        self.atlas.upload(queue);
+        let uniforms = Uniforms {
+            screen_size: [pane.size.width.max(1), pane.size.height.max(1)].map(|side| side as f32),
+            scroll_offset: [0.0, frame.offset_px],
+        };
+        queue.write_buffer(&pane.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        let drawn = &pane.drawn;
+        pane.rects.upload(device, queue, &drawn.rects);
+        pane.glyphs.upload(device, queue, &drawn.glyphs);
+
+        let [r, g, b, a] = rgba(frame.background).map(f64::from);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("keepdeck-terminal/draw"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("keepdeck-terminal/pane"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &pane.bind_group, &[]);
+            let (under, total) = (drawn.under as u32, drawn.rects.len() as u32);
+            instances(&mut pass, &self.rects, pane.rects.buffer(), 0..under);
+            pass.set_bind_group(1, &self.atlas_group, &[]);
+            instances(
+                &mut pass,
+                &self.glyphs,
+                pane.glyphs.buffer(),
+                0..drawn.glyphs.len() as u32,
+            );
+            instances(&mut pass, &self.rects, pane.rects.buffer(), under..total);
+        }
+        queue.submit([encoder.finish()]);
+    }
+
+    /// Once per display tick: age the atlas and the shape cache. Eviction
+    /// happens here, never in the middle of a tick's draws.
+    pub fn end_tick(&mut self) {
+        self.atlas.end_frame();
+        self.shapes.end_frame();
+    }
+}
+
+/// Draw the instances `range` of `buffer` with `pipeline`; an empty range is
+/// not drawn.
+fn instances(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    buffer: Option<&wgpu::Buffer>,
+    range: std::ops::Range<u32>,
+) {
+    let Some(buffer) = buffer.filter(|_| !range.is_empty()) else {
+        return;
+    };
+    pass.set_pipeline(pipeline);
+    pass.set_vertex_buffer(0, buffer.slice(..));
+    pass.draw(0..6, range);
+}
+
+#[cfg(test)]
+mod tests;
