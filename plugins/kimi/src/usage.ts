@@ -7,6 +7,7 @@ import {
   isJsonRecord,
   parseInstant,
   parseJsonRecord,
+  PERIOD_MINUTES,
   reportedLimits,
   type CallTokens,
   type CarriedRecord,
@@ -224,7 +225,7 @@ function windowMinutesOf(window: unknown): number | null {
  * so it is stamped as 7 days here; `totalQuota{}` is the overall plan
  * quota, scoped so it shows in the panel but never crowds the chip.
  */
-const PLAN_WINDOW_MINUTES = 7 * 1440;
+const PLAN_WINDOW_MINUTES = PERIOD_MINUTES.week;
 export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   const raw = parseJsonRecord(body);
   if (!raw) return null;
