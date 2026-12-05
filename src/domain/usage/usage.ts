@@ -91,12 +91,16 @@ export function reportState(report: AccountUsage): AccountState {
  * A window naming its meter is that meter's, whatever its length or scope
  * — a newer reading replaces it even when its metadata moved. One naming
  * none is told from its likes (same length and scope) by its order among
- * them. A partial report changes only what it can match: a metered window
- * is new only beside an account that holds none told by order (one cached
- * before its plugin named meters could be it); a window told by order is
- * matched where both hold as many of its kind so told — naming the second
- * of two, it would be taken for the first. The rest waits for a whole
- * report.
+ * them. The form of a report never retires a reading: a window held by
+ * order beside new meters goes as any other, once a whole statement newer
+ * than it leaves it out — a cache from before its plugin named meters
+ * stands beside them until then.
+ *
+ * A partial report changes only what it can match: a metered window waits
+ * beside an account held wholly by order (one cached before its plugin
+ * named meters could be it); a window told by order is matched where both
+ * hold as many of its kind so told — naming the second of two, it would be
+ * taken for the first. The rest waits for a whole report.
  */
 export function foldAccount(current: AccountState | undefined, report: AccountState): AccountState {
   const incoming = placed(report);
@@ -116,7 +120,7 @@ export function foldAccount(current: AccountState | undefined, report: AccountSt
   const heldMeters = new Set([...heldKeys.values()].flatMap((entry) => (entry.meter === undefined ? [] : [entry.meter])));
   const matched = (window: UsageWindow, entry: AccountWindowKey): boolean => {
     if (stating) return true;
-    if (entry.meter !== undefined) return heldMeters.has(entry.meter) || held.size === 0;
+    if (entry.meter !== undefined) return heldMeters.size > 0 || held.size === 0;
     const kind = windowReportKey("", window);
     return !held.has(kind) || held.get(kind) === sent.get(kind);
   };
@@ -126,16 +130,10 @@ export function foldAccount(current: AccountState | undefined, report: AccountSt
   const keep = <T>(held: Reading<T> | null, sent: Reading<T> | null) =>
     reconcileReading(held, sent, incoming.statedAt, current.statedAt);
   const read: Reading<UsageWindow>[] = [];
-  // A whole report in meters states the roster in meters: a window held by
-  // order goes with it, whenever read — it is a reading from before its
-  // plugin named them, and kept beside the named ones it would be shown
-  // twice.
-  const inMeters = sentKeys.size > 0 && [...sentKeys.values()].every((entry) => entry.meter !== undefined);
   for (const [window, entry] of heldKeys) {
     const key = rosterKey(entry);
     const fresh = named.get(key);
     named.delete(key);
-    if (!fresh && stating && inMeters && entry.ordinal !== undefined) continue;
     const kept = keep({ value: window, readAt: windowReadAt(ours, window) }, fresh ? { value: fresh, readAt: windowReadAt(theirs, fresh) } : null);
     if (kept) read.push(kept);
   }
@@ -197,8 +195,6 @@ function reconcileReading<T>(
   return null;
 }
 
-/** The same state when nothing moved — its identity is how the host knows
- * there is nothing to publish. */
 /** A report as the host can place it ([`placeableWindows`]): one that
  * dropped a window no longer states the whole set of them — partial, like
  * a plugin's report of what it could not read. */
@@ -209,6 +205,8 @@ function placed(report: AccountState): AccountState {
   return { account: { ...account, windows, partial: true }, statedAt: -Infinity };
 }
 
+/** The same state when nothing moved — its identity is how the host knows
+ * there is nothing to publish. */
 function restated(current: AccountState, account: AccountUsage, statedAt: number): AccountState {
   return statedAt === current.statedAt && account === current.account ? current : { account, statedAt };
 }
@@ -544,8 +542,10 @@ export function hydrateUsageCache(json: string): Map<string, AccountState> {
     if (windows.length === 0 && e.windows.length > 0) continue;
     // Null: never stated whole. Absent: an entry written before the time
     // was kept, as whole as its newest report — what a restart assumed then.
+    // A list that lost a window no longer states the set: the fold would
+    // take the lost one for a window it left out.
     const statedAt =
-      e.statedAt === null
+      e.statedAt === null || windows.length < e.windows.length
         ? -Infinity
         : typeof e.statedAt === "number" && Number.isFinite(e.statedAt)
           ? Math.min(e.statedAt, e.reportedAt)

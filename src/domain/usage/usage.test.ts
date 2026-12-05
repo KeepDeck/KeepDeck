@@ -11,6 +11,7 @@ import {
   samePaneUsage,
   serializeUsageCache,
   windowExpired,
+  type AccountState,
   type AccountUsage,
   type PaneUsage,
   type UsageWindow,
@@ -180,7 +181,7 @@ describe("foldAccount", () => {
     );
   });
 
-  it("hands a roster held by order over to meters whole, never one window at a time", () => {
+  it("never retires a reading by the form of a report: a window held by order goes by its own time", () => {
     // Cached before codex named meters: its pair, told by order.
     const plan = (usedPct: number): UsageWindow => ({ usedPct, resetsAt: 1_000, windowMinutes: null });
     const cached = report([plan(12), plan(67)], 100);
@@ -189,20 +190,47 @@ describe("foldAccount", () => {
     expect(fold(cached, report([named("codex/secondary", 68)], 110, true), 100)).toEqual(
       report([{ ...plan(12), readAt: 100 }, { ...plan(67), readAt: 100 }], 110),
     );
-    // A whole report in meters states the roster: the old one goes with
-    // it, even read after it — a reading from before the meters.
+    // A whole report in meters newer than the pair leaves it out: it goes.
+    expect(fold(cached, report([named("codex/secondary", 68)], 150), 100)).toEqual(report([named("codex/secondary", 68)], 150));
+    // Read after that report, the pair stands beside the meter until a whole
+    // report newer than it says otherwise.
     const later = report([plan(12), plan(67)], 200);
-    expect(fold(later, report([named("codex/secondary", 68)], 150), 100)).toEqual(
-      report([{ ...named("codex/secondary", 68), readAt: 150 }], 200),
-    );
-    // Only a report all in meters says so. One told by order — or partly —
-    // races as ever: what was read after it stands.
-    expect(fold(later, report([plan(68)], 150), 100)).toEqual(later);
-    expect(fold(later, report([], 150), 100)).toEqual(later);
+    const beside = report([plan(12), plan(67), { ...named("codex/secondary", 68), readAt: 150 }], 200);
+    expect(fold(later, report([named("codex/secondary", 68)], 150), 100)).toEqual(beside);
+    expect(fold(beside, report([named("codex/secondary", 70)], 250), 150)).toEqual(report([named("codex/secondary", 70)], 250));
+    // Stated whole after that report, it erases nothing: the meter is late.
+    expect(fold(later, report([named("codex/secondary", 68)], 150), 200)).toEqual(later);
+  });
+
+  it("keeps a live reading told by order whatever the order its reports arrive in", () => {
+    const chain = (...reports: AccountUsage[]) =>
+      reports.reduce<AccountState | undefined>((state, next) => foldAccount(state, reportState(next)), undefined)?.account;
     const week: UsageWindow = { usedPct: 5, resetsAt: 3_000, windowMinutes: 10_080 };
-    expect(fold(later, report([named("codex/secondary", 68), week], 150), 100)).toMatchObject({
-      windows: [plan(12), plan(67), { meter: "codex/secondary" }, week],
+    const weekly = report([week], 200, true);
+    // A named limit and a week told by order: a late whole report of the
+    // named one leaves the week, read after it, standing.
+    const first = report([named("codex/primary", 10, 300)], 100);
+    const second = report([named("codex/primary", 12, 300)], 150);
+    expect(chain(first, weekly, second)).toEqual(chain(first, second, weekly));
+    expect(chain(first, weekly, second)).toMatchObject({ windows: [named("codex/primary", 12, 300), week] });
+    // Nor does a roster told wholly by order stand for a cache: a week read
+    // live beside nothing stays when a named limit's whole report is late.
+    for (const order of [[report([], 100), weekly, second], [report([], 100), second, weekly]]) {
+      expect(chain(...order)).toMatchObject({ windows: expect.arrayContaining([week, expect.objectContaining(named("codex/primary", 12, 300))]) });
+    }
+  });
+
+  it("takes a new meter from a partial report beside any account but one held wholly by order", () => {
+    // Beside a roster named in part, the meter is no window held by order.
+    const week: UsageWindow = { usedPct: 5, resetsAt: 3_000, windowMinutes: 10_080 };
+    const mixed = report([named("codex/primary", 10, 300), week], 100);
+    expect(fold(mixed, report([named("codex/secondary", 5)], 110, true), 100)).toMatchObject({
+      windows: [named("codex/primary", 10, 300), week, named("codex/secondary", 5)],
     });
+    // Nor beside an account with no limits held.
+    expect(fold(report([], 100), report([named("codex/secondary", 5)], 110, true), 100)).toEqual(
+      report([named("codex/secondary", 5)], 110),
+    );
   });
 
   it("places no window whose meter cannot be told, and states nothing whole by such a report", () => {
@@ -593,6 +621,24 @@ describe("usage cache", () => {
     });
     expect(hydrateUsageCache("not json").size).toBe(0);
     expect(hydrateUsageCache("{}").size).toBe(0);
+  });
+
+  it("states no set whole by an entry that lost a window, and keeps the ones that read", () => {
+    const meter = (name: string, usedPct: number) => ({ usedPct, resetsAt: 1_000, windowMinutes: null, meter: name });
+    const json = JSON.stringify({
+      version: 1,
+      accounts: { codex: { kind: "reported", reportedAt: 200, statedAt: 200, windows: [meter("codex/primary", 9), { ...meter("", 8), meter: 42 }] } },
+    });
+    const restored = hydrateUsageCache(json).get("codex");
+    expect(restored).toMatchObject({ statedAt: -Infinity, account: { windows: [meter("codex/primary", 9)] } });
+    // Restored over a live roster, it takes no window it lost for one left out.
+    const live: AccountState = {
+      account: { kind: "reported", reportedAt: 150, sourcePaneId: "", windows: [meter("codex/secondary", 5)] },
+      statedAt: 150,
+    };
+    expect(restored && foldAccount(live, restored).account).toMatchObject({
+      windows: [{ ...meter("codex/secondary", 5), readAt: 150 }, meter("codex/primary", 9)],
+    });
   });
 });
 
