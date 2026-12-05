@@ -221,11 +221,13 @@ export function instanceChanged(
     // the reset can answer with the next window, and read as the same
     // instance the old window's tail paced the new one. But the provider may
     // equally have looked before the reset and moved it forward: within the
-    // flight the jump alone proves nothing. A new window reads empty or
-    // refilled; a correction of the old one keeps what it had. An empty
-    // reading after an empty one is either — cut, it splits nothing but
-    // idle time, and a provider that zeroed its window before moving its
-    // reset still gets its turnover.
+    // flight the jump alone proves nothing. A new window reads refilled; a
+    // correction of the old one keeps what it had. An empty reading is taken
+    // for a new window too — a heuristic: a provider that zeroed its window
+    // before moving its reset gets its turnover, but an empty fetch from
+    // before the reset whose reset was corrected is cut early, and the real
+    // reset may cut again. Neither costs a pace while the readings stay
+    // empty: a segment's trajectory starts at its first spend.
     const fresh = refilled || next.usedPct < SIGNIFICANT_PCT;
     return prevReset <= next.reportedAt + (next.flightMs ?? UNMEASURED_FLIGHT_MS) && fresh;
   }
