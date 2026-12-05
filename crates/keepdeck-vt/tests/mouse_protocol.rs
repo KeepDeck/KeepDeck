@@ -14,7 +14,6 @@ fn default_protocol_is_off_and_legacy() {
     let p = emu().mouse_protocol();
     assert_eq!(p.tracking, MouseTracking::Off);
     assert_eq!(p.encoding, MouseEncoding::Default);
-    assert!(!p.is_active());
 }
 
 #[test]
@@ -27,7 +26,6 @@ fn tracking_and_encoding_compose_without_clobbering() {
     let p = e.mouse_protocol();
     assert_eq!(p.tracking, MouseTracking::Normal);
     assert_eq!(p.encoding, MouseEncoding::Sgr);
-    assert!(p.is_active());
 }
 
 #[test]
@@ -39,18 +37,13 @@ fn compose_is_order_independent() {
     let p = e.mouse_protocol();
     assert_eq!(p.tracking, MouseTracking::ButtonEvent);
     assert_eq!(p.encoding, MouseEncoding::Sgr);
-    assert!(p.reports_motion());
-    assert!(!p.reports_bare_motion());
 }
 
 #[test]
-fn any_event_reports_bare_motion() {
+fn decset_1003_tracks_any_event() {
     let mut e = emu();
     e.process(b"\x1b[?1003h");
-    let p = e.mouse_protocol();
-    assert_eq!(p.tracking, MouseTracking::AnyEvent);
-    assert!(p.reports_motion());
-    assert!(p.reports_bare_motion());
+    assert_eq!(e.mouse_protocol().tracking, MouseTracking::AnyEvent);
 }
 
 #[test]

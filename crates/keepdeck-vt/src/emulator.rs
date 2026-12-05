@@ -43,12 +43,6 @@ impl<'a> RenderView<'a> {
     pub fn visible_start(&self) -> usize {
         self.rows.len().saturating_sub(self.visible_rows)
     }
-
-    /// Iterate the visible region top-to-bottom (skipping scrollback).
-    pub fn visible_iter(&self) -> impl Iterator<Item = &Row> {
-        let start = self.visible_start();
-        self.rows[start..].iter()
-    }
 }
 
 pub struct VtEmulator {

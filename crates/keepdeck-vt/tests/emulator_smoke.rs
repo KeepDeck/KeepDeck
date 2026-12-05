@@ -131,17 +131,17 @@ fn osc_8_hyperlink_attaches_to_cells() {
     let mut em = VtEmulator::new(20, 1, 0);
     em.process(b"a\x1b]8;;https://x\x07hi\x1b]8;;\x07b");
     let snap = em.view();
+    let link = |col: usize| {
+        snap.rows[0].cells[col]
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.hyperlink.as_deref())
+    };
     // 'a' has no hyperlink, 'h' and 'i' do, 'b' doesn't.
-    assert!(
-        snap.rows[0].cells[0].hyperlink().is_none(),
-        "'a' should not be linked"
-    );
-    assert_eq!(snap.rows[0].cells[1].hyperlink(), Some("https://x"));
-    assert_eq!(snap.rows[0].cells[2].hyperlink(), Some("https://x"));
-    assert!(
-        snap.rows[0].cells[3].hyperlink().is_none(),
-        "'b' should not be linked"
-    );
+    assert!(link(0).is_none(), "'a' should not be linked");
+    assert_eq!(link(1), Some("https://x"));
+    assert_eq!(link(2), Some("https://x"));
+    assert!(link(3).is_none(), "'b' should not be linked");
 }
 
 #[test]

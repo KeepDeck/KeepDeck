@@ -20,6 +20,12 @@ formatted with rustfmt. What changed in the fork:
   re-exported; the methods that then had no caller are removed:
   `Grid::cols`, `Grid::row`, `Grid::visible_iter`, `Grid::iter_all` and
   `Grid::push_zerowidth`.
+- Public items that nothing but their own tests called are removed:
+  `Cell::push_zerowidth`, `CellExtra::push_zerowidth` with its byte cap,
+  `Cell::hyperlink`, `RenderView::visible_iter`, and `MouseProtocol`'s
+  `is_active`, `reports_motion`, `reports_bare_motion` and `is_sgr`. Each
+  comes back with the code that consumes it (the combining-mark producer, the
+  mouse encoder); the tests read the fields instead.
 - The `parser` module is private, and `Parser`, `Action`, `SgrAction`,
   `EraseMode`, `TabClear` and `PromptKind` are no longer re-exported.
   `tests/parser_smoke.rs` moved beside the parser as `src/parser/tests.rs`.

@@ -57,19 +57,6 @@ impl Cell {
     pub fn reset(&mut self, bg: TermColor) {
         *self = Cell::blank(bg);
     }
-
-    /// Append a zero-width / combining codepoint to this cell.
-    /// Bounded by `MAX_ZEROWIDTH_BYTES` to defend against pathological
-    /// input.
-    pub fn push_zerowidth(&mut self, c: char) {
-        let extra = self.extra.get_or_insert_with(Box::default);
-        extra.push_zerowidth(c);
-    }
-
-    /// OSC 8 hyperlink target attached to this cell, if any.
-    pub fn hyperlink(&self) -> Option<&str> {
-        self.extra.as_ref().and_then(|e| e.hyperlink.as_deref())
-    }
 }
 
 impl Default for Cell {
@@ -87,19 +74,6 @@ pub struct CellExtra {
     pub hyperlink: Option<String>,
     /// OSC 133 prompt marker payload, if set.
     pub prompt: Option<PromptMarker>,
-}
-
-/// Soft cap on bytes stored in `CellExtra::zerowidth`.
-/// Matches Warp's `Cell::push_zerowidth` warn-at-128, hard-at-256 policy.
-const MAX_ZEROWIDTH_BYTES: usize = 256;
-
-impl CellExtra {
-    pub fn push_zerowidth(&mut self, c: char) {
-        let used: usize = self.zerowidth.iter().map(|c| c.len_utf8()).sum();
-        if used + c.len_utf8() <= MAX_ZEROWIDTH_BYTES {
-            self.zerowidth.push(c);
-        }
-    }
 }
 
 /// OSC 133 prompt marker payload.
@@ -177,31 +151,6 @@ pub enum MouseEncoding {
 pub struct MouseProtocol {
     pub tracking: MouseTracking,
     pub encoding: MouseEncoding,
-}
-
-impl MouseProtocol {
-    /// Whether any tracking level is active (reports should be sent).
-    pub fn is_active(&self) -> bool {
-        !matches!(self.tracking, MouseTracking::Off)
-    }
-
-    /// Whether motion (drag / move) events are reported (1002 / 1003).
-    pub fn reports_motion(&self) -> bool {
-        matches!(
-            self.tracking,
-            MouseTracking::ButtonEvent | MouseTracking::AnyEvent
-        )
-    }
-
-    /// Whether motion is reported even with no button held (1003).
-    pub fn reports_bare_motion(&self) -> bool {
-        matches!(self.tracking, MouseTracking::AnyEvent)
-    }
-
-    /// Whether reports use the SGR (1006) byte form rather than the legacy one.
-    pub fn is_sgr(&self) -> bool {
-        matches!(self.encoding, MouseEncoding::Sgr)
-    }
 }
 
 /// A row of fixed-width cells.
@@ -393,8 +342,8 @@ impl Grid {
     pub fn print(&mut self, c: char) {
         use unicode_width::UnicodeWidthChar;
         // Treat width-0 (combining/zero-width) and unknown as 1 cell here:
-        // the parser only forwards printables, and zero-width composition is
-        // a separate concern (push_zerowidth). Clamp to the row width.
+        // the parser only forwards printables, and zero-width marks are not
+        // stored on the cell before them yet. Clamp to the row width.
         let width = UnicodeWidthChar::width(c)
             .unwrap_or(1)
             .max(1)
