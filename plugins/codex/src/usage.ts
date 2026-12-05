@@ -7,8 +7,10 @@ import {
   clampPercent,
   isJsonRecord,
   parseJsonRecord,
+  PERIOD_MINUTES,
   percentWindow,
   reportedLimits,
+  utcMonthBefore,
   type AccountUsage,
   type CallTokens,
   type CarriedRecord,
@@ -133,17 +135,27 @@ function appServerSnapshot(response: Record<string, unknown>): unknown {
  *
  * The counts (shared math, strings and all) beat the integer-rounded
  * `remainingPercent`, which stays as the fallback for a shape carrying
- * only the percentage. `windowMinutes` stays null — nothing in the payload
- * states the duration, and inventing "month" would be the same
- * position-guessing this fixes; the domain labels a duration-less window
- * "plan". No scope, deliberately: this is the account's only limit, and a
- * scope would hide it from the chip.
+ * only the percentage. No scope, deliberately: this is the account's only
+ * limit, and a scope would hide it from the chip.
+ *
+ * A MONTH on the UTC calendar — codex's own word, not a guess from the
+ * payload: its app-server documents `individualLimit` as the monthly spend,
+ * its TUI titles the row "Monthly credit limit", and the gateway it is read
+ * from serves one UTC monthly period (whose start the app-server drops). So
+ * the window is a month by name and begins one UTC calendar month before
+ * its reset — Dec 1 to Jan 1 is 31 days, Feb 1 to Mar 1 28 — and states no
+ * start without a reset.
+ *
+ * An uncapped account reports `limit: "unlimited"` (with 100% remaining),
+ * and codex asks its clients to draw no bar for it: a share of no ceiling
+ * is no reading, so it is no window — not a 0% one forever.
  *
  * `credits` (prepaid balance) is left unread: no such account has been
  * observed, and a balance without a limit makes no percentage.
  */
 function planAllowanceWindow(value: unknown): UsageWindow | null {
   if (!isJsonRecord(value)) return null;
+  if (value.limit === "unlimited") return null;
   // A limit that is PRESENT but zero (or negative) is an account with no
   // usable quota — kimi's sibling reads the same shape as null, and a
   // percentage of nothing is not a reading. Only a limit that is genuinely
@@ -152,14 +164,18 @@ function planAllowanceWindow(value: unknown): UsageWindow | null {
   if (limit !== undefined && limit <= 0) return null;
   const resetsSeconds = asCount(value.resetsAt);
   const resetsAt = resetsSeconds !== undefined ? resetsSeconds * 1000 : null;
-  const window = allowanceWindow(value, { resetsAt, windowMinutes: null });
+  const month = {
+    windowMinutes: PERIOD_MINUTES.month,
+    ...(resetsAt !== null ? { startsAt: utcMonthBefore(resetsAt) } : {}),
+  };
+  const window = allowanceWindow(value, { resetsAt, ...month });
   if (window) return window;
   const remainingPct = asCount(value.remainingPercent);
   if (remainingPct === undefined) return null;
   return {
     usedPct: clampPercent(100 - remainingPct),
     resetsAt,
-    windowMinutes: null,
+    ...month,
   };
 }
 
@@ -187,7 +203,7 @@ export const normalizeCodexRateLimits: LimitsNormalizer = (body, at) => {
   if (windows.length === 0) {
     // Rolling windows absent — the plan-allowance account. Only reached
     // when both positions yield nothing, so an allowance can never crowd a
-    // Plus/Pro chip (the duration-less window would sort last there).
+    // Plus/Pro chip (the month would sort after its week there).
     const plan = planAllowanceWindow(snapshot.individualLimit);
     if (!plan) return null;
     return reportedLimits([plan], at);

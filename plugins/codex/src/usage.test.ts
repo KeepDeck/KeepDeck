@@ -345,13 +345,14 @@ describe("normalizeCodexRateLimits", () => {
       windows: [
         {
           // From the counts (5532.93 / 16000), not the integer-rounded
-          // remainingPercent, to hundredths. windowMinutes stays null — the payload states
-          // no duration, and the domain labels a duration-less window
-          // "plan". No scope: this is the account's only limit, and a scope
-          // would hide it from the chip.
+          // remainingPercent, to hundredths. No scope: this is the
+          // account's only limit, and a scope would hide it from the chip.
           usedPct: 34.58,
+          // A month on the UTC calendar: the reset is Aug 1, 00:00:01 UTC,
+          // so the period began on Jul 1 at the same instant — 31 days.
           resetsAt: 1_785_542_401_000,
-          windowMinutes: null,
+          windowMinutes: 43_200,
+          startsAt: Date.parse("2026-07-01T00:00:01Z"),
         },
       ],
     });
@@ -371,8 +372,41 @@ describe("normalizeCodexRateLimits", () => {
     expect(result?.kind).toBe("reported");
     if (result?.kind !== "reported") throw new Error("expected reported limits");
     expect(result.windows).toEqual([
-      { usedPct: 35, resetsAt: 1_785_542_401_000, windowMinutes: null },
+      {
+        usedPct: 35,
+        resetsAt: 1_785_542_401_000,
+        windowMinutes: 43_200,
+        startsAt: Date.parse("2026-07-01T00:00:01Z"),
+      },
     ]);
+  });
+
+  it("states no start for a month whose reset it was not told", () => {
+    const result = normalizeCodexRateLimits(
+      JSON.stringify({
+        rateLimits: { primary: null, secondary: null, individualLimit: { limit: "100", used: "50" } },
+      }),
+      AT,
+    );
+    if (result?.kind !== "reported") throw new Error("expected reported limits");
+    expect(result.windows).toEqual([{ usedPct: 50, resetsAt: null, windowMinutes: 43_200 }]);
+  });
+
+  it("reports no window for an uncapped account, rather than 0% of nothing forever", () => {
+    // codex's own shape for a member with no spend cap: the limit is the
+    // word, and the 100% remaining beside it is no reading of a ceiling.
+    expect(
+      normalizeCodexRateLimits(
+        JSON.stringify({
+          rateLimits: {
+            primary: null,
+            secondary: null,
+            individualLimit: { limit: "unlimited", used: "120.5", remainingPercent: 100, resetsAt: 1_785_542_401 },
+          },
+        }),
+        AT,
+      ),
+    ).toBeNull();
   });
 
   it("never lets an allowance crowd a plan that reports rolling windows", () => {
