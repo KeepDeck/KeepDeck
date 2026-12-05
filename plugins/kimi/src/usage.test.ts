@@ -181,6 +181,16 @@ describe("normalizeKimiUsages", () => {
     return account.windows;
   };
 
+  it("names no meter: each of its limits is the only one of its length, so its order tells it", () => {
+    // The host tells a window without a meter by its length, scope and
+    // order among its likes; kimi's never have a like, so each keeps the
+    // history it always had (a plugin with two limits of one length must
+    // name meters).
+    const windows = windowsOf(FULL);
+    expect(windows.map((window) => window.meter)).toEqual([undefined, undefined, undefined]);
+    expect(new Set(windows.map((window) => `${window.windowMinutes}/${window.scope}`)).size).toBe(windows.length);
+  });
+
   it("reports every limit the plan has: 5h, week and the calendar month", () => {
     expect(normalizeKimiUsages(JSON.stringify(FULL), AT)).toEqual({
       kind: "reported",

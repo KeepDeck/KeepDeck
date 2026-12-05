@@ -110,16 +110,33 @@ function appServerWindow(value: unknown): UsageWindow | null {
   });
 }
 
-/** The backward-compatible snapshot is normally `rateLimits`. If a Codex
- * version only returns the newer multi-bucket map, prefer its `codex`
- * bucket and then the first recognizable bucket. */
+/** The bucket this plugin reports, and only it: codex's own, `codex` — the
+ * one a session's events are read for too, so both report the same limits.
+ * The multi-bucket map's `codex`, or the backward-compatible `rateLimits`
+ * when it is codex's (an older answer names no bucket: codex's own). */
 function appServerSnapshot(response: Record<string, unknown>): unknown {
-  if (isJsonRecord(response.rateLimits)) return response.rateLimits;
-  if (!isJsonRecord(response.rateLimitsByLimitId)) return null;
-  if (isJsonRecord(response.rateLimitsByLimitId.codex)) {
-    return response.rateLimitsByLimitId.codex;
-  }
-  return Object.values(response.rateLimitsByLimitId).find(isJsonRecord) ?? null;
+  const buckets = isJsonRecord(response.rateLimitsByLimitId) ? response.rateLimitsByLimitId : undefined;
+  if (buckets && isJsonRecord(buckets[CODEX_BUCKET])) return buckets[CODEX_BUCKET];
+  const single = response.rateLimits;
+  return isJsonRecord(single) && bucketId(single.limitId) === CODEX_BUCKET ? single : null;
+}
+
+/** codex's own rate-limit bucket. Codex meters some models apart under
+ * buckets of their own (`codex_bengalfox`), each with its own windows. */
+const CODEX_BUCKET = "codex";
+
+/** A bucket's id, trimmed and lowercase as codex compares them, and an
+ * unnamed one codex's own, as codex reads it. */
+function bucketId(value: unknown): string {
+  return asNonEmptyString(value)?.trim().toLowerCase() || CODEX_BUCKET;
+}
+
+/** A window with its meter: codex's bucket and the role it is reported
+ * under (`codex/primary`) — the names codex itself keeps a limit by, the
+ * same in the account read and in a session's events. A role carries no
+ * length: a weekly-only plan reports its week as `primary`. */
+function metered(window: UsageWindow | null, role: string): UsageWindow | null {
+  return window && { ...window, meter: `${CODEX_BUCKET}/${role}` };
 }
 
 /**
@@ -201,10 +218,11 @@ export const normalizeCodexRateLimits: LimitsNormalizer = (body, at) => {
   // and week (Plus has both, Pro the week alone) and the monthly allowance
   // (Enterprise) — whichever are there.
   const plan = planAllowanceWindow(snapshot.individualLimit);
-  const windows = [snapshot.primary, snapshot.secondary]
-    .map(appServerWindow)
-    .concat(plan === "uncapped" ? null : plan)
-    .filter((candidate): candidate is UsageWindow => candidate !== null);
+  const windows = [
+    metered(appServerWindow(snapshot.primary), "primary"),
+    metered(appServerWindow(snapshot.secondary), "secondary"),
+    plan === "uncapped" ? null : metered(plan, "individualLimit"),
+  ].filter((candidate): candidate is UsageWindow => candidate !== null);
   // No ceiling and nothing else is a claim of no windows — it replaces
   // whatever cap was reported before, where silence would leave it on
   // screen. So is a full read that names every limit null in so many
@@ -295,11 +313,13 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
   if (!event || event.type !== "token_count") return null;
 
   let account: AccountUsage | null = null;
-  const limits = isJsonRecord(event.rate_limits) ? event.rate_limits : undefined;
+  // Another bucket's limits are not codex's own: filed as them, a model
+  // metered apart would take turns with codex's 5h in one window.
+  const limits = isJsonRecord(event.rate_limits) && bucketId(event.rate_limits.limit_id) === CODEX_BUCKET ? event.rate_limits : undefined;
   if (limits) {
-    const windows = [limits.primary, limits.secondary]
-      .map(window)
-      .filter((w): w is UsageWindow => w !== null);
+    const windows = [metered(window(limits.primary), "primary"), metered(window(limits.secondary), "secondary")].filter(
+      (w): w is UsageWindow => w !== null,
+    );
     // Partial: these events carry what the response headers carry — the
     // rolling windows — and never the monthly allowance, which only the
     // account read has (codex itself keeps the last one across such sparse

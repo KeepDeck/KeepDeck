@@ -106,6 +106,19 @@ const TOKEN_COUNT = {
 };
 
 describe("normalizeCodexRollout", () => {
+  it("reads limits from codex's own bucket only — another's would take turns with it", () => {
+    const of = (limitId: unknown) => {
+      const event = structuredClone(TOKEN_COUNT);
+      Reflect.set(event.payload.rate_limits, "limit_id", limitId);
+      return normalizeCodexRollout(tailed(event), AT)?.account ?? null;
+    };
+    expect(of("codex")).toMatchObject({ windows: [{ meter: "codex/primary" }] });
+    // As codex compares bucket ids; and an unnamed one is codex's own.
+    expect(of(" Codex ")).toMatchObject({ windows: [{ meter: "codex/primary" }] });
+    expect(of(undefined)).toMatchObject({ windows: [{ meter: "codex/primary" }] });
+    expect(of("codex_bengalfox")).toBeNull();
+  });
+
   it("maps a weekly-primary plan without inventing a 5h window", () => {
     const result = normalizeCodexRollout(tailed(TOKEN_COUNT), AT);
     // Partial: a session's events carry the rolling windows alone, so the
@@ -116,7 +129,8 @@ describe("normalizeCodexRollout", () => {
       sourcePaneId: "",
       partial: true,
       windows: [
-        { usedPct: 75, resetsAt: 1_784_834_810_000, windowMinutes: 10_080 },
+        // A weekly-only plan's week is its primary: a role names no length.
+        { usedPct: 75, resetsAt: 1_784_834_810_000, windowMinutes: 10_080, meter: "codex/primary" },
       ],
     });
     // The pane's live state only: its running totals are no spend — a fork
@@ -273,10 +287,32 @@ describe("normalizeCodexRateLimits", () => {
           usedPct: 51,
           windowMinutes: 10_080,
           resetsAt: 1_785_004_593_000,
+          meter: "codex/primary",
         },
-        { usedPct: 12.5, windowMinutes: 300, resetsAt: null },
+        { usedPct: 12.5, windowMinutes: 300, resetsAt: null, meter: "codex/secondary" },
       ],
     });
+  });
+
+  it("reports codex's own bucket alone, as a session's events do", () => {
+    const bucket = (limitId: string | undefined, usedPercent: number) => ({
+      ...(limitId === undefined ? {} : { limitId }),
+      primary: { usedPercent, windowDurationMins: 300 },
+      secondary: null,
+    });
+    const usedOf = (body: unknown) => {
+      const result = normalizeCodexRateLimits(JSON.stringify(body), AT);
+      return result?.kind === "reported" ? result.windows.map((window) => [window.meter, window.usedPct]) : result;
+    };
+    // The map's own codex entry over the compatibility view.
+    expect(usedOf({ rateLimits: bucket("codex", 1), rateLimitsByLimitId: { codex: bucket("codex", 2), codex_bengalfox: bucket("codex_bengalfox", 3) } })).toEqual([
+      ["codex/primary", 2],
+    ]);
+    // An older answer names no bucket: codex's own.
+    expect(usedOf({ rateLimits: bucket(undefined, 4) })).toEqual([["codex/primary", 4]]);
+    // Another bucket alone is no claim on codex's limits.
+    expect(usedOf({ rateLimits: bucket("codex_bengalfox", 5) })).toBeNull();
+    expect(usedOf({ rateLimitsByLimitId: { codex_bengalfox: bucket("codex_bengalfox", 6) } })).toBeNull();
   });
 
   it("falls back to a multi-bucket codex snapshot and the older duration name", () => {
@@ -299,7 +335,7 @@ describe("normalizeCodexRateLimits", () => {
     expect(result?.kind).toBe("reported");
     if (result?.kind !== "reported") throw new Error("expected reported limits");
     expect(result.windows).toEqual([
-      { usedPct: 100, windowMinutes: 300, resetsAt: 1_785_000_000_000 },
+      { usedPct: 100, windowMinutes: 300, resetsAt: 1_785_000_000_000, meter: "codex/primary" },
     ]);
   });
 
@@ -356,6 +392,7 @@ describe("normalizeCodexRateLimits", () => {
           resetsAt: 1_785_542_401_000,
           windowMinutes: 43_200,
           startsAt: Date.parse("2026-07-01T00:00:01Z"),
+          meter: "codex/individualLimit",
         },
       ],
     });
@@ -380,6 +417,7 @@ describe("normalizeCodexRateLimits", () => {
         resetsAt: 1_785_542_401_000,
         windowMinutes: 43_200,
         startsAt: Date.parse("2026-07-01T00:00:01Z"),
+        meter: "codex/individualLimit",
       },
     ]);
   });
@@ -392,7 +430,7 @@ describe("normalizeCodexRateLimits", () => {
       AT,
     );
     if (result?.kind !== "reported") throw new Error("expected reported limits");
-    expect(result.windows).toEqual([{ usedPct: 50, resetsAt: null, windowMinutes: 43_200 }]);
+    expect(result.windows).toEqual([{ usedPct: 50, resetsAt: null, windowMinutes: 43_200, meter: "codex/individualLimit" }]);
   });
 
   it("claims no windows for an uncapped account, rather than 0% of nothing forever", () => {
@@ -444,14 +482,14 @@ describe("normalizeCodexRateLimits", () => {
         }),
         AT,
       );
-    const week = { usedPct: 51, windowMinutes: 10_080, resetsAt: null };
+    const week = { usedPct: 51, windowMinutes: 10_080, resetsAt: null, meter: "codex/primary" };
     expect(read({ limit: "100", used: "50", resetsAt: 1_785_542_401 })).toEqual({
       kind: "reported",
       reportedAt: AT,
       sourcePaneId: "",
       windows: [
         week,
-        { usedPct: 50, windowMinutes: 43_200, resetsAt: 1_785_542_401_000, startsAt: Date.parse("2026-07-01T00:00:01Z") },
+        { usedPct: 50, windowMinutes: 43_200, resetsAt: 1_785_542_401_000, startsAt: Date.parse("2026-07-01T00:00:01Z"), meter: "codex/individualLimit" },
       ],
     });
     // An uncapped member keeps the windows it has; only the cap is absent.
