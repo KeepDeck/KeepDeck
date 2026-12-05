@@ -3,7 +3,7 @@ import {
   accountActivityStep,
   contextPct,
   gateAccountClaim,
-  freshest,
+  foldAccount,
   hydrateUsageCache,
   mergePaneReplay,
   mergePaneUsage,
@@ -12,43 +12,85 @@ import {
   windowExpired,
   type AccountUsage,
   type PaneUsage,
+  type UsageWindow,
 } from "./usage";
 
 /* The per-agent normalizers live (and are tested) with their plugins; this
  * file covers what no plugin decides — how reports combine. */
 
-describe("freshest", () => {
+describe("foldAccount", () => {
   const at = (reportedAt: number): AccountUsage => ({
     kind: "reported",
     windows: [],
     reportedAt,
     sourcePaneId: "",
   });
+  const fold = (current: AccountUsage | undefined, incoming: AccountUsage, statedAt = -Infinity) =>
+    foldAccount(current, statedAt, incoming).account;
+  const week = { usedPct: 42, resetsAt: 900, windowMinutes: 10_080 };
+  const month = { usedPct: 32, resetsAt: 9_000, windowMinutes: 43_200 };
+  const report = (windows: UsageWindow[], reportedAt: number, partial = false): AccountUsage => ({
+    kind: "reported",
+    windows,
+    reportedAt,
+    sourcePaneId: "",
+    ...(partial ? { partial: true as const } : {}),
+  });
 
   it("prefers the newer report and keeps the incumbent on ties", () => {
-    expect(freshest(undefined, at(5))).toEqual(at(5));
-    expect(freshest(at(5), at(9))).toEqual(at(9));
-    expect(freshest(at(9), at(5))).toEqual(at(9));
+    expect(fold(undefined, at(5))).toEqual(at(5));
+    expect(fold(at(5), at(9))).toEqual(at(9));
+    expect(fold(at(9), at(5))).toEqual(at(9));
     const incumbent = at(7);
-    expect(freshest(incumbent, at(7))).toBe(incumbent);
+    expect(fold(incumbent, at(7))).toBe(incumbent);
   });
 
   it("lets a newer partial report replace only the windows it names", () => {
-    const week = { usedPct: 42, resetsAt: 900, windowMinutes: 10_080 };
-    const month = { usedPct: 32, resetsAt: 9_000, windowMinutes: 43_200 };
-    const read: AccountUsage = { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" };
-    const live = (usedPct: number, reportedAt: number): AccountUsage => ({
-      kind: "reported", windows: [{ ...week, usedPct }], reportedAt, sourcePaneId: "", partial: true,
-    });
+    const read = report([week, month], 100);
+    const live = (usedPct: number, reportedAt: number) => report([{ ...week, usedPct }], reportedAt, true);
     // The week moves; the month keeps its reading, and that reading's time.
-    const merged = freshest(read, live(43, 105));
-    expect(merged).toMatchObject({ reportedAt: 105, windows: [{ ...week, usedPct: 43 }, { ...month, readAt: 100 }] });
+    const merged = fold(read, live(43, 105), 100);
+    expect(merged).toEqual({ ...report([{ ...week, usedPct: 43 }, { ...month, readAt: 100 }], 105) });
     // A second partial report keeps the month's own time, not the last report's.
-    expect(freshest(merged, live(44, 110))).toMatchObject({ windows: [{ ...week, usedPct: 44 }, { ...month, readAt: 100 }] });
-    // An older partial report changes nothing; a full one replaces everything.
-    expect(freshest(read, live(43, 99))).toBe(read);
-    const full: AccountUsage = { kind: "reported", windows: [{ ...week, usedPct: 45 }], reportedAt: 120, sourcePaneId: "" };
-    expect(freshest(merged, full)).toBe(full);
+    expect(fold(merged, live(44, 110), 100)).toMatchObject({ windows: [{ ...week, usedPct: 44 }, { ...month, readAt: 100 }] });
+    // An older partial report changes nothing; a newer whole one replaces everything.
+    expect(fold(read, live(43, 99), 100)).toBe(read);
+    expect(fold(merged, report([{ ...week, usedPct: 45 }], 120), 100)).toEqual(report([{ ...week, usedPct: 45 }], 120));
+  });
+
+  it("takes from a poll answered after a newer partial report what only the poll knows", () => {
+    // The poll was sent at 100 and answered after a session event of 102
+    // had already moved the week: the poll's week is older, its month is
+    // the only one there is.
+    const live = report([{ ...week, usedPct: 43 }], 102, true);
+    expect(fold(live, report([week, month], 100))).toEqual(report([{ ...week, usedPct: 43 }, { ...month, readAt: 100 }], 102));
+    // And when the poll says the cap is gone, a cap read before it goes.
+    const capped = fold(report([week, { ...month, usedPct: 99 }], 40), live, 40);
+    expect(fold(capped, report([week], 100), 40)).toEqual(report([{ ...week, usedPct: 43 }], 102));
+  });
+
+  it("lets no late report bring back what a newer whole one removed", () => {
+    // Stated whole at 120 without the month; a poll sent at 100 lands late.
+    const now = report([{ ...week, usedPct: 44 }], 120);
+    expect(fold(now, report([week, month], 100), 120)).toBe(now);
+    expect(fold(now, report([{ ...month, windowMinutes: 300 }], 110, true), 120)).toBe(now);
+  });
+
+  it("dates the account's whole statement by whole reports alone", () => {
+    expect(foldAccount(undefined, -Infinity, report([week], 100, true)).statedAt).toBe(-Infinity);
+    expect(foldAccount(undefined, -Infinity, report([week], 100)).statedAt).toBe(100);
+    expect(foldAccount(report([week], 100), 100, report([week], 90)).statedAt).toBe(100);
+    expect(foldAccount(report([week, month], 100), 100, report([week], 110, true)).statedAt).toBe(100);
+  });
+
+  it("tells apart windows that share a length and a scope by their order", () => {
+    // Two duration-less windows of one account: a partial report naming
+    // the first leaves the second standing.
+    const plan = (usedPct: number): UsageWindow => ({ usedPct, resetsAt: null, windowMinutes: null });
+    const read = report([plan(10), plan(20)], 100);
+    expect(fold(read, report([plan(15)], 110, true), 100)).toEqual(report([plan(15), { ...plan(20), readAt: 100 }], 110));
+    // Naming both, each replaces its own.
+    expect(fold(read, report([plan(15), plan(25)], 110, true), 100)).toEqual(report([plan(15), plan(25)], 110));
   });
 });
 

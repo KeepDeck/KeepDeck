@@ -613,6 +613,33 @@ describe("setAccount", () => {
     expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({ windows: [{ ...week, usedPct: 44 }] });
     dispose();
   });
+
+  it("applies a poll that lands after a newer pane report, keeping the pane's fresher week", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    // A session event of 102 arrives first; the poll sent at 100 answers after it.
+    const dispose = fake({
+      account: { kind: "reported", windows: [{ ...week, usedPct: 43 }], reportedAt: 102, sourcePaneId: "", partial: true },
+      pane: null,
+    });
+    usage.report("pane-1", { agent: "fake" });
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({
+      reportedAt: 102,
+      windows: [{ ...week, usedPct: 43 }, { ...month, readAt: 100 }],
+    });
+    dispose();
+  });
+
+  it("remembers a whole statement, so a late poll cannot bring back a removed limit", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 99, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 90, sourcePaneId: "" });
+    // The cap is lifted at 120; a poll sent at 100 still carried it.
+    usage.setAccount("fake", { kind: "reported", windows: [week], reportedAt: 120, sourcePaneId: "" });
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({ reportedAt: 120, windows: [week] });
+  });
 });
 
 describe("registerNormalizer", () => {

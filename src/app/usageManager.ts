@@ -1,5 +1,5 @@
 import {
-  freshest,
+  foldAccount,
   gateAccountClaim,
   mergePaneReplay,
   mergePaneUsage,
@@ -105,6 +105,19 @@ export function createUsageManager(): UsageManager {
    * provenance once dropped the second half of every replay (review
    * finding). */
   const liveAccounts = new Set<string>();
+  /** Per provider: when its set of windows was last stated whole
+   * ([`foldAccount`]) — runtime-only, like the accounts it guards; a
+   * restored account is itself a whole statement. */
+  const statedAt = new Map<string, number>();
+  /** Fold one account claim in; whether the account changed. */
+  const foldIn = (provider: string, claim: AccountUsage): boolean => {
+    const current = accounts.get(provider);
+    const folded = foldAccount(current, statedAt.get(provider) ?? -Infinity, claim);
+    statedAt.set(provider, folded.statedAt);
+    if (folded.account === current) return false;
+    accounts = new Map(accounts).set(provider, folded.account);
+    return true;
+  };
   const livePanes = new Set<string>();
   /** Per pane: the API counters its last counted claim was witnessed at
    * ([`gateAccountClaim`]). Runtime-only by design — a restart, a new
@@ -154,12 +167,7 @@ export function createUsageManager(): UsageManager {
           account.kind === "reported"
             ? { ...account, sourcePaneId: paneId }
             : account;
-        const current = accounts.get(provider);
-        const next = freshest(current, claimed);
-        if (next !== current) {
-          accounts = new Map(accounts).set(provider, next);
-          changed = true;
-        }
+        if (foldIn(provider, claimed)) changed = true;
       }
       if (result.pane) {
         const current = panes.get(paneId);
@@ -191,11 +199,7 @@ export function createUsageManager(): UsageManager {
     },
 
     setAccount(provider, account) {
-      const current = accounts.get(provider);
-      const next = freshest(current, account);
-      if (next === current) return;
-      accounts = new Map(accounts).set(provider, next);
-      emit();
+      if (foldIn(provider, account)) emit();
     },
 
     retainPanes(liveIds) {

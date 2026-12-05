@@ -1,5 +1,5 @@
 import { isObjectLike } from "../json";
-import { windowReportKey } from "./reportJournal";
+import { accountWindowKeys } from "./reportJournal";
 import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type NormalizedUsage, type PaneUsage, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
@@ -13,7 +13,7 @@ import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type
  * Two facts with different owners, kept apart on purpose:
  *  - account-level rate-limit WINDOWS are per provider, not per pane —
  *    every pane of a provider reports the same account, so reports collapse
- *    freshest-wins ([`freshest`]);
+ *    freshest-wins, window by window ([`foldAccount`]);
  *  - PANE usage (context, tokens, cost) belongs to one live session, and
  *    partial reports complete each other ([`mergePaneUsage`]).
  *
@@ -52,23 +52,64 @@ export function windowReadAt(
   return window.readAt ?? account.reportedAt;
 }
 
-/** Freshest-wins collapse for account reports: a newer report replaces an
- * older one; ties keep the incumbent (stability under same-ms bursts). A
- * newer PARTIAL report replaces only the windows it names; the others keep
- * their last reading, stamped with when it was read, so nothing downstream
- * takes an old reading for a new one. */
-export function freshest(
+/** An account report folded into the account: the account, and when its
+ * set of windows was last stated whole. */
+export interface AccountFold {
+  account: AccountUsage;
+  statedAt: number;
+}
+
+/**
+ * Freshest-wins, window by window. Each window keeps its freshest reading
+ * and when it was read (`readAt`, when older than the account's newest
+ * report); ties keep the incumbent. A window a report does not name is gone
+ * only when a WHOLE report read after it says so — a partial report leaves
+ * it standing — and a window the account lacks joins only from a report
+ * newer than the account's last whole statement, so a late report cannot
+ * bring back what a newer one removed.
+ *
+ * Window by window, because the lanes race: a poll is stamped when it was
+ * sent, and a session's event can land between the send and the answer.
+ * Whole-account freshness then threw the poll away — and with it the only
+ * reading of a monthly allowance, or its removal.
+ */
+export function foldAccount(
   current: AccountUsage | undefined,
+  statedAt: number,
   incoming: AccountUsage,
-): AccountUsage {
-  if (!current) return incoming;
-  if (incoming.reportedAt <= current.reportedAt) return current;
-  if (incoming.kind !== "reported" || incoming.partial !== true || current.kind !== "reported") return incoming;
-  const named = new Set(incoming.windows.map((window) => windowReportKey("", window)));
-  const kept = current.windows
-    .filter((window) => !named.has(windowReportKey("", window)))
-    .map((window) => ({ ...window, readAt: window.readAt ?? current.reportedAt }));
-  return kept.length === 0 ? incoming : { ...incoming, windows: [...incoming.windows, ...kept] };
+): AccountFold {
+  const whole = incoming.kind !== "reported" || incoming.partial !== true;
+  const at = incoming.reportedAt;
+  if (!current || current.kind !== "reported" || incoming.kind !== "reported") {
+    if (current && at <= current.reportedAt) return { account: current, statedAt };
+    return { account: incoming, statedAt: whole ? Math.max(statedAt, at) : statedAt };
+  }
+  const named = new Map([...accountWindowKeys("", incoming.windows)].map(([window, entry]) => [entry.key, window]));
+  const read: { window: UsageWindow; readAt: number }[] = [];
+  for (const [window, { key }] of accountWindowKeys("", current.windows)) {
+    const readAt = windowReadAt(current, window);
+    const fresh = named.get(key);
+    named.delete(key);
+    if (at <= readAt) read.push({ window, readAt });
+    else if (fresh) read.push({ window: fresh, readAt: windowReadAt(incoming, fresh) });
+    else if (!whole) read.push({ window, readAt });
+  }
+  if (at > statedAt) {
+    for (const fresh of named.values()) read.push({ window: fresh, readAt: windowReadAt(incoming, fresh) });
+  }
+  const nextStatedAt = whole ? Math.max(statedAt, at) : statedAt;
+  const reportedAt = Math.max(current.reportedAt, at);
+  const unchanged =
+    reportedAt === current.reportedAt &&
+    read.length === current.windows.length &&
+    read.every((entry, index) => entry.window === current.windows[index]);
+  if (unchanged) return { account: current, statedAt: nextStatedAt };
+  const { partial: _partial, ...newest } = at > current.reportedAt ? incoming : current;
+  const windows = read.map(({ window, readAt }) => {
+    const { readAt: _readAt, ...rest } = window;
+    return readAt < reportedAt ? { ...rest, readAt } : rest;
+  });
+  return { account: { ...newest, windows, reportedAt }, statedAt: nextStatedAt };
 }
 
 /**
