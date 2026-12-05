@@ -6,16 +6,14 @@ import {
   windowLabel,
   type AccountUsage,
 } from "../../domain/usage";
+import { extraUsageView, type ExtraUsageView } from "../../presentation/extraUsageView";
 import { seriesColorFor } from "../../presentation/usagePalette";
-import { reportedAgeCaption, usageLevelClass } from "../../presentation/usageView";
+import { panelWindowCaptions, reportedAgeCaption } from "../../presentation/usageView";
 import { type WindowReport } from "../../domain/usage/reportJournal";
 import { windowBurn } from "../../domain/usage/windowBurn";
-import {
-  accountWindowForecasts,
-  panelWindowLines,
-} from "../../domain/usage/windowForecast";
+import { accountWindowForecasts } from "../../domain/usage/windowForecast";
 import { useSettingsWrite } from "../../app/useSettings";
-import { UsageWindowBar } from "./UsageWindowBar";
+import { UsageBar, UsageWindowBar } from "./UsageWindowBar";
 import { WindowBurn } from "./WindowBurn";
 import { WindowValue } from "./WindowValue";
 
@@ -115,8 +113,7 @@ export function UsagePanel({
                 const row = rows.get(window);
                 if (!row) return null;
                 const { reports, forecast } = row;
-                // The run-out when the pace beats the reset, and the reset.
-                const lines = panelWindowLines(window, forecast, now);
+                const captions = panelWindowCaptions(account, window, forecast, now);
                 return (
                   <div key={i} className="usage-window">
                     <span className="usage-window__label">
@@ -126,11 +123,11 @@ export function UsagePanel({
                     <span className="usage-window__detail">
                       <WindowValue window={window} display={display} now={now} />
                     </span>
-                    {lines.length > 0 && (
+                    {captions.length > 0 && (
                       <span className="usage-window__lines">
-                        {lines.map((line) => (
-                          <small key={line.text} className={usageLevelClass(line.level)}>
-                            {line.text}
+                        {captions.map((caption) => (
+                          <small key={caption.text} className={caption.className}>
+                            {caption.text}
                           </small>
                         ))}
                       </span>
@@ -143,6 +140,7 @@ export function UsagePanel({
                   </div>
                 );
               })}
+              {account.extraUsage && <ExtraUsageRow view={extraUsageView(account, account.extraUsage, now)} />}
             </div>
           );
         })}
@@ -157,6 +155,25 @@ export function UsagePanel({
         Open statistics
         <span aria-hidden>→</span>
       </button>
+    </div>
+  );
+}
+
+/** The account's Extra Usage, laid out as a window's row: its name, the
+ * cap's bar when there is a cap, the month's spend, and its lines under. */
+function ExtraUsageRow({ view }: { view: ExtraUsageView }) {
+  return (
+    <div className="usage-window">
+      <span className="usage-window__label">{view.label}</span>
+      {view.bar ? <UsageBar fillPct={view.bar.fillPct} className={view.bar.className} /> : <span />}
+      <span className="usage-window__detail">{view.used}</span>
+      <span className="usage-window__lines">
+        {view.lines.map((line) => (
+          <small key={line.text} className={line.className}>
+            {line.text}
+          </small>
+        ))}
+      </span>
     </div>
   );
 }

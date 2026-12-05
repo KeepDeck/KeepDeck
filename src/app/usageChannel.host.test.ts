@@ -236,16 +236,26 @@ describe("the usage channel, on the host", () => {
   describe("the account's limits", () => {
     const limits = (usedPct: number, sourceAt = Date.now()): LimitsRead => ({ body: JSON.stringify({ usedPct }), sourceAt });
 
-    it("reads its plugin's limits once at boot, then again while the agent has a live pane", async () => {
+    it("reads its plugin's limits at boot, and an agent starting right after asks nothing more", async () => {
       let reads = 0;
       const d = await open({ limitsRead: () => ((reads += 1), Promise.resolve(limits(25))) });
       await until("the boot read is in", () => account(d) !== undefined);
-      await d.workspaceUp();
-      await aWhile();
-      expect(reads).toBe(1);
       expect(account(d)).toMatchObject({ kind: "reported", windows: [expect.objectContaining({ usedPct: 25 })] });
       await d.agentUp();
+      await aWhile();
+      expect(reads).toBe(1);
+    });
+
+    it("reads an agent's limits at once when it starts and no read has answered", async () => {
+      let reads = 0;
+      const d = await open({
+        limitsRead: () => ((reads += 1), reads === 1 ? Promise.reject(new Error("HTTP 401")) : Promise.resolve(limits(25))),
+      });
+      await until("the boot read has failed", () => reads === 1);
+      await aWhile();
+      await d.agentUp();
       await until("a live pane's read", () => reads === 2);
+      await until("its answer is in", () => account(d) !== undefined);
     });
 
     it("dates the account by when its source saw it", async () => {
@@ -255,41 +265,36 @@ describe("the usage channel, on the host", () => {
       expect(account(d)).toMatchObject({ reportedAt: seen });
     });
 
-    it("reads one at a time, the last ask kept for after, each dated by its source", async () => {
-      const answers: ((read: LimitsRead) => void)[] = [];
+    it("reads one at a time: a start while the boot read is out waits for it, and asks only if it failed", async () => {
+      const answers: { resolve: (read: LimitsRead) => void; reject: (error: Error) => void }[] = [];
       let active = 0;
       let most = 0;
       const read = () =>
-        new Promise<LimitsRead>((resolve) => {
+        new Promise<LimitsRead>((resolve, reject) => {
           active += 1;
           most = Math.max(most, active);
-          answers.push((answer) => {
-            active -= 1;
-            resolve(answer);
+          answers.push({
+            resolve: (answer) => ((active -= 1), resolve(answer)),
+            reject: (error) => ((active -= 1), reject(error)),
           });
         });
       const d = await open({ limitsRead: read });
       await until("the boot read is out", () => answers.length === 1);
-      // A live pane asks while the boot read is out: one more, after it.
+      // A live pane asks while the boot read is out: it waits for it.
       await d.agentUp();
       await aWhile();
       expect(answers).toHaveLength(1);
-      const first = Date.now() - 3_000;
-      answers[0]?.(limits(10, first));
+      answers[0]?.reject(new Error("HTTP 401"));
       await until("the live read follows", () => answers.length === 2);
-      expect(account(d)).toMatchObject({ reportedAt: first });
-      // The page shown again, twice, while that read is out: one after it.
-      document.dispatchEvent(new Event("visibilitychange"));
+      // The page shown again while that read is out asks nothing more.
       document.dispatchEvent(new Event("visibilitychange"));
       await aWhile();
       expect(answers).toHaveLength(2);
-      const second = Date.now() - 2_000;
-      answers[1]?.(limits(20, second));
-      await until("the shown page's read follows", () => answers.length === 3);
-      expect(account(d)).toMatchObject({ reportedAt: second });
-      const third = Date.now() - 1_000;
-      answers[2]?.(limits(30, third));
-      await until("it is in", () => field(account(d), "reportedAt") === third);
+      const seen = Date.now() - 2_000;
+      answers[1]?.resolve(limits(20, seen));
+      await until("it is in", () => field(account(d), "reportedAt") === seen);
+      await aWhile();
+      expect(answers).toHaveLength(2);
       expect(most).toBe(1);
     });
   });

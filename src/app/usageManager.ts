@@ -1,10 +1,13 @@
 import {
-  freshest,
+  foldAccount,
   gateAccountClaim,
+  reportState,
   mergePaneReplay,
   mergePaneUsage,
+  observed,
   samePaneUsage,
   type AccountUsage,
+  type AccountState,
   type ApiActivity,
   type NormalizedUsage,
   type PaneUsage,
@@ -36,6 +39,10 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 
 export interface UsageSnapshot {
   accounts: ReadonlyMap<string, AccountUsage>;
+  /** Each account with when its set of windows was last stated whole
+   * ([`AccountState`]) — what the cache keeps. A new map whenever either
+   * part moves; `accounts` only when an account does. */
+  accountStates: ReadonlyMap<string, AccountState>;
   panes: ReadonlyMap<string, PaneUsage>;
 }
 
@@ -70,9 +77,15 @@ export interface UsageManager {
    * this pane, dated by receipt, and a replay never counts. */
   report(paneId: string, payload: unknown, at?: number): ReportCarried | null;
   /** Apply an account-level document that arrived OUTSIDE the pane pipeline
-   * — a native limits source or the persisted snapshot. Freshest-wins like
-   * every account claim. */
-  setAccount(provider: string, account: AccountUsage): void;
+   * — a native limits source or a session store swept at boot. Freshest-wins
+   * like every account claim. `arrivedAt`: when the answer to a reading the
+   * host asked for came back; without it, the report is a session's, read
+   * when it says. */
+  setAccount(provider: string, account: AccountUsage, arrivedAt?: number): void;
+  /** Restore a cached account state — folded by the same rules as any
+   * report, so it makes no difference whether it lands before or after a
+   * live one. */
+  restoreAccount(provider: string, state: AccountState): void;
   /** Drop pane usage for panes that no longer exist. Account state stays —
    * the windows describe the account, not the pane that reported them. */
   retainPanes(liveIds: ReadonlySet<string>): void;
@@ -95,8 +108,9 @@ export interface UsageManager {
 
 export function createUsageManager(): UsageManager {
   let accounts: ReadonlyMap<string, AccountUsage> = new Map();
+  let accountStates: ReadonlyMap<string, AccountState> = new Map();
   let panes: ReadonlyMap<string, PaneUsage> = new Map();
-  let snapshot: UsageSnapshot = { accounts, panes };
+  let snapshot: UsageSnapshot = { accounts, accountStates, panes };
   const listeners = new Set<() => void>();
   /** Provenance: keys that received LIVE (non-replay) data this run. A
    * catch-up replay merges like any report — the tailer deliberately splits
@@ -105,6 +119,15 @@ export function createUsageManager(): UsageManager {
    * provenance once dropped the second half of every replay (review
    * finding). */
   const liveAccounts = new Set<string>();
+  /** Fold one account state in ([`foldAccount`]); whether the state moved. */
+  const foldIn = (provider: string, incoming: AccountState): boolean => {
+    const current = accountStates.get(provider);
+    const next = foldAccount(current, incoming);
+    if (next === current) return false;
+    accountStates = new Map(accountStates).set(provider, next);
+    if (next.account !== current?.account) accounts = new Map(accounts).set(provider, next.account);
+    return true;
+  };
   const livePanes = new Set<string>();
   /** Per pane: the API counters its last counted claim was witnessed at
    * ([`gateAccountClaim`]). Runtime-only by design — a restart, a new
@@ -114,7 +137,7 @@ export function createUsageManager(): UsageManager {
   const normalizers = new Map<string, UsageNormalizer>();
 
   function emit(): void {
-    snapshot = { accounts, panes };
+    snapshot = { accounts, accountStates, panes };
     for (const listener of [...listeners]) listener();
   }
 
@@ -134,9 +157,9 @@ export function createUsageManager(): UsageManager {
       const normalize = normalizers.get(provider);
       if (!normalize) return null;
       const catchUp = payload.catchUp === true;
-      const sourceAt =
-        usageSourceTimestamp(payload.sourceAt, at) ??
-        usageSourceTimestamp(payload.sourceMtimeMs, at);
+      // When the report says it was taken; a file's mtime only stands in.
+      const takenAt = usageSourceTimestamp(payload.sourceAt, at);
+      const sourceAt = takenAt ?? usageSourceTimestamp(payload.sourceMtimeMs, at);
       const result = normalize(payload, sourceAt ?? (catchUp ? 0 : at));
       if (!result) return null;
 
@@ -154,12 +177,10 @@ export function createUsageManager(): UsageManager {
           account.kind === "reported"
             ? { ...account, sourcePaneId: paneId }
             : account;
-        const current = accounts.get(provider);
-        const next = freshest(current, claimed);
-        if (next !== current) {
-          accounts = new Map(accounts).set(provider, next);
-          changed = true;
-        }
+        // Read by its own time — or, where a gate admits it by receipt,
+        // distrusting a file's mtime, by a capture time it states.
+        const readBy = Math.min(claimed.reportedAt, takenAt ?? Infinity);
+        if (foldIn(provider, reportState(observed(claimed, readBy)))) changed = true;
       }
       if (result.pane) {
         const current = panes.get(paneId);
@@ -190,12 +211,12 @@ export function createUsageManager(): UsageManager {
       return { calls: result.calls, links: result.links, ...(sessionId ? { sessionId } : {}) };
     },
 
-    setAccount(provider, account) {
-      const current = accounts.get(provider);
-      const next = freshest(current, account);
-      if (next === current) return;
-      accounts = new Map(accounts).set(provider, next);
-      emit();
+    setAccount(provider, account, arrivedAt) {
+      if (foldIn(provider, reportState(observed(account, arrivedAt)))) emit();
+    },
+
+    restoreAccount(provider, state) {
+      if (foldIn(provider, state)) emit();
     },
 
     retainPanes(liveIds) {

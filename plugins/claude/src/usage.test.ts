@@ -93,6 +93,26 @@ describe("normalizeClaudeStatusline", () => {
     expect(result?.accountActivity).not.toBeUndefined();
   });
 
+  it("names no meter: each rate-limit key is a limit of its own length or scope", () => {
+    // The host tells a window without a meter by its length, scope and
+    // order among its likes; claude's never have a like — a known key has
+    // its length, an unknown one its own scope — so each keeps its history.
+    const result = normalizeClaudeStatusline(
+      report({
+        rate_limits: {
+          five_hour: { used_percentage: 1, resets_at: 1_738_425_600 },
+          seven_day: { used_percentage: 2, resets_at: 1_738_857_600 },
+          seven_day_fable: { used_percentage: 3, resets_at: 1_738_857_600 },
+          seven_day_opus: { used_percentage: 4, resets_at: 1_738_857_600 },
+        },
+      }),
+      AT,
+    );
+    const windows = result?.account?.kind === "reported" ? result.account.windows : [];
+    expect(windows.map((window) => window.meter)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(new Set(windows.map((window) => `${window.windowMinutes}/${window.scope}`)).size).toBe(4);
+  });
+
   it("keeps unknown rate-limit keys as scoped windows instead of dropping them", () => {
     const result = normalizeClaudeStatusline(
       report({

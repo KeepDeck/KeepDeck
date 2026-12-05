@@ -5,7 +5,8 @@ import type { UsageLedger } from "../../domain/usage/history/ledger";
 import type { WindowReport } from "../../domain/usage/reportJournal";
 import { accountLimitsView, type ProviderCardView, type ProviderWindowView } from "../../presentation/stats/providersView";
 import { AgentGlyph } from "../../ui/AgentGlyph";
-import { UsageWindowBar } from "../usage/UsageWindowBar";
+import type { ExtraUsageView } from "../../presentation/extraUsageView";
+import { UsageBar, UsageWindowBar } from "../usage/UsageWindowBar";
 import { LimitsWindowChart } from "./LimitsWindowChart";
 
 /** The Limits tab: one card per provider, and in it each live window — a
@@ -72,14 +73,37 @@ function ProviderCard({ card, icon, now }: { card: ProviderCardView; icon: Agent
           <LimitsWindowChart view={chart} color={card.color} />
         </div>
       ))}
-      {card.others.length > 0 && (
+      {(card.others.length > 0 || card.extraUsage) && (
         <div className="stats__provider-others">
           {card.others.map((window) => (
             <WindowTile key={window.id} view={window} now={now} lead={false} />
           ))}
+          {card.extraUsage && <ExtraUsageTile view={card.extraUsage} />}
         </div>
       )}
     </article>
+  );
+}
+
+/** The account's Extra Usage as a small tile beside the windows'. */
+function ExtraUsageTile({ view }: { view: ExtraUsageView }) {
+  return (
+    <div className="stats__window">
+      <span className="stats__window-head">
+        <span className="stats__window-label">{view.label}</span>
+        <b className="stats__window-pct">{view.used}</b>
+      </span>
+      {view.bar && (
+        <span className="stats__window-bar">
+          <UsageBar fillPct={view.bar.fillPct} className={view.bar.className} />
+        </span>
+      )}
+      {view.lines.map((line) => (
+        <small key={line.text} className={line.className}>
+          {line.text}
+        </small>
+      ))}
+    </div>
   );
 }
 
@@ -94,8 +118,10 @@ function WindowTile({ view, now, lead }: { view: ProviderWindowView; now: number
       <span className="stats__window-bar">
         <UsageWindowBar window={view.window} now={now} />
       </span>
+      {view.parts && <small>{view.parts}</small>}
       <small>{view.reset}</small>
       {view.verdict && <small className={view.verdict.className}>{view.verdict.text}</small>}
+      {view.age && <small className={view.age.className}>{view.age.text}</small>}
     </div>
   );
 }

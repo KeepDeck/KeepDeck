@@ -7,6 +7,7 @@ import {
   usageStale,
   windowLabel,
   windowLevel,
+  windowReadAt,
   type AccountUsage,
   type UsageLevel,
   type UsageWindow,
@@ -34,7 +35,10 @@ export function usageRingView(
   display: UsageDisplay,
 ): UsageRingView {
   const window = account ? tightestWindow(account, now) : null;
-  const stale = account !== undefined && usageStale(account.reportedAt, now);
+  // The ring shows one window's number, so it is as old as that reading —
+  // a window a partial report left alone can be older than its account.
+  const shownAt = account ? (window ? windowReadAt(account, window) : account.reportedAt) : 0;
+  const stale = account !== undefined && usageStale(shownAt, now);
   const windows = account ? chipWindows(account) : [];
   const readings = windows.map((w) => `${windowLabel(w)} ${formatPct(w.usedPct, display)}`).join(" · ");
   return {
@@ -45,7 +49,7 @@ export function usageRingView(
     title: !account
       ? `${label}: waiting for the first report`
       : stale
-        ? `${label}: showing data from ${formatAge(account.reportedAt, now)}${readings ? ` — ${readings}` : ""}`
+        ? `${label}: showing data from ${formatAge(shownAt, now)}${readings ? ` — ${readings}` : ""}`
         : `${label}${readings ? ` · ${readings}` : ""}`,
   };
 }

@@ -8,7 +8,7 @@ import {
   storedReportKey,
   type WindowReport,
 } from "../domain/usage/reportJournal";
-import type { AccountUsage } from "../domain/usage";
+import { windowObservation, type AccountUsage } from "../domain/usage";
 import {
   appendUsageReports,
   compactUsageReports,
@@ -76,14 +76,22 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
       if (account.kind !== "reported") continue;
       // Every window with its key, in the account's order.
       for (const [window, entry] of accountWindowKeys(agent, account.windows)) {
+        const { reportedAt, flightMs } = windowObservation(account, window, at);
         const next: WindowReport = {
           agent,
           windowMinutes: window.windowMinutes ?? null,
           ...(window.scope !== undefined ? { scope: window.scope } : {}),
           usedPct: Math.min(100, Math.max(0, window.usedPct)),
           // A future-stamped report would poison the key forever (the
-          // replay guard rejects everything after it) — clamp to now.
-          reportedAt: Math.min(account.reportedAt, at),
+          // replay guard rejects everything after it) — the observation
+          // takes it as now. A window a partial report left alone is as old
+          // as its reading:
+          // re-stamped with the account, it would journal a stale figure
+          // as a fresh one, and its heartbeats would fake a flat pace.
+          reportedAt,
+          // How long after that the provider can still have looked — what
+          // tells a turnover from a correction made just before the reset.
+          ...(flightMs !== undefined ? { flightMs } : {}),
           resetsAt: window.resetsAt ?? null,
           ...(account.sourcePaneId ? { sourcePaneId: account.sourcePaneId } : {}),
         };
@@ -92,7 +100,10 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
         // back out would leave an empty series whose replay guard has
         // nothing to stand on — the same line then re-appends forever.
         if (!reportAlive(next, at)) continue;
-        if (entry.ordinal > 0) next.ordinal = entry.ordinal;
+        // Filed as keyed — by its meter, or by its position — so the record
+        // reads back under the very key it was written to.
+        if (entry.meter !== undefined) next.meter = entry.meter;
+        else if (entry.ordinal) next.ordinal = entry.ordinal;
         const key = entry.key;
         const kept = byKey.get(key);
         const last = kept?.[kept.length - 1];

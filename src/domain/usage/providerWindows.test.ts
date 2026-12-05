@@ -46,6 +46,15 @@ describe("providerWindowRows", () => {
     ).toEqual([]);
   });
 
+  it("keeps an account with Extra Usage and no window as a group of its own, never idle", () => {
+    const extraUsage = { currency: "USD", usedThisMonth: 5, monthlyCap: null };
+    const [group] = providerWindowGroups(new Map([["kimi", { ...reported([]), extraUsage }]]), [], NO_JOURNAL, NOW);
+    expect(group).toMatchObject({ agent: "kimi", rows: [], extraUsage, idle: false });
+    // A group with windows is idle once every one of them has reset.
+    const reset = { usedPct: 80, resetsAt: NOW - HOUR, windowMinutes: 300 };
+    expect(providerWindowGroups(new Map([["kimi", reported([reset])]]), [], NO_JOURNAL, NOW)[0]?.idle).toBe(true);
+  });
+
   it("counts this machine's usage inside an active window's span only", () => {
     // 5h window resetting in 2h: its span opened 3h ago.
     const accounts = new Map([
@@ -85,6 +94,23 @@ describe("providerWindowRows", () => {
     );
     expect(rows[0].expired).toBe(true);
     expect([rows[0].span, rows[0].usage]).toEqual([null, null]);
+  });
+
+  it("ages a window a partial report left alone by its own reading", () => {
+    const accounts = new Map([
+      [
+        "codex",
+        reported([
+          { usedPct: 44, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 },
+          { usedPct: 32, resetsAt: NOW + 20 * 24 * HOUR, windowMinutes: 43_200, readAt: NOW - 2 * HOUR },
+        ]),
+      ],
+    ]);
+    const rows = flatRows(accounts, [], NO_JOURNAL, NOW);
+    expect(rows.map((row) => [row.window.windowMinutes, row.reportedAt, row.stale])).toEqual([
+      [10_080, NOW - 60_000, false],
+      [43_200, NOW - 2 * HOUR, true],
+    ]);
   });
 
   it("flags a stale report but keeps the join while the window is alive", () => {

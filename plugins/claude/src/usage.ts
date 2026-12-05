@@ -4,6 +4,7 @@ import {
   carriedRecord,
   clampPercent,
   isJsonRecord,
+  PERIOD_MINUTES,
   percentWindow,
   reportedLimits,
   type AccountUsage,
@@ -250,8 +251,8 @@ function claudeModelId(id: string): string {
 }
 
 const WINDOW_MINUTES: Record<string, number> = {
-  five_hour: 300,
-  seven_day: 10_080,
+  five_hour: PERIOD_MINUTES.fiveHours,
+  seven_day: PERIOD_MINUTES.week,
 };
 
 /** One rate_limits window ({used_percentage, resets_at seconds}) →

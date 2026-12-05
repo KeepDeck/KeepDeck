@@ -21,11 +21,132 @@ export interface UsageWindow {
    * Countdowns are computed client-side from this — an idle pane stops
    * reporting, the clock must keep ticking. */
   resetsAt: number | null;
-  /** Window length in minutes (300 = 5h, 10080 = weekly, 43200 = monthly). */
+  /** Where the current period began, unix MILLISECONDS — stated by a plugin
+   * whose provider's period is not a fixed length back from its reset (a
+   * calendar month: 28 to 31 days; a billing cycle). Absent, the period is
+   * `windowMinutes` long. Where a window lies is [`windowBounds`]'. */
+  startsAt?: number;
+  /** The period's length in minutes ([`PERIOD_MINUTES`]: 300 = 5h, 10080 =
+   * weekly, 43200 = monthly) — nominal for a calendar period: it names the
+   * window, keys its history and paces its forecast; a month of 31 days is
+   * still 43200 here, its real bounds are `startsAt` to `resetsAt`. */
   windowMinutes: number | null;
   /** Model- or bucket-scoped windows carry their scope (e.g. a per-model
    * weekly, a plan quota); account-wide windows leave it undefined. */
   scope?: string;
+  /** The provider's own name for the limit this window measures — codex's
+   * `codex/primary` — the same in every report of the account, whole or
+   * partial; non-empty, without NUL, never two windows of one report alike.
+   * The window's identity: a partial report's reading replaces the held
+   * one of its meter whatever its length, and its history goes by it with
+   * its length and scope. Without one, a window is told from its like (same
+   * length and scope) only by its position in the report — so a plugin
+   * whose account can hold two limits of one length and scope names every
+   * window's meter. A window whose meter the host cannot use (empty, with
+   * NUL, or named twice in a report) is not taken, and its report no longer
+   * states the whole set of windows. Never shown. */
+  meter?: string;
+  /** When this window was read, if earlier than its account's report: a
+   * window a `partial` report did not name keeps its last reading, and that
+   * reading's time. The host fills it. */
+  readAt?: number;
+  /** The latest moment its provider can have read this window: when the
+   * answer that carried it arrived, for a reading the host asked for; the
+   * reading's own time, for one a session reported — even one the host
+   * admits by its receipt. What tells a window that
+   * turned over from one corrected just before its reset. The host fills it,
+   * over anything a plugin sets; a window cached before it was kept has
+   * none, and its timing is not known. */
+  readBy?: number;
+  /** Where the window's use went, when its provider says: each part's share
+   * of the window's limit, on `usedPct`'s scale, in the provider's order
+   * (kimi's month: its chat, its Code). Descriptive only — no limit, reset,
+   * forecast or history of its own; the parts need not sum to `usedPct`
+   * nor stay below it. */
+  parts?: UsagePart[];
+}
+
+/** One part of a window's use ([`UsageWindow.parts`]). */
+export interface UsagePart {
+  /** The provider's own name for the part, shown as it is — like `scope`,
+   * nothing on the host tells parts apart by it. */
+  name: string;
+  /** 0–100, the part's share of the window's limit. */
+  usedPct: number;
+}
+
+/** Money an account can spend beyond its plan's limits, as its provider
+ * states it (kimi's booster wallet). No window: no reset, no forecast.
+ * Amounts in MAJOR units of `currency` — 12.5 is $12.50 — the plugin
+ * converts its provider's fixed point once. */
+export interface ExtraUsage {
+  /** ISO 4217 code, as the provider sends it. */
+  currency: string;
+  /** Spent beyond the plan this month. */
+  usedThisMonth: number;
+  /** The month's spending cap, above zero; null — none set ("Unlimited"). */
+  monthlyCap: number | null;
+  /** What is left of a prepaid top-up, when the provider keeps one. */
+  balance?: number;
+  /** When it was read, if earlier than its account's report — as a
+   * window's [`UsageWindow.readAt`]. The host fills it. */
+  readAt?: number;
+}
+
+/** The period lengths the host names — 5h, day, week, month — in minutes:
+ * one place for the host's labels and every plugin's windows. */
+export const PERIOD_MINUTES = {
+  fiveHours: 300,
+  day: 1_440,
+  week: 10_080,
+  month: 43_200,
+} as const;
+
+/**
+ * Where a window lies — the contract's one definition of it, read by the
+ * host to place a window on the calendar and open to every plugin: from the
+ * start the plugin stated, else its length back from the reset. None without
+ * a reset, without a start or a length, or when the start is not before the
+ * reset — a window of no time has nowhere to be drawn.
+ */
+export function windowBounds(
+  window: Pick<UsageWindow, "resetsAt" | "startsAt" | "windowMinutes">,
+): { from: number; to: number } | null {
+  const to = window.resetsAt;
+  if (to === null) return null;
+  const from =
+    window.startsAt !== undefined
+      ? window.startsAt
+      : window.windowMinutes !== null
+        ? to - window.windowMinutes * 60_000
+        : null;
+  return from !== null && from < to ? { from, to } : null;
+}
+
+/**
+ * The same instant one calendar month earlier, in UTC — where a monthly
+ * period that resets at `at` began, for a provider that counts its months
+ * on the UTC calendar: a reset on Mar 1 began on Feb 1, 28 or 29 days
+ * before, one on Jan 1 on Dec 1, 31 days before. A day the earlier month
+ * lacks becomes its last (a reset on Mar 31 began on Feb 28). UTC, never the
+ * machine's zone: a reader's daylight-saving shift moves no provider's month.
+ */
+export function utcMonthBefore(at: number): number {
+  const date = new Date(at);
+  const year = date.getUTCFullYear();
+  // Date.UTC carries a month of -1 into December of the year before.
+  const month = date.getUTCMonth() - 1;
+  // Day 0 of the month after is the last day of this one.
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(
+    year,
+    month,
+    Math.min(date.getUTCDate(), lastDay),
+    date.getUTCHours(),
+    date.getUTCMinutes(),
+    date.getUTCSeconds(),
+    date.getUTCMilliseconds(),
+  );
 }
 
 /** The account-level state of one provider — a claim, or the reasoned
@@ -39,6 +160,16 @@ export type AccountUsage =
       /** The pane whose report won freshest-wins — diagnostics only; the
        * host fills it. */
       sourcePaneId: string;
+      /** The source saw only some of the account's limits — the windows it
+       * names. Each window it does not name keeps its last reading until a
+       * report that is not partial says otherwise: a session's live events
+       * may carry its rolling windows and never a monthly allowance that
+       * only an account read has. */
+      partial?: true;
+      /** Money the account can spend beyond its plan's limits, when its
+       * provider has it. Absent: none. A partial report that does not name
+       * it leaves the last reading standing, as it does a window. */
+      extraUsage?: ExtraUsage;
     }
   | {
       kind: "unavailable";
@@ -440,10 +571,11 @@ export function asCount(value: unknown): number | undefined {
   return undefined;
 }
 
-/** Hundredths, not whole percents: count division leaves float residue
- * (7/100*100 = 7.000000000000001) that would otherwise reach the store and
- * the journal verbatim, while a real 0.4% of a large allowance must survive. */
-function toHundredths(pct: number): number {
+/** A percent a plugin computed, in hundredths: division leaves float
+ * residue (7/100*100 = 7.000000000000001, 0.07*100 likewise) that would
+ * otherwise reach the store and the journal verbatim, while a real 0.4% of
+ * a large allowance must survive. */
+export function toHundredths(pct: number): number {
   return Math.round(pct * 100) / 100;
 }
 
@@ -477,8 +609,16 @@ export function percentWindow(fields: {
 export function reportedLimits(
   windows: UsageWindow[],
   at: number,
+  opts: { partial?: boolean; extraUsage?: ExtraUsage } = {},
 ): AccountUsage {
-  return { kind: "reported", windows, reportedAt: at, sourcePaneId: "" };
+  return {
+    kind: "reported",
+    windows,
+    reportedAt: at,
+    sourcePaneId: "",
+    ...(opts.partial ? { partial: true } : {}),
+    ...(opts.extraUsage ? { extraUsage: opts.extraUsage } : {}),
+  };
 }
 
 /** A response body as a JSON object, or null when it is not JSON or not an
@@ -499,14 +639,16 @@ export function parseJsonRecord(text: string): Record<string, unknown> | null {
  * quota document, codex's business/Enterprise `individualLimit`), distinct
  * from the rolling-window shape that already arrives as a percentage.
  * `null` without a positive limit or any consumed/remaining count — a
- * percentage cannot be made from less. The reset instant and window length
- * stay the caller's: providers disagree on where and in what unit they live.
+ * percentage cannot be made from less. The reset instant, the period and
+ * where it began stay the caller's: providers disagree on where and in what
+ * unit they live.
  */
 export function allowanceWindow(
   value: unknown,
   opts: {
     resetsAt?: number | null;
     windowMinutes: number | null;
+    startsAt?: number;
     scope?: string;
   },
 ): UsageWindow | null {
@@ -526,6 +668,7 @@ export function allowanceWindow(
     usedPct: toHundredths(clampPercent(usedPct)),
     resetsAt: opts.resetsAt ?? null,
     windowMinutes: opts.windowMinutes,
+    ...(opts.startsAt !== undefined ? { startsAt: opts.startsAt } : {}),
     ...(opts.scope ? { scope: opts.scope } : {}),
   };
 }

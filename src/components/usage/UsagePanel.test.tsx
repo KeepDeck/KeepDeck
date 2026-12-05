@@ -27,7 +27,7 @@ const account: AccountUsage = {
 let root: Root;
 afterEach(() => act(() => root.unmount()));
 
-function render(reportsByKey: ReadonlyMap<string, readonly WindowReport[]>) {
+function render(reportsByKey: ReadonlyMap<string, readonly WindowReport[]>, shown: AccountUsage = account) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -36,7 +36,7 @@ function render(reportsByKey: ReadonlyMap<string, readonly WindowReport[]>) {
       createElement(UsagePanel, {
         providers: [agent],
         openProvider: "claude",
-        accounts: new Map([["claude", account]]),
+        accounts: new Map([["claude", shown]]),
         display: "used" as const,
         now: NOW,
         reportsByKey,
@@ -122,5 +122,25 @@ describe("UsagePanel", () => {
     // permanently true and guarded nothing.
     expect(host.textContent).not.toContain("the limit");
     expect(host.querySelector(".usage-burn")).toBeNull();
+  });
+
+  it("shows the account's Extra Usage as a row under its windows: spend, cap's bar and lines", () => {
+    const extraUsage = { currency: "USD", usedThisMonth: 12.5, monthlyCap: 50, balance: 3 };
+    const host = render(new Map(), { kind: "reported", windows: [window], reportedAt: NOW, sourcePaneId: "pane-1", extraUsage });
+    const rows = [...host.querySelectorAll(".usage-window")];
+    expect(rows).toHaveLength(2);
+    const extra = rows[1];
+    expect(extra?.querySelector(".usage-window__label")?.textContent).toBe("Extra Usage");
+    expect(extra?.querySelector(".usage-window__detail")?.textContent).toBe("$12.50");
+    expect(extra?.querySelector<HTMLElement>(".usage-bar i")?.style.width).toBe("25%");
+    expect([...(extra?.querySelectorAll(".usage-window__lines small") ?? [])].map((line) => line.textContent)).toEqual([
+      "Used this month",
+      "Monthly limit $50.00",
+      "Balance $3.00",
+    ]);
+  });
+
+  it("shows no Extra Usage row for an account without it", () => {
+    expect(render(new Map()).querySelectorAll(".usage-window")).toHaveLength(1);
   });
 });

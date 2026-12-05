@@ -3,8 +3,9 @@ import type { UsageRow } from "../../domain/usage/history/event";
 import { providerWindowGroups, type ProviderWindowGroup, type ProviderWindowRow } from "../../domain/usage/providerWindows";
 import type { WindowReport } from "../../domain/usage/reportJournal";
 import { windowVerdict } from "../../domain/usage/windowForecast";
+import { extraUsageView, type ExtraUsageView } from "../extraUsageView";
 import { seriesColorFor } from "../usagePalette";
-import { reportedAgeCaption, usageLevelClass } from "../usageView";
+import { reportedAgeCaption, usageLevelClass, readingAge, windowPartsCaption, type ToneText } from "../usageView";
 import { limitsChartView, type LimitsChartView } from "./limitsChartView";
 
 /**
@@ -16,11 +17,7 @@ import { limitsChartView, type LimitsChartView } from "./limitsChartView";
  * The component renders this and decides nothing.
  */
 
-/** A piece of text and the class that colours it, if any. */
-export interface ToneText {
-  text: string;
-  className?: string;
-}
+export type { ToneText } from "../usageView";
 
 export interface ProviderWindowView {
   id: string;
@@ -29,11 +26,16 @@ export interface ProviderWindowView {
   expired: boolean;
   /** For the shared window bar, which colours itself. */
   window: UsageWindow;
+  /** Where its use went, when its provider said ([`windowPartsCaption`]). */
+  parts: string | null;
   /** When it resets: "resets in 5d 22h · Sat 17:00". */
   reset: string;
   /** The forecast in words; a warning carries its level's class. Null for a
    * window that has reset. */
   verdict: ToneText | null;
+  /** How old this window's own reading is, when older than its card says
+   * and stale ([`readingAge`]). */
+  age: ToneText | null;
 }
 
 export interface ProviderCardView {
@@ -48,6 +50,8 @@ export interface ProviderCardView {
   /** Each live window with a clock to draw, beside its own chart — the 5h
    * window on its hours, the week on its days — the most urgent on top. */
   charted: { window: ProviderWindowView; chart: LimitsChartView }[];
+  /** Money the account can spend beyond its plan, when it has any. */
+  extraUsage: ExtraUsageView | null;
   /** The windows with no chart to draw — reset, or without a span — as
    * small tiles in a row. */
   others: ProviderWindowView[];
@@ -64,7 +68,7 @@ export type ProvidersView =
 const tone = (text: string, className: string | undefined): ToneText =>
   className ? { text, className } : { text };
 
-function windowView(row: ProviderWindowRow, now: number): ProviderWindowView {
+function windowView(row: ProviderWindowRow, group: ProviderWindowGroup, now: number): ProviderWindowView {
   const { window } = row;
   const verdict = row.expired ? null : windowVerdict(window, row.forecast, now);
   return {
@@ -73,10 +77,12 @@ function windowView(row: ProviderWindowRow, now: number): ProviderWindowView {
     percent: tone(formatPct(window.usedPct, "used"), usageLevelClass(windowLevel(window, now))),
     expired: row.expired,
     window,
+    parts: windowPartsCaption(window),
     reset: row.expired
       ? "reset — waiting for its next report"
       : [windowResetCaption(window, now, "long"), window.resetsAt === null ? "" : formatMoment(window.resetsAt, now)].filter(Boolean).join(" · "),
     verdict: verdict === null ? null : tone(verdict.text, usageLevelClass(verdict.level)),
+    age: readingAge(group, window, now),
   };
 }
 
@@ -127,7 +133,7 @@ export function providersView(
     .sort((left, right) => moreUrgentFirst(mostUrgent(left), mostUrgent(right)))
     .map((group): ProviderCardView => {
     const stale = usageLevelClass(group.stale ? "warn" : null);
-    const views = new Map(group.rows.map((row) => [row, windowView(row, now)]));
+    const views = new Map(group.rows.map((row) => [row, windowView(row, group, now)]));
     const charted = [...group.rows]
       .sort((left, right) => moreUrgentFirst(urgency(left), urgency(right)))
       .flatMap((row) => {
@@ -145,6 +151,7 @@ export function providersView(
       windows,
       charted,
       others: windows.filter((window) => !drawn.has(window)),
+      extraUsage: group.extraUsage ? extraUsageView(group, group.extraUsage, now) : null,
     };
   });
   return {

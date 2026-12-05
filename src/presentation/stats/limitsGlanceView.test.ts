@@ -12,6 +12,8 @@ const windowView = (over: Partial<ProviderWindowView> = {}): ProviderWindowView 
   expired: false,
   window: { usedPct: 12, resetsAt: NOW + 2 * HOUR + 30 * 60_000, windowMinutes: 300 },
   reset: "resets in 2h 30m",
+  age: null,
+  parts: null,
   verdict: null,
   ...over,
 });
@@ -23,6 +25,7 @@ const card = (over: Partial<ProviderCardView> = {}): ProviderCardView => ({
   windows: [windowView()],
   charted: [],
   others: [],
+  extraUsage: null,
   ...over,
 });
 
@@ -72,5 +75,11 @@ describe("the limits glance", () => {
       providers: [],
       empty: "No provider reports yet.",
     });
+  });
+
+  it("glances at windows only: a card of Extra Usage alone adds no provider", () => {
+    const wallet = card({ agent: "kimi", windows: [], extraUsage: { label: "Extra Usage", used: "$5.00", bar: null, lines: [] } });
+    expect(limitsGlanceView({ kind: "cards", title: "", cards: [wallet] }, NOW)).toMatchObject({ providers: [], empty: "No provider reports yet." });
+    expect(limitsGlanceView({ kind: "cards", title: "", cards: [card(), wallet] }, NOW).providers.map((provider) => provider.agent)).toEqual(["codex"]);
   });
 });

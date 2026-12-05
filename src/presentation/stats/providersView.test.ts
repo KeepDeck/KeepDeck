@@ -53,6 +53,39 @@ describe("providersView", () => {
     expect(staleCard?.age).toEqual({ text: "2h ago", className: "usage-level--warn" });
   });
 
+  it("says how old a window is when it is older than its card says, and only then", () => {
+    // A fresh card whose month a partial report left standing for two hours.
+    const month: UsageWindow = { usedPct: 99, resetsAt: NOW + 20 * DAY, windowMinutes: 43_200, readAt: NOW - 2 * HOUR };
+    const card = cardOf(viewOf(new Map([["codex", account([week(43), month])]])));
+    expect(card.updated).toEqual({ text: `Updated ${formatAge(NOW - 60_000, NOW)}` });
+    expect(card.windows.map((window) => [window.label, window.age])).toEqual([
+      [windowLabel(week(43), "long"), null],
+      [windowLabel(month, "long"), { text: "Updated 2h ago", className: "usage-level--warn" }],
+    ]);
+    // A few minutes behind its card is not yet worth saying.
+    const recent = cardOf(viewOf(new Map([["codex", account([week(43), { ...month, readAt: NOW - 5 * 60_000 }])]])));
+    expect(recent.windows.every((window) => window.age === null)).toBe(true);
+  });
+
+  it("says a card's Extra Usage when its account has some, and only then", () => {
+    const extraUsage = { currency: "USD", usedThisMonth: 5, monthlyCap: null };
+    const spending: AccountUsage = { kind: "reported", windows: [week(43)], reportedAt: NOW - 60_000, sourcePaneId: "", extraUsage };
+    expect(cardOf(viewOf(new Map([["kimi", spending]]))).extraUsage).toMatchObject({ label: "Extra Usage", used: "$5.00" });
+    expect(cardOf(viewOf(new Map([["kimi", account([week(43)])]]))).extraUsage).toBeNull();
+  });
+
+  it("gives an account of Extra Usage alone a card of its own, not the empty state", () => {
+    const extraUsage = { currency: "USD", usedThisMonth: 5, monthlyCap: null };
+    const card = cardOf(viewOf(new Map([["kimi", { kind: "reported", windows: [], reportedAt: NOW - 60_000, sourcePaneId: "", extraUsage }]])));
+    expect(card).toMatchObject({ agent: "kimi", windows: [], charted: [], others: [], extraUsage: { used: "$5.00" } });
+  });
+
+  it("says where a window's use went, on the window's own tile", () => {
+    const month: UsageWindow = { ...week(40, NOW + 20 * DAY), windowMinutes: 43_200, parts: [{ name: "code", usedPct: 25 }] };
+    const card = cardOf(viewOf(new Map([["kimi", account([week(43), month])]])));
+    expect(card.windows.map((window) => window.parts)).toEqual([null, "code 25%"]);
+  });
+
   it("gives each live window its own chart, the most pressing one on top", () => {
     const card = cardOf(viewOf(new Map([["claude", account([live(30), week(10)])]])));
     expect(card.windows.map((window) => window.label)).toEqual(["5h", "week"]);
@@ -97,6 +130,7 @@ describe("providersView", () => {
       reportedAt: NOW,
       stale: false,
       idle: false,
+      extraUsage: null,
       rows: [{ id: agent, agent, window: live(usedPct), reports: [], forecast, reportedAt: NOW, expired: false, stale: false, span: null, usage: null }],
     });
     const order = (groups: ProviderWindowGroup[]) => {
@@ -117,7 +151,7 @@ describe("providersView", () => {
       usage: null,
     });
     const group: ProviderWindowGroup = {
-      agent: "claude", reportedAt: NOW, stale: false, idle: false,
+      agent: "claude", reportedAt: NOW, stale: false, idle: false, extraUsage: null,
       rows: [
         row("5h", live(20), { kind: "out", outAt: NOW + 30 * 60_000, level: "warn" }),
         row("week", week(60), { kind: "idle" }),

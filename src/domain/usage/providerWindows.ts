@@ -1,10 +1,11 @@
+import { windowBounds, type ExtraUsage } from "@keepdeck/plugin-api";
 import { panelWindows, usageStale } from "./format";
 import type { WindowReport } from "./reportJournal";
 import type { UsageRow } from "./history/event";
 import { usageTimeline, type TimelineGranularity, type UsageStep } from "./stats/fold";
 import type { Span } from "./stats/period";
 import { DAY_MS } from "./time";
-import { windowExpired, type AccountUsage, type UsageWindow } from "./usage";
+import { windowExpired, windowReadAt, type AccountUsage, type UsageWindow } from "./usage";
 import { accountWindowForecasts, type WindowForecast } from "./windowForecast";
 
 /**
@@ -26,7 +27,8 @@ export interface ProviderWindowRow {
    * ([`accountWindowForecasts`]) — the card renders them, never re-derives. */
   reports: readonly WindowReport[];
   forecast: WindowForecast;
-  /** When the account report carrying this window arrived. */
+  /** When this window was read: its account's report, or earlier for a
+   * window a partial report left alone. */
   reportedAt: number;
   /** The reset instant has passed: the report describes the PREVIOUS
    * window, and the current one's boundaries are unknown. */
@@ -45,14 +47,14 @@ export interface ProviderWindowRow {
 
 /**
  * A window's span — from its start to its reset — when it can be placed on
- * the calendar: alive, with a reset and a length. "Since the last known
- * reset" is no fallback for an expired one — a long-expired 5h window once
- * rendered a week of usage as its own.
+ * the calendar: alive, and where the contract's [`windowBounds`] puts it
+ * (the start its plugin stated, else its length back from the reset). "Since
+ * the last known reset" is no fallback for an expired one — a long-expired
+ * 5h window once rendered a week of usage as its own.
  */
 export function windowSpan(window: UsageWindow, now: number): Span | null {
   if (windowExpired(window, now)) return null;
-  if (window.resetsAt === null || window.windowMinutes === null) return null;
-  return { from: window.resetsAt - window.windowMinutes * 60_000, to: window.resetsAt };
+  return windowBounds(window);
 }
 
 /** A window of two days or more is told by the reader's calendar days, a
@@ -69,11 +71,14 @@ export interface ProviderWindowGroup {
   reportedAt: number;
   stale: boolean;
   rows: ProviderWindowRow[];
-  /** Every window this account reported has since reset, so nothing here
-   * describes the present. A domain question, not a rendering one — a
+  /** Money the account can spend beyond its plan, when its provider has it. */
+  extraUsage: ExtraUsage | null;
+  /** There are windows, and every one this account reported has since
+   * reset, so nothing here describes the present — never for a group of
+   * Extra Usage alone. A domain question, not a rendering one — a
    * `keepdeck status` printer needs the same answer to know whether to
-   * qualify the percentages it prints. Guaranteed meaningful because a
-   * group with no rows is never emitted; `[].every()` would say yes. */
+   * qualify the percentages it prints. It asks for a row first: a group
+   * of Extra Usage alone has none, and `[].every()` would say yes. */
   idle: boolean;
 }
 
@@ -100,6 +105,7 @@ export function providerWindowGroups(
       // the popover chose — never throw the whole tab.
       const joined = forecasts.get(window);
       if (!joined) return [];
+      const readAt = windowReadAt(account, window);
       return [
         {
           id: `${joined.key}\0${index}`,
@@ -107,25 +113,28 @@ export function providerWindowGroups(
           window,
           reports: joined.reports,
           forecast: joined.forecast,
-          reportedAt: account.reportedAt,
+          reportedAt: readAt,
           expired: windowExpired(window, now),
-          stale: usageStale(account.reportedAt, now),
+          stale: usageStale(readAt, now),
           ...windowUsage(window, own, now),
         },
       ];
     });
-    // A card with zero rows has nothing to say — headless, it would render
-    // a name over nothing AND suppress the honest "no provider reports
-    // yet" empty state. One guard covers both ways rows can vanish: an
-    // empty report (normalizers never send one; enforced, not assumed)
-    // and the identity-miss drop above.
-    if (rows.length === 0) continue;
+    // A card with nothing to say — no window row, no Extra Usage — would
+    // render a name over nothing AND suppress the honest "no provider
+    // reports yet" empty state. One guard covers every way rows can vanish:
+    // an empty report (an account with no limit to show — codex's uncapped
+    // member) and the identity-miss drop above. Extra Usage alone is a
+    // card: money spent beyond a plan describes the present.
+    const extraUsage = account.extraUsage ?? null;
+    if (rows.length === 0 && extraUsage === null) continue;
     groups.push({
       agent,
       reportedAt: account.reportedAt,
       stale: usageStale(account.reportedAt, now),
       rows,
-      idle: rows.every((row) => row.expired),
+      extraUsage,
+      idle: rows.length > 0 && rows.every((row) => row.expired),
     });
   }
   return groups;

@@ -33,11 +33,12 @@ const ramp = (
 const accountsOf = (
   windows: UsageWindow[],
   agent = "claude",
+  reportedAt = NOW - MIN,
 ): Map<string, AccountUsage> =>
   new Map([
     [
       agent,
-      { kind: "reported", windows, reportedAt: NOW - MIN, sourcePaneId: "p" },
+      { kind: "reported", windows, reportedAt, sourcePaneId: "p" },
     ],
   ]);
 
@@ -218,7 +219,8 @@ describe("foldExhaustionAlerts", () => {
     ];
     const next = foldExhaustionAlerts(
       fired.alerts,
-      accountsOf([nextWindow]),
+      // Read after the reset, as the series says.
+      accountsOf([nextWindow], "claude", later),
       seriesOf([nextWindow], nextSeries),
       later,
     );
@@ -227,6 +229,44 @@ describe("foldExhaustionAlerts", () => {
       resetsAt: nextWindow.resetsAt,
       usedPct: 88,
     });
+  });
+
+  it("judges a turnover as of when the provider looked, never by the fold's clock", () => {
+    const fired = foldExhaustionAlerts(NONE, accountsOf([FIVE_H]), seriesOf([FIVE_H], CRITICAL()), NOW);
+    const resetAt = FIVE_H_RESETS_AT;
+    const later = resetAt + 15 * MIN;
+    const nextResetsAt = resetAt + 300 * MIN;
+    const nextSeries = [
+      ...CRITICAL(),
+      report({ reportedAt: resetAt + 5 * MIN, usedPct: 70, resetsAt: nextResetsAt }),
+      report({ reportedAt: later, usedPct: 88, resetsAt: nextResetsAt }),
+    ];
+    // Folded a quarter-hour after the reset, whenever the window was read.
+    const noticesOf = (readAt: number, window: UsageWindow) =>
+      foldExhaustionAlerts(fired.alerts, accountsOf([window], "claude", readAt), seriesOf([window], nextSeries), later).notices;
+    // A session's reading 30 s before the reset that moved it on: the old
+    // window corrected — no new instance to fire for.
+    expect(noticesOf(resetAt - 30_000, { ...FIVE_H, resetsAt: nextResetsAt, readBy: resetAt - 30_000 })).toHaveLength(0);
+    // A poll sent 5 s before and answered 2 s after: the next window only if
+    // it refilled by the alarm's own drop.
+    const crossed = (usedPct: number): UsageWindow => ({ ...FIVE_H, usedPct, resetsAt: nextResetsAt, readBy: resetAt + 2_000 });
+    expect(noticesOf(resetAt - 5_000, crossed(70))).toHaveLength(1);
+    expect(noticesOf(resetAt - 5_000, crossed(83))).toHaveLength(0);
+    expect(noticesOf(resetAt - 5_000, crossed(82))).toHaveLength(1);
+  });
+
+  it("takes a reading stamped past its fold's clock as read now, as the journal does", () => {
+    const fired = foldExhaustionAlerts(NONE, accountsOf([FIVE_H]), seriesOf([FIVE_H], CRITICAL()), NOW);
+    const resetAt = FIVE_H_RESETS_AT;
+    const now = resetAt - 10_000;
+    // A cache written before the clock moved back: read, it says, 10 s after
+    // the reset — and corrected the reset on. As of now, the old window is
+    // still on: a correction, not a new instance to fire for.
+    const corrected: UsageWindow = { ...FIVE_H, resetsAt: resetAt + 300 * MIN, readBy: resetAt + 10_000 };
+    const burning = ramp(1, 88, (NOW - now) / MIN);
+    const next = foldExhaustionAlerts(fired.alerts, accountsOf([corrected], "claude", resetAt + 10_000), seriesOf([corrected], burning), now);
+    expect(next.notices).toHaveLength(0);
+    expect(next.alerts.get(keyOf([corrected]))).toEqual({ resetsAt: corrected.resetsAt, usedPct: 88 });
   });
 
   it("survives retention pruning the series' head — no drumbeat", () => {

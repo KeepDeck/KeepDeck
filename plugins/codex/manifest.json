@@ -1,8 +1,8 @@
 {
   "id": "keepdeck.codex",
   "name": "Codex",
-  "version": "0.14.0",
-  "minApiVersion": 86,
+  "version": "0.15.0",
+  "minApiVersion": 87,
   "category": "cli",
   "description": "Teaches KeepDeck the Codex CLI: catalog identity and detection; spawn, resume and session identity move in next.",
   "capabilities": [

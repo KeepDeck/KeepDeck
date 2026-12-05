@@ -48,8 +48,10 @@ export interface LimitsGlanceView {
 
 export function limitsGlanceView(view: ProvidersView, now: number): LimitsGlanceView {
   const head = { title: "Limits now", link: "Limits →" };
-  if (view.kind === "empty") return { ...head, providers: [], empty: "No provider reports yet." };
-  return { ...head, providers: view.cards.map((card) => glanceProvider(card, now)), empty: null };
+  // A glance at windows: a card of Extra Usage alone has none to show.
+  const cards = view.kind === "empty" ? [] : view.cards.filter((card) => card.windows.length > 0);
+  if (cards.length === 0) return { ...head, providers: [], empty: "No provider reports yet." };
+  return { ...head, providers: cards.map((card) => glanceProvider(card, now)), empty: null };
 }
 
 /** The report age belongs to the provider, so it is said under the
