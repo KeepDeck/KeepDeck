@@ -152,6 +152,27 @@ fn inverse_swaps_the_resolved_colours() {
 }
 
 #[test]
+fn bold_brightens_the_foreground_inverse_leaves_it_and_never_the_background() {
+    // As xterm.js draws it: the codes are swapped first, then the foreground
+    // that results is made bright; the background never is.
+    let em = screen(10, 1, b"\x1b[1;7;31;42mB\x1b[0;1;7;31mC\x1b[0;1;7;38;5;3mD");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(
+        (cell(&f, 0, 0).fg, cell(&f, 0, 0).bg),
+        (t.ansi[10], t.ansi[1])
+    );
+    assert_eq!(
+        (cell(&f, 0, 1).fg, cell(&f, 0, 1).bg),
+        (t.background, t.ansi[1])
+    );
+    assert_eq!(
+        (cell(&f, 0, 2).fg, cell(&f, 0, 2).bg),
+        (t.background, t.ansi[3])
+    );
+}
+
+#[test]
 fn faint_halves_the_foreground_alpha_rounding_up() {
     let f = frame(&screen(10, 1, b"\x1b[2mA"), Viewport::Bottom, &[]);
     assert_eq!(

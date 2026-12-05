@@ -195,20 +195,25 @@ fn text(cell: &Cell) -> CellText {
     }
 }
 
-/// A cell's foreground and background: bold makes the eight base colours
-/// bright (xterm.js's `drawBoldTextInBrightColors`), inverse swaps the two once
-/// resolved, and faint halves the foreground's alpha, rounding up (xterm.js's
-/// dim opacity of 0.5).
+/// A cell's foreground and background, in xterm.js's order: inverse swaps the
+/// two codes, each keeping its own default; bold then makes the foreground
+/// bright when it is one of the eight base colours (`drawBoldTextInBrightColors`),
+/// never the background; faint halves the foreground's alpha, rounding up
+/// (xterm.js's dim opacity of 0.5).
 fn colours(cell: &Cell, theme: &TerminalTheme) -> (Rgba, Rgba) {
     let flags = cell.flags;
-    let fg = match cell.fg {
+    let ((fg, fg_default), (bg, bg_default)) = if flags.inverse() {
+        ((cell.bg, theme.background), (cell.fg, theme.foreground))
+    } else {
+        ((cell.fg, theme.foreground), (cell.bg, theme.background))
+    };
+    let fg = match fg {
         TermColor::Indexed(index) if flags.bold() && index < 8 => {
             theme.ansi[usize::from(index) + 8]
         }
-        color => resolve(color, theme.foreground, theme),
+        color => resolve(color, fg_default, theme),
     };
-    let bg = resolve(cell.bg, theme.background, theme);
-    let (fg, bg) = if flags.inverse() { (bg, fg) } else { (fg, bg) };
+    let bg = resolve(bg, bg_default, theme);
     let fg = if flags.faint() {
         Rgba {
             a: fg.a.div_ceil(2),
