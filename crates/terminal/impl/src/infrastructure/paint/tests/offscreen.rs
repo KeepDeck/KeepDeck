@@ -452,6 +452,28 @@ fn a_sub_pixel_offset_is_drawn_on_whole_pixels() {
 }
 
 #[test]
+fn faint_text_is_drawn_at_its_alpha() {
+    let ink = rgb(239, 111, 111);
+    let half = Rgba { a: 128, ..ink };
+    let mut opaque = frame();
+    opaque.rows[1].cells[2] = text('M', ink);
+    let mut faint = opaque.clone();
+    faint.rows[1].cells[2].fg = half;
+    let (before, after) = (draw(&opaque), draw(&faint));
+
+    let blended = blend(half, BACKGROUND);
+    let mut inked = 0;
+    for (x, y, pixel) in before.cell(1, 2) {
+        if pixel == ink {
+            inked += 1;
+            let faint = after.in_cell(1, 2, x, y);
+            assert!(within_one(faint, blended), "({x}, {y}) is {faint:?}");
+        }
+    }
+    assert!(inked > 0, "the glyph has pixels in its colour");
+}
+
+#[test]
 fn a_cluster_sits_on_the_char_s_baseline() {
     let mut frame = frame();
     frame.rows[0].cells[0] = text('e', FOREGROUND);
