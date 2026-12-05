@@ -34,6 +34,18 @@ export interface UsageWindow {
   /** Model- or bucket-scoped windows carry their scope (e.g. a per-model
    * weekly, a plan quota); account-wide windows leave it undefined. */
   scope?: string;
+  /** The provider's own name for the limit this window measures — codex's
+   * `codex/primary` — the same in every report of the account, whole or
+   * partial; non-empty, without NUL, never two windows of one report alike.
+   * The window's identity: a partial report's reading replaces the held
+   * one of its meter whatever its length, and its history goes by it with
+   * its length and scope. Without one, a window is told from its like (same
+   * length and scope) only by its position in the report — so a plugin
+   * whose account can hold two limits of one length and scope names every
+   * window's meter. A window whose meter the host cannot use (empty, with
+   * NUL, or named twice in a report) is not taken, and its report no longer
+   * states the whole set of windows. Never shown. */
+  meter?: string;
   /** When this window was read, if earlier than its account's report: a
    * window a `partial` report did not name keeps its last reading, and that
    * reading's time. The host fills it. */

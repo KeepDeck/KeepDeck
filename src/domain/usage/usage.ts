@@ -1,5 +1,5 @@
 import { isObjectLike } from "../json";
-import { accountWindowKeys, windowReportKey } from "./reportJournal";
+import { accountWindowKeys, placeableWindows, usableMeter, windowReportKey, type AccountWindowKey } from "./reportJournal";
 import { clampPercent, isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type ExtraUsage, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
@@ -88,13 +88,18 @@ export function reportState(report: AccountUsage): AccountState {
  * Whole-account freshness then threw the poll away — and with it the only
  * reading of a monthly allowance, or its removal.
  *
- * Windows are told apart by length, scope and order among their likes. A
- * partial report naming a different number of one kind than the account
- * holds cannot say which of them it read — naming the second of two, it
- * would be taken for the first — so those of its windows wait for a report
- * that can.
+ * A window naming its meter is that meter's, whatever its length or scope
+ * — a newer reading replaces it even when its metadata moved. One naming
+ * none is told from its likes (same length and scope) by its order among
+ * them. A partial report changes only what it can match: a metered window
+ * is new only beside an account that holds none told by order (one cached
+ * before its plugin named meters could be it); a window told by order is
+ * matched where both hold as many of its kind so told — naming the second
+ * of two, it would be taken for the first. The rest waits for a whole
+ * report.
  */
-export function foldAccount(current: AccountState | undefined, incoming: AccountState): AccountState {
+export function foldAccount(current: AccountState | undefined, report: AccountState): AccountState {
+  const incoming = placed(report);
   const statedAt = Math.max(current?.statedAt ?? -Infinity, incoming.statedAt);
   const theirs = incoming.account;
   if (!current || current.account.kind !== "reported" || theirs.kind !== "reported") {
@@ -104,22 +109,33 @@ export function foldAccount(current: AccountState | undefined, incoming: Account
   }
   const ours = current.account;
   const stating = incoming.statedAt > -Infinity;
-  const held = kindCounts(ours.windows);
-  const sent = kindCounts(theirs.windows);
+  const heldKeys = accountWindowKeys("", ours.windows);
+  const sentKeys = accountWindowKeys("", theirs.windows);
+  const held = positionalCounts(heldKeys);
+  const sent = positionalCounts(sentKeys);
+  const heldMeters = new Set([...heldKeys.values()].flatMap((entry) => (entry.meter === undefined ? [] : [entry.meter])));
+  const matched = (window: UsageWindow, entry: AccountWindowKey): boolean => {
+    if (stating) return true;
+    if (entry.meter !== undefined) return heldMeters.has(entry.meter) || held.size === 0;
+    const kind = windowReportKey("", window);
+    return !held.has(kind) || held.get(kind) === sent.get(kind);
+  };
   const named = new Map(
-    [...accountWindowKeys("", theirs.windows)]
-      .filter(([window]) => {
-        const kind = windowReportKey("", window);
-        return stating || !held.has(kind) || held.get(kind) === sent.get(kind);
-      })
-      .map(([window, entry]) => [entry.key, window]),
+    [...sentKeys].filter(([window, entry]) => matched(window, entry)).map(([window, entry]) => [rosterKey(entry), window]),
   );
   const keep = <T>(held: Reading<T> | null, sent: Reading<T> | null) =>
     reconcileReading(held, sent, incoming.statedAt, current.statedAt);
   const read: Reading<UsageWindow>[] = [];
-  for (const [window, { key }] of accountWindowKeys("", ours.windows)) {
+  // A whole report in meters states the roster in meters: a window held by
+  // order goes with it, whenever read — it is a reading from before its
+  // plugin named them, and kept beside the named ones it would be shown
+  // twice.
+  const inMeters = sentKeys.size > 0 && [...sentKeys.values()].every((entry) => entry.meter !== undefined);
+  for (const [window, entry] of heldKeys) {
+    const key = rosterKey(entry);
     const fresh = named.get(key);
     named.delete(key);
+    if (!fresh && stating && inMeters && entry.ordinal !== undefined) continue;
     const kept = keep({ value: window, readAt: windowReadAt(ours, window) }, fresh ? { value: fresh, readAt: windowReadAt(theirs, fresh) } : null);
     if (kept) read.push(kept);
   }
@@ -183,6 +199,16 @@ function reconcileReading<T>(
 
 /** The same state when nothing moved — its identity is how the host knows
  * there is nothing to publish. */
+/** A report as the host can place it ([`placeableWindows`]): one that
+ * dropped a window no longer states the whole set of them — partial, like
+ * a plugin's report of what it could not read. */
+function placed(report: AccountState): AccountState {
+  const { account } = report;
+  const windows = account.kind === "reported" ? placeableWindows(account.windows) : null;
+  if (account.kind !== "reported" || windows === null) return report;
+  return { account: { ...account, windows, partial: true }, statedAt: -Infinity };
+}
+
 function restated(current: AccountState, account: AccountUsage, statedAt: number): AccountState {
   return statedAt === current.statedAt && account === current.account ? current : { account, statedAt };
 }
@@ -192,14 +218,21 @@ function withoutPartial<T extends { partial?: true }>(report: T): Omit<T, "parti
   return account;
 }
 
-/** How many windows of each length and scope. */
-function kindCounts(windows: readonly UsageWindow[]): Map<string, number> {
+/** How many windows of each length and scope are told by their order. */
+function positionalCounts(keys: ReadonlyMap<UsageWindow, AccountWindowKey>): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const window of windows) {
+  for (const [window, entry] of keys) {
+    if (entry.ordinal === undefined) continue;
     const kind = windowReportKey("", window);
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
   return counts;
+}
+
+/** Which window of the account a window is: its meter's, whatever its
+ * length or scope, or its kind's by order. */
+function rosterKey(entry: AccountWindowKey): string {
+  return entry.meter === undefined ? entry.key : `=${entry.meter}`;
 }
 
 /**
@@ -408,6 +441,8 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
   if (!isObjectLike(value)) return null;
   const raw = value;
   if (typeof raw.usedPct !== "number" || !Number.isFinite(raw.usedPct)) return null;
+  // A meter that does not read names no window the host can place.
+  if (raw.meter !== undefined && !usableMeter(raw.meter)) return null;
   return {
     window: {
       usedPct: clampPercent(raw.usedPct),
@@ -427,6 +462,9 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
       ...(typeof raw.scope === "string" && raw.scope !== ""
         ? { scope: raw.scope }
         : {}),
+      // Its identity, when its plugin named one — an entry written before
+      // the field existed is told by its order, as it was then.
+      ...(usableMeter(raw.meter) ? { meter: raw.meter } : {}),
       // When a window a partial report left alone was read — an entry
       // written before the field existed is as old as its account.
       ...(typeof raw.readAt === "number" && Number.isFinite(raw.readAt)

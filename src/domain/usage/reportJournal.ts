@@ -6,8 +6,9 @@ import { HOUR_MS, DAY_MS } from "./time";
  * The provider-report journal — the forecast's data. Every accepted account
  * report appends one record per window, so pace can be computed from
  * history instead of a single snapshot. Records are keyed by the window's
- * IDENTITY (agent + length + scope) and segmented by window INSTANCE: a
- * pace must never be computed across a reset.
+ * IDENTITY (agent + length + scope + the provider's meter, or the window's
+ * position where it names none) and segmented by window INSTANCE: a pace
+ * must never be computed across a reset.
  */
 
 export interface WindowReport {
@@ -19,8 +20,13 @@ export interface WindowReport {
   usedPct: number;
   reportedAt: number;
   resetsAt: number | null;
-  /** Disambiguates same-tuple windows within one account report (codex's
-   * duration-less pair); present only when the tuple is duplicated. */
+  /** The provider's name for the window's limit ([`UsageWindow.meter`]) —
+   * with the tuple, the record's identity. Absent on records written before
+   * meters were named, and for windows that name none: those file by
+   * `ordinal`. */
+  meter?: string;
+  /** A window naming no meter: its position among its report's like
+   * windows filed by position; present only when not the first. */
   ordinal?: number;
   /** The pane whose claim the account held at capture — diagnostic only,
    * never part of the window's identity. Without it a series cannot say
@@ -30,11 +36,10 @@ export interface WindowReport {
   sourcePaneId?: string;
 }
 
-/** One journal key per window identity. The (length, scope) tuple alone is
- * NOT unique — codex reports several duration-less account windows — so
- * keys are minted for a whole account report at once: duplicates gain an
- * ordinal by report order, unique tuples keep the bare key (existing
- * journals stay valid). THE one composer of the tuple; row ids build on it. */
+/** A window's tuple — its agent, length and scope: what kind of limit it
+ * is. Not its identity alone — codex reports two duration-less windows —
+ * so [`accountWindowKeys`] adds the meter, or a position. THE one composer
+ * of the tuple; row ids build on it. */
 export function windowReportKey(
   agent: string,
   window: Pick<UsageWindow, "windowMinutes" | "scope">,
@@ -49,24 +54,35 @@ export function windowReportKey(
  * literals; an aliased element would collapse onto one key. */
 export interface AccountWindowKey {
   key: string;
-  /** Ordinal among same-tuple windows of this report, ALWAYS minted — a
-   * conditional ordinal reset a window's history whenever its tuple's
-   * duplicate count changed. Positional by nature: identity survives any
-   * change that keeps the surviving windows' order a stable prefix. */
-  ordinal: number;
+  /** The meter the window is filed by ([`UsageWindow.meter`]) — stable
+   * whatever else the report holds. Absent for a window filed by position. */
+  meter?: string;
+  /** For a window filed by position — one naming no meter — its position
+   * among the report's like windows so filed. ALWAYS minted
+   * for those — a conditional position reset a window's history whenever
+   * its tuple's duplicate count changed — and positional by nature: it
+   * survives only changes that keep the order of what remains. */
+  ordinal?: number;
 }
 
+/** Assumes what [`placeableWindows`] guarantees an account: every meter
+ * usable and named once. */
 export function accountWindowKeys(
   agent: string,
   windows: readonly UsageWindow[],
 ): Map<UsageWindow, AccountWindowKey> {
-  const seen = new Map<string, number>();
+  const positions = new Map<string, number>();
   const keys = new Map<UsageWindow, AccountWindowKey>();
   for (const window of windows) {
     const base = windowReportKey(agent, window);
-    const ordinal = seen.get(base) ?? 0;
-    seen.set(base, ordinal + 1);
-    keys.set(window, { key: `${base}\0${ordinal}`, ordinal });
+    const { meter } = window;
+    if (meter !== undefined) {
+      keys.set(window, { key: meterKey(base, meter), meter });
+      continue;
+    }
+    const ordinal = positions.get(base) ?? 0;
+    positions.set(base, ordinal + 1);
+    keys.set(window, { key: positionKey(base, ordinal), ordinal });
   }
   return keys;
 }
@@ -75,7 +91,37 @@ export function accountWindowKeys(
  * minted at write time, reconstructed from the record alone (records
  * written before ordinals existed file as ordinal 0). */
 export function storedReportKey(report: WindowReport): string {
-  return `${windowReportKey(report.agent, report)}\0${report.ordinal ?? 0}`;
+  const base = windowReportKey(report.agent, report);
+  return report.meter !== undefined ? meterKey(base, report.meter) : positionKey(base, report.ordinal ?? 0);
+}
+
+/** A meter a key can hold: a non-empty string without the NUL that
+ * separates a key's parts. */
+export function usableMeter(meter: unknown): meter is string {
+  return typeof meter === "string" && meter !== "" && !meter.includes("\0");
+}
+
+/**
+ * The windows of a report the host can place: without those naming a meter
+ * it cannot use — not one ([`usableMeter`]), or one another window of the
+ * report names too. Which limit such a window read cannot be told, and
+ * told by its order instead it could take another window's place or
+ * history. THE intake rule: an account holds no such window, so every key
+ * minted from one is its window's own. Null when none is dropped.
+ */
+export function placeableWindows<W extends { meter?: unknown }>(windows: readonly W[]): W[] | null {
+  const named = new Map<unknown, number>();
+  for (const { meter } of windows) named.set(meter, (named.get(meter) ?? 0) + 1);
+  const placed = windows.filter(({ meter }) => meter === undefined || (usableMeter(meter) && named.get(meter) === 1));
+  return placed.length === windows.length ? null : placed;
+}
+
+function meterKey(base: string, meter: string): string {
+  return `${base}\0=${meter}`;
+}
+
+function positionKey(base: string, ordinal: number): string {
+  return `${base}\0${ordinal}`;
 }
 
 /** A frozen empty series — the shared fallback for surfaces whose journal
@@ -282,6 +328,9 @@ export function decodeWindowReport(line: string): WindowReport | null {
   if (!isJsonRecord(value)) return null;
   const raw = value;
   if (typeof raw.agent !== "string" || raw.agent === "") return null;
+  // A meter written that cannot be read back is a record of no known
+  // window: filed by its order instead, it would join another's series.
+  if (raw.meter !== undefined && !usableMeter(raw.meter)) return null;
   if (typeof raw.usedPct !== "number" || !Number.isFinite(raw.usedPct)) {
     return null;
   }
@@ -309,6 +358,7 @@ export function decodeWindowReport(line: string): WindowReport | null {
     usedPct: Math.min(100, Math.max(0, raw.usedPct)),
     reportedAt: raw.reportedAt,
     resetsAt,
+    ...(usableMeter(raw.meter) ? { meter: raw.meter } : {}),
     ...(typeof raw.ordinal === "number" &&
     Number.isInteger(raw.ordinal) &&
     raw.ordinal >= 0

@@ -5,6 +5,7 @@ import {
   currentSegment,
   decodeWindowReport,
   encodeWindowReport,
+  placeableWindows,
   pruneReports,
   shouldRecord,
   storedReportKey,
@@ -295,6 +296,46 @@ describe("reportJournal", () => {
     const stored = report({ agent: "codex", windowMinutes: null, ordinal: 1 });
     expect(storedReportKey(stored)).toBe(keyB.key);
     expect(decodeWindowReport(encodeWindowReport(stored))).toEqual(stored);
+  });
+
+  it("keys a window naming its meter by it, wherever it stands among its likes", () => {
+    // The finding: codex's duration-less pair, and a whole report without
+    // the first. By order, the secondary took the primary's key — and its
+    // history. By meter, each keeps its own.
+    const primary = { usedPct: 30, resetsAt: NOW + 100 * MIN, windowMinutes: null, meter: "codex/primary" };
+    const secondary = { usedPct: 88, resetsAt: NOW + 900 * MIN, windowMinutes: null, meter: "codex/secondary" };
+    const both = accountWindowKeys("codex", [primary, secondary]);
+    const alone = { ...secondary, usedPct: 89 };
+    expect(accountWindowKeys("codex", [alone]).get(alone)).toEqual(both.get(secondary));
+    expect(both.get(primary)?.key).not.toBe(both.get(secondary)?.key);
+    expect(both.get(secondary)).toEqual({ key: `${windowReportKey("codex", secondary)}\x00=codex/secondary`, meter: "codex/secondary" });
+    // Its length and scope stay in its key: a meter whose length moved is
+    // paced as another series, never one 5h and week mixed.
+    const weekly = { ...primary, windowMinutes: 10_080 };
+    expect(accountWindowKeys("codex", [weekly]).get(weekly)?.key).not.toBe(both.get(primary)?.key);
+    // A record regroups under the key it was written to; one written before
+    // meters, by its order as then.
+    const stored = report({ agent: "codex", windowMinutes: null, meter: "codex/secondary" });
+    expect(storedReportKey(stored)).toBe(both.get(secondary)?.key);
+    expect(decodeWindowReport(encodeWindowReport(stored))).toEqual(stored);
+    const anonymous = { usedPct: 30, resetsAt: null, windowMinutes: null };
+    expect(storedReportKey(report({ agent: "codex", windowMinutes: null }))).toBe(accountWindowKeys("codex", [anonymous]).get(anonymous)?.key);
+  });
+
+  it("reads back no record whose meter it cannot place", () => {
+    const line = (meter: unknown) => JSON.stringify({ ...report(), meter });
+    expect(decodeWindowReport(line("codex/primary"))?.meter).toBe("codex/primary");
+    for (const meter of ["", "a\0b", 42, null]) expect(decodeWindowReport(line(meter))).toBeNull();
+  });
+
+  it("places no window whose meter cannot be told: unusable, or named twice", () => {
+    // What reaches the host at run time, whatever a plugin's types said.
+    const window = (meter?: unknown) => ({ usedPct: 10, resetsAt: null, windowMinutes: 300, ...(meter === undefined ? {} : { meter }) });
+    const kept = [window(), window("a"), window("b")];
+    expect(placeableWindows(kept)).toBeNull();
+    const twice = [window("a"), window("a"), window("b"), window()];
+    expect(placeableWindows(twice)).toEqual([window("b"), window()]);
+    for (const meter of ["", "x\0y", 42]) expect(placeableWindows([window(meter), window("b")])).toEqual([window("b")]);
   });
 
   it("clamps stored usedPct into 0..100 like the cache codec", () => {

@@ -3,8 +3,11 @@ import type { AccountUsage, UsageWindow } from "../domain/usage";
 import {
   decodeWindowReport,
   encodeWindowReport,
+  storedReportKey,
   type WindowReport,
 } from "../domain/usage/reportJournal";
+import { accountWindowForecasts } from "../domain/usage/windowForecast";
+import { reportedLimits } from "@keepdeck/plugin-api";
 import { createUsageManager } from "./usageManager";
 import { gatedLimitsNormalizer, gatedLimitsReport } from "./gatedLimits.testSupport";
 import { createWindowReportJournal } from "./windowReportJournal";
@@ -211,6 +214,34 @@ describe("windowReportJournal", () => {
     expect(series[0][0].usedPct).toBe(30);
     expect(series[1][0].usedPct).toBe(88);
     expect(series[1][0].ordinal).toBe(1); // travels into the stored record
+  });
+
+  it("keeps each named limit's history its own when a whole report drops another", async () => {
+    // The finding, end to end: codex's duration-less pair through the
+    // usage manager, this journal and the forecast. A whole report without
+    // the primary once handed its history to the secondary, by order.
+    const usage = createUsageManager();
+    const ipc = {
+      loadUsageReports: vi.fn(async () => [] as string[]),
+      appendUsageReports: vi.fn(async (_lines: string[]) => {}),
+      compactUsageReports: vi.fn(async (_lines: string[]) => {}),
+    };
+    const journal = createWindowReportJournal({ ipc, usage, now: () => NOW });
+    journal.start();
+    await settle();
+    const limit = (meter: string, usedPct: number, resetsAt: number): UsageWindow => ({ usedPct, resetsAt, windowMinutes: null, meter });
+    usage.setAccount("codex", reportedLimits([limit("codex/primary", 30, NOW + 100 * MIN), limit("codex/secondary", 88, NOW + 900 * MIN)], NOW - 20 * MIN));
+    usage.setAccount("codex", reportedLimits([limit("codex/secondary", 89, NOW + 900 * MIN)], NOW - 10 * MIN));
+    await settle();
+    const account = present(usage.getSnapshot().accounts.get("codex"), "codex's account");
+    const [row] = [...accountWindowForecasts("codex", account, journal.getSnapshot().byKey, NOW).values()];
+    expect(row?.reports.map((report) => [report.meter, report.usedPct])).toEqual([
+      ["codex/secondary", 88],
+      ["codex/secondary", 89],
+    ]);
+    // Written with its meter, each record files back under its own key.
+    const written = ipc.appendUsageReports.mock.calls.flatMap(([lines]) => lines).map((line) => present(decodeWindowReport(line), "a record"));
+    expect(written.filter((record) => storedReportKey(record) === row?.key).map((record) => record.usedPct)).toEqual([88, 89]);
   });
 
   it("refuses dead-on-arrival records at the door — no write loop", async () => {

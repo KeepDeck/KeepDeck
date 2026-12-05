@@ -95,7 +95,10 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
         // back out would leave an empty series whose replay guard has
         // nothing to stand on — the same line then re-appends forever.
         if (!reportAlive(next, at)) continue;
-        if (entry.ordinal > 0) next.ordinal = entry.ordinal;
+        // Filed as keyed — by its meter, or by its position — so the record
+        // reads back under the very key it was written to.
+        if (entry.meter !== undefined) next.meter = entry.meter;
+        else if (entry.ordinal) next.ordinal = entry.ordinal;
         const key = entry.key;
         const kept = byKey.get(key);
         const last = kept?.[kept.length - 1];

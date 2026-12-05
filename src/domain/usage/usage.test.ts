@@ -154,6 +154,72 @@ describe("foldAccount", () => {
       report([{ ...plan(12, 1_000), readAt: 100 }, { ...plan(67, 2_000), readAt: 100 }, week], 110),
     );
   });
+
+  // codex names its meters; a window naming one is that meter's.
+  const named = (meter: string, usedPct: number, windowMinutes: number | null = null): UsageWindow => ({
+    usedPct,
+    resetsAt: 1_000,
+    windowMinutes,
+    meter,
+  });
+
+  it("tells a window naming its meter by it, whatever its length or its order", () => {
+    // The finding: the duration-less pair, then a partial naming only the
+    // secondary. Its own reading replaces, and the primary stands.
+    const pair = report([named("codex/primary", 12), named("codex/secondary", 67)], 100);
+    expect(fold(pair, report([named("codex/secondary", 68)], 110, true), 100)).toEqual(
+      report([{ ...named("codex/primary", 12), readAt: 100 }, named("codex/secondary", 68)], 110),
+    );
+    // A poll said 300 minutes; a session's event says none. One limit, so
+    // the newer reading replaces it — never two primaries on screen.
+    const polled = report([named("codex/primary", 40, 300)], 100);
+    expect(fold(polled, report([named("codex/primary", 45)], 110, true), 100)).toEqual(report([named("codex/primary", 45)], 110));
+    // A meter not held yet joins, beside an account held in meters.
+    expect(fold(polled, report([named("codex/secondary", 5)], 110, true), 100)).toEqual(
+      report([{ ...named("codex/primary", 40, 300), readAt: 100 }, named("codex/secondary", 5)], 110),
+    );
+  });
+
+  it("hands a roster held by order over to meters whole, never one window at a time", () => {
+    // Cached before codex named meters: its pair, told by order.
+    const plan = (usedPct: number): UsageWindow => ({ usedPct, resetsAt: 1_000, windowMinutes: null });
+    const cached = report([plan(12), plan(67)], 100);
+    // A partial report cannot say which of them its meter is: it waits, and
+    // nothing is shown twice or renamed.
+    expect(fold(cached, report([named("codex/secondary", 68)], 110, true), 100)).toEqual(
+      report([{ ...plan(12), readAt: 100 }, { ...plan(67), readAt: 100 }], 110),
+    );
+    // A whole report in meters states the roster: the old one goes with
+    // it, even read after it — a reading from before the meters.
+    const later = report([plan(12), plan(67)], 200);
+    expect(fold(later, report([named("codex/secondary", 68)], 150), 100)).toEqual(
+      report([{ ...named("codex/secondary", 68), readAt: 150 }], 200),
+    );
+    // Only a report all in meters says so. One told by order — or partly —
+    // races as ever: what was read after it stands.
+    expect(fold(later, report([plan(68)], 150), 100)).toEqual(later);
+    expect(fold(later, report([], 150), 100)).toEqual(later);
+    const week: UsageWindow = { usedPct: 5, resetsAt: 3_000, windowMinutes: 10_080 };
+    expect(fold(later, report([named("codex/secondary", 68), week], 150), 100)).toMatchObject({
+      windows: [plan(12), plan(67), { meter: "codex/secondary" }, week],
+    });
+  });
+
+  it("places no window whose meter cannot be told, and states nothing whole by such a report", () => {
+    const held = report([named("codex/primary", 80)], 100);
+    // Two windows claim one meter: neither is placed, and a report that
+    // dropped what it could not place no longer says the roster is whole.
+    expect(fold(held, report([named("codex/primary", 20), named("codex/primary", 25)], 110), 100)).toEqual(
+      report([{ ...named("codex/primary", 80), readAt: 100 }], 110),
+    );
+    // A meter that is no usable string goes the same way, and throws nothing
+    // — what a plugin hands over at run time, whatever its types said.
+    const numbered: UsageWindow = { usedPct: 20, resetsAt: 1_000, windowMinutes: null };
+    Reflect.set(numbered, "meter", 42);
+    expect(fold(held, report([named("codex/secondary", 5), numbered], 110), 100)).toEqual(
+      report([{ ...named("codex/primary", 80), readAt: 100 }, named("codex/secondary", 5)], 110),
+    );
+  });
 });
 
 describe("accountActivityStep", () => {
@@ -453,6 +519,8 @@ describe("usage cache", () => {
       },
       // A window a partial report left alone keeps when it was read.
       { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota", readAt: 1_738_390_000_000 },
+      // A window keeps the meter it is told by.
+      { usedPct: 7, resetsAt: null, windowMinutes: null, meter: "codex/secondary" },
     ],
     reportedAt: 1_738_400_000_000,
     sourcePaneId: "pane-7",
@@ -501,12 +569,16 @@ describe("usage cache", () => {
         badExtra: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 9 }], extraUsage: { currency: "", usedThisMonth: 1, monthlyCap: null } },
         capless: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 9 }], extraUsage: { currency: "USD", usedThisMonth: 1 } },
         badPct: { kind: "reported", reportedAt: 5, windows: [{ usedPct: "x" }] },
+        // A window whose meter does not read names no window to place.
+        badMeter: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 9, meter: "" }, { usedPct: 8, meter: 3 }] },
+        oneBadMeter: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 9, meter: "a\u0000b" }, { usedPct: 8 }] },
         unavailable: { kind: "unavailable", reason: "api-key", reportedAt: 5 },
         junk: 7,
       },
     });
     const back = hydrateUsageCache(json);
-    expect([...back.keys()]).toEqual(["good", "parts", "noWindows", "badExtra", "capless"]);
+    expect([...back.keys()]).toEqual(["good", "parts", "noWindows", "badExtra", "capless", "oneBadMeter"]);
+    expect(back.get("oneBadMeter")?.account).toMatchObject({ windows: [{ usedPct: 8 }] });
     for (const provider of ["badExtra", "capless"]) {
       expect(back.get(provider)?.account).toEqual({ kind: "reported", reportedAt: 5, sourcePaneId: "", windows: [{ usedPct: 9, resetsAt: null, windowMinutes: null }] });
     }
