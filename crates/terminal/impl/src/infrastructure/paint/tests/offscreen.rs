@@ -436,6 +436,22 @@ fn rows_move_up_by_the_sub_row_offset() {
 }
 
 #[test]
+fn a_sub_pixel_offset_is_drawn_on_whole_pixels() {
+    let mut frame = frame();
+    frame.rows.push(FrameRow {
+        line: LineNo(ROWS as u64),
+        cells: vec![blank(); COLS],
+    });
+    frame.rows[1].cells[0] = text('M', FOREGROUND);
+    for (whole, fraction) in [(10.0, 10.4), (11.0, 10.6)] {
+        frame.offset_px = whole;
+        let on_the_grid = draw(&frame);
+        frame.offset_px = fraction;
+        assert!(draw(&frame).0 == on_the_grid.0, "offset {fraction}");
+    }
+}
+
+#[test]
 fn a_cluster_sits_on_the_char_s_baseline() {
     let mut frame = frame();
     frame.rows[0].cells[0] = text('e', FOREGROUND);

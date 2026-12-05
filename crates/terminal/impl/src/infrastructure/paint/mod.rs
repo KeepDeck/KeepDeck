@@ -263,7 +263,9 @@ impl Painter {
     }
 
     /// Draw `frame` into `target`, of [`Self::FORMAT`] and as big as the pane
-    /// shows, and submit it; whether all of it was drawn.
+    /// shows, and submit it; whether all of it was drawn. The Frame's offset
+    /// is drawn rounded to whole pixels: off the pixel grid, every glyph would
+    /// be blurred by the atlas's linear sampling.
     pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) -> Painted {
         self.drew = true;
         let mut typesetter = Typesetter {
@@ -281,7 +283,7 @@ impl Painter {
         let size = target.texture().size();
         let uniforms = Uniforms {
             screen_size: [size.width, size.height].map(|side| side as f32),
-            scroll_offset: [0.0, frame.offset_px],
+            scroll_offset: [0.0, frame.offset_px.round()],
         };
         queue.write_buffer(&pane.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let drawn = &pane.drawn;
