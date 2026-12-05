@@ -10,38 +10,24 @@ export const LIMITS_POLL_MS = 60_000;
  * cannot answer yet — kimi signs its usages read with a token it refreshes
  * only once it runs, so the read at its start meets the expired one — and a
  * whole poll interval of "read hours ago" right after a start reads as
- * broken. Bounded: an agent whose reads keep failing is asked once a poll. */
+ * broken. Bounded, per agent run: an agent whose reads keep failing is asked
+ * once a poll until it answers or starts anew. */
 export const LIMITS_RETRY_MS = [5_000, 15_000, 30_000] as const;
 
-type LimitsRequest = () => Promise<void>;
+/** How a read went, for the poller that asked: `fresh` — another read
+ * answered less than a poll ago, so this one was not sent; `skipped` — the
+ * page is hidden or the source is gone, so nothing was asked; `superseded` —
+ * the source changed while the read was out, so its answer was dropped. */
+type ReadOutcome = "answered" | "failed" | "fresh" | "skipped" | "superseded";
 
-interface RequestLane {
-  running: boolean;
-  queued: LimitsRequest | null;
-}
-
-function enqueueLatest(
-  lanes: Map<string, RequestLane>,
-  provider: string,
-  request: LimitsRequest,
-): void {
-  const lane = lanes.get(provider) ?? { running: false, queued: null };
-  lanes.set(provider, lane);
-  lane.queued = request;
-  if (lane.running) return;
-
-  const drain = () => {
-    const next = lane.queued;
-    if (!next) {
-      lane.running = false;
-      lanes.delete(provider);
-      return;
-    }
-    lane.running = true;
-    lane.queued = null;
-    void next().catch(() => {}).finally(drain);
-  };
-  drain();
+/** One live agent's polling, from its first live pane to its last: the
+ * pending read, whether a read is out, and the retries after failed reads
+ * spent so far. The agent started anew is a new poller, with no retries
+ * spent; another agent's start changes nothing here. */
+interface Poller {
+  timer: ReturnType<typeof setTimeout> | null;
+  reading: boolean;
+  retries: number;
 }
 
 /** Declared account-limit boot reads and live-pane polling. */
@@ -51,64 +37,52 @@ export function createUsageLimitsLane({
   usage,
 }: UsageLaneContext): UsageLane {
   let disposed = false;
-  let polledKey = "";
-  let polledAgents = new Set<string>();
+  const pollers = new Map<string, Poller>();
   const booted = new Set<string>();
+  /** When each agent's last answered read was asked. A read within a poll
+   * of it is not sent: the boot read, a start and the poll ask the same
+   * question, and one answer serves them all. */
+  const answeredAt = new Map<string, number>();
   /** The agents whose last read came back and did not normalize. */
   const unread = new Set<string>();
   /** The agents whose last read failed outright. */
   const failing = new Set<string>();
-  /** Per live agent: its retries after failed reads so far, and the one
-   * pending. */
-  const retries = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> | null }>();
+  /** Each agent's reads go one at a time: one asked while another is out
+   * waits for it, then finds it `fresh` if it answered. */
+  const turns = new Map<string, Promise<void>>();
 
-  const clearRetry = (agentId: string) => {
-    const retry = retries.get(agentId);
-    if (retry?.timer) clearTimeout(retry.timer);
-    retries.delete(agentId);
-  };
-
-  const retrySoon = (agentId: string) => {
-    const retry = retries.get(agentId) ?? { attempts: 0, timer: null };
-    const delay = LIMITS_RETRY_MS[retry.attempts];
-    if (delay === undefined || retry.timer !== null) return;
-    retries.set(agentId, {
-      attempts: retry.attempts + 1,
-      timer: setTimeout(() => {
-        const pending = retries.get(agentId);
-        if (pending) pending.timer = null;
-        tick(agentId);
-      }, delay),
+  const inTurn = (agentId: string, run: () => Promise<ReadOutcome>): Promise<ReadOutcome> => {
+    const mine = (turns.get(agentId) ?? Promise.resolve()).then(run);
+    const settled = mine.then(
+      () => {},
+      () => {},
+    );
+    turns.set(agentId, settled);
+    void settled.then(() => {
+      if (turns.get(agentId) === settled) turns.delete(agentId);
     });
+    return mine;
   };
-  const requestLanes = new Map<string, RequestLane>();
-  let timers: ReturnType<typeof setInterval>[] = [];
 
-  const requestLimits = (
-    agentId: string,
-    phase: "boot fetch" | "poll",
-    visibleLiveOnly: boolean,
-  ) => {
-    enqueueLatest(requestLanes, agentId, async () => {
-      if (disposed) return;
-      if (
-        visibleLiveOnly &&
-        (document.hidden || !polledAgents.has(agentId))
-      ) {
-        return;
-      }
+  /** Reads `agentId`'s limits — for `poller`, only while it is the agent's
+   * poller and the page is shown. */
+  const readLimits = (agentId: string, phase: "boot fetch" | "poll", poller?: Poller) =>
+    inTurn(agentId, async (): Promise<ReadOutcome> => {
+      if (disposed) return "skipped";
+      if (poller && (pollers.get(agentId) !== poller || document.hidden)) return "skipped";
       const limits = declarations.current().get(agentId)?.limits;
-      if (!limits) return;
+      if (!limits) return "skipped";
       const requestedAt = Date.now();
+      if (requestedAt < (answeredAt.get(agentId) ?? -Infinity) + LIMITS_POLL_MS) return "fresh";
       try {
         const read = await limits.read();
         if (
           disposed ||
           declarations.current().get(agentId)?.limits !== limits
         ) {
-          return;
+          return "superseded";
         }
-        clearRetry(agentId);
+        answeredAt.set(agentId, requestedAt);
         if (failing.delete(agentId)) {
           log.info("web:usage", `${agentId} limits ${phase}: reads again`);
         }
@@ -134,41 +108,60 @@ export function createUsageLimitsLane({
             `${agentId} limits ${phase}: response did not normalize — no account claim recorded until it does`,
           );
         }
+        return "answered";
       } catch (error) {
         // Said once when reads start failing — the release log is where a
-        // stale chip gets explained — and tried again soon while the agent
-        // is live ([`LIMITS_RETRY_MS`]).
+        // stale chip gets explained.
         if (!failing.has(agentId)) {
           failing.add(agentId);
           log.info("web:usage", `${agentId} limits ${phase} failed: ${error}`);
         } else {
           log.debug("web:usage", `${agentId} limits ${phase} failed: ${error}`);
         }
-        if (visibleLiveOnly && !disposed && polledAgents.has(agentId)) retrySoon(agentId);
+        return "failed";
       }
+    });
+
+  /** When a poller reads next after `outcome`, in ms; null — not until the
+   * page is shown again. */
+  const nextReadIn = (agentId: string, poller: Poller, outcome: ReadOutcome): number | null => {
+    switch (outcome) {
+      case "answered":
+        poller.retries = 0;
+        return LIMITS_POLL_MS;
+      case "failed": {
+        const retry = LIMITS_RETRY_MS[poller.retries];
+        if (retry === undefined) return LIMITS_POLL_MS;
+        poller.retries += 1;
+        return retry;
+      }
+      case "fresh":
+        return (answeredAt.get(agentId) ?? 0) + LIMITS_POLL_MS - Date.now();
+      case "superseded":
+        return 0;
+      case "skipped":
+        return null;
+    }
+  };
+
+  const poll = (agentId: string, poller: Poller) => {
+    if (poller.timer !== null) clearTimeout(poller.timer);
+    poller.timer = null;
+    poller.reading = true;
+    void readLimits(agentId, "poll", poller).then((outcome) => {
+      poller.reading = false;
+      // A stopped poller's read schedules nothing: its successor has its own.
+      if (disposed || pollers.get(agentId) !== poller) return;
+      const delay = nextReadIn(agentId, poller, outcome);
+      if (delay === null) return;
+      poller.timer = setTimeout(() => poll(agentId, poller), Math.max(0, delay));
     });
   };
 
-  const tick = (agentId: string) => {
-    if (document.hidden) return;
-    requestLimits(agentId, "poll", true);
-  };
-
-  const resetPolling = (nextKey: string) => {
-    for (const timer of timers) globalThis.clearInterval(timer);
-    timers = [];
-    for (const agentId of [...retries.keys()]) clearRetry(agentId);
-    polledKey = nextKey;
-    if (!nextKey) return;
-    for (const agentId of nextKey.split("\n")) {
-      tick(agentId);
-      timers.push(
-        globalThis.setInterval(
-          () => tick(agentId),
-          LIMITS_POLL_MS,
-        ),
-      );
-    }
+  const stopPolling = (agentId: string) => {
+    const poller = pollers.get(agentId);
+    if (poller?.timer) clearTimeout(poller.timer);
+    pollers.delete(agentId);
   };
 
   const reconcile = () => {
@@ -179,31 +172,40 @@ export function createUsageLimitsLane({
       .map(([agentId]) => agentId)
       .sort();
     const workspaces = deck.getSnapshot().workspaces;
-    const nextPolled = declared.filter((agentId) =>
-      workspaces.some((workspace) =>
-        workspace.panes.some(
-          (pane) =>
-            pane.agentType === agentId && paneHasProcess(workspace, pane),
+    const live = new Set(
+      declared.filter((agentId) =>
+        workspaces.some((workspace) =>
+          workspace.panes.some(
+            (pane) =>
+              pane.agentType === agentId && paneHasProcess(workspace, pane),
+          ),
         ),
       ),
     );
-    polledAgents = new Set(nextPolled);
 
+    for (const agentId of [...pollers.keys()]) {
+      if (!live.has(agentId)) stopPolling(agentId);
+    }
     for (const agentId of declared) {
       if (booted.has(agentId)) continue;
       booted.add(agentId);
-      if (!polledAgents.has(agentId)) {
-        requestLimits(agentId, "boot fetch", false);
-      }
+      if (!live.has(agentId)) void readLimits(agentId, "boot fetch");
     }
-
-    const nextKey = nextPolled.join("\n");
-    if (nextKey !== polledKey) resetPolling(nextKey);
+    // Only an agent whose own liveness changed starts polling.
+    for (const agentId of live) {
+      if (pollers.has(agentId)) continue;
+      const poller: Poller = { timer: null, reading: false, retries: 0 };
+      pollers.set(agentId, poller);
+      poll(agentId, poller);
+    }
   };
 
+  /** A poller whose read fell due while the page was hidden reads now. */
   const onVisible = () => {
     if (document.hidden) return;
-    for (const agentId of polledAgents) tick(agentId);
+    for (const [agentId, poller] of pollers) {
+      if (poller.timer === null && !poller.reading) poll(agentId, poller);
+    }
   };
 
   const unsubscribeDeck = deck.subscribe(reconcile);
@@ -218,10 +220,7 @@ export function createUsageLimitsLane({
       unsubscribeDeck();
       unsubscribeDeclarations();
       document.removeEventListener("visibilitychange", onVisible);
-      for (const timer of timers) globalThis.clearInterval(timer);
-      timers = [];
-      for (const agentId of [...retries.keys()]) clearRetry(agentId);
-      for (const lane of requestLanes.values()) lane.queued = null;
+      for (const agentId of [...pollers.keys()]) stopPolling(agentId);
     },
   };
 }

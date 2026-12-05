@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountUsage, AgentUsage } from "@keepdeck/plugin-api";
+import type { AccountUsage, AgentUsage, LimitsRead } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckActions } from "./deckActions";
@@ -165,8 +165,8 @@ describe("the limits lane after a failed read", () => {
       expect(reads.count).toBe(2);
       await vi.advanceTimersByTimeAsync(LIMITS_RETRY_MS[1]);
       expect(reads.count).toBe(3);
-      // Answered: no retry is left pending, and the poll keeps its minute.
-      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - LIMITS_RETRY_MS[0] - LIMITS_RETRY_MS[1] - 1);
+      // Answered: no retry is left pending; the next read is a poll later.
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 1);
       expect(reads.count).toBe(3);
       await vi.advanceTimersByTimeAsync(1);
       expect(reads.count).toBe(4);
@@ -192,9 +192,12 @@ describe("the limits lane after a failed read", () => {
       const retried = LIMITS_RETRY_MS.reduce((sum, delay) => sum + delay, 0);
       await vi.advanceTimersByTimeAsync(retried);
       expect(reads.count).toBe(1 + LIMITS_RETRY_MS.length);
-      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - retried);
+      // Spent: the next read is a poll after the last, and its failure
+      // starts no new round of retries.
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 1);
+      expect(reads.count).toBe(1 + LIMITS_RETRY_MS.length);
+      await vi.advanceTimersByTimeAsync(1);
       expect(reads.count).toBe(2 + LIMITS_RETRY_MS.length);
-      // The poll's own failure starts no new round of retries.
       await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 1);
       expect(reads.count).toBe(2 + LIMITS_RETRY_MS.length);
       // Said once, not once a read.
@@ -219,5 +222,250 @@ describe("the limits lane after a failed read", () => {
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS);
     expect(reads.count).toBe(1);
+  });
+});
+
+describe("the limits lane's reads across agents and runs", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.mocked(log.info).mockClear();
+  });
+
+  const ANSWER: LimitsRead = { body: "{}", sourceAt: 1 };
+
+  /** A lane over agents with these reads, `live` of them with a live pane
+   * from the start; counts each agent's reads. */
+  function lane(reads: Record<string, () => Promise<LimitsRead>>, live: readonly string[] = []) {
+    const store = createDeckStore();
+    const actions = createDeckActions(store);
+    let made = 0;
+    /** A new workspace with one live pane of `agentType`: its ids. */
+    const start = (agentType: string) => {
+      made += 1;
+      const ids = { wsId: `ws-${made}`, paneId: `pane-${made}` };
+      actions.createWorkspace(
+        seatOnRoot({
+          id: ids.wsId,
+          instance: createWorkspaceInstance(),
+          name: ids.wsId,
+          cwd: "/repo",
+          worktreeBaseDir: null,
+          panes: [{ id: ids.paneId, agentType }],
+        }),
+      );
+      return ids;
+    };
+    const stop = ({ wsId, paneId }: { wsId: string; paneId: string }) => actions.suspendPanes(wsId, [paneId]);
+    for (const agentType of live) start(agentType);
+    const count: Record<string, number> = {};
+    const declaration = (agentId: string, read: () => Promise<LimitsRead>): AgentUsage => ({
+      normalize: () => null,
+      limits: {
+        read: () => {
+          count[agentId] = (count[agentId] ?? 0) + 1;
+          return read();
+        },
+        normalize: () => ACCOUNT,
+      },
+    });
+    let declared = new Map(Object.entries(reads).map(([agentId, read]) => [agentId, declaration(agentId, read)]));
+    const listeners = new Set<() => void>();
+    /** The agent's limits source replaced, as a plugin reload does. */
+    const redeclare = (agentId: string, read: () => Promise<LimitsRead>) => {
+      declared = new Map([...declared, [agentId, declaration(agentId, read)]]);
+      for (const listener of listeners) listener();
+    };
+    const limits = createUsageLimitsLane({
+      deck: store,
+      attribution: createPaneAttribution({
+        workspaces: () => store.getSnapshot().workspaces,
+        reports: () => true,
+        swapSources: () => [],
+      }),
+      bindings: { subscribe: () => () => {} },
+      declarations: {
+        current: () => declared,
+        subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+      },
+      usage: createUsageManager(),
+      sightings: createUsageSightings(),
+      tailOf: () => undefined,
+      companionOf: () => undefined,
+    });
+    return { limits, count, start, stop, redeclare };
+  }
+
+  it("lets one answer serve the boot and a start right after it; a second pane asks nothing", async () => {
+    const { limits, count, start } = lane({ kimi: () => Promise.resolve(ANSWER) });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      start("kimi");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      start("kimi");
+      // Asked again a poll after the boot read answered.
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 2);
+      expect(count.kimi).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(count.kimi).toBe(2);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("reads at once when an agent starts a poll or more after its last answer", async () => {
+    const { limits, count, start } = lane({ kimi: () => Promise.resolve(ANSWER) });
+    try {
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS);
+      expect(count.kimi).toBe(1);
+      start("kimi");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(2);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("leaves an agent's spent retries alone when another agent starts", async () => {
+    const { limits, count, start } = lane(
+      { kimi: () => Promise.reject(new Error("HTTP 401")), codex: () => Promise.resolve(ANSWER) },
+      ["kimi"],
+    );
+    try {
+      const retried = LIMITS_RETRY_MS.reduce((sum, delay) => sum + delay, 0);
+      await vi.advanceTimersByTimeAsync(retried + 1);
+      expect(count).toEqual({ kimi: 1 + LIMITS_RETRY_MS.length, codex: 1 });
+      start("codex");
+      // kimi is asked a poll after its last failure, not at codex's start
+      // nor a retry after it.
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 2);
+      expect(count.kimi).toBe(1 + LIMITS_RETRY_MS.length);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(count.kimi).toBe(2 + LIMITS_RETRY_MS.length);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("lets a stopped run's late failure schedule nothing for the agent's next run", async () => {
+    const pending: ((error: Error) => void)[] = [];
+    const { limits, count, start, stop } = lane(
+      { kimi: () => new Promise<LimitsRead>((_, reject) => pending.push(reject)) },
+      ["kimi"],
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      stop({ wsId: "ws-1", paneId: "pane-1" });
+      start("kimi");
+      // The new run's read waits for the old run's.
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(count.kimi).toBe(1);
+      pending[0]?.(new Error("HTTP 401"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      pending[1]?.(new Error("HTTP 401"));
+      await vi.advanceTimersByTimeAsync(0);
+      // One ask pending — the new run's own first retry, a full step away.
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(LIMITS_RETRY_MS[0] - 1);
+      expect(count.kimi).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(count.kimi).toBe(3);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("asks nothing for a run that stops while its read waits for another", async () => {
+    const pending: ((error: Error) => void)[] = [];
+    const { limits, count, start, stop } = lane({
+      kimi: () => new Promise<LimitsRead>((_, reject) => pending.push(reject)),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      // Started while the boot read is out, and stopped before it is in.
+      const run = start("kimi");
+      await vi.advanceTimersByTimeAsync(0);
+      stop(run);
+      pending[0]?.(new Error("HTTP 401"));
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS);
+      expect(count.kimi).toBe(1);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("reads the new source at once when the source changes while a read is out", async () => {
+    let answer: (read: LimitsRead) => void = () => {};
+    const { limits, count, redeclare } = lane(
+      { kimi: () => new Promise<LimitsRead>((resolve) => (answer = resolve)) },
+      ["kimi"],
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      redeclare("kimi", () => Promise.resolve(ANSWER));
+      // The old source's answer is dropped, and the new source asked.
+      answer(ANSWER);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(2);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("keeps a read out, or a retry pending, as it is when the page is shown", async () => {
+    const pending: ((error: Error) => void)[] = [];
+    const { limits, count } = lane(
+      { kimi: () => new Promise<LimitsRead>((_, reject) => pending.push(reject)) },
+      ["kimi"],
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      document.dispatchEvent(new Event("visibilitychange"));
+      pending[0]?.(new Error("HTTP 401"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(LIMITS_RETRY_MS[0] - 1);
+      expect(count.kimi).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(count.kimi).toBe(2);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("holds a read that falls due while the page is hidden until it is shown, then reads once", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const { limits, count } = lane({ kimi: () => Promise.resolve(ANSWER) }, ["kimi"]);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(1);
+      hidden.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS * 2);
+      expect(count.kimi).toBe(1);
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(count.kimi).toBe(2);
+      // Shown before the next poll: that poll keeps its time.
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(LIMITS_POLL_MS - 1);
+      expect(count.kimi).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(count.kimi).toBe(3);
+    } finally {
+      limits.dispose();
+    }
   });
 });
