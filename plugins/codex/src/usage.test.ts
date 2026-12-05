@@ -413,6 +413,23 @@ describe("normalizeCodexRateLimits", () => {
     ).toEqual({ kind: "reported", reportedAt: AT, sourcePaneId: "", windows: [] });
   });
 
+  it("claims no windows when a full read names every limit null, and only then", () => {
+    // A lifted cap: codex reports the allowance null beside the null rolling
+    // windows. A claim, so it clears the month reported before.
+    const read = (rateLimits: Record<string, unknown>) =>
+      normalizeCodexRateLimits(JSON.stringify({ rateLimits }), AT);
+    expect(read({ primary: null, secondary: null, individualLimit: null })).toEqual({
+      kind: "reported",
+      reportedAt: AT,
+      sourcePaneId: "",
+      windows: [],
+    });
+    // An older codex that does not know the allowance says nothing of it.
+    expect(read({ primary: null, secondary: null })).toBeNull();
+    // A window it cannot read is not a window it denies.
+    expect(read({ primary: { usedPercent: "most" }, secondary: null, individualLimit: null })).toBeNull();
+  });
+
   it("reports every limit the account has: rolling windows and the allowance beside them", () => {
     // Codex's own client test carries a rolling window and an individual
     // limit in one snapshot: each is a limit of its own, and each is shown.
@@ -444,17 +461,6 @@ describe("normalizeCodexRateLimits", () => {
       sourcePaneId: "",
       windows: [week],
     });
-  });
-
-  it("a null individualLimit still normalizes to null", () => {
-    expect(
-      normalizeCodexRateLimits(
-        JSON.stringify({
-          rateLimits: { primary: null, secondary: null, individualLimit: null },
-        }),
-        AT,
-      ),
-    ).toBeNull();
   });
 
   it("a present-but-zero limit is no quota, not a percentage of nothing", () => {

@@ -207,8 +207,12 @@ export const normalizeCodexRateLimits: LimitsNormalizer = (body, at) => {
     .filter((candidate): candidate is UsageWindow => candidate !== null);
   // No ceiling and nothing else is a claim of no windows — it replaces
   // whatever cap was reported before, where silence would leave it on
-  // screen. Nothing at all is no claim.
-  if (windows.length === 0) return plan === "uncapped" ? reportedLimits([], at) : null;
+  // screen. So is a full read that names every limit null in so many
+  // words: a lifted cap leaves the allowance null beside the null rolling
+  // windows. A field absent (an older codex) or malformed is no claim.
+  const statesNone =
+    snapshot.primary === null && snapshot.secondary === null && snapshot.individualLimit === null;
+  if (windows.length === 0) return plan === "uncapped" || statesNone ? reportedLimits([], at) : null;
   return reportedLimits(windows, at);
 };
 
