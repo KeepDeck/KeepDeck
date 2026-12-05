@@ -71,8 +71,7 @@ pub(super) struct FaceInfo {
     /// Absolute descender depth in em-units (always positive).
     pub descent_em: f32,
     /// Advance width of the canonical "M" glyph in em-units, used to
-    /// derive the monospace cell width. Falls back to 0.6 em when the
-    /// glyph is missing from the face.
+    /// derive the monospace cell width. A face without it is not resolved.
     pub em_width: f32,
 }
 
@@ -233,7 +232,8 @@ impl TextShapeCache {
     }
 
     /// The primary face for `(weight, style)` and its em metrics; `None` when
-    /// no loaded face has the family (or its units-per-em is zero).
+    /// no loaded face has the family, or the face has no units-per-em or no
+    /// advance for "M" to measure a cell by.
     pub(super) fn resolve_face(
         &mut self,
         font_system: &mut FontSystem,
@@ -294,8 +294,7 @@ fn resolve_primary_face(
     let em_width = face
         .glyph_index('M')
         .and_then(|g| face.glyph_hor_advance(g))
-        .map(|adv| adv as f32 / upem)
-        .unwrap_or(0.6);
+        .map(|adv| adv as f32 / upem)?;
     Some(FaceInfo {
         font_id: id,
         ascent_em,

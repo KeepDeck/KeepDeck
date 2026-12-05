@@ -62,8 +62,14 @@ pub struct PixelSize {
 pub enum PaintError {
     NoAdapter(wgpu::RequestAdapterError),
     NoDevice(wgpu::RequestDeviceError),
-    /// A face file could not be read, or no loaded face has the family: the
-    /// painter does not fall back to another font silently.
+    /// A face file did not load; the OS's error travels with it.
+    FontUnreadable {
+        file: PathBuf,
+        error: std::io::Error,
+    },
+    /// No loaded face has the family, or its regular face has no advance to
+    /// measure a cell by: the painter does not fall back to another font
+    /// silently.
     FontMissing,
     SurfaceCreate(wgpu::CreateSurfaceError),
     /// The surface cannot take [`Painter::FORMAT`].
@@ -138,11 +144,10 @@ impl Painter {
     /// (which glyphs it lacks fall back to), and the GPU.
     pub fn new(face: Face) -> Result<Painter, PaintError> {
         let mut fonts = FontSystem::new();
-        for file in &face.files {
-            fonts
-                .db_mut()
-                .load_font_file(file)
-                .map_err(|_| PaintError::FontMissing)?;
+        for file in face.files {
+            if let Err(error) = fonts.db_mut().load_font_file(&file) {
+                return Err(PaintError::FontUnreadable { file, error });
+            }
         }
         let mut shapes = TextShapeCache::new(face.family);
         let regular = shapes
