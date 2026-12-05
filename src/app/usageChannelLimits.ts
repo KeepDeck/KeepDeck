@@ -5,6 +5,14 @@ import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
 export const LIMITS_POLL_MS = 60_000;
 
+/** How soon a live agent's failed read is tried again, attempt by attempt,
+ * before the regular poll takes over. An agent that has just started often
+ * cannot answer yet — kimi signs its usages read with a token it refreshes
+ * only once it runs, so the read at its start meets the expired one — and a
+ * whole poll interval of "read hours ago" right after a start reads as
+ * broken. Bounded: an agent whose reads keep failing is asked once a poll. */
+export const LIMITS_RETRY_MS = [5_000, 15_000, 30_000] as const;
+
 type LimitsRequest = () => Promise<void>;
 
 interface RequestLane {
@@ -48,6 +56,31 @@ export function createUsageLimitsLane({
   const booted = new Set<string>();
   /** The agents whose last read came back and did not normalize. */
   const unread = new Set<string>();
+  /** The agents whose last read failed outright. */
+  const failing = new Set<string>();
+  /** Per live agent: its retries after failed reads so far, and the one
+   * pending. */
+  const retries = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> | null }>();
+
+  const clearRetry = (agentId: string) => {
+    const retry = retries.get(agentId);
+    if (retry?.timer) clearTimeout(retry.timer);
+    retries.delete(agentId);
+  };
+
+  const retrySoon = (agentId: string) => {
+    const retry = retries.get(agentId) ?? { attempts: 0, timer: null };
+    const delay = LIMITS_RETRY_MS[retry.attempts];
+    if (delay === undefined || retry.timer !== null) return;
+    retries.set(agentId, {
+      attempts: retry.attempts + 1,
+      timer: setTimeout(() => {
+        const pending = retries.get(agentId);
+        if (pending) pending.timer = null;
+        tick(agentId);
+      }, delay),
+    });
+  };
   const requestLanes = new Map<string, RequestLane>();
   let timers: ReturnType<typeof setInterval>[] = [];
 
@@ -75,6 +108,10 @@ export function createUsageLimitsLane({
         ) {
           return;
         }
+        clearRetry(agentId);
+        if (failing.delete(agentId)) {
+          log.info("web:usage", `${agentId} limits ${phase}: reads again`);
+        }
         const sourceAt =
           usageSourceTimestamp(read.sourceAt, Date.now()) ?? requestedAt;
         const account = limits.normalize(read.body, sourceAt);
@@ -98,7 +135,16 @@ export function createUsageLimitsLane({
           );
         }
       } catch (error) {
-        log.debug("web:usage", `${agentId} limits ${phase} failed: ${error}`);
+        // Said once when reads start failing — the release log is where a
+        // stale chip gets explained — and tried again soon while the agent
+        // is live ([`LIMITS_RETRY_MS`]).
+        if (!failing.has(agentId)) {
+          failing.add(agentId);
+          log.info("web:usage", `${agentId} limits ${phase} failed: ${error}`);
+        } else {
+          log.debug("web:usage", `${agentId} limits ${phase} failed: ${error}`);
+        }
+        if (visibleLiveOnly && !disposed && polledAgents.has(agentId)) retrySoon(agentId);
       }
     });
   };
@@ -111,6 +157,7 @@ export function createUsageLimitsLane({
   const resetPolling = (nextKey: string) => {
     for (const timer of timers) globalThis.clearInterval(timer);
     timers = [];
+    for (const agentId of [...retries.keys()]) clearRetry(agentId);
     polledKey = nextKey;
     if (!nextKey) return;
     for (const agentId of nextKey.split("\n")) {
@@ -173,6 +220,7 @@ export function createUsageLimitsLane({
       document.removeEventListener("visibilitychange", onVisible);
       for (const timer of timers) globalThis.clearInterval(timer);
       timers = [];
+      for (const agentId of [...retries.keys()]) clearRetry(agentId);
       for (const lane of requestLanes.values()) lane.queued = null;
     },
   };
