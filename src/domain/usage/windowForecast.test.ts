@@ -213,6 +213,22 @@ describe("reportJournal", () => {
     expect(pruneReports([plan8d, plan6d], NOW)).toEqual([plan6d]);
   });
 
+  it("keeps a month polled around the clock whole, and still caps a chattering reporter", () => {
+    // A steady month: a heartbeat every five minutes for the whole 45-day
+    // retention, and a thousand usage steps between them — all of it kept.
+    const month = (reportedAt: number) => report({ windowMinutes: 43_200, reportedAt });
+    const heartbeats = Array.from({ length: 12_960 }, (_, index) => month(NOW - (12_959 - index) * 5 * MIN));
+    const steps = Array.from({ length: 1_000 }, (_, index) => month(NOW - (999 - index) * 5 * MIN - 2.5 * MIN));
+    const steady = [...heartbeats, ...steps].sort((a, b) => a.reportedAt - b.reportedAt);
+    expect(pruneReports(steady, NOW)).toHaveLength(13_960);
+    // A reporter writing every second: the newest 7.5h of heartbeats' worth
+    // plus the headroom survive (90 + 4000), the rest is chatter.
+    const chatter = Array.from({ length: 5_000 }, (_, index) => report({ reportedAt: NOW - (4_999 - index) * 1_000 }));
+    const capped = pruneReports(chatter, NOW);
+    expect(capped).toHaveLength(4_090);
+    expect(capped[capped.length - 1]).toBe(chatter[chatter.length - 1]);
+  });
+
   it("floors short-window retention at 6h — through pruneReports", () => {
     const at5h = report({ windowMinutes: 60, reportedAt: NOW - 300 * MIN });
     const at7h = report({ windowMinutes: 60, reportedAt: NOW - 420 * MIN });

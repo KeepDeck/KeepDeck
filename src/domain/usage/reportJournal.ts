@@ -214,13 +214,23 @@ export function currentSegment(
 
 /** Retention per key: about 1.5 window lengths (a full instance plus room
  * for the previous one), clamped so plan windows and month windows stay
- * bounded. Entry cap is a backstop against a chattering reporter. */
-const REPORTS_ENTRY_CAP = 4_000;
-
+ * bounded. */
 function reportKeepMs(windowMinutes: number | null): number {
   if (windowMinutes === null) return 7 * DAY_MS;
   const span = windowMinutes * 60_000 * 1.5;
   return Math.min(Math.max(span, 6 * HOUR_MS), 45 * DAY_MS);
+}
+
+/** Room for the changes between heartbeats — usage steps, reset moves. */
+const CHANGE_HEADROOM = 4_000;
+
+/** The entry cap per key, a backstop against a chattering reporter that
+ * must never bite a steady one: a heartbeat for every interval the key
+ * retains, plus room for the changes between them. One flat 4000 cut a
+ * month polled around the clock at about two weeks — the chart lost the
+ * month's first half. */
+function reportCap(windowMinutes: number | null): number {
+  return Math.ceil(reportKeepMs(windowMinutes) / HEARTBEAT_MS) + CHANGE_HEADROOM;
 }
 
 /** True while a record is inside its own retention horizon (and not
@@ -241,7 +251,8 @@ export function pruneReports(
   // writer's clamp existed, or a hand-edited file): one would block every
   // later write via the replay guard forever.
   const kept = reports.filter((report) => reportAlive(report, now));
-  return kept.slice(Math.max(0, kept.length - REPORTS_ENTRY_CAP));
+  const cap = reportCap(kept[0]?.windowMinutes ?? null);
+  return kept.slice(Math.max(0, kept.length - cap));
 }
 
 /* ---- wire codec: one JSON line per record, tolerant on read ----------- */
