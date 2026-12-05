@@ -1,4 +1,4 @@
-import { formatAge, formatPct, usageStale, windowReadAt, type UsageLevel, type UsageWindow } from "../domain/usage";
+import { formatAge, usageStale, windowReadAt, type UsageLevel, type UsageWindow } from "../domain/usage";
 import { panelWindowLines, type WindowForecast } from "../domain/usage/windowForecast";
 
 /**
@@ -38,10 +38,12 @@ export function windowReadingAge(
 }
 
 /** Where a window's use went, when its provider said — "kimi 15% · code
- * 25%": each part as used, whatever way the user reads the window. */
+ * 25%": each part as used, whatever way the user reads the window, to the
+ * nearest percent, as kimi writes them. A part describes; only the limit's
+ * own percentage rounds up, so as never to understate how near it is. */
 export function windowPartsCaption(window: Pick<UsageWindow, "parts">): string | null {
   const parts = window.parts ?? [];
-  return parts.length > 0 ? parts.map((part) => `${part.name} ${formatPct(part.usedPct, "used")}`).join(" · ") : null;
+  return parts.length > 0 ? parts.map((part) => `${part.name} ${Math.round(part.usedPct)}%`).join(" · ") : null;
 }
 
 /** Everything the popover says under a window, in order: where its use

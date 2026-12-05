@@ -1,6 +1,6 @@
 import { isObjectLike } from "../json";
 import { accountWindowKeys, windowReportKey } from "./reportJournal";
-import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type ExtraUsage, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
+import { clampPercent, isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type ExtraUsage, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
  * Usage domain — the host-side rules over the usage contract. The TYPES and
@@ -401,7 +401,7 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
   if (typeof raw.usedPct !== "number" || !Number.isFinite(raw.usedPct)) return null;
   return {
     window: {
-      usedPct: Math.min(100, Math.max(0, raw.usedPct)),
+      usedPct: clampPercent(raw.usedPct),
       resetsAt:
         typeof raw.resetsAt === "number" && Number.isFinite(raw.resetsAt)
           ? raw.resetsAt
@@ -460,7 +460,7 @@ function readParts(value: unknown): { parts?: UsagePart[] } {
     part.name !== "" &&
     typeof part.usedPct === "number" &&
     Number.isFinite(part.usedPct)
-      ? [{ name: part.name, usedPct: Math.min(100, Math.max(0, part.usedPct)) }]
+      ? [{ name: part.name, usedPct: clampPercent(part.usedPct) }]
       : [],
   );
   return parts.length > 0 ? { parts } : {};

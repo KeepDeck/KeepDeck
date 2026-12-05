@@ -217,7 +217,7 @@ export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
     const window = quotaWindow(usages[key], windowMinutes);
     if (!window) unread = true;
     else if (windowMinutes !== PERIOD_MINUTES.month) windows.push(window);
-    else windows.push({ ...window, parts: monthParts(window.usedPct, usages.limit_month_code) });
+    else windows.push({ ...window, parts: monthParts(ratioOf(usages[key]) ?? 0, usages.limit_month_code) });
   }
   // A limit the document names but that cannot be read is not one the plan
   // lacks: a partial claim leaves its last reading standing.
@@ -271,20 +271,32 @@ function fixedPointCents(value: number): number {
   return cents > 0 && cents < 1 ? 1 : Math.round(cents);
 }
 
-/** The month's use, split as kimi splits it: Code's share, read from its
- * own entry (none read is none spent), and the rest of the total — chat. */
-function monthParts(totalPct: number, codeEntry: unknown): UsagePart[] {
-  const code = sharePct(codeEntry) ?? 0;
+/** The month's use, split as kimi splits it, on the shares as served:
+ * Code's, read from its own entry (none read is none spent) and held to
+ * 0–1, and the chat's — the total less Code's — each held to 0–1 only once
+ * taken apart, then made a percent. */
+function monthParts(totalRatio: number, codeEntry: unknown): UsagePart[] {
+  const code = Math.min(1, Math.max(0, ratioOf(codeEntry) ?? 0));
   return [
-    { name: "kimi", usedPct: toHundredths(clampPercent(totalPct - code)) },
-    { name: "code", usedPct: code },
+    { name: "kimi", usedPct: percentOf(totalRatio - code) },
+    { name: "code", usedPct: percentOf(code) },
   ];
+}
+
+/** An entry's share as served (`used_ratio`), or undefined without one. */
+function ratioOf(entry: unknown): number | undefined {
+  return isJsonRecord(entry) ? asCount(entry.used_ratio) : undefined;
+}
+
+/** A share as a percent in hundredths, within 0–100. */
+function percentOf(ratio: number): number {
+  return toHundredths(clampPercent(ratio * 100));
 }
 
 /** An entry's share as a percent, or undefined without a readable one. */
 function sharePct(entry: unknown): number | undefined {
-  const ratio = isJsonRecord(entry) ? asCount(entry.used_ratio) : undefined;
-  return ratio === undefined ? undefined : toHundredths(clampPercent(ratio * 100));
+  const ratio = ratioOf(entry);
+  return ratio === undefined ? undefined : percentOf(ratio);
 }
 
 /** One `usages` entry → its window, or null without a readable share. */

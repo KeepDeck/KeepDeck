@@ -269,6 +269,17 @@ describe("normalizeKimiUsages", () => {
       { name: "kimi", usedPct: 0 },
       { name: "code", usedPct: 50 },
     ]);
+    // Taken apart on the shares as served: a total past its limit less
+    // Code's is still all of it, as kimi says.
+    expect(partsOf({ limit_month_total: { used_ratio: 1.3 }, limit_month_code: { used_ratio: 0.3 } })).toEqual([
+      { name: "kimi", usedPct: 100 },
+      { name: "code", usedPct: 30 },
+    ]);
+    // Code's share is held to 0–1 before it is taken from the total.
+    expect(partsOf({ limit_month_total: { used_ratio: 1.5 }, limit_month_code: { used_ratio: 1.2 } })).toEqual([
+      { name: "kimi", usedPct: 50 },
+      { name: "code", usedPct: 100 },
+    ]);
     // Only the month has parts.
     expect(windowsOf(FULL).filter((window) => window.parts !== undefined)).toHaveLength(1);
   });

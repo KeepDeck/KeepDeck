@@ -44,12 +44,14 @@ describe("panelWindowCaptions", () => {
 });
 
 describe("windowPartsCaption", () => {
-  it("says each part of a window's use as used, in its provider's order and words", () => {
+  it("says each part of a window's use as used, to the nearest percent, in its provider's order and words", () => {
+    // kimi's month of 40.6% with Code at 25.2%: kimi itself says 15 and 25.
     const parts = [
-      { name: "kimi", usedPct: 14.2 },
-      { name: "code", usedPct: 25 },
+      { name: "kimi", usedPct: 15.4 },
+      { name: "code", usedPct: 25.2 },
     ];
     expect(windowPartsCaption({ parts })).toBe("kimi 15% · code 25%");
+    expect(windowPartsCaption({ parts: [{ name: "code", usedPct: 25.5 }] })).toBe("code 26%");
   });
 
   it("says nothing of a window with no parts", () => {
