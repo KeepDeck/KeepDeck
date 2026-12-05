@@ -449,6 +449,7 @@ describe("usage cache", () => {
       version: 1,
       accounts: {
         good: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 120 }] },
+        // An account with no limits is a state, not damage.
         noWindows: { kind: "reported", reportedAt: 5, windows: [] },
         badPct: { kind: "reported", reportedAt: 5, windows: [{ usedPct: "x" }] },
         unavailable: { kind: "unavailable", reason: "api-key", reportedAt: 5 },
@@ -456,7 +457,7 @@ describe("usage cache", () => {
       },
     });
     const back = hydrateUsageCache(json);
-    expect([...back.keys()]).toEqual(["good"]);
+    expect([...back.keys()]).toEqual(["good", "noWindows"]);
     expect(back.get("good")?.account).toMatchObject({
       kind: "reported",
       windows: [{ usedPct: 100, resetsAt: null, windowMinutes: null }],

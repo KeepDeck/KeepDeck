@@ -144,6 +144,27 @@ describe("initUsagePersistence", () => {
     expect(lengths()).toEqual([10_080, 300]);
   });
 
+  it("keeps an account with no limits across a restart, so a replayed cap stays gone", async () => {
+    vi.useFakeTimers();
+    const five = { usedPct: 72, resetsAt: 8_000_000, windowMinutes: 300 };
+    dispose = initUsagePersistence(usage);
+    await vi.advanceTimersByTimeAsync(0);
+    // A 5h cap, then a whole read at 100 that names no limit at all.
+    usage.setAccount("codex", reportedLimits([five], 50));
+    usage.setAccount("codex", reportedLimits([], 100));
+    await vi.advanceTimersByTimeAsync(USAGE_SAVE_DEBOUNCE_MS);
+    const saved = ipc.saveUsageCache.mock.lastCall?.[0];
+    dispose();
+
+    const restarted = createUsageManager();
+    ipc.loadUsageCache.mockResolvedValue(saved);
+    dispose = initUsagePersistence(restarted);
+    await vi.advanceTimersByTimeAsync(0);
+    // A session event from before that read, swept at startup.
+    restarted.setAccount("codex", reportedLimits([five], 80, { partial: true }));
+    expect(restarted.getSnapshot().accounts.get("codex")).toMatchObject({ kind: "reported", windows: [] });
+  });
+
   it("saves a late whole report that moves only when the windows were stated whole", async () => {
     vi.useFakeTimers();
     const week = { usedPct: 10, resetsAt: 9_000_000, windowMinutes: 10_080 };

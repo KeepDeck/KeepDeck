@@ -422,7 +422,11 @@ export function hydrateUsageCache(json: string): Map<string, AccountState> {
       .map(readWindow)
       .filter((w): w is { window: UsageWindow } => w !== null)
       .map((w) => w.window);
-    if (windows.length === 0) continue;
+    // An account with no limits is a state like any other — a capped month
+    // lifted, an uncapped member — and when it was stated so is what keeps
+    // a replayed reading from bringing the old cap back. Only a list that
+    // had entries and lost them all is damage.
+    if (windows.length === 0 && e.windows.length > 0) continue;
     // Null: never stated whole. Absent: an entry written before the time
     // was kept, as whole as its newest report — what a restart assumed then.
     const statedAt =
