@@ -22,23 +22,8 @@ pub(super) struct RectInstance {
 }
 
 impl RectInstance {
-    const ATTRIBS: [wgpu::VertexAttribute; 3] = [
-        wgpu::VertexAttribute {
-            offset: 0,
-            shader_location: 0,
-            format: wgpu::VertexFormat::Float32x2,
-        },
-        wgpu::VertexAttribute {
-            offset: 8,
-            shader_location: 1,
-            format: wgpu::VertexFormat::Float32x2,
-        },
-        wgpu::VertexAttribute {
-            offset: 16,
-            shader_location: 2,
-            format: wgpu::VertexFormat::Float32x4,
-        },
-    ];
+    const ATTRIBS: [wgpu::VertexAttribute; 3] =
+        wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
 
     pub(super) const fn layout() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
@@ -65,37 +50,13 @@ pub(super) struct GlyphInstance {
 }
 
 impl GlyphInstance {
-    const ATTRIBS: [wgpu::VertexAttribute; 6] = [
-        wgpu::VertexAttribute {
-            offset: 0,
-            shader_location: 0,
-            format: wgpu::VertexFormat::Float32x2,
-        },
-        wgpu::VertexAttribute {
-            offset: 8,
-            shader_location: 1,
-            format: wgpu::VertexFormat::Float32x2,
-        },
-        wgpu::VertexAttribute {
-            offset: 16,
-            shader_location: 2,
-            format: wgpu::VertexFormat::Float32x2,
-        },
-        wgpu::VertexAttribute {
-            offset: 24,
-            shader_location: 3,
-            format: wgpu::VertexFormat::Float32x2,
-        },
-        wgpu::VertexAttribute {
-            offset: 32,
-            shader_location: 4,
-            format: wgpu::VertexFormat::Float32x4,
-        },
-        wgpu::VertexAttribute {
-            offset: 48,
-            shader_location: 5,
-            format: wgpu::VertexFormat::Uint32,
-        },
+    const ATTRIBS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        0 => Float32x2,
+        1 => Float32x2,
+        2 => Float32x2,
+        3 => Float32x2,
+        4 => Float32x4,
+        5 => Uint32,
     ];
 
     pub(super) const fn layout() -> wgpu::VertexBufferLayout<'static> {

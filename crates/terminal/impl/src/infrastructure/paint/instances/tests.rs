@@ -1,5 +1,36 @@
+use std::mem::offset_of;
+
 use super::*;
 use crate::infrastructure::paint::Gpu;
+
+#[test]
+fn each_attribute_lies_where_its_field_does() {
+    let offsets = |attributes: &[wgpu::VertexAttribute]| {
+        attributes
+            .iter()
+            .map(|attribute| attribute.offset as usize)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offsets(&RectInstance::ATTRIBS),
+        [
+            offset_of!(RectInstance, pos),
+            offset_of!(RectInstance, size),
+            offset_of!(RectInstance, color),
+        ]
+    );
+    assert_eq!(
+        offsets(&GlyphInstance::ATTRIBS),
+        [
+            offset_of!(GlyphInstance, pos),
+            offset_of!(GlyphInstance, size),
+            offset_of!(GlyphInstance, uv_min),
+            offset_of!(GlyphInstance, uv_max),
+            offset_of!(GlyphInstance, color),
+            offset_of!(GlyphInstance, layer),
+        ]
+    );
+}
 
 #[test]
 fn a_buffer_grows_to_a_power_of_two_of_at_least_1024_and_never_shrinks() {
