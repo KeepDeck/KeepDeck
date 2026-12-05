@@ -72,17 +72,9 @@ export function limitsChartView(
   const steps = windowSteps(span);
   const label = windowLabel(main.window, "long");
   const burn = windowBurn(main.reports, main.window, main.forecast, now);
-  // Only this window's readings: one reported before its start belongs to
-  // the window before it, whatever segment the journal filed it in — a poll
-  // sent just before a reset and answered just after leaves the old
-  // window's readings in the new one's segment, and they drew at its left
-  // edge for the whole of it.
-  const inWindow = (at: number) => at >= span.from;
-  const observed = (burn?.observed ?? []).filter((point) => inWindow(point.at));
   // At most one report in this window so far — counted, not inferred from a
   // chart that did not draw: two reports at one instant draw none either.
-  const lone =
-    currentSegment(main.reports).filter((report) => report.reportedAt <= now && inWindow(report.reportedAt)).length <= 1;
+  const lone = currentSegment(main.reports, main.window).filter((report) => report.reportedAt <= now).length <= 1;
   const reading = (at: number, usedPct: number): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
   const usage = main.usage ?? [];
   return {
@@ -95,10 +87,7 @@ export function limitsChartView(
       geometry: {
         // A lone reading is not a curve: it stands where it was read — the
         // account's report — not at now, when nothing arrived.
-        observed:
-          observed.length > 0
-            ? observed.map((point) => reading(point.at, point.usedPct))
-            : [reading(main.reportedAt, main.window.usedPct)],
+        observed: burn ? burn.observed.map((point) => reading(point.at, point.usedPct)) : [reading(main.reportedAt, main.window.usedPct)],
         projected: burn?.projected
           ? [reading(burn.projected[0].at, burn.projected[0].usedPct), reading(burn.projected[1].at, burn.projected[1].usedPct)]
           : null,

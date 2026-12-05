@@ -174,7 +174,7 @@ export function windowForecast(
 ): WindowForecast {
   if (windowExpired(window, now)) return { kind: "unknown" };
   const lookback = forecastLookbackMs(window.windowMinutes);
-  const segment = currentSegment(reports).filter(
+  const segment = currentSegment(reports, window).filter(
     (report) => report.reportedAt <= now,
   );
   // The lookback anchors to the NEWEST REPORT, not the ticking clock: a

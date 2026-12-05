@@ -180,34 +180,38 @@ describe("the Limits chart", () => {
   });
 
   it("draws only this window's readings, though a poll across the reset filed the last one's beside them", () => {
-    // A poll sent at Dec 31, 23:59:59 and answered after midnight carries
-    // January's 0% and Feb 1 reset, stamped before December ended: the
-    // journal keeps December's readings in January's segment.
+    // December polled every five minutes; a poll sent at Dec 31, 23:59:59
+    // and answered after midnight carries January's 0% and Feb 1 reset,
+    // stamped before December ended: the journal keeps December's readings
+    // in January's segment — enough of them that thinning the drawn line
+    // over the lot would leave January one point.
     const january: UsageWindow = {
       usedPct: 4,
       resetsAt: at("2027-02-01T00:00:00Z"),
       startsAt: at("2027-01-01T00:00:00Z"),
       windowMinutes: 43_200,
     };
-    const report = (iso: string, usedPct: number, resetsAt: string): WindowReport => ({
-      agent: "codex", windowMinutes: 43_200, usedPct, reportedAt: at(iso), resetsAt: at(resetsAt),
+    const report = (reportedAt: number, usedPct: number, resetsAt: string): WindowReport => ({
+      agent: "codex", windowMinutes: 43_200, usedPct, reportedAt, resetsAt: at(resetsAt),
     });
+    const december = Array.from({ length: 650 }, (_, index) =>
+      report(at("2026-12-31T23:55:00Z") - (649 - index) * 5 * 60_000, 1, "2027-01-01T00:00:00Z"),
+    );
     const journal = [
-      report("2026-12-20T12:00:00Z", 40, "2027-01-01T00:00:00Z"),
-      report("2026-12-31T23:00:00Z", 90, "2027-01-01T00:00:00Z"),
-      report("2026-12-31T23:59:59Z", 0, "2027-02-01T00:00:00Z"),
-      report("2027-01-02T00:00:00Z", 2, "2027-02-01T00:00:00Z"),
-      report("2027-01-03T11:00:00Z", 4, "2027-02-01T00:00:00Z"),
+      ...december,
+      report(at("2026-12-31T23:59:59Z"), 0, "2027-02-01T00:00:00Z"),
+      report(at("2027-01-01T00:10:00Z"), 2, "2027-02-01T00:00:00Z"),
+      report(at("2027-01-01T00:20:00Z"), 4, "2027-02-01T00:00:00Z"),
     ];
-    const view = present(chart({ windows: [january], journal, now: at("2027-01-03T12:00:00Z") }), "a chart");
+    const view = present(chart({ windows: [january], journal, now: at("2027-01-01T00:30:00Z") }), "a chart");
     expect(view.current.geometry.observed.map((point) => [new Date(point.at).toISOString(), point.usedPct])).toEqual([
-      ["2027-01-02T00:00:00.000Z", 2],
-      ["2027-01-03T11:00:00.000Z", 4],
+      ["2027-01-01T00:10:00.000Z", 2],
+      ["2027-01-01T00:20:00.000Z", 4],
     ]);
     expect(view.current.lone).toBeNull();
-    // A day in, January has one reading of its own: said as the only one,
-    // however many December left in the segment.
-    const early = present(chart({ windows: [january], journal: journal.slice(0, 4), now: at("2027-01-02T06:00:00Z") }), "a chart");
+    // Ten minutes in, January has one reading of its own: said as the only
+    // one, however many December left in the segment.
+    const early = present(chart({ windows: [january], journal: journal.slice(0, 652), now: at("2027-01-01T00:12:00Z") }), "a chart");
     expect(early.current.lone?.label).toBe("1 report so far");
   });
 

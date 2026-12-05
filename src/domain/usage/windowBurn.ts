@@ -62,7 +62,7 @@ export function windowBurn(
   now: number,
 ): BurnGeometry | null {
   if (windowExpired(window, now)) return null;
-  const segment = currentSegment(reports).filter(
+  const segment = currentSegment(reports, window).filter(
     (report) => report.reportedAt <= now,
   );
   if (segment.length < 2) return null;

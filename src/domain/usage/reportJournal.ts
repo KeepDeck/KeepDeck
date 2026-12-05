@@ -186,19 +186,30 @@ export function windowInstances(
 
 export function currentSegment(
   reports: readonly WindowReport[],
+  window: Pick<UsageWindow, "startsAt">,
 ): WindowReport[] {
-  const instances = windowInstances(reports);
-  const start = reports.length - (instances[instances.length - 1]?.length ?? 0);
+  // A window that states where it began owns no reading from before then,
+  // whatever instance the cut below filed it in: a poll sent before a reset
+  // and answered after it stamps the new window's first reading before the
+  // old reset, the cut misses the turnover, and the old window's readings
+  // ride in the new one's segment — a month's tail paced the next month.
+  // Only a STATED start: one derived from the length is no statement — a
+  // dormant codex window re-mints its reset with every poll, and cutting
+  // there would leave it a single reading.
+  const from = window.startsAt;
+  const own = from === undefined ? reports : reports.filter((report) => report.reportedAt >= from);
+  const instances = windowInstances(own);
+  const start = own.length - (instances[instances.length - 1]?.length ?? 0);
   // The trajectory begins at the first spend, not at the boundary. A window
   // that waits for first use journals a zero every heartbeat until then, and
   // hours of them dragged the pace an order of magnitude low (a run-out read
   // as "lasts") and flattened most of the burn axis. A segment with no spend
   // at all stays whole: that IS the idle answer. Interior zeros stay too —
   // they are real time at a real level.
-  const firstSpend = reports.findIndex(
+  const firstSpend = own.findIndex(
     (report, index) => index >= start && report.usedPct >= SIGNIFICANT_PCT,
   );
-  return reports.slice(firstSpend === -1 ? start : firstSpend);
+  return own.slice(firstSpend === -1 ? start : firstSpend);
 }
 
 /** Retention per key: about 1.5 window lengths (a full instance plus room

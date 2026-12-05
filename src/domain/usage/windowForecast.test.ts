@@ -88,8 +88,8 @@ describe("reportJournal", () => {
       report({ reportedAt: NOW - 30 * MIN, usedPct: 3, resetsAt: NOW + 260 * MIN }),
       report({ reportedAt: NOW - 20 * MIN, usedPct: 5, resetsAt: NOW + 260 * MIN }),
     ];
-    expect(currentSegment(reset)).toHaveLength(2);
-    expect(currentSegment(reset)[0].usedPct).toBe(3);
+    expect(currentSegment(reset, {})).toHaveLength(2);
+    expect(currentSegment(reset, {})[0].usedPct).toBe(3);
 
     // A forward reset jump alone is still a boundary — the counter need not
     // have fallen for the window to have turned over.
@@ -97,7 +97,7 @@ describe("reportJournal", () => {
       report({ reportedAt: NOW - 60 * MIN, resetsAt: NOW - 40 * MIN }),
       report({ reportedAt: NOW - 30 * MIN, resetsAt: NOW + 260 * MIN, usedPct: 11 }),
     ];
-    expect(currentSegment(jumped)).toHaveLength(1);
+    expect(currentSegment(jumped, {})).toHaveLength(1);
   });
 
   it("keeps a lone bad reading from passing as a window turnover", () => {
@@ -114,7 +114,7 @@ describe("reportJournal", () => {
       report({ reportedAt: NOW - 5 * MIN, usedPct: 8 }), // the outlier
       report({ reportedAt: NOW, usedPct: 19 }),
     ];
-    expect(currentSegment(spike)).toHaveLength(5);
+    expect(currentSegment(spike, {})).toHaveLength(5);
 
     // The whole point: the verdict flips with it. Reset is 155m out, and
     // the honest pace over this tail lands nowhere near the ceiling.
@@ -130,8 +130,8 @@ describe("reportJournal", () => {
       report({ reportedAt: NOW - 30 * MIN, usedPct: 3, resetsAt: null }),
       report({ reportedAt: NOW - 20 * MIN, usedPct: 5, resetsAt: null }),
     ];
-    expect(currentSegment(dropped)).toHaveLength(2);
-    expect(currentSegment(dropped)[0].usedPct).toBe(3);
+    expect(currentSegment(dropped, {})).toHaveLength(2);
+    expect(currentSegment(dropped, {})[0].usedPct).toBe(3);
   });
 
   it("cuts a dormant codex week once, not at every re-minted reset", () => {
@@ -151,7 +151,7 @@ describe("reportJournal", () => {
     ];
     // One boundary (the real expiry), and the trajectory starts at the first
     // spend — the four dormant zeros carry no pace.
-    expect(currentSegment(journal).map((row) => row.usedPct)).toEqual([1, 4]);
+    expect(currentSegment(journal, {}).map((row) => row.usedPct)).toEqual([1, 4]);
   });
 
   it("turns a window over only once its old reset has passed", () => {
@@ -159,10 +159,10 @@ describe("reportJournal", () => {
     const jumpAt = (reportedAt: number) =>
       report({ reportedAt, usedPct: 2, resetsAt: reportedAt + 300 * MIN });
     // Arriving exactly at the old reset carrying a new one IS a turnover.
-    expect(currentSegment([old, jumpAt(NOW)])).toHaveLength(1);
+    expect(currentSegment([old, jumpAt(NOW)], {})).toHaveLength(1);
     // One millisecond earlier the old window is still alive, and a live
     // window cannot move its end: the jump is not a boundary.
-    expect(currentSegment([old, jumpAt(NOW - 1)])).toHaveLength(2);
+    expect(currentSegment([old, jumpAt(NOW - 1)], {})).toHaveLength(2);
   });
 
   it("starts the trajectory at the first spend, and keeps an idle one whole", () => {
@@ -171,11 +171,35 @@ describe("reportJournal", () => {
         report({ reportedAt: NOW - (pcts.length - index) * 5 * MIN, usedPct }),
       );
     const pcts = (segment: WindowReport[]) => segment.map((row) => row.usedPct);
-    expect(pcts(currentSegment(rows([0, 0, 0, 1, 2])))).toEqual([1, 2]);
+    expect(pcts(currentSegment(rows([0, 0, 0, 1, 2]), {}))).toEqual([1, 2]);
     // Residue under the journal's significance is not spend.
-    expect(pcts(currentSegment(rows([0, 0.05, 1, 0, 2])))).toEqual([1, 0, 2]);
+    expect(pcts(currentSegment(rows([0, 0.05, 1, 0, 2]), {}))).toEqual([1, 0, 2]);
     // No spend at all: the idle answer needs the whole span.
-    expect(currentSegment(rows([0, 0, 0]))).toHaveLength(3);
+    expect(currentSegment(rows([0, 0, 0]), {})).toHaveLength(3);
+  });
+
+  it("keeps a window that states its start to its own readings, though the reset was not cut", () => {
+    // December polled every five minutes, then a poll sent at Dec 31,
+    // 23:59:59 answered with January's 0% and its Feb 1 reset — stamped
+    // while December's reset was still ahead, so the journal saw no
+    // turnover and filed the month's tail with January.
+    const at = (iso: string) => Date.parse(iso);
+    const december = Array.from({ length: 650 }, (_, index) =>
+      report({ agent: "codex", windowMinutes: 43_200, usedPct: 1, reportedAt: at("2026-12-31T23:55:00Z") - (649 - index) * 5 * MIN, resetsAt: at("2027-01-01T00:00:00Z") }),
+    );
+    const january = (iso: string, usedPct: number) =>
+      report({ agent: "codex", windowMinutes: 43_200, usedPct, reportedAt: at(iso), resetsAt: at("2027-02-01T00:00:00Z") });
+    const journal = [
+      ...december,
+      january("2026-12-31T23:59:59Z", 0),
+      january("2027-01-01T00:00:00Z", 2), // read at the start: the window's own
+      january("2027-01-01T00:20:00Z", 4),
+    ];
+    const month: UsageWindow = { usedPct: 4, resetsAt: at("2027-02-01T00:00:00Z"), startsAt: at("2027-01-01T00:00:00Z"), windowMinutes: 43_200 };
+    expect(currentSegment(journal, month).map((row) => row.usedPct)).toEqual([2, 4]);
+    // Twenty minutes are no evidence for a month: no verdict, where December's
+    // flat tail had read as "lasts", ~8% used at the reset.
+    expect(windowForecast(journal, month, at("2027-01-01T00:30:00Z")).kind).toBe("unknown");
   });
 
   it("scales the retention horizon with the window length", () => {
