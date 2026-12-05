@@ -5,14 +5,19 @@
 //! like the page, Fifo, two drawables — and a frame is split into acquire,
 //! draw and present, so only the thread that draws takes drawables and a
 //! drawable can be presented inside the caller's Core Animation transaction.
-
-use std::marker::PhantomData;
+//! A surface keeps its own handles to the painter's device and queue: taking,
+//! configuring and showing a drawable needs no painter, so whoever shares the
+//! painter behind a lock never holds it while a drawable is awaited.
 
 use super::{PaintError, Painter, PixelSize};
 
 /// A pane's surface on screen: a wgpu surface over the pane's layer.
 pub struct PaneSurface {
     surface: wgpu::Surface<'static>,
+    /// The painter's device and queue, which the surface is configured on and
+    /// presents through.
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     /// The last drawable came back suboptimal: the surface is configured again
     /// before the next.
@@ -30,6 +35,8 @@ impl PaneSurface {
         takes_the_painter_s_format(&surface.get_capabilities(&painter.gpu.adapter).formats)?;
         let mut pane_surface = PaneSurface {
             surface,
+            device: painter.gpu.device.clone(),
+            queue: painter.gpu.queue.clone(),
             config: wgpu::SurfaceConfiguration {
                 // Only drawn into: the layer is framebuffer-only.
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -47,34 +54,34 @@ impl PaneSurface {
             },
             stale: false,
         };
-        pane_surface.resize(painter, size);
+        pane_surface.resize(size);
         Ok(pane_surface)
     }
 
     /// The pane's new size; the surface is configured again. A side of zero
     /// is taken as one: a drawable has at least a pixel.
-    pub fn resize(&mut self, painter: &Painter, size: PixelSize) {
+    pub fn resize(&mut self, size: PixelSize) {
         self.config.width = size.width.max(1);
         self.config.height = size.height.max(1);
-        self.configure(painter);
+        self.configure();
     }
 
     /// The drawable for this frame, or why there is none. The surface stays
     /// borrowed until the drawable is presented or dropped, so it is never
     /// configured again under a drawable.
-    pub fn acquire(&mut self, painter: &Painter) -> Result<Acquired<'_>, PaintError> {
+    pub fn acquire(&mut self) -> Result<Acquired<'_>, PaintError> {
         if self.stale {
-            self.configure(painter);
+            self.configure();
         }
         let mut retried = false;
         loop {
             match next(self.surface.get_current_texture().into(), retried) {
                 Next::Draw { drawable, stale } => {
                     self.stale = stale;
-                    return Ok(Acquired::Ready(Drawable::new(drawable)));
+                    return Ok(Acquired::Ready(Drawable::new(drawable, &self.queue)));
                 }
                 Next::Retry => {
-                    self.configure(painter);
+                    self.configure();
                     retried = true;
                 }
                 Next::Occluded => return Ok(Acquired::Occluded),
@@ -84,8 +91,8 @@ impl PaneSurface {
         }
     }
 
-    fn configure(&mut self, painter: &Painter) {
-        self.surface.configure(&painter.gpu.device, &self.config);
+    fn configure(&mut self) {
+        self.surface.configure(&self.device, &self.config);
         self.stale = false;
     }
 }
@@ -174,22 +181,23 @@ pub enum Acquired<'s> {
 }
 
 /// A drawable of a pane's surface: draw into its view, then present it.
-/// Dropping it instead discards it.
+/// Dropping it instead discards it. It holds its surface borrowed, through the
+/// surface's queue it is presented on.
 pub struct Drawable<'s> {
     // Before the texture: a view never outlives what it views.
     view: wgpu::TextureView,
     texture: wgpu::SurfaceTexture,
-    surface: PhantomData<&'s mut PaneSurface>,
+    queue: &'s wgpu::Queue,
 }
 
-impl Drawable<'_> {
-    fn new(texture: wgpu::SurfaceTexture) -> Self {
+impl<'s> Drawable<'s> {
+    fn new(texture: wgpu::SurfaceTexture, queue: &'s wgpu::Queue) -> Self {
         Drawable {
             view: texture
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default()),
             texture,
-            surface: PhantomData,
+            queue,
         }
     }
 
@@ -199,10 +207,14 @@ impl Drawable<'_> {
     }
 
     /// Show it.
-    pub fn present(self, painter: &Painter) {
-        let Drawable { view, texture, .. } = self;
+    pub fn present(self) {
+        let Drawable {
+            view,
+            texture,
+            queue,
+        } = self;
         drop(view);
-        painter.gpu.queue.present(texture);
+        queue.present(texture);
     }
 }
 

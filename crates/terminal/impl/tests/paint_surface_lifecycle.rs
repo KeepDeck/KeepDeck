@@ -124,30 +124,27 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
             "tagged sRGB like the page"
         );
         assert_eq!(layer.drawableSize(), CGSize::new(256.0, 256.0));
-        surface.resize(
-            painter,
-            PixelSize {
-                width: 200,
-                height: 0,
-            },
-        );
+        surface.resize(PixelSize {
+            width: 200,
+            height: 0,
+        });
         assert_eq!(
             layer.drawableSize(),
             CGSize::new(200.0, 1.0),
             "a zero is one"
         );
-        surface.resize(painter, SIZE);
+        surface.resize(SIZE);
     }
     let mut pane = painter.pane(2.0, text_size());
     for _ in 0..FRAMES {
-        let Acquired::Ready(drawable) = surface.acquire(painter).expect("a drawable") else {
+        let Acquired::Ready(drawable) = surface.acquire().expect("a drawable") else {
             panic!("a layer of no window is neither hidden nor late");
         };
         assert_eq!(
             painter.draw(&mut pane, drawable.view(), frame),
             Painted::Whole
         );
-        drawable.present(painter);
+        drawable.present();
         painter.end_tick();
     }
     drop(surface);
