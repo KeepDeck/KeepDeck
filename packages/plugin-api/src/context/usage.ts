@@ -52,7 +52,8 @@ export interface UsageWindow {
   readAt?: number;
   /** The latest moment its provider can have read this window: when the
    * answer that carried it arrived, for a reading the host asked for; the
-   * reading's own time, for one a session reported. What tells a window that
+   * reading's own time, for one a session reported — even one the host
+   * admits by its receipt. What tells a window that
    * turned over from one corrected just before its reset. The host fills it,
    * over anything a plugin sets; a window cached before it was kept has
    * none, and its timing is not known. */

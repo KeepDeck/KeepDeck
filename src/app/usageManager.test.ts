@@ -254,6 +254,21 @@ describe("account activity gate", () => {
     });
   });
 
+  it("bounds an admitted claim's reading by the capture time it states, never by a file's mtime", () => {
+    const readBy = () => {
+      const account = week();
+      return account?.kind === "reported" ? account.windows[0]?.readBy : undefined;
+    };
+    usage.report("pane", line("s-a", 68, 1.0, 1_000), 1_000);
+    // Dated by receipt to be admitted; read by when it says it was taken.
+    usage.report("pane", line("s-a", 69, 1.2, 1_400, { sourceAt: 1_900 }), 2_000);
+    expect(week()).toMatchObject({ reportedAt: 2_000 });
+    expect(readBy()).toBe(1_900);
+    // An mtime says nothing of the reading: its receipt bounds it.
+    usage.report("pane", line("s-a", 70, 1.4, 1_800, { sourceMtimeMs: 5 }), 3_000);
+    expect(readBy()).toBe(3_000);
+  });
+
   it("claims nothing from a first sighting — after boot the store stays empty", () => {
     usage.report("pane-1", line("s-1", 40, 2.0, 5_000), 1_000);
     expect(week()).toBeUndefined();

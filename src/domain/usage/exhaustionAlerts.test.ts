@@ -255,6 +255,20 @@ describe("foldExhaustionAlerts", () => {
     expect(noticesOf(resetAt - 5_000, crossed(82))).toHaveLength(1);
   });
 
+  it("takes a reading stamped past its fold's clock as read now, as the journal does", () => {
+    const fired = foldExhaustionAlerts(NONE, accountsOf([FIVE_H]), seriesOf([FIVE_H], CRITICAL()), NOW);
+    const resetAt = FIVE_H_RESETS_AT;
+    const now = resetAt - 10_000;
+    // A cache written before the clock moved back: read, it says, 10 s after
+    // the reset — and corrected the reset on. As of now, the old window is
+    // still on: a correction, not a new instance to fire for.
+    const corrected: UsageWindow = { ...FIVE_H, resetsAt: resetAt + 300 * MIN, readBy: resetAt + 10_000 };
+    const burning = ramp(1, 88, (NOW - now) / MIN);
+    const next = foldExhaustionAlerts(fired.alerts, accountsOf([corrected], "claude", resetAt + 10_000), seriesOf([corrected], burning), now);
+    expect(next.notices).toHaveLength(0);
+    expect(next.alerts.get(keyOf([corrected]))).toEqual({ resetsAt: corrected.resetsAt, usedPct: 88 });
+  });
+
   it("survives retention pruning the series' head — no drumbeat", () => {
     const windows = [FIVE_H];
     const fired = foldExhaustionAlerts(

@@ -53,26 +53,35 @@ export function windowReadAt(
   return reading.readAt ?? account.reportedAt;
 }
 
-/** When a window of an account was read, and how long after that its
- * provider can still have looked ([`UsageWindow.readBy`]) — what the
- * instance rule knows of a live reading. No flight for a window whose
- * timing was never kept. */
+/** What the instance rule knows of a window as seen `now`: the earliest its
+ * provider can have looked, and how long after that it still can have
+ * ([`UsageWindow.readBy`]). THE one view of a reading's timing — the journal
+ * and the exhaustion alarm judge a turnover by the same one.
+ * - Nothing is read after `now`: a stamp the clock has not reached (a cache
+ *   written before the clock moved back) is taken as now.
+ * - Read by a moment before its stamp — a session's reading the host admits
+ *   by its receipt — it was read then.
+ * - No flight for a window whose timing was never kept. */
 export function windowObservation(
   account: { reportedAt: number },
   window: Pick<UsageWindow, "readAt" | "readBy">,
+  now: number,
 ): Pick<WindowReport, "reportedAt" | "flightMs"> {
-  const reportedAt = windowReadAt(account, window);
-  return window.readBy === undefined ? { reportedAt } : { reportedAt, flightMs: Math.max(0, window.readBy - reportedAt) };
+  const stamp = Math.min(windowReadAt(account, window), now);
+  if (window.readBy === undefined) return { reportedAt: stamp };
+  const readBy = Math.min(window.readBy, now);
+  const reportedAt = Math.min(stamp, readBy);
+  return { reportedAt, flightMs: readBy - reportedAt };
 }
 
 /** A report as the host takes it in: each window with the latest moment its
- * provider can have read it — the answer's arrival for a reading the host
- * asked for, the reading's own time for one a session reported. */
-export function observed(account: AccountUsage, arrivedAt = -Infinity): AccountUsage {
+ * provider can have read it — `readBy`, the answer's arrival for a reading
+ * the host asked for; otherwise the reading's own time. */
+export function observed(account: AccountUsage, readBy?: number): AccountUsage {
   if (account.kind !== "reported") return account;
   return {
     ...account,
-    windows: account.windows.map((window) => ({ ...window, readBy: Math.max(windowReadAt(account, window), arrivedAt) })),
+    windows: account.windows.map((window) => ({ ...window, readBy: readBy ?? windowReadAt(account, window) })),
   };
 }
 

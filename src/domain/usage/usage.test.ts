@@ -11,6 +11,7 @@ import {
   samePaneUsage,
   serializeUsageCache,
   windowExpired,
+  windowObservation,
   type AccountState,
   type AccountUsage,
   type PaneUsage,
@@ -640,6 +641,27 @@ describe("usage cache", () => {
     expect(restored && foldAccount(live, restored).account).toMatchObject({
       windows: [{ ...meter("codex/secondary", 5), readAt: 150 }, meter("codex/primary", 9)],
     });
+  });
+});
+
+describe("windowObservation", () => {
+  const account = { reportedAt: 1_000 };
+  const window = (over: Partial<UsageWindow> = {}): UsageWindow => ({ usedPct: 5, resetsAt: null, windowMinutes: 300, ...over });
+
+  it("is when a window was read and how long after that its provider can still have looked", () => {
+    // A poll sent at 1 000 and answered at 1 400; one a partial left alone.
+    expect(windowObservation(account, window({ readBy: 1_400 }), 5_000)).toEqual({ reportedAt: 1_000, flightMs: 400 });
+    expect(windowObservation(account, window({ readAt: 600, readBy: 700 }), 5_000)).toEqual({ reportedAt: 600, flightMs: 100 });
+    // A window whose timing was never kept has no flight.
+    expect(windowObservation(account, window(), 5_000)).toEqual({ reportedAt: 1_000 });
+    // Read by a moment before its stamp — admitted by receipt — read then.
+    expect(windowObservation(account, window({ readBy: 800 }), 5_000)).toEqual({ reportedAt: 800, flightMs: 0 });
+  });
+
+  it("reads nothing after now: a stamp the clock has not reached is taken as now", () => {
+    expect(windowObservation({ reportedAt: 6_000 }, window({ readBy: 6_500 }), 5_000)).toEqual({ reportedAt: 5_000, flightMs: 0 });
+    expect(windowObservation(account, window({ readBy: 9_000 }), 5_000)).toEqual({ reportedAt: 1_000, flightMs: 4_000 });
+    expect(windowObservation({ reportedAt: 6_000 }, window(), 5_000)).toEqual({ reportedAt: 5_000 });
   });
 });
 

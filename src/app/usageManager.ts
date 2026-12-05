@@ -157,9 +157,9 @@ export function createUsageManager(): UsageManager {
       const normalize = normalizers.get(provider);
       if (!normalize) return null;
       const catchUp = payload.catchUp === true;
-      const sourceAt =
-        usageSourceTimestamp(payload.sourceAt, at) ??
-        usageSourceTimestamp(payload.sourceMtimeMs, at);
+      // When the report says it was taken; a file's mtime only stands in.
+      const takenAt = usageSourceTimestamp(payload.sourceAt, at);
+      const sourceAt = takenAt ?? usageSourceTimestamp(payload.sourceMtimeMs, at);
       const result = normalize(payload, sourceAt ?? (catchUp ? 0 : at));
       if (!result) return null;
 
@@ -177,7 +177,10 @@ export function createUsageManager(): UsageManager {
           account.kind === "reported"
             ? { ...account, sourcePaneId: paneId }
             : account;
-        if (foldIn(provider, reportState(observed(claimed)))) changed = true;
+        // Read by its own time — or, where a gate admits it by receipt,
+        // distrusting a file's mtime, by a capture time it states.
+        const readBy = Math.min(claimed.reportedAt, takenAt ?? Infinity);
+        if (foldIn(provider, reportState(observed(claimed, readBy)))) changed = true;
       }
       if (result.pane) {
         const current = panes.get(paneId);

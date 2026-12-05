@@ -273,6 +273,18 @@ describe("windowReportJournal", () => {
     ]);
   });
 
+  it("journals a reading stamped past the clock as read now — never a key the replay guard then locks", async () => {
+    const { journal, ipc, usage } = build();
+    journal.start();
+    await settle();
+    // A cache written before the clock moved back half a minute.
+    const ahead = { usedPct: 41, resetsAt: NOW + 155 * MIN, windowMinutes: 300, readBy: NOW + 30_000 };
+    usage.set(new Map([["claude", account([ahead], NOW + 30_000)]]));
+    await settle();
+    const [record] = ipc.appendUsageReports.mock.calls.flatMap(([lines]) => lines).map((line) => decodeWindowReport(line));
+    expect(record).toMatchObject({ reportedAt: NOW, flightMs: 0 });
+  });
+
   it("refuses dead-on-arrival records at the door — no write loop", async () => {
     const { journal, ipc, usage } = build();
     journal.start();

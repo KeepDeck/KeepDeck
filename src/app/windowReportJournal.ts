@@ -76,18 +76,19 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
       if (account.kind !== "reported") continue;
       // Every window with its key, in the account's order.
       for (const [window, entry] of accountWindowKeys(agent, account.windows)) {
-        const { reportedAt, flightMs } = windowObservation(account, window);
+        const { reportedAt, flightMs } = windowObservation(account, window, at);
         const next: WindowReport = {
           agent,
           windowMinutes: window.windowMinutes ?? null,
           ...(window.scope !== undefined ? { scope: window.scope } : {}),
           usedPct: Math.min(100, Math.max(0, window.usedPct)),
           // A future-stamped report would poison the key forever (the
-          // replay guard rejects everything after it) — clamp to now. A
-          // window a partial report left alone is as old as its reading:
+          // replay guard rejects everything after it) — the observation
+          // takes it as now. A window a partial report left alone is as old
+          // as its reading:
           // re-stamped with the account, it would journal a stale figure
           // as a fresh one, and its heartbeats would fake a flat pace.
-          reportedAt: Math.min(reportedAt, at),
+          reportedAt,
           // How long after that the provider can still have looked — what
           // tells a turnover from a correction made just before the reset.
           ...(flightMs !== undefined ? { flightMs } : {}),

@@ -10,6 +10,7 @@ import {
   pruneReports,
   shouldRecord,
   SEGMENT_DROP_PCT,
+  SIGNIFICANT_PCT,
   storedReportKey,
   windowInstances,
   windowReportKey,
@@ -675,6 +676,24 @@ describe("instanceChanged", () => {
     expect(next(NOW - 5_000, 40 - SEGMENT_DROP_PCT - 0.1, 7_000)).toBe(true);
     // An end that moved within jitter is the same window, refill or not.
     expect(next(NOW - 5_000, 1, 7_000, NOW + 30_000)).toBe(false);
+  });
+
+  it("takes an empty reading whose flight crossed the reset for the next window", () => {
+    const idle = { usedPct: 0, resetsAt: NOW };
+    const crossing = (usedPct: number) =>
+      instanceChanged(idle, { reportedAt: NOW - 5_000, flightMs: 7_000, usedPct, resetsAt: NOW + 300 * MIN }, SEGMENT_DROP_PCT);
+    expect(crossing(0)).toBe(true);
+    expect(crossing(SIGNIFICANT_PCT)).toBe(false);
+    // A provider that zeroed its window before moving its reset: the next
+    // window's spend is paced on its own, not against the old one's 40%.
+    const journal = [
+      report({ reportedAt: NOW - 30 * MIN, usedPct: 40, resetsAt: NOW }),
+      report({ reportedAt: NOW - 2 * MIN, usedPct: 0, resetsAt: NOW }),
+      report({ reportedAt: NOW - 5_000, flightMs: 7_000, usedPct: 0, resetsAt: NOW + 300 * MIN }),
+      report({ reportedAt: NOW + 10 * MIN, usedPct: 5, resetsAt: NOW + 300 * MIN }),
+      report({ reportedAt: NOW + 20 * MIN, usedPct: 10, resetsAt: NOW + 300 * MIN }),
+    ];
+    expect(currentSegment(journal, {}).map((row) => row.usedPct)).toEqual([5, 10]);
   });
 
   it("gives a record from before flight was measured the old minute", () => {

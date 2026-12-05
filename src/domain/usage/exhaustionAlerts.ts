@@ -82,7 +82,7 @@ export function foldExhaustionAlerts(
         // As of when its provider looked, as the journal judges it — never
         // this fold's clock: a late fold over a reading taken before the
         // reset would take a correction for a turnover.
-        instanceChanged(fired, { ...window, ...windowObservation(account, window) }, REFILL_DROP_PCT);
+        instanceChanged(fired, { ...window, ...windowObservation(account, window, now) }, REFILL_DROP_PCT);
       const forecast = row.forecast;
       if (
         forecast.kind === "out" &&
