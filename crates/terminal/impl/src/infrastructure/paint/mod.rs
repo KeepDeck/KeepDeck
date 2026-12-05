@@ -27,13 +27,14 @@ use cosmic_text::{FontSystem, Style, SwashCache, Weight};
 use futures_executor::block_on;
 
 pub use pane::Pane;
+pub(crate) use populate::rgba;
 pub use surface::{Acquired, Drawable, PaneSurface};
 
 use self::atlas::GlyphAtlas;
 use self::instances::{GlyphInstance, RectInstance, Uniforms};
 use self::pane::CellLayout;
 use self::pipeline::{create_atlas_bind_group_layout, create_uniform_bind_group_layout, instanced};
-use self::populate::{populate, rgba, Raster, Typesetter};
+use self::populate::{populate, Raster, Typesetter};
 use self::text::{FaceInfo, TextShapeCache};
 use crate::domain::frame::Frame;
 use crate::domain::metrics::CellMetrics;
@@ -427,4 +428,4 @@ fn draw_range(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

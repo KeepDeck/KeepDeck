@@ -1,0 +1,372 @@
+//! The terminal's display on macOS: each shown view is a CAMetalLayer in a
+//! host view directly below the transparent webview, seen through the hole
+//! the page leaves for it. The main thread owns the layers and places them;
+//! a newly shown pane's first frame is drawn on the main thread, into its
+//! new, still hidden layer; from then on the render thread draws it, on the
+//! display's ticks, whenever its Frame changes.
+//!
+//! The glue builds a [`Display`] per window on the main thread from the
+//! webview it gets from Tauri, and routes the page's doors to it. Everything
+//! it reports is a code ([`Fact`]).
+
+mod host;
+mod place;
+mod render;
+mod supervisor;
+mod ticker;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, Message};
+use objc2_app_kit::{NSView, NSWindow};
+
+use self::host::{make_transparent, Host, PaneLayers};
+use self::place::{fallback_origin, rects, Placement};
+use self::supervisor::{occluded, Flags, Supervisor};
+use self::ticker::{Beat, Ticker};
+use crate::domain::frame::Frame;
+use crate::domain::layout::{Layout, Placed, ViewId};
+use crate::infrastructure::macos::fonts::sf_mono;
+use crate::infrastructure::paint::{Acquired, PaintError, Painted, Painter, TextSize};
+pub use crate::infrastructure::render_loop::GpuFact;
+use crate::infrastructure::render_loop::{lock, Adopted, Input, Painting, RenderLoop, Shared};
+
+/// What the display reports, as codes.
+#[derive(Debug)]
+pub enum Fact {
+    /// Whether the page lets the terminals show through: once, at attach,
+    /// before anything else.
+    Transparency(Transparency),
+    Gpu(GpuFact),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transparency {
+    On,
+    Off(Opaque),
+}
+
+/// Why the page stays opaque.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opaque {
+    /// The webview has no `drawsBackground` to turn off.
+    NoKey,
+    /// It was turned off, and the webview is opaque all the same.
+    StillOpaque,
+}
+
+/// Why a display could not be attached.
+#[derive(Debug)]
+pub enum AttachError {
+    /// The webview is in no window.
+    NoWindow,
+    /// The webview is in no view.
+    NoSuperview,
+    /// The system gave no display link.
+    NoDisplayLink,
+    /// No painter could be built.
+    Paint(PaintError),
+}
+
+/// Where facts go: any thread may report one.
+type Facts = Arc<dyn Fn(Fact) + Send + Sync>;
+
+/// One window's terminal display. It lives on the main thread, where it was
+/// attached; dropping it stops it and takes its view away.
+pub struct Display {
+    stage: Rc<RefCell<Stage>>,
+    supervisor: Option<Supervisor>,
+    input: Sender<Input>,
+    render: Option<JoinHandle<()>>,
+}
+
+/// What the main thread owns: the window's views and layers, and what is
+/// placed where.
+struct Stage {
+    webview: Retained<NSView>,
+    window: Retained<NSWindow>,
+    host: Host,
+    /// The shown panes' layers.
+    panes: BTreeMap<ViewId, PaneLayers>,
+    /// The layout the panes show, and where it was placed.
+    placed: Option<(Layout, Placement)>,
+    /// The window's backing scale: read at attach, and again only when the
+    /// window says it changed.
+    scale: f64,
+    text: TextSize,
+    shared: Arc<Shared>,
+    input: Sender<Input>,
+    facts: Facts,
+    ticker: Ticker,
+    /// What the supervisor could not hand over while the stage was busy.
+    flags: Rc<Flags>,
+}
+
+impl Display {
+    /// Puts a layer-hosting view directly below `webview` in its superview,
+    /// makes the page transparent, builds the painter (SF Mono) and starts
+    /// the render thread, the display link and the supervisor. The window is
+    /// the webview's, and the host's parent is the webview's superview, found
+    /// by position, never by class. `facts` gets every code,
+    /// `Fact::Transparency` first. A display that cannot attach leaves the
+    /// window as it was.
+    pub fn attach(
+        mtm: MainThreadMarker,
+        webview: &NSView,
+        text: TextSize,
+        facts: impl Fn(Fact) + Send + Sync + 'static,
+    ) -> Result<Display, AttachError> {
+        let window = webview.window().ok_or(AttachError::NoWindow)?;
+        // SAFETY: read on the main thread, where the view tree changes.
+        let parent = unsafe { webview.superview() }.ok_or(AttachError::NoSuperview)?;
+        let (input, inputs) = mpsc::channel();
+        let faults = input.clone();
+        let painter = Painter::new(sf_mono(), move |fault| {
+            let _ = faults.send(Input::Fault(fault));
+        })
+        .map_err(AttachError::Paint)?;
+
+        let host = Host::new(mtm, webview, &parent);
+        let beat = Arc::new(Beat::new(input.clone()));
+        let ticker =
+            Ticker::new(host.view(), Arc::clone(&beat)).ok_or(AttachError::NoDisplayLink)?;
+        let facts: Facts = Arc::new(facts);
+        facts(Fact::Transparency(make_transparent(webview)));
+        let shared = Arc::new(Shared::new(painter));
+        let _ = input.send(Input::Occluded(occluded(&window)));
+        let render = render::spawn(
+            RenderLoop::new(Arc::clone(&shared), sf_mono(), input.clone()),
+            inputs,
+            beat,
+            ticker.ticks(),
+            Arc::clone(&facts),
+        );
+        let flags = Rc::new(Flags::default());
+        let stage = Rc::new(RefCell::new(Stage {
+            webview: webview.retain(),
+            scale: window.backingScaleFactor(),
+            window: window.clone(),
+            host,
+            panes: BTreeMap::new(),
+            placed: None,
+            text,
+            shared,
+            input: input.clone(),
+            facts,
+            ticker,
+            flags: Rc::clone(&flags),
+        }));
+        let supervisor = Supervisor::start(&window, Rc::downgrade(&stage), flags, input.clone());
+        Ok(Display {
+            stage,
+            supervisor: Some(supervisor),
+            input,
+            render: Some(render),
+        })
+    }
+
+    /// The page's layout: every listed view shown at its hole, every other
+    /// one hidden. A newly listed view with a Frame gets its layers and its
+    /// first frame here.
+    pub fn layout(&self, layout: Layout) {
+        let mut stage = self.stage.borrow_mut();
+        stage.take_flags();
+        let placement = stage.placement_now();
+        stage.place(layout, placement);
+    }
+
+    /// Show `frame` in `view`: it becomes the view's latest, the render
+    /// thread draws it on its next tick, and a view the placed layout lists
+    /// shows now if it had no Frame yet.
+    pub fn submit(&self, view: ViewId, frame: Frame) {
+        let mut stage = self.stage.borrow_mut();
+        stage.take_flags();
+        let frame = Arc::new(frame);
+        if let Some(pane) = stage.panes.get_mut(&view) {
+            pane.paint_background(frame.background);
+        }
+        lock(&stage.shared.latest).insert(view, frame);
+        if !stage.panes.contains_key(&view) {
+            if let Some((layout, placement)) = stage.placed.clone() {
+                if layout.shown.iter().any(|placed| placed.view == view) {
+                    stage.place(layout, placement);
+                }
+            }
+        }
+        let _ = stage.input.send(Input::Submitted);
+    }
+
+    /// `view` is gone: its Frame is forgotten and, if shown, its pane goes
+    /// now.
+    pub fn close(&self, view: ViewId) {
+        let mut stage = self.stage.borrow_mut();
+        lock(&stage.shared.latest).remove(&view);
+        stage.release(view);
+    }
+}
+
+impl Drop for Display {
+    /// The observers are removed, the render thread stops (every surface let
+    /// go in its transaction) and is joined; then the stage goes, and with it
+    /// the display link and the host view with every layer on it.
+    fn drop(&mut self) {
+        self.supervisor.take();
+        let _ = self.input.send(Input::Stop);
+        if let Some(render) = self.render.take() {
+            let _ = render.join();
+        }
+    }
+}
+
+impl Stage {
+    /// What the supervisor raised while the stage was busy: a new screen
+    /// for the display link; a new backing scale, at which the placed layout
+    /// is placed again.
+    fn take_flags(&mut self) {
+        if self.flags.screen.take() {
+            self.ticker.follow(self.window.screen());
+        }
+        if self.flags.scale.take() {
+            self.scale = self.window.backingScaleFactor();
+            if let Some((layout, _)) = self.placed.clone() {
+                let placement = self.placement_now();
+                self.place(layout, placement);
+            }
+        }
+    }
+
+    /// Where CSS (0,0) is now, from the webview's place in the window.
+    fn placement_now(&self) -> Placement {
+        let (top_left, webview_top) = self.host.webview_top(&self.webview);
+        let layout_rect = self.window.contentLayoutRect();
+        let origin = fallback_origin(
+            top_left,
+            webview_top,
+            layout_rect.origin.y + layout_rect.size.height,
+        );
+        Placement::new(origin, self.scale)
+    }
+
+    /// The panes become exactly `layout`'s, placed by `placement`: an
+    /// unlisted pane goes, a listed view with a Frame and no pane gets one,
+    /// and every listed pane takes its rects and shows. Panes made at
+    /// another scale take this one.
+    fn place(&mut self, layout: Layout, placement: Placement) {
+        let mut listed: BTreeMap<ViewId, &Placed> = BTreeMap::new();
+        for placed in &layout.shown {
+            listed.entry(placed.view).or_insert(placed);
+        }
+        let gone: Vec<ViewId> = self
+            .panes
+            .keys()
+            .filter(|view| !listed.contains_key(view))
+            .copied()
+            .collect();
+        for view in gone {
+            self.release(view);
+        }
+        let mut rescaled = false;
+        for pane in self.panes.values_mut() {
+            rescaled |= pane.rescale(placement.scale);
+        }
+        if rescaled {
+            let _ = self.input.send(Input::Rescale(placement.scale as f32));
+        }
+        for (&view, placed) in &listed {
+            if !self.panes.contains_key(&view) {
+                let frame = lock(&self.shared.latest).get(&view).cloned();
+                if let Some(frame) = frame {
+                    let pane = self.prepare(view, frame);
+                    self.panes.insert(view, pane);
+                }
+            }
+            if let Some(pane) = self.panes.get(&view) {
+                pane.place(rects(placed, placement));
+            }
+        }
+        drop(listed);
+        self.placed = Some((layout, placement));
+    }
+
+    /// A pane for `view` showing `frame`: its layers, hidden, and — while
+    /// there is a painter — its surface and its first frame, drawn and
+    /// presented here, before the commit that shows it; then the render
+    /// thread takes it over.
+    fn prepare(&self, view: ViewId, frame: Arc<Frame>) -> PaneLayers {
+        let layers = self.host.new_pane(frame.background, self.scale);
+        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+            Retained::as_ptr(&layers.metal) as *mut c_void
+        );
+        let (generation, made) = {
+            let painting = lock(&self.shared.painting);
+            let Some(painter) = painting.painter.as_ref() else {
+                return layers;
+            };
+            let pane = painter.pane(self.scale as f32, self.text);
+            // SAFETY: `target` is the pane's live CAMetalLayer.
+            let surface = unsafe { painter.surface(target, pane.size_for(&frame)) };
+            (painting.generation, surface.map(|surface| (surface, pane)))
+        };
+        let (mut surface, mut pane) = match made {
+            Ok(made) => made,
+            Err(error) => {
+                (self.facts)(Fact::Gpu(GpuFact::Surface(view, error)));
+                return layers;
+            }
+        };
+        let shown = match surface.acquire() {
+            Ok(Acquired::Ready(drawable)) => {
+                let painted = {
+                    let mut painting = lock(&self.shared.painting);
+                    let Painting {
+                        generation: now,
+                        painter,
+                    } = &mut *painting;
+                    match painter.as_mut() {
+                        Some(painter) if *now == generation => {
+                            Some(painter.draw(&mut pane, drawable.view(), &frame))
+                        }
+                        _ => None,
+                    }
+                };
+                match painted {
+                    Some(painted) => {
+                        drawable.present();
+                        (painted == Painted::Whole).then_some(frame)
+                    }
+                    // A painter rebuilt since the pane was made: the render
+                    // loop drops this pane, and it is prepared again.
+                    None => None,
+                }
+            }
+            Ok(Acquired::Occluded | Acquired::TimedOut) => None,
+            Err(error) => {
+                (self.facts)(Fact::Gpu(GpuFact::Surface(view, error)));
+                return layers;
+            }
+        };
+        let _ = self.input.send(Input::Adopt(Box::new(Adopted {
+            view,
+            generation,
+            surface,
+            pane,
+            shown,
+        })));
+        layers
+    }
+
+    /// `view`'s pane goes from the stage in this turn's transaction, and the
+    /// render thread lets its surface go.
+    fn release(&mut self, view: ViewId) {
+        if self.panes.remove(&view).is_some() {
+            let _ = self.input.send(Input::Release(view));
+        }
+    }
+}

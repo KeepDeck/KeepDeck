@@ -108,8 +108,9 @@ pub(super) fn populate(
     over(frame, cell, &mut drawn.rects);
 }
 
-/// A colour as the shaders take it: straight alpha, each channel in 0..=1.
-pub(super) fn rgba(color: Rgba) -> [f32; 4] {
+/// A colour as the shaders and Core Graphics take it: straight alpha, each
+/// channel in 0..=1.
+pub(crate) fn rgba(color: Rgba) -> [f32; 4] {
     [color.r, color.g, color.b, color.a].map(|channel| f32::from(channel) / 255.0)
 }
 

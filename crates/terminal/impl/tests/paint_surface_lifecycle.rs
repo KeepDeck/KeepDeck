@@ -5,8 +5,9 @@
 
 #![cfg(target_os = "macos")]
 
+mod support;
+
 use std::ffi::c_void;
-use std::mem::MaybeUninit;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -23,6 +24,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
+use support::phys_footprint;
 
 const CYCLES: u32 = 150;
 const WARM_UP: u32 = 10;
@@ -202,21 +204,4 @@ fn three_glyphs() -> Frame {
         highlights: Vec::new(),
         background,
     }
-}
-
-/// The process's physical footprint, as Activity Monitor's Memory column
-/// counts it.
-fn phys_footprint() -> u64 {
-    let mut info = MaybeUninit::<libc::rusage_info_v2>::zeroed();
-    // SAFETY: RUSAGE_INFO_V2 writes a rusage_info_v2 into the buffer.
-    let status = unsafe {
-        libc::proc_pid_rusage(
-            libc::getpid(),
-            libc::RUSAGE_INFO_V2,
-            info.as_mut_ptr().cast(),
-        )
-    };
-    assert_eq!(status, 0, "proc_pid_rusage");
-    // SAFETY: written above.
-    unsafe { info.assume_init() }.ri_phys_footprint
 }

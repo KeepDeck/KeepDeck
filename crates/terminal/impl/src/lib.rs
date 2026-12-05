@@ -10,7 +10,9 @@
 //!
 //! [`infrastructure`] draws it: [`infrastructure::paint`] puts a Frame into a
 //! texture on the GPU, and on macOS [`infrastructure::macos`] says where its
-//! face is.
+//! face is and shows each pane in a layer below the page
+//! ([`infrastructure::macos::display`]), drawn again whenever its Frame
+//! changes.
 //!
 //! The domain is pure: no IO, clock, threads or GPU, and a test that reads its
 //! source holds it to that. The feature knows no Tauri.

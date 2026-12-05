@@ -2,11 +2,13 @@
 name = "keepdeck-terminal"
 version = "0.1.0"
 edition = "2021"
-description = "The terminal: what a pane shows, as a pure domain (the Frame and the rules that build it from the VT screen), and the GPU painter that draws it, as its infrastructure."
+description = "The terminal: what a pane shows, as a pure domain (the Frame and the rules that build it from the VT screen), and the GPU painter that draws it and the display that shows it below the page, as its infrastructure."
 
 [dependencies]
 # The VT screen the domain builds a Frame from.
 keepdeck-vt = { path = "../../keepdeck-vt" }
+# The page's layout of the terminal views, read as the domain's own data.
+serde = { version = "1", features = ["derive"] }
 # The infrastructure only — the domain names none of these, and a test holds it
 # to that: the painter's GPU (Metal through wgpu, only the backend and shader
 # language it uses), its text shaping and rasterising, its instance bytes, and
@@ -16,18 +18,36 @@ cosmic-text = "0.14"
 bytemuck = { version = "1", features = ["derive"] }
 futures-executor = "0.3"
 
+# The display on macOS: the host view below the page, its layers, the display
+# link and the window's notifications. The objc2 family at the 0.3 line
+# already in the lock through wgpu, tao and wry: one version of each, only
+# the parts the display calls. objc2-core-video is CVDisplayLink, the only
+# display link on macOS 11 to 13.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSNull", "NSObjCRuntime", "NSOperation", "NSRunLoop", "NSString", "NSThread", "NSValue"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSApplication", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "CFCGTypes", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace", "CGDirectDisplay"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CVBase", "CVDisplayLink", "CVReturn"] }
+
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
+# The page's layout as the page writes it.
+serde_json = "1"
 
-# A real CAMetalLayer for the surface's life-cycle test, the format and colour
-# space it is configured with, and the process's physical footprint. objc2 and
-# libc as src-tauri declares them; the objc2 framework crates at the 0.3 line
-# already in the lock through wgpu: one version of each.
+# The format a pane's layer is configured with, and the process's physical
+# footprint, for the surface's and the display's life-cycle tests (which use
+# the display's own objc2 dependencies too). libc as src-tauri declares it.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2 = "0.6"
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATransaction", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLPixelFormat"] }
 libc = "0.2"
+
+# The display's tests run without Tauri, as Rust test binaries of their own:
+# they open a small window on the main thread and pump its run loop.
+[[test]]
+name = "display_lifecycle"
+harness = false

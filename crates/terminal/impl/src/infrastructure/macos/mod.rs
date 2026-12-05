@@ -2,4 +2,5 @@
 
 #![cfg(target_os = "macos")]
 
+pub mod display;
 pub mod fonts;

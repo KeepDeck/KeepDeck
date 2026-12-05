@@ -5,5 +5,6 @@
 //! to that.
 
 pub mod frame;
+pub mod layout;
 pub mod metrics;
 pub mod theme;

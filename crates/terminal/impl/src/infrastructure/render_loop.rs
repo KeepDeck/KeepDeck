@@ -1,0 +1,324 @@
+//! The render loop: on each tick of the display, it draws every shown pane
+//! whose latest Frame differs from the one it shows, and it sleeps when none
+//! does. It is the only taker of the drawables of the panes it was handed.
+//! It knows wgpu and Frames, no platform: whatever runs it gives it its
+//! inputs on one thread and carries out its outputs — starting and stopping
+//! the ticks, waking the thread that prepares panes, reporting facts.
+//!
+//! Its rules are mechanism, decided between a tick and its present on the
+//! thread that runs it: what is dirty (a Frame unequal to the one shown, or
+//! none shown yet), when to sleep, that nothing is drawn while the window is
+//! hidden or the machine asleep, and that a lost device means a new painter
+//! and every pane dropped.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::domain::frame::Frame;
+use crate::domain::layout::ViewId;
+use crate::infrastructure::paint::{
+    Acquired, Face, GpuFault, PaintError, Painted, Painter, Pane, PaneSurface,
+};
+
+/// What the render loop and whoever prepares panes share.
+pub(crate) struct Shared {
+    pub painting: Mutex<Painting>,
+    /// What each view should show: the one table of Frames.
+    pub latest: Mutex<BTreeMap<ViewId, Arc<Frame>>>,
+    /// `painting.generation`, read without the lock by whoever prepares
+    /// panes, every turn.
+    pub generation: AtomicU64,
+}
+
+/// The painter, and which one it is. Held only around the painter's own
+/// calls — never while a drawable is awaited or shown, never while a painter
+/// is built.
+pub(crate) struct Painting {
+    /// How many painters were built after the first: a pane made with an
+    /// older one is not drawn.
+    pub generation: u64,
+    /// None after a rebuild that failed: nothing is prepared or drawn any
+    /// more.
+    pub painter: Option<Painter>,
+}
+
+impl Shared {
+    pub(crate) fn new(painter: Painter) -> Shared {
+        Shared {
+            painting: Mutex::new(Painting {
+                generation: 0,
+                painter: Some(painter),
+            }),
+            latest: Mutex::default(),
+            generation: AtomicU64::new(0),
+        }
+    }
+}
+
+/// `mutex` locked; a thread that panicked holding it left its value as it
+/// was, and the next taker goes on with it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the render loop is told, in order.
+pub(crate) enum Input {
+    /// The display refreshed.
+    Tick,
+    /// A view's entry in [`Shared::latest`] changed.
+    Submitted,
+    /// A shown pane, from now on drawn here.
+    Adopt(Box<Adopted>),
+    /// The pane is no longer shown: its surface and its drawables go.
+    Release(ViewId),
+    Occluded(bool),
+    Asleep(bool),
+    /// The window's backing scale changed: every pane's cell is measured
+    /// again and every pane drawn again.
+    Rescale(f32),
+    /// What the GPU reported, from the painter's sink.
+    Fault(GpuFault),
+    /// The display is closing.
+    Stop,
+}
+
+/// A pane handed over to be drawn: its first frame was drawn where it was
+/// made.
+pub(crate) struct Adopted {
+    pub view: ViewId,
+    /// The painter generation the surface and pane were made with.
+    pub generation: u64,
+    pub surface: PaneSurface,
+    pub pane: Pane,
+    /// The Frame its first draw showed; None when that draw left glyphs out
+    /// or got no drawable: it is drawn on the next tick.
+    pub shown: Option<Arc<Frame>>,
+}
+
+/// What the render loop asks of whoever runs it.
+#[derive(Debug)]
+pub(crate) enum Output {
+    /// Tick, or stop ticking.
+    Ticks(bool),
+    /// A new painter (or none, if it failed): every placed pane is to be
+    /// prepared again.
+    Rebuilt,
+    /// A fact to report.
+    Fact(GpuFact),
+}
+
+/// What the GPU did to the display, as codes.
+#[derive(Debug)]
+pub enum GpuFact {
+    /// As wgpu reported it.
+    Fault(GpuFault),
+    /// A new painter after a lost device; every placed pane is shown again.
+    Rebuilt,
+    /// No painter could be built after a lost device: final for this
+    /// display, whose panes show their background only.
+    RebuildFailed(PaintError),
+    /// A pane's surface failed (lost, outdated, invalid): it is not drawn
+    /// until it is shown again.
+    Surface(ViewId, PaintError),
+}
+
+/// A pane the loop draws.
+struct Driven {
+    surface: PaneSurface,
+    pane: Pane,
+    /// The Frame its last draw showed whole; None: draw it again.
+    shown: Option<Arc<Frame>>,
+}
+
+pub(crate) struct RenderLoop {
+    shared: Arc<Shared>,
+    /// What a new painter is built of after a lost device.
+    face: Face,
+    /// Where a new painter's faults go.
+    input: Sender<Input>,
+    panes: BTreeMap<ViewId, Driven>,
+    occluded: bool,
+    asleep: bool,
+    /// A rebuild failed: there is no painter, and nothing is drawn any more.
+    painterless: bool,
+    /// What was last asked of the ticks.
+    ticking: bool,
+}
+
+impl RenderLoop {
+    /// `face` and `input` are what a rebuild needs: a new painter of `face`
+    /// whose faults are sent into `input`.
+    pub(crate) fn new(shared: Arc<Shared>, face: Face, input: Sender<Input>) -> RenderLoop {
+        RenderLoop {
+            shared,
+            face,
+            input,
+            panes: BTreeMap::new(),
+            occluded: false,
+            asleep: false,
+            painterless: false,
+            ticking: false,
+        }
+    }
+
+    /// Carry out `input`; what to do about it.
+    pub(crate) fn handle(&mut self, input: Input) -> Vec<Output> {
+        let mut outputs = Vec::new();
+        match input {
+            Input::Tick => self.tick(&mut outputs),
+            Input::Submitted | Input::Stop => {}
+            Input::Adopt(adopted) => self.adopt(adopted),
+            Input::Release(view) => {
+                self.panes.remove(&view);
+            }
+            Input::Occluded(occluded) => self.occluded = occluded,
+            Input::Asleep(asleep) => self.asleep = asleep,
+            Input::Rescale(scale) => self.rescale(scale),
+            Input::Fault(fault) => self.fault(fault, &mut outputs),
+        }
+        let wanted = self.drawing() && self.panes.keys().any(|&view| self.dirty(view));
+        if wanted != self.ticking {
+            self.ticking = wanted;
+            outputs.push(Output::Ticks(wanted));
+        }
+        outputs
+    }
+
+    /// Whether anything may be drawn: the window shows, the machine is awake
+    /// and there is a painter.
+    fn drawing(&self) -> bool {
+        !self.occluded && !self.asleep && !self.painterless
+    }
+
+    /// Whether `view`'s latest Frame is not what it shows. Frames are
+    /// compared by value: a Frame equal to the one shown is not drawn again,
+    /// however it was made.
+    fn dirty(&self, view: ViewId) -> bool {
+        let Some(driven) = self.panes.get(&view) else {
+            return false;
+        };
+        let latest = lock(&self.shared.latest).get(&view).cloned();
+        match (latest, &driven.shown) {
+            (Some(latest), Some(shown)) => latest != *shown,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    fn adopt(&mut self, adopted: Box<Adopted>) {
+        if adopted.generation != lock(&self.shared.painting).generation {
+            // Made with a painter that is gone: dropped, and prepared again
+            // with the new one.
+            return;
+        }
+        let Adopted {
+            view,
+            surface,
+            pane,
+            shown,
+            ..
+        } = *adopted;
+        self.panes.insert(
+            view,
+            Driven {
+                surface,
+                pane,
+                shown,
+            },
+        );
+    }
+
+    fn tick(&mut self, outputs: &mut Vec<Output>) {
+        if !self.drawing() {
+            return;
+        }
+        let views: Vec<ViewId> = self
+            .panes
+            .keys()
+            .copied()
+            .filter(|&view| self.dirty(view))
+            .collect();
+        for view in views {
+            let Some(frame) = lock(&self.shared.latest).get(&view).cloned() else {
+                continue;
+            };
+            if let Err(error) = self.draw(view, frame) {
+                self.panes.remove(&view);
+                outputs.push(Output::Fact(GpuFact::Surface(view, error)));
+            }
+        }
+        if let Some(painter) = lock(&self.shared.painting).painter.as_mut() {
+            painter.end_tick();
+        }
+    }
+
+    /// Draw `frame` into `view`'s pane, resized to its grid first. A hidden
+    /// window or a late drawable leaves it to the next tick.
+    fn draw(&mut self, view: ViewId, frame: Arc<Frame>) -> Result<(), PaintError> {
+        let Some(driven) = self.panes.get_mut(&view) else {
+            return Ok(());
+        };
+        driven.surface.resize(driven.pane.size_for(&frame));
+        let Acquired::Ready(drawable) = driven.surface.acquire()? else {
+            return Ok(());
+        };
+        let painted = match lock(&self.shared.painting).painter.as_mut() {
+            Some(painter) => painter.draw(&mut driven.pane, drawable.view(), &frame),
+            None => return Ok(()),
+        };
+        drawable.present();
+        driven.shown = match painted {
+            Painted::Whole => Some(frame),
+            Painted::GlyphsMissing => None,
+        };
+        Ok(())
+    }
+
+    fn rescale(&mut self, scale: f32) {
+        let painting = lock(&self.shared.painting);
+        let Some(painter) = painting.painter.as_ref() else {
+            return;
+        };
+        for driven in self.panes.values_mut() {
+            painter.rescale(&mut driven.pane, scale);
+            driven.shown = None;
+        }
+    }
+
+    /// A lost device: every pane goes, and a new painter is built — or none,
+    /// finally, if that fails. Other faults are only reported.
+    fn fault(&mut self, fault: GpuFault, outputs: &mut Vec<Output>) {
+        let lost = matches!(fault, GpuFault::Lost(_));
+        outputs.push(Output::Fact(GpuFact::Fault(fault)));
+        if !lost {
+            return;
+        }
+        self.panes.clear();
+        let input = self.input.clone();
+        let built = Painter::new(self.face.clone(), move |fault| {
+            let _ = input.send(Input::Fault(fault));
+        });
+        let (painter, failed) = match built {
+            Ok(painter) => (Some(painter), None),
+            Err(error) => (None, Some(error)),
+        };
+        let mut painting = lock(&self.shared.painting);
+        let old = std::mem::replace(&mut painting.painter, painter);
+        painting.generation += 1;
+        self.shared
+            .generation
+            .store(painting.generation, Ordering::Release);
+        drop(painting);
+        drop(old);
+        outputs.push(Output::Rebuilt);
+        if let Some(error) = failed {
+            self.painterless = true;
+            outputs.push(Output::Fact(GpuFact::RebuildFailed(error)));
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests;

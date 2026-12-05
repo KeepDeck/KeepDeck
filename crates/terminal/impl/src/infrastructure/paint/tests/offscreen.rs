@@ -2,7 +2,7 @@
 //! drawn into a texture and read back. SF Mono 13 on a 16 px line at 2×: cells
 //! of 16 × 32 px; the target is 10 columns × 4 rows.
 
-use super::{drawing_tick, painter, Target};
+use super::{drawing_tick, fill_atlas, painter, Target};
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
     FrameSpan, Underline, UnderlineStyle,
@@ -599,20 +599,6 @@ fn block_elements_fill_their_fraction() {
     for (x, y, pixel) in pixels.cell(2, 2) {
         let want = if x >= CELL_W / 2 { ink } else { BACKGROUND };
         assert_eq!(pixel, want, "▐ at ({x}, {y})");
-    }
-}
-
-/// Fill what is left of the painter's atlas with glyphs no text draws: a
-/// glyph not yet in it finds no room until the tick ends.
-fn fill_atlas(painter: &mut Painter) {
-    for glyph in 60_000.. {
-        if painter
-            .atlas
-            .get_or_insert(filler(glyph), whole_layer)
-            .is_err()
-        {
-            return;
-        }
     }
 }
 

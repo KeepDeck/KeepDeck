@@ -15,7 +15,7 @@ mod faults;
 mod offscreen;
 
 #[cfg(target_os = "macos")]
-pub(super) use support::*;
+pub(crate) use support::*;
 
 /// What the tests that draw share: one painter (a painter per test would
 /// build a FontSystem and a 32 MiB atlas each), and a texture to draw into
@@ -28,6 +28,21 @@ mod support {
     use super::*;
     use crate::domain::theme::Rgba;
     use crate::infrastructure::macos::fonts::sf_mono;
+    use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
+
+    /// Fill what is left of `painter`'s atlas with glyphs no text draws: a
+    /// glyph not yet in it finds no room until the tick ends.
+    pub(crate) fn fill_atlas(painter: &mut Painter) {
+        for glyph in 60_000.. {
+            if painter
+                .atlas
+                .get_or_insert(filler(glyph), whole_layer)
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
 
     /// A display tick that drew: an empty Frame drawn into a pixel, then the
     /// tick's end.
