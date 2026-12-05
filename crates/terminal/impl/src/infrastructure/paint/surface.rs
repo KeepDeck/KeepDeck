@@ -27,10 +27,7 @@ impl PaneSurface {
         painter: &Painter,
         size: PixelSize,
     ) -> Result<PaneSurface, PaintError> {
-        let formats = surface.get_capabilities(&painter.gpu.adapter).formats;
-        if !formats.contains(&Painter::FORMAT) {
-            return Err(PaintError::SurfaceFormat);
-        }
+        takes_the_painter_s_format(&surface.get_capabilities(&painter.gpu.adapter).formats)?;
         let mut pane_surface = PaneSurface {
             surface,
             config: wgpu::SurfaceConfiguration {
@@ -69,32 +66,101 @@ impl PaneSurface {
         if self.stale {
             self.configure(painter);
         }
-        let current = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.configure(painter);
-                self.surface.get_current_texture()
+        let mut retried = false;
+        loop {
+            match next(self.surface.get_current_texture().into(), retried) {
+                Next::Draw { drawable, stale } => {
+                    self.stale = stale;
+                    return Ok(Acquired::Ready(Drawable::new(drawable)));
+                }
+                Next::Retry => {
+                    self.configure(painter);
+                    retried = true;
+                }
+                Next::Occluded => return Ok(Acquired::Occluded),
+                Next::TimedOut => return Ok(Acquired::TimedOut),
+                Next::Fail(error) => return Err(error),
             }
-            current => current,
-        };
-        match current {
-            wgpu::CurrentSurfaceTexture::Success(texture) => {
-                Ok(Acquired::Ready(Drawable::new(texture)))
-            }
-            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                self.stale = true;
-                Ok(Acquired::Ready(Drawable::new(texture)))
-            }
-            wgpu::CurrentSurfaceTexture::Timeout => Ok(Acquired::TimedOut),
-            wgpu::CurrentSurfaceTexture::Occluded => Ok(Acquired::Occluded),
-            wgpu::CurrentSurfaceTexture::Outdated => Err(PaintError::SurfaceOutdated),
-            wgpu::CurrentSurfaceTexture::Lost => Err(PaintError::SurfaceLost),
-            wgpu::CurrentSurfaceTexture::Validation => Err(PaintError::SurfaceInvalid),
         }
     }
 
     fn configure(&mut self, painter: &Painter) {
         self.surface.configure(&painter.gpu.device, &self.config);
         self.stale = false;
+    }
+}
+
+/// Refused with [`PaintError::SurfaceFormat`] unless a surface offering
+/// `formats` takes [`Painter::FORMAT`].
+fn takes_the_painter_s_format(formats: &[wgpu::TextureFormat]) -> Result<(), PaintError> {
+    if formats.contains(&Painter::FORMAT) {
+        Ok(())
+    } else {
+        Err(PaintError::SurfaceFormat)
+    }
+}
+
+/// What a surface answered when asked for a drawable `T`: wgpu's answer, the
+/// drawable's type left open so that [`next`] is tested without a screen.
+enum Answer<T> {
+    Success(T),
+    Suboptimal(T),
+    Timeout,
+    Occluded,
+    Outdated,
+    Lost,
+    Validation,
+}
+
+impl From<wgpu::CurrentSurfaceTexture> for Answer<wgpu::SurfaceTexture> {
+    fn from(current: wgpu::CurrentSurfaceTexture) -> Self {
+        match current {
+            wgpu::CurrentSurfaceTexture::Success(texture) => Answer::Success(texture),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Answer::Suboptimal(texture),
+            wgpu::CurrentSurfaceTexture::Timeout => Answer::Timeout,
+            wgpu::CurrentSurfaceTexture::Occluded => Answer::Occluded,
+            wgpu::CurrentSurfaceTexture::Outdated => Answer::Outdated,
+            wgpu::CurrentSurfaceTexture::Lost => Answer::Lost,
+            wgpu::CurrentSurfaceTexture::Validation => Answer::Validation,
+        }
+    }
+}
+
+/// What [`PaneSurface::acquire`] does with an answer.
+enum Next<T> {
+    /// Draw into `drawable`; `stale`: configure the surface again before the
+    /// next one.
+    Draw {
+        drawable: T,
+        stale: bool,
+    },
+    /// Configure the surface again and ask once more.
+    Retry,
+    Occluded,
+    TimedOut,
+    Fail(PaintError),
+}
+
+/// A suboptimal drawable is drawn, and the surface configured again before
+/// the next; an outdated surface is configured again and asked once more, and
+/// is an error only if it is still outdated; a lost or invalid one is an
+/// error; a hidden window or a late drawable skips the frame.
+fn next<T>(answer: Answer<T>, retried: bool) -> Next<T> {
+    match answer {
+        Answer::Success(drawable) => Next::Draw {
+            drawable,
+            stale: false,
+        },
+        Answer::Suboptimal(drawable) => Next::Draw {
+            drawable,
+            stale: true,
+        },
+        Answer::Outdated if !retried => Next::Retry,
+        Answer::Outdated => Next::Fail(PaintError::SurfaceOutdated),
+        Answer::Lost => Next::Fail(PaintError::SurfaceLost),
+        Answer::Validation => Next::Fail(PaintError::SurfaceInvalid),
+        Answer::Occluded => Next::Occluded,
+        Answer::Timeout => Next::TimedOut,
     }
 }
 
@@ -139,3 +205,6 @@ impl Drawable<'_> {
         painter.gpu.queue.present(texture);
     }
 }
+
+#[cfg(test)]
+mod tests;
