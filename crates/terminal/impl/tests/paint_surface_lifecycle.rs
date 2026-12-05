@@ -133,6 +133,18 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
             CGSize::new(200.0, 1.0),
             "a zero is one"
         );
+        // The size it has: the layer is not configured again, so a drawable
+        // size set behind the surface's back stays.
+        layer.setDrawableSize(CGSize::new(64.0, 64.0));
+        surface.resize(PixelSize {
+            width: 200,
+            height: 1,
+        });
+        assert_eq!(
+            layer.drawableSize(),
+            CGSize::new(64.0, 64.0),
+            "an unchanged size configures nothing"
+        );
         surface.resize(SIZE);
     }
     let mut pane = painter.pane(2.0, text_size());

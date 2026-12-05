@@ -33,6 +33,7 @@ impl PaneSurface {
         size: PixelSize,
     ) -> Result<PaneSurface, PaintError> {
         takes_the_painter_s_format(&surface.get_capabilities(&painter.gpu.adapter).formats)?;
+        let (width, height) = sides(size);
         let mut pane_surface = PaneSurface {
             surface,
             device: painter.gpu.device.clone(),
@@ -44,8 +45,8 @@ impl PaneSurface {
                 // Tagged sRGB like WKWebView's CSS colours, so the terminal's
                 // and the page's colours match at the edge of its hole.
                 color_space: wgpu::SurfaceColorSpace::Srgb,
-                width: 1,
-                height: 1,
+                width,
+                height,
                 present_mode: wgpu::PresentMode::Fifo,
                 // Two drawables.
                 desired_maximum_frame_latency: 1,
@@ -54,15 +55,20 @@ impl PaneSurface {
             },
             stale: false,
         };
-        pane_surface.resize(size);
+        pane_surface.configure();
         Ok(pane_surface)
     }
 
-    /// The pane's new size; the surface is configured again. A side of zero
-    /// is taken as one: a drawable has at least a pixel.
+    /// The pane's new size, configured again only if it changed: configuring
+    /// costs a millisecond or two, and whoever draws asks for the size of
+    /// every frame.
     pub fn resize(&mut self, size: PixelSize) {
-        self.config.width = size.width.max(1);
-        self.config.height = size.height.max(1);
+        let (width, height) = sides(size);
+        if (width, height) == (self.config.width, self.config.height) {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
         self.configure();
     }
 
@@ -95,6 +101,12 @@ impl PaneSurface {
         self.surface.configure(&self.device, &self.config);
         self.stale = false;
     }
+}
+
+/// The sides of a drawable of `size`: a side of zero is taken as one, since a
+/// drawable has at least a pixel.
+fn sides(size: PixelSize) -> (u32, u32) {
+    (size.width.max(1), size.height.max(1))
 }
 
 /// Refused with [`PaintError::SurfaceFormat`] unless a surface offering
