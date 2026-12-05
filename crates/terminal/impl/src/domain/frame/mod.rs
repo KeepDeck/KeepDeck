@@ -18,7 +18,8 @@ pub struct Frame {
     /// zero.
     pub rows: Vec<FrameRow>,
     /// How far the first row is drawn above the pane's top edge, physical px:
-    /// 0 or more, below one cell's height.
+    /// 0 or more (the builder holds that), below one cell's height (the
+    /// viewport's offset is, see [`Viewport::At`]).
     pub offset_px: f32,
     /// Where the cursor stands and how it looks; a Block cursor's colours are
     /// already in its cells.
@@ -126,7 +127,10 @@ pub enum Viewport {
     /// The live screen, as the program drew it.
     Bottom,
     /// History: line `top` in the first row, drawn `offset_px` physical px
-    /// above the pane's top edge.
+    /// above the pane's top edge. Whoever makes one splits a pixel scroll
+    /// position into whole lines (`top`) and the rest (`offset_px`), so
+    /// `offset_px` is below one cell's height: the builder, which knows no
+    /// cell size, takes it as it is.
     At { top: LineNo, offset_px: f32 },
 }
 
