@@ -7,7 +7,8 @@
 use super::instances::{GlyphInstance, Instances, RectInstance};
 use super::populate::Drawn;
 use super::text::FaceInfo;
-use super::TextSize;
+use super::{PixelSize, TextSize};
+use crate::domain::frame::Frame;
 use crate::domain::metrics::CellMetrics;
 
 /// One pane on the GPU: its cell, its uniforms and its instance buffers, kept
@@ -49,6 +50,22 @@ impl Pane {
             rect_instances: Instances::new("keepdeck-terminal/pane_rects"),
             glyph_instances: Instances::new("keepdeck-terminal/pane_glyphs"),
             drawn: Drawn::default(),
+        }
+    }
+
+    /// The size of a drawable that shows `frame` in this pane: its grid, in
+    /// whole cells — the columns of its first row by the rows of the screen,
+    /// without the extra row a sub-row offset adds. A drawable follows the
+    /// grid, never the hole it is shown in, so a hole that changes size
+    /// redraws nothing and is never stretched.
+    pub fn size_for(&self, frame: &Frame) -> PixelSize {
+        let columns = frame.rows.first().map_or(0, |row| row.cells.len());
+        let extra = usize::from(frame.offset_px > 0.0);
+        let rows = frame.rows.len().saturating_sub(extra);
+        let CellMetrics { width, height } = self.cell.metrics;
+        PixelSize {
+            width: columns as u32 * width,
+            height: rows as u32 * height,
         }
     }
 }

@@ -3,10 +3,10 @@
 use keepdeck_vt::LineNo;
 
 use super::*;
-use crate::domain::frame::{CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow};
+use crate::domain::frame::{CellStyle, CellText, CellWidth, FrameCell, FrameRow};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::tests::{painter, Target};
-use crate::infrastructure::paint::{Painted, PixelSize};
+use crate::infrastructure::paint::Painted;
 
 const TEXT: TextSize = TextSize {
     size: 13.0,
@@ -96,4 +96,58 @@ fn drawing_again_keeps_the_pane_s_buffers() {
         assert_eq!(pane.rect_instances.buffer(), Some(&rects));
         assert_eq!(pane.glyph_instances.buffer(), Some(&glyphs));
     }
+}
+
+#[test]
+fn a_pane_s_drawable_is_its_grid() {
+    let painter = painter();
+    let pane = painter.pane(2.0, TEXT);
+    let CellMetrics { width, height } = pane.cell.metrics;
+    let blank = FrameCell {
+        text: CellText::Blank,
+        width: CellWidth::Single,
+        fg: Rgba {
+            r: 212,
+            g: 212,
+            b: 216,
+            a: 255,
+        },
+        bg: Rgba {
+            r: 18,
+            g: 18,
+            b: 20,
+            a: 255,
+        },
+        style: CellStyle::default(),
+    };
+    let grid = |rows: u64, offset_px: f32| Frame {
+        rows: (0..rows)
+            .map(|line| FrameRow {
+                line: LineNo(line),
+                cells: vec![blank.clone(); 80],
+            })
+            .collect(),
+        offset_px,
+        cursor: None,
+        highlights: Vec::new(),
+        background: blank.bg,
+    };
+
+    let screen = PixelSize {
+        width: 80 * width,
+        height: 24 * height,
+    };
+    assert_eq!(pane.size_for(&grid(24, 0.0)), screen);
+    assert_eq!(
+        pane.size_for(&grid(25, 3.0)),
+        screen,
+        "the row a sub-row offset adds is not the grid's"
+    );
+    assert_eq!(
+        pane.size_for(&grid(0, 0.0)),
+        PixelSize {
+            width: 0,
+            height: 0
+        }
+    );
 }
