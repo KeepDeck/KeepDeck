@@ -238,7 +238,7 @@ impl VtEmulator {
         };
     }
 
-    /// DEC private mode handler covering the modes from spec §4.2.
+    /// DECSET / DECRST: the DEC private modes below; any other is ignored.
     fn set_dec_mode(&mut self, mode: u16, enable: bool) {
         match mode {
             1 => self.grid.cursor_keys_app = enable,

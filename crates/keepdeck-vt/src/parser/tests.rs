@@ -57,7 +57,7 @@ fn csi_cursor_moves() {
 
 #[test]
 fn csi_edit_primitives_p0() {
-    // ECH / DCH / ICH / REP / VPA — all P0 per research §3.
+    // ECH / DCH / ICH / REP / VPA — the ECMA-48 edits a TUI redraws with.
     assert_eq!(collect(b"\x1b[3X"), vec![Action::EraseChars(3)]);
     assert_eq!(collect(b"\x1b[2P"), vec![Action::DeleteChars(2)]);
     assert_eq!(collect(b"\x1b[5@"), vec![Action::InsertChars(5)]);

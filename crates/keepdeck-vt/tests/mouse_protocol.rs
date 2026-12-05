@@ -1,4 +1,4 @@
-//! Mouse-protocol DECSET handling (§6). The tracking level (1000 / 1002 /
+//! xterm's mouse-protocol DECSET handling. The tracking level (1000 / 1002 /
 //! 1003) and the encoding (1006) are orthogonal — the regression these pin is
 //! the old single-enum model where enabling SGR clobbered the tracking level
 //! (and vice versa).

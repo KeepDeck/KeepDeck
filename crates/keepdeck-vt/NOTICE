@@ -48,5 +48,6 @@ formatted with rustfmt. What changed in the fork:
 - Clippy findings are fixed where they stand: the DEC-mode loops in the parser
   iterate the parameters, a manual `div_ceil` is `div_ceil`, a doc line no
   longer reads as a list item, and a test loop iterates its cells.
-- Doc comments that named the removed items, or ClaudeWrapper's renderer, are
-  reworded.
+- Comments that named the removed items, ClaudeWrapper's renderer or its
+  design documents (a spec's or a research note's sections) are reworded to
+  the xterm or ECMA-48 behaviour they stand for.

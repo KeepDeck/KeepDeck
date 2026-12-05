@@ -2,9 +2,11 @@
 //!
 //! Hand-rolled, std-only. The reference state diagram is at
 //! <https://vt100.net/emu/dec_ansi_parser>. Sequences supported are the
-//! P0 + P1 (and most P2) entries from spec §4.2; DCS/SOS/PM/APC are
-//! eaten without dispatch (their state-machine paths exist only so
-//! that they don't corrupt subsequent input).
+//! C0 controls, the ECMA-48 / xterm CSI sequences a shell and a TUI emit
+//! (cursor moves, erase, insert/delete, scroll region, SGR, DEC private
+//! modes, device reports) and the OSC titles, OSC 7, OSC 8 and OSC 133;
+//! DCS/SOS/PM/APC are eaten without dispatch (their state-machine paths
+//! exist only so that they don't corrupt subsequent input).
 //!
 //! The parser is purely zero-allocation on the hot path: byte → state
 //! transition → optional `Action::Print(char)` emission. CSI/OSC
@@ -420,8 +422,8 @@ impl Parser {
         match byte {
             0x20..=0x2F => self.push_intermediate(byte),
             0x30..=0x7E => {
-                // e.g. `ESC ( B` (G0 = ASCII). We ignore charset designation
-                // for now (G2/G3 explicitly out per spec §4.3).
+                // e.g. `ESC ( B` (G0 = ASCII). Charset designation (SCS,
+                // G0–G3) is ignored: the stream is UTF-8.
                 let _ = byte;
                 emit(Action::Unsupported);
                 self.state = State::Ground;
