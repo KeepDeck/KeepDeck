@@ -38,6 +38,21 @@ export interface UsageWindow {
    * window a `partial` report did not name keeps its last reading, and that
    * reading's time. The host fills it. */
   readAt?: number;
+  /** Where the window's use went, when its provider says: each part's share
+   * of the window's limit, on `usedPct`'s scale, in the provider's order
+   * (kimi's month: its chat, its Code). Descriptive only — no limit, reset,
+   * forecast or history of its own; the parts need not sum to `usedPct`
+   * nor stay below it. */
+  parts?: UsagePart[];
+}
+
+/** One part of a window's use ([`UsageWindow.parts`]). */
+export interface UsagePart {
+  /** The provider's own name for the part, shown as it is — like `scope`,
+   * nothing on the host tells parts apart by it. */
+  name: string;
+  /** 0–100, the part's share of the window's limit. */
+  usedPct: number;
 }
 
 /** The period lengths the host names — 5h, day, week, month — in minutes:

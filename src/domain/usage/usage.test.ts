@@ -415,8 +415,18 @@ describe("usage cache", () => {
     kind: "reported",
     windows: [
       { usedPct: 42, resetsAt: 1_738_425_600_000, windowMinutes: 300 },
-      // A calendar month keeps where its period began across a restart.
-      { usedPct: 3, resetsAt: 1_798_761_600_000, startsAt: 1_796_083_200_000, windowMinutes: 43_200 },
+      // A calendar month keeps where its period began across a restart, and
+      // where its use went.
+      {
+        usedPct: 3,
+        resetsAt: 1_798_761_600_000,
+        startsAt: 1_796_083_200_000,
+        windowMinutes: 43_200,
+        parts: [
+          { name: "kimi", usedPct: 1 },
+          { name: "code", usedPct: 2 },
+        ],
+      },
       // A window a partial report left alone keeps when it was read.
       { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota", readAt: 1_738_390_000_000 },
     ],
@@ -449,6 +459,16 @@ describe("usage cache", () => {
       version: 1,
       accounts: {
         good: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 120 }] },
+        // A part that does not read goes alone; parts all gone, none stay.
+        parts: {
+          kind: "reported",
+          reportedAt: 5,
+          windows: [
+            { usedPct: 9, parts: [{ name: "code", usedPct: 140 }, { name: "", usedPct: 1 }, { name: "kimi" }, 3] },
+            { usedPct: 9, parts: [{ usedPct: 1 }] },
+            { usedPct: 9, parts: "kimi" },
+          ],
+        },
         // An account with no limits is a state, not damage.
         noWindows: { kind: "reported", reportedAt: 5, windows: [] },
         badPct: { kind: "reported", reportedAt: 5, windows: [{ usedPct: "x" }] },
@@ -457,7 +477,12 @@ describe("usage cache", () => {
       },
     });
     const back = hydrateUsageCache(json);
-    expect([...back.keys()]).toEqual(["good", "noWindows"]);
+    expect([...back.keys()]).toEqual(["good", "parts", "noWindows"]);
+    expect(back.get("parts")?.account).toMatchObject({
+      windows: [{ usedPct: 9, parts: [{ name: "code", usedPct: 100 }] }, { usedPct: 9 }, { usedPct: 9 }],
+    });
+    const partsAccount = back.get("parts")?.account;
+    expect(partsAccount?.kind === "reported" ? partsAccount.windows.map((window) => "parts" in window) : null).toEqual([true, false, false]);
     expect(back.get("good")?.account).toMatchObject({
       kind: "reported",
       windows: [{ usedPct: 100, resetsAt: null, windowMinutes: null }],

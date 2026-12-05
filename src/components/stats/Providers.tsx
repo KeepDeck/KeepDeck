@@ -94,6 +94,7 @@ function WindowTile({ view, now, lead }: { view: ProviderWindowView; now: number
       <span className="stats__window-bar">
         <UsageWindowBar window={view.window} now={now} />
       </span>
+      {view.parts && <small>{view.parts}</small>}
       <small>{view.reset}</small>
       {view.verdict && <small className={view.verdict.className}>{view.verdict.text}</small>}
       {view.age && <small className={view.age.className}>{view.age.text}</small>}

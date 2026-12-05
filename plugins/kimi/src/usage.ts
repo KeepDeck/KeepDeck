@@ -17,6 +17,7 @@ import {
   type TailWatch,
   type UsageCall,
   type UsageNormalizer,
+  type UsagePart,
   type UsageWindow,
 } from "@keepdeck/plugin-api";
 import type { KimiModelTable } from "./models";
@@ -191,7 +192,8 @@ function normalizeKimiWire(
  * the rolling 5h and week, and the month — `limit_month_total`, the whole
  * subscription's, chat and Code together. The month is a calendar month: it
  * began one UTC month before its reset. `limit_month_code` is Code's share
- * OF that month, not a limit of its own, so it is no window. This is all
+ * OF that month, not a limit of its own: no window, but the month's parts —
+ * kimi's chat (the total less Code) and Code, as kimi shows them. This is all
  * kimi itself reads (kimi-code ≥ 0.43.1); the older `usage`, `limits[]` and
  * `totalQuota` keys are not read.
  */
@@ -210,23 +212,39 @@ export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   for (const [key, windowMinutes] of QUOTA_WINDOWS) {
     if (usages[key] === undefined) continue;
     const window = quotaWindow(usages[key], windowMinutes);
-    if (window) windows.push(window);
-    else unread = true;
+    if (!window) unread = true;
+    else if (windowMinutes !== PERIOD_MINUTES.month) windows.push(window);
+    else windows.push({ ...window, parts: monthParts(window.usedPct, usages.limit_month_code) });
   }
   // A limit the document names but that cannot be read is not one the plan
   // lacks: a partial claim leaves its last reading standing.
   return windows.length > 0 ? reportedLimits(windows, at, { partial: unread }) : null;
 };
 
+/** The month's use, split as kimi splits it: Code's share, read from its
+ * own entry (none read is none spent), and the rest of the total — chat. */
+function monthParts(totalPct: number, codeEntry: unknown): UsagePart[] {
+  const code = sharePct(codeEntry) ?? 0;
+  return [
+    { name: "kimi", usedPct: toHundredths(clampPercent(totalPct - code)) },
+    { name: "code", usedPct: code },
+  ];
+}
+
+/** An entry's share as a percent, or undefined without a readable one. */
+function sharePct(entry: unknown): number | undefined {
+  const ratio = isJsonRecord(entry) ? asCount(entry.used_ratio) : undefined;
+  return ratio === undefined ? undefined : toHundredths(clampPercent(ratio * 100));
+}
+
 /** One `usages` entry → its window, or null without a readable share. */
 function quotaWindow(entry: unknown, windowMinutes: number): UsageWindow | null {
-  if (!isJsonRecord(entry)) return null;
-  const ratio = asCount(entry.used_ratio);
-  if (ratio === undefined) return null;
+  const usedPct = sharePct(entry);
+  if (usedPct === undefined || !isJsonRecord(entry)) return null;
   const resetsAt = parseInstant(entry.reset_time) ?? null;
   const monthly = windowMinutes === PERIOD_MINUTES.month && resetsAt !== null;
   return {
-    usedPct: toHundredths(clampPercent(ratio * 100)),
+    usedPct,
     resetsAt,
     windowMinutes,
     ...(monthly ? { startsAt: utcMonthBefore(resetsAt) } : {}),

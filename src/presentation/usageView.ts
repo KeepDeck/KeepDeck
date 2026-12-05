@@ -1,4 +1,4 @@
-import { formatAge, usageStale, windowReadAt, type UsageLevel, type UsageWindow } from "../domain/usage";
+import { formatAge, formatPct, usageStale, windowReadAt, type UsageLevel, type UsageWindow } from "../domain/usage";
 import { panelWindowLines, type WindowForecast } from "../domain/usage/windowForecast";
 
 /**
@@ -37,19 +37,28 @@ export function windowReadingAge(
   return { text: reportedAgeCaption(readAt, now), className: usageLevelClass("warn") };
 }
 
-/** Everything the popover says under a window, in order: the run-out that
- * beats the reset, the reset ([`panelWindowLines`]), and how old the
- * window's reading is when older than its account says ([`windowReadingAge`]). */
+/** Where a window's use went, when its provider said — "kimi 15% · code
+ * 25%": each part as used, whatever way the user reads the window. */
+export function windowPartsCaption(window: Pick<UsageWindow, "parts">): string | null {
+  const parts = window.parts ?? [];
+  return parts.length > 0 ? parts.map((part) => `${part.name} ${formatPct(part.usedPct, "used")}`).join(" · ") : null;
+}
+
+/** Everything the popover says under a window, in order: where its use
+ * went ([`windowPartsCaption`]), the run-out that beats the reset, the reset
+ * ([`panelWindowLines`]), and how old the window's reading is when older
+ * than its account says ([`windowReadingAge`]). */
 export function panelWindowCaptions(
   account: { reportedAt: number },
   window: UsageWindow,
   forecast: WindowForecast,
   now: number,
 ): ToneText[] {
+  const parts = windowPartsCaption(window);
   const lines = panelWindowLines(window, forecast, now).map(({ text, level }) => {
     const className = usageLevelClass(level);
     return className ? { text, className } : { text };
   });
   const age = windowReadingAge(account, window, now);
-  return age ? [...lines, age] : lines;
+  return [...(parts ? [{ text: parts }] : []), ...lines, ...(age ? [age] : [])];
 }

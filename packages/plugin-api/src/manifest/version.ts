@@ -12,7 +12,8 @@
  *        contract's `windowBounds`, `utcMonthBefore`, `PERIOD_MINUTES`, and
  *        `allowanceWindow`'s `startsAt`, `toHundredths`; a `partial` account
  *        report (`reportedLimits`' option) that leaves the windows it does
- *        not name standing, each with its `readAt`. Additive.
+ *        not name standing, each with its `readAt`; `UsageWindow.parts`,
+ *        where a window's use went. Additive.
  *   86 — the floor (BREAKING, user decision 2026-11-29): a plugin is built
  *        against this contract or is not loaded; the host keeps no shim.
  *

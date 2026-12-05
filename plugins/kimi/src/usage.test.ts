@@ -189,12 +189,17 @@ describe("normalizeKimiUsages", () => {
       windows: [
         { usedPct: 30, resetsAt: Date.parse("2026-09-11T18:00:00Z"), windowMinutes: 300 },
         { usedPct: 20, resetsAt: Date.parse("2026-09-17T00:00:00Z"), windowMinutes: 10_080 },
-        // The whole month, chat and Code together; Code's share is no window.
+        // The whole month, chat and Code together; Code's share is no
+        // window but a part of it, beside the chat's rest.
         {
           usedPct: 40,
           resetsAt: Date.parse("2026-10-01T00:00:00Z"),
           startsAt: Date.parse("2026-09-01T00:00:00Z"),
           windowMinutes: 43_200,
+          parts: [
+            { name: "kimi", usedPct: 15 },
+            { name: "code", usedPct: 25 },
+          ],
         },
       ],
     });
@@ -230,10 +235,42 @@ describe("normalizeKimiUsages", () => {
       reportedAt: AT,
       sourcePaneId: "",
       partial: true,
-      windows: [{ usedPct: 40, resetsAt: null, windowMinutes: 43_200 }],
+      windows: [
+        {
+          usedPct: 40,
+          resetsAt: null,
+          windowMinutes: 43_200,
+          parts: [
+            { name: "kimi", usedPct: 40 },
+            { name: "code", usedPct: 0 },
+          ],
+        },
+      ],
     });
     // Every named entry read: a whole claim, so a limit the plan dropped goes.
     expect(normalizeKimiUsages(JSON.stringify({ usages: { limit_month_total: { used_ratio: 0.4 } } }), AT)).not.toHaveProperty("partial");
+  });
+
+  it("splits the month as kimi does: Code's share, and the rest of the total", () => {
+    const partsOf = (usages: Record<string, unknown>) => windowsOf({ usages }).find((window) => window.windowMinutes === 43_200)?.parts;
+    const month = { used_ratio: 0.4, reset_time: "2026-10-01T00:00:00Z" };
+    // Shares that leave float residue when taken apart.
+    expect(partsOf({ limit_month_total: { used_ratio: 0.4001 }, limit_month_code: { used_ratio: "0.2502" } })).toEqual([
+      { name: "kimi", usedPct: 14.99 },
+      { name: "code", usedPct: 25.02 },
+    ]);
+    // Code's share unread is none spent.
+    expect(partsOf({ limit_month_total: month, limit_month_code: { used_ratio: "lots" } })).toEqual([
+      { name: "kimi", usedPct: 40 },
+      { name: "code", usedPct: 0 },
+    ]);
+    // A Code share above the total is a reading, not an error: the rest is none.
+    expect(partsOf({ limit_month_total: month, limit_month_code: { used_ratio: 0.5 } })).toEqual([
+      { name: "kimi", usedPct: 0 },
+      { name: "code", usedPct: 50 },
+    ]);
+    // Only the month has parts.
+    expect(windowsOf(FULL).filter((window) => window.parts !== undefined)).toHaveLength(1);
   });
 
   it("reports a share in hundredths of a percent, without float residue, within 0–100", () => {

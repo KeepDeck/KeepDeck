@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { panelWindowLines, type WindowForecast } from "../domain/usage/windowForecast";
 import { formatAge } from "../domain/usage";
-import { panelWindowCaptions, reportedAgeCaption, usageLevelClass } from "./usageView";
+import { panelWindowCaptions, reportedAgeCaption, usageLevelClass, windowPartsCaption } from "./usageView";
 
 describe("usageLevelClass", () => {
   it("colours a reading near a limit, and leaves a calm one alone", () => {
@@ -25,10 +25,11 @@ describe("panelWindowCaptions", () => {
   const HOUR = 3_600_000;
   const window = { usedPct: 40, resetsAt: NOW + 2 * HOUR, windowMinutes: 300 };
 
-  it("says the run-out, the reset, then how old an old reading is — in that order", () => {
+  it("says where the use went, the run-out, the reset, then how old an old reading is — in that order", () => {
     const out: WindowForecast = { kind: "out", outAt: NOW + HOUR, level: "critical" };
-    const old = { ...window, readAt: NOW - 2 * HOUR };
+    const old = { ...window, readAt: NOW - 2 * HOUR, parts: [{ name: "kimi", usedPct: 15 }] };
     expect(panelWindowCaptions({ reportedAt: NOW }, old, out, NOW)).toEqual([
+      { text: "kimi 15%" },
       { text: panelWindowLines(old, out, NOW)[0]?.text, className: "usage-level--critical" },
       { text: panelWindowLines(old, out, NOW)[1]?.text },
       { text: "Updated 2h ago", className: "usage-level--warn" },
@@ -39,5 +40,20 @@ describe("panelWindowCaptions", () => {
     expect(panelWindowCaptions({ reportedAt: NOW }, window, { kind: "unknown" }, NOW)).toEqual([
       { text: panelWindowLines(window, { kind: "unknown" }, NOW)[0]?.text },
     ]);
+  });
+});
+
+describe("windowPartsCaption", () => {
+  it("says each part of a window's use as used, in its provider's order and words", () => {
+    const parts = [
+      { name: "kimi", usedPct: 14.2 },
+      { name: "code", usedPct: 25 },
+    ];
+    expect(windowPartsCaption({ parts })).toBe("kimi 15% · code 25%");
+  });
+
+  it("says nothing of a window with no parts", () => {
+    expect(windowPartsCaption({})).toBeNull();
+    expect(windowPartsCaption({ parts: [] })).toBeNull();
   });
 });

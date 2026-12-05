@@ -94,6 +94,7 @@ export type {
   TokenCounts,
   UsageCall,
   UsageNormalizer,
+  UsagePart,
   UsageTail,
   UsageWindow,
 } from "./usage.ts";

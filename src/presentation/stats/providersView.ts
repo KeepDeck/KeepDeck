@@ -4,7 +4,7 @@ import { providerWindowGroups, type ProviderWindowGroup, type ProviderWindowRow 
 import type { WindowReport } from "../../domain/usage/reportJournal";
 import { windowVerdict } from "../../domain/usage/windowForecast";
 import { seriesColorFor } from "../usagePalette";
-import { reportedAgeCaption, usageLevelClass, windowReadingAge, type ToneText } from "../usageView";
+import { reportedAgeCaption, usageLevelClass, windowPartsCaption, windowReadingAge, type ToneText } from "../usageView";
 import { limitsChartView, type LimitsChartView } from "./limitsChartView";
 
 /**
@@ -25,6 +25,8 @@ export interface ProviderWindowView {
   expired: boolean;
   /** For the shared window bar, which colours itself. */
   window: UsageWindow;
+  /** Where its use went, when its provider said ([`windowPartsCaption`]). */
+  parts: string | null;
   /** When it resets: "resets in 5d 22h · Sat 17:00". */
   reset: string;
   /** The forecast in words; a warning carries its level's class. Null for a
@@ -72,6 +74,7 @@ function windowView(row: ProviderWindowRow, group: ProviderWindowGroup, now: num
     percent: tone(formatPct(window.usedPct, "used"), usageLevelClass(windowLevel(window, now))),
     expired: row.expired,
     window,
+    parts: windowPartsCaption(window),
     reset: row.expired
       ? "reset — waiting for its next report"
       : [windowResetCaption(window, now, "long"), window.resetsAt === null ? "" : formatMoment(window.resetsAt, now)].filter(Boolean).join(" · "),

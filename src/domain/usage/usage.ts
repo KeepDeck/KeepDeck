@@ -1,6 +1,6 @@
 import { isObjectLike } from "../json";
 import { accountWindowKeys, windowReportKey } from "./reportJournal";
-import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type NormalizedUsage, type PaneUsage, type UsageWindow } from "@keepdeck/plugin-api";
+import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
  * Usage domain — the host-side rules over the usage contract. The TYPES and
@@ -394,8 +394,25 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
       ...(typeof raw.readAt === "number" && Number.isFinite(raw.readAt)
         ? { readAt: raw.readAt }
         : {}),
+      ...readParts(raw.parts),
     },
   };
+}
+
+/** Where a cached window's use went: a part that does not read is dropped
+ * alone, and an entry written before the field existed has none. */
+function readParts(value: unknown): { parts?: UsagePart[] } {
+  if (!Array.isArray(value)) return {};
+  const parts = value.flatMap((part): UsagePart[] =>
+    isObjectLike(part) &&
+    typeof part.name === "string" &&
+    part.name !== "" &&
+    typeof part.usedPct === "number" &&
+    Number.isFinite(part.usedPct)
+      ? [{ name: part.name, usedPct: Math.min(100, Math.max(0, part.usedPct)) }]
+      : [],
+  );
+  return parts.length > 0 ? { parts } : {};
 }
 
 /** Tolerant read of a cache file: entries that don't parse are dropped

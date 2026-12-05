@@ -67,6 +67,12 @@ describe("providersView", () => {
     expect(recent.windows.every((window) => window.age === null)).toBe(true);
   });
 
+  it("says where a window's use went, on the window's own tile", () => {
+    const month: UsageWindow = { ...week(40, NOW + 20 * DAY), windowMinutes: 43_200, parts: [{ name: "code", usedPct: 25 }] };
+    const card = cardOf(viewOf(new Map([["kimi", account([week(43), month])]])));
+    expect(card.windows.map((window) => window.parts)).toEqual([null, "code 25%"]);
+  });
+
   it("gives each live window its own chart, the most pressing one on top", () => {
     const card = cardOf(viewOf(new Map([["claude", account([live(30), week(10)])]])));
     expect(card.windows.map((window) => window.label)).toEqual(["5h", "week"]);
