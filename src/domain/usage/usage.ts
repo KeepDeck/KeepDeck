@@ -117,10 +117,10 @@ export function foldAccount(current: AccountState | undefined, report: AccountSt
   const sentKeys = accountWindowKeys("", theirs.windows);
   const held = positionalCounts(heldKeys);
   const sent = positionalCounts(sentKeys);
-  const heldMeters = new Set([...heldKeys.values()].flatMap((entry) => (entry.meter === undefined ? [] : [entry.meter])));
+  const holdsMeters = [...heldKeys.values()].some((entry) => entry.meter !== undefined);
   const matched = (window: UsageWindow, entry: AccountWindowKey): boolean => {
     if (stating) return true;
-    if (entry.meter !== undefined) return heldMeters.size > 0 || held.size === 0;
+    if (entry.meter !== undefined) return holdsMeters || held.size === 0;
     const kind = windowReportKey("", window);
     return !held.has(kind) || held.get(kind) === sent.get(kind);
   };
