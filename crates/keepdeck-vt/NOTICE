@@ -1,0 +1,38 @@
+keepdeck-vt
+
+Forked from ClaudeWrapper `crates/term_core` (github.com/arttttt/AnyClaude,
+commit b44ab96dccb2f308578e1a5173f818d88aeed35c), Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Same author as KeepDeck.
+
+Parsing and grid behaviour are term_core's, unchanged. The sources were
+formatted with rustfmt. What changed in the fork:
+
+- The package is `keepdeck-vt` (was `term_core`), with its own description;
+  the workspace-lints table and the `dump` example are gone.
+- The `TerminalEmulator` trait and `create_emulator` are removed: the trait had
+  one implementation, so its methods are `VtEmulator`'s own, with the same
+  names and bodies. `VtEmulator` no longer bumps a content sequence in
+  `process` and `resize`.
+- `RenderSnapshot` and `snapshot()` are removed (a deep clone only tests read);
+  the tests read `view()`. `cwd()` is added to `VtEmulator`, so the working
+  directory OSC 7 sets stays readable.
+- `grid()` and `grid_mut()` are removed. `Grid` is crate-private and no longer
+  re-exported; the methods that then had no caller are removed:
+  `Grid::cols`, `Grid::row`, `Grid::visible_iter`, `Grid::iter_all` and
+  `Grid::push_zerowidth`.
+- The `parser` module is private, and `Parser`, `Action`, `SgrAction`,
+  `EraseMode`, `TabClear` and `PromptKind` are no longer re-exported.
+  `tests/parser_smoke.rs` moved beside the parser as `src/parser/tests.rs`.
+- `AnsiPalette` and `TermColor::to_rgba` are removed, and with them the theme
+  they held as colour literals. The xterm standard's part stays as
+  `xterm_256(index) -> Option<[u8; 3]>`: the 6×6×6 cube and the grey ramp.
+  The test of the palette is replaced by `tests/color.rs`.
+- `TermColor::Rgb(u8, u8, u8)` is `TermColor::Rgb { r, g, b }`. The unused
+  named indexes `TermColor::BLACK` … `TermColor::WHITE` are removed.
+- `Grid::scroll_offset_y` is removed (never read) and `content_seq()` with it.
+- `LineNo` is added in `src/lines/mod.rs`: a line of output's number.
+- Clippy findings are fixed where they stand: the DEC-mode loops in the parser
+  iterate the parameters, a manual `div_ceil` is `div_ceil`, a doc line no
+  longer reads as a list item, and a test loop iterates its cells.
+- Doc comments that named the removed items, or ClaudeWrapper's renderer, are
+  reworded.

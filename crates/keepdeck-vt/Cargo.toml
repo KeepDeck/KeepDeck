@@ -1,0 +1,9 @@
+[package]
+name = "keepdeck-vt"
+version = "0.1.0"
+edition = "2021"
+description = "A VT emulator by the xterm standard — parser, screen grid and line numbers — forked from ClaudeWrapper's term_core: no IO, clock, threads or product rule."
+
+[dependencies]
+# How many cells a character takes (wide CJK and emoji take two).
+unicode-width = "0.2"

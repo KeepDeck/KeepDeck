@@ -11,6 +11,7 @@ members = [
     "crates/keepdeck-git",
     "crates/keepdeck-index",
     "crates/keepdeck-purity",
+    "crates/keepdeck-vt",
     "crates/tasks/impl",
     "crates/roles/impl",
     "crates/keepdeck-usage",
