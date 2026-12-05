@@ -50,7 +50,7 @@ pub struct TextSize {
     pub line_height: f32,
 }
 
-/// A target's size in physical pixels (a zero is taken as one).
+/// A pane's size on screen in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelSize {
     pub width: u32,
@@ -211,19 +211,16 @@ impl Painter {
         CellLayout::measure(&self.face, text, scale).metrics
     }
 
-    /// A pane's GPU state, empty until its first draw.
-    pub fn pane(&self, size: PixelSize, scale: f32, text: TextSize) -> Pane {
+    /// A pane's GPU state for `text` at `scale`, empty until its first draw.
+    /// It draws into a target of any size: the target's is the pane's.
+    pub fn pane(&self, scale: f32, text: TextSize) -> Pane {
         let cell = CellLayout::measure(&self.face, text, scale);
-        Pane::new(&self.gpu.device, &self.uniforms, size, text, cell)
+        Pane::new(&self.gpu.device, &self.uniforms, cell)
     }
 
-    /// A pane's new size or scale; its cell is measured again when the scale
-    /// changes.
-    pub fn resize(&self, pane: &mut Pane, size: PixelSize, scale: f32) {
-        pane.size = size;
-        if scale != pane.cell.scale {
-            pane.cell = CellLayout::measure(&self.face, pane.text, scale);
-        }
+    /// A pane's new scale: its cell is measured again.
+    pub fn rescale(&self, pane: &mut Pane, scale: f32) {
+        pane.cell = CellLayout::measure(&self.face, pane.cell.text, scale);
     }
 
     /// A surface for a pane on screen, configured for `size`.
@@ -243,8 +240,8 @@ impl Painter {
         PaneSurface::new(surface, self, size)
     }
 
-    /// Draw `frame` into `target` — of [`Self::FORMAT`], the pane's size —
-    /// and submit it.
+    /// Draw `frame` into `target`, of [`Self::FORMAT`] and as big as the pane
+    /// shows, and submit it.
     pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) {
         let mut glyphs = Glyphs {
             shapes: &mut self.shapes,
@@ -258,8 +255,9 @@ impl Painter {
 
         let Gpu { device, queue, .. } = &self.gpu;
         self.atlas.upload(queue);
+        let size = target.texture().size();
         let uniforms = Uniforms {
-            screen_size: [pane.size.width.max(1), pane.size.height.max(1)].map(|side| side as f32),
+            screen_size: [size.width, size.height].map(|side| side as f32),
             scroll_offset: [0.0, frame.offset_px],
         };
         queue.write_buffer(&pane.uniforms, 0, bytemuck::bytes_of(&uniforms));

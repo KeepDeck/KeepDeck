@@ -6,6 +6,7 @@ use super::*;
 use crate::domain::frame::{CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::tests::{painter, Target};
+use crate::infrastructure::paint::PixelSize;
 
 const TEXT: TextSize = TextSize {
     size: 13.0,
@@ -13,74 +14,32 @@ const TEXT: TextSize = TextSize {
 };
 
 #[test]
-fn a_pane_s_cell_is_measured_from_the_face_on_its_line_and_again_at_a_new_scale() {
+fn a_pane_s_cell_is_its_text_measured_at_its_scale_and_again_at_a_new_one() {
+    // What a measure gives is `cell_metrics_come_from_sf_mono_on_a_16px_line`'s
+    // to say; this is that a pane keeps the face's measure for its scale.
     let painter = painter();
-    let mut pane = painter.pane(
-        PixelSize {
-            width: 160,
-            height: 128,
-        },
-        2.0,
-        TEXT,
-    );
-    let cell = |pane: &Pane| (pane.cell.metrics, pane.cell.baseline, pane.cell.stroke);
-    let two = (
-        CellMetrics {
-            width: 16,
-            height: 32,
-        },
-        25.0,
-        2.0,
-    );
-    assert_eq!(cell(&pane), two);
+    let measured = |scale| CellLayout::measure(&painter.face, TEXT, scale);
+    assert_ne!(measured(1.0), measured(2.0));
 
-    painter.resize(
-        &mut pane,
-        PixelSize {
-            width: 80,
-            height: 64,
-        },
-        1.0,
-    );
-    assert_eq!(
-        pane.size,
-        PixelSize {
-            width: 80,
-            height: 64
-        }
-    );
-    assert_eq!(
-        cell(&pane),
-        (
-            CellMetrics {
-                width: 8,
-                height: 16
-            },
-            13.0,
-            1.0
-        )
-    );
-
-    painter.resize(
-        &mut pane,
-        PixelSize {
-            width: 160,
-            height: 128,
-        },
-        2.0,
-    );
-    assert_eq!(cell(&pane), two);
+    let mut pane = painter.pane(2.0, TEXT);
+    assert_eq!(pane.cell, measured(2.0));
+    painter.rescale(&mut pane, 1.0);
+    assert_eq!(pane.cell, measured(1.0));
+    painter.rescale(&mut pane, 2.0);
+    assert_eq!(pane.cell, measured(2.0));
 }
 
 #[test]
 fn drawing_again_keeps_the_pane_s_buffers() {
     let mut painter = painter();
-    let size = PixelSize {
-        width: 160,
-        height: 128,
-    };
-    let mut pane = painter.pane(size, 2.0, TEXT);
-    let target = Target::new(&painter, size);
+    let mut pane = painter.pane(2.0, TEXT);
+    let target = Target::new(
+        &painter,
+        PixelSize {
+            width: 160,
+            height: 128,
+        },
+    );
     let background = Rgba {
         r: 18,
         g: 18,

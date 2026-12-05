@@ -7,14 +7,13 @@
 use super::instances::{GlyphInstance, Instances, RectInstance};
 use super::populate::Drawn;
 use super::text::FaceInfo;
-use super::{PixelSize, TextSize};
+use super::TextSize;
 use crate::domain::metrics::CellMetrics;
 
-/// One pane on the GPU: its size, text size and cell, its uniforms and its
-/// instance buffers, kept across frames. The [`super::Painter`] draws it.
+/// One pane on the GPU: its cell, its uniforms and its instance buffers, kept
+/// across frames. The [`super::Painter`] draws it into a target, whose size is
+/// the pane's.
 pub struct Pane {
-    pub(super) size: PixelSize,
-    pub(super) text: TextSize,
     pub(super) cell: CellLayout,
     pub(super) uniforms: wgpu::Buffer,
     pub(super) bind_group: wgpu::BindGroup,
@@ -27,8 +26,6 @@ impl Pane {
     pub(super) fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        size: PixelSize,
-        text: TextSize,
         cell: CellLayout,
     ) -> Pane {
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
@@ -46,8 +43,6 @@ impl Pane {
             }],
         });
         Pane {
-            size,
-            text,
             cell,
             uniforms,
             bind_group,
@@ -61,8 +56,8 @@ impl Pane {
 /// A pane's cell as the painter lays it out, in the pane's physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CellLayout {
-    /// The font size in CSS px, and the scale the cell is measured at.
-    pub font_size: f32,
+    /// The text size and the scale the cell is measured at.
+    pub text: TextSize,
     pub scale: f32,
     pub metrics: CellMetrics,
     /// From the cell's top to its glyphs' baseline, whole pixels.
@@ -82,7 +77,7 @@ impl CellLayout {
         let ascent = face.ascent_em * size_px;
         let descent = face.descent_em * size_px;
         CellLayout {
-            font_size: text.size,
+            text,
             scale,
             metrics: CellMetrics {
                 width: (face.em_width * size_px).floor().max(1.0) as u32,
@@ -91,6 +86,11 @@ impl CellLayout {
             baseline: ((height - (ascent + descent)) / 2.0 + ascent).round(),
             stroke: scale.round().max(1.0),
         }
+    }
+
+    /// The cell's width and height, physical px, as the shaders take them.
+    pub(super) fn size_px(&self) -> (f32, f32) {
+        (self.metrics.width as f32, self.metrics.height as f32)
     }
 }
 

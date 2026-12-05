@@ -54,7 +54,8 @@ impl PaneSurface {
         Ok(pane_surface)
     }
 
-    /// The pane's new size; the surface is configured again.
+    /// The pane's new size; the surface is configured again. A side of zero
+    /// is taken as one: a drawable has at least a pixel.
     pub fn resize(&mut self, painter: &Painter, size: PixelSize) {
         self.config.width = size.width.max(1);
         self.config.height = size.height.max(1);

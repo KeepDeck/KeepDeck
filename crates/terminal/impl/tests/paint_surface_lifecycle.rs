@@ -129,7 +129,7 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
         );
         surface.resize(painter, SIZE);
     }
-    let mut pane = painter.pane(SIZE, 2.0, text_size());
+    let mut pane = painter.pane(2.0, text_size());
     for _ in 0..FRAMES {
         let Acquired::Ready(drawable) = surface.acquire(painter).expect("a drawable") else {
             panic!("a layer of no window is neither hidden nor late");

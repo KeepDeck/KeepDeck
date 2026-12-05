@@ -61,7 +61,7 @@ pub(super) fn populate(
 ) {
     drawn.rects.clear();
     drawn.glyphs.clear();
-    let (w, h) = (cell.metrics.width as f32, cell.metrics.height as f32);
+    let (w, h) = cell.size_px();
     for (row, frame_row) in frame.rows.iter().enumerate() {
         let y = row as f32 * h;
         for (col, frame_cell) in frame_row.cells.iter().enumerate() {
@@ -81,7 +81,7 @@ pub(super) fn populate(
                     let pen = Pen {
                         x,
                         baseline: y + cell.baseline,
-                        font_size: cell.font_size,
+                        font_size: cell.text.size,
                         scale: cell.scale,
                         weight: if frame_cell.style.bold {
                             Weight::BOLD
@@ -218,7 +218,7 @@ fn decorations(
     layout: &CellLayout,
     rects: &mut Vec<RectInstance>,
 ) {
-    let (w, h) = (layout.metrics.width as f32, layout.metrics.height as f32);
+    let (w, h) = layout.size_px();
     let mut line = |fraction: f32, color: Rgba| {
         rects.push(RectInstance {
             pos: [x, y + (fraction * h).round()],
@@ -245,7 +245,7 @@ fn decorations(
 /// beam or underline cursor. A block cursor draws nothing here: its cells
 /// already carry its colours.
 fn over(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
-    let (w, h) = (cell.metrics.width as f32, cell.metrics.height as f32);
+    let (w, h) = cell.size_px();
     for span in &frame.highlights {
         rects.push(RectInstance {
             pos: [f32::from(span.start_col) * w, f32::from(span.row) * h],

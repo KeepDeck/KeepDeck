@@ -103,7 +103,7 @@ impl Pixels {
 
 fn draw(frame: &Frame) -> Pixels {
     let mut painter = painter();
-    let mut pane = painter.pane(SIZE, SCALE, TEXT);
+    let mut pane = painter.pane(SCALE, TEXT);
     let target = Target::new(&painter, SIZE);
     painter.draw(&mut pane, &target.view, frame);
     Pixels(target.read(&painter))
