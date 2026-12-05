@@ -1,5 +1,5 @@
 import { isObjectLike } from "../json";
-import { accountWindowKeys } from "./reportJournal";
+import { accountWindowKeys, windowReportKey } from "./reportJournal";
 import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type NormalizedUsage, type PaneUsage, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
@@ -72,6 +72,12 @@ export interface AccountFold {
  * sent, and a session's event can land between the send and the answer.
  * Whole-account freshness then threw the poll away — and with it the only
  * reading of a monthly allowance, or its removal.
+ *
+ * Windows are told apart by length, scope and order among their likes. A
+ * partial report naming a different number of one kind than the account
+ * holds cannot say which of them it read — naming the second of two, it
+ * would be taken for the first — so those of its windows wait for a report
+ * that can.
  */
 export function foldAccount(
   current: AccountUsage | undefined,
@@ -84,7 +90,16 @@ export function foldAccount(
     if (current && at <= current.reportedAt) return { account: current, statedAt };
     return { account: incoming, statedAt: whole ? Math.max(statedAt, at) : statedAt };
   }
-  const named = new Map([...accountWindowKeys("", incoming.windows)].map(([window, entry]) => [entry.key, window]));
+  const held = kindCounts(current.windows);
+  const sent = kindCounts(incoming.windows);
+  const named = new Map(
+    [...accountWindowKeys("", incoming.windows)]
+      .filter(([window]) => {
+        const kind = windowReportKey("", window);
+        return whole || !held.has(kind) || held.get(kind) === sent.get(kind);
+      })
+      .map(([window, entry]) => [entry.key, window]),
+  );
   const read: { window: UsageWindow; readAt: number }[] = [];
   for (const [window, { key }] of accountWindowKeys("", current.windows)) {
     const readAt = windowReadAt(current, window);
@@ -110,6 +125,16 @@ export function foldAccount(
     return readAt < reportedAt ? { ...rest, readAt } : rest;
   });
   return { account: { ...newest, windows, reportedAt }, statedAt: nextStatedAt };
+}
+
+/** How many windows of each length and scope. */
+function kindCounts(windows: readonly UsageWindow[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const window of windows) {
+    const kind = windowReportKey("", window);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /**

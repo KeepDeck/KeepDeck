@@ -83,14 +83,27 @@ describe("foldAccount", () => {
     expect(foldAccount(report([week, month], 100), 100, report([week], 110, true)).statedAt).toBe(100);
   });
 
-  it("tells apart windows that share a length and a scope by their order", () => {
-    // Two duration-less windows of one account: a partial report naming
-    // the first leaves the second standing.
-    const plan = (usedPct: number): UsageWindow => ({ usedPct, resetsAt: null, windowMinutes: null });
-    const read = report([plan(10), plan(20)], 100);
-    expect(fold(read, report([plan(15)], 110, true), 100)).toEqual(report([plan(15), { ...plan(20), readAt: 100 }], 110));
+  it("tells apart windows that share a length and a scope by their order, and only when it can", () => {
+    // Two duration-less windows of one account, each with its own reset.
+    const plan = (usedPct: number, resetsAt: number): UsageWindow => ({ usedPct, resetsAt, windowMinutes: null });
+    const read = report([plan(12, 1_000), plan(67, 2_000)], 100);
     // Naming both, each replaces its own.
-    expect(fold(read, report([plan(15), plan(25)], 110, true), 100)).toEqual(report([plan(15), plan(25)], 110));
+    expect(fold(read, report([plan(13, 1_000), plan(68, 2_000)], 110, true), 100)).toEqual(
+      report([plan(13, 1_000), plan(68, 2_000)], 110),
+    );
+    // Naming one of the two, a partial report cannot say which it read —
+    // here the second, which order alone would take for the first. Both
+    // stand as read; the next report that names both settles them.
+    expect(fold(read, report([plan(68, 2_000)], 110, true), 100)).toEqual(
+      report([{ ...plan(12, 1_000), readAt: 100 }, { ...plan(67, 2_000), readAt: 100 }], 110),
+    );
+    // A whole report says what there is, so its one window is all there is.
+    expect(fold(read, report([plan(68, 2_000)], 110), 100)).toEqual(report([plan(68, 2_000)], 110));
+    // A kind the account does not hold yet joins as reported.
+    const week: UsageWindow = { usedPct: 5, resetsAt: 3_000, windowMinutes: 10_080 };
+    expect(fold(read, report([week], 110, true), 100)).toEqual(
+      report([{ ...plan(12, 1_000), readAt: 100 }, { ...plan(67, 2_000), readAt: 100 }, week], 110),
+    );
   });
 });
 
