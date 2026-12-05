@@ -12,7 +12,7 @@ export const USAGE_SAVE_DEBOUNCE_MS = 2_000;
  * account windows survive restarts, so a cold-started bar shows
  * honestly-aged data instead of nothing until each CLI happens to speak.
  *
- * Hydration goes through `usage.setAccount` — freshest-wins, so a live
+ * Hydration goes through `usage.restoreAccount` — freshest-wins, so a live
  * report landing before the (async) load resolves is never downgraded by
  * the older snapshot. Saves coalesce on a debounce; pane usage
  * deliberately never persists. Returns the dispose (tests; the app runs it
@@ -22,7 +22,7 @@ export function initUsagePersistence(usage: UsageManager): () => void {
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastSaved = usage.getSnapshot().accounts;
-  // The store emits SYNCHRONOUSLY inside setAccount, so applying the
+  // The store emits SYNCHRONOUSLY inside restoreAccount, so applying the
   // loaded snapshot would trip our own subscriber and echo the cache back
   // at itself every boot — mute it for the application, then re-baseline.
   let hydrating = false;
@@ -32,8 +32,8 @@ export function initUsagePersistence(usage: UsageManager): () => void {
       if (disposed || !json) return;
       hydrating = true;
       try {
-        for (const [provider, account] of hydrateUsageCache(json)) {
-          usage.setAccount(provider, account);
+        for (const [provider, cached] of hydrateUsageCache(json)) {
+          usage.restoreAccount(provider, cached);
         }
       } finally {
         hydrating = false;
@@ -50,7 +50,7 @@ export function initUsagePersistence(usage: UsageManager): () => void {
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      saveUsageCache(serializeUsageCache(usage.getSnapshot().accounts)).catch(
+      saveUsageCache(serializeUsageCache(usage.getSnapshot().accounts, usage.statements())).catch(
         (e) => log.warn("web:usage", `usage cache save failed: ${e}`),
       );
     }, USAGE_SAVE_DEBOUNCE_MS);

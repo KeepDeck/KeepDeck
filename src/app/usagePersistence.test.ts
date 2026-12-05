@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { reportedLimits } from "@keepdeck/plugin-api";
 import { serializeUsageCache } from "../domain/usage";
 import { createUsageManager, type UsageManager } from "./usageManager";
 import {
@@ -27,6 +28,7 @@ const SNAPSHOT = serializeUsageCache(
       },
     ],
   ]),
+  new Map(),
 );
 
 /** Let queued promise callbacks run. */
@@ -101,5 +103,42 @@ describe("initUsagePersistence", () => {
     await vi.advanceTimersByTimeAsync(USAGE_SAVE_DEBOUNCE_MS);
     expect(ipc.saveUsageCache).toHaveBeenCalledTimes(1);
     expect(ipc.saveUsageCache.mock.calls[0][0]).toContain("codex");
+  });
+
+  it("keeps across a restart when the windows were last stated whole, so a delayed report still lands", async () => {
+    vi.useFakeTimers();
+    const week = { usedPct: 10, resetsAt: 9_000_000, windowMinutes: 10_080 };
+    const five = { usedPct: 3, resetsAt: 8_000_000, windowMinutes: 300 };
+    dispose = initUsagePersistence(usage);
+    await vi.advanceTimersByTimeAsync(0);
+    // A whole poll at 50 names both; one at 100 names the week alone — the
+    // 5h window is gone; a session event at 120 names the week again, which
+    // says nothing of anything else.
+    usage.setAccount("codex", reportedLimits([week, five], 50));
+    usage.setAccount("codex", reportedLimits([week], 100));
+    usage.setAccount("codex", reportedLimits([{ ...week, usedPct: 11 }], 120, { partial: true }));
+    await vi.advanceTimersByTimeAsync(USAGE_SAVE_DEBOUNCE_MS);
+    const saved = ipc.saveUsageCache.mock.lastCall?.[0];
+    expect(saved).toBeDefined();
+    dispose();
+
+    // The restart, then the 5h window from an event stamped at 110 — after
+    // the last whole statement, so it joins, as it would have before.
+    const restarted = createUsageManager();
+    ipc.loadUsageCache.mockResolvedValue(saved);
+    dispose = initUsagePersistence(restarted);
+    await vi.advanceTimersByTimeAsync(0);
+    const lengths = () => {
+      const account = restarted.getSnapshot().accounts.get("codex");
+      return account?.kind === "reported" ? account.windows.map((window) => window.windowMinutes) : null;
+    };
+    // Restored as the account it was — not as the report that restored it.
+    expect(restarted.getSnapshot().accounts.get("codex")).not.toHaveProperty("partial");
+    // An event from before the poll that removed the 5h window cannot bring
+    // it back, after the restart as before it.
+    restarted.setAccount("codex", reportedLimits([five], 80, { partial: true }));
+    expect(lengths()).toEqual([10_080]);
+    restarted.setAccount("codex", reportedLimits([five], 110, { partial: true }));
+    expect(lengths()).toEqual([10_080, 300]);
   });
 });

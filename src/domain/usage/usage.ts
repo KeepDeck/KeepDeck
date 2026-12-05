@@ -88,7 +88,9 @@ export function foldAccount(
   const at = incoming.reportedAt;
   if (!current || current.kind !== "reported" || incoming.kind !== "reported") {
     if (current && at <= current.reportedAt) return { account: current, statedAt };
-    return { account: incoming, statedAt: whole ? Math.max(statedAt, at) : statedAt };
+    // An account is never partial — a report is.
+    const account = incoming.kind === "reported" ? withoutPartial(incoming) : incoming;
+    return { account, statedAt: whole ? Math.max(statedAt, at) : statedAt };
   }
   const held = kindCounts(current.windows);
   const sent = kindCounts(incoming.windows);
@@ -119,12 +121,17 @@ export function foldAccount(
     read.length === current.windows.length &&
     read.every((entry, index) => entry.window === current.windows[index]);
   if (unchanged) return { account: current, statedAt: nextStatedAt };
-  const { partial: _partial, ...newest } = at > current.reportedAt ? incoming : current;
+  const newest = withoutPartial(at > current.reportedAt ? incoming : current);
   const windows = read.map(({ window, readAt }) => {
     const { readAt: _readAt, ...rest } = window;
     return readAt < reportedAt ? { ...rest, readAt } : rest;
   });
   return { account: { ...newest, windows, reportedAt }, statedAt: nextStatedAt };
+}
+
+function withoutPartial<T extends { partial?: true }>(report: T): Omit<T, "partial"> {
+  const { partial: _partial, ...account } = report;
+  return account;
 }
 
 /** How many windows of each length and scope. */
@@ -325,13 +332,28 @@ export function windowExpired(
  * reader already rejects mismatches. */
 const USAGE_CACHE_VERSION = 1;
 
-/** Serialize the account map for the cache file. */
+/** A cached account, and when its set of windows was last stated whole
+ * ([`foldAccount`]) — kept beside it, so a restart does not move that time
+ * up to the account's newest, possibly partial, report. */
+export interface CachedAccount {
+  account: AccountUsage;
+  statedAt: number;
+}
+
+/** Serialize the account map, with each provider's whole-statement time,
+ * for the cache file. */
 export function serializeUsageCache(
   accounts: ReadonlyMap<string, AccountUsage>,
+  statements: ReadonlyMap<string, number>,
 ): string {
   return JSON.stringify({
     version: USAGE_CACHE_VERSION,
-    accounts: Object.fromEntries(accounts),
+    accounts: Object.fromEntries(
+      [...accounts].map(([provider, account]) => {
+        const statedAt = statements.get(provider);
+        return [provider, statedAt !== undefined && Number.isFinite(statedAt) ? { ...account, statedAt } : account];
+      }),
+    ),
   });
 }
 
@@ -370,8 +392,8 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
 /** Tolerant read of a cache file: entries that don't parse are dropped
  * individually — a damaged cache costs stale chips, never a boot. Only
  * `reported` accounts are kept (the cache exists to fill the bar). */
-export function hydrateUsageCache(json: string): Map<string, AccountUsage> {
-  const out = new Map<string, AccountUsage>();
+export function hydrateUsageCache(json: string): Map<string, CachedAccount> {
+  const out = new Map<string, CachedAccount>();
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -392,7 +414,11 @@ export function hydrateUsageCache(json: string): Map<string, AccountUsage> {
       .filter((w): w is { window: UsageWindow } => w !== null)
       .map((w) => w.window);
     if (windows.length === 0) continue;
-    out.set(provider, reportedLimits(windows, e.reportedAt));
+    // An entry written before the time was kept is as whole as its newest
+    // report — what a restart assumed then.
+    const statedAt =
+      typeof e.statedAt === "number" && Number.isFinite(e.statedAt) ? Math.min(e.statedAt, e.reportedAt) : e.reportedAt;
+    out.set(provider, { account: reportedLimits(windows, e.reportedAt), statedAt });
   }
   return out;
 }

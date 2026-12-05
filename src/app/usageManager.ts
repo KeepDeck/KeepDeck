@@ -6,6 +6,7 @@ import {
   samePaneUsage,
   type AccountUsage,
   type ApiActivity,
+  type CachedAccount,
   type NormalizedUsage,
   type PaneUsage,
   type UsageNormalizer,
@@ -73,6 +74,13 @@ export interface UsageManager {
    * — a native limits source or the persisted snapshot. Freshest-wins like
    * every account claim. */
   setAccount(provider: string, account: AccountUsage): void;
+  /** Restore a cached account: its windows as read, and its set of windows
+   * as last stated whole at `statedAt` — a restart moves that time no later,
+   * so a delayed report the account took before the restart it takes after. */
+  restoreAccount(provider: string, cached: CachedAccount): void;
+  /** Per provider: when its set of windows was last stated whole — what the
+   * cache keeps beside the account. */
+  statements(): ReadonlyMap<string, number>;
   /** Drop pane usage for panes that no longer exist. Account state stays —
    * the windows describe the account, not the pane that reported them. */
   retainPanes(liveIds: ReadonlySet<string>): void;
@@ -106,8 +114,7 @@ export function createUsageManager(): UsageManager {
    * finding). */
   const liveAccounts = new Set<string>();
   /** Per provider: when its set of windows was last stated whole
-   * ([`foldAccount`]) — runtime-only, like the accounts it guards; a
-   * restored account is itself a whole statement. */
+   * ([`foldAccount`]); the cache keeps it beside the account. */
   const statedAt = new Map<string, number>();
   /** Fold one account claim in; whether the account changed. */
   const foldIn = (provider: string, claim: AccountUsage): boolean => {
@@ -200,6 +207,18 @@ export function createUsageManager(): UsageManager {
 
     setAccount(provider, account) {
       if (foldIn(provider, account)) emit();
+    },
+
+    restoreAccount(provider, { account, statedAt: stated }) {
+      // Its windows join as read — partial, so it removes nothing a live
+      // report said first — and its statement is the one it carried.
+      const changed = foldIn(provider, account.kind === "reported" ? { ...account, partial: true } : account);
+      statedAt.set(provider, Math.max(statedAt.get(provider) ?? -Infinity, stated));
+      if (changed) emit();
+    },
+
+    statements() {
+      return new Map(statedAt);
     },
 
     retainPanes(liveIds) {

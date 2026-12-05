@@ -399,13 +399,10 @@ describe("usage cache", () => {
     sourcePaneId: "pane-7",
   };
 
-  it("round-trips accounts, blanking the pane attribution", () => {
-    const json = serializeUsageCache(new Map([["claude", reported]]));
-    const back = hydrateUsageCache(json);
-    expect(back.get("claude")).toEqual({
-      ...reported,
-      sourcePaneId: "",
-    });
+  it("round-trips accounts with when they were stated whole, blanking the pane attribution", () => {
+    const statedAt = reported.reportedAt - 20_000;
+    const json = serializeUsageCache(new Map([["claude", reported]]), new Map([["claude", statedAt]]));
+    expect(hydrateUsageCache(json).get("claude")).toEqual({ account: { ...reported, sourcePaneId: "" }, statedAt });
   });
 
   it("reads an entry written before windows said where their period began", () => {
@@ -414,7 +411,9 @@ describe("usage cache", () => {
       accounts: { codex: { kind: "reported", reportedAt: 5, windows: [{ usedPct: 3, resetsAt: 9, windowMinutes: 43_200 }] } },
     });
     const back = hydrateUsageCache(json).get("codex");
-    expect(back?.kind === "reported" ? back.windows : null).toEqual([{ usedPct: 3, resetsAt: 9, windowMinutes: 43_200 }]);
+    expect(back?.account.kind === "reported" ? back.account.windows : null).toEqual([{ usedPct: 3, resetsAt: 9, windowMinutes: 43_200 }]);
+    // Nor when its windows were last stated whole: as whole as its newest report.
+    expect(back?.statedAt).toBe(5);
   });
 
   it("drops damaged entries individually and survives garbage", () => {
@@ -430,12 +429,10 @@ describe("usage cache", () => {
     });
     const back = hydrateUsageCache(json);
     expect([...back.keys()]).toEqual(["good"]);
-    expect(back.get("good")?.kind === "reported").toBe(true);
-    if (back.get("good")?.kind === "reported") {
-      expect(back.get("good")).toMatchObject({
-        windows: [{ usedPct: 100, resetsAt: null, windowMinutes: null }],
-      });
-    }
+    expect(back.get("good")?.account).toMatchObject({
+      kind: "reported",
+      windows: [{ usedPct: 100, resetsAt: null, windowMinutes: null }],
+    });
     expect(hydrateUsageCache("not json").size).toBe(0);
     expect(hydrateUsageCache("{}").size).toBe(0);
   });
