@@ -4,6 +4,7 @@ import {
   contextPct,
   gateAccountClaim,
   foldAccount,
+  reportState,
   hydrateUsageCache,
   mergePaneReplay,
   mergePaneUsage,
@@ -25,8 +26,9 @@ describe("foldAccount", () => {
     reportedAt,
     sourcePaneId: "",
   });
+  /** Fold a report into an account last stated whole at `statedAt`. */
   const fold = (current: AccountUsage | undefined, incoming: AccountUsage, statedAt = -Infinity) =>
-    foldAccount(current, statedAt, incoming).account;
+    foldAccount(current && { account: current, statedAt }, reportState(incoming)).account;
   const week = { usedPct: 42, resetsAt: 900, windowMinutes: 10_080 };
   const month = { usedPct: 32, resetsAt: 9_000, windowMinutes: 43_200 };
   const report = (windows: UsageWindow[], reportedAt: number, partial = false): AccountUsage => ({
@@ -77,10 +79,33 @@ describe("foldAccount", () => {
   });
 
   it("dates the account's whole statement by whole reports alone", () => {
-    expect(foldAccount(undefined, -Infinity, report([week], 100, true)).statedAt).toBe(-Infinity);
-    expect(foldAccount(undefined, -Infinity, report([week], 100)).statedAt).toBe(100);
-    expect(foldAccount(report([week], 100), 100, report([week], 90)).statedAt).toBe(100);
-    expect(foldAccount(report([week, month], 100), 100, report([week], 110, true)).statedAt).toBe(100);
+    const stated = (account: AccountUsage, statedAt: number) => ({ account, statedAt });
+    expect(foldAccount(undefined, reportState(report([week], 100, true)))).toEqual({ account: report([week], 100), statedAt: -Infinity });
+    expect(foldAccount(undefined, reportState(report([week], 100))).statedAt).toBe(100);
+    expect(foldAccount(stated(report([week], 100), 100), reportState(report([week], 90))).statedAt).toBe(100);
+    expect(foldAccount(stated(report([week, month], 100), 100), reportState(report([week], 110, true))).statedAt).toBe(100);
+    // A whole report older than the account's windows still dates the
+    // statement — and that alone is a change worth keeping.
+    const fresher = stated(report([{ ...week, usedPct: 44 }], 120), 80);
+    const late = foldAccount(fresher, reportState(report([week], 100)));
+    expect(late).toEqual(stated(fresher.account, 100));
+    expect(late.account).toBe(fresher.account);
+    // Nothing moved at all: the very same state.
+    expect(foldAccount(fresher, reportState(report([week], 70)))).toBe(fresher);
+  });
+
+  it("folds a restored state by the same rules, whichever lands first", () => {
+    const five = { usedPct: 3, resetsAt: 800, windowMinutes: 300 };
+    // A replayed 5h reading at 80, and a cache stating at 100 that the
+    // account had the week alone, its week read at 120.
+    const replayed = reportState(report([five], 80, true));
+    const restored = { account: report([{ ...week, usedPct: 44 }], 120), statedAt: 100 };
+    const either = [foldAccount(foldAccount(undefined, replayed), restored), foldAccount(foldAccount(undefined, restored), replayed)];
+    for (const state of either) expect(state).toEqual(restored);
+    // A restored reading older than the one already held does not replace it.
+    const held = foldAccount(undefined, reportState(report([{ ...week, usedPct: 90 }], 90)));
+    const stale = { account: report([{ ...week, usedPct: 40, readAt: 40 }], 120), statedAt: 40 };
+    expect(foldAccount(held, stale).account).toMatchObject({ windows: [{ usedPct: 90, readAt: 90 }], reportedAt: 120 });
   });
 
   it("tells apart windows that share a length and a scope by their order, and only when it can", () => {
@@ -401,8 +426,11 @@ describe("usage cache", () => {
 
   it("round-trips accounts with when they were stated whole, blanking the pane attribution", () => {
     const statedAt = reported.reportedAt - 20_000;
-    const json = serializeUsageCache(new Map([["claude", reported]]), new Map([["claude", statedAt]]));
+    const json = serializeUsageCache(new Map([["claude", { account: reported, statedAt }]]));
     expect(hydrateUsageCache(json).get("claude")).toEqual({ account: { ...reported, sourcePaneId: "" }, statedAt });
+    // Never stated whole stays never, across the restart.
+    const never = serializeUsageCache(new Map([["claude", { account: reported, statedAt: -Infinity }]]));
+    expect(hydrateUsageCache(never).get("claude")?.statedAt).toBe(-Infinity);
   });
 
   it("reads an entry written before windows said where their period began", () => {

@@ -52,21 +52,35 @@ export function windowReadAt(
   return window.readAt ?? account.reportedAt;
 }
 
-/** An account report folded into the account: the account, and when its
+/** One provider's account as the host holds it — one state, folded,
+ * published and kept together: its windows, each with when it was read
+ * (`readAt`, when older than the account's newest report), and when its
  * set of windows was last stated whole. */
-export interface AccountFold {
+export interface AccountState {
   account: AccountUsage;
+  /** When the set of windows was last stated whole; -Infinity before any
+   * whole statement. */
   statedAt: number;
 }
 
+/** A report as account state: a whole report states its set of windows as
+ * of its time, a partial one states none. */
+export function reportState(report: AccountUsage): AccountState {
+  const partial = report.kind === "reported" && report.partial === true;
+  return { account: report, statedAt: partial ? -Infinity : report.reportedAt };
+}
+
 /**
- * Freshest-wins, window by window. Each window keeps its freshest reading
- * and when it was read (`readAt`, when older than the account's newest
- * report); ties keep the incumbent. A window a report does not name is gone
- * only when a WHOLE report read after it says so — a partial report leaves
- * it standing — and a window the account lacks joins only from a report
- * newer than the account's last whole statement, so a late report cannot
- * bring back what a newer one removed.
+ * Freshest-wins, window by window, between two account states — a live
+ * report ([`reportState`]) or a restored one alike, so the order they
+ * arrive in decides nothing.
+ * - A window both name keeps the fresher reading, by each one's own read
+ *   time; ties keep the incumbent.
+ * - A window only the account holds goes when the other states the set
+ *   of windows AFTER that window was read; otherwise it stands.
+ * - A window only the other names joins when it was read after the
+ *   account's last whole statement — a late reading cannot bring back
+ *   what a newer statement removed.
  *
  * Window by window, because the lanes race: a poll is stamped when it was
  * sent, and a session's event can land between the send and the answer.
@@ -79,54 +93,60 @@ export interface AccountFold {
  * would be taken for the first — so those of its windows wait for a report
  * that can.
  */
-export function foldAccount(
-  current: AccountUsage | undefined,
-  statedAt: number,
-  incoming: AccountUsage,
-): AccountFold {
-  const whole = incoming.kind !== "reported" || incoming.partial !== true;
-  const at = incoming.reportedAt;
-  if (!current || current.kind !== "reported" || incoming.kind !== "reported") {
-    if (current && at <= current.reportedAt) return { account: current, statedAt };
+export function foldAccount(current: AccountState | undefined, incoming: AccountState): AccountState {
+  const statedAt = Math.max(current?.statedAt ?? -Infinity, incoming.statedAt);
+  const theirs = incoming.account;
+  if (!current || current.account.kind !== "reported" || theirs.kind !== "reported") {
+    if (current && theirs.reportedAt <= current.account.reportedAt) return restated(current, current.account, statedAt);
     // An account is never partial — a report is.
-    const account = incoming.kind === "reported" ? withoutPartial(incoming) : incoming;
-    return { account, statedAt: whole ? Math.max(statedAt, at) : statedAt };
+    return { account: theirs.kind === "reported" ? withoutPartial(theirs) : theirs, statedAt };
   }
-  const held = kindCounts(current.windows);
-  const sent = kindCounts(incoming.windows);
+  const ours = current.account;
+  const stating = incoming.statedAt > -Infinity;
+  const held = kindCounts(ours.windows);
+  const sent = kindCounts(theirs.windows);
   const named = new Map(
-    [...accountWindowKeys("", incoming.windows)]
+    [...accountWindowKeys("", theirs.windows)]
       .filter(([window]) => {
         const kind = windowReportKey("", window);
-        return whole || !held.has(kind) || held.get(kind) === sent.get(kind);
+        return stating || !held.has(kind) || held.get(kind) === sent.get(kind);
       })
       .map(([window, entry]) => [entry.key, window]),
   );
   const read: { window: UsageWindow; readAt: number }[] = [];
-  for (const [window, { key }] of accountWindowKeys("", current.windows)) {
-    const readAt = windowReadAt(current, window);
+  for (const [window, { key }] of accountWindowKeys("", ours.windows)) {
+    const readAt = windowReadAt(ours, window);
     const fresh = named.get(key);
     named.delete(key);
-    if (at <= readAt) read.push({ window, readAt });
-    else if (fresh) read.push({ window: fresh, readAt: windowReadAt(incoming, fresh) });
-    else if (!whole) read.push({ window, readAt });
+    if (fresh) {
+      const freshAt = windowReadAt(theirs, fresh);
+      read.push(freshAt > readAt ? { window: fresh, readAt: freshAt } : { window, readAt });
+    } else if (incoming.statedAt <= readAt) {
+      read.push({ window, readAt });
+    }
   }
-  if (at > statedAt) {
-    for (const fresh of named.values()) read.push({ window: fresh, readAt: windowReadAt(incoming, fresh) });
+  for (const fresh of named.values()) {
+    const freshAt = windowReadAt(theirs, fresh);
+    if (freshAt > current.statedAt) read.push({ window: fresh, readAt: freshAt });
   }
-  const nextStatedAt = whole ? Math.max(statedAt, at) : statedAt;
-  const reportedAt = Math.max(current.reportedAt, at);
+  const reportedAt = Math.max(ours.reportedAt, theirs.reportedAt);
   const unchanged =
-    reportedAt === current.reportedAt &&
-    read.length === current.windows.length &&
-    read.every((entry, index) => entry.window === current.windows[index]);
-  if (unchanged) return { account: current, statedAt: nextStatedAt };
-  const newest = withoutPartial(at > current.reportedAt ? incoming : current);
+    reportedAt === ours.reportedAt &&
+    read.length === ours.windows.length &&
+    read.every((entry, index) => entry.window === ours.windows[index]);
+  if (unchanged) return restated(current, ours, statedAt);
+  const newest = withoutPartial(theirs.reportedAt > ours.reportedAt ? theirs : ours);
   const windows = read.map(({ window, readAt }) => {
     const { readAt: _readAt, ...rest } = window;
     return readAt < reportedAt ? { ...rest, readAt } : rest;
   });
-  return { account: { ...newest, windows, reportedAt }, statedAt: nextStatedAt };
+  return { account: { ...newest, windows, reportedAt }, statedAt };
+}
+
+/** The same state when nothing moved — its identity is how the host knows
+ * there is nothing to publish. */
+function restated(current: AccountState, account: AccountUsage, statedAt: number): AccountState {
+  return statedAt === current.statedAt && account === current.account ? current : { account, statedAt };
 }
 
 function withoutPartial<T extends { partial?: true }>(report: T): Omit<T, "partial"> {
@@ -332,27 +352,16 @@ export function windowExpired(
  * reader already rejects mismatches. */
 const USAGE_CACHE_VERSION = 1;
 
-/** A cached account, and when its set of windows was last stated whole
- * ([`foldAccount`]) — kept beside it, so a restart does not move that time
- * up to the account's newest, possibly partial, report. */
-export interface CachedAccount {
-  account: AccountUsage;
-  statedAt: number;
-}
-
-/** Serialize the account map, with each provider's whole-statement time,
- * for the cache file. */
-export function serializeUsageCache(
-  accounts: ReadonlyMap<string, AccountUsage>,
-  statements: ReadonlyMap<string, number>,
-): string {
+/** Serialize the account states for the cache file — each account with
+ * when its set of windows was last stated whole (null before any). */
+export function serializeUsageCache(states: ReadonlyMap<string, AccountState>): string {
   return JSON.stringify({
     version: USAGE_CACHE_VERSION,
     accounts: Object.fromEntries(
-      [...accounts].map(([provider, account]) => {
-        const statedAt = statements.get(provider);
-        return [provider, statedAt !== undefined && Number.isFinite(statedAt) ? { ...account, statedAt } : account];
-      }),
+      [...states].map(([provider, { account, statedAt }]) => [
+        provider,
+        { ...account, statedAt: Number.isFinite(statedAt) ? statedAt : null },
+      ]),
     ),
   });
 }
@@ -392,8 +401,8 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
 /** Tolerant read of a cache file: entries that don't parse are dropped
  * individually — a damaged cache costs stale chips, never a boot. Only
  * `reported` accounts are kept (the cache exists to fill the bar). */
-export function hydrateUsageCache(json: string): Map<string, CachedAccount> {
-  const out = new Map<string, CachedAccount>();
+export function hydrateUsageCache(json: string): Map<string, AccountState> {
+  const out = new Map<string, AccountState>();
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -414,10 +423,14 @@ export function hydrateUsageCache(json: string): Map<string, CachedAccount> {
       .filter((w): w is { window: UsageWindow } => w !== null)
       .map((w) => w.window);
     if (windows.length === 0) continue;
-    // An entry written before the time was kept is as whole as its newest
-    // report — what a restart assumed then.
+    // Null: never stated whole. Absent: an entry written before the time
+    // was kept, as whole as its newest report — what a restart assumed then.
     const statedAt =
-      typeof e.statedAt === "number" && Number.isFinite(e.statedAt) ? Math.min(e.statedAt, e.reportedAt) : e.reportedAt;
+      e.statedAt === null
+        ? -Infinity
+        : typeof e.statedAt === "number" && Number.isFinite(e.statedAt)
+          ? Math.min(e.statedAt, e.reportedAt)
+          : e.reportedAt;
     out.set(provider, { account: reportedLimits(windows, e.reportedAt), statedAt });
   }
   return out;

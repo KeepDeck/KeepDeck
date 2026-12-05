@@ -1,12 +1,13 @@
 import {
   foldAccount,
   gateAccountClaim,
+  reportState,
   mergePaneReplay,
   mergePaneUsage,
   samePaneUsage,
   type AccountUsage,
+  type AccountState,
   type ApiActivity,
-  type CachedAccount,
   type NormalizedUsage,
   type PaneUsage,
   type UsageNormalizer,
@@ -37,6 +38,10 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 
 export interface UsageSnapshot {
   accounts: ReadonlyMap<string, AccountUsage>;
+  /** Each account with when its set of windows was last stated whole
+   * ([`AccountState`]) — what the cache keeps. A new map whenever either
+   * part moves; `accounts` only when an account does. */
+  accountStates: ReadonlyMap<string, AccountState>;
   panes: ReadonlyMap<string, PaneUsage>;
 }
 
@@ -74,13 +79,10 @@ export interface UsageManager {
    * — a native limits source or the persisted snapshot. Freshest-wins like
    * every account claim. */
   setAccount(provider: string, account: AccountUsage): void;
-  /** Restore a cached account: its windows as read, and its set of windows
-   * as last stated whole at `statedAt` — a restart moves that time no later,
-   * so a delayed report the account took before the restart it takes after. */
-  restoreAccount(provider: string, cached: CachedAccount): void;
-  /** Per provider: when its set of windows was last stated whole — what the
-   * cache keeps beside the account. */
-  statements(): ReadonlyMap<string, number>;
+  /** Restore a cached account state — folded by the same rules as any
+   * report, so it makes no difference whether it lands before or after a
+   * live one. */
+  restoreAccount(provider: string, state: AccountState): void;
   /** Drop pane usage for panes that no longer exist. Account state stays —
    * the windows describe the account, not the pane that reported them. */
   retainPanes(liveIds: ReadonlySet<string>): void;
@@ -103,8 +105,9 @@ export interface UsageManager {
 
 export function createUsageManager(): UsageManager {
   let accounts: ReadonlyMap<string, AccountUsage> = new Map();
+  let accountStates: ReadonlyMap<string, AccountState> = new Map();
   let panes: ReadonlyMap<string, PaneUsage> = new Map();
-  let snapshot: UsageSnapshot = { accounts, panes };
+  let snapshot: UsageSnapshot = { accounts, accountStates, panes };
   const listeners = new Set<() => void>();
   /** Provenance: keys that received LIVE (non-replay) data this run. A
    * catch-up replay merges like any report — the tailer deliberately splits
@@ -113,16 +116,13 @@ export function createUsageManager(): UsageManager {
    * provenance once dropped the second half of every replay (review
    * finding). */
   const liveAccounts = new Set<string>();
-  /** Per provider: when its set of windows was last stated whole
-   * ([`foldAccount`]); the cache keeps it beside the account. */
-  const statedAt = new Map<string, number>();
-  /** Fold one account claim in; whether the account changed. */
-  const foldIn = (provider: string, claim: AccountUsage): boolean => {
-    const current = accounts.get(provider);
-    const folded = foldAccount(current, statedAt.get(provider) ?? -Infinity, claim);
-    statedAt.set(provider, folded.statedAt);
-    if (folded.account === current) return false;
-    accounts = new Map(accounts).set(provider, folded.account);
+  /** Fold one account state in ([`foldAccount`]); whether the state moved. */
+  const foldIn = (provider: string, incoming: AccountState): boolean => {
+    const current = accountStates.get(provider);
+    const next = foldAccount(current, incoming);
+    if (next === current) return false;
+    accountStates = new Map(accountStates).set(provider, next);
+    if (next.account !== current?.account) accounts = new Map(accounts).set(provider, next.account);
     return true;
   };
   const livePanes = new Set<string>();
@@ -134,7 +134,7 @@ export function createUsageManager(): UsageManager {
   const normalizers = new Map<string, UsageNormalizer>();
 
   function emit(): void {
-    snapshot = { accounts, panes };
+    snapshot = { accounts, accountStates, panes };
     for (const listener of [...listeners]) listener();
   }
 
@@ -174,7 +174,7 @@ export function createUsageManager(): UsageManager {
           account.kind === "reported"
             ? { ...account, sourcePaneId: paneId }
             : account;
-        if (foldIn(provider, claimed)) changed = true;
+        if (foldIn(provider, reportState(claimed))) changed = true;
       }
       if (result.pane) {
         const current = panes.get(paneId);
@@ -206,19 +206,11 @@ export function createUsageManager(): UsageManager {
     },
 
     setAccount(provider, account) {
-      if (foldIn(provider, account)) emit();
+      if (foldIn(provider, reportState(account))) emit();
     },
 
-    restoreAccount(provider, { account, statedAt: stated }) {
-      // Its windows join as read — partial, so it removes nothing a live
-      // report said first — and its statement is the one it carried.
-      const changed = foldIn(provider, account.kind === "reported" ? { ...account, partial: true } : account);
-      statedAt.set(provider, Math.max(statedAt.get(provider) ?? -Infinity, stated));
-      if (changed) emit();
-    },
-
-    statements() {
-      return new Map(statedAt);
+    restoreAccount(provider, state) {
+      if (foldIn(provider, state)) emit();
     },
 
     retainPanes(liveIds) {

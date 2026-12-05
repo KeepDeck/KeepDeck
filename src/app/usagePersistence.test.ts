@@ -21,14 +21,16 @@ const SNAPSHOT = serializeUsageCache(
     [
       "claude",
       {
-        kind: "reported" as const,
-        windows: [{ usedPct: 42, resetsAt: null, windowMinutes: 300 }],
-        reportedAt: 1_000,
-        sourcePaneId: "",
+        account: {
+          kind: "reported" as const,
+          windows: [{ usedPct: 42, resetsAt: null, windowMinutes: 300 }],
+          reportedAt: 1_000,
+          sourcePaneId: "",
+        },
+        statedAt: 1_000,
       },
     ],
   ]),
-  new Map(),
 );
 
 /** Let queued promise callbacks run. */
@@ -140,5 +142,34 @@ describe("initUsagePersistence", () => {
     expect(lengths()).toEqual([10_080]);
     restarted.setAccount("codex", reportedLimits([five], 110, { partial: true }));
     expect(lengths()).toEqual([10_080, 300]);
+  });
+
+  it("saves a late whole report that moves only when the windows were stated whole", async () => {
+    vi.useFakeTimers();
+    const week = { usedPct: 10, resetsAt: 9_000_000, windowMinutes: 10_080 };
+    const five = { usedPct: 3, resetsAt: 8_000_000, windowMinutes: 300 };
+    dispose = initUsagePersistence(usage);
+    await vi.advanceTimersByTimeAsync(0);
+    usage.setAccount("codex", reportedLimits([week], 50));
+    usage.setAccount("codex", reportedLimits([{ ...week, usedPct: 11 }], 120, { partial: true }));
+    await vi.advanceTimersByTimeAsync(USAGE_SAVE_DEBOUNCE_MS);
+    const before = usage.getSnapshot().accounts;
+    // A poll stamped 100 lands late: its week is older than the one held, so
+    // no account moves — but the account was stated whole later than before.
+    usage.setAccount("codex", reportedLimits([week], 100));
+    expect(usage.getSnapshot().accounts).toBe(before);
+    await vi.advanceTimersByTimeAsync(USAGE_SAVE_DEBOUNCE_MS);
+    const saved = ipc.saveUsageCache.mock.lastCall?.[0];
+    dispose();
+
+    // After the restart a 5h event stamped 75 — before that statement —
+    // cannot bring back a window it left out.
+    const restarted = createUsageManager();
+    ipc.loadUsageCache.mockResolvedValue(saved);
+    dispose = initUsagePersistence(restarted);
+    await vi.advanceTimersByTimeAsync(0);
+    restarted.setAccount("codex", reportedLimits([five], 75, { partial: true }));
+    const account = restarted.getSnapshot().accounts.get("codex");
+    expect(account?.kind === "reported" ? account.windows.map((window) => window.windowMinutes) : null).toEqual([10_080]);
   });
 });
