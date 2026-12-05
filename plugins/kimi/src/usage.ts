@@ -211,7 +211,7 @@ function windowMinutesOf(window: unknown): number | null {
     case "TIME_UNIT_HOUR":
       return duration * 60;
     case "TIME_UNIT_DAY":
-      return duration * 1440;
+      return duration * PERIOD_MINUTES.day;
     default:
       return null;
   }
