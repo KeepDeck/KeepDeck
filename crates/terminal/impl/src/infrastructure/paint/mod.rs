@@ -21,6 +21,7 @@ mod surface;
 mod text;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use cosmic_text::{FontSystem, Style, SwashCache, Weight};
 use futures_executor::block_on;
@@ -93,6 +94,58 @@ pub enum PaintError {
     SurfaceInvalid,
 }
 
+/// What went wrong on the GPU that no call answered with, as wgpu reported
+/// it. Handed to the sink given to [`Painter::new`], on whichever thread
+/// wgpu found it — inside the failing call, or when the device is polled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GpuFault {
+    /// The device is gone: nothing made on it draws again, and a painter is
+    /// built anew to draw at all.
+    Lost(LostReason),
+    /// An error no call returned; wgpu's text travels as data.
+    Error { kind: ErrorKind, detail: Box<str> },
+}
+
+/// Why the device was lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostReason {
+    /// The driver or the system took it: a GPU removed, a reset.
+    Unknown,
+    /// Its `destroy` was called.
+    Destroyed,
+}
+
+/// What kind of error wgpu raised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    OutOfMemory,
+    Validation,
+    Internal,
+}
+
+impl From<wgpu::DeviceLostReason> for LostReason {
+    fn from(reason: wgpu::DeviceLostReason) -> LostReason {
+        match reason {
+            wgpu::DeviceLostReason::Unknown => LostReason::Unknown,
+            wgpu::DeviceLostReason::Destroyed => LostReason::Destroyed,
+        }
+    }
+}
+
+impl From<wgpu::Error> for GpuFault {
+    fn from(error: wgpu::Error) -> GpuFault {
+        let (kind, detail) = match error {
+            wgpu::Error::OutOfMemory { source } => (ErrorKind::OutOfMemory, source.to_string()),
+            wgpu::Error::Validation { description, .. } => (ErrorKind::Validation, description),
+            wgpu::Error::Internal { description, .. } => (ErrorKind::Internal, description),
+        };
+        GpuFault::Error {
+            kind,
+            detail: detail.into(),
+        }
+    }
+}
+
 /// The GPU the painter draws with: the instance surfaces are made on, the
 /// adapter they are checked against, the device and its queue.
 struct Gpu {
@@ -103,8 +156,10 @@ struct Gpu {
 }
 
 impl Gpu {
-    /// A Metal device; the low-power adapter is enough for text.
-    fn new() -> Result<Gpu, PaintError> {
+    /// A Metal device; the low-power adapter is enough for text. Its loss and
+    /// the errors no call returns go to `faults` — in place of wgpu's own
+    /// handler, which panics.
+    fn new(faults: Arc<dyn Fn(GpuFault) + Send + Sync>) -> Result<Gpu, PaintError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::METAL,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -123,6 +178,11 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(PaintError::NoDevice)?;
+        let lost = Arc::clone(&faults);
+        device.set_device_lost_callback(move |reason, _message| {
+            lost(GpuFault::Lost(reason.into()));
+        });
+        device.on_uncaptured_error(Arc::new(move |error| faults(error.into())));
         Ok(Gpu {
             instance,
             adapter,
@@ -157,8 +217,12 @@ impl Painter {
     pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
     /// The painter of `face`: its files loaded beside the system's faces
-    /// (which glyphs it lacks fall back to), and the GPU.
-    pub fn new(face: Face) -> Result<Painter, PaintError> {
+    /// (which glyphs it lacks fall back to), and the GPU, whose faults go to
+    /// `faults` as codes.
+    pub fn new(
+        face: Face,
+        faults: impl Fn(GpuFault) + Send + Sync + 'static,
+    ) -> Result<Painter, PaintError> {
         let mut fonts = FontSystem::new();
         for file in face.files {
             if let Err(error) = fonts.db_mut().load_font_file(&file) {
@@ -170,7 +234,7 @@ impl Painter {
             .resolve_face(&mut fonts, Weight::NORMAL, Style::Normal)
             .ok_or(PaintError::FontMissing)?;
 
-        let gpu = Gpu::new()?;
+        let gpu = Gpu::new(Arc::new(faults))?;
         let device = &gpu.device;
         let uniform_layout = create_uniform_bind_group_layout(device);
         let atlas_layout = create_atlas_bind_group_layout(device);

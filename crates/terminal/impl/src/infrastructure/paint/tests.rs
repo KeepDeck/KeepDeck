@@ -10,6 +10,8 @@ fn painter_pane_and_surface_move_to_another_thread() {
 }
 
 #[cfg(target_os = "macos")]
+mod faults;
+#[cfg(target_os = "macos")]
 mod offscreen;
 
 #[cfg(target_os = "macos")]
@@ -68,7 +70,9 @@ mod support {
     pub(in crate::infrastructure::paint) fn painter() -> MutexGuard<'static, Painter> {
         static PAINTER: OnceLock<Mutex<Painter>> = OnceLock::new();
         PAINTER
-            .get_or_init(|| Mutex::new(Painter::new(sf_mono()).expect("a painter of SF Mono")))
+            .get_or_init(|| {
+                Mutex::new(Painter::new(sf_mono(), |_| {}).expect("a painter of SF Mono"))
+            })
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }

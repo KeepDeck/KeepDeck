@@ -99,7 +99,7 @@ fn row_overflow_advances_to_a_new_shelf() {
 
 #[test]
 fn an_entry_unused_for_ten_ticks_is_evicted_and_one_in_use_stays() {
-    let gpu = Gpu::new().expect("a Metal device");
+    let gpu = Gpu::new(std::sync::Arc::new(|_| {})).expect("a Metal device");
     let mut atlas = GlyphAtlas::new(&gpu.device);
     let (used, unused) = (filler(1), filler(2));
     assert!(matches!(atlas.get_or_insert(used, square), Ok(Some(_))));
@@ -160,7 +160,7 @@ fn the_painter_ages_its_atlas_on_the_ticks_that_drew_and_only_on_those() {
 
 #[test]
 fn a_full_layer_sends_packing_to_the_next_and_past_the_last_the_atlas_is_full() {
-    let gpu = Gpu::new().expect("a Metal device");
+    let gpu = Gpu::new(std::sync::Arc::new(|_| {})).expect("a Metal device");
     let mut atlas = GlyphAtlas::new(&gpu.device);
     let mut glyphs = 0..;
     let mut place = |atlas: &mut GlyphAtlas, raster: fn() -> Option<RasterizedGlyph>| {

@@ -49,7 +49,7 @@ fn a_hundred_and_fifty_attaches_leave_the_footprint_at_its_warm_baseline() {
     // The painting thread owns the painter and every layer, as the render
     // thread will: it has no run loop, so it commits Core Animation itself.
     thread::spawn(move || {
-        let mut painter = Painter::new(sf_mono()).expect("a painter of SF Mono");
+        let mut painter = Painter::new(sf_mono(), |_| {}).expect("a painter of SF Mono");
         let frame = three_glyphs();
         for cycle in 1..=CYCLES {
             let layer = autoreleasepool(|_| attach_draw_detach(&mut painter, &frame, cycle == 1));

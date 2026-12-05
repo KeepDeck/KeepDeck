@@ -42,7 +42,7 @@ fn a_buffer_grows_to_a_power_of_two_of_at_least_1024_and_never_shrinks() {
 
 #[test]
 fn a_kind_s_buffer_is_kept_across_frames_until_one_outgrows_it() {
-    let gpu = Gpu::new().expect("a Metal device");
+    let gpu = Gpu::new(std::sync::Arc::new(|_| {})).expect("a Metal device");
     let rects = |count| {
         vec![
             RectInstance {

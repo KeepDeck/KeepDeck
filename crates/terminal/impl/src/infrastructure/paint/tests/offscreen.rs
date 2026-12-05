@@ -165,30 +165,39 @@ fn cell_metrics_come_from_sf_mono_on_a_16px_line() {
 
 #[test]
 fn a_family_no_loaded_face_has_is_refused() {
-    let missing = Painter::new(Face {
-        family: "No Such Mono".to_string(),
-        files: Vec::new(),
-    });
+    let missing = Painter::new(
+        Face {
+            family: "No Such Mono".to_string(),
+            files: Vec::new(),
+        },
+        |_| {},
+    );
     assert!(matches!(missing, Err(PaintError::FontMissing)));
 }
 
 #[test]
 fn a_face_with_no_advance_to_measure_a_cell_by_is_refused() {
     // Al Bayan, an Arabic face macOS ships, has no "M".
-    let unmeasurable = Painter::new(Face {
-        family: "Al Bayan".to_string(),
-        files: Vec::new(),
-    });
+    let unmeasurable = Painter::new(
+        Face {
+            family: "Al Bayan".to_string(),
+            files: Vec::new(),
+        },
+        |_| {},
+    );
     assert!(matches!(unmeasurable, Err(PaintError::FontMissing)));
 }
 
 #[test]
 fn a_face_file_that_does_not_load_is_refused_with_the_os_s_error() {
     // A family the system has, but a file of it that cannot be read.
-    let unreadable = Painter::new(Face {
-        family: "Menlo".to_string(),
-        files: vec!["/nonexistent/Menlo-Regular.ttf".into()],
-    });
+    let unreadable = Painter::new(
+        Face {
+            family: "Menlo".to_string(),
+            files: vec!["/nonexistent/Menlo-Regular.ttf".into()],
+        },
+        |_| {},
+    );
     let Err(PaintError::FontUnreadable { file, error }) = unreadable else {
         panic!("an unreadable file is refused as such");
     };
