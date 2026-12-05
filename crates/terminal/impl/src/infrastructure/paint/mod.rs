@@ -10,6 +10,7 @@
 //! physical pixels, and every colour comes from the Frame: the painter decides
 //! nothing a Frame says.
 
+mod aging;
 mod atlas;
 mod block;
 mod instances;
@@ -133,6 +134,8 @@ pub struct Painter {
     shapes: TextShapeCache,
     /// The regular face: what cells are measured from.
     face: FaceInfo,
+    /// Something was drawn since the last tick's end.
+    drew: bool,
 }
 
 impl Painter {
@@ -207,6 +210,7 @@ impl Painter {
             swash: SwashCache::new(),
             shapes,
             face: regular,
+            drew: false,
         })
     }
 
@@ -248,6 +252,7 @@ impl Painter {
     /// Draw `frame` into `target`, of [`Self::FORMAT`] and as big as the pane
     /// shows, and submit it.
     pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) {
+        self.drew = true;
         let mut glyphs = Glyphs {
             shapes: &mut self.shapes,
             raster: Raster {
@@ -306,11 +311,17 @@ impl Painter {
         queue.submit([encoder.finish()]);
     }
 
-    /// Once per display tick: age the atlas and the shape cache. Eviction
-    /// happens here, never in the middle of a tick's draws.
+    /// The end of a display tick: the atlas and the shape cache age, and the
+    /// atlas is compacted if it filled — when the tick drew. A tick that drew
+    /// nothing ages nothing: ages count the ticks that drew, not time, so the
+    /// glyphs of idle panes stay however long they stay idle. Eviction happens
+    /// here, never in the middle of a tick's draws.
     pub fn end_tick(&mut self) {
-        self.atlas.end_frame();
-        self.shapes.end_frame();
+        if !std::mem::take(&mut self.drew) {
+            return;
+        }
+        self.atlas.end_tick();
+        self.shapes.end_tick();
     }
 }
 

@@ -3,8 +3,9 @@
 //! and keeps a cluster's glyphs without cosmic-text's line, and `shape_char`
 //! reports no baseline — both glyph paths sit on the cell's baseline, which the
 //! painter measures from the face's em metrics (`resolve_face`), where
-//! term_gpu's `FaceMetrics` made the cell; a subpixel mask folds through
-//! `as_chunks`.
+//! term_gpu's `FaceMetrics` made the cell; a face with no advance for "M" is
+//! not resolved; both tiers age as the atlas does (`aging`), `end_frame` being
+//! `end_tick`; a subpixel mask folds through `as_chunks`.
 //!
 //! Bridge between `cosmic-text` and our glyph atlas.
 //!
@@ -43,6 +44,7 @@ use cosmic_text::{
     SwashCache, SwashContent, Weight,
 };
 
+use super::aging::{forget_unused, Kept, Tick};
 use super::atlas::{GlyphFormat, RasterizedGlyph};
 
 /// Single-codepoint glyph resolved via direct cmap lookup, bypassing
@@ -81,15 +83,10 @@ struct CharGlyphKey {
     font_id: fontdb::ID,
 }
 
-struct CachedCharGlyph {
-    glyph_id: Option<u16>,
-    last_used_frame: u32,
-}
-
-/// Drop entries from the shape cache after this many consecutive frames
-/// without a hit. Cheap to keep entries around (text is small), but unbounded
-/// growth becomes a problem when callers shape unique text per row.
-const SHAPE_CACHE_MAX_UNUSED_FRAMES: u32 = 60;
+/// Drop entries from the shape cache after this many consecutive ticks that
+/// drew without a hit. Cheap to keep entries around (text is small), but
+/// unbounded growth becomes a problem when callers shape unique text per row.
+const SHAPE_CACHE_MAX_UNUSED_TICKS: u32 = 60;
 
 /// Output of shaping one cluster — reusable across origins. Each glyph's
 /// `x`/`y` are in physical pixels relative to the cluster's pen on its
@@ -110,11 +107,6 @@ struct ShapeKey {
     style: Style,
 }
 
-struct CachedShape {
-    text: ShapedText,
-    last_used_frame: u32,
-}
-
 /// Caches shaped text in two tiers:
 ///
 /// 1. **Char fast-path** (`shape_char`): single-codepoint cells (the 99%
@@ -128,15 +120,16 @@ struct CachedShape {
 ///    key — the unavoidable cost when shaping is actually needed. Mirrors
 ///    Warp's `string_cache: HashMap<(String, FontId), …>`.
 ///
-/// Both tiers are evicted by frame counter — call `end_frame()` once per
-/// display tick so entries unused for `SHAPE_CACHE_MAX_UNUSED_FRAMES`
+/// Both tiers are evicted by tick counter — `end_tick()` at the end of each
+/// display tick that drew, so entries unused for `SHAPE_CACHE_MAX_UNUSED_TICKS`
 /// drop out. Primary face lookups (`FaceKey → FaceInfo`) are kept for the
 /// lifetime of the cache (handful of entries, no growth concern).
 pub(super) struct TextShapeCache {
-    entries: HashMap<ShapeKey, CachedShape>,
-    char_entries: HashMap<CharGlyphKey, CachedCharGlyph>,
+    entries: HashMap<ShapeKey, Kept<ShapedText>>,
+    /// The face's glyph for a char, `None` when it has none.
+    char_entries: HashMap<CharGlyphKey, Kept<Option<u16>>>,
     face_cache: HashMap<FaceKey, Option<FaceInfo>>,
-    frame: u32,
+    tick: Tick,
     family: String,
 }
 
@@ -147,7 +140,7 @@ impl TextShapeCache {
             entries: HashMap::new(),
             char_entries: HashMap::new(),
             face_cache: HashMap::new(),
-            frame: 0,
+            tick: Tick::default(),
             family,
         }
     }
@@ -175,21 +168,22 @@ impl TextShapeCache {
             weight,
             style,
         };
-        let frame = self.frame;
+        let tick = self.tick;
         let family = &self.family;
-        let entry = self.entries.entry(key).or_insert_with(|| CachedShape {
-            text: shape_text_inline(
-                font_system,
-                text,
-                font_size * scale_factor,
-                family,
-                weight,
-                style,
-            ),
-            last_used_frame: frame,
-        });
-        entry.last_used_frame = frame;
-        &entry.text
+        self.entries
+            .entry(key)
+            .or_insert_with(|| {
+                let shaped = shape_text_inline(
+                    font_system,
+                    text,
+                    font_size * scale_factor,
+                    family,
+                    weight,
+                    style,
+                );
+                Kept::new(shaped, tick)
+            })
+            .used(tick)
     }
 
     /// Fast-path for single-codepoint cells: resolve `ch` to a glyph via
@@ -213,18 +207,18 @@ impl TextShapeCache {
             ch,
             font_id: face_info.font_id,
         };
-        let frame = self.frame;
-        let entry = self.char_entries.entry(key).or_insert_with(|| {
-            let glyph_id = font_system
-                .get_font(face_info.font_id)
-                .and_then(|font| font.rustybuzz().glyph_index(ch).map(|g| g.0));
-            CachedCharGlyph {
-                glyph_id,
-                last_used_frame: frame,
-            }
-        });
-        entry.last_used_frame = frame;
-        let glyph_id = entry.glyph_id?;
+        let tick = self.tick;
+        let glyph_id = *self
+            .char_entries
+            .entry(key)
+            .or_insert_with(|| {
+                let glyph_id = font_system
+                    .get_font(face_info.font_id)
+                    .and_then(|font| font.rustybuzz().glyph_index(ch).map(|g| g.0));
+                Kept::new(glyph_id, tick)
+            })
+            .used(tick);
+        let glyph_id = glyph_id?;
         Some(CharGlyph {
             font_id: face_info.font_id,
             glyph_id,
@@ -249,18 +243,19 @@ impl TextShapeCache {
         info
     }
 
-    /// Advance the frame counter and evict entries that have not been
-    /// requested in the last `SHAPE_CACHE_MAX_UNUSED_FRAMES` frames.
+    /// Advance the tick counter and evict entries that have not been
+    /// requested in the last `SHAPE_CACHE_MAX_UNUSED_TICKS` ticks.
     /// Evicts both string and char caches. Face cache is kept for the
     /// lifetime of the cache — there are at most a handful of entries
     /// (one per `(weight, style)`), so unbounded growth is not a concern.
-    pub(super) fn end_frame(&mut self) {
-        self.frame = self.frame.wrapping_add(1);
-        let now = self.frame;
-        self.entries
-            .retain(|_, c| now.wrapping_sub(c.last_used_frame) <= SHAPE_CACHE_MAX_UNUSED_FRAMES);
-        self.char_entries
-            .retain(|_, c| now.wrapping_sub(c.last_used_frame) <= SHAPE_CACHE_MAX_UNUSED_FRAMES);
+    pub(super) fn end_tick(&mut self) {
+        self.tick = self.tick.next();
+        forget_unused(&mut self.entries, self.tick, SHAPE_CACHE_MAX_UNUSED_TICKS);
+        forget_unused(
+            &mut self.char_entries,
+            self.tick,
+            SHAPE_CACHE_MAX_UNUSED_TICKS,
+        );
     }
 }
 

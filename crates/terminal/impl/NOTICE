@@ -11,11 +11,15 @@ first lines. What changed, file by file:
   factor, no pads); the clip rect is gone, the target is the only clip. The
   atlas sampling, the mono/colour switch and enhance_contrast are unchanged.
   shaders/shadow.wgsl and shaders/roundrect.wgsl are not taken.
-- atlas.rs: the packer, the layers and the frame-counter eviction are
-  term_gpu's. On wgpu 31 the texture binds as a 2D array whatever its layer
-  count. `size()`, the eviction generation and the compaction's return value
-  have no reader yet and are gone; `insert_raw` is private. The packer's tests
-  (tests/atlas.rs) moved beside it, bodies unchanged.
+- atlas.rs: the packer, the layers and the counter eviction are term_gpu's.
+  On wgpu 31 the texture binds as a 2D array whatever its layer count.
+  `size()`, the eviction generation and the compaction's return value have no
+  reader yet and are gone; `insert_raw` is private. `end_frame` is `end_tick`,
+  counting the display ticks that drew. The packer's tests (tests/atlas.rs)
+  moved beside it, bodies unchanged.
+- aging.rs (new): the eviction the atlas and both tiers of the shape cache
+  had each written out — a tick count, a stamp per entry, the entries unused
+  for too many ticks dropped — written once.
 - instances.rs: instances are in physical pixels with no clip rect; their
   bytes are bytemuck's instead of hand casts; the shadow, round-rect and
   render-layer kinds are gone. `Instances` is new: a pane's buffer per kind,
@@ -34,7 +38,9 @@ first lines. What changed, file by file:
   no wrap width and keeps a cluster's glyphs without cosmic-text's line;
   `shape_char` reports no baseline; both glyph paths sit on the cell's
   baseline, measured from the face's em metrics instead of term_gpu's
-  `FaceMetrics`; a subpixel mask folds through `as_chunks`.
+  `FaceMetrics`, and a face with no advance for "M" is not resolved (no 0.6 em
+  guess); both tiers age through aging.rs; a subpixel mask folds through
+  `as_chunks`.
 - panel_render.rs: `mono_symbol_substitute` is taken verbatim (block.rs).
   `populate_panel` is rewritten as populate.rs, reading a Frame where every
   colour is already resolved — no palette and no colour constants.

@@ -89,7 +89,7 @@ fn an_entry_unused_for_ten_ticks_is_evicted_and_one_in_use_stays() {
 
     for _ in 0..10 {
         atlas.get_or_insert(used, || None);
-        atlas.end_frame();
+        atlas.end_tick();
     }
     assert!(
         atlas.entries.contains_key(&unused),
@@ -97,10 +97,59 @@ fn an_entry_unused_for_ten_ticks_is_evicted_and_one_in_use_stays() {
     );
 
     atlas.get_or_insert(used, || None);
-    atlas.end_frame();
+    atlas.end_tick();
     assert!(atlas.entries.contains_key(&used), "in use: kept");
     assert!(
         !atlas.entries.contains_key(&unused),
         "eleven ticks unused: evicted"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_painter_ages_its_atlas_on_the_ticks_that_drew_and_only_on_those() {
+    use crate::infrastructure::paint::tests::{drawing_tick, painter};
+
+    let mut painter = painter();
+    // The tick another test left open ends first.
+    painter.end_tick();
+    let key = CacheKey::new(
+        fontdb::ID::dummy(),
+        7,
+        26.0,
+        (0.0, 0.0),
+        CacheKeyFlags::empty(),
+    )
+    .0;
+    let square = || {
+        Some(RasterizedGlyph {
+            data: vec![255; 4 * 4],
+            width: 4,
+            height: 4,
+            left: 0,
+            top: 4,
+            format: GlyphFormat::Alpha,
+        })
+    };
+    assert!(painter.atlas.get_or_insert(key, square).is_some());
+
+    for _ in 0..100 {
+        painter.end_tick();
+    }
+    assert!(
+        painter.atlas.entries.contains_key(&key),
+        "ticks that drew nothing age nothing"
+    );
+    for _ in 0..10 {
+        drawing_tick(&mut painter);
+    }
+    assert!(
+        painter.atlas.entries.contains_key(&key),
+        "ten drawing ticks unused: kept"
+    );
+    drawing_tick(&mut painter);
+    assert!(
+        !painter.atlas.entries.contains_key(&key),
+        "eleven drawing ticks unused: evicted"
     );
 }

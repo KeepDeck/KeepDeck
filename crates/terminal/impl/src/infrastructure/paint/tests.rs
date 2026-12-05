@@ -27,6 +27,39 @@ mod support {
     use crate::domain::theme::Rgba;
     use crate::infrastructure::macos::fonts::sf_mono;
 
+    /// A display tick that drew: an empty Frame drawn into a pixel, then the
+    /// tick's end.
+    pub(in crate::infrastructure::paint) fn drawing_tick(painter: &mut Painter) {
+        let mut pane = painter.pane(
+            2.0,
+            TextSize {
+                size: 13.0,
+                line_height: 16.0,
+            },
+        );
+        let target = Target::new(
+            painter,
+            PixelSize {
+                width: 1,
+                height: 1,
+            },
+        );
+        let nothing = Frame {
+            rows: Vec::new(),
+            offset_px: 0.0,
+            cursor: None,
+            highlights: Vec::new(),
+            background: Rgba {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            },
+        };
+        painter.draw(&mut pane, &target.view, &nothing);
+        painter.end_tick();
+    }
+
     /// The painter of SF Mono the tests share. A test that failed holding it
     /// leaves it as it was: the next takes it over.
     pub(in crate::infrastructure::paint) fn painter() -> MutexGuard<'static, Painter> {

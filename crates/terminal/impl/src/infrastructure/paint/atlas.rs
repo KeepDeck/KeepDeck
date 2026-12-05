@@ -1,7 +1,9 @@
 //! From ClaudeWrapper term_gpu atlas.rs at b44ab96d (Apache-2.0); changed: the
 //! texture binds as a 2D array on wgpu 31 whatever its layer count; the
-//! accessors and the eviction generation nothing reads yet are gone, and
-//! `end_frame` runs once per display tick (the painter's `end_tick`).
+//! accessors and the eviction generation nothing reads yet are gone; its
+//! `end_frame` is `end_tick`, run at the end of each display tick that drew
+//! (the painter's `end_tick`), and ages entries as the shape cache does
+//! (`aging`).
 //!
 //! Glyph atlas: an RGBA8 **texture array** + Shelf-Next-Fit packer per layer +
 //! frame-counter eviction.
@@ -21,19 +23,22 @@
 //!    silently dropped while a layer is free. Warp uses a *series of textures*;
 //!    we use array layers (one bind group, one sampler, a per-glyph layer
 //!    index) — the same idea with simpler binding.
-//! 4. **Frame-counter eviction + whole-layer reclaim.** `end_frame()` drops
-//!    entries unused for `MAX_UNUSED_FRAMES`, then resets any layer whose glyphs
+//! 4. **Tick-counter eviction + whole-layer reclaim.** `end_tick()` drops
+//!    entries unused for `MAX_UNUSED_TICKS`, then resets any layer whose glyphs
 //!    are all gone (the array analogue of Warp's whole-texture eviction) so the
-//!    space is reused. Only when *every* layer fills in a single frame do we
+//!    space is reused. Only when *every* layer fills in a single tick do we
 //!    compact wholesale (reset all + redraw) as a last resort.
 
 use std::collections::HashMap;
 
 use cosmic_text::CacheKey;
 
+use super::aging::{forget_unused, Kept, Tick};
+
 const ATLAS_SIZE: u32 = 1024;
 const GLYPH_PAD: u32 = 1;
-const MAX_UNUSED_FRAMES: u32 = 10;
+/// Ticks that drew without a glyph before it is evicted.
+const MAX_UNUSED_TICKS: u32 = 10;
 /// Layers in the texture array. Four 1024² RGBA8 layers = 16 MiB; with
 /// whole-layer reclaim this is far more than a terminal needs at steady state,
 /// so the wholesale-compaction fallback effectively never fires.
@@ -145,14 +150,6 @@ pub(super) struct PlacedGlyph {
     pub layer: u32,
 }
 
-/// Atlas entry: where the glyph sits plus the frame it was last sampled on
-/// (used by `end_frame()` to evict stale entries and reclaim empty layers).
-#[derive(Debug, Clone, Copy)]
-struct AtlasEntry {
-    placed: PlacedGlyph,
-    last_used_frame: u32,
-}
-
 /// RGBA8 glyph atlas backed by a `wgpu` texture **array** plus its CPU mirror
 /// and a lookup map from cosmic-text `CacheKey` to placement.
 pub(super) struct GlyphAtlas {
@@ -160,15 +157,16 @@ pub(super) struct GlyphAtlas {
     packers: Vec<ShelfPacker>,
     /// Layer currently being packed into.
     current_layer: usize,
-    entries: HashMap<CacheKey, AtlasEntry>,
+    /// Where each glyph sits, and the tick it was last drawn on.
+    entries: HashMap<CacheKey, Kept<PlacedGlyph>>,
     /// CPU mirror of all layers, laid out layer-major (layer 0 first).
     cpu_data: Vec<u8>,
     /// Which layers changed since the last `upload` (so we re-upload only those).
     layer_dirty: [bool; MAX_LAYERS],
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    frame: u32,
-    /// Set when a glyph could not pack into ANY layer this frame.
+    tick: Tick,
+    /// Set when a glyph could not pack into ANY layer this tick.
     out_of_space: bool,
 }
 
@@ -206,7 +204,7 @@ impl GlyphAtlas {
             layer_dirty: [false; MAX_LAYERS],
             texture,
             view,
-            frame: 0,
+            tick: Tick::default(),
             out_of_space: false,
         }
     }
@@ -218,42 +216,34 @@ impl GlyphAtlas {
     /// Look up `key` in the cache, or rasterize and insert it. The
     /// `rasterize` closure is only invoked on a miss. Returns `None` if the
     /// glyph has no visual representation or every layer is full (in which case
-    /// `end_frame()` will compact). Sets `last_used_frame` on a hit.
+    /// `end_tick()` will compact). A hit counts as a use on this tick.
     pub(super) fn get_or_insert<F>(&mut self, key: CacheKey, rasterize: F) -> Option<PlacedGlyph>
     where
         F: FnOnce() -> Option<RasterizedGlyph>,
     {
-        if let Some(entry) = self.entries.get_mut(&key) {
-            entry.last_used_frame = self.frame;
-            return Some(entry.placed);
+        if let Some(kept) = self.entries.get_mut(&key) {
+            return Some(*kept.used(self.tick));
         }
         let raster = rasterize()?;
         let Some(placed) = self.insert_raw(&raster) else {
-            // Every layer is full. Flag it so `end_frame()` compacts; drop this
-            // glyph for the current frame (rendered blank until the pane is
+            // Every layer is full. Flag it so `end_tick()` compacts; drop this
+            // glyph for the current tick (rendered blank until the pane is
             // drawn again).
             self.out_of_space = true;
             return None;
         };
-        self.entries.insert(
-            key,
-            AtlasEntry {
-                placed,
-                last_used_frame: self.frame,
-            },
-        );
+        self.entries.insert(key, Kept::new(placed, self.tick));
         Some(placed)
     }
 
-    /// Advance the frame counter, then evict stale entries and reclaim empty
-    /// layers — or, if the atlas filled this frame, compact wholesale. Call
-    /// once per display tick.
-    pub(super) fn end_frame(&mut self) {
-        self.frame = self.frame.wrapping_add(1);
+    /// Advance the tick counter, then evict stale entries and reclaim empty
+    /// layers — or, if the atlas filled this tick, compact wholesale.
+    pub(super) fn end_tick(&mut self) {
+        self.tick = self.tick.next();
 
         if self.out_of_space {
-            // Every layer filled in a single frame (pathological). Reset
-            // everything; the next frame re-rasterizes only what it draws.
+            // Every layer filled in a single tick (pathological). Reset
+            // everything; the next tick re-rasterizes only what it draws.
             for p in &mut self.packers {
                 p.reset();
             }
@@ -266,17 +256,15 @@ impl GlyphAtlas {
         }
 
         // Drop entries unused for too long; their slots are now free.
-        let now = self.frame;
-        self.entries
-            .retain(|_, e| now.wrapping_sub(e.last_used_frame) <= MAX_UNUSED_FRAMES);
+        forget_unused(&mut self.entries, self.tick, MAX_UNUSED_TICKS);
 
         // Reclaim any layer whose glyphs are all gone — reset its packer and
         // clear its pixels (keeping the 1px-padding-is-zero invariant) so the
         // space is reused. This is the array analogue of Warp's whole-texture
         // eviction; it keeps heavy scrolling from marching to the last layer.
         let mut layer_live = [false; MAX_LAYERS];
-        for e in self.entries.values() {
-            layer_live[e.placed.layer as usize] = true;
+        for kept in self.entries.values() {
+            layer_live[kept.value().layer as usize] = true;
         }
         for layer in 0..MAX_LAYERS {
             if !layer_live[layer] && !self.packers[layer].is_empty() {
@@ -286,7 +274,7 @@ impl GlyphAtlas {
                 self.layer_dirty[layer] = true;
             }
         }
-        // Start next frame's packing from layer 0 so partially-filled / freshly
+        // Start next tick's packing from layer 0 so partially-filled / freshly
         // reclaimed low layers get reused before climbing to higher ones.
         self.current_layer = 0;
     }
