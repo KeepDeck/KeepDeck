@@ -3,8 +3,11 @@ import type { AccountUsage, UsageWindow } from "../domain/usage";
 import {
   decodeWindowReport,
   encodeWindowReport,
+  storedReportKey,
   type WindowReport,
 } from "../domain/usage/reportJournal";
+import { accountWindowForecasts } from "../domain/usage/windowForecast";
+import { reportedLimits } from "@keepdeck/plugin-api";
 import { createUsageManager } from "./usageManager";
 import { gatedLimitsNormalizer, gatedLimitsReport } from "./gatedLimits.testSupport";
 import { createWindowReportJournal } from "./windowReportJournal";
@@ -91,6 +94,22 @@ describe("windowReportJournal", () => {
     const snapshot = journal.getSnapshot();
     expect(snapshot.ready).toBe(true);
     expect([...snapshot.byKey.keys()]).toHaveLength(2);
+  });
+
+  it("journals a window a partial report left alone as of its reading, not as a new one", async () => {
+    const { journal, ipc, usage } = build();
+    journal.start();
+    await settle();
+    const week = { usedPct: 41, resetsAt: NOW + 4 * 24 * 60 * MIN, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: NOW + 20 * 24 * 60 * MIN, windowMinutes: 43_200 };
+    usage.set(new Map([["codex", account([week, month], NOW - 30 * MIN)]]));
+    await settle();
+    // Half an hour later the week moves; the month is the same reading —
+    // re-stamped, it would be a heartbeat saying nothing was spent.
+    usage.set(new Map([["codex", account([{ ...week, usedPct: 44 }, { ...month, readAt: NOW - 30 * MIN }])]]));
+    await settle();
+    const lines = ipc.appendUsageReports.mock.calls.flatMap((call) => call[0]).map((line) => decodeWindowReport(line));
+    expect(lines.map((line) => [line?.windowMinutes, line?.usedPct])).toEqual([[10_080, 41], [43_200, 32], [10_080, 44]]);
   });
 
   it("records which pane's claim each point came from, and survives without it", async () => {
@@ -195,6 +214,75 @@ describe("windowReportJournal", () => {
     expect(series[0][0].usedPct).toBe(30);
     expect(series[1][0].usedPct).toBe(88);
     expect(series[1][0].ordinal).toBe(1); // travels into the stored record
+  });
+
+  it("keeps each named limit's history its own when a whole report drops another", async () => {
+    // The finding, end to end: codex's duration-less pair through the
+    // usage manager, this journal and the forecast. A whole report without
+    // the primary once handed its history to the secondary, by order.
+    const usage = createUsageManager();
+    const ipc = {
+      loadUsageReports: vi.fn(async () => [] as string[]),
+      appendUsageReports: vi.fn(async (_lines: string[]) => {}),
+      compactUsageReports: vi.fn(async (_lines: string[]) => {}),
+    };
+    const journal = createWindowReportJournal({ ipc, usage, now: () => NOW });
+    journal.start();
+    await settle();
+    const limit = (meter: string, usedPct: number, resetsAt: number): UsageWindow => ({ usedPct, resetsAt, windowMinutes: null, meter });
+    usage.setAccount("codex", reportedLimits([limit("codex/primary", 30, NOW + 100 * MIN), limit("codex/secondary", 88, NOW + 900 * MIN)], NOW - 20 * MIN));
+    usage.setAccount("codex", reportedLimits([limit("codex/secondary", 89, NOW + 900 * MIN)], NOW - 10 * MIN));
+    await settle();
+    const account = present(usage.getSnapshot().accounts.get("codex"), "codex's account");
+    const [row] = [...accountWindowForecasts("codex", account, journal.getSnapshot().byKey, NOW).values()];
+    expect(row?.reports.map((report) => [report.meter, report.usedPct])).toEqual([
+      ["codex/secondary", 88],
+      ["codex/secondary", 89],
+    ]);
+    // Written with its meter, each record files back under its own key.
+    const written = ipc.appendUsageReports.mock.calls.flatMap(([lines]) => lines).map((line) => present(decodeWindowReport(line), "a record"));
+    expect(written.filter((record) => storedReportKey(record) === row?.key).map((record) => record.usedPct)).toEqual([88, 89]);
+  });
+
+  it("journals how late each reading can have been taken — live or restored alike", async () => {
+    const usage = createUsageManager();
+    const ipc = {
+      loadUsageReports: vi.fn(async () => [] as string[]),
+      appendUsageReports: vi.fn(async (_lines: string[]) => {}),
+      compactUsageReports: vi.fn(async (_lines: string[]) => {}),
+    };
+    const journal = createWindowReportJournal({ ipc, usage, now: () => NOW });
+    journal.start();
+    await settle();
+    const fiveHours = (usedPct: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ usedPct, resetsAt: NOW + 100 * MIN, windowMinutes: 300, ...over });
+    // A poll sent twenty minutes ago and answered three seconds later.
+    usage.setAccount("kimi", reportedLimits([fiveHours(30)], NOW - 20 * MIN), NOW - 20 * MIN + 3_000);
+    // A session's reading, read when it says.
+    usage.setAccount("claude", reportedLimits([fiveHours(40)], NOW - 10 * MIN));
+    // Restored from the cache: a poll's reading as it was kept, and one kept
+    // before its timing was — unknown, as an old record's.
+    usage.restoreAccount("codex", { account: reportedLimits([fiveHours(50, { readBy: NOW - 15 * MIN + 2_000 })], NOW - 15 * MIN), statedAt: NOW - 15 * MIN });
+    usage.restoreAccount("gemini", { account: reportedLimits([fiveHours(60)], NOW - 15 * MIN), statedAt: NOW - 15 * MIN });
+    await settle();
+    const written = ipc.appendUsageReports.mock.calls.flatMap(([lines]) => lines).map((line) => present(decodeWindowReport(line), "a record"));
+    expect(written.map((record) => [record.agent, record.flightMs])).toEqual([
+      ["kimi", 3_000],
+      ["claude", 0],
+      ["codex", 2_000],
+      ["gemini", undefined],
+    ]);
+  });
+
+  it("journals a reading stamped past the clock as read now — never a key the replay guard then locks", async () => {
+    const { journal, ipc, usage } = build();
+    journal.start();
+    await settle();
+    // A cache written before the clock moved back half a minute.
+    const ahead = { usedPct: 41, resetsAt: NOW + 155 * MIN, windowMinutes: 300, readBy: NOW + 30_000 };
+    usage.set(new Map([["claude", account([ahead], NOW + 30_000)]]));
+    await settle();
+    const [record] = ipc.appendUsageReports.mock.calls.flatMap(([lines]) => lines).map((line) => decodeWindowReport(line));
+    expect(record).toMatchObject({ reportedAt: NOW, flightMs: 0 });
   });
 
   it("refuses dead-on-arrival records at the door — no write loop", async () => {

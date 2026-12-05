@@ -1,3 +1,4 @@
+import { windowBounds } from "@keepdeck/plugin-api";
 import {
   formatCountdown,
   formatPct,
@@ -69,30 +70,38 @@ export type WindowForecast =
    * call, so it is stated without colour and never alarms. */
   | { kind: "out"; outAt: number; level: "warn" | "critical" | null };
 
+/** How long the window lasts: from where it lies on the calendar — a
+ * calendar month's own 28 to 31 days, not its nominal 30 — else its
+ * nominal length; null for a plan window with neither. */
+function windowLengthMs(window: UsageWindow): number | null {
+  const bounds = windowBounds(window);
+  if (bounds !== null) return bounds.to - bounds.from;
+  return window.windowMinutes === null ? null : window.windowMinutes * 60_000;
+}
+
 /** Pace lookback scales with the window: 45 minutes of reports says a lot
  * about a 5h window and nothing about a week. Null-length (plan) windows
  * get a fixed medium horizon. */
-function forecastLookbackMs(windowMinutes: number | null): number {
-  if (windowMinutes === null) return 6 * HOUR_MS;
-  const span = windowMinutes * 60_000 * 0.05;
-  return Math.min(Math.max(span, 45 * 60_000), 24 * HOUR_MS);
+function forecastLookbackMs(lengthMs: number | null): number {
+  if (lengthMs === null) return 6 * HOUR_MS;
+  return Math.min(Math.max(lengthMs * 0.05, 45 * 60_000), 24 * HOUR_MS);
 }
 
 /** Verdict margin: "runs out early" only when it beats the reset by more
  * than jitter — a projection landing within the margin of the reset must
  * not flicker between verdicts on every tick. */
-function verdictMarginMs(windowMinutes: number | null): number {
-  if (windowMinutes === null) return 2 * 60_000;
-  return Math.max(2 * 60_000, windowMinutes * 60_000 * 0.02);
+function verdictMarginMs(lengthMs: number | null): number {
+  if (lengthMs === null) return 2 * 60_000;
+  return Math.max(2 * 60_000, lengthMs * 0.02);
 }
 
 /** The evidence span a pace needs, scaled like the lookback: five minutes
  * of reports can call a 5h window's pace, but extrapolating a WEEK from a
  * five-minute burst produced "runs out ~6d early" nonsense — a long window
  * must see at least ~1% of its own length before the race is called. */
-function forecastMinSpanMs(windowMinutes: number | null): number {
-  if (windowMinutes === null) return 15 * 60_000;
-  return Math.max(5 * 60_000, windowMinutes * 60_000 * 0.01);
+function forecastMinSpanMs(lengthMs: number | null): number {
+  if (lengthMs === null) return 15 * 60_000;
+  return Math.max(5 * 60_000, lengthMs * 0.01);
 }
 
 /**
@@ -173,8 +182,8 @@ export function windowForecast(
   now: number,
 ): WindowForecast {
   if (windowExpired(window, now)) return { kind: "unknown" };
-  const lookback = forecastLookbackMs(window.windowMinutes);
-  const segment = currentSegment(reports).filter(
+  const lookback = forecastLookbackMs(windowLengthMs(window));
+  const segment = currentSegment(reports, window).filter(
     (report) => report.reportedAt <= now,
   );
   // The lookback anchors to the NEWEST REPORT, not the ticking clock: a
@@ -192,7 +201,7 @@ export function windowForecast(
   // same rule every stale surface follows (usageStale is the one home).
   if (usageStale(last.reportedAt, now)) return { kind: "unknown" };
   const spanMs = last.reportedAt - first.reportedAt;
-  if (spanMs < forecastMinSpanMs(window.windowMinutes)) {
+  if (spanMs < forecastMinSpanMs(windowLengthMs(window))) {
     return { kind: "unknown" };
   }
   const pace = tailPace(tail); // pct per ms
@@ -245,7 +254,7 @@ export function windowForecast(
   // "ok" as "fine" and printed "Won't hit the limit" over a projection that
   // hits it — up to 3h22m early on a week window, with the plot's own edge
   // label naming the instant the sentence denied.
-  if (outAt >= window.resetsAt - verdictMarginMs(window.windowMinutes)) {
+  if (outAt >= window.resetsAt - verdictMarginMs(windowLengthMs(window))) {
     return { kind: "out", outAt, level: null };
   }
   return { kind: "out", outAt, level };

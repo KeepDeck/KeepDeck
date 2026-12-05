@@ -1,19 +1,24 @@
 import {
-  allowanceWindow,
   asCount,
   asFiniteNumber,
   asNonEmptyString,
   carriedRecord,
+  clampPercent,
   isJsonRecord,
   parseInstant,
   parseJsonRecord,
+  PERIOD_MINUTES,
   reportedLimits,
+  toHundredths,
+  utcMonthBefore,
   type CallTokens,
   type CarriedRecord,
+  type ExtraUsage,
   type LimitsNormalizer,
   type TailWatch,
   type UsageCall,
   type UsageNormalizer,
+  type UsagePart,
   type UsageWindow,
 } from "@keepdeck/plugin-api";
 import type { KimiModelTable } from "./models";
@@ -181,74 +186,136 @@ function normalizeKimiWire(
   };
 }
 
-/** One window from {limit, used?, remaining?, resetTime?} counts. The
- * count-math lives in plugin-api's [`allowanceWindow`] (codex's plan quota
- * shares the shape, strings and all); kimi's part is only where its reset
- * instant lives — an ISO string on the same record. */
-function quotaWindow(
-  value: unknown,
-  windowMinutes: number | null,
-  scope?: string,
-): UsageWindow | null {
-  if (!isJsonRecord(value)) return null;
-  return allowanceWindow(value, {
-    resetsAt: parseInstant(value.resetTime),
-    windowMinutes,
-    ...(scope ? { scope } : {}),
-  });
-}
-
-function windowMinutesOf(window: unknown): number | null {
-  if (!isJsonRecord(window)) return null;
-  const duration = asCount(window.duration);
-  if (duration === undefined) return null;
-  switch (window.timeUnit) {
-    case "TIME_UNIT_SECOND":
-      return Math.round(duration / 60);
-    case "TIME_UNIT_MINUTE":
-      return duration;
-    case "TIME_UNIT_HOUR":
-      return duration * 60;
-    case "TIME_UNIT_DAY":
-      return duration * 1440;
-    default:
-      return null;
-  }
-}
-
 /**
- * The usages document → account windows: `limits[]` are the rolling windows
- * (duration-labeled, e.g. 300 min = 5h); the top-level `usage{}` is the
- * plan's primary window — the document carries no duration for it, but
- * kimi's own console titles it "Weekly usage" and its reset cadence agrees,
- * so it is stamped as 7 days here; `totalQuota{}` is the overall plan
- * quota, scoped so it shows in the panel but never crowds the chip.
+ * The usages document → account windows. kimi serves its plan's limits
+ * under `usages`, each as a share (`used_ratio`, 0–1, a number or a numeric
+ * string) with its own `reset_time`, and each only when the plan has it:
+ * the rolling 5h and week, and the month — `limit_month_total`, the whole
+ * subscription's, chat and Code together. The month is a calendar month: it
+ * began one UTC month before its reset. `limit_month_code` is Code's share
+ * OF that month, not a limit of its own: no window, but the month's parts —
+ * kimi's chat (the total less Code) and Code, as kimi shows them. This is all
+ * kimi itself reads (kimi-code ≥ 0.43.1), with the booster wallet beside
+ * it ([`boosterWallet`]); the older `usage`, `limits[]` and `totalQuota`
+ * keys are not read.
  */
-const PLAN_WINDOW_MINUTES = 7 * 1440;
+const QUOTA_WINDOWS = [
+  ["limit_5h", PERIOD_MINUTES.fiveHours],
+  ["limit_7d", PERIOD_MINUTES.week],
+  ["limit_month_total", PERIOD_MINUTES.month],
+] as const;
+
 export const normalizeKimiUsages: LimitsNormalizer = (body, at) => {
   const raw = parseJsonRecord(body);
   if (!raw) return null;
-
+  const usages = isJsonRecord(raw.usages) ? raw.usages : {};
+  const extraUsage = boosterWallet(raw.boosterWallet);
   const windows: UsageWindow[] = [];
-  if (Array.isArray(raw.limits)) {
-    for (const entry of raw.limits) {
-      if (!isJsonRecord(entry)) continue;
-      // The row's own name, when it has one: kimi labels its limit windows,
-      // and dropping the label left the panel showing durations with nothing
-      // saying what they limit.
-      const parsed = quotaWindow(
-        entry.detail,
-        windowMinutesOf(entry.window),
-        asNonEmptyString(entry.name),
-      );
-      if (parsed) windows.push(parsed);
-    }
+  let unread = false;
+  for (const [key, windowMinutes] of QUOTA_WINDOWS) {
+    if (usages[key] === undefined) continue;
+    const window = quotaWindow(usages[key], windowMinutes);
+    if (!window) unread = true;
+    else if (windowMinutes !== PERIOD_MINUTES.month) windows.push(window);
+    else windows.push({ ...window, parts: monthParts(ratioOf(usages[key]) ?? 0, usages.limit_month_code) });
   }
-  const plan = quotaWindow(raw.usage, PLAN_WINDOW_MINUTES);
-  if (plan) windows.push(plan);
-  const quota = quotaWindow(raw.totalQuota, null, "quota");
-  if (quota) windows.push(quota);
-
-  if (windows.length === 0) return null;
-  return reportedLimits(windows, at);
+  // A limit the document names but that cannot be read is not one the plan
+  // lacks: a partial claim leaves its last reading standing.
+  return windows.length > 0 || extraUsage
+    ? reportedLimits(windows, at, { partial: unread, ...(extraUsage ? { extraUsage } : {}) })
+    : null;
 };
+
+/**
+ * kimi's booster wallet → the account's Extra Usage, read as kimi reads it
+ * (kimi-code's managed usage): a BOOSTER balance with an amount above zero,
+ * or none. The balance is fixed point, a million to the cent, a sliver under
+ * a cent counting as one; the month's spend and cap are cents, the cap
+ * holding only when enabled and above zero; the currency is the cap's, else
+ * the spend's, else USD. Cents become major units as kimi shows them: a
+ * hundred to the unit.
+ */
+function boosterWallet(raw: unknown): ExtraUsage | undefined {
+  if (!isJsonRecord(raw) || !isJsonRecord(raw.balance) || raw.balance.type !== "BOOSTER") return undefined;
+  const amount = wholeNumber(raw.balance.amount);
+  if (amount === undefined || amount <= 0) return undefined;
+  const left = wholeNumber(raw.balance.amountLeft);
+  const cap = money(raw.monthlyChargeLimit);
+  const used = money(raw.monthlyUsed);
+  const capped = raw.monthlyChargeLimitEnabled === true && cap !== undefined && cap.cents > 0;
+  return {
+    currency: asNonEmptyString(cap?.currency) ?? asNonEmptyString(used?.currency) ?? "USD",
+    usedThisMonth: (used?.cents ?? 0) / 100,
+    monthlyCap: capped ? cap.cents / 100 : null,
+    balance: (left === undefined ? 0 : fixedPointCents(left)) / 100,
+  };
+}
+
+/** A `{priceInCents, currency}` amount, or undefined without its cents. */
+function money(raw: unknown): { cents: number; currency: unknown } | undefined {
+  if (!isJsonRecord(raw)) return undefined;
+  const cents = wholeNumber(raw.priceInCents);
+  return cents === undefined ? undefined : { cents, currency: raw.currency };
+}
+
+/** A whole number from a number or a numeric string, its fraction dropped. */
+function wholeNumber(value: unknown): number | undefined {
+  const number = asCount(value);
+  return number === undefined ? undefined : Math.trunc(number);
+}
+
+/** A fixed-point amount in cents: a million to the cent, a sliver under a
+ * cent counting as one. */
+function fixedPointCents(value: number): number {
+  const cents = value / 1_000_000;
+  return cents > 0 && cents < 1 ? 1 : Math.round(cents);
+}
+
+/** The month's use, split with kimi's own arithmetic at kimi's own
+ * precision, so that the one rounding a caption does says what kimi says:
+ * Code's share, read from its own entry (none read is none spent) and held
+ * to 0–1; the chat's, the total as served less Code's, to a millionth, then
+ * held to 0–1. No hundredths here — rounding twice can round up across a
+ * half. */
+function monthParts(totalRatio: number, codeEntry: unknown): UsagePart[] {
+  const code = clampRatio(ratioOf(codeEntry) ?? 0);
+  const chat = clampRatio(Math.round((totalRatio - code) * 1e6) / 1e6);
+  return [
+    { name: "kimi", usedPct: chat * 100 },
+    { name: "code", usedPct: code * 100 },
+  ];
+}
+
+function clampRatio(ratio: number): number {
+  return Math.min(1, Math.max(0, ratio));
+}
+
+/** An entry's share as served (`used_ratio`), or undefined without one. */
+function ratioOf(entry: unknown): number | undefined {
+  return isJsonRecord(entry) ? asCount(entry.used_ratio) : undefined;
+}
+
+/** A share as a percent in hundredths, within 0–100. */
+function percentOf(ratio: number): number {
+  return toHundredths(clampPercent(ratio * 100));
+}
+
+/** An entry's share as a percent, or undefined without a readable one. */
+function sharePct(entry: unknown): number | undefined {
+  const ratio = ratioOf(entry);
+  return ratio === undefined ? undefined : percentOf(ratio);
+}
+
+/** One `usages` entry → its window, or null without a readable share. */
+function quotaWindow(entry: unknown, windowMinutes: number): UsageWindow | null {
+  const usedPct = sharePct(entry);
+  if (usedPct === undefined || !isJsonRecord(entry)) return null;
+  const resetsAt = parseInstant(entry.reset_time) ?? null;
+  const monthly = windowMinutes === PERIOD_MINUTES.month && resetsAt !== null;
+  return {
+    usedPct,
+    resetsAt,
+    windowMinutes,
+    ...(monthly ? { startsAt: utcMonthBefore(resetsAt) } : {}),
+  };
+}

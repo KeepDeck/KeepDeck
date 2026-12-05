@@ -1,6 +1,6 @@
 import { windowLabel, windowResetCaption } from "./format";
 import { instanceChanged, type WindowReport } from "./reportJournal";
-import type { AccountUsage } from "./usage";
+import { windowObservation, type AccountUsage } from "./usage";
 import { accountWindowForecasts, runOutPhrase } from "./windowForecast";
 
 /**
@@ -79,8 +79,10 @@ export function foldExhaustionAlerts(
       // ahead of the series a fold reads.)
       const newInstance =
         fired !== undefined &&
-        // The live window is this fold's reading, so `now` is its instant.
-        instanceChanged(fired, { ...window, reportedAt: now }, REFILL_DROP_PCT);
+        // As of when its provider looked, as the journal judges it — never
+        // this fold's clock: a late fold over a reading taken before the
+        // reset would take a correction for a turnover.
+        instanceChanged(fired, { ...window, ...windowObservation(account, window, now) }, REFILL_DROP_PCT);
       const forecast = row.forecast;
       if (
         forecast.kind === "out" &&

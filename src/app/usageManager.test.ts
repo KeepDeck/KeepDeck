@@ -254,6 +254,21 @@ describe("account activity gate", () => {
     });
   });
 
+  it("bounds an admitted claim's reading by the capture time it states, never by a file's mtime", () => {
+    const readBy = () => {
+      const account = week();
+      return account?.kind === "reported" ? account.windows[0]?.readBy : undefined;
+    };
+    usage.report("pane", line("s-a", 68, 1.0, 1_000), 1_000);
+    // Dated by receipt to be admitted; read by when it says it was taken.
+    usage.report("pane", line("s-a", 69, 1.2, 1_400, { sourceAt: 1_900 }), 2_000);
+    expect(week()).toMatchObject({ reportedAt: 2_000 });
+    expect(readBy()).toBe(1_900);
+    // An mtime says nothing of the reading: its receipt bounds it.
+    usage.report("pane", line("s-a", 70, 1.4, 1_800, { sourceMtimeMs: 5 }), 3_000);
+    expect(readBy()).toBe(3_000);
+  });
+
   it("claims nothing from a first sighting — after boot the store stays empty", () => {
     usage.report("pane-1", line("s-1", 40, 2.0, 5_000), 1_000);
     expect(week()).toBeUndefined();
@@ -591,6 +606,78 @@ describe("setAccount", () => {
     expect(usage.getSnapshot().accounts.get("kimi")).toMatchObject({
       reportedAt: 10,
     });
+  });
+
+  it("keeps a polled limit a pane's partial report says nothing about, until the next poll", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    // The account read: a rolling week and a monthly allowance.
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" });
+    // Five seconds later a pane's session event: the week alone, partial.
+    const dispose = fake({
+      account: { kind: "reported", windows: [{ ...week, usedPct: 43 }], reportedAt: 105, sourcePaneId: "", partial: true },
+      pane: null,
+    });
+    usage.report("pane-1", { agent: "fake" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({
+      reportedAt: 105,
+      windows: [{ ...week, usedPct: 43 }, { ...month, readAt: 100 }],
+    });
+    // The next read is whole: whatever it leaves out is gone.
+    usage.setAccount("fake", { kind: "reported", windows: [{ ...week, usedPct: 44 }], reportedAt: 160, sourcePaneId: "" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({ windows: [{ ...week, usedPct: 44 }] });
+    dispose();
+  });
+
+  it("applies a poll that lands after a newer pane report, keeping the pane's fresher week", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    // A session event of 102 arrives first; the poll sent at 100 answers after it.
+    const dispose = fake({
+      account: { kind: "reported", windows: [{ ...week, usedPct: 43 }], reportedAt: 102, sourcePaneId: "", partial: true },
+      pane: null,
+    });
+    usage.report("pane-1", { agent: "fake" });
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({
+      reportedAt: 102,
+      windows: [{ ...week, usedPct: 43 }, { ...month, readAt: 100 }],
+    });
+    dispose();
+  });
+
+  it("stamps each window with the latest its provider can have read it, over what a plugin says", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    const windows = () => {
+      const account = usage.getSnapshot().accounts.get("fake");
+      return account?.kind === "reported" ? account.windows : null;
+    };
+    // A poll sent at 100 whose answer came back at 107.
+    usage.setAccount("fake", { kind: "reported", windows: [{ ...week, readBy: 5 }, month], reportedAt: 100, sourcePaneId: "" }, 107);
+    expect(windows()).toEqual([{ ...week, readBy: 107 }, { ...month, readBy: 107 }]);
+    // A session's reading of 105: read when it says. A newer partial leaves
+    // the month as its answer had it.
+    const dispose = fake({
+      account: { kind: "reported", windows: [{ ...week, usedPct: 43, readBy: 999 }], reportedAt: 105, sourcePaneId: "", partial: true },
+      pane: null,
+    });
+    usage.report("pane-1", { agent: "fake" });
+    expect(windows()).toEqual([{ ...week, usedPct: 43, readBy: 105 }, { ...month, readAt: 100, readBy: 107 }]);
+    // A session's store swept at boot is a session's reading too.
+    usage.setAccount("fake", { kind: "reported", windows: [{ ...week, usedPct: 44 }], reportedAt: 110, sourcePaneId: "" });
+    expect(windows()).toEqual([{ ...week, usedPct: 44, readBy: 110 }]);
+    dispose();
+  });
+
+  it("remembers a whole statement, so a late poll cannot bring back a removed limit", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 99, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 90, sourcePaneId: "" });
+    // The cap is lifted at 120; a poll sent at 100 still carried it.
+    usage.setAccount("fake", { kind: "reported", windows: [week], reportedAt: 120, sourcePaneId: "" });
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({ reportedAt: 120, windows: [week] });
   });
 });
 

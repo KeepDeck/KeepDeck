@@ -85,6 +85,7 @@ export type {
   ApiActivity,
   AgentLimits,
   CallTokens,
+  ExtraUsage,
   CarriedRecord,
   LimitsNormalizer,
   LimitsRead,
@@ -94,6 +95,7 @@ export type {
   TokenCounts,
   UsageCall,
   UsageNormalizer,
+  UsagePart,
   UsageTail,
   UsageWindow,
 } from "./usage.ts";
@@ -107,9 +109,13 @@ export {
   clampPercent,
   collectTokenCounts,
   parseJsonRecord,
+  PERIOD_MINUTES,
   percentWindow,
   reportedLimits,
   tailWatches,
+  toHundredths,
+  utcMonthBefore,
+  windowBounds,
 } from "./usage.ts";
 export {
   COMMAND_ARG_TYPES,

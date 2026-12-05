@@ -48,6 +48,7 @@ function fakes(initial: UsageRow[] = []) {
   let historySnapshot = ledger(initial);
   let usageSnapshot: UsageSnapshot = {
     accounts: new Map(),
+    accountStates: new Map(),
     panes: new Map(),
   };
   const historyListeners = new Set<() => void>();
@@ -76,7 +77,7 @@ function fakes(initial: UsageRow[] = []) {
       for (const listener of [...historyListeners]) listener();
     },
     setPanes(panes: [string, PaneUsage][]) {
-      usageSnapshot = { accounts: new Map(), panes: new Map(panes) };
+      usageSnapshot = { accounts: new Map(), accountStates: new Map(), panes: new Map(panes) };
       for (const listener of [...usageListeners]) listener();
     },
   };

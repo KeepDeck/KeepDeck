@@ -39,6 +39,24 @@ describe("usageRingView", () => {
     expect(old.title).toContain("wk 71% left");
   });
 
+  it("is as old as the reading it shows, though its account reported since", () => {
+    // A fresh week beside a month a partial report left standing for hours:
+    // the ring shows the month, so it says how old the month is.
+    const mixed: AccountUsage = {
+      kind: "reported",
+      windows: [
+        { usedPct: 43, resetsAt: NOW + 90 * 3_600_000, windowMinutes: 10_080 },
+        { usedPct: 99, resetsAt: NOW + 20 * 24 * 3_600_000, windowMinutes: 43_200, readAt: NOW - 3 * 3_600_000 },
+      ],
+      reportedAt: NOW,
+      sourcePaneId: "",
+    };
+    const view = usageRingView("Codex", mixed, NOW, "used");
+    expect(view.fill).toBe(99);
+    expect(view.stale).toBe(true);
+    expect(view.title).toContain("showing data from 3h ago");
+  });
+
   it("goes critical at the red threshold and never fills past the ring", () => {
     const over = usageRingView("Claude Code", account(12, 130), NOW, "used");
     expect(over.fill).toBe(100);

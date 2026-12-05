@@ -74,7 +74,11 @@ export function limitsChartView(
   const burn = windowBurn(main.reports, main.window, main.forecast, now);
   // At most one report in this window so far — counted, not inferred from a
   // chart that did not draw: two reports at one instant draw none either.
-  const lone = currentSegment(main.reports).filter((report) => report.reportedAt <= now).length <= 1;
+  const lone = currentSegment(main.reports, main.window).filter((report) => report.reportedAt <= now).length <= 1;
+  // The account's reading is this window's, so it stands no earlier than
+  // the window's start: a poll sent before a reset and answered after it
+  // carries the new window's figure under the old window's clock.
+  const readAt = Math.max(main.reportedAt, span.from);
   const reading = (at: number, usedPct: number): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
   const usage = main.usage ?? [];
   return {
@@ -87,13 +91,13 @@ export function limitsChartView(
       geometry: {
         // A lone reading is not a curve: it stands where it was read — the
         // account's report — not at now, when nothing arrived.
-        observed: burn ? burn.observed.map((point) => reading(point.at, point.usedPct)) : [reading(main.reportedAt, main.window.usedPct)],
+        observed: burn ? burn.observed.map((point) => reading(point.at, point.usedPct)) : [reading(readAt, main.window.usedPct)],
         projected: burn?.projected
           ? [reading(burn.projected[0].at, burn.projected[0].usedPct), reading(burn.projected[1].at, burn.projected[1].usedPct)]
           : null,
       },
       end: forecastEnd(main, burn, x, now),
-      lone: lone ? { x: x(main.reportedAt), pct: main.window.usedPct, label: LONE, side: x(main.reportedAt) > 0.6 ? "before" : "after" } : null,
+      lone: lone ? { x: x(readAt), pct: main.window.usedPct, label: LONE, side: x(readAt) > 0.6 ? "before" : "after" } : null,
     },
     usage: usage.every((step) => step.tokensLessCacheReads === 0) ? [] : usage.flatMap((step) => {
       const from = Math.max(step.start, span.from);
