@@ -162,9 +162,13 @@ describe("reportJournal", () => {
     // A second before it, stamped when the poll was sent: the answer is the
     // next window's, ending a whole window on — a turnover too.
     expect(currentSegment([old, at(NOW - 1_000, NOW - 1_000 + 300 * MIN)], {})).toHaveLength(1);
-    // A live window's end moved an hour and a half: a correction, not a
-    // new window — under half the window beyond the clock.
-    expect(currentSegment([old, at(NOW - 5 * MIN, NOW + 90 * MIN)], {})).toHaveLength(2);
+    // However long the window went unread before it: three quiet hours,
+    // then a poll sent a second before the reset.
+    const lastSeen = report({ reportedAt: NOW - 180 * MIN, usedPct: 70, resetsAt: NOW });
+    expect(currentSegment([lastSeen, at(NOW - 1_000, NOW + 300 * MIN)], {})).toHaveLength(1);
+    // Read five minutes before its end, a window whose end moved is a live
+    // one corrected, not a new one — however far the end moved.
+    expect(currentSegment([old, at(NOW - 5 * MIN, NOW + 180 * MIN)], {})).toHaveLength(2);
     // A window waiting for first use, polled four hours apart: its end
     // walked exactly as far as the clock did — no leap, no turnover.
     const idle = (reportedAt: number) => report({ reportedAt, usedPct: 0, resetsAt: reportedAt + 300 * MIN });

@@ -108,6 +108,12 @@ export function shouldRecord(
  * the exhaustion alarm's re-arm rule, so "same instance" can never fork. */
 export const INSTANCE_JUMP_MS = 60_000;
 
+/** How long after its stamp a reading can have been taken. A poll is stamped
+ * just before it is sent, and the host bounds every request well inside
+ * this: 10 s for a plugin's GET, about 21 s for a plugin's RPC with a cold
+ * start. A session event's limits are older than its stamp, never newer. */
+const READING_FLIGHT_MS = 60_000;
+
 /**
  * The current segment: everything since the last instance boundary and the
  * first spend after it — the only span a pace may be computed over.
@@ -139,8 +145,8 @@ export const INSTANCE_JUMP_MS = 60_000;
  * being written twice and drifting, which is exactly what had happened.
  */
 export function instanceChanged(
-  prev: Pick<WindowReport, "usedPct" | "resetsAt" | "reportedAt">,
-  next: Pick<WindowReport, "usedPct" | "resetsAt" | "reportedAt" | "windowMinutes">,
+  prev: Pick<WindowReport, "usedPct" | "resetsAt">,
+  next: Pick<WindowReport, "usedPct" | "resetsAt" | "reportedAt">,
   dropPct: number,
 ): boolean {
   const { resetsAt: prevReset } = prev;
@@ -155,17 +161,14 @@ export function instanceChanged(
     // Each step read as a new instance, cutting a dormant window into
     // minute-long pieces (5 cuts in one real week, none of them a reset).
     //
-    // Before the old end, a reset that LEAPS ahead of the clock by more
-    // than half its window is still a turnover — the next window's end,
-    // which lies a whole window on: a poll is stamped when it was sent, and
-    // one sent a moment before the reset answers with the next window; read
-    // as the same instance, a month's tail paced the next month. A dormant
-    // window's end walks with the clock, step for step, and a live one's
-    // correction is a fraction of it.
-    const jump = nextReset - prevReset;
-    if (jump <= INSTANCE_JUMP_MS) return false;
-    if (prevReset <= next.reportedAt) return true;
-    return next.windowMinutes !== null && jump - (next.reportedAt - prev.reportedAt) > (next.windowMinutes * 60_000) / 2;
+    // Over as of when the provider LOOKED, which can be a reading's flight
+    // after its stamp: a poll is stamped just before it is sent, and one
+    // sent a moment before the reset answers with the next window — read as
+    // the same instance, the old window's tail paced the new one.
+    return (
+      nextReset > prevReset + INSTANCE_JUMP_MS &&
+      prevReset <= next.reportedAt + READING_FLIGHT_MS
+    );
   }
   // No reset instant on one side — the fall is the only evidence there is.
   return next.usedPct < prev.usedPct - dropPct;

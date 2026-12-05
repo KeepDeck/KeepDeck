@@ -98,7 +98,7 @@ describe("foldExhaustionAlerts", () => {
     expect(second.notices).toHaveLength(0);
     // The instance identity is the window's own values, tracked fold
     // over fold.
-    expect(second.alerts.get(keyOf(windows))).toMatchObject(FIRED_88);
+    expect(second.alerts.get(keyOf(windows))).toEqual(FIRED_88);
   });
 
   it("stays quiet on warn and ok verdicts", () => {
@@ -130,7 +130,7 @@ describe("foldExhaustionAlerts", () => {
       NOW,
     );
     expect(eased.notices).toHaveLength(0);
-    expect(eased.alerts.get(keyOf(windows))).toMatchObject(FIRED_88);
+    expect(eased.alerts.get(keyOf(windows))).toEqual(FIRED_88);
     const reCritical = foldExhaustionAlerts(
       eased.alerts,
       accountsOf(windows),
@@ -183,7 +183,7 @@ describe("foldExhaustionAlerts", () => {
       later,
     );
     expect(gap.notices).toHaveLength(0);
-    expect(gap.alerts.get(keyOf(windows))).toEqual({ ...FIRED_88, reportedAt: later });
+    expect(gap.alerts.get(keyOf(windows))).toEqual(FIRED_88);
     // Reports resume inside the same burning segment — the alarm holds.
     const resumed = [...series, report({ reportedAt: later, usedPct: 95 })];
     const back = foldExhaustionAlerts(
@@ -226,7 +226,6 @@ describe("foldExhaustionAlerts", () => {
     expect(next.alerts.get(keyOf([nextWindow]))).toEqual({
       resetsAt: nextWindow.resetsAt,
       usedPct: 88,
-      reportedAt: later,
     });
   });
 
@@ -450,7 +449,7 @@ describe("foldExhaustionAlerts", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0].key).toBe(keyOf(windows));
     expect(alerts.size).toBe(1);
-    expect(alerts.get(keyOf(windows))).toMatchObject(FIRED_88);
+    expect(alerts.get(keyOf(windows))).toEqual(FIRED_88);
   });
 
   it("drops the memory when the account stops reporting — and re-alarms on return", () => {
@@ -498,7 +497,7 @@ describe("foldExhaustionAlerts", () => {
       later,
     );
     expect(expired.notices).toHaveLength(0);
-    expect(expired.alerts.get(keyOf(windows))).toMatchObject(FIRED_88);
+    expect(expired.alerts.get(keyOf(windows))).toEqual(FIRED_88);
   });
 
   it("drops a vanished window's memory while the account keeps reporting", () => {
