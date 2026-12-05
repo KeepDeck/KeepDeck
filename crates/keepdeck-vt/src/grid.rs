@@ -28,7 +28,7 @@ pub struct Cell {
 }
 
 impl Cell {
-    pub const fn space() -> Self {
+    pub(crate) const fn space() -> Self {
         Self {
             c: ' ',
             fg: TermColor::Default,
@@ -42,7 +42,7 @@ impl Cell {
     /// background-color-erase (bce). Erases and scroll-exposed cells use
     /// this so that "set bg → erase" fills the region with the current
     /// background instead of the default (xterm bce behaviour).
-    pub const fn blank(bg: TermColor) -> Self {
+    pub(crate) const fn blank(bg: TermColor) -> Self {
         Self {
             c: ' ',
             fg: TermColor::Default,
@@ -54,7 +54,7 @@ impl Cell {
 
     /// Reset to a blank cell, filling the background with `bg` (bce). Pass
     /// `TermColor::Default` for a plain blank.
-    pub fn reset(&mut self, bg: TermColor) {
+    pub(crate) fn reset(&mut self, bg: TermColor) {
         *self = Cell::blank(bg);
     }
 }
@@ -103,7 +103,7 @@ pub enum CursorStyle {
 
 impl CursorStyle {
     /// Decode the DECSCUSR parameter (`CSI Ps SP q`).
-    pub fn from_decscusr(n: u16) -> Self {
+    pub(crate) fn from_decscusr(n: u16) -> Self {
         match n {
             1 => Self::BlockBlink,
             2 => Self::BlockSteady,
@@ -160,7 +160,7 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(cols: usize) -> Self {
+    pub(crate) fn new(cols: usize) -> Self {
         Self {
             cells: vec![Cell::space(); cols],
         }
@@ -169,26 +169,32 @@ impl Row {
     /// A row of blank cells whose background is `bg` (bce). Used for rows
     /// newly exposed by scrolling / IL / DL while a non-default background
     /// is set.
-    pub fn blank(cols: usize, bg: TermColor) -> Self {
+    pub(crate) fn blank(cols: usize, bg: TermColor) -> Self {
         Self {
             cells: vec![Cell::blank(bg); cols],
         }
     }
 
-    pub fn resize(&mut self, cols: usize) {
+    pub(crate) fn resize(&mut self, cols: usize) {
         self.cells.resize(cols, Cell::space());
     }
 
     /// Clear cells in `range`, filling each with a blank carrying `bg`
     /// (background-color-erase). Pass `TermColor::Default` for a plain
     /// clear.
-    pub fn clear_range(&mut self, range: std::ops::Range<usize>, bg: TermColor) {
+    pub(crate) fn clear_range(&mut self, range: std::ops::Range<usize>, bg: TermColor) {
         let end = range.end.min(self.cells.len());
         let start = range.start.min(end);
         for cell in &mut self.cells[start..end] {
             cell.reset(bg);
         }
     }
+}
+
+/// Where the screen starts in a buffer of `held` rows whose last `visible`
+/// are the screen: the rows before it are the scrollback.
+pub(crate) fn visible_start(held: usize, visible: usize) -> usize {
+    held.saturating_sub(visible)
 }
 
 /// Main grid — visible rows plus scrollback. Column count is fixed
@@ -306,17 +312,15 @@ impl Grid {
     pub fn visible_rows(&self) -> usize {
         self.visible_rows
     }
-    pub fn scrollback_len(&self) -> usize {
-        self.rows.len().saturating_sub(self.visible_rows)
-    }
 
     /// Total scrollback lines evicted off the top since creation (monotonic).
     pub fn lines_evicted(&self) -> u64 {
         self.lines_evicted
     }
 
+    /// Where the screen starts in `rows`: the scrollback's length.
     fn visible_start(&self) -> usize {
-        self.rows.len().saturating_sub(self.visible_rows)
+        visible_start(self.rows.len(), self.visible_rows)
     }
 
     fn row_mut(&mut self, row: usize) -> &mut Row {
@@ -589,7 +593,7 @@ impl Grid {
         let bg = self.current_bg;
         for _ in 0..n {
             if self.scroll_top == 0 {
-                if self.scrollback_len() >= self.max_scrollback {
+                if self.visible_start() >= self.max_scrollback {
                     self.rows.remove(0);
                     self.lines_evicted += 1;
                 }
@@ -793,7 +797,7 @@ impl Grid {
         // When visible_rows shrinks (or stays the same), scrollback is
         // preserved; trailing blank rows beyond the new visible region
         // are truncated.
-        let prev_scrollback = self.rows.len().saturating_sub(self.visible_rows);
+        let prev_scrollback = self.visible_start();
         let visible_increment = rows.saturating_sub(self.visible_rows);
         let scrollback_to_keep = prev_scrollback.saturating_sub(visible_increment);
         let target = scrollback_to_keep + rows;
@@ -808,9 +812,8 @@ impl Grid {
         self.visible_rows = rows;
         self.scroll_bottom = rows.saturating_sub(1);
         // Project the cursor's absolute row back to the new visible region.
-        let visible_start = self.rows.len().saturating_sub(self.visible_rows);
         self.cursor_row = cursor_abs
-            .saturating_sub(visible_start)
+            .saturating_sub(self.visible_start())
             .min(rows.saturating_sub(1));
         if self.cursor_col >= cols {
             self.cursor_col = cols.saturating_sub(1);

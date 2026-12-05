@@ -26,6 +26,11 @@ formatted with rustfmt. What changed in the fork:
   `is_active`, `reports_motion`, `reports_bare_motion` and `is_sgr`. Each
   comes back with the code that consumes it (the combining-mark producer, the
   mouse encoder); the tests read the fields instead.
+- `Row::new`, `Row::blank`, `Row::resize`, `Row::clear_range`, `Cell::space`,
+  `Cell::blank`, `Cell::reset` and `CursorStyle::from_decscusr` are
+  crate-private: only `Grid` calls them. Where the screen starts in the rows
+  (`rows.len() - visible_rows`) is one function that `Grid` and `RenderView`
+  call, and `Grid::scrollback_len`, the same value, is gone.
 - The `parser` module is private, and `Parser`, `Action`, `SgrAction`,
   `EraseMode`, `TabClear` and `PromptKind` are no longer re-exported.
   `tests/parser_smoke.rs` moved beside the parser as `src/parser/tests.rs`.

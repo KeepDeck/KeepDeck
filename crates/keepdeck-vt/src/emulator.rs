@@ -41,7 +41,7 @@ pub struct RenderView<'a> {
 impl<'a> RenderView<'a> {
     /// Index of the first visible row inside `rows`.
     pub fn visible_start(&self) -> usize {
-        self.rows.len().saturating_sub(self.visible_rows)
+        crate::grid::visible_start(self.rows.len(), self.visible_rows)
     }
 }
 
