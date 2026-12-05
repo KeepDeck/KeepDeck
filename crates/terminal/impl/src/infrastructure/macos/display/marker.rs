@@ -39,8 +39,13 @@ pub(super) struct Seen {
 /// The marker, found once and then followed.
 pub(super) struct Marker {
     format: MarkerFormat,
-    /// The layer found last.
-    cached: Option<Retained<CALayer>>,
+    /// The layer found last, and the epoch it showed.
+    cached: Option<(Retained<CALayer>, u32)>,
+    /// The page life before's marker, and the epoch it showed last. A new
+    /// page's tree replaces the old one only at its first commit: until then
+    /// the old marker is still in the tree and still reads, as the old page's
+    /// last epoch, which the new life would take for one of its own.
+    retired: Option<(Retained<CALayer>, u32)>,
 }
 
 impl Marker {
@@ -48,30 +53,47 @@ impl Marker {
         Marker {
             format,
             cached: None,
+            retired: None,
         }
     }
 
     /// The marker in `page`'s tree as the coming commit shows it, with the
     /// origin on `stage`. The layer found last, while it is still in the
     /// tree and still reads; otherwise, if `walk`, the first one in the
-    /// whole tree that reads.
+    /// whole tree that reads, the page life before's left behind passed over.
     pub fn read(&mut self, page: &CALayer, stage: &CALayer, walk: bool) -> Option<Seen> {
         let found = self
             .follow(page, stage)
             .or_else(|| walk.then(|| self.walk(page, stage)).flatten());
         let (layer, seen) = found?;
-        self.cached = Some(layer);
+        self.cached = Some((layer, seen.k));
         Some(seen)
+    }
+
+    /// A new page life: the marker found so far is the old page's, and is
+    /// not read again while it shows what it showed last.
+    pub fn retire(&mut self) {
+        if let Some(cached) = self.cached.take() {
+            self.retired = Some(cached);
+        }
     }
 
     /// The layer found last, while it is still in `page`'s tree and reads.
     fn follow(&mut self, page: &CALayer, stage: &CALayer) -> Option<(Retained<CALayer>, Seen)> {
-        let layer = self.cached.take()?;
+        let (layer, _) = self.cached.take()?;
         if !attached(&layer, page) {
             return None;
         }
         let seen = self.seen(&layer, page, stage)?;
         Some((layer, seen))
+    }
+
+    /// Whether `layer`, showing `k`, is the page life before's marker as it
+    /// was left.
+    fn left_behind(&self, layer: &CALayer, k: u32) -> bool {
+        self.retired
+            .as_ref()
+            .is_some_and(|(old, shown)| std::ptr::eq(&**old, layer) && *shown == k)
     }
 
     /// What `layer` shows, if it is the marker's size and its offset in the
@@ -103,13 +125,14 @@ impl Marker {
     /// starts a chain of them, and the marker is the chain's deepest layer —
     /// WebKit gives a composited element two layers of its size, and the
     /// deepest one's place includes every offset above it. A chain that does
-    /// not read is passed over.
+    /// not read, or is the page life before's left behind, is passed over.
     fn walk(&self, page: &CALayer, stage: &CALayer) -> Option<(Retained<CALayer>, Seen)> {
         let mut stack = vec![page.retain()];
         while let Some(layer) = stack.pop() {
             if self.fits(layer.bounds()) {
                 let deepest = self.deepest(layer);
-                if let Some(seen) = self.seen(&deepest, page, stage) {
+                let seen = self.seen(&deepest, page, stage);
+                if let Some(seen) = seen.filter(|seen| !self.left_behind(&deepest, seen.k)) {
                     return Some((deepest, seen));
                 }
                 continue;

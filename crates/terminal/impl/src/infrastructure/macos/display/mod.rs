@@ -214,9 +214,11 @@ impl Display {
     }
 
     /// A new page life, on every page load: every pane hides, the epochs
-    /// are forgotten. Returns the marker the page renders.
+    /// are forgotten, and the old page's marker is not read for the new
+    /// page's. Returns the marker the page renders.
     pub fn connect(&self) -> MarkerFormat {
         let mut stage = self.stage.borrow_mut();
+        stage.marker.retire();
         let step = stage.epochs.connect();
         stage.carry_out(step);
         stage.deadline.arm(None);

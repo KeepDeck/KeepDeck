@@ -64,6 +64,10 @@ mod checks {
     /// Epochs each page runs, below the marker's period: an epoch is what
     /// the marker shows.
     const EPOCHS: u64 = 120;
+    /// A page that stops within half a period above where the next one
+    /// starts: until the next page's first commit its marker is still in
+    /// WebKit's tree, and reads as one of the next page's first epochs.
+    const SHORT: u64 = 40;
     /// After the display's pass (1 999 000), before Core Animation's commit.
     const ORACLE: isize = 1_999_999;
 
@@ -228,7 +232,7 @@ post({ kind: 'connect' });
         let mut reported = Vec::new();
 
         the_page_is_transparent(&facts, &mut reported);
-        load(&webview);
+        load(&webview, EPOCHS);
         every_layout_is_placed_in_the_commit_that_shows_its_marker(
             &doors,
             &facts,
@@ -324,18 +328,24 @@ post({ kind: 'connect' });
         seen: &RefCell<Seen>,
     ) {
         let checked = seen.borrow().checked.len();
+        load(webview, SHORT);
+        pump_until(
+            "the short page runs its epochs",
+            Duration::from_secs(10),
+            || doors.done.get() == 2,
+        );
         seen.borrow_mut().checked.clear();
-        load(webview);
+        load(webview, EPOCHS);
         pump_until(
             "the new page runs its epochs",
             Duration::from_secs(10),
-            || doors.done.get() == 2,
+            || doors.done.get() == 3,
         );
         reported.extend(facts.try_iter());
         assert_eq!(
             syncs(reported)[3..],
-            [CommitSync::Exact],
-            "its epochs start anew"
+            [CommitSync::Exact, CommitSync::Exact],
+            "each page's epochs start anew"
         );
         let seen = seen.borrow();
         assert!(seen.mismatches.is_empty(), "{:#?}", seen.mismatches);
@@ -357,8 +367,9 @@ post({ kind: 'connect' });
         unsafe { webview.evaluateJavaScript_completionHandler(&NSString::from_str(script), None) };
     }
 
-    fn load(webview: &WKWebView) {
-        let page = PAGE.replace("EPOCHS", &EPOCHS.to_string());
+    /// Load a page that runs `epochs` epochs.
+    fn load(webview: &WKWebView, epochs: u64) {
+        let page = PAGE.replace("EPOCHS", &epochs.to_string());
         // SAFETY: a page of its own, with no base URL.
         unsafe { webview.loadHTMLString_baseURL(&NSString::from_str(&page), None) };
     }

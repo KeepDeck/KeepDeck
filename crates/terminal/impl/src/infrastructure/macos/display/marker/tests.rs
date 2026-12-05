@@ -117,3 +117,54 @@ fn the_marker_found_last_is_followed_without_a_walk() {
         Some(6)
     );
 }
+
+#[test]
+fn the_marker_of_the_page_life_before_is_not_read_in_a_new_one() {
+    let tree = tree();
+    let mut marker = Marker::new(MARKER);
+    let old = chain(&tree.page, 40);
+    marker.read(&tree.page, &tree.stage, true);
+    marker.retire();
+    assert_eq!(
+        marker.read(&tree.page, &tree.stage, true),
+        None,
+        "the old page's marker, still in the tree"
+    );
+    chain(&tree.page, 1);
+    assert_eq!(
+        marker
+            .read(&tree.page, &tree.stage, true)
+            .map(|seen| seen.k),
+        Some(1),
+        "the new page's, after the old one"
+    );
+    old.removeFromSuperlayer();
+    assert_eq!(
+        marker
+            .read(&tree.page, &tree.stage, false)
+            .map(|seen| seen.k),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_marker_left_behind_that_moves_again_is_read() {
+    let tree = tree();
+    let mut marker = Marker::new(MARKER);
+    let outer = chain(&tree.page, 5);
+    marker.read(&tree.page, &tree.stage, true);
+    marker.retire();
+    assert_eq!(marker.read(&tree.page, &tree.stage, true), None);
+    // SAFETY: the test owns the tree.
+    let inner = unsafe { outer.sublayers() }
+        .and_then(|layers| layers.firstObject())
+        .expect("the inner layer");
+    inner.setFrame(CGRect::new(CGPoint::new(3.0, 0.0), CGSize::new(3.0, 5.0)));
+    assert_eq!(
+        marker
+            .read(&tree.page, &tree.stage, true)
+            .map(|seen| seen.k),
+        Some(1),
+        "a page that kept its marker element runs its epochs on it"
+    );
+}
