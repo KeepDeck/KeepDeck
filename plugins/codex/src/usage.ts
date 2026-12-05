@@ -123,20 +123,18 @@ function appServerSnapshot(response: Record<string, unknown>): unknown {
 }
 
 /**
- * The plan's absolute credit allowance, for accounts whose quota lives
- * nowhere else. `primary`/`secondary` are the rolling 5h/weekly windows
- * only Plus/Pro plans get; a business/Enterprise account reports both as
- * null and carries a monthly allowance in `individualLimit` instead —
- * `{limit:"16000", used:"5532.9…", remainingPercent:65, resetsAt:<secs>}`,
- * measured live. Reading only the two positions left that whole class of
- * accounts on "waiting for the first report" forever: this poll is their
- * SOLE source (the on-disk rollout events carry nulls too), so nothing
- * downstream could ever recover.
+ * The plan's absolute credit allowance — a member's spend cap. A business/
+ * Enterprise account reports `primary`/`secondary` as null and carries its
+ * quota here alone — `{limit:"16000", used:"5532.9…", remainingPercent:65,
+ * resetsAt:<secs>}`, measured live; this poll is such an account's SOLE
+ * source (the on-disk rollout events carry nulls too). Codex's own client
+ * test reads one beside a rolling window too, so it is read whatever else
+ * the account reports.
  *
  * The counts (shared math, strings and all) beat the integer-rounded
  * `remainingPercent`, which stays as the fallback for a shape carrying
- * only the percentage. No scope, deliberately: this is the account's only
- * limit, and a scope would hide it from the chip.
+ * only the percentage. No scope, deliberately: the allowance is the whole
+ * account's, and a scope would hide it from the chip.
  *
  * A MONTH on the UTC calendar — codex's own word, not a guess from the
  * payload: its app-server documents `individualLimit` as the monthly spend,
@@ -199,20 +197,18 @@ export const normalizeCodexRateLimits: LimitsNormalizer = (body, at) => {
   if (!response) return null;
   const snapshot = appServerSnapshot(response);
   if (!isJsonRecord(snapshot)) return null;
+  // Every limit the account reports, as it reports them: the rolling 5h
+  // and week (Plus has both, Pro the week alone) and the monthly allowance
+  // (Enterprise) — whichever are there.
+  const plan = planAllowanceWindow(snapshot.individualLimit);
   const windows = [snapshot.primary, snapshot.secondary]
     .map(appServerWindow)
+    .concat(plan === "uncapped" ? null : plan)
     .filter((candidate): candidate is UsageWindow => candidate !== null);
-  if (windows.length === 0) {
-    // Rolling windows absent — the plan-allowance account. Only reached
-    // when both positions yield nothing, so an allowance can never crowd a
-    // Plus/Pro chip (the month would sort after its week there).
-    const plan = planAllowanceWindow(snapshot.individualLimit);
-    // No ceiling is a claim of no windows — it replaces whatever cap was
-    // reported before, where silence would leave that cap on screen.
-    if (plan === "uncapped") return reportedLimits([], at);
-    if (!plan) return null;
-    return reportedLimits([plan], at);
-  }
+  // No ceiling and nothing else is a claim of no windows — it replaces
+  // whatever cap was reported before, where silence would leave it on
+  // screen. Nothing at all is no claim.
+  if (windows.length === 0) return plan === "uncapped" ? reportedLimits([], at) : null;
   return reportedLimits(windows, at);
 };
 

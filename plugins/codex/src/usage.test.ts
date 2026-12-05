@@ -410,24 +410,37 @@ describe("normalizeCodexRateLimits", () => {
     ).toEqual({ kind: "reported", reportedAt: AT, sourcePaneId: "", windows: [] });
   });
 
-  it("never lets an allowance crowd a plan that reports rolling windows", () => {
-    // Reached ONLY when primary/secondary yield nothing — a Plus/Pro chip
-    // keeps its two rolling windows even if a future payload carries both.
-    const result = normalizeCodexRateLimits(
-      JSON.stringify({
-        rateLimits: {
-          primary: { usedPercent: 51, windowDurationMins: 10_080 },
-          secondary: null,
-          individualLimit: { limit: "100", used: "50" },
-        },
-      }),
-      AT,
-    );
-    expect(result?.kind).toBe("reported");
-    if (result?.kind !== "reported") throw new Error("expected reported limits");
-    expect(result.windows).toEqual([
-      { usedPct: 51, windowMinutes: 10_080, resetsAt: null },
-    ]);
+  it("reports every limit the account has: rolling windows and the allowance beside them", () => {
+    // Codex's own client test carries a rolling window and an individual
+    // limit in one snapshot: each is a limit of its own, and each is shown.
+    const read = (individualLimit: unknown) =>
+      normalizeCodexRateLimits(
+        JSON.stringify({
+          rateLimits: {
+            primary: { usedPercent: 51, windowDurationMins: 10_080 },
+            secondary: null,
+            individualLimit,
+          },
+        }),
+        AT,
+      );
+    const week = { usedPct: 51, windowMinutes: 10_080, resetsAt: null };
+    expect(read({ limit: "100", used: "50", resetsAt: 1_785_542_401 })).toEqual({
+      kind: "reported",
+      reportedAt: AT,
+      sourcePaneId: "",
+      windows: [
+        week,
+        { usedPct: 50, windowMinutes: 43_200, resetsAt: 1_785_542_401_000, startsAt: Date.parse("2026-07-01T00:00:01Z") },
+      ],
+    });
+    // An uncapped member keeps the windows it has; only the cap is absent.
+    expect(read({ limit: "unlimited", used: "120.5", remainingPercent: 100 })).toEqual({
+      kind: "reported",
+      reportedAt: AT,
+      sourcePaneId: "",
+      windows: [week],
+    });
   });
 
   it("a null individualLimit still normalizes to null", () => {
