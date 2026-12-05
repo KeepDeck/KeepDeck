@@ -1,0 +1,472 @@
+//! The display under a real WKWebView, without Tauri: a page that plays the
+//! terminal surface — it asks the attach door for the marker, renders it, and
+//! moves one hole a point per animation frame, sending each layout through a
+//! script message handler as the glue routes the doors. Run as its own
+//! binary on the main thread (`harness = false`).
+//!
+//! The oracle is an observer of its own, after the display's and before Core
+//! Animation's commit: it reads the marker from WebKit's tree with its own
+//! walk and decoding and checks that the pane is where that commit shows the
+//! hole.
+//!
+//! A new page asks the attach door before its first commit, so a load hides
+//! the panes through the door; a marker gone from a living page (WebKit's
+//! tree rebuilt, the WebContent process crashed) is played by removing the
+//! marker element.
+
+#[cfg(target_os = "macos")]
+mod support;
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    checks::run();
+}
+
+#[cfg(target_os = "macos")]
+mod checks {
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::rc::Rc;
+    use std::sync::mpsc::{self, Receiver};
+    use std::time::Duration;
+
+    use block2::RcBlock;
+    use keepdeck_terminal::domain::layout::{Layout, ViewId};
+    use keepdeck_terminal::infrastructure::macos::display::{
+        CommitSync, Display, Fact, MarkerFormat, Transparency,
+    };
+    use keepdeck_terminal::infrastructure::paint::TextSize;
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+    use objc2_core_foundation::{
+        kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
+        CGPoint, CGRect, CGSize,
+    };
+    use objc2_foundation::{ns_string, NSObject, NSObjectProtocol, NSString};
+    use objc2_quartz_core::CALayer;
+    use objc2_web_kit::{
+        WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebView,
+        WKWebViewConfiguration,
+    };
+    use serde::Deserialize;
+
+    use super::support::{app, pump_until, screen, visible, window};
+
+    const TEXT: TextSize = TextSize {
+        size: 13.0,
+        line_height: 16.0,
+    };
+    const V: ViewId = ViewId(1);
+    /// Epochs each page runs, below the marker's period: an epoch is what
+    /// the marker shows.
+    const EPOCHS: u64 = 120;
+    /// After the display's pass (1 999 000), before Core Animation's commit.
+    const ORACLE: isize = 1_999_999;
+
+    /// The page: the hole starts at (10, 10) and moves right a point per
+    /// frame; the marker exists once the attach door said what it is.
+    const PAGE: &str = r#"<!doctype html>
+<html><head><style>
+html, body { margin: 0; background: transparent; overflow: hidden; }
+#hole { position: absolute; left: 10px; top: 10px; width: 200px; height: 100px; }
+</style></head>
+<body><div id="hole"></div><script>
+const post = (said) => window.webkit.messageHandlers.term.postMessage(JSON.stringify(said));
+let marker = null;
+function begin(format) {
+  marker = document.createElement('div');
+  marker.style.cssText = `position: fixed; left: 0; top: 0; width: ${format.width}px; height: ${format.height}px; pointer-events: none; will-change: transform; transform: translateX(0px)`;
+  document.body.appendChild(marker);
+  const hole = document.getElementById('hole');
+  let epoch = 0;
+  const frame = () => {
+    epoch += 1;
+    const x = 10 + epoch;
+    hole.style.left = `${x}px`;
+    marker.style.transform = `translateX(${(epoch % format.period) * format.width}px)`;
+    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null }] } });
+    if (epoch < EPOCHS) requestAnimationFrame(frame); else post({ kind: 'done' });
+  };
+  requestAnimationFrame(frame);
+}
+post({ kind: 'connect' });
+</script></body></html>"#;
+
+    /// What the page says.
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "lowercase")]
+    enum Said {
+        Connect,
+        Layout { layout: Layout },
+        Done,
+    }
+
+    /// The doors, as the glue routes them to the display.
+    struct Doors {
+        display: RefCell<Option<Display>>,
+        webview: RefCell<Option<Retained<WKWebView>>>,
+        /// The marker, as the attach door said.
+        format: Cell<Option<MarkerFormat>>,
+        /// Each epoch's hole, as the page sent it.
+        sent: RefCell<BTreeMap<u64, f64>>,
+        /// Pages that ran all their epochs.
+        done: Cell<u32>,
+    }
+
+    impl Doors {
+        fn hear(&self, said: &str) {
+            let display = self.display.borrow();
+            let display = display.as_ref().expect("a display");
+            match serde_json::from_str(said).expect("what the page says") {
+                Said::Connect => {
+                    let format = display.connect();
+                    self.format.set(Some(format));
+                    let format = serde_json::to_string(&format).expect("the format as JSON");
+                    let webview = self.webview.borrow();
+                    script(
+                        webview.as_ref().expect("the webview"),
+                        &format!("begin({format})"),
+                    );
+                }
+                Said::Layout { layout } => {
+                    self.sent
+                        .borrow_mut()
+                        .insert(layout.epoch.0, layout.shown[0].rect.x);
+                    display.layout(layout);
+                }
+                Said::Done => self.done.set(self.done.get() + 1),
+            }
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "KeepDeckTerminalTestDoors"]
+        #[ivars = Rc<Doors>]
+        struct Handler;
+
+        unsafe impl NSObjectProtocol for Handler {}
+
+        unsafe impl WKScriptMessageHandler for Handler {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn did_receive(&self, _: &WKUserContentController, message: &WKScriptMessage) {
+                // SAFETY: the page posts strings.
+                let body = unsafe { message.body() };
+                let said = body.downcast::<NSString>().expect("a string");
+                self.ivars().hear(&said.to_string());
+            }
+        }
+    );
+
+    impl Handler {
+        fn new(mtm: MainThreadMarker, doors: Rc<Doors>) -> Retained<Handler> {
+            let this = Handler::alloc(mtm).set_ivars(doors);
+            // SAFETY: NSObject's init.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// What the oracle saw.
+    #[derive(Default)]
+    struct Seen {
+        /// Epochs whose pane was checked against the marker.
+        checked: BTreeSet<u64>,
+        mismatches: Vec<String>,
+        /// Watching for the commit in which the marker goes.
+        watching: bool,
+        /// The panes visible in that commit.
+        visible_when_gone: Option<usize>,
+    }
+
+    pub fn run() {
+        let mtm = MainThreadMarker::new().expect("run on the main thread");
+        let Some(_app) = app(mtm) else {
+            return;
+        };
+        let doors = Rc::new(Doors {
+            display: RefCell::new(None),
+            webview: RefCell::new(None),
+            format: Cell::new(None),
+            sent: RefCell::new(BTreeMap::new()),
+            done: Cell::new(0),
+        });
+        let handler = Handler::new(mtm, Rc::clone(&doors));
+        // SAFETY: a fresh configuration; the handler stays registered until
+        // it is removed below.
+        let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+        let controller = unsafe { configuration.userContentController() };
+        unsafe {
+            controller.addScriptMessageHandler_name(
+                ProtocolObject::from_ref(&*handler),
+                ns_string!("term"),
+            )
+        };
+        let window = window(mtm, 480.0, 300.0);
+        let content = window.contentView().expect("a content view");
+        // SAFETY: a web view with the configuration above.
+        let webview = unsafe {
+            WKWebView::initWithFrame_configuration(mtm.alloc(), content.bounds(), &configuration)
+        };
+        content.addSubview(&webview);
+        *doors.webview.borrow_mut() = Some(webview.clone());
+
+        let (sink, facts) = mpsc::channel();
+        let display = Display::attach(mtm, &webview, TEXT, move |fact| {
+            let _ = sink.send(fact);
+        })
+        .expect("a display");
+        display.submit(V, screen(80, 24, 'w'));
+        *doors.display.borrow_mut() = Some(display);
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        let oracle = oracle(&webview, window.backingScaleFactor(), &doors, &seen);
+        window.orderFrontRegardless();
+        let mut reported = Vec::new();
+
+        the_page_is_transparent(&facts, &mut reported);
+        load(&webview);
+        every_layout_is_placed_in_the_commit_that_shows_its_marker(
+            &doors,
+            &facts,
+            &mut reported,
+            &seen,
+        );
+        a_marker_gone_hides_every_pane_in_that_commit_until_it_is_back(
+            &webview,
+            &facts,
+            &mut reported,
+            &seen,
+        );
+        a_new_page_starts_a_new_page_life(&webview, &doors, &facts, &mut reported, &seen);
+
+        oracle.invalidate();
+        doors.display.borrow_mut().take();
+        // SAFETY: the handler registered above.
+        unsafe { controller.removeScriptMessageHandlerForName(ns_string!("term")) };
+        doors.webview.borrow_mut().take();
+        window.close();
+    }
+
+    fn the_page_is_transparent(facts: &Receiver<Fact>, reported: &mut Vec<Fact>) {
+        reported.extend(facts.try_iter());
+        assert!(
+            matches!(reported[..], [Fact::Transparency(Transparency::On)]),
+            "{reported:?}"
+        );
+        println!("the page is transparent: ok");
+    }
+
+    fn every_layout_is_placed_in_the_commit_that_shows_its_marker(
+        doors: &Doors,
+        facts: &Receiver<Fact>,
+        reported: &mut Vec<Fact>,
+        seen: &RefCell<Seen>,
+    ) {
+        pump_until("the marker is found", Duration::from_secs(1), || {
+            reported.extend(facts.try_iter());
+            syncs(reported).contains(&CommitSync::Exact)
+        });
+        pump_until("the page runs its epochs", Duration::from_secs(10), || {
+            doors.done.get() == 1
+        });
+        reported.extend(facts.try_iter());
+        assert_eq!(syncs(reported), [CommitSync::Exact], "never on arrival");
+        let seen = seen.borrow();
+        assert!(seen.mismatches.is_empty(), "{:#?}", seen.mismatches);
+        assert!(
+            seen.checked.len() >= 60,
+            "only {} of {EPOCHS} epochs checked",
+            seen.checked.len()
+        );
+        println!(
+            "every layout is placed in the commit that shows its marker: ok ({} epochs checked)",
+            seen.checked.len()
+        );
+    }
+
+    fn a_marker_gone_hides_every_pane_in_that_commit_until_it_is_back(
+        webview: &WKWebView,
+        facts: &Receiver<Fact>,
+        reported: &mut Vec<Fact>,
+        seen: &RefCell<Seen>,
+    ) {
+        seen.borrow_mut().watching = true;
+        script(webview, "marker.remove()");
+        pump_until("the marker is lost", Duration::from_secs(1), || {
+            reported.extend(facts.try_iter());
+            syncs(reported).len() == 2
+        });
+        assert_eq!(syncs(reported), [CommitSync::Exact, CommitSync::Lost]);
+        assert_eq!(
+            seen.borrow().visible_when_gone,
+            Some(0),
+            "hidden in that commit"
+        );
+        script(webview, "document.body.appendChild(marker)");
+        pump_until("the marker is found again", Duration::from_secs(1), || {
+            reported.extend(facts.try_iter());
+            syncs(reported).len() == 3
+        });
+        assert_eq!(syncs(reported)[2], CommitSync::Exact);
+        assert_eq!(visible(webview).len(), 1, "the last layout is placed again");
+        println!("a marker gone hides every pane in that commit until it is back: ok");
+    }
+
+    fn a_new_page_starts_a_new_page_life(
+        webview: &WKWebView,
+        doors: &Doors,
+        facts: &Receiver<Fact>,
+        reported: &mut Vec<Fact>,
+        seen: &RefCell<Seen>,
+    ) {
+        let checked = seen.borrow().checked.len();
+        seen.borrow_mut().checked.clear();
+        load(webview);
+        pump_until(
+            "the new page runs its epochs",
+            Duration::from_secs(10),
+            || doors.done.get() == 2,
+        );
+        reported.extend(facts.try_iter());
+        assert_eq!(
+            syncs(reported)[3..],
+            [CommitSync::Exact],
+            "its epochs start anew"
+        );
+        let seen = seen.borrow();
+        assert!(seen.mismatches.is_empty(), "{:#?}", seen.mismatches);
+        assert!(
+            seen.checked.len() >= 60,
+            "{} of {checked}",
+            seen.checked.len()
+        );
+        assert!(
+            !reported.iter().any(|fact| matches!(fact, Fact::Gpu(_))),
+            "{reported:?}"
+        );
+        println!("a new page starts a new page life: ok");
+    }
+
+    /// Run `script` in the page.
+    fn script(webview: &WKWebView, script: &str) {
+        // SAFETY: a script for the page, with no completion.
+        unsafe { webview.evaluateJavaScript_completionHandler(&NSString::from_str(script), None) };
+    }
+
+    fn load(webview: &WKWebView) {
+        let page = PAGE.replace("EPOCHS", &EPOCHS.to_string());
+        // SAFETY: a page of its own, with no base URL.
+        unsafe { webview.loadHTMLString_baseURL(&NSString::from_str(&page), None) };
+    }
+
+    fn syncs(reported: &[Fact]) -> Vec<CommitSync> {
+        reported
+            .iter()
+            .filter_map(|fact| match fact {
+                Fact::Sync(sync) => Some(*sync),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The oracle, observing every turn of the main run loop until it is
+    /// invalidated.
+    fn oracle(
+        webview: &WKWebView,
+        scale: f64,
+        doors: &Rc<Doors>,
+        seen: &Rc<RefCell<Seen>>,
+    ) -> CFRetained<CFRunLoopObserver> {
+        let (webview, doors, seen) = (webview.retain(), Rc::clone(doors), Rc::clone(seen));
+        let look = RcBlock::new(move |_: *mut CFRunLoopObserver, _: CFRunLoopActivity| {
+            look(&webview, scale, &doors, &mut seen.borrow_mut());
+        });
+        let activities = CFRunLoopActivity::BeforeWaiting | CFRunLoopActivity::Exit;
+        // SAFETY: the default allocator; the block owns what it reads.
+        let observer = unsafe {
+            CFRunLoopObserver::with_handler(None, activities.0, true, ORACLE, Some(&look))
+        }
+        .expect("an observer");
+        // SAFETY: a Core Foundation constant.
+        let common = unsafe { kCFRunLoopCommonModes };
+        CFRunLoop::main()
+            .expect("the main run loop")
+            .add_observer(Some(&observer), common);
+        observer
+    }
+
+    /// Where the coming commit shows the marker, and so the hole; whether the
+    /// one visible pane is there.
+    fn look(webview: &WKWebView, scale: f64, doors: &Doors, seen: &mut Seen) {
+        let (Some(page), Some(format)) = (webview.layer(), doors.format.get()) else {
+            return;
+        };
+        let (width, height) = (f64::from(format.width), f64::from(format.height));
+        let shown = visible(webview);
+        let Some(marker) = find_marker(&page, width, height) else {
+            if seen.watching && seen.visible_when_gone.is_none() {
+                seen.visible_when_gone = Some(shown.len());
+            }
+            return;
+        };
+        let bounds = marker.bounds();
+        let x = marker.convertRect_toLayer(bounds, Some(&page)).origin.x;
+        let k = (x / width).round();
+        if (x - k * width).abs() > 0.5 {
+            return;
+        }
+        let epoch = k as u64;
+        let Some(&hole_x) = doors.sent.borrow().get(&epoch) else {
+            return;
+        };
+        let [pane] = &shown[..] else {
+            return;
+        };
+        let stage = pane.superlayer().expect("the stage");
+        let corner = marker.convertRect_toLayer(bounds, Some(&stage)).origin;
+        let (left, top) = (corner.x - k * width, corner.y);
+        let snap = |edge: f64| (edge * scale).round() / scale;
+        let (x0, y0) = (snap(left + hole_x), snap(top + 10.0));
+        let expected = CGRect::new(
+            CGPoint::new(x0, y0),
+            CGSize::new(snap(left + hole_x + 200.0) - x0, snap(top + 110.0) - y0),
+        );
+        seen.checked.insert(epoch);
+        if pane.frame() != expected {
+            seen.mismatches.push(format!(
+                "epoch {epoch}: the pane at {:?}, the hole at {expected:?}",
+                pane.frame()
+            ));
+        }
+    }
+
+    /// The marker: the deepest layer of its size in the first chain of them.
+    fn find_marker(layer: &CALayer, width: f64, height: f64) -> Option<Retained<CALayer>> {
+        let is_marker = |layer: &CALayer| {
+            let size = layer.bounds().size;
+            size.width == width && size.height == height
+        };
+        // SAFETY: read on the main thread.
+        let sublayers = unsafe { layer.sublayers() }.map_or_else(Vec::new, |all| all.to_vec());
+        for sublayer in sublayers {
+            if is_marker(&sublayer) {
+                let mut deepest = sublayer;
+                // SAFETY: read on the main thread.
+                while let Some(next) = unsafe { deepest.sublayers() }
+                    .and_then(|all| all.iter().find(|layer| is_marker(layer)))
+                {
+                    deepest = next;
+                }
+                return Some(deepest);
+            }
+            if let Some(found) = find_marker(&sublayer, width, height) {
+                return Some(found);
+            }
+        }
+        None
+    }
+}

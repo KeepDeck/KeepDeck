@@ -1,15 +1,20 @@
 //! The terminal's display on macOS: each shown view is a CAMetalLayer in a
 //! host view directly below the transparent webview, seen through the hole
-//! the page leaves for it. The main thread owns the layers and places them;
-//! a newly shown pane's first frame is drawn on the main thread, into its
-//! new, still hidden layer; from then on the render thread draws it, on the
-//! display's ticks, whenever its Frame changes.
+//! the page leaves for it. The main thread owns the layers and places each
+//! layout in the Core Animation commit that shows its epoch's marker, so a
+//! hole and its pane move in one frame; a newly shown pane's first frame is
+//! drawn on the main thread, into its new, still hidden layer; from then on
+//! the render thread draws it, on the display's ticks, whenever its Frame
+//! changes.
 //!
 //! The glue builds a [`Display`] per window on the main thread from the
 //! webview it gets from Tauri, and routes the page's doors to it. Everything
 //! it reports is a code ([`Fact`]).
 
+mod epoch;
 mod host;
+mod marker;
+mod observer;
 mod place;
 mod render;
 mod supervisor;
@@ -22,13 +27,18 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{NSView, NSWindow};
 
+use self::epoch::{Arrival, Epochs, Step};
 use self::host::{make_transparent, Host, PaneLayers};
-use self::place::{fallback_origin, rects, Placement};
+pub use self::marker::MarkerFormat;
+use self::marker::{Marker, MARKER};
+use self::observer::{Deadline, Observer};
+use self::place::{fallback_origin, rects, Placement, Point};
 use self::supervisor::{occluded, Flags, Supervisor};
 use self::ticker::{Beat, Ticker};
 use crate::domain::frame::Frame;
@@ -44,7 +54,25 @@ pub enum Fact {
     /// Whether the page lets the terminals show through: once, at attach,
     /// before anything else.
     Transparency(Transparency),
+    /// How layouts are placed, on each change.
+    Sync(CommitSync),
     Gpu(GpuFact),
+}
+
+/// How the page's layouts are placed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitSync {
+    /// In the commit that shows their epoch's marker: a hole and its pane
+    /// move in one frame.
+    Exact,
+    /// When they arrive: no marker was found in time. A pane may be a frame
+    /// off its hole while it moves.
+    OnArrival,
+    /// The marker went from WebKit's tree (the page's process crashed, or
+    /// WebKit rebuilt the tree): every pane hid in that commit. The layout
+    /// placed last shows again if the marker comes back before the page
+    /// connects anew.
+    Lost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +110,7 @@ type Facts = Arc<dyn Fn(Fact) + Send + Sync>;
 /// attached; dropping it stops it and takes its view away.
 pub struct Display {
     stage: Rc<RefCell<Stage>>,
+    observer: Option<Observer>,
     supervisor: Option<Supervisor>,
     input: Sender<Input>,
     render: Option<JoinHandle<()>>,
@@ -93,10 +122,13 @@ struct Stage {
     webview: Retained<NSView>,
     window: Retained<NSWindow>,
     host: Host,
-    /// The shown panes' layers.
+    /// The shown panes' layers, and panes made for a layout still waiting
+    /// for its commit.
     panes: BTreeMap<ViewId, PaneLayers>,
-    /// The layout the panes show, and where it was placed.
-    placed: Option<(Layout, Placement)>,
+    /// Which layout goes on the stage when.
+    epochs: Epochs,
+    marker: Marker,
+    deadline: Deadline,
     /// The window's backing scale: read at attach, and again only when the
     /// window says it changed.
     scale: f64,
@@ -112,9 +144,10 @@ struct Stage {
 impl Display {
     /// Puts a layer-hosting view directly below `webview` in its superview,
     /// makes the page transparent, builds the painter (SF Mono) and starts
-    /// the render thread, the display link and the supervisor. The window is
-    /// the webview's, and the host's parent is the webview's superview, found
-    /// by position, never by class. `facts` gets every code,
+    /// the render thread, the display link, the supervisor and the observer
+    /// of the main run loop's commits. The window is the webview's, and the
+    /// host's parent is the webview's superview, found by position, never by
+    /// class. `facts` gets every code,
     /// `Fact::Transparency` first. A display that cannot attach leaves the
     /// window as it was.
     pub fn attach(
@@ -155,7 +188,9 @@ impl Display {
             window: window.clone(),
             host,
             panes: BTreeMap::new(),
-            placed: None,
+            epochs: Epochs::new(MARKER),
+            marker: Marker::new(MARKER),
+            deadline: Deadline::new(),
             text,
             shared,
             input: input.clone(),
@@ -164,22 +199,46 @@ impl Display {
             flags: Rc::clone(&flags),
         }));
         let supervisor = Supervisor::start(&window, Rc::downgrade(&stage), flags, input.clone());
+        let observer = Observer::start(Rc::downgrade(&stage));
         Ok(Display {
             stage,
+            observer: Some(observer),
             supervisor: Some(supervisor),
             input,
             render: Some(render),
         })
     }
 
+    /// A new page life, on every page load: every pane hides, the epochs
+    /// are forgotten. Returns the marker the page renders.
+    pub fn connect(&self) -> MarkerFormat {
+        let mut stage = self.stage.borrow_mut();
+        let step = stage.epochs.connect();
+        stage.carry_out(step);
+        stage.deadline.arm(None);
+        MARKER
+    }
+
     /// The page's layout: every listed view shown at its hole, every other
-    /// one hidden. A newly listed view with a Frame gets its layers and its
-    /// first frame here.
+    /// one hidden — in the commit that shows its epoch, which it waits for
+    /// with every newly listed view's first frame drawn into its hidden
+    /// layers; or now, on arrival, or when that commit already happened.
     pub fn layout(&self, layout: Layout) {
         let mut stage = self.stage.borrow_mut();
         stage.take_flags();
         let placement = stage.placement_now();
-        stage.place(layout, placement);
+        let views: Vec<ViewId> = layout.shown.iter().map(|placed| placed.view).collect();
+        match stage.epochs.arrive(layout, placement, Instant::now()) {
+            Arrival::Dropped => {}
+            Arrival::Queued => {
+                for view in views {
+                    stage.prepare_hidden(view);
+                }
+            }
+            Arrival::Now(step) => stage.carry_out(step),
+        }
+        let deadline = stage.epochs.deadline();
+        stage.deadline.arm(deadline);
     }
 
     /// Show `frame` in `view`: it becomes the view's latest, the render
@@ -194,9 +253,9 @@ impl Display {
         }
         lock(&stage.shared.latest).insert(view, frame);
         if !stage.panes.contains_key(&view) {
-            if let Some((layout, placement)) = stage.placed.clone() {
+            if let Some((layout, placement)) = stage.epochs.placed().cloned() {
                 if layout.shown.iter().any(|placed| placed.view == view) {
-                    stage.place(layout, placement);
+                    stage.place(&layout, placement);
                 }
             }
         }
@@ -213,10 +272,12 @@ impl Display {
 }
 
 impl Drop for Display {
-    /// The observers are removed, the render thread stops (every surface let
-    /// go in its transaction) and is joined; then the stage goes, and with it
-    /// the display link and the host view with every layer on it.
+    /// The observers are removed (the run loop's and the notifications'),
+    /// the render thread stops (every surface let go in its transaction) and
+    /// is joined; then the stage goes, and with it the deadline's timer, the
+    /// display link and the host view with every layer on it.
     fn drop(&mut self) {
+        self.observer.take();
         self.supervisor.take();
         let _ = self.input.send(Input::Stop);
         if let Some(render) = self.render.take() {
@@ -226,39 +287,85 @@ impl Drop for Display {
 }
 
 impl Stage {
+    /// Before the commit: the marker read from the tree WebKit is about to
+    /// commit, and what the epochs make of it carried out in the same
+    /// transaction. A stage with nothing waiting and nothing placed does
+    /// nothing.
+    fn pass(&mut self, now: Instant) {
+        self.take_flags();
+        if self.epochs.idle() {
+            return;
+        }
+        let walk = self.epochs.wants_walk();
+        let seen = self
+            .webview
+            .layer()
+            .and_then(|page| self.marker.read(&page, self.host.stage(), walk));
+        let origin = seen.map_or_else(|| self.fallback_origin(), |seen| seen.origin);
+        let placement = Placement::new(origin, self.scale);
+        let step = self.epochs.commit(seen.map(|seen| seen.k), placement, now);
+        self.carry_out(step);
+        let deadline = self.epochs.deadline();
+        self.deadline.arm(deadline);
+    }
+
     /// What the supervisor raised while the stage was busy: a new screen
-    /// for the display link; a new backing scale, at which the placed layout
-    /// is placed again.
+    /// for the display link; a new backing scale, which the next pass places
+    /// the placed layout at.
     fn take_flags(&mut self) {
         if self.flags.screen.take() {
             self.ticker.follow(self.window.screen());
         }
         if self.flags.scale.take() {
             self.scale = self.window.backingScaleFactor();
-            if let Some((layout, _)) = self.placed.clone() {
-                let placement = self.placement_now();
-                self.place(layout, placement);
-            }
         }
     }
 
-    /// Where CSS (0,0) is now, from the webview's place in the window.
+    /// Where a layout arriving now would be placed: CSS (0,0) where the
+    /// webview's place in the window says. While the marker is found, the
+    /// pass of the same turn places it again where the marker says, before
+    /// the commit.
     fn placement_now(&self) -> Placement {
+        Placement::new(self.fallback_origin(), self.scale)
+    }
+
+    fn fallback_origin(&self) -> Point {
         let (top_left, webview_top) = self.host.webview_top(&self.webview);
         let layout_rect = self.window.contentLayoutRect();
-        let origin = fallback_origin(
+        fallback_origin(
             top_left,
             webview_top,
             layout_rect.origin.y + layout_rect.size.height,
-        );
-        Placement::new(origin, self.scale)
+        )
+    }
+
+    /// What a commit or an arrival does to the stage, done: every pane hidden
+    /// first, then the layout placed, then the change reported.
+    fn carry_out(&mut self, step: Step) {
+        let Step {
+            hide_all,
+            place,
+            report,
+        } = step;
+        if hide_all {
+            let views: Vec<ViewId> = self.panes.keys().copied().collect();
+            for view in views {
+                self.release(view);
+            }
+        }
+        if let Some((layout, placement)) = place {
+            self.place(&layout, placement);
+        }
+        if let Some(sync) = report {
+            (self.facts)(Fact::Sync(sync));
+        }
     }
 
     /// The panes become exactly `layout`'s, placed by `placement`: an
     /// unlisted pane goes, a listed view with a Frame and no pane gets one,
     /// and every listed pane takes its rects and shows. Panes made at
     /// another scale take this one.
-    fn place(&mut self, layout: Layout, placement: Placement) {
+    fn place(&mut self, layout: &Layout, placement: Placement) {
         let mut listed: BTreeMap<ViewId, &Placed> = BTreeMap::new();
         for placed in &layout.shown {
             listed.entry(placed.view).or_insert(placed);
@@ -280,19 +387,23 @@ impl Stage {
             let _ = self.input.send(Input::Rescale(placement.scale as f32));
         }
         for (&view, placed) in &listed {
-            if !self.panes.contains_key(&view) {
-                let frame = lock(&self.shared.latest).get(&view).cloned();
-                if let Some(frame) = frame {
-                    let pane = self.prepare(view, frame);
-                    self.panes.insert(view, pane);
-                }
-            }
+            self.prepare_hidden(view);
             if let Some(pane) = self.panes.get(&view) {
                 pane.place(rects(placed, placement));
             }
         }
-        drop(listed);
-        self.placed = Some((layout, placement));
+    }
+
+    /// A pane for `view`, hidden, if it has none and has a Frame.
+    fn prepare_hidden(&mut self, view: ViewId) {
+        if self.panes.contains_key(&view) {
+            return;
+        }
+        let frame = lock(&self.shared.latest).get(&view).cloned();
+        if let Some(frame) = frame {
+            let pane = self.prepare(view, frame);
+            self.panes.insert(view, pane);
+        }
     }
 
     /// A pane for `view` showing `frame`: its layers, hidden, and — while

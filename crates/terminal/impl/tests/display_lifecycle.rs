@@ -1,6 +1,7 @@
 //! The display in a real window, without Tauri and without WebKit: a plain
 //! view stands where the webview would, so the page is never transparent and
-//! no epoch marker is ever found. Run as its own binary on the main thread
+//! no epoch marker is ever found — layouts are placed on arrival, after the
+//! first one waited for its marker in vain. Run as its own binary on the main thread
 //! (`harness = false`): the display lives there, and the run loop is pumped
 //! until what each check waits for holds. The window shows only after the
 //! display is attached, as in the app; it is never activated.
@@ -19,18 +20,15 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod checks {
     use std::sync::mpsc::{self, Receiver};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use keepdeck_terminal::domain::frame::{
-        CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow,
-    };
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
-    use keepdeck_terminal::domain::theme::Rgba;
-    use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Opaque, Transparency};
+    use keepdeck_terminal::infrastructure::macos::display::{
+        CommitSync, Display, Fact, Opaque, Transparency,
+    };
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
     use keepdeck_terminal::infrastructure::paint::{Painter, TextSize};
-    use keepdeck_vt::LineNo;
     use objc2::rc::Weak;
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSView, NSWindow};
@@ -38,7 +36,7 @@ mod checks {
     use objc2_quartz_core::CAMetalLayer;
 
     use super::support::{
-        app, containers, host, metal, phys_footprint, pump, pump_until, visible, window,
+        app, containers, host, metal, phys_footprint, pump, pump_until, screen, visible, window,
     };
 
     const TEXT: TextSize = TextSize {
@@ -75,26 +73,31 @@ mod checks {
             .addSubview(&webview);
         let (sink, facts) = mpsc::channel();
         let display = Display::attach(mtm, &webview, TEXT, move |fact| {
-            let _ = sink.send(fact);
+            let _ = sink.send((Instant::now(), fact));
         })
         .expect("a display");
         window.orderFrontRegardless();
 
         the_page_without_the_key_stays_opaque_and_nothing_aborts(&facts);
         the_host_is_directly_below_the_webview(&webview);
-        a_layout_places_its_panes_at_their_holes(&display, &webview);
+        a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&display, &webview, &facts);
         a_pane_appears_when_it_has_both_a_place_and_a_frame(&display, &webview);
+        a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
+            &display, &webview, &facts,
+        );
         let last = a_hundred_and_fifty_shows_free_every_layer(&display, &webview, &window);
         assert!(
-            facts.try_iter().all(|fact| !matches!(fact, Fact::Gpu(_))),
+            facts
+                .try_iter()
+                .all(|(_, fact)| !matches!(fact, Fact::Gpu(_))),
             "no GPU fault on the way"
         );
         dropping_the_display_takes_everything_away(display, &webview, last);
         window.close();
     }
 
-    fn the_page_without_the_key_stays_opaque_and_nothing_aborts(facts: &Receiver<Fact>) {
-        let first = facts.try_recv().expect("a fact at attach");
+    fn the_page_without_the_key_stays_opaque_and_nothing_aborts(facts: &Receiver<(Instant, Fact)>) {
+        let (_, first) = facts.try_recv().expect("a fact at attach");
         assert!(
             matches!(first, Fact::Transparency(Transparency::Off(Opaque::NoKey))),
             "{first:?}"
@@ -112,9 +115,24 @@ mod checks {
         println!("the host is directly below the webview: ok");
     }
 
-    fn a_layout_places_its_panes_at_their_holes(display: &Display, webview: &NSView) {
+    fn a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(
+        display: &Display,
+        webview: &NSView,
+        facts: &Receiver<(Instant, Fact)>,
+    ) {
         display.submit(V, screen(80, 24, 'a'));
         display.layout(layout(1, &[V]));
+        assert_eq!(containers(webview).len(), 1, "drawn into a hidden pane");
+        assert!(visible(webview).is_empty(), "waiting for its marker");
+        let mut reported = Vec::new();
+        pump_until("Sync(OnArrival)", Duration::from_secs(1), || {
+            reported.extend(facts.try_iter());
+            !reported.is_empty()
+        });
+        assert!(
+            matches!(reported[..], [(_, Fact::Sync(CommitSync::OnArrival))]),
+            "{reported:?}"
+        );
         let shown = visible(webview);
         assert_eq!(shown.len(), 1, "one pane shows");
         // The hole at (10, 10) on a webview whose top-left is (20, 20).
@@ -126,7 +144,7 @@ mod checks {
             metal(&shown[0]).frame(),
             CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(200.0, 100.0))
         );
-        println!("a layout places its panes at their holes: ok");
+        println!("a layout without a marker is placed on arrival after a wait: ok");
     }
 
     fn a_pane_appears_when_it_has_both_a_place_and_a_frame(display: &Display, webview: &NSView) {
@@ -137,6 +155,44 @@ mod checks {
         display.close(W);
         assert_eq!(containers(webview).len(), 1, "a closed view goes");
         println!("a pane appears when it has both a place and a frame: ok");
+    }
+
+    /// Once the window is quiet, nothing but the deadline's timer wakes the
+    /// main run loop: the layout of a new page life is placed when its wait
+    /// ends, not whenever the next turn happens to run. It lists a view with
+    /// no Frame, so nothing is drawn that could wake the loop.
+    fn a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
+        display: &Display,
+        webview: &NSView,
+        facts: &Receiver<(Instant, Fact)>,
+    ) {
+        let _ = display.connect();
+        assert!(
+            visible(webview).is_empty(),
+            "a new page life hides every pane"
+        );
+        // Quiet: a turn that sleeps 300 ms through.
+        pump_until("a quiet window", Duration::from_secs(3), || {
+            let turn = Instant::now();
+            pump(Duration::from_millis(300));
+            turn.elapsed() >= Duration::from_millis(300)
+        });
+        let laid = Instant::now();
+        display.layout(layout(1, &[ViewId(9)]));
+        let mut reported = Vec::new();
+        while reported.is_empty() && laid.elapsed() < Duration::from_secs(1) {
+            pump(Duration::from_secs(1).saturating_sub(laid.elapsed()));
+            reported.extend(facts.try_iter());
+        }
+        let [(at, Fact::Sync(CommitSync::OnArrival))] = reported[..] else {
+            panic!("{reported:?}");
+        };
+        let waited = at - laid;
+        assert!(
+            waited < Duration::from_millis(300),
+            "placed {waited:?} after its arrival"
+        );
+        println!("a new page life waits for its marker and wakes the idle loop to give up: ok");
     }
 
     /// Each cycle shows V (its first frame drawn on the main thread), has the
@@ -238,39 +294,5 @@ mod checks {
             f64::from(columns as u32 * cell.width),
             f64::from(rows * cell.height),
         )
-    }
-
-    /// `columns` × `rows` cells of `ch`.
-    fn screen(columns: usize, rows: u64, ch: char) -> Frame {
-        let background = Rgba {
-            r: 18,
-            g: 18,
-            b: 20,
-            a: 255,
-        };
-        let cell = FrameCell {
-            text: CellText::Char(ch),
-            width: CellWidth::Single,
-            fg: Rgba {
-                r: 212,
-                g: 212,
-                b: 216,
-                a: 255,
-            },
-            bg: background,
-            style: CellStyle::default(),
-        };
-        Frame {
-            rows: (0..rows)
-                .map(|line| FrameRow {
-                    line: LineNo(line),
-                    cells: vec![cell.clone(); columns],
-                })
-                .collect(),
-            offset_px: 0.0,
-            cursor: None,
-            highlights: Vec::new(),
-            background,
-        }
     }
 }

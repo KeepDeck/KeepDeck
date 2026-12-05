@@ -116,6 +116,19 @@ fn no_clip_means_the_hole() {
 }
 
 #[test]
+fn the_marker_s_untranslated_corner_is_the_viewport_origin() {
+    let format = MarkerFormat {
+        width: 3,
+        height: 5,
+        period: 128,
+    };
+    assert_eq!(
+        marker_origin(Point { x: 15.0, y: 28.0 }, 5, format),
+        Point { x: 0.0, y: 28.0 }
+    );
+}
+
+#[test]
 fn the_part_of_the_webview_under_the_title_bar_is_the_fallback_inset() {
     assert_eq!(
         fallback_origin(TOP_LEFT, 650.0, 622.0),

@@ -81,6 +81,11 @@ impl Host {
         &self.view
     }
 
+    /// The geometry-flipped layer the panes are on.
+    pub fn stage(&self) -> &CALayer {
+        &self.stage
+    }
+
     /// The webview's top-left on the stage, and the webview's top in the
     /// window's coordinates.
     pub fn webview_top(&self, webview: &NSView) -> (Point, f64) {

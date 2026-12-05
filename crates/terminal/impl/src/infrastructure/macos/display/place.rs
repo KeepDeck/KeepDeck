@@ -2,6 +2,7 @@
 //! arithmetic, so it is tested without a window. The stage's coordinates are
 //! points with y running down from its top-left, as CSS's do.
 
+use super::marker::MarkerFormat;
 use crate::domain::layout::{CssRect, Placed};
 
 /// A point on the stage.
@@ -64,6 +65,21 @@ pub(super) fn rects(placed: &Placed, placement: Placement) -> PaneRects {
             y: hole.y - container.y,
             ..hole
         },
+    }
+}
+
+/// CSS (0,0) on the stage from the marker, which the page puts there and
+/// moves right by `k` of its widths to show epoch `k`: its top-left on the
+/// stage, less that move. It is where WebKit is about to put the page, title
+/// bar, fullscreen and all.
+pub(super) fn marker_origin(
+    marker_top_left_in_stage: Point,
+    k: u32,
+    format: MarkerFormat,
+) -> Point {
+    Point {
+        x: marker_top_left_in_stage.x - f64::from(k) * f64::from(format.width),
+        y: marker_top_left_in_stage.y,
     }
 }
 
