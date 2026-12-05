@@ -43,13 +43,14 @@ export function latestReportedAt(accounts: Iterable<AccountUsage>): number {
   return latest;
 }
 
-/** When a window of a reported account was read: the account's report, or
- * earlier for a window a partial report left alone. */
+/** When a reading of a reported account — a window, its Extra Usage — was
+ * read: the account's report, or earlier for one a partial report left
+ * alone. */
 export function windowReadAt(
   account: { reportedAt: number },
-  window: Pick<UsageWindow, "readAt">,
+  reading: { readAt?: number },
 ): number {
-  return window.readAt ?? account.reportedAt;
+  return reading.readAt ?? account.reportedAt;
 }
 
 /** One provider's account as the host holds it — one state, folded,
@@ -113,38 +114,38 @@ export function foldAccount(current: AccountState | undefined, incoming: Account
       })
       .map(([window, entry]) => [entry.key, window]),
   );
-  const read: { window: UsageWindow; readAt: number }[] = [];
+  const keep = <T>(held: Reading<T> | null, sent: Reading<T> | null) =>
+    reconcileReading(held, sent, incoming.statedAt, current.statedAt);
+  const read: Reading<UsageWindow>[] = [];
   for (const [window, { key }] of accountWindowKeys("", ours.windows)) {
-    const readAt = windowReadAt(ours, window);
     const fresh = named.get(key);
     named.delete(key);
-    if (fresh) {
-      const freshAt = windowReadAt(theirs, fresh);
-      read.push(freshAt > readAt ? { window: fresh, readAt: freshAt } : { window, readAt });
-    } else if (incoming.statedAt <= readAt) {
-      read.push({ window, readAt });
-    }
+    const kept = keep({ value: window, readAt: windowReadAt(ours, window) }, fresh ? { value: fresh, readAt: windowReadAt(theirs, fresh) } : null);
+    if (kept) read.push(kept);
   }
   for (const fresh of named.values()) {
-    const freshAt = windowReadAt(theirs, fresh);
-    if (freshAt > current.statedAt) read.push({ window: fresh, readAt: freshAt });
+    const kept = keep(null, { value: fresh, readAt: windowReadAt(theirs, fresh) });
+    if (kept) read.push(kept);
   }
-  const extra = foldExtraUsage(ours, theirs, incoming.statedAt, current.statedAt);
+  const extra = keep(
+    ours.extraUsage ? { value: ours.extraUsage, readAt: windowReadAt(ours, ours.extraUsage) } : null,
+    theirs.extraUsage ? { value: theirs.extraUsage, readAt: windowReadAt(theirs, theirs.extraUsage) } : null,
+  );
   const reportedAt = Math.max(ours.reportedAt, theirs.reportedAt);
   const unchanged =
     reportedAt === ours.reportedAt &&
-    extra?.extraUsage === ours.extraUsage &&
+    extra?.value === ours.extraUsage &&
     read.length === ours.windows.length &&
-    read.every((entry, index) => entry.window === ours.windows[index]);
+    read.every((entry, index) => entry.value === ours.windows[index]);
   if (unchanged) return restated(current, ours, statedAt);
   const { extraUsage: _extraUsage, ...newest } = withoutPartial(theirs.reportedAt > ours.reportedAt ? theirs : ours);
-  const windows = read.map(({ window, readAt }) => stamped(window, readAt, reportedAt));
+  const windows = read.map(({ value, readAt }) => stamped(value, readAt, reportedAt));
   return {
     account: {
       ...newest,
       windows,
       reportedAt,
-      ...(extra ? { extraUsage: stamped(extra.extraUsage, extra.readAt, reportedAt) } : {}),
+      ...(extra ? { extraUsage: stamped(extra.value, extra.readAt, reportedAt) } : {}),
     },
     statedAt,
   };
@@ -157,18 +158,23 @@ function stamped<T extends { readAt?: number }>(reading: T, readAt: number, repo
   return readAt < reportedAt ? { ...rest, readAt } : rest;
 }
 
-/** The account's Extra Usage after a fold — one more reading, by a
- * window's rules: named by both, the fresher reading; held alone, it goes
- * once a whole statement newer than its reading leaves it out; sent alone,
- * it joins when read after the account was last stated whole. */
-function foldExtraUsage(
-  ours: Extract<AccountUsage, { kind: "reported" }>,
-  theirs: Extract<AccountUsage, { kind: "reported" }>,
+/** One reading an account holds — a window, its Extra Usage — and when it
+ * was read. */
+interface Reading<T> {
+  value: T;
+  readAt: number;
+}
+
+/** What a fold keeps of one reading — THE rule for every reading of an
+ * account: named by both, the fresher; held alone, kept until a whole
+ * statement newer than it leaves it out; sent alone, taken when read after
+ * the account was last stated whole. Null: the account no longer has it. */
+function reconcileReading<T>(
+  held: Reading<T> | null,
+  sent: Reading<T> | null,
   incomingStatedAt: number,
   currentStatedAt: number,
-): { extraUsage: ExtraUsage; readAt: number } | null {
-  const held = ours.extraUsage && { extraUsage: ours.extraUsage, readAt: ours.extraUsage.readAt ?? ours.reportedAt };
-  const sent = theirs.extraUsage && { extraUsage: theirs.extraUsage, readAt: theirs.extraUsage.readAt ?? theirs.reportedAt };
+): Reading<T> | null {
   if (held && sent) return sent.readAt > held.readAt ? sent : held;
   if (held) return incomingStatedAt <= held.readAt ? held : null;
   if (sent) return sent.readAt > currentStatedAt ? sent : null;
