@@ -46,6 +46,15 @@ describe("providerWindowRows", () => {
     ).toEqual([]);
   });
 
+  it("keeps an account with Extra Usage and no window as a group of its own, never idle", () => {
+    const extraUsage = { currency: "USD", usedThisMonth: 5, monthlyCap: null };
+    const [group] = providerWindowGroups(new Map([["kimi", { ...reported([]), extraUsage }]]), [], NO_JOURNAL, NOW);
+    expect(group).toMatchObject({ agent: "kimi", rows: [], extraUsage, idle: false });
+    // A group with windows is idle once every one of them has reset.
+    const reset = { usedPct: 80, resetsAt: NOW - HOUR, windowMinutes: 300 };
+    expect(providerWindowGroups(new Map([["kimi", reported([reset])]]), [], NO_JOURNAL, NOW)[0]?.idle).toBe(true);
+  });
+
   it("counts this machine's usage inside an active window's span only", () => {
     // 5h window resetting in 2h: its span opened 3h ago.
     const accounts = new Map([

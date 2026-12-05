@@ -74,6 +74,12 @@ describe("providersView", () => {
     expect(cardOf(viewOf(new Map([["kimi", account([week(43)])]]))).extraUsage).toBeNull();
   });
 
+  it("gives an account of Extra Usage alone a card of its own, not the empty state", () => {
+    const extraUsage = { currency: "USD", usedThisMonth: 5, monthlyCap: null };
+    const card = cardOf(viewOf(new Map([["kimi", { kind: "reported", windows: [], reportedAt: NOW - 60_000, sourcePaneId: "", extraUsage }]])));
+    expect(card).toMatchObject({ agent: "kimi", windows: [], charted: [], others: [], extraUsage: { used: "$5.00" } });
+  });
+
   it("says where a window's use went, on the window's own tile", () => {
     const month: UsageWindow = { ...week(40, NOW + 20 * DAY), windowMinutes: 43_200, parts: [{ name: "code", usedPct: 25 }] };
     const card = cardOf(viewOf(new Map([["kimi", account([week(43), month])]])));

@@ -76,4 +76,10 @@ describe("the limits glance", () => {
       empty: "No provider reports yet.",
     });
   });
+
+  it("glances at windows only: a card of Extra Usage alone adds no provider", () => {
+    const wallet = card({ agent: "kimi", windows: [], extraUsage: { label: "Extra Usage", used: "$5.00", bar: null, lines: [] } });
+    expect(limitsGlanceView({ kind: "cards", title: "", cards: [wallet] }, NOW)).toMatchObject({ providers: [], empty: "No provider reports yet." });
+    expect(limitsGlanceView({ kind: "cards", title: "", cards: [card(), wallet] }, NOW).providers.map((provider) => provider.agent)).toEqual(["codex"]);
+  });
 });

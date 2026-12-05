@@ -73,8 +73,9 @@ export interface ProviderWindowGroup {
   rows: ProviderWindowRow[];
   /** Money the account can spend beyond its plan, when its provider has it. */
   extraUsage: ExtraUsage | null;
-  /** Every window this account reported has since reset, so nothing here
-   * describes the present. A domain question, not a rendering one — a
+  /** There are windows, and every one this account reported has since
+   * reset, so nothing here describes the present — never for a group of
+   * Extra Usage alone. A domain question, not a rendering one — a
    * `keepdeck status` printer needs the same answer to know whether to
    * qualify the percentages it prints. Guaranteed meaningful because a
    * group with no rows is never emitted; `[].every()` would say yes. */
@@ -119,19 +120,21 @@ export function providerWindowGroups(
         },
       ];
     });
-    // A card with zero rows has nothing to say — headless, it would render
-    // a name over nothing AND suppress the honest "no provider reports
-    // yet" empty state. One guard covers both ways rows can vanish: an
-    // empty report (an account with no limit to show — codex's uncapped
-    // member) and the identity-miss drop above.
-    if (rows.length === 0) continue;
+    // A card with nothing to say — no window row, no Extra Usage — would
+    // render a name over nothing AND suppress the honest "no provider
+    // reports yet" empty state. One guard covers every way rows can vanish:
+    // an empty report (an account with no limit to show — codex's uncapped
+    // member) and the identity-miss drop above. Extra Usage alone is a
+    // card: money spent beyond a plan describes the present.
+    const extraUsage = account.extraUsage ?? null;
+    if (rows.length === 0 && extraUsage === null) continue;
     groups.push({
       agent,
       reportedAt: account.reportedAt,
       stale: usageStale(account.reportedAt, now),
       rows,
-      extraUsage: account.extraUsage ?? null,
-      idle: rows.every((row) => row.expired),
+      extraUsage,
+      idle: rows.length > 0 && rows.every((row) => row.expired),
     });
   }
   return groups;
