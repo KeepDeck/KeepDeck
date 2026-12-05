@@ -2,7 +2,7 @@
 //! b44ab96d (Apache-2.0), rewritten: term_gpu configured one window's surface
 //! and acquired, drew and presented in one call; a pane's surface is
 //! configured as a pane needs it — opaque, the painter's format tagged sRGB
-//! like the page, Fifo, two drawables — and a frame is split into acquire,
+//! like the page, Fifo, three drawables — and a frame is split into acquire,
 //! draw and present, so only the thread that draws takes drawables and a
 //! drawable can be presented inside the caller's Core Animation transaction.
 //! A surface keeps its own handles to the painter's device and queue: taking,
@@ -48,8 +48,10 @@ impl PaneSurface {
                 width,
                 height,
                 present_mode: wgpu::PresentMode::Fifo,
-                // Two drawables.
-                desired_maximum_frame_latency: 1,
+                // Three drawables. With two, the acquire after a present
+                // waits until the refresh that shows it, and a pane drawn on
+                // every tick then misses about one refresh in ten.
+                desired_maximum_frame_latency: 2,
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
                 view_formats: Vec::new(),
             },

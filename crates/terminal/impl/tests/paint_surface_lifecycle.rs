@@ -114,7 +114,11 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
     if first {
         // The pane's configuration, as the layer took it.
         assert!(layer.isOpaque(), "opaque");
-        assert_eq!(layer.maximumDrawableCount(), 2, "two drawables");
+        assert_eq!(
+            layer.maximumDrawableCount(),
+            3,
+            "three drawables: a present per tick never waits for the next"
+        );
         assert!(layer.framebufferOnly(), "only drawn into");
         assert!(layer.displaySyncEnabled(), "Fifo");
         assert_eq!(layer.pixelFormat(), MTLPixelFormat::BGRA8Unorm);

@@ -33,7 +33,7 @@ first lines. What changed, file by file:
   atlas and text shaping per process; the clear colour is the Frame's),
   pane.rs (`Pane`: a pane's uniforms and instance buffers, and its cell
   measured from the face) and surface.rs (`PaneSurface`: a pane's surface over
-  its CAMetalLayer, configured opaque, sRGB, Fifo, two drawables; a frame is
+  its CAMetalLayer, configured opaque, sRGB, Fifo, three drawables; a frame is
   acquire, draw, present instead of one call). No winit.
 - text.rs: the two-tier shape cache, the char fast path, face resolution and
   rasterising are term_gpu's. The family is a name, not an enum; `shape` has
