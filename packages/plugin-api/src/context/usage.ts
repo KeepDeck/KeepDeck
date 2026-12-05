@@ -50,6 +50,13 @@ export interface UsageWindow {
    * window a `partial` report did not name keeps its last reading, and that
    * reading's time. The host fills it. */
   readAt?: number;
+  /** The latest moment its provider can have read this window: when the
+   * answer that carried it arrived, for a reading the host asked for; the
+   * reading's own time, for one a session reported. What tells a window that
+   * turned over from one corrected just before its reset. The host fills it,
+   * over anything a plugin sets; a window cached before it was kept has
+   * none, and its timing is not known. */
+  readBy?: number;
   /** Where the window's use went, when its provider says: each part's share
    * of the window's limit, on `usedPct`'s scale, in the provider's order
    * (kimi's month: its chat, its Code). Descriptive only — no limit, reset,

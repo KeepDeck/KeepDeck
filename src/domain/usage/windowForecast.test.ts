@@ -5,9 +5,11 @@ import {
   currentSegment,
   decodeWindowReport,
   encodeWindowReport,
+  instanceChanged,
   placeableWindows,
   pruneReports,
   shouldRecord,
+  SEGMENT_DROP_PCT,
   storedReportKey,
   windowInstances,
   windowReportKey,
@@ -345,6 +347,18 @@ describe("reportJournal", () => {
     expect(present(decodeWindowReport(encodeWindowReport(negative)), "the decoded negative report").usedPct).toBe(0);
   });
 
+  it("reads back how late a record can have been read, and none from a record written before", () => {
+    const measured = report({ flightMs: 7_000 });
+    expect(decodeWindowReport(encodeWindowReport(measured))).toEqual(measured);
+    expect(decodeWindowReport(encodeWindowReport(report({ flightMs: 0 })))?.flightMs).toBe(0);
+    // Written before it was measured, or not a flight at all: the record
+    // stands, its timing unknown.
+    expect(decodeWindowReport(encodeWindowReport(report()))).not.toHaveProperty("flightMs");
+    for (const flightMs of [-1, "7000", null, Number.NaN]) {
+      expect(decodeWindowReport(JSON.stringify({ ...report(), flightMs }))).toEqual(report());
+    }
+  });
+
   it("round-trips the codec and rejects junk", () => {
     const item = report({ scope: "quota" });
     expect(decodeWindowReport(encodeWindowReport(item))).toEqual(item);
@@ -630,6 +644,44 @@ describe("windowForecast", () => {
     expect(windowForecast(ramp(0.5, 5, 10, 62), expired, NOW).kind).toBe(
       "unknown",
     );
+  });
+});
+
+describe("instanceChanged", () => {
+  // A window at 40%, ending at NOW; the next reading moves its end on.
+  const prev = { usedPct: 40, resetsAt: NOW };
+  const next = (reportedAt: number, usedPct: number, flightMs?: number, resetsAt = NOW + 300 * MIN) =>
+    instanceChanged(prev, { reportedAt, usedPct, resetsAt, ...(flightMs !== undefined ? { flightMs } : {}) }, SEGMENT_DROP_PCT);
+
+  it("turns a window over once its provider looked after the reset, and never before", () => {
+    // Stamped at or after the reset, the jump alone says it: no fall needed.
+    expect(next(NOW, 45, 0)).toBe(true);
+    expect(next(NOW + MIN, 45)).toBe(true);
+    // A session's reading 30 s before the reset that moved it on: the
+    // provider looked then — a correction, whatever it says of the use.
+    expect(next(NOW - 30_000, 45, 0)).toBe(false);
+    expect(next(NOW - 30_000, 2, 0)).toBe(false);
+    // A poll sent 5 s before the reset and answered before it: the same.
+    expect(next(NOW - 5_000, 2, 3_000)).toBe(false);
+  });
+
+  it("takes a reading whose flight crossed the reset for the next window only when it refilled", () => {
+    // Sent 5 s before, answered 2 s after: it may have been read either side.
+    expect(next(NOW - 5_000, 1, 7_000)).toBe(true);
+    // A correction of the old one moves the end on and keeps climbing.
+    expect(next(NOW - 5_000, 45, 7_000, NOW + 2 * MIN)).toBe(false);
+    // A point of wobble is no refill — the journal's own dip tolerance.
+    expect(next(NOW - 5_000, 40 - SEGMENT_DROP_PCT, 7_000)).toBe(false);
+    expect(next(NOW - 5_000, 40 - SEGMENT_DROP_PCT - 0.1, 7_000)).toBe(true);
+    // An end that moved within jitter is the same window, refill or not.
+    expect(next(NOW - 5_000, 1, 7_000, NOW + 30_000)).toBe(false);
+  });
+
+  it("gives a record from before flight was measured the old minute", () => {
+    expect(next(NOW - 50_000, 2)).toBe(true);
+    expect(next(NOW - 70_000, 2)).toBe(false);
+    // Within it, only a refill says the window turned over.
+    expect(next(NOW - 50_000, 45)).toBe(false);
   });
 });
 

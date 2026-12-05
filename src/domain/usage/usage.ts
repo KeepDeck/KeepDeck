@@ -1,5 +1,5 @@
 import { isObjectLike } from "../json";
-import { accountWindowKeys, placeableWindows, usableMeter, windowReportKey, type AccountWindowKey } from "./reportJournal";
+import { accountWindowKeys, placeableWindows, usableMeter, windowReportKey, type AccountWindowKey, type WindowReport } from "./reportJournal";
 import { clampPercent, isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type ExtraUsage, type NormalizedUsage, type PaneUsage, type UsagePart, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
@@ -51,6 +51,29 @@ export function windowReadAt(
   reading: { readAt?: number },
 ): number {
   return reading.readAt ?? account.reportedAt;
+}
+
+/** When a window of an account was read, and how long after that its
+ * provider can still have looked ([`UsageWindow.readBy`]) — what the
+ * instance rule knows of a live reading. No flight for a window whose
+ * timing was never kept. */
+export function windowObservation(
+  account: { reportedAt: number },
+  window: Pick<UsageWindow, "readAt" | "readBy">,
+): Pick<WindowReport, "reportedAt" | "flightMs"> {
+  const reportedAt = windowReadAt(account, window);
+  return window.readBy === undefined ? { reportedAt } : { reportedAt, flightMs: Math.max(0, window.readBy - reportedAt) };
+}
+
+/** A report as the host takes it in: each window with the latest moment its
+ * provider can have read it — the answer's arrival for a reading the host
+ * asked for, the reading's own time for one a session reported. */
+export function observed(account: AccountUsage, arrivedAt = -Infinity): AccountUsage {
+  if (account.kind !== "reported") return account;
+  return {
+    ...account,
+    windows: account.windows.map((window) => ({ ...window, readBy: Math.max(windowReadAt(account, window), arrivedAt) })),
+  };
 }
 
 /** One provider's account as the host holds it — one state, folded,
@@ -467,6 +490,11 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
       // written before the field existed is as old as its account.
       ...(typeof raw.readAt === "number" && Number.isFinite(raw.readAt)
         ? { readAt: raw.readAt }
+        : {}),
+      // How late its provider can have read it — an entry written before
+      // the field existed has none: its timing is not known.
+      ...(typeof raw.readBy === "number" && Number.isFinite(raw.readBy)
+        ? { readBy: raw.readBy }
         : {}),
       ...readParts(raw.parts),
     },

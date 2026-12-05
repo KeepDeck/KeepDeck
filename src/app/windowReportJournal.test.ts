@@ -244,6 +244,35 @@ describe("windowReportJournal", () => {
     expect(written.filter((record) => storedReportKey(record) === row?.key).map((record) => record.usedPct)).toEqual([88, 89]);
   });
 
+  it("journals how late each reading can have been taken — live or restored alike", async () => {
+    const usage = createUsageManager();
+    const ipc = {
+      loadUsageReports: vi.fn(async () => [] as string[]),
+      appendUsageReports: vi.fn(async (_lines: string[]) => {}),
+      compactUsageReports: vi.fn(async (_lines: string[]) => {}),
+    };
+    const journal = createWindowReportJournal({ ipc, usage, now: () => NOW });
+    journal.start();
+    await settle();
+    const fiveHours = (usedPct: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ usedPct, resetsAt: NOW + 100 * MIN, windowMinutes: 300, ...over });
+    // A poll sent twenty minutes ago and answered three seconds later.
+    usage.setAccount("kimi", reportedLimits([fiveHours(30)], NOW - 20 * MIN), NOW - 20 * MIN + 3_000);
+    // A session's reading, read when it says.
+    usage.setAccount("claude", reportedLimits([fiveHours(40)], NOW - 10 * MIN));
+    // Restored from the cache: a poll's reading as it was kept, and one kept
+    // before its timing was — unknown, as an old record's.
+    usage.restoreAccount("codex", { account: reportedLimits([fiveHours(50, { readBy: NOW - 15 * MIN + 2_000 })], NOW - 15 * MIN), statedAt: NOW - 15 * MIN });
+    usage.restoreAccount("gemini", { account: reportedLimits([fiveHours(60)], NOW - 15 * MIN), statedAt: NOW - 15 * MIN });
+    await settle();
+    const written = ipc.appendUsageReports.mock.calls.flatMap(([lines]) => lines).map((line) => present(decodeWindowReport(line), "a record"));
+    expect(written.map((record) => [record.agent, record.flightMs])).toEqual([
+      ["kimi", 3_000],
+      ["claude", 0],
+      ["codex", 2_000],
+      ["gemini", undefined],
+    ]);
+  });
+
   it("refuses dead-on-arrival records at the door — no write loop", async () => {
     const { journal, ipc, usage } = build();
     journal.start();

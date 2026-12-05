@@ -631,6 +631,30 @@ describe("setAccount", () => {
     dispose();
   });
 
+  it("stamps each window with the latest its provider can have read it, over what a plugin says", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    const windows = () => {
+      const account = usage.getSnapshot().accounts.get("fake");
+      return account?.kind === "reported" ? account.windows : null;
+    };
+    // A poll sent at 100 whose answer came back at 107.
+    usage.setAccount("fake", { kind: "reported", windows: [{ ...week, readBy: 5 }, month], reportedAt: 100, sourcePaneId: "" }, 107);
+    expect(windows()).toEqual([{ ...week, readBy: 107 }, { ...month, readBy: 107 }]);
+    // A session's reading of 105: read when it says. A newer partial leaves
+    // the month as its answer had it.
+    const dispose = fake({
+      account: { kind: "reported", windows: [{ ...week, usedPct: 43, readBy: 999 }], reportedAt: 105, sourcePaneId: "", partial: true },
+      pane: null,
+    });
+    usage.report("pane-1", { agent: "fake" });
+    expect(windows()).toEqual([{ ...week, usedPct: 43, readBy: 105 }, { ...month, readAt: 100, readBy: 107 }]);
+    // A session's store swept at boot is a session's reading too.
+    usage.setAccount("fake", { kind: "reported", windows: [{ ...week, usedPct: 44 }], reportedAt: 110, sourcePaneId: "" });
+    expect(windows()).toEqual([{ ...week, usedPct: 44, readBy: 110 }]);
+    dispose();
+  });
+
   it("remembers a whole statement, so a late poll cannot bring back a removed limit", () => {
     const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
     const month = { usedPct: 99, resetsAt: 9_000_000, windowMinutes: 43_200 };

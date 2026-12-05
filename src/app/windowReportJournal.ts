@@ -8,7 +8,7 @@ import {
   storedReportKey,
   type WindowReport,
 } from "../domain/usage/reportJournal";
-import { windowReadAt, type AccountUsage } from "../domain/usage";
+import { windowObservation, type AccountUsage } from "../domain/usage";
 import {
   appendUsageReports,
   compactUsageReports,
@@ -76,6 +76,7 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
       if (account.kind !== "reported") continue;
       // Every window with its key, in the account's order.
       for (const [window, entry] of accountWindowKeys(agent, account.windows)) {
+        const { reportedAt, flightMs } = windowObservation(account, window);
         const next: WindowReport = {
           agent,
           windowMinutes: window.windowMinutes ?? null,
@@ -86,7 +87,10 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
           // window a partial report left alone is as old as its reading:
           // re-stamped with the account, it would journal a stale figure
           // as a fresh one, and its heartbeats would fake a flat pace.
-          reportedAt: Math.min(windowReadAt(account, window), at),
+          reportedAt: Math.min(reportedAt, at),
+          // How long after that the provider can still have looked — what
+          // tells a turnover from a correction made just before the reset.
+          ...(flightMs !== undefined ? { flightMs } : {}),
           resetsAt: window.resetsAt ?? null,
           ...(account.sourcePaneId ? { sourcePaneId: account.sourcePaneId } : {}),
         };

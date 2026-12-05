@@ -15,7 +15,8 @@
  *        not name standing, each with its `readAt`; `UsageWindow.parts`,
  *        where a window's use went; an account's `extraUsage`, money it can
  *        spend beyond its plan (`reportedLimits`' option); `UsageWindow.meter`,
- *        the provider's stable name for a window's limit. Additive.
+ *        the provider's stable name for a window's limit; `UsageWindow.readBy`,
+ *        the latest moment a window can have been read. Additive.
  *   86 — the floor (BREAKING, user decision 2026-11-29): a plugin is built
  *        against this contract or is not loaded; the host keeps no shim.
  *

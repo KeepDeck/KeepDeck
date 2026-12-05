@@ -19,6 +19,11 @@ export interface WindowReport {
   scope?: string;
   usedPct: number;
   reportedAt: number;
+  /** How long after `reportedAt` its provider can still have read it: a
+   * poll's wait for its answer, 0 for a session's reading. Absent on
+   * records written before it was measured, and for windows whose timing
+   * was never kept — [`UNMEASURED_FLIGHT_MS`] stands in. */
+  flightMs?: number;
   resetsAt: number | null;
   /** The provider's name for the window's limit ([`UsageWindow.meter`]) —
    * with the tuple, the record's identity. Absent on records written before
@@ -154,11 +159,10 @@ export function shouldRecord(
  * the exhaustion alarm's re-arm rule, so "same instance" can never fork. */
 export const INSTANCE_JUMP_MS = 60_000;
 
-/** How long after its stamp a reading can have been taken. A poll is stamped
- * just before it is sent, and the host bounds every request well inside
- * this: 10 s for a plugin's GET, about 21 s for a plugin's RPC with a cold
- * start. A session event's limits are older than its stamp, never newer. */
-const READING_FLIGHT_MS = 60_000;
+/** How long after its stamp a reading whose flight was never measured can
+ * have been taken: what the host bounds every request well inside — 10 s
+ * for a plugin's GET, about 21 s for a plugin's RPC with a cold start. */
+const UNMEASURED_FLIGHT_MS = 60_000;
 
 /**
  * The current segment: everything since the last instance boundary and the
@@ -183,8 +187,10 @@ const READING_FLIGHT_MS = 60_000;
  * THE instance-boundary rule, in one place — did the window turn over between
  * these two readings?
  *
- * `dropPct` is the only dial: how deep a fall counts as a refill when there is
- * no reset instant to go by. The journal wants every dip it can see (1pp); the
+ * `dropPct` is the only dial: how deep a fall counts as a refill — the only
+ * evidence when there is no reset instant to go by, and what tells a new
+ * window from a corrected one when a reading's flight crossed the reset. The
+ * journal wants every dip it can see (1pp); the
  * exhaustion alarm wants a coarser one (5pp) because it compares across panes,
  * where small corrections are ordinary. That difference is REAL, so it is a
  * parameter — and making it a parameter is what keeps the rule itself from
@@ -192,11 +198,12 @@ const READING_FLIGHT_MS = 60_000;
  */
 export function instanceChanged(
   prev: Pick<WindowReport, "usedPct" | "resetsAt">,
-  next: Pick<WindowReport, "usedPct" | "resetsAt" | "reportedAt">,
+  next: Pick<WindowReport, "usedPct" | "resetsAt" | "reportedAt" | "flightMs">,
   dropPct: number,
 ): boolean {
   const { resetsAt: prevReset } = prev;
   const { resetsAt: nextReset } = next;
+  const refilled = next.usedPct < prev.usedPct - dropPct;
   if (prevReset !== null && nextReset !== null) {
     // Both sides know when they end, so the reset instant answers it outright
     // and a fall is noise. Forward movement only: a reset that appears to move
@@ -207,17 +214,19 @@ export function instanceChanged(
     // Each step read as a new instance, cutting a dormant window into
     // minute-long pieces (5 cuts in one real week, none of them a reset).
     //
-    // Over as of when the provider LOOKED, which can be a reading's flight
-    // after its stamp: a poll is stamped just before it is sent, and one
-    // sent a moment before the reset answers with the next window — read as
-    // the same instance, the old window's tail paced the new one.
-    return (
-      nextReset > prevReset + INSTANCE_JUMP_MS &&
-      prevReset <= next.reportedAt + READING_FLIGHT_MS
-    );
+    if (nextReset <= prevReset + INSTANCE_JUMP_MS) return false;
+    // Over by the stamp: the provider looked no earlier.
+    if (prevReset <= next.reportedAt) return true;
+    // Over by the end of the reading's flight — a poll sent a moment before
+    // the reset can answer with the next window, and read as the same
+    // instance the old window's tail paced the new one. But the provider may
+    // equally have looked before the reset and moved it forward: within the
+    // flight the jump alone proves nothing, and only a refill tells a new
+    // window from a correction of the old one.
+    return prevReset <= next.reportedAt + (next.flightMs ?? UNMEASURED_FLIGHT_MS) && refilled;
   }
   // No reset instant on one side — the fall is the only evidence there is.
-  return next.usedPct < prev.usedPct - dropPct;
+  return refilled;
 }
 
 /** The journal's own dip tolerance: the reporters send whole percents, so a
@@ -357,6 +366,10 @@ export function decodeWindowReport(line: string): WindowReport | null {
       : {}),
     usedPct: Math.min(100, Math.max(0, raw.usedPct)),
     reportedAt: raw.reportedAt,
+    // A record written before flight was measured has none.
+    ...(typeof raw.flightMs === "number" && Number.isFinite(raw.flightMs) && raw.flightMs >= 0
+      ? { flightMs: raw.flightMs }
+      : {}),
     resetsAt,
     ...(usableMeter(raw.meter) ? { meter: raw.meter } : {}),
     ...(typeof raw.ordinal === "number" &&

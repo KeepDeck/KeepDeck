@@ -85,6 +85,9 @@ export function createUsageLimitsLane({
       if (last?.source === limits && requestedAt < last.at + LIMITS_POLL_MS) return "fresh";
       try {
         const read = await limits.read();
+        // When the answer came back: the latest the provider can have read
+        // it, and the bound on any time the answer claims for itself.
+        const arrivedAt = Date.now();
         // An answer to a run that has stopped, or of a source since
         // replaced, is dropped: the agent may have started anew under
         // another login, and the run that replaced it asks for itself.
@@ -96,7 +99,7 @@ export function createUsageLimitsLane({
           return "skipped";
         }
         const sourceAt =
-          usageSourceTimestamp(read.sourceAt, Date.now()) ?? requestedAt;
+          usageSourceTimestamp(read.sourceAt, arrivedAt) ?? requestedAt;
         const account = limits.normalize(read.body, sourceAt);
         // A fetch that THROWS is logged below; a fetch that succeeded and
         // didn't normalize was silent — indistinguishable from "no data
@@ -106,7 +109,7 @@ export function createUsageLimitsLane({
         // starts again: this lane polls every live agent each minute, and a
         // line per poll would bury the log.
         if (account) {
-          usage.setAccount(agentId, account);
+          usage.setAccount(agentId, account, arrivedAt);
           answered.set(agentId, { source: limits, at: requestedAt });
           if (failing.delete(agentId)) {
             log.info("web:usage", `${agentId} limits ${phase}: reads again`);

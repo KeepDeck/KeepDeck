@@ -238,6 +238,8 @@ describe("the limits lane's reads across agents and runs", () => {
   const UNREAD: LimitsRead = { body: "legacy", sourceAt: 1 };
   /** An answer the plugin's normalizer throws on. */
   const BROKEN: LimitsRead = { body: "broken", sourceAt: 1 };
+  /** An answer with a limit in it, as sent at `sourceAt`. */
+  const LIMITED: LimitsRead = { body: "limited", sourceAt: 1 };
 
   /** A lane over agents with these reads, `live` of them with a live pane
    * from the start; counts each agent's reads. */
@@ -271,8 +273,9 @@ describe("the limits lane's reads across agents and runs", () => {
           count[agentId] = (count[agentId] ?? 0) + 1;
           return read();
         },
-        normalize: (body) => {
+        normalize: (body, sourceAt) => {
           if (body === BROKEN.body) throw new Error("cannot read it");
+          if (body === LIMITED.body) return { ...ACCOUNT, reportedAt: sourceAt, windows: [{ usedPct: 5, resetsAt: null, windowMinutes: 300 }] };
           return body === ANSWER.body ? ACCOUNT : null;
         },
       },
@@ -372,6 +375,19 @@ describe("the limits lane's reads across agents and runs", () => {
       expect(count.kimi).toBe(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(count.kimi).toBe(3);
+    } finally {
+      limits.dispose();
+    }
+  });
+
+  it("stamps an answer's limits with when it came back: the latest they can have been read", async () => {
+    const sentAt = Date.now();
+    const { limits, account } = lane({
+      kimi: () => new Promise((resolve) => setTimeout(() => resolve({ ...LIMITED, sourceAt: sentAt }), 4_000)),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(account("kimi")).toMatchObject({ reportedAt: sentAt, windows: [{ readBy: sentAt + 4_000 }] });
     } finally {
       limits.dispose();
     }

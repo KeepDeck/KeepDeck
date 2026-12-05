@@ -4,6 +4,7 @@ import {
   reportState,
   mergePaneReplay,
   mergePaneUsage,
+  observed,
   samePaneUsage,
   type AccountUsage,
   type AccountState,
@@ -76,9 +77,11 @@ export interface UsageManager {
    * this pane, dated by receipt, and a replay never counts. */
   report(paneId: string, payload: unknown, at?: number): ReportCarried | null;
   /** Apply an account-level document that arrived OUTSIDE the pane pipeline
-   * — a native limits source or the persisted snapshot. Freshest-wins like
-   * every account claim. */
-  setAccount(provider: string, account: AccountUsage): void;
+   * — a native limits source or a session store swept at boot. Freshest-wins
+   * like every account claim. `arrivedAt`: when the answer to a reading the
+   * host asked for came back; without it, the report is a session's, read
+   * when it says. */
+  setAccount(provider: string, account: AccountUsage, arrivedAt?: number): void;
   /** Restore a cached account state — folded by the same rules as any
    * report, so it makes no difference whether it lands before or after a
    * live one. */
@@ -174,7 +177,7 @@ export function createUsageManager(): UsageManager {
           account.kind === "reported"
             ? { ...account, sourcePaneId: paneId }
             : account;
-        if (foldIn(provider, reportState(claimed))) changed = true;
+        if (foldIn(provider, reportState(observed(claimed)))) changed = true;
       }
       if (result.pane) {
         const current = panes.get(paneId);
@@ -205,8 +208,8 @@ export function createUsageManager(): UsageManager {
       return { calls: result.calls, links: result.links, ...(sessionId ? { sessionId } : {}) };
     },
 
-    setAccount(provider, account) {
-      if (foldIn(provider, reportState(account))) emit();
+    setAccount(provider, account, arrivedAt) {
+      if (foldIn(provider, reportState(observed(account, arrivedAt)))) emit();
     },
 
     restoreAccount(provider, state) {

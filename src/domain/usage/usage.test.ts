@@ -547,8 +547,9 @@ describe("usage cache", () => {
       },
       // A window a partial report left alone keeps when it was read.
       { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota", readAt: 1_738_390_000_000 },
-      // A window keeps the meter it is told by.
-      { usedPct: 7, resetsAt: null, windowMinutes: null, meter: "codex/secondary" },
+      // A window keeps the meter it is told by, and how late it can have
+      // been read.
+      { usedPct: 7, resetsAt: null, windowMinutes: null, meter: "codex/secondary", readBy: 1_738_400_007_000 },
     ],
     reportedAt: 1_738_400_000_000,
     sourcePaneId: "pane-7",
