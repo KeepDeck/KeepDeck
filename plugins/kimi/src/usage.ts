@@ -271,16 +271,23 @@ function fixedPointCents(value: number): number {
   return cents > 0 && cents < 1 ? 1 : Math.round(cents);
 }
 
-/** The month's use, split as kimi splits it, on the shares as served:
- * Code's, read from its own entry (none read is none spent) and held to
- * 0–1, and the chat's — the total less Code's — each held to 0–1 only once
- * taken apart, then made a percent. */
+/** The month's use, split with kimi's own arithmetic at kimi's own
+ * precision, so that the one rounding a caption does says what kimi says:
+ * Code's share, read from its own entry (none read is none spent) and held
+ * to 0–1; the chat's, the total as served less Code's, to a millionth, then
+ * held to 0–1. No hundredths here — rounding twice can round up across a
+ * half. */
 function monthParts(totalRatio: number, codeEntry: unknown): UsagePart[] {
-  const code = Math.min(1, Math.max(0, ratioOf(codeEntry) ?? 0));
+  const code = clampRatio(ratioOf(codeEntry) ?? 0);
+  const chat = clampRatio(Math.round((totalRatio - code) * 1e6) / 1e6);
   return [
-    { name: "kimi", usedPct: percentOf(totalRatio - code) },
-    { name: "code", usedPct: percentOf(code) },
+    { name: "kimi", usedPct: chat * 100 },
+    { name: "code", usedPct: code * 100 },
   ];
+}
+
+function clampRatio(ratio: number): number {
+  return Math.min(1, Math.max(0, ratio));
 }
 
 /** An entry's share as served (`used_ratio`), or undefined without one. */

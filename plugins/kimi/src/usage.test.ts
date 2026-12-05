@@ -254,11 +254,17 @@ describe("normalizeKimiUsages", () => {
   it("splits the month as kimi does: Code's share, and the rest of the total", () => {
     const partsOf = (usages: Record<string, unknown>) => windowsOf({ usages }).find((window) => window.windowMinutes === 43_200)?.parts;
     const month = { used_ratio: 0.4, reset_time: "2026-10-01T00:00:00Z" };
-    // Shares that leave float residue when taken apart.
-    expect(partsOf({ limit_month_total: { used_ratio: 0.4001 }, limit_month_code: { used_ratio: "0.2502" } })).toEqual([
-      { name: "kimi", usedPct: 14.99 },
-      { name: "code", usedPct: 25.02 },
-    ]);
+    // At kimi's own precision, so that the one rounding a caption does says
+    // what kimi-code says (it writes Math.round(ratio * 100)): rounding to
+    // hundredths first would turn 15.495 into 15.5 and then 16; the chat's
+    // share is the difference to a millionth, which 0.4 − 0.255 rounds down.
+    const shown = (total: number, code?: number) =>
+      partsOf({ limit_month_total: { used_ratio: total }, ...(code === undefined ? {} : { limit_month_code: { used_ratio: code } }) })?.map(
+        (part) => Math.round(part.usedPct),
+      );
+    expect(shown(0.15495)).toEqual([15, 0]);
+    expect(shown(0.4099, 0.25495)).toEqual([15, 25]);
+    expect(shown(0.4, 0.255)).toEqual([14, 26]);
     // Code's share unread is none spent.
     expect(partsOf({ limit_month_total: month, limit_month_code: { used_ratio: "lots" } })).toEqual([
       { name: "kimi", usedPct: 40 },
