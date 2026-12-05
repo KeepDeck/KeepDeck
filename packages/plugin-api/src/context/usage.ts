@@ -34,6 +34,10 @@ export interface UsageWindow {
   /** Model- or bucket-scoped windows carry their scope (e.g. a per-model
    * weekly, a plan quota); account-wide windows leave it undefined. */
   scope?: string;
+  /** When this window was read, if earlier than its account's report: a
+   * window a `partial` report did not name keeps its last reading, and that
+   * reading's time. The host fills it. */
+  readAt?: number;
 }
 
 /** The period lengths the host names — 5h, day, week, month — in minutes:
@@ -103,6 +107,12 @@ export type AccountUsage =
       /** The pane whose report won freshest-wins — diagnostics only; the
        * host fills it. */
       sourcePaneId: string;
+      /** The source saw only some of the account's limits — the windows it
+       * names. Each window it does not name keeps its last reading until a
+       * report that is not partial says otherwise: a session's live events
+       * may carry its rolling windows and never a monthly allowance that
+       * only an account read has. */
+      partial?: true;
     }
   | {
       kind: "unavailable";
@@ -541,8 +551,9 @@ export function percentWindow(fields: {
 export function reportedLimits(
   windows: UsageWindow[],
   at: number,
+  opts: { partial?: boolean } = {},
 ): AccountUsage {
-  return { kind: "reported", windows, reportedAt: at, sourcePaneId: "" };
+  return { kind: "reported", windows, reportedAt: at, sourcePaneId: "", ...(opts.partial ? { partial: true } : {}) };
 }
 
 /** A response body as a JSON object, or null when it is not JSON or not an

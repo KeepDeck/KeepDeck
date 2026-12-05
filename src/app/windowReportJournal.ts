@@ -8,7 +8,7 @@ import {
   storedReportKey,
   type WindowReport,
 } from "../domain/usage/reportJournal";
-import type { AccountUsage } from "../domain/usage";
+import { windowReadAt, type AccountUsage } from "../domain/usage";
 import {
   appendUsageReports,
   compactUsageReports,
@@ -82,8 +82,11 @@ export function createWindowReportJournal(deps: WindowReportJournalDeps) {
           ...(window.scope !== undefined ? { scope: window.scope } : {}),
           usedPct: Math.min(100, Math.max(0, window.usedPct)),
           // A future-stamped report would poison the key forever (the
-          // replay guard rejects everything after it) — clamp to now.
-          reportedAt: Math.min(account.reportedAt, at),
+          // replay guard rejects everything after it) — clamp to now. A
+          // window a partial report left alone is as old as its reading:
+          // re-stamped with the account, it would journal a stale figure
+          // as a fresh one, and its heartbeats would fake a flat pace.
+          reportedAt: Math.min(windowReadAt(account, window), at),
           resetsAt: window.resetsAt ?? null,
           ...(account.sourcePaneId ? { sourcePaneId: account.sourcePaneId } : {}),
         };

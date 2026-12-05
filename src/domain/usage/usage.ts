@@ -1,4 +1,5 @@
 import { isObjectLike } from "../json";
+import { windowReportKey } from "./reportJournal";
 import { isJsonRecord, reportedLimits, type AccountUsage, type ApiActivity, type NormalizedUsage, type PaneUsage, type UsageWindow } from "@keepdeck/plugin-api";
 
 /**
@@ -42,14 +43,32 @@ export function latestReportedAt(accounts: Iterable<AccountUsage>): number {
   return latest;
 }
 
+/** When a window of a reported account was read: the account's report, or
+ * earlier for a window a partial report left alone. */
+export function windowReadAt(
+  account: { reportedAt: number },
+  window: Pick<UsageWindow, "readAt">,
+): number {
+  return window.readAt ?? account.reportedAt;
+}
+
 /** Freshest-wins collapse for account reports: a newer report replaces an
- * older one; ties keep the incumbent (stability under same-ms bursts). */
+ * older one; ties keep the incumbent (stability under same-ms bursts). A
+ * newer PARTIAL report replaces only the windows it names; the others keep
+ * their last reading, stamped with when it was read, so nothing downstream
+ * takes an old reading for a new one. */
 export function freshest(
   current: AccountUsage | undefined,
   incoming: AccountUsage,
 ): AccountUsage {
   if (!current) return incoming;
-  return incoming.reportedAt > current.reportedAt ? incoming : current;
+  if (incoming.reportedAt <= current.reportedAt) return current;
+  if (incoming.kind !== "reported" || incoming.partial !== true || current.kind !== "reported") return incoming;
+  const named = new Set(incoming.windows.map((window) => windowReportKey("", window)));
+  const kept = current.windows
+    .filter((window) => !named.has(windowReportKey("", window)))
+    .map((window) => ({ ...window, readAt: window.readAt ?? current.reportedAt }));
+  return kept.length === 0 ? incoming : { ...incoming, windows: [...incoming.windows, ...kept] };
 }
 
 /**
@@ -272,6 +291,11 @@ function readWindow(value: unknown): { window: UsageWindow } | null {
         : {}),
       ...(typeof raw.scope === "string" && raw.scope !== ""
         ? { scope: raw.scope }
+        : {}),
+      // When a window a partial report left alone was read — an entry
+      // written before the field existed is as old as its account.
+      ...(typeof raw.readAt === "number" && Number.isFinite(raw.readAt)
+        ? { readAt: raw.readAt }
         : {}),
     },
   };

@@ -296,8 +296,13 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
     const windows = [limits.primary, limits.secondary]
       .map(window)
       .filter((w): w is UsageWindow => w !== null);
+    // Partial: these events carry what the response headers carry — the
+    // rolling windows — and never the monthly allowance, which only the
+    // account read has (codex itself keeps the last one across such sparse
+    // snapshots). A claim of the windows alone would erase it until the
+    // next poll.
     if (windows.length > 0) {
-      account = reportedLimits(windows, at);
+      account = reportedLimits(windows, at, { partial: true });
     }
   }
 

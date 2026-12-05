@@ -32,6 +32,24 @@ describe("freshest", () => {
     const incumbent = at(7);
     expect(freshest(incumbent, at(7))).toBe(incumbent);
   });
+
+  it("lets a newer partial report replace only the windows it names", () => {
+    const week = { usedPct: 42, resetsAt: 900, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000, windowMinutes: 43_200 };
+    const read: AccountUsage = { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" };
+    const live = (usedPct: number, reportedAt: number): AccountUsage => ({
+      kind: "reported", windows: [{ ...week, usedPct }], reportedAt, sourcePaneId: "", partial: true,
+    });
+    // The week moves; the month keeps its reading, and that reading's time.
+    const merged = freshest(read, live(43, 105));
+    expect(merged).toMatchObject({ reportedAt: 105, windows: [{ ...week, usedPct: 43 }, { ...month, readAt: 100 }] });
+    // A second partial report keeps the month's own time, not the last report's.
+    expect(freshest(merged, live(44, 110))).toMatchObject({ windows: [{ ...week, usedPct: 44 }, { ...month, readAt: 100 }] });
+    // An older partial report changes nothing; a full one replaces everything.
+    expect(freshest(read, live(43, 99))).toBe(read);
+    const full: AccountUsage = { kind: "reported", windows: [{ ...week, usedPct: 45 }], reportedAt: 120, sourcePaneId: "" };
+    expect(freshest(merged, full)).toBe(full);
+  });
 });
 
 describe("accountActivityStep", () => {
@@ -319,7 +337,8 @@ describe("usage cache", () => {
       { usedPct: 42, resetsAt: 1_738_425_600_000, windowMinutes: 300 },
       // A calendar month keeps where its period began across a restart.
       { usedPct: 3, resetsAt: 1_798_761_600_000, startsAt: 1_796_083_200_000, windowMinutes: 43_200 },
-      { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota" },
+      // A window a partial report left alone keeps when it was read.
+      { usedPct: 20, resetsAt: null, windowMinutes: null, scope: "quota", readAt: 1_738_390_000_000 },
     ],
     reportedAt: 1_738_400_000_000,
     sourcePaneId: "pane-7",

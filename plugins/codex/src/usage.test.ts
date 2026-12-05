@@ -108,10 +108,13 @@ const TOKEN_COUNT = {
 describe("normalizeCodexRollout", () => {
   it("maps a weekly-primary plan without inventing a 5h window", () => {
     const result = normalizeCodexRollout(tailed(TOKEN_COUNT), AT);
+    // Partial: a session's events carry the rolling windows alone, so the
+    // monthly allowance the account read found must outlive them.
     expect(result?.account).toEqual({
       kind: "reported",
       reportedAt: AT,
       sourcePaneId: "",
+      partial: true,
       windows: [
         { usedPct: 75, resetsAt: 1_784_834_810_000, windowMinutes: 10_080 },
       ],

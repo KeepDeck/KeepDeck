@@ -110,6 +110,9 @@ describe("reportedLimits", () => {
       reportedAt: 1234,
       sourcePaneId: "",
     });
+    // Partial only when the source says so.
+    expect(reportedLimits(windows, 1234, { partial: true })).toMatchObject({ partial: true });
+    expect(reportedLimits(windows, 1234, { partial: false })).not.toHaveProperty("partial");
   });
 });
 

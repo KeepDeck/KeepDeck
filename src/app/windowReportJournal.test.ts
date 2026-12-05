@@ -93,6 +93,22 @@ describe("windowReportJournal", () => {
     expect([...snapshot.byKey.keys()]).toHaveLength(2);
   });
 
+  it("journals a window a partial report left alone as of its reading, not as a new one", async () => {
+    const { journal, ipc, usage } = build();
+    journal.start();
+    await settle();
+    const week = { usedPct: 41, resetsAt: NOW + 4 * 24 * 60 * MIN, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: NOW + 20 * 24 * 60 * MIN, windowMinutes: 43_200 };
+    usage.set(new Map([["codex", account([week, month], NOW - 30 * MIN)]]));
+    await settle();
+    // Half an hour later the week moves; the month is the same reading —
+    // re-stamped, it would be a heartbeat saying nothing was spent.
+    usage.set(new Map([["codex", account([{ ...week, usedPct: 44 }, { ...month, readAt: NOW - 30 * MIN }])]]));
+    await settle();
+    const lines = ipc.appendUsageReports.mock.calls.flatMap((call) => call[0]).map((line) => decodeWindowReport(line));
+    expect(lines.map((line) => [line?.windowMinutes, line?.usedPct])).toEqual([[10_080, 41], [43_200, 32], [10_080, 44]]);
+  });
+
   it("records which pane's claim each point came from, and survives without it", async () => {
     const { ipc, journal, usage } = build();
     journal.start();

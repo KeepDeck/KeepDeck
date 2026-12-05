@@ -592,6 +592,27 @@ describe("setAccount", () => {
       reportedAt: 10,
     });
   });
+
+  it("keeps a polled limit a pane's partial report says nothing about, until the next poll", () => {
+    const week = { usedPct: 42, resetsAt: 900_000, windowMinutes: 10_080 };
+    const month = { usedPct: 32, resetsAt: 9_000_000, windowMinutes: 43_200 };
+    // The account read: a rolling week and a monthly allowance.
+    usage.setAccount("fake", { kind: "reported", windows: [week, month], reportedAt: 100, sourcePaneId: "" });
+    // Five seconds later a pane's session event: the week alone, partial.
+    const dispose = fake({
+      account: { kind: "reported", windows: [{ ...week, usedPct: 43 }], reportedAt: 105, sourcePaneId: "", partial: true },
+      pane: null,
+    });
+    usage.report("pane-1", { agent: "fake" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({
+      reportedAt: 105,
+      windows: [{ ...week, usedPct: 43 }, { ...month, readAt: 100 }],
+    });
+    // The next read is whole: whatever it leaves out is gone.
+    usage.setAccount("fake", { kind: "reported", windows: [{ ...week, usedPct: 44 }], reportedAt: 160, sourcePaneId: "" });
+    expect(usage.getSnapshot().accounts.get("fake")).toMatchObject({ windows: [{ ...week, usedPct: 44 }] });
+    dispose();
+  });
 });
 
 describe("registerNormalizer", () => {

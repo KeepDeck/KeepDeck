@@ -87,6 +87,23 @@ describe("providerWindowRows", () => {
     expect([rows[0].span, rows[0].usage]).toEqual([null, null]);
   });
 
+  it("ages a window a partial report left alone by its own reading", () => {
+    const accounts = new Map([
+      [
+        "codex",
+        reported([
+          { usedPct: 44, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 },
+          { usedPct: 32, resetsAt: NOW + 20 * 24 * HOUR, windowMinutes: 43_200, readAt: NOW - 2 * HOUR },
+        ]),
+      ],
+    ]);
+    const rows = flatRows(accounts, [], NO_JOURNAL, NOW);
+    expect(rows.map((row) => [row.window.windowMinutes, row.reportedAt, row.stale])).toEqual([
+      [10_080, NOW - 60_000, false],
+      [43_200, NOW - 2 * HOUR, true],
+    ]);
+  });
+
   it("flags a stale report but keeps the join while the window is alive", () => {
     // Report is 2h old, yet the weekly reset instant is still ahead: the
     // interval stays trustworthy, only the percentage deserves demotion.

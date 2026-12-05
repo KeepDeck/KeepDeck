@@ -5,7 +5,7 @@ import type { UsageRow } from "./history/event";
 import { usageTimeline, type TimelineGranularity, type UsageStep } from "./stats/fold";
 import type { Span } from "./stats/period";
 import { DAY_MS } from "./time";
-import { windowExpired, type AccountUsage, type UsageWindow } from "./usage";
+import { windowExpired, windowReadAt, type AccountUsage, type UsageWindow } from "./usage";
 import { accountWindowForecasts, type WindowForecast } from "./windowForecast";
 
 /**
@@ -27,7 +27,8 @@ export interface ProviderWindowRow {
    * ([`accountWindowForecasts`]) — the card renders them, never re-derives. */
   reports: readonly WindowReport[];
   forecast: WindowForecast;
-  /** When the account report carrying this window arrived. */
+  /** When this window was read: its account's report, or earlier for a
+   * window a partial report left alone. */
   reportedAt: number;
   /** The reset instant has passed: the report describes the PREVIOUS
    * window, and the current one's boundaries are unknown. */
@@ -101,6 +102,7 @@ export function providerWindowGroups(
       // the popover chose — never throw the whole tab.
       const joined = forecasts.get(window);
       if (!joined) return [];
+      const readAt = windowReadAt(account, window);
       return [
         {
           id: `${joined.key}\0${index}`,
@@ -108,9 +110,9 @@ export function providerWindowGroups(
           window,
           reports: joined.reports,
           forecast: joined.forecast,
-          reportedAt: account.reportedAt,
+          reportedAt: readAt,
           expired: windowExpired(window, now),
-          stale: usageStale(account.reportedAt, now),
+          stale: usageStale(readAt, now),
           ...windowUsage(window, own, now),
         },
       ];
