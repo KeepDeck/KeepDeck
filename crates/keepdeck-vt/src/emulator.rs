@@ -6,6 +6,8 @@ mod apply;
 mod osc;
 
 #[cfg(test)]
+mod check;
+#[cfg(test)]
 mod tests;
 
 use crate::buffers::Buffers;

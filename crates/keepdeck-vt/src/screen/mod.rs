@@ -12,6 +12,8 @@ mod resize;
 mod ring;
 
 #[cfg(test)]
+mod check;
+#[cfg(test)]
 mod tests;
 
 use std::ops::Range;

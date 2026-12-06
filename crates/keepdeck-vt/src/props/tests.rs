@@ -1,0 +1,723 @@
+//! The fuzzing (`process` + `resize` with the grid invariants after every
+//! step), the properties P1–P9, and the writer of the diff-run's generated
+//! streams. Run long in release: `PROPTEST_CASES=200000 cargo test -p
+//! keepdeck-vt --release props::tests::fuzz`.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use proptest::collection::vec;
+use proptest::prelude::*;
+use proptest::sample::Index;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::run::{feed, Run};
+use super::streams::{self, Grammar, Step, FUZZ};
+use crate::charset::Charset;
+use crate::parser::Params;
+use crate::pen::Pen;
+use crate::screen::{Print, Screen};
+use crate::{
+    encode_paste, width, Cell, Changes, Colors, CursorState, Fact, Modes, Setup, VtEmulator,
+};
+
+/// The grammar without payloads past the limit, for properties that feed a
+/// byte at a time.
+const SHORT: Grammar = Grammar {
+    max_param: u64::MAX,
+    over_limit: false,
+};
+
+fn setup_of(cols: usize, rows: usize, scrollback: usize) -> Setup {
+    Setup {
+        cols,
+        rows,
+        scrollback,
+        palette: streams::palette(7),
+        new_line_mode: false,
+        cursor_blink: true,
+    }
+}
+
+fn fed(setup: Setup, bytes: &[u8]) -> Result<VtEmulator, TestCaseError> {
+    let mut em = VtEmulator::new(setup);
+    feed(&mut em, bytes).map_err(TestCaseError::fail)?;
+    Ok(em)
+}
+
+/// Each held row of the shown buffer: its cells and whether it continues
+/// the row above.
+type Lines = Vec<(Vec<Cell>, bool)>;
+
+fn held_lines(em: &VtEmulator) -> Lines {
+    let view = em.view();
+    view.rows(0..view.held())
+        .map(|row| (row.cells().to_vec(), row.wrapped()))
+        .collect()
+}
+
+/// Everything a caller sees of an emulator, its queues taken.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    lines: Lines,
+    first: u64,
+    cursor: CursorState,
+    modes: Modes,
+    colors: Colors,
+    responses: Vec<u8>,
+    facts: Vec<Fact>,
+    changes: Changes,
+}
+
+fn seen(em: &mut VtEmulator) -> Seen {
+    let view = em.view();
+    let (first, cursor, colors) = (view.first().0, view.cursor(), view.colors().clone());
+    Seen {
+        lines: held_lines(em),
+        first,
+        cursor,
+        modes: em.modes(),
+        colors,
+        responses: em.take_responses(),
+        facts: em.take_facts(),
+        changes: em.take_changes(),
+    }
+}
+
+/// Where two sightings first differ, or `None`.
+fn difference(a: &Seen, b: &Seen) -> Option<String> {
+    if a.lines.len() != b.lines.len() {
+        return Some(format!(
+            "{} and {} held lines",
+            a.lines.len(),
+            b.lines.len()
+        ));
+    }
+    if let Some(at) = (0..a.lines.len()).find(|&at| a.lines[at] != b.lines[at]) {
+        return Some(format!(
+            "held line {at}: {:?} and {:?}",
+            text(&a.lines[at].0),
+            text(&b.lines[at].0)
+        ));
+    }
+    let parts = [
+        (a.first != b.first, "first"),
+        (a.cursor != b.cursor, "cursor"),
+        (a.modes != b.modes, "modes"),
+        (a.colors != b.colors, "colours"),
+        (a.responses != b.responses, "replies"),
+        (a.facts != b.facts, "facts"),
+        (a.changes != b.changes, "changes"),
+    ];
+    let differ = parts.iter().find(|(differ, _)| *differ)?;
+    Some(format!("{}: {a:?} and {b:?}", differ.1))
+}
+
+fn text(cells: &[Cell]) -> String {
+    cells.iter().flat_map(Cell::cluster).collect()
+}
+
+proptest! {
+    /// Any steps leave every grid invariant whole: no panic, no broken
+    /// row, cursor, region, pair or count.
+    #[test]
+    fn fuzz_keeps_the_grid_invariants(setup in streams::setup(), steps in streams::steps(24)) {
+        let mut run = Run::new(setup);
+        for (at, step) in steps.iter().enumerate() {
+            if let Err(broken) = run.step(step) {
+                return Err(TestCaseError::fail(format!("step {at}: {broken}")));
+            }
+        }
+    }
+
+    /// P1: a stream split anywhere — inside UTF-8, after `E2 80`, inside an
+    /// escape sequence or an OSC — reads as it reads whole.
+    #[test]
+    fn p1_chunking_changes_nothing(
+        setup in streams::setup(),
+        pieces in vec(streams::piece(FUZZ), 1..16),
+        cuts in vec(any::<Index>(), 0..12),
+    ) {
+        let stream = pieces.concat();
+        let mut whole = fed(setup, &stream)?;
+        let mut cut: Vec<usize> = cuts.iter().map(|cut| cut.index(stream.len() + 1)).collect();
+        cut.sort_unstable();
+        let mut split = VtEmulator::new(setup);
+        let mut from = 0;
+        for to in cut.into_iter().chain([stream.len()]) {
+            feed(&mut split, &stream[from..to]).map_err(TestCaseError::fail)?;
+            from = to;
+        }
+        let (a, b) = (seen(&mut whole), seen(&mut split));
+        if let Some(differ) = difference(&a, &b) {
+            return Err(TestCaseError::fail(differ));
+        }
+    }
+
+    /// P2: a run printed by the ASCII fast path is printed as by one code
+    /// point at a time, from any screen state.
+    #[test]
+    fn p2_print_ascii_equals_print_by_char(
+        size in (2..=12usize, 1..=4usize, 0..=3usize),
+        printed in vec(0..PIECES.len(), 0..20),
+        setup_wraps in any::<bool>(),
+        moved in proptest::option::of((any::<Index>(), any::<Index>())),
+        coloured in any::<bool>(),
+        wraps in any::<bool>(),
+        inserts in any::<bool>(),
+        charset in 0..CHARSETS.len(),
+        run in vec(0x20u8..0x7F, 0..30),
+    ) {
+        let pen = if coloured { coloured_pen() } else { Pen::default() };
+        let state = || chosen_screen(size, &printed, setup_wraps, moved, &pen);
+        let (mut by_run, mut run_join) = state();
+        let (mut by_char, mut char_join) = state();
+        let print = Print { pen: &pen, wraparound: wraps, insert: inserts };
+        let charset = CHARSETS[charset];
+        by_run.begin_print(&pen);
+        by_run.print_ascii(&run, charset, &print, &mut run_join);
+        by_char.begin_print(&pen);
+        for &byte in &run {
+            by_char.print(charset.map(char::from(byte)), &print, &mut char_join);
+        }
+        prop_assert_eq!(by_run.held(), by_char.held());
+        for at in 0..by_run.held() {
+            prop_assert_eq!(by_run.held_row(at), by_char.held_row(at), "held row {}", at);
+        }
+        prop_assert_eq!((by_run.x, by_run.y, run_join), (by_char.x, by_char.y, char_join));
+        prop_assert_eq!(by_run.evicted(), by_char.evicted());
+    }
+
+    /// P3: after each step every held line whose cells or `wrapped` changed,
+    /// or that is new, is among the changed lines, or every line is.
+    #[test]
+    fn p3_changed_lines_are_complete(
+        setup in streams::setup(),
+        steps in vec(prop_oneof![4 => streams::bytes(FUZZ).prop_map(Step::Bytes), 1 => streams::resize()], 1..12),
+    ) {
+        let mut run = Run::new(setup);
+        run.em.take_changes();
+        let mut before = (run.em.view().first().0, held_lines(&run.em));
+        for (at, step) in steps.iter().enumerate() {
+            run.step(step).map_err(TestCaseError::fail)?;
+            let changes = run.em.take_changes();
+            let after = (run.em.view().first().0, held_lines(&run.em));
+            if !changes.all {
+                let changed: BTreeSet<u64> = changes.lines.iter().map(|line| line.0).collect();
+                for (index, line) in after.1.iter().enumerate() {
+                    let number = after.0 + index as u64;
+                    let old = number
+                        .checked_sub(before.0)
+                        .and_then(|old| before.1.get(old as usize));
+                    prop_assert!(
+                        old == Some(line) || changed.contains(&number),
+                        "step {}: line {} ({:?}) changed unmarked", at, number, text(&line.0)
+                    );
+                }
+            }
+            before = after;
+        }
+    }
+
+    /// P4: clusters as Ink counts them. A sequence printed into a screen
+    /// wide enough not to wrap reads back as the whole text segments: each
+    /// cluster (its leading default-ignorables gone, cut to 32 code points)
+    /// in a head cell, then its spacer and padding up to
+    /// `max(1, ink_width)` columns. A CR and a CUF back, an SGR or an OSC
+    /// between two code points segment the two sides apart.
+    #[test]
+    fn p4_clusters_are_placed_as_ink_counts_them(
+        items in vec(prop_oneof![
+            12 => streams::code_point().prop_filter("printed", |&c| printed_alone(c)).prop_map(Item::Char),
+            1 => Just(Item::Back),
+            1 => Just(Item::Sgr),
+            1 => Just(Item::Osc),
+        ], 1..40),
+    ) {
+        let cols = 2 * items.len() + 4;
+        let (bytes, expected, end) = clusters_model(&items);
+        let em = fed(setup_of(cols, 1, 0), &bytes)?;
+        let row = em.view().row(0).cells().to_vec();
+        let got: Vec<Shape> = row.iter().map(shape).collect();
+        prop_assert_eq!(got, expected);
+        prop_assert_eq!(em.view().cursor().col, end);
+    }
+
+    /// P5: a bracketed paste is the unbracketed one between `ESC [ 200 ~`
+    /// and `ESC [ 201 ~`, with no line feed.
+    #[test]
+    fn p5_bracketed_paste_wraps_the_plain_one(
+        text in vec(prop_oneof![4 => any::<char>(), 1 => Just('\n'), 1 => Just('\r'), 1 => Just('\x1b')], 0..40)
+            .prop_map(|chars| chars.into_iter().collect::<String>()),
+    ) {
+        let bracketed = encode_paste(&text, true);
+        let plain = encode_paste(&text, false);
+        prop_assert!(bracketed.starts_with(b"\x1b[200~"));
+        prop_assert!(bracketed.ends_with(b"\x1b[201~"));
+        prop_assert_eq!(&bracketed[6..bracketed.len() - 6], plain.as_slice());
+        prop_assert!(!plain.contains(&b'\n'));
+    }
+
+    /// P6: on the main buffer with the cursor on the last row, shrinking by
+    /// `k` rows and growing back restores the screen and the cursor.
+    #[test]
+    fn p6_height_round_trip_restores_the_screen(
+        size in (2..=40usize, 2..=20usize, 1..=64usize),
+        pieces in vec(streams::piece(SHORT), 0..12),
+        column in any::<Index>(),
+        k in any::<Index>(),
+    ) {
+        let (cols, rows, limit) = size;
+        let mut em = fed(setup_of(cols, rows, limit), &pieces.concat())?;
+        let suffix = format!("\x1b[?1049l\x1b[?47l\x1b[r\x1b[999B\x1b[{}G", column.index(cols) + 1);
+        feed(&mut em, suffix.as_bytes()).map_err(TestCaseError::fail)?;
+        prop_assume!(!em.modes().alt_screen && em.view().cursor().row == rows - 1);
+        let k = 1 + k.index((rows - 1).min(limit));
+        let screen = |em: &VtEmulator| -> Lines {
+            let lines = held_lines(em);
+            lines[lines.len() - rows..].to_vec()
+        };
+        let before = (screen(&em), em.view().cursor());
+        em.resize(cols, rows - k);
+        em.resize(cols, rows);
+        let after = (screen(&em), em.view().cursor());
+        prop_assert_eq!(&after.0, &before.0);
+        prop_assert_eq!(
+            (after.1.row, after.1.col),
+            (before.1.row, before.1.col.min(cols - 1))
+        );
+    }
+
+    /// P7: whatever runs on the alternate screen between `?1049h` and
+    /// `?1049l` leaves the main buffer's lines, numbers and history as they
+    /// were.
+    #[test]
+    fn p7_the_alt_screen_leaves_main_alone(
+        setup in streams::setup(),
+        before in vec(streams::piece(SHORT), 0..8),
+        inside in vec(streams::piece(SHORT), 0..12),
+    ) {
+        // The main buffer shown, whatever `before` left.
+        let before = [before.concat(), b"\x1b[?47l".to_vec()].concat();
+        let inside = inside.concat();
+        // `inside` up to the byte that leaves the alternate screen (a reset,
+        // a leave): what comes after is not this property's case.
+        let mut probe = fed(setup, &before)?;
+        feed(&mut probe, b"\x1b[?1049h").map_err(TestCaseError::fail)?;
+        let stays = inside
+            .iter()
+            .take_while(|&&byte| feed(&mut probe, &[byte]).is_ok() && probe.modes().alt_screen)
+            .count();
+        let mut em = fed(setup, &before)?;
+        prop_assert!(!em.modes().alt_screen);
+        let main = (held_lines(&em), em.view().first());
+        feed(&mut em, b"\x1b[?1049h").map_err(TestCaseError::fail)?;
+        feed(&mut em, &inside[..stays]).map_err(TestCaseError::fail)?;
+        prop_assert!(em.modes().alt_screen);
+        feed(&mut em, b"\x1b[?1049l").map_err(TestCaseError::fail)?;
+        prop_assert!(!em.modes().alt_screen);
+        prop_assert_eq!(em.view().first(), main.1);
+        prop_assert!(held_lines(&em) == main.0, "the main buffer changed");
+    }
+
+    /// P8: `process` stops exactly where an open synchronized update
+    /// closes, and reads everything else.
+    #[test]
+    fn p8_process_stops_only_where_an_update_closes(
+        setup in streams::setup(),
+        pieces in vec(prop_oneof![
+            6 => streams::piece(SHORT),
+            2 => Just(b"\x1b[?2026h".to_vec()),
+            2 => Just(b"\x1b[?2026l".to_vec()),
+            1 => Just(b"\x1b[!p".to_vec()),
+            1 => Just(b"\x1bc".to_vec()),
+        ], 1..16),
+    ) {
+        let stream = pieces.concat();
+        // Where an update closes, read a byte at a time.
+        let mut by_byte = VtEmulator::new(setup);
+        let mut closes = Vec::new();
+        for (at, &byte) in stream.iter().enumerate() {
+            let open = by_byte.modes().synchronized_output;
+            prop_assert_eq!(by_byte.process(&[byte]), 1);
+            if open && !by_byte.modes().synchronized_output {
+                closes.push(at + 1);
+            }
+        }
+        // Where `process` stops when given the whole stream.
+        let mut whole = VtEmulator::new(setup);
+        let mut stops = Vec::new();
+        let mut from = 0;
+        while from < stream.len() {
+            let taken = whole.process(&stream[from..]);
+            prop_assert!(taken >= 1 && taken <= stream.len() - from);
+            from += taken;
+            stops.push(from);
+        }
+        if closes.last() != Some(&stream.len()) {
+            closes.push(stream.len());
+        }
+        prop_assert_eq!(stops, closes);
+    }
+
+    /// P9: a width change keeps the content of every logical line wholly
+    /// above the cursor's, in order, but for the lines the history limit
+    /// drops from the top.
+    #[test]
+    fn p9_reflow_keeps_the_lines_above_the_cursor(
+        size in (2..=40usize, 1..=10usize, 0..=64usize),
+        lines in vec(vec(prop_oneof![
+            8 => (0..TOKENS.len()).prop_map(|at| TOKENS[at].as_bytes().to_vec()),
+            1 => streams::piece(SHORT),
+        ], 0..20), 0..30),
+        width in 2..=250usize,
+    ) {
+        let (cols, rows, limit) = size;
+        let mut stream: Vec<u8> = lines.iter().flat_map(|line| [line.concat(), b"\r\n".to_vec()].concat()).collect();
+        // The main buffer shown, whatever the lines left.
+        stream.extend_from_slice(b"\x1b[?47l");
+        let mut em = fed(setup_of(cols, rows, limit), &stream)?;
+        prop_assert!(!em.modes().alt_screen);
+        let before = logical_lines(&em, true);
+        em.resize(width, rows);
+        // xterm moves the cursor up for every row a widening removes, below
+        // it too: the lines after the reflow are read whole.
+        let after = logical_lines(&em, false);
+        let kept = (0..=before.len()).find(|&dropped| {
+            let old = &before[dropped..];
+            old.is_empty()
+                || (after.len() >= old.len()
+                    && old[0].ends_with(&after[0])
+                    && old[1..] == after[1..old.len()])
+        });
+        prop_assert!(
+            kept.is_some(),
+            "the lines above the cursor {:?} became {:?}",
+            before.iter().map(|line| text(line)).collect::<Vec<_>>(),
+            after.iter().map(|line| text(line)).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The pieces P9's lines are made of: words, spaces, wide characters and
+/// clusters, colours.
+const TOKENS: &[&str] = &[
+    "ab",
+    "xyz",
+    "q",
+    " ",
+    "   ",
+    "漢",
+    "字字",
+    "\u{2764}\u{FE0F}",
+    "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+    "\u{1F44D}\u{1F3FD}",
+    "e\u{301}",
+    "\u{915}\u{94B}\u{903}",
+    "\x1b[31m",
+    "\x1b[44m",
+    "\x1b[0m",
+];
+
+/// The shown buffer's logical lines, each its rows' cells joined: without
+/// the empty cells a wide cluster left when it wrapped (one for two columns,
+/// up to its span less one for a wider one), and without trailing empty
+/// cells. With `above_cursor`, only the lines wholly above the cursor's.
+fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
+    let view = em.view();
+    let mut start = view.held();
+    if above_cursor {
+        start = view.visible_start() + view.cursor().row;
+        while start > 0 && view.row(start).wrapped() {
+            start -= 1;
+        }
+    }
+    let mut lines: Vec<Vec<Cell>> = Vec::new();
+    for index in 0..start {
+        let row = view.row(index);
+        if index == 0 || !row.wrapped() {
+            lines.push(Vec::new());
+        }
+        let mut cells = row.cells();
+        // A wide cluster that wrapped left up to its span less one empty
+        // cells at the end of the row before it, past the padding of the
+        // row's own last cluster.
+        let next = (index + 1 < start).then(|| view.row(index + 1));
+        let gap = next
+            .filter(|next| next.wrapped() && next.cells()[0].is_wide())
+            .map_or(0, |next| span_of(&next.cells()[0]) - 1);
+        let mut covered = 0;
+        for (at, cell) in cells.iter().enumerate() {
+            if cell.has_content() {
+                covered = at + if cell.is_wide() { span_of(cell) } else { 1 };
+            }
+        }
+        let left = gap.min(cells.len().saturating_sub(covered));
+        cells = &cells[..cells.len() - left];
+        if let Some(line) = lines.last_mut() {
+            line.extend_from_slice(cells);
+        }
+    }
+    for line in &mut lines {
+        while line
+            .last()
+            .is_some_and(|cell| !cell.has_content() && !cell.is_spacer())
+        {
+            line.pop();
+        }
+    }
+    lines
+}
+
+/// The columns a wide head's cluster takes, as Ink counts it.
+fn span_of(head: &Cell) -> usize {
+    let cluster: String = head.cluster().collect();
+    width::ink_width(&cluster).max(2)
+}
+
+/// What P4 writes: code points, and the breaks between them.
+#[derive(Debug, Clone)]
+enum Item {
+    Char(char),
+    /// A CR, then a CUF back to where the cursor was.
+    Back,
+    Sgr,
+    Osc,
+}
+
+/// Whether `c` reaches print on its own: not a control, not U+FEFF (the
+/// decoder drops it).
+fn printed_alone(c: char) -> bool {
+    !(c < ' ' || ('\u{7F}'..='\u{9F}').contains(&c) || c == '\u{FEFF}')
+}
+
+/// A cell as P4 reads it: its cluster, and whether it is a wide head, a
+/// spacer, or empty.
+#[derive(Debug, Clone, PartialEq)]
+enum Shape {
+    Empty,
+    Spacer,
+    Head { cluster: String, wide: bool },
+}
+
+fn shape(cell: &Cell) -> Shape {
+    if cell.is_spacer() {
+        Shape::Spacer
+    } else if !cell.has_content() {
+        Shape::Empty
+    } else {
+        Shape::Head {
+            cluster: cell.cluster().collect(),
+            wide: cell.is_wide(),
+        }
+    }
+}
+
+/// P4's model: the bytes to send, the row they leave (as wide as the row
+/// the test makes) and the cursor's column after them.
+fn clusters_model(items: &[Item]) -> (Vec<u8>, Vec<Shape>, usize) {
+    let cols = 2 * items.len() + 4;
+    let mut bytes = Vec::new();
+    let mut row = vec![Shape::Empty; cols];
+    let mut x = 0;
+    let mut text = String::new();
+    let place = |text: &mut String, x: &mut usize, row: &mut Vec<Shape>| {
+        for cluster in text.graphemes(true) {
+            let kept: String = cluster
+                .chars()
+                .skip_while(|&c| width::is_default_ignorable(c))
+                .take(32)
+                .collect();
+            if kept.is_empty() {
+                continue;
+            }
+            let span = width::ink_width(&kept).max(1);
+            row[*x] = Shape::Head {
+                cluster: kept,
+                wide: span >= 2,
+            };
+            if span >= 2 {
+                row[*x + 1] = Shape::Spacer;
+            }
+            *x += span;
+        }
+        text.clear();
+    };
+    for item in items {
+        match item {
+            Item::Char(c) => {
+                text.push(*c);
+                let mut utf8 = [0; 4];
+                bytes.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
+            }
+            Item::Back | Item::Sgr | Item::Osc => {
+                place(&mut text, &mut x, &mut row);
+                match item {
+                    Item::Back if x > 0 => {
+                        bytes.extend_from_slice(format!("\r\x1b[{x}C").as_bytes());
+                    }
+                    Item::Back => bytes.push(b'\r'),
+                    Item::Sgr => bytes.extend_from_slice(b"\x1b[0m"),
+                    _ => bytes.extend_from_slice(b"\x1b]0;t\x07"),
+                }
+            }
+        }
+    }
+    place(&mut text, &mut x, &mut row);
+    (bytes, row, x)
+}
+
+/// The pieces P2's screens are printed from.
+const PIECES: &[&str] = &[
+    "a",
+    "漢",
+    "\u{600}",
+    "e\u{301}",
+    " ",
+    "\u{200b}",
+    "\u{1F44D}\u{1F3FD}",
+    "~",
+    "\u{915}\u{94B}\u{903}",
+    "\u{2764}\u{FE0F}\u{200D}",
+];
+
+const CHARSETS: &[Charset] = &[
+    Charset::Us,
+    Charset::Us,
+    Charset::DecSpecial,
+    Charset::Swiss,
+];
+
+fn coloured_pen() -> Pen {
+    let mut pen = Pen::default();
+    let mut params = Params::new();
+    params.add_param(41);
+    pen.sgr(&params);
+    pen
+}
+
+/// A screen in a chosen state, and the join state its printing left: its
+/// size and history, the pieces printed, and the cursor moved anywhere (a
+/// wide pair's spacer, the pending-wrap column) as a CUP leaves it.
+fn chosen_screen(
+    (cols, rows, limit): (usize, usize, usize),
+    printed: &[usize],
+    wraps: bool,
+    moved: Option<(Index, Index)>,
+    pen: &Pen,
+) -> (Screen, usize) {
+    let mut screen = Screen::main(cols, rows, limit);
+    let print = Print {
+        pen,
+        wraparound: wraps,
+        insert: false,
+    };
+    let mut join = 0;
+    screen.begin_print(pen);
+    for &piece in printed {
+        for c in PIECES[piece].chars() {
+            screen.print(c, &print, &mut join);
+        }
+    }
+    if let Some((x, y)) = moved {
+        screen.x = x.index(cols + 1);
+        screen.y = y.index(rows);
+        join = 0;
+    }
+    (screen, join)
+}
+
+/// The diff-run's generated streams: `VT_CAMPAIGN_STREAMS` streams (2000 by
+/// default) of the fuzz grammar, from fixed seeds, as JSONL in
+/// `VT_CAMPAIGN_DIR`. The 50 committed under `tests/conformance/streams` are
+/// the first 50.
+#[test]
+#[ignore = "writes the diff-run's generated streams: VT_CAMPAIGN_DIR, VT_CAMPAIGN_STREAMS"]
+fn write_campaign_streams() {
+    let dir = std::env::var("VT_CAMPAIGN_DIR").expect("VT_CAMPAIGN_DIR names the directory");
+    let count: u64 = std::env::var("VT_CAMPAIGN_STREAMS")
+        .map(|count| count.parse().expect("a count"))
+        .unwrap_or(2000);
+    std::fs::create_dir_all(&dir).expect("the directory");
+    for seed in 0..count {
+        let path = std::path::Path::new(&dir).join(format!("fuzz-{seed:04}.jsonl"));
+        std::fs::write(path, campaign_stream(seed)).expect("a stream written");
+    }
+}
+
+/// One generated stream as JSONL, from `seed`: a header with scrollback
+/// 1000, then bytes, resizes and quiet points. Counts stay within
+/// `4 × rows × cols`; a quiet point stands only where no synchronized update
+/// is open, and the stream ends with one.
+fn campaign_stream(seed: u64) -> String {
+    let mut bytes = [0; 32];
+    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+    let mut runner = TestRunner::new_with_rng(
+        Config::default(),
+        TestRng::from_seed(RngAlgorithm::ChaCha, &bytes),
+    );
+    let size = (10..=100usize, 3..=30usize)
+        .new_tree(&mut runner)
+        .expect("a size")
+        .current();
+    let (cols, rows) = size;
+    let grammar = Grammar {
+        max_param: (4 * cols * rows) as u64,
+        over_limit: false,
+    };
+    #[derive(Debug, Clone)]
+    enum Out {
+        Bytes(Vec<u8>),
+        Resize(usize, usize),
+        Quiet,
+    }
+    let steps = vec(
+        prop_oneof![
+            8 => streams::bytes(grammar).prop_map(Out::Bytes),
+            1 => (2..=100usize, 1..=30usize).prop_map(|(cols, rows)| Out::Resize(cols, rows)),
+            3 => Just(Out::Quiet),
+        ],
+        1..16,
+    )
+    .new_tree(&mut runner)
+    .expect("the steps")
+    .current();
+    let setup = Setup {
+        cols,
+        rows,
+        scrollback: 1000,
+        palette: streams::palette(0),
+        new_line_mode: true,
+        cursor_blink: true,
+    };
+    let mut em = VtEmulator::new(setup);
+    let mut out = format!(
+        "{{\"cols\":{cols},\"rows\":{rows},\"scrollback\":1000,\"source\":\"the fuzz grammar, seed {seed}\"}}\n"
+    );
+    let write_bytes = |out: &mut String, em: &mut VtEmulator, bytes: &[u8]| {
+        feed(em, bytes).expect("fed");
+        let mut hex = String::with_capacity(2 * bytes.len());
+        for byte in bytes {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        let _ = writeln!(out, "{{\"bytes\":\"{hex}\"}}");
+    };
+    for step in steps {
+        match step {
+            Out::Bytes(bytes) => write_bytes(&mut out, &mut em, &bytes),
+            Out::Resize(cols, rows) => {
+                em.resize(cols, rows);
+                let _ = writeln!(out, "{{\"resize\":[{cols},{rows}]}}");
+            }
+            Out::Quiet if !em.modes().synchronized_output => out.push_str("{\"quiet\":true}\n"),
+            Out::Quiet => {}
+        }
+    }
+    if em.modes().synchronized_output {
+        write_bytes(&mut out, &mut em, b"\x1b[?2026l");
+    }
+    out.push_str("{\"quiet\":true}\n");
+    out
+}

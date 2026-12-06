@@ -13,6 +13,8 @@ mod lines;
 mod modes;
 mod parser;
 mod pen;
+#[cfg(test)]
+mod props;
 mod screen;
 mod view;
 mod width;

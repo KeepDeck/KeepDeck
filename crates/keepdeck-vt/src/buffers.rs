@@ -2,6 +2,8 @@
 //! `BufferSet` keeps them (`common/buffer/BufferSet.ts`).
 
 #[cfg(test)]
+mod check;
+#[cfg(test)]
 mod tests;
 
 use crate::screen::Screen;

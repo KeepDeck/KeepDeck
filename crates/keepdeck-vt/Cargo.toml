@@ -29,3 +29,5 @@ keepdeck-purity = { path = "../keepdeck-purity" }
 serde_json = "1"
 # The benches.
 criterion = "0.8"
+# The fuzzing and the properties, with invariants after every step.
+proptest = { version = "1", default-features = false, features = ["std"] }
