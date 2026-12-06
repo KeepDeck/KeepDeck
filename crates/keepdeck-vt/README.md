@@ -180,7 +180,13 @@ Two campaigns go further than `cargo test`, and run by hand:
   vitest.vt.config.ts crates/keepdeck-vt/conformance/snapshots.test.ts`,
   then replayed by `VT_CAMPAIGN_DIR=… cargo test -p keepdeck-vt --release
   --lib diff_run::tests::campaign -- --ignored --nocapture`, which writes
-  `report.json` beside them and fails on a divergence with no class.
+  `report.json` beside them and fails on a divergence with no class. Two
+  controls run the same streams with the code points above U+009F taken
+  out, `python3 -I conformance/record/controls.py ascii|samewidth SRC
+  DST`: all of them, or all but the CJK, Hangul and fullwidth ones both
+  sides measure as two columns. With no width counted apart, the widths
+  classes have nothing to excuse, and the controls check wide characters,
+  wrapping, reflow and pair hygiene on their own.
 
 The last run (December 2026) fuzzed 600 000 streams once and 200 000
 twice (30 minutes), each property at 20 000 cases, and compared 5415
@@ -191,12 +197,13 @@ points per reference:
 | committed streams (284 points) | widths 403, displaced 85, reflow 8, ed1 4, utf8 4, sgr59 2, hygiene 1 | widths 387, displaced 68, reflow 8, ed1 4, utf8 4, hygiene 3, sgr59 2 |
 | 2000 generated streams | widths 11 299, displaced 1701, alt history 77, cluster cap 55, reflow 23, utf8 7, **unclassified 19** (2 streams) | widths 11 532, displaced 2083, alt history 80, cluster cap 65, reflow 23, utf8 6, **unclassified 30** (3 streams) |
 | the same, every code point above U+009F taken out | alt history 78, reflow 56 | alt history 78, reflow 56 |
+| the same, CJK, Hangul and fullwidth kept | alt history 77, reflow 57, hygiene 9, displaced 2, widths 1 | alt history 77, reflow 57, hygiene 9, displaced 2, widths 1 |
 
 The unclassified ones (`fuzz-1196` and `fuzz-1401` under both references,
 `fuzz-0309` and `fuzz-1041` under `unicode11`) are lines a width moved
 onto other rows that an erase or a scroll then took on one side only: the
-same streams with the code points above U+009F taken out are clean, but no
-content left on the screen shows the move, so no class takes them.
+controls of the same streams are clean, but no content left on the screen
+shows the move, so no class takes them.
 
 ## Speed
 
