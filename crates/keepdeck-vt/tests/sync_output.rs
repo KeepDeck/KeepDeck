@@ -24,12 +24,13 @@ fn end_of(bytes: &[u8], part: &[u8]) -> usize {
 #[test]
 fn process_stops_after_synchronized_update_closes() {
     let mut em = emulator(10, 2, 0);
-    let input = bytes(&[b"ab", OPEN, b"cd", CLOSE, "é".as_bytes(), b"\x1b[1mf"]);
+    let inside = b"c\x1b[4md\x1b[24m\r\x1b[4C";
+    let input = bytes(&[b"ab", OPEN, inside, CLOSE, "é".as_bytes(), b"\x1b[1mf"]);
     let taken = em.process(&input);
     assert_eq!(
         taken,
         end_of(&input, CLOSE),
-        "right after the closing sequence"
+        "right after the closing sequence, not after those inside the update"
     );
     assert_eq!(row_text(&em, 0), "abcd");
     assert!(!em.modes().synchronized_output);
