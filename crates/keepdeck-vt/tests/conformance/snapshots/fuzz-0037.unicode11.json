@@ -1,0 +1,18 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "unicode11",
+  "stream": "fuzz-0037",
+  "referenceError": null,
+  "widths": [[156,0],[158,0],[3006,1],[8205,0],[12479,2],[55245,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"",[],[[0,0]]],
+    [0,"",[[0,[12479],2],[1,[],0],[2,[3006,8205],1]],[[0,0]]]
+  ],
+  "points": [
+    {"step":0,"buffer":"normal","history":0,"held":[0,0,0,0,0,0,0,0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":2,"buffer":"normal","history":0,"held":[1,0,0,0,0,0,0,0,0,0,0],"cursor":[3,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

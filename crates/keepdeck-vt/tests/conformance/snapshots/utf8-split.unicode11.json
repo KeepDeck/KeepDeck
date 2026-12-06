@@ -1,0 +1,23 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "unicode11",
+  "stream": "utf8-split",
+  "referenceError": null,
+  "widths": [[8212,1],[28450,2],[65533,1],[128512,2]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"dash  after",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"split    kanji",[[6,[28450],2],[7,[],0]],[[0,0]]],
+    [0,"emoji    done",[[6,[128512],2],[7,[],0]],[[0,0]]],
+    [0,"bad x (  ok",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":2,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[0,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":6,"buffer":"normal","history":0,"held":[0,2,1,1,1,1],"cursor":[0,2,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":9,"buffer":"normal","history":0,"held":[0,2,3,1,1,1],"cursor":[0,3,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":11,"buffer":"normal","history":0,"held":[0,2,3,4,1,1],"cursor":[0,4,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

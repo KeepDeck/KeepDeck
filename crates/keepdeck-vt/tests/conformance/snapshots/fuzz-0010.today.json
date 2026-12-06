@@ -1,0 +1,37 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "today",
+  "stream": "fuzz-0010",
+  "referenceError": null,
+  "widths": [[155,0],[173,1],[769,0],[770,0],[825,0],[879,0],[2274,1],[2325,1],[2359,1],[2364,0],[2381,0],[2965,1],[3638,0],[4352,2],[4449,0],[4541,0],[6157,0],[8204,0],[8205,0],[8434,1],[8974,1],[9102,1],[9733,1],[9885,1],[12459,2],[43370,1],[48164,2],[65279,0],[65438,1],[65440,1],[65533,1],[127462,1],[127988,1],[127999,1],[917602,0],[917605,0],[917607,0],[917614,0],[917631,0]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"m7kE=u37YWGEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",[],[[0,0]]],
+    [0,"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",[],[[0,0]]],
+    [0,"m7kE=u37YWGdvDnz;`Ah<FD]av,upK=iVx      ,EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",[[34,[2325,2381],1],[35,[2359,2364],1],[36,[4352],2],[37,[],0],[38,[4352,4449,8204],2],[39,[],0]],[[0,0]]],
+    [0,"                                                       k",[],[[0,0]]],
+    [1,"Hhd]q",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [1,"Hhd]qjY\"'c'Oz|T>%?Gw?!UDL\"!-RGi[NEkk0e,NE/o1C59aO-DF^~@i",[],[[0,0]]],
+    [1,"oRLNvW`{WUk*[RfCEOFkdN|cem-QhE2aW[H=d*NY]\"^hu\\Xy{pwmuTa2",[],[[0,0]]],
+    [1,"-AECJ X\"+iF'$M\\giL#JxcXe(ac!<SGUI?s:Xt:){Up/;90HS)\"CrL?]",[],[[0,0]]],
+    [1,"Zh2,$Frf5PY[]D*^-,,n~+zrK:]^piVgmXDnsLbU,E<HyIQ:cdzWM3\\K",[],[[0,0]]],
+    [1,"]hU;nR4dvH~P?lq!lPdVkIRC2x:]7jXLxx0)c3|km\"D_OqZotO)Osvm}",[],[[0,0]]],
+    [1,"35 unsc`]%wg4(V*e%8YVWx4ouSTaL\\lstK1dHbzF.qgPnL  ﾠ* JE(~",[[47,[8974,3638],1],[48,[101,769,770],1],[51,[127999,4541],1]],[[0,0]]],
+    [1,"[Z^m-_<Bs#Fhet)}#J&G|{0I/>&c?(UD\"Fma!M)exs.lUt_BW*(y\\9{d",[],[[0,0]]],
+    [1,"62CJrP;-)TuRrTf`NZU}'iNU'}C-b[Q+}TV(qE]`Mjx]y5?*[ga H7X7",[],[[0,0]]],
+    [1,"RV}^?RR=o#EP{r^1x7%fU.Ov1zn9K{TSx\\N|_?1@vQ{U{DUz#GFK7>e8",[],[[0,0]]],
+    [1,"Sp $RkmeZW<q;G&:c_QuMW\"nt\\<nAk&v-Q8-8R6j7~Bs\"AcDiGA{?+Z|",[],[[0,0]]],
+    [1,"4]3'bxW- ^l!Q?1{WqEv}h.:3\"m*8dK8Yf:~Fnfl.t|0t4I%MT2oF{dl",[],[[0,0]]],
+    [1,"U_I) Sd.!OUb6FSR?~+il9.en`Rd=g9`-|}_Jlp^n41:~J8NW\"S@*NV5",[],[[0,0]]],
+    [1,"]>o; L7xn_$JEUJm;/au,u",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":4,"buffer":"alt","history":0,"held":[0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"cursor":[11,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":6,"buffer":"alt","history":0,"held":[2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"cursor":[41,0,0],"modes":[0,1,"any",0,"DEFAULT"],"replies":""},
+    {"step":10,"buffer":"normal","history":0,"held":[3,4,5,5,5,5,5,5,5,5,5,5,5,5,5],"cursor":[5,1,0],"modes":[0,1,"any",0,"DEFAULT"],"replies":""},
+    {"step":14,"buffer":"normal","history":0,"held":[3,6,7,8,9,10,11,12,13,14,15,16,17,18,5],"cursor":[22,13,0],"modes":[0,1,"any",0,"DEFAULT"],"replies":""}
+  ]
+}

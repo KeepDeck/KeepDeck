@@ -1,0 +1,15 @@
+{"cols": 20, "rows": 10, "scrollback": 1000, "source": "ED/EL/ECH/ICH/DCH/IL/DL/SU/SD, REP after a print, a control, a CSI and itself, DECALN"}
+{"bytes": "1b2338"}
+{"quiet": true}
+{"bytes": "1b5b323b35481b5b304b1b5b333b35481b5b314b1b5b343b35481b5b324b1b5b353b35481b5b34581b5b363b35481b5b33401b5b373b35481b5b3350"}
+{"quiet": true}
+{"bytes": "1b5b383b35481b5b304a"}
+{"quiet": true}
+{"bytes": "1b5b323b3130481b5b314a"}
+{"quiet": true}
+{"bytes": "1b5b324a1b5b486c696e6520300d0a6c696e6520310d0a6c696e6520320d0a6c696e6520330d0a6c696e6520340d0a6c696e6520350d0a6c696e6520360d0a6c696e6520370d0a6c696e6520380d0a1b5b333b31481b5b324c1b5b353b31481b5b314d1b5b32531b5b3154"}
+{"quiet": true}
+{"bytes": "1b5b324a1b5b4861621b5b3362580d1b5b35621b5b313b31481b5b32620d0a711b5b33621b5b32620d0ae6bca21b5b32620d0a65cc811b5b33620d0a"}
+{"quiet": true}
+{"bytes": "7a1b5b3330620d0a1b5b376c771b5b3430621b5b3768"}
+{"quiet": true}

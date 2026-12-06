@@ -1,0 +1,24 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "today",
+  "stream": "probes",
+  "referenceError": null,
+  "widths": [[156,0],[233,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"",[],[[0,0]]],
+    [0,"2mX payloadafter apc",[],[[0,0]]],
+    [0," tailvisible",[],[[0,0]]],
+    [0,"xmore",[],[[0,0]]],
+    [0,"ok",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"normal","history":0,"held":[0,0,0,0,0,0,0,0],"cursor":[0,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":"1b5b3f313b32631b5b3e303b3237363b30631b5b313b31521b5b306e1b5b3f323032363b3024791b5b3f313030343b3224791b5d31303b7267623a643464342f643464342f643864381b5c1b5d31313b7267623a313231322f313231322f313431341b5c1b50312472306d1b5c"},
+    {"step":3,"buffer":"normal","history":0,"held":[1,0,0,0,0,0,0,0],"cursor":[0,1,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"normal","history":0,"held":[1,2,3,0,0,0,0,0],"cursor":[0,3,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":7,"buffer":"normal","history":0,"held":[1,2,3,0,0,0,0,0],"cursor":[0,3,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":9,"buffer":"normal","history":0,"held":[1,2,3,4,0,0,0,0],"cursor":[2,3,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

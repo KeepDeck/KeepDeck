@@ -1,0 +1,40 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "today",
+  "stream": "regions",
+  "referenceError": null,
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"line 0",[],[[0,0]]],
+    [0,"line 1",[],[[0,0]]],
+    [0,"line 2",[],[[0,0]]],
+    [0,"line 3",[],[[0,0]]],
+    [0,"line 4",[],[[0,0]]],
+    [0,"line 5",[],[[0,0]]],
+    [0,"line 6",[],[[0,0]]],
+    [0,"line 7",[],[[0,0]]],
+    [0,"line 8",[],[[0,0]]],
+    [0,"status line",[],[[0,0]]],
+    [0,"scroll 0",[],[[0,0]]],
+    [0,"scroll 1",[],[[0,0]]],
+    [0,"scroll 2",[],[[0,0]]],
+    [0,"scroll 3",[],[[0,0]]],
+    [0,"scroll 4",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"dl",[],[[0,0]]],
+    [0,"tope 5",[],[[0,0]]],
+    [0,"origin",[],[[0,0]]],
+    [0,"    clamped",[],[[0,0]]],
+    [0,"after reset",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":2,"buffer":"normal","history":0,"held":[0,1,2,3,4,5,6,7,8,9],"cursor":[0,8,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":4,"buffer":"normal","history":5,"held":[0,1,2,3,4,5,6,7,8,10,11,12,13,14,9],"cursor":[8,8,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":6,"buffer":"normal","history":5,"held":[0,1,2,3,4,5,6,15,16,7,15,15,13,14,9],"cursor":[2,4,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":8,"buffer":"normal","history":5,"held":[0,1,2,3,4,17,6,18,16,7,15,19,13,14,9],"cursor":[3,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":10,"buffer":"normal","history":7,"held":[0,1,2,3,4,17,6,18,16,7,15,19,13,14,9,20,15],"cursor":[0,9,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

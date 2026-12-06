@@ -1,0 +1,19 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "unicode11",
+  "stream": "ed1-last-row-no-history",
+  "referenceError": {"step":2,"message":"TypeError: Cannot set properties of undefined (setting 'isWrapped')"},
+  "widths": [],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"one",[],[[0,0]]],
+    [0,"two",[],[[0,0]]],
+    [0,"three",[],[[0,0]]],
+    [0,"",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"normal","history":0,"held":[0,1,2,3],"cursor":[5,2,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

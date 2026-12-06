@@ -1,0 +1,18 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "today",
+  "stream": "fuzz-0031",
+  "referenceError": null,
+  "widths": [[141,0],[8205,0],[9829,1],[65533,1],[128103,1],[128104,1],[128105,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,";k  👧i1o*-(;*}.N%",[[2,[128104,8205],1],[3,[128105,8205],1]],[[0,0]]],
+    [0,"",[],[[0,0]]]
+  ],
+  "points": [
+    {"step":4,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[2,0,1],"modes":[0,0,"none",0,"DEFAULT"],"replies":"1b503124723120711b5c1b503024721b5c"},
+    {"step":5,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[2,0,1],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

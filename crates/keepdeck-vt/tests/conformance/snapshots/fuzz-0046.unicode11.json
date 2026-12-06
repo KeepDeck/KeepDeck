@@ -1,0 +1,27 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "unicode11",
+  "stream": "fuzz-0046",
+  "referenceError": null,
+  "widths": [[130,0],[8215,1],[8400,0],[9078,1],[9757,1],[65039,0],[65397,1],[127997,2]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"c~)B7 ,C-:o0-6^z]AEGcKRbfQ+EkZ'.;:t)mYm2?Z>",[],[[0,0]]],
+    [1,"f5wGlo>)g2nJp'juYez.Af>oly3VLA@Pqx3<|Z309w#",[],[[0,0]]],
+    [1,"xGdJYzw`v/ j;KDLFv.<k4q)U.IR\"LxDyBvgs\\<o6oL",[],[[0,0]]],
+    [1,"9sn3Dt`W'0PxsbQjD[qp+8wI%XCfEi9QnSSGime\"P#D",[],[[0,0]]],
+    [1," 4;~\\c!B*l/1!tt]1{uWR[?+gDWu-8~Vwsu:d:^@P>X",[],[[0,0]]],
+    [1,">MPK(0l<4zA\\|1sX5{}ppG@X>CA,&CDD`5Ct]nk[OCg",[],[[0,0]]],
+    [1,"n_n8-DjSB!;kYzW}ZP<vE/5a{!Q=4Y/f*O:= 1kGiHP",[],[[0,0]]],
+    [1,"tfqqS^\"~ xr0,pG`;2>Sqm>\"&%7kL0_`h3cy@Uj(lcv",[],[[0,0]]],
+    [1,"Wd)`)}+-K:76VJo>2Xc-v<~=l7UQ|<{/c,87rgU28KP",[],[[0,0]]],
+    [1,"7CQ4?;1|O,^{.>bqe*M\\%CGdDKZ)LT5rB$\\G`81J}w@",[],[[0,0]]],
+    [1,"nME|=g05@59VNhJ\\>/%j9?pJL8!t1OcekyVgj%U.~n=",[],[[0,0]]],
+    [1,"6DNT@&Jxw'ko4xYtnGO]hkbFE?-l?cv2[‗ 6#ｵ",[[34,[9078,8400],1],[38,[9757,65039],1],[39,[127997],2],[40,[],0]],[[0,0]]]
+  ],
+  "points": [
+    {"step":3,"buffer":"normal","history":2,"held":[0,1,2,3,4,5,6,7,8,9,10,11],"cursor":[41,9,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

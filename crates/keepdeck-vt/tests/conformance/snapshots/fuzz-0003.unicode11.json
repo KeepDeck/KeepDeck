@@ -1,0 +1,24 @@
+{
+  "xterm": "@xterm/xterm 5.5.0",
+  "reference": "unicode11",
+  "stream": "fuzz-0003",
+  "referenceError": null,
+  "widths": [[156,0],[847,0],[2965,1],[4096,1],[4114,1],[4153,0],[4356,2],[8226,1],[8419,0],[9171,1],[44253,2],[65039,0],[127462,1],[127482,1],[431445,1],[839670,1]],
+  "styles": [
+    [0,-1,0,-1,0,0,0,""]
+  ],
+  "lines": [
+    [0,"Eql!?7s(b&>",[],[[0,0]]],
+    [0,"",[],[[0,0]]],
+    [0,"Eql!?7s(b&>?oAt!~F@s<#dJ8w:Uc^DKDObDL#y^D%<NBY'x>Jn\\n:RT6?!0u=r5;$r-mFB6wM(ztAE98Ur0v/Zzu",[],[[0,0]]],
+    [1,"A:5U$YOWRZ0S@sCytDY-bde,.\\pti :SN>)4slTSQ\"ONc,3 9x%6R}%`E.HL-FK\"Rp_q+_T[gu*+AZ8)m[o,qw6~c",[],[[0,0]]],
+    [1,"m,ih^lb4@J<3M<_n`q!B(:ys)je<1HUf`hz4XM3,Ddp9xg6bAptnO4/*@%X(ZcIw;Vz^F|@:<UE)TF1A|ZRFJ~OCp",[],[[0,0]]],
+    [1,"X LvpD6;l0#.cH3aZ4 က#",[[18,[4096,4153],1]],[[0,0]]],
+    [0,"          •ဒv🇺 %gCUT!>#a!I",[[14,[127462,65039],1]],[[0,0]]]
+  ],
+  "points": [
+    {"step":1,"buffer":"normal","history":0,"held":[0,1,1,1,1,1],"cursor":[11,0,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":5,"buffer":"normal","history":0,"held":[2,3,4,5,1,1],"cursor":[21,3,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""},
+    {"step":10,"buffer":"normal","history":0,"held":[1,1,1,6,1,1],"cursor":[26,3,0],"modes":[0,0,"none",0,"DEFAULT"],"replies":""}
+  ]
+}

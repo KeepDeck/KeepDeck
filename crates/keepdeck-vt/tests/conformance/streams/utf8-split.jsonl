@@ -1,0 +1,13 @@
+{"cols": 30, "rows": 6, "scrollback": 1000, "source": "A UTF-8 sequence split after E2 80 across two steps, and other splits"}
+{"bytes": "6461736820e280"}
+{"bytes": "942061667465720d0a"}
+{"quiet": true}
+{"bytes": "73706c697420e6"}
+{"bytes": "bc"}
+{"bytes": "a2206b616e6a690d0a"}
+{"quiet": true}
+{"bytes": "656d6f6a6920f09f"}
+{"bytes": "988020646f6e650d0a"}
+{"quiet": true}
+{"bytes": "62616420e2807820c32820ff206f6b0d0a"}
+{"quiet": true}
