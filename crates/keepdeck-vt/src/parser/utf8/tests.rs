@@ -1,5 +1,5 @@
 use super::Utf8;
-use crate::parser::{ident, Action, Parser};
+use crate::parser::{ident, Action, Flow, Parser};
 
 /// What `bytes` decode to, in one chunk.
 fn decode(bytes: &[u8]) -> String {
@@ -58,10 +58,13 @@ fn sequence_split_after_0x80_decodes() {
 /// ident.
 fn actions(bytes: &[u8]) -> Vec<String> {
     let mut seen = Vec::new();
-    Parser::new().advance(bytes, |action| match action {
-        Action::Print(chars) => seen.push(chars.iter().collect()),
-        Action::Csi { ident, .. } => seen.push(format!("csi {ident:x}")),
-        other => seen.push(format!("{other:?}")),
+    let _ = Parser::new().advance(bytes, |action| {
+        seen.push(match action {
+            Action::Print(chars) => chars.iter().collect(),
+            Action::Csi { ident, .. } => format!("csi {ident:x}"),
+            other => format!("{other:?}"),
+        });
+        Flow::Continue
     });
     seen
 }

@@ -103,3 +103,16 @@ The parser and the screen were then rewritten to follow xterm.js 5.5.0:
   are read and dropped until the emulator reports them as facts.
 - The tests are one integration binary, `tests/vt.rs`, with shared helpers in
   `tests/support`.
+
+Then the emulator learned the rest of what xterm.js 5.5.0 answers and
+reports, and the encoders of what the user does:
+
+- Replies follow xterm's handlers under KeepDeck's options: DA1 answers
+  `ESC[?1;2c` (was `ESC[?6c`), DA2 `ESC[>0;276;0c`, DECXCPR the cursor with
+  its `?`, DECRQM the whole private-mode table (2026 is unknown to xterm 5.5,
+  so it answers 0), DECRQSS (`DCS $ q`, the one DCS whose data is now
+  collected) each setting xterm reports; window operations (`CSI t`) answer
+  nothing. OSC 4/10/11/12 set the screen's colours, report them as the
+  browser terminal does (`rgb:rrrr/gggg/bbbb`, ended by `ESC \`), and OSC
+  104/110–112 restore them from the base palette; a set or a restore marks
+  every line changed.

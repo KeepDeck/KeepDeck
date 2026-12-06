@@ -22,7 +22,7 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   colours as codes (`Default`, an index or a 24-bit value), its attributes,
   the underline's style and colour (SGR 4:x and 58) and its hyperlink
   (OSC 8). `Colors` resolves a code to RGB: the base palette for 0–15, the
-  xterm standard for 16–255.
+  xterm standard for 16–255, as the program last set them (OSC 4/10/11/12).
 - `LineNo` — a line of output's number, the one type every layer above keys a
   line by. The view numbers its rows: whoever reads it never counts evicted
   lines itself.

@@ -5,8 +5,8 @@
 //!
 //! What xterm reads ahead in one go comes out as one action here too: a run of
 //! printable code points is one `Print`. A run also ends where a chunk of
-//! input ends, as xterm's does. No DCS sequence is handled yet, so a DCS's data
-//! is read and dropped.
+//! input ends, as xterm's does. The data of an OSC or a DCS is collected only
+//! for the sequences keepdeck-vt handles; any other is read and dropped.
 
 mod params;
 mod table;
@@ -18,14 +18,26 @@ mod tests;
 pub(crate) use params::Params;
 use utf8::Utf8;
 
-/// The longest OSC payload xterm collects, in UTF-16 units: past it the OSC is
-/// dropped whole (`PAYLOAD_LIMIT`, `common/parser/Constants.ts`).
-const OSC_PAYLOAD_LIMIT: usize = 10_000_000;
+/// The longest OSC or DCS payload xterm collects, in UTF-16 units: past it
+/// the sequence is dropped whole (`PAYLOAD_LIMIT`, `common/parser/Constants.ts`).
+const PAYLOAD_LIMIT: usize = 10_000_000;
 
 /// The OSC ids whose payload is collected: the ones keepdeck-vt handles. Any
 /// other OSC is read to its end and dropped, as xterm drops an OSC no handler
 /// is registered for.
 const COLLECTED_OSC: &[u32] = &[0, 1, 2, 4, 7, 8, 10, 11, 12, 52, 104, 110, 111, 112, 133];
+
+/// The DCS sequences whose data is collected: DECRQSS (`DCS $ q`), the one
+/// xterm registers. Any other DCS is read to its end and dropped.
+const COLLECTED_DCS: &[u32] = &[ident(b"$", b'q')];
+
+/// Whether the parser reads on after an action: the caller stops it right
+/// after the action's last byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flow {
+    Continue,
+    Stop,
+}
 
 /// What the parser asks of the screen.
 #[derive(Debug)]
@@ -39,8 +51,9 @@ pub(crate) enum Action<'a> {
     Csi { ident: u32, params: &'a Params },
     /// An ESC sequence: its intermediates, then its final.
     Esc { ident: u32 },
-    /// A DCS sequence ends.
-    DcsUnhook,
+    /// A DCS sequence ends; `Some` when it is a collected one, ended by ST
+    /// and stayed within the payload limit.
+    DcsUnhook(Option<Dcs<'a>>),
     /// An OSC sequence ends; `Some` when it is one of the collected ids, was
     /// not aborted and stayed within the payload limit.
     OscEnd(Option<Osc<'a>>),
@@ -50,6 +63,13 @@ pub(crate) enum Action<'a> {
 #[derive(Debug)]
 pub(crate) struct Osc<'a> {
     pub(crate) id: u32,
+    pub(crate) data: &'a str,
+}
+
+/// A complete DCS: its `ident` and its data.
+#[derive(Debug)]
+pub(crate) struct Dcs<'a> {
+    pub(crate) ident: u32,
     pub(crate) data: &'a str,
 }
 
@@ -71,6 +91,7 @@ pub(crate) struct Parser {
     params: Params,
     collect: u32,
     osc: OscCollector,
+    dcs: DcsCollector,
     /// The print run being read.
     print: Vec<char>,
 }
@@ -85,60 +106,81 @@ impl Parser {
             params,
             collect: 0,
             osc: OscCollector::default(),
+            dcs: DcsCollector::default(),
             print: Vec::new(),
         }
     }
 
-    /// Reads `bytes`, handing each action to `apply` in order.
-    pub(crate) fn advance(&mut self, bytes: &[u8], mut apply: impl FnMut(Action<'_>)) {
-        for &byte in bytes {
+    /// Reads `bytes`, handing each action to `apply` in order, until `apply`
+    /// stops it. Returns how many bytes it read: all of them, or those up to
+    /// the last byte of the action that stopped it.
+    pub(crate) fn advance(
+        &mut self,
+        bytes: &[u8],
+        mut apply: impl FnMut(Action<'_>) -> Flow,
+    ) -> usize {
+        for (at, &byte) in bytes.iter().enumerate() {
             if let Some(c) = self.utf8.push(byte) {
-                self.code_point(c, &mut apply);
+                if self.code_point(c, &mut apply) == Flow::Stop {
+                    return at + 1;
+                }
             }
         }
         self.end_runs(&mut apply);
+        bytes.len()
     }
 
-    fn end_runs(&mut self, apply: &mut impl FnMut(Action<'_>)) {
+    fn end_runs(&mut self, apply: &mut impl FnMut(Action<'_>) -> Flow) {
         if !self.print.is_empty() {
-            apply(Action::Print(&self.print));
+            // A print never stops the parser.
+            let _ = apply(Action::Print(&self.print));
             self.print.clear();
         }
     }
 
-    fn code_point(&mut self, c: char, apply: &mut impl FnMut(Action<'_>)) {
+    fn code_point(&mut self, c: char, apply: &mut impl FnMut(Action<'_>) -> Flow) -> Flow {
         let code = u32::from(c);
         // xterm's read-ahead: a print run takes everything from a space up but
         // DEL and the C1 controls.
         if !self.print.is_empty() {
             if code >= 0x20 && !(0x7F..0xA0).contains(&code) {
                 self.print.push(c);
-                return;
+                return Flow::Continue;
             }
             self.end_runs(apply);
         }
 
+        // CAN and SUB end a string without its handler; anything else ends
+        // it with success.
+        let success = code != 0x18 && code != 0x1A;
         let transition = table::transition(self.state, code);
         let mut next = transition & 0x0F;
+        let mut flow = Flow::Continue;
         match transition >> 4 {
             table::PRINT => self.print.push(c),
-            table::EXECUTE => apply(Action::Execute(c)),
-            table::CSI_DISPATCH => apply(Action::Csi {
-                ident: self.collect << 8 | code,
-                params: &self.params,
-            }),
+            table::EXECUTE => flow = apply(Action::Execute(c)),
+            table::CSI_DISPATCH => {
+                flow = apply(Action::Csi {
+                    ident: self.collect << 8 | code,
+                    params: &self.params,
+                });
+            }
             table::PARAM => match code {
                 0x3B => self.params.add_param(0),
                 0x3A => self.params.add_sub_param(-1),
                 _ => self.params.add_digit(code as i32 - 0x30),
             },
             table::COLLECT => self.collect = self.collect << 8 | code,
-            table::ESC_DISPATCH => apply(Action::Esc {
-                ident: self.collect << 8 | code,
-            }),
+            table::ESC_DISPATCH => {
+                flow = apply(Action::Esc {
+                    ident: self.collect << 8 | code,
+                });
+            }
             table::CLEAR => self.clear(),
+            table::DCS_HOOK => self.dcs.hook(self.collect << 8 | code),
+            table::DCS_PUT => self.dcs.put(c),
             table::DCS_UNHOOK => {
-                apply(Action::DcsUnhook);
+                flow = apply(Action::DcsUnhook(self.dcs.end(success)));
                 if code == 0x1B {
                     next |= table::ESCAPE;
                 }
@@ -147,7 +189,7 @@ impl Parser {
             table::OSC_START => self.osc.start(),
             table::OSC_PUT => self.osc.put(c),
             table::OSC_END => {
-                apply(Action::OscEnd(self.osc.end(code != 0x18 && code != 0x1A)));
+                flow = apply(Action::OscEnd(self.osc.end(success)));
                 if code == 0x1B {
                     next |= table::ESCAPE;
                 }
@@ -157,6 +199,7 @@ impl Parser {
             _ => {}
         }
         self.state = next;
+        flow
     }
 
     fn clear(&mut self) {
@@ -174,10 +217,7 @@ struct OscCollector {
     id: Option<u32>,
     /// Whether the payload is kept: the id is a collected one.
     collecting: bool,
-    data: String,
-    /// `data`'s length in UTF-16 units, as xterm measures its string.
-    units: usize,
-    over_limit: bool,
+    payload: Payload,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -194,9 +234,7 @@ impl OscCollector {
         self.phase = OscPhase::Id;
         self.id = None;
         self.collecting = false;
-        self.data.clear();
-        self.units = 0;
-        self.over_limit = false;
+        self.payload.clear();
     }
 
     fn put(&mut self, c: char) {
@@ -213,14 +251,7 @@ impl OscCollector {
                 }
                 _ => self.phase = OscPhase::Abort,
             },
-            OscPhase::Payload if self.collecting && !self.over_limit => {
-                self.data.push(c);
-                self.units += c.len_utf16();
-                if self.units > OSC_PAYLOAD_LIMIT {
-                    self.data = String::new();
-                    self.over_limit = true;
-                }
-            }
+            OscPhase::Payload if self.collecting => self.payload.push(c),
             _ => {}
         }
     }
@@ -234,13 +265,75 @@ impl OscCollector {
     fn end(&mut self, success: bool) -> Option<Osc<'_>> {
         let complete = match std::mem::take(&mut self.phase) {
             OscPhase::Id => self.collects(),
-            OscPhase::Payload => self.collecting && !self.over_limit,
+            OscPhase::Payload => self.collecting && !self.payload.over_limit,
             OscPhase::Start | OscPhase::Abort => false,
         };
         let id = self.id?;
         (complete && success).then_some(Osc {
             id,
-            data: &self.data,
+            data: &self.payload.data,
         })
+    }
+}
+
+/// xterm's `DcsParser` with a `DcsHandler` on each collected sequence.
+#[derive(Debug, Default)]
+struct DcsCollector {
+    /// The sequence's `ident` while it is a collected one.
+    ident: Option<u32>,
+    payload: Payload,
+}
+
+impl DcsCollector {
+    /// The DCS's final byte: the data that follows is collected when the
+    /// sequence is a collected one. A hook drops whatever an earlier DCS left
+    /// unended (one a C1 control broke off).
+    fn hook(&mut self, ident: u32) {
+        self.ident = COLLECTED_DCS.contains(&ident).then_some(ident);
+        self.payload.clear();
+    }
+
+    fn put(&mut self, c: char) {
+        if self.ident.is_some() {
+            self.payload.push(c);
+        }
+    }
+
+    /// The DCS, if it is to be applied.
+    fn end(&mut self, success: bool) -> Option<Dcs<'_>> {
+        let ident = self.ident.take()?;
+        (success && !self.payload.over_limit).then_some(Dcs {
+            ident,
+            data: &self.payload.data,
+        })
+    }
+}
+
+/// A string sequence's data, collected up to xterm's limit.
+#[derive(Debug, Default)]
+struct Payload {
+    data: String,
+    /// `data`'s length in UTF-16 units, as xterm measures its string.
+    units: usize,
+    over_limit: bool,
+}
+
+impl Payload {
+    fn clear(&mut self) {
+        self.data.clear();
+        self.units = 0;
+        self.over_limit = false;
+    }
+
+    fn push(&mut self, c: char) {
+        if self.over_limit {
+            return;
+        }
+        self.data.push(c);
+        self.units += c.len_utf16();
+        if self.units > PAYLOAD_LIMIT {
+            self.data = String::new();
+            self.over_limit = true;
+        }
     }
 }

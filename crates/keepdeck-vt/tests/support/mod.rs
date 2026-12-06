@@ -3,13 +3,26 @@
 
 use keepdeck_vt::{Cell, Palette, Setup, VtEmulator};
 
-/// The palette the tests give: every colour black, which no test reads.
+/// The palette the tests give: computed sentinels, each colour its own, so a
+/// colour read back names the slot it came from.
 pub const PALETTE: Palette = Palette {
-    foreground: [0; 3],
-    background: [0; 3],
-    cursor: [0; 3],
-    ansi: [[0; 3]; 16],
+    foreground: [1, 2, 3],
+    background: [4, 5, 6],
+    cursor: [7, 8, 9],
+    ansi: ansi(),
 };
+
+/// ANSI colour `i` is `[16 + i, 32 + i, 48 + i]`.
+const fn ansi() -> [[u8; 3]; 16] {
+    let mut ansi = [[0; 3]; 16];
+    let mut i = 0;
+    while i < 16 {
+        let n = i as u8;
+        ansi[i] = [16 + n, 32 + n, 48 + n];
+        i += 1;
+    }
+    ansi
+}
 
 /// An emulator of `cols` × `rows` with `scrollback` lines of history, LNM
 /// off (a line feed keeps the column) unless a test turns it on.

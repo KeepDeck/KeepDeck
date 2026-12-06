@@ -1,4 +1,4 @@
-use super::{ident, Action, Parser, OSC_PAYLOAD_LIMIT};
+use super::{ident, Action, Flow, Parser, PAYLOAD_LIMIT};
 
 /// An action, owned, for comparing.
 #[derive(Debug, PartialEq)]
@@ -7,7 +7,7 @@ enum Seen {
     Execute(char),
     Csi(u32, Vec<i32>, Vec<Vec<i32>>),
     Esc(u32),
-    DcsEnd,
+    DcsEnd(Option<(u32, String)>),
     Osc(Option<(u32, String)>),
 }
 
@@ -15,7 +15,7 @@ fn parse_chunks(chunks: &[&[u8]]) -> Vec<Seen> {
     let mut parser = Parser::new();
     let mut seen = Vec::new();
     for chunk in chunks {
-        parser.advance(chunk, |action| {
+        let _ = parser.advance(chunk, |action| {
             seen.push(match action {
                 Action::Print(chars) => Seen::Print(chars.iter().collect()),
                 Action::Execute(c) => Seen::Execute(c),
@@ -25,9 +25,12 @@ fn parse_chunks(chunks: &[&[u8]]) -> Vec<Seen> {
                     (0..params.len()).map(|i| params.sub(i).to_vec()).collect(),
                 ),
                 Action::Esc { ident } => Seen::Esc(ident),
-                Action::DcsUnhook => Seen::DcsEnd,
+                Action::DcsUnhook(dcs) => {
+                    Seen::DcsEnd(dcs.map(|dcs| (dcs.ident, dcs.data.to_string())))
+                }
                 Action::OscEnd(osc) => Seen::Osc(osc.map(|osc| (osc.id, osc.data.to_string()))),
             });
+            Flow::Continue
         });
     }
     seen
@@ -190,11 +193,11 @@ fn osc_cancelled_is_not_applied() {
 #[test]
 fn osc_over_the_limit_is_dropped_whole() {
     let mut bytes = b"\x1b]0;".to_vec();
-    bytes.extend(std::iter::repeat_n(b'x', OSC_PAYLOAD_LIMIT));
+    bytes.extend(std::iter::repeat_n(b'x', PAYLOAD_LIMIT));
     bytes.push(0x07);
     assert_eq!(
         parse(&bytes),
-        [Seen::Osc(Some((0, "x".repeat(OSC_PAYLOAD_LIMIT))))]
+        [Seen::Osc(Some((0, "x".repeat(PAYLOAD_LIMIT))))]
     );
     bytes.insert(4, b'x');
     assert_eq!(parse(&bytes), [Seen::Osc(None)]);
@@ -203,8 +206,8 @@ fn osc_over_the_limit_is_dropped_whole() {
 #[test]
 fn dcs_body_is_eaten_and_st_returns_to_ground() {
     assert_eq!(
-        parse(b"\x1bP1$qm\x1b\\x"),
-        [Seen::DcsEnd, Seen::Esc(ST), print("x")]
+        parse(b"\x1bP1+qm\x1b\\x"),
+        [Seen::DcsEnd(None), Seen::Esc(ST), print("x")]
     );
 }
 
@@ -219,7 +222,7 @@ fn sos_pm_apc_bodies_are_eaten_and_st_returns_to_ground() {
 fn string_states_recover_on_8bit_st() {
     assert_eq!(
         parse("\x1bPq#0\u{9c}x".as_bytes()),
-        [Seen::DcsEnd, print("x")]
+        [Seen::DcsEnd(None), print("x")]
     );
     assert_eq!(parse("\x1b_ab\u{9c}x".as_bytes()), [print("x")]);
 }
@@ -227,4 +230,59 @@ fn string_states_recover_on_8bit_st() {
 #[test]
 fn raw_8bit_st_is_not_a_terminator() {
     assert_eq!(parse(b"\x1b_ab\x9cx\x1b\\y"), [Seen::Esc(ST), print("y")]);
+}
+
+const DECRQSS: u32 = ident(b"$", b'q');
+
+#[test]
+fn decrqss_data_is_collected_to_its_st() {
+    assert_eq!(
+        parse(b"\x1bP$q\"q\x1b\\"),
+        [
+            Seen::DcsEnd(Some((DECRQSS, "\"q".to_string()))),
+            Seen::Esc(ST)
+        ]
+    );
+    assert_eq!(
+        parse("\x1bP$q m\u{9c}".as_bytes()),
+        [Seen::DcsEnd(Some((DECRQSS, " m".to_string())))]
+    );
+}
+
+#[test]
+fn decrqss_cancelled_or_broken_off_is_not_applied() {
+    assert_eq!(parse(b"\x1bP$qm\x18x"), [Seen::DcsEnd(None), print("x")]);
+    // A C1 control leaves the string without its end; the next DCS starts
+    // afresh.
+    assert_eq!(
+        parse("\x1bP$qm\u{85}\x1bP$qr\x1b\\".as_bytes()),
+        [
+            Seen::Execute('\u{85}'),
+            Seen::DcsEnd(Some((DECRQSS, "r".to_string()))),
+            Seen::Esc(ST)
+        ]
+    );
+}
+
+#[test]
+fn dcs_over_the_limit_is_dropped_whole() {
+    let mut bytes = b"\x1bP$q".to_vec();
+    bytes.extend(std::iter::repeat_n(b'x', PAYLOAD_LIMIT + 1));
+    bytes.extend_from_slice(b"\x1b\\");
+    assert_eq!(parse(&bytes), [Seen::DcsEnd(None), Seen::Esc(ST)]);
+}
+
+#[test]
+fn a_stop_ends_the_read_after_the_action() {
+    let mut parser = Parser::new();
+    let mut seen = 0;
+    let bytes = b"ab\x1b[mcd\x1b[me";
+    let read = parser.advance(bytes, |action| {
+        if matches!(action, Action::Csi { .. }) {
+            seen += 1;
+            return Flow::Stop;
+        }
+        Flow::Continue
+    });
+    assert_eq!((read, seen), (5, 1));
 }

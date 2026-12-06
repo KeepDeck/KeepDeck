@@ -546,6 +546,49 @@ fn the_frame_background_is_the_theme_s() {
 }
 
 #[test]
+fn osc_11_colours_frame_background() {
+    let f = frame(
+        &screen(4, 2, b"\x1b]11;#102030\x07x"),
+        Viewport::Bottom,
+        &[],
+    );
+    let set = rgba(0x10, 0x20, 0x30, 255);
+    assert_eq!(f.background, set);
+    assert_eq!(
+        cell(&f, 0, 0).bg,
+        set,
+        "a default background is the set one"
+    );
+}
+
+#[test]
+fn osc_4_colours_indexed_cells() {
+    let f = frame(
+        &screen(
+            4,
+            2,
+            b"\x1b]4;1;rgb:ff/80/00;200;#010203\x07\x1b[31ma\x1b[38;5;200mb",
+        ),
+        Viewport::Bottom,
+        &[],
+    );
+    assert_eq!(cell(&f, 0, 0).fg, rgba(0xff, 0x80, 0x00, 255));
+    assert_eq!(cell(&f, 0, 1).fg, rgba(0x01, 0x02, 0x03, 255));
+}
+
+#[test]
+fn osc_12_colours_cursor() {
+    let f = frame(
+        &screen(4, 2, b"ab\x1b[D\x1b]12;#405060\x07"),
+        Viewport::Bottom,
+        &[],
+    );
+    let set = rgba(0x40, 0x50, 0x60, 255);
+    assert_eq!(f.cursor.map(|cursor| cursor.color), Some(set));
+    assert_eq!(cell(&f, 0, 1).bg, set, "the cell under a block cursor too");
+}
+
+#[test]
 fn a_redraw_of_the_same_screen_builds_an_equal_frame() {
     // A beam cursor leaves its cell's colours, so moving it changes no row.
     let mut em = screen(4, 2, b"\x1b[5 qhi");

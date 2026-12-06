@@ -3,6 +3,7 @@
 //! xterm's `InputHandler` does (`apply`).
 
 mod apply;
+mod osc;
 
 #[cfg(test)]
 mod tests;
@@ -10,7 +11,7 @@ mod tests;
 use crate::buffers::Buffers;
 use crate::charset::Charsets;
 use crate::modes::ScreenModes;
-use crate::parser::Parser;
+use crate::parser::{Flow, Parser};
 use crate::pen::Pen;
 use crate::{Changes, Colors, CursorShape, CursorState, Modes, Palette, RenderView};
 
@@ -58,6 +59,8 @@ struct State {
     responses: Vec<u8>,
     /// Treat every held line as changed at the next take.
     all_changed: bool,
+    /// The base colours, which a restore (OSC 104, 110–112) goes back to.
+    palette: Palette,
     colors: Colors,
     /// The cluster REP repeats, copied out of its cell.
     repeat: Vec<char>,
@@ -92,6 +95,7 @@ impl VtEmulator {
                 join: 0,
                 responses: Vec::new(),
                 all_changed: false,
+                palette: setup.palette,
                 colors: Colors::new(&setup.palette),
                 repeat: Vec::new(),
             },
@@ -102,8 +106,10 @@ impl VtEmulator {
     #[must_use]
     pub fn process(&mut self, bytes: &[u8]) -> usize {
         let state = &mut self.state;
-        self.parser.advance(bytes, |action| state.apply(action));
-        bytes.len()
+        self.parser.advance(bytes, |action| {
+            state.apply(action);
+            Flow::Continue
+        })
     }
 
     /// Resizes the screen, clamped to at least 2×1. A request for the current

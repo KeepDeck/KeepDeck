@@ -107,6 +107,29 @@ fn alt_switch_reports_all() {
 }
 
 #[test]
+fn colour_change_reports_all() {
+    let mut em = screen(4, 2, 10, b"");
+    for bytes in [
+        &b"\x1b]4;1;#123456\x07"[..],
+        b"\x1b]10;#123\x07",
+        b"\x1b]11;rgb:1/2/3\x07",
+        b"\x1b]12;#123\x07",
+        b"\x1b]104\x07",
+        b"\x1b]104;1\x07",
+        b"\x1b]110\x07",
+        b"\x1b]111\x07",
+        b"\x1b]112\x07",
+    ] {
+        assert!(changed_by(&mut em, bytes).0, "{bytes:?}");
+    }
+    assert!(
+        !changed_by(&mut em, b"\x1b]11;?\x07").0,
+        "a report changes nothing"
+    );
+    assert!(!changed_by(&mut em, b"\x1b]11;bad\x07").0, "nor a bad spec");
+}
+
+#[test]
 fn ed3_is_not_all() {
     let mut em = screen(4, 2, 10, b"a\r\nb\r\nc");
     assert_eq!(changed_by(&mut em, b"\x1b[3J"), (false, vec![]));

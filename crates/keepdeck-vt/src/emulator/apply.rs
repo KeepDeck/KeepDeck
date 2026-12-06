@@ -6,7 +6,7 @@
 use super::State;
 use crate::charset::Charset;
 use crate::modes::ScreenModes;
-use crate::parser::{ident, Action, Params};
+use crate::parser::{ident, Action, Dcs, Params};
 use crate::pen::{Pen, SavedCursor};
 use crate::screen::{Print, Screen};
 use crate::{CursorShape, MouseEncoding, MouseTracking};
@@ -53,6 +53,7 @@ const HPA: u32 = ident(b"", b'`');
 const HPR: u32 = ident(b"", b'a');
 const REP: u32 = ident(b"", b'b');
 const DA1: u32 = ident(b"", b'c');
+const DA2: u32 = ident(b">", b'c');
 const VPA: u32 = ident(b"", b'd');
 const VPR: u32 = ident(b"", b'e');
 const HVP: u32 = ident(b"", b'f');
@@ -63,10 +64,12 @@ const RM: u32 = ident(b"", b'l');
 const DECRST: u32 = ident(b"?", b'l');
 const SGR: u32 = ident(b"", b'm');
 const DSR: u32 = ident(b"", b'n');
+const DECDSR: u32 = ident(b"?", b'n');
 const DECSTR: u32 = ident(b"!", b'p');
 const DECSCUSR: u32 = ident(b" ", b'q');
 const DECSTBM: u32 = ident(b"", b'r');
 const SCOSC: u32 = ident(b"", b's');
+const XTWINOPS: u32 = ident(b"", b't');
 const SCORC: u32 = ident(b"", b'u');
 const DECIC: u32 = ident(b"'", b'}');
 const DECDC: u32 = ident(b"'", b'~');
@@ -93,6 +96,9 @@ const DEFAULT_CHARSET_AT: u32 = ident(b"%", b'@');
 const DEFAULT_CHARSET_G: u32 = ident(b"%", b'G');
 const DECALN: u32 = ident(b"#", b'8');
 
+// The DCS sequence xterm registers (`InputHandler.ts:382`).
+const DECRQSS: u32 = ident(b"$", b'q');
+
 /// The G set each designating intermediate selects (xterm's `GLEVEL`); `/`
 /// designates nothing.
 const DESIGNATORS: &[(u8, Option<usize>)] = &[
@@ -105,15 +111,12 @@ const DESIGNATORS: &[(u8, Option<usize>)] = &[
     (b'/', None),
 ];
 
-/// The OSC that sets a hyperlink.
-const OSC_HYPERLINK: u32 = 8;
-
 /// A count parameter: 0 or missing is 1 (`params[0] || 1`).
 fn count(param: i32) -> i64 {
     i64::from(param.max(1))
 }
 
-/// A DECRQM answer: 1 set, 2 reset.
+/// A DECRQM answer (DECRPM): 1 set, 2 reset.
 fn set_or_reset(on: bool) -> u8 {
     if on {
         1
@@ -121,6 +124,10 @@ fn set_or_reset(on: bool) -> u8 {
         2
     }
 }
+
+/// DECRPM's "permanently set" and "permanently reset".
+const PERMANENTLY_SET: u8 = 3;
+const PERMANENTLY_RESET: u8 = 4;
 
 impl State {
     pub(super) fn apply(&mut self, action: Action<'_>) {
@@ -138,12 +145,15 @@ impl State {
                 self.join = 0;
                 self.esc(ident);
             }
-            Action::DcsUnhook => self.join = 0,
+            Action::DcsUnhook(dcs) => {
+                if let Some(dcs) = dcs {
+                    self.dcs(dcs);
+                }
+                self.join = 0;
+            }
             Action::OscEnd(osc) => {
                 if let Some(osc) = osc {
-                    if osc.id == OSC_HYPERLINK {
-                        self.pen.hyperlink(osc.data);
-                    }
+                    self.osc(osc);
                 }
                 self.join = 0;
             }
@@ -284,17 +294,19 @@ impl State {
                 }
             }
             SGR => self.pen.sgr(params),
-            DSR => self.device_status(p0),
-            DA1 => {
-                if params.len() <= 1 && p0 == 0 {
-                    self.responses.extend_from_slice(b"\x1b[?6c");
-                }
-            }
+            DSR => self.device_status(p0, ""),
+            DECDSR if p0 == 6 => self.device_status(p0, "?"),
+            // xterm's `termName` is "xterm": DA1 and DA2 answer as xterm.
+            DA1 if p0 == 0 => self.responses.extend_from_slice(b"\x1b[?1;2c"),
+            DA2 if p0 == 0 => self.responses.extend_from_slice(b"\x1b[>0;276;0c"),
+            // Every window operation is off (xterm's `windowOptions` is
+            // empty): consumed, with no answer.
+            XTWINOPS => {}
             DECRQM_ANSI => {
                 let state = match p0 {
-                    2 => 4,
+                    2 => PERMANENTLY_RESET,
                     4 => set_or_reset(self.screen_modes.insert),
-                    12 => 3,
+                    12 => PERMANENTLY_SET,
                     20 => set_or_reset(self.new_line_mode),
                     _ => 0,
                 };
@@ -440,32 +452,76 @@ impl State {
         }
     }
 
-    /// DECRQM's answer for a DEC private mode: 0 for one not reported.
+    /// DECRQM's answer for a DEC private mode (`requestMode`): 0 for one
+    /// xterm 5.5 does not know, 2026 included.
     fn private_mode_state(&self, mode: i32) -> u8 {
+        let mouse = self.modes.mouse;
         let on = match mode {
             1 => self.modes.cursor_keys_app,
             6 => self.screen_modes.origin,
             7 => self.screen_modes.wraparound,
+            8 => return PERMANENTLY_SET,
+            9 => mouse.tracking == MouseTracking::X10,
+            12 => self.cursor.blink,
             25 => !self.cursor.hidden,
+            45 => self.screen_modes.reverse_wraparound,
+            66 => self.screen_modes.application_keypad,
+            67 | 1005 | 1015 => return PERMANENTLY_RESET,
+            1000 => mouse.tracking == MouseTracking::Normal,
+            1002 => mouse.tracking == MouseTracking::ButtonEvent,
+            1003 => mouse.tracking == MouseTracking::AnyEvent,
             1004 => self.modes.focus_reporting,
+            1006 => mouse.encoding == MouseEncoding::Sgr,
+            1016 => mouse.encoding == MouseEncoding::SgrPixels,
+            // xterm always answers "set" here.
+            1048 => true,
+            47 | 1047 | 1049 => self.buffers.alt_active(),
             2004 => self.modes.bracketed_paste,
-            2026 => self.modes.synchronized_output,
+            // 3 (DECCOLM) is behind the `windowOptions` gate, which is off.
             _ => return 0,
         };
         set_or_reset(on)
     }
 
-    /// DSR: 5 the status, 6 the cursor position.
-    fn device_status(&mut self, request: i32) {
+    /// DSR and DECXCPR (`prefix` "?"): 5 the status, 6 the cursor position
+    /// in the buffer's own coordinates (DECOM does not count), `x` past the
+    /// last column while a wrap is pending.
+    fn device_status(&mut self, request: i32, prefix: &str) {
         match request {
             5 => self.responses.extend_from_slice(b"\x1b[0n"),
             6 => {
                 let screen = self.buffers.active();
-                let reply = format!("\x1b[{};{}R", screen.y + 1, screen.x + 1);
+                let reply = format!("\x1b[{prefix}{};{}R", screen.y + 1, screen.x + 1);
                 self.responses.extend_from_slice(reply.as_bytes());
             }
             _ => {}
         }
+    }
+
+    /// A DCS sequence's end: DECRQSS (`requestStatusString`) answers what a
+    /// setting is, framed `ESC P … ESC \`.
+    fn dcs(&mut self, dcs: Dcs<'_>) {
+        if dcs.ident != DECRQSS {
+            return;
+        }
+        let screen = self.buffers.active();
+        let status = match dcs.data {
+            "\"q" => format!("1$r{}\"q", u8::from(self.pen.words.flags.protected())),
+            "\"p" => "1$r61;1\"p".to_string(),
+            "r" => format!("1$r{};{}r", screen.top + 1, screen.bottom + 1),
+            "m" => "1$r0m".to_string(),
+            " q" => {
+                let shape = match self.cursor.shape {
+                    CursorShape::Block => 2,
+                    CursorShape::Underline => 4,
+                    CursorShape::Bar => 6,
+                };
+                format!("1$r{} q", shape - u8::from(self.cursor.blink))
+            }
+            _ => "0$r".to_string(),
+        };
+        let reply = format!("\x1bP{status}\x1b\\");
+        self.responses.extend_from_slice(reply.as_bytes());
     }
 
     /// REP: the last printed cluster again, `times` times, as it stands in

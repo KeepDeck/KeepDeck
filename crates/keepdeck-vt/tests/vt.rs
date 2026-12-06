@@ -11,6 +11,7 @@ mod lnm;
 mod mouse_protocol;
 mod pure;
 mod reflow;
+mod replies;
 mod resize;
 mod scrollback;
 mod sgr;
