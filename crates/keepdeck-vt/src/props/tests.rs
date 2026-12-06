@@ -381,16 +381,19 @@ proptest! {
         let mut em = fed(setup_of(cols, rows, limit), &stream)?;
         prop_assert!(!em.modes().alt_screen);
         let before = logical_lines(&em, true);
+        let first = em.view().first();
         em.resize(width, rows);
         // xterm moves the cursor up for every row a widening removes, below
         // it too: the lines after the reflow are read whole.
         let after = logical_lines(&em, false);
-        let kept = (0..=before.len()).find(|&dropped| {
+        // Only rows the history limit drops lose lines, or the top line's
+        // start.
+        let evicted = em.view().first() > first;
+        let kept = (0..=if evicted { before.len() } else { 0 }).find(|&dropped| {
             let old = &before[dropped..];
+            let top = |line: &Vec<Cell>| if evicted { line.ends_with(&after[0]) } else { *line == after[0] };
             old.is_empty()
-                || (after.len() >= old.len()
-                    && old[0].ends_with(&after[0])
-                    && old[1..] == after[1..old.len()])
+                || (after.len() >= old.len() && top(&old[0]) && old[1..] == after[1..old.len()])
         });
         prop_assert!(
             kept.is_some(),
@@ -423,8 +426,9 @@ const TOKENS: &[&str] = &[
 
 /// The shown buffer's logical lines, each its rows' cells joined: without
 /// the empty cells a wide cluster left when it wrapped (one for two columns,
-/// up to its span less one for a wider one), and without trailing empty
-/// cells. With `above_cursor`, only the lines wholly above the cursor's.
+/// up to its span less one for a wider one), as `compared`, and without
+/// trailing empty cells. With `above_cursor`, only the lines wholly above
+/// the cursor's.
 fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
     let view = em.view();
     let mut start = view.held();
@@ -461,6 +465,7 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         }
     }
     for line in &mut lines {
+        *line = compared(line);
         while line
             .last()
             .is_some_and(|cell| !cell.has_content() && !cell.is_spacer())
@@ -469,6 +474,42 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         }
     }
     lines
+}
+
+/// `line` as P9 compares it: without the blank cells that pad a cluster
+/// wider than two, and without the empty cells right before a wide head.
+/// - A padding cell is blank, not content: a character printed over it
+///   (after a BS, a CUB) stands where Ink's grid has the padding, and a
+///   reflow may put the padding back before it.
+/// - An empty cell at a row's end before a wrapped wide head is taken for
+///   the one the head left when it wrapped (xterm's
+///   `getWrappedLineTrimmedLength`), even when it was never one: a
+///   narrowing that puts an empty run there loses a cell of it.
+fn compared(line: &[Cell]) -> Vec<Cell> {
+    let mut kept: Vec<Cell> = Vec::with_capacity(line.len());
+    let mut padding = 0;
+    for cell in line {
+        let empty = !cell.has_content() && !cell.is_spacer();
+        if padding > 0 && empty {
+            padding -= 1;
+            continue;
+        }
+        padding = if cell.is_wide() {
+            while kept
+                .last()
+                .is_some_and(|last| !last.has_content() && !last.is_spacer())
+            {
+                kept.pop();
+            }
+            span_of(cell) - 2
+        } else if cell.is_spacer() {
+            padding
+        } else {
+            0
+        };
+        kept.push(cell.clone());
+    }
+    kept
 }
 
 /// The columns a wide head's cluster takes, as Ink counts it.
