@@ -20,13 +20,6 @@ fn emulator(bytes: &[u8]) -> VtEmulator {
 }
 
 #[test]
-fn process_consumes_every_byte() {
-    let mut em = emulator(b"");
-    let bytes = b"ab\x1b[?2026hcd\x1b[?2026l";
-    assert_eq!(em.process(bytes), bytes.len());
-}
-
-#[test]
 fn join_state_survives_process_calls_and_resets_after_a_csi() {
     let mut em = emulator(b"e");
     assert_eq!(em.state.join, 1);

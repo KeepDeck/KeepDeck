@@ -10,7 +10,10 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
 ## What it offers
 
 - `VtEmulator` — made from a `Setup` (size, scrollback, base palette, LNM,
-  cursor blink). `process` the program's bytes, `resize` the screen, `view`
+  cursor blink). `process` the program's bytes (it stops right after a
+  sequence that closes a synchronized update, DEC 2026, and is called again
+  with the rest; `end_synchronized_update` closes one the program left
+  open), `resize` the screen, `view`
   the rows (scrollback first, then the screen) with the first one's line
   number, the cursor and the colours; `modes` to encode input and draw by
   (mouse protocol, bracketed paste, application cursor keys, focus reporting,

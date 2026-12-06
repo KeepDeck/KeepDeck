@@ -44,9 +44,14 @@ pub fn screen(cols: usize, rows: usize, scrollback: usize, bytes: &[u8]) -> VtEm
     em
 }
 
-/// Feeds `bytes`; every byte is consumed.
-pub fn feed(em: &mut VtEmulator, bytes: &[u8]) {
-    assert_eq!(em.process(bytes), bytes.len());
+/// Feeds `bytes` whole, calling again after each synchronized update that
+/// closes.
+pub fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let taken = em.process(bytes);
+        assert!(taken > 0, "process reads at least one byte");
+        bytes = &bytes[taken..];
+    }
 }
 
 /// A cell as text: its cluster, or a space when it is empty.

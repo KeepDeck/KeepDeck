@@ -18,5 +18,6 @@ mod resize;
 mod scrollback;
 mod sgr;
 mod support;
+mod sync_output;
 mod tabs;
 mod unicode;

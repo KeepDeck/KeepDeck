@@ -11,7 +11,7 @@ mod tests;
 use crate::buffers::Buffers;
 use crate::charset::Charsets;
 use crate::modes::ScreenModes;
-use crate::parser::{Flow, Parser};
+use crate::parser::Parser;
 use crate::pen::Pen;
 use crate::{Changes, Colors, CursorShape, CursorState, Fact, Modes, Palette, RenderView};
 
@@ -108,14 +108,20 @@ impl VtEmulator {
         }
     }
 
-    /// Reads the program's bytes. Returns how many it consumed: all of them.
+    /// Reads the program's bytes and returns how many it consumed: all of
+    /// them, unless a sequence closes an open synchronized update (`?2026l`,
+    /// DECSTR or RIS). The read stops right after that sequence, so the
+    /// caller can show the update whole; it calls again with the rest.
     #[must_use]
     pub fn process(&mut self, bytes: &[u8]) -> usize {
         let state = &mut self.state;
-        self.parser.advance(bytes, |action| {
-            state.apply(action);
-            Flow::Continue
-        })
+        self.parser.advance(bytes, |action| state.apply(action))
+    }
+
+    /// Closes an open synchronized update, as the caller does when the
+    /// program keeps one open too long. Nothing when none is open.
+    pub fn end_synchronized_update(&mut self) {
+        self.state.modes.synchronized_output = false;
     }
 
     /// Resizes the screen, clamped to at least 2×1. A request for the current

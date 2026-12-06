@@ -126,3 +126,7 @@ reports, and the encoders of what the user does:
   on; each `?1004h` reports the focus as it stands, as the browser terminal
   does. `tests/mouse_protocol.rs` became `tests/modes.rs`, with every mode
   the caller reads.
+- Synchronized output (DEC 2026) is real: `process` stops right after the
+  sequence that closes an open update (`?2026l`, DECSTR or RIS) and returns
+  the bytes it read, and `end_synchronized_update` closes an update from
+  the caller.

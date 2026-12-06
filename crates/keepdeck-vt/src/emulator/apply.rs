@@ -6,7 +6,7 @@
 use super::State;
 use crate::charset::Charset;
 use crate::modes::ScreenModes;
-use crate::parser::{ident, Action, Dcs, Params};
+use crate::parser::{ident, Action, Dcs, Flow, Params};
 use crate::pen::{Pen, SavedCursor};
 use crate::screen::{Print, Screen};
 use crate::{CursorShape, MouseEncoding, MouseTracking};
@@ -130,7 +130,11 @@ const PERMANENTLY_SET: u8 = 3;
 const PERMANENTLY_RESET: u8 = 4;
 
 impl State {
-    pub(super) fn apply(&mut self, action: Action<'_>) {
+    /// Applies one parser action. Stops the read right after an action that
+    /// closes an open synchronized update (`?2026l`, DECSTR or RIS), so the
+    /// caller sees the update whole before the bytes after it.
+    pub(super) fn apply(&mut self, action: Action<'_>) -> Flow {
+        let open = self.modes.synchronized_output;
         match action {
             Action::Print(chars) => self.print(chars),
             Action::Execute(c) => {
@@ -157,6 +161,11 @@ impl State {
                 }
                 self.join = 0;
             }
+        }
+        if open && !self.modes.synchronized_output {
+            Flow::Stop
+        } else {
+            Flow::Continue
         }
     }
 
