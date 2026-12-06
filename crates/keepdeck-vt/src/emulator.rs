@@ -1,385 +1,165 @@
-//! `VtEmulator` wires the parser to the grid.
-//!
-//! Owns a `Parser`, a `Grid`, the running window title and working
-//! directory, and an output response buffer for replies the host must write
-//! back to the PTY (DA, DSR).
+//! The emulator: bytes in, the screen, the modes, the replies and the changed
+//! lines out. It reads the bytes as xterm 5.5 does and applies each action as
+//! xterm's `InputHandler` does (`apply`).
 
-use crate::grid::{
-    CursorStyle, Grid, MouseEncoding, MouseProtocol, MouseTracking, PromptMarker, Row,
-};
-use crate::parser::{Action, EraseMode, Parser, PromptKind, SgrAction};
-use crate::{CellFlags, LineNo, TermColor};
+mod apply;
 
-/// Cursor state surfaced to the renderer.
-#[derive(Debug, Clone, Copy)]
-pub struct CursorState {
-    pub row: usize,
-    pub col: usize,
-    pub visible: bool,
-    pub style: CursorStyle,
+#[cfg(test)]
+mod tests;
+
+use crate::buffers::Buffers;
+use crate::charset::Charsets;
+use crate::modes::ScreenModes;
+use crate::parser::Parser;
+use crate::pen::Pen;
+use crate::{Changes, Colors, CursorShape, CursorState, Modes, Palette, RenderView};
+
+/// What the emulator starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setup {
+    /// Clamped to at least 2.
+    pub cols: usize,
+    /// Clamped to at least 1.
+    pub rows: usize,
+    /// How many lines of history the main screen keeps.
+    pub scrollback: usize,
+    /// The base colours.
+    pub palette: Palette,
+    /// LNM's start value: a line feed also returns to column 0 (xterm's
+    /// `convertEol`).
+    pub new_line_mode: bool,
+    /// Whether the cursor starts blinking (xterm's `cursorBlink`).
+    pub cursor_blink: bool,
 }
 
-/// Zero-copy borrowed view of the buffer for the per-frame render path —
-/// the Warp model (the renderer borrows the grid; it never clones it each
-/// frame). Carries only what the renderer + selection + hit-testing read:
-/// the rows slice, the visible-row count, the first row's line number and the
-/// cursor. Produced cheaply by [`VtEmulator::view`] (no allocation) and
-/// consumed within the frame.
-///
-/// `rows` is the **entire** buffer (scrollback first, then visible); the
-/// renderer windows it to the on-screen rows itself.
-#[derive(Debug, Clone, Copy)]
-pub struct RenderView<'a> {
-    pub rows: &'a [Row],
-    pub visible_rows: usize,
-    /// The number of `rows[0]`: the lines evicted off the top before it.
-    /// Row `i` is line `first + i`.
-    pub first: LineNo,
-    pub cursor: CursorState,
-}
-
-impl<'a> RenderView<'a> {
-    /// Index of the first visible row inside `rows`.
-    pub fn visible_start(&self) -> usize {
-        crate::grid::visible_start(self.rows.len(), self.visible_rows)
-    }
-}
+/// The smallest screen: xterm's `MINIMUM_COLS` and `MINIMUM_ROWS`.
+const MIN_COLS: usize = 2;
+const MIN_ROWS: usize = 1;
 
 pub struct VtEmulator {
     parser: Parser,
-    grid: Grid,
-    title: String,
-    cwd: Option<String>,
-    response_buf: Vec<u8>,
-    /// Scratch buffer for the actions a single `process` call produces.
-    /// Lives on the struct (not the stack) so it is reused across PTY reads
-    /// instead of heap-allocating a fresh Vec every chunk. The parser streams
-    /// actions through a closure; collecting into a borrowed buffer sidesteps
-    /// the `&mut parser` / `&mut self` split-borrow without per-read alloc.
-    action_buf: Vec<Action>,
+    state: State,
+}
+
+/// Everything the parser's actions change, apart from the parser so the two
+/// borrow separately.
+struct State {
+    buffers: Buffers,
+    pen: Pen,
+    charsets: Charsets,
+    modes: Modes,
+    screen_modes: ScreenModes,
+    /// LNM: survives RIS and DECSTR, as xterm's option does.
+    new_line_mode: bool,
+    cursor: Cursor,
+    /// The span of the last printed cluster, or 0 when nothing may join it
+    /// (xterm's `precedingJoinState`).
+    join: usize,
+    responses: Vec<u8>,
+    /// Treat every held line as changed at the next take.
+    all_changed: bool,
+    colors: Colors,
+    /// The cluster REP repeats, copied out of its cell.
+    repeat: Vec<char>,
+}
+
+/// How the cursor is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cursor {
+    shape: CursorShape,
+    blink: bool,
+    hidden: bool,
 }
 
 impl VtEmulator {
-    pub fn new(cols: usize, rows: usize, max_scrollback: usize) -> Self {
+    pub fn new(setup: Setup) -> Self {
+        let cols = setup.cols.max(MIN_COLS);
+        let rows = setup.rows.max(MIN_ROWS);
         Self {
             parser: Parser::new(),
-            grid: Grid::new(cols, rows, max_scrollback),
-            title: String::new(),
-            cwd: None,
-            response_buf: Vec::new(),
-            action_buf: Vec::new(),
+            state: State {
+                buffers: Buffers::new(cols, rows, setup.scrollback),
+                pen: Pen::default(),
+                charsets: Charsets::default(),
+                modes: Modes::default(),
+                screen_modes: ScreenModes::default(),
+                new_line_mode: setup.new_line_mode,
+                cursor: Cursor {
+                    shape: CursorShape::Block,
+                    blink: setup.cursor_blink,
+                    hidden: false,
+                },
+                join: 0,
+                responses: Vec::new(),
+                all_changed: false,
+                colors: Colors::new(&setup.palette),
+                repeat: Vec::new(),
+            },
         }
     }
 
-    /// Current cursor state, as `view()` surfaces it.
-    fn cursor_state(&self) -> CursorState {
-        CursorState {
-            row: self.grid.cursor_row,
-            col: self.grid.cursor_col,
-            visible: self.grid.cursor_visible,
-            style: self.grid.cursor_style,
-        }
+    /// Reads the program's bytes. Returns how many it consumed: all of them.
+    #[must_use]
+    pub fn process(&mut self, bytes: &[u8]) -> usize {
+        let state = &mut self.state;
+        self.parser.advance(bytes, |action| state.apply(action));
+        bytes.len()
     }
 
-    fn apply_action(&mut self, action: Action) {
-        match action {
-            // Printable / C0
-            Action::Print(c) => self.grid.print(c),
-            Action::Bell => { /* visual bell hook would go here */ }
-            Action::Backspace => self.grid.cursor_back(1),
-            Action::Tab => self.grid.next_tab(1),
-            Action::LineFeed | Action::LineFeedAlt => self.grid.linefeed(),
-            Action::CarriageReturn => self.grid.carriage_return(),
-            Action::AbortSequence => { /* sequence already cleared by parser */ }
-
-            // Cursor moves
-            Action::CursorUp(n) => self.grid.cursor_up(n as usize),
-            Action::CursorDown(n) => self.grid.cursor_down(n as usize),
-            Action::CursorForward(n) => self.grid.cursor_forward(n as usize),
-            Action::CursorBack(n) => self.grid.cursor_back(n as usize),
-            Action::CursorNextLine(n) => self.grid.cursor_next_line(n as usize),
-            Action::CursorPrevLine(n) => self.grid.cursor_prev_line(n as usize),
-            Action::CursorColumn(c) => self.grid.cursor_column(c as usize),
-            Action::CursorVerticalAbs(r) => self.grid.cursor_vertical(r as usize),
-            Action::CursorPosition { row, col } => {
-                self.grid.cursor_position(row as usize, col as usize);
-            }
-            Action::CursorTab(n) => self.grid.next_tab(n as usize),
-            Action::CursorBackTab(n) => self.grid.prev_tab(n as usize),
-
-            // Edit
-            Action::EraseDisplay(mode) => self.grid.erase_display(mode),
-            Action::EraseLine(mode) => self.grid.erase_line(mode),
-            Action::EraseChars(n) => self.grid.erase_chars(n as usize),
-            Action::InsertChars(n) => self.grid.insert_chars(n as usize),
-            Action::DeleteChars(n) => self.grid.delete_chars(n as usize),
-            Action::InsertLines(n) => self.grid.insert_lines(n as usize),
-            Action::DeleteLines(n) => self.grid.delete_lines(n as usize),
-            Action::RepeatLast(n) => self.grid.repeat_last(n as usize),
-
-            // Scroll
-            Action::ScrollUp(n) => self.grid.scroll_up(n as usize),
-            Action::ScrollDown(n) => self.grid.scroll_down(n as usize),
-            Action::SetScrollRegion { top, bottom } => {
-                self.grid.set_scroll_region(top, bottom);
-            }
-
-            // SGR
-            Action::SetAttr(sgr) => self.apply_sgr(sgr),
-
-            Action::DecModeSet(mode) => self.set_dec_mode(mode, true),
-            Action::DecModeReset(mode) => self.set_dec_mode(mode, false),
-            Action::RequestMode(mode) => {
-                // DECRQM reply: `CSI ? mode ; state $ y`. State codes:
-                // 0 = not recognised, 1 = set, 2 = reset, 3 = permanently set,
-                // 4 = permanently reset. We answer 1/2 based on current state
-                // or 0 for modes we don't track.
-                let state = self.decrqm_state(mode);
-                let reply = format!("\x1b[?{mode};{state}$y");
-                self.response_buf.extend_from_slice(reply.as_bytes());
-            }
-
-            // Device replies
-            Action::DeviceStatusReport(6) => {
-                // CPR: report cursor pos (1-based). DECOM-aware? VT100 standard:
-                // report origin-relative when DECOM is on. We report absolute
-                // for simplicity; can be revisited if real apps care.
-                let reply = format!(
-                    "\x1b[{};{}R",
-                    self.grid.cursor_row + 1,
-                    self.grid.cursor_col + 1,
-                );
-                self.response_buf.extend_from_slice(reply.as_bytes());
-            }
-            Action::DeviceStatusReport(5) => {
-                // Status report OK.
-                self.response_buf.extend_from_slice(b"\x1b[0n");
-            }
-            Action::DeviceStatusReport(_) => {}
-            Action::DeviceAttributes => {
-                // Primary DA — claim VT102 (1;6). vte/Warp also use this.
-                self.response_buf.extend_from_slice(b"\x1b[?6c");
-            }
-
-            // Cursor save/restore
-            Action::SaveCursor => self.grid.save_cursor(),
-            Action::RestoreCursor => self.grid.restore_cursor(),
-            Action::SaveCursorSco => self.grid.save_cursor_sco(),
-            Action::RestoreCursorSco => self.grid.restore_cursor_sco(),
-
-            // Simple ESC
-            Action::Index => self.grid.linefeed(),
-            Action::NextLine => {
-                self.grid.carriage_return();
-                self.grid.linefeed();
-            }
-            Action::ReverseIndex => self.grid.reverse_index(),
-            Action::KeypadAppMode(on) => self.grid.keypad_app = on,
-            Action::FullReset => {
-                self.grid.reset();
-                self.title.clear();
-                self.cwd = None;
-            }
-            Action::SetCursorStyle(n) => {
-                self.grid.cursor_style = CursorStyle::from_decscusr(n);
-            }
-            Action::SetTabStop => { /* fixed tab=8; HTS ignored */ }
-            Action::TabClear(_) => { /* fixed tab=8; TBC ignored */ }
-
-            // OSC
-            Action::SetTitle(t) => self.title = t,
-            Action::SetCwd(path) => self.cwd = Some(path),
-            Action::Hyperlink { params, url } => {
-                self.grid.current_hyperlink = if url.is_empty() {
-                    None
-                } else {
-                    Some((params, url))
-                };
-            }
-            Action::PromptMarker(kind) => {
-                let pm = match kind {
-                    PromptKind::Start => PromptMarker::Start,
-                    PromptKind::End => PromptMarker::End,
-                    PromptKind::Cont(p) => PromptMarker::Cont(p),
-                };
-                self.grid.next_prompt = Some(pm);
-            }
-
-            Action::Unsupported => {}
-        }
-    }
-
-    fn apply_sgr(&mut self, sgr: SgrAction) {
-        match sgr {
-            SgrAction::Reset => {
-                self.grid.current_fg = TermColor::Default;
-                self.grid.current_bg = TermColor::Default;
-                self.grid.current_flags = CellFlags::empty();
-            }
-            SgrAction::SetFlag(flag) => self.grid.current_flags.set(flag),
-            SgrAction::ClearFlag(flag) => self.grid.current_flags.clear(flag),
-            SgrAction::Foreground(c) => self.grid.current_fg = c,
-            SgrAction::Background(c) => self.grid.current_bg = c,
-            SgrAction::DefaultForeground => self.grid.current_fg = TermColor::Default,
-            SgrAction::DefaultBackground => self.grid.current_bg = TermColor::Default,
-        }
-    }
-
-    /// Set or reset the mouse tracking level. The levels are mutually
-    /// exclusive (last set wins); a reset only clears the level if it is the
-    /// one currently active, so disabling 1002 while 1003 is on is a no-op.
-    fn set_mouse_tracking(&mut self, level: MouseTracking, enable: bool) {
-        self.grid.mouse.tracking = if enable {
-            level
-        } else if self.grid.mouse.tracking == level {
-            MouseTracking::Off
-        } else {
-            self.grid.mouse.tracking
-        };
-    }
-
-    /// DECSET / DECRST: the DEC private modes below; any other is ignored.
-    fn set_dec_mode(&mut self, mode: u16, enable: bool) {
-        match mode {
-            1 => self.grid.cursor_keys_app = enable,
-            6 => {
-                self.grid.origin_mode = enable;
-                self.grid.cursor_position(1, 1);
-            }
-            7 => self.grid.auto_wrap = enable,
-            12 => {
-                // Blinking cursor — flip the blink variant of the current style.
-                self.grid.cursor_style = match (self.grid.cursor_style, enable) {
-                    (CursorStyle::BlockSteady, true) => CursorStyle::BlockBlink,
-                    (CursorStyle::BlockBlink, false) => CursorStyle::BlockSteady,
-                    (CursorStyle::UnderlineSteady, true) => CursorStyle::UnderlineBlink,
-                    (CursorStyle::UnderlineBlink, false) => CursorStyle::UnderlineSteady,
-                    (CursorStyle::BeamSteady, true) => CursorStyle::BeamBlink,
-                    (CursorStyle::BeamBlink, false) => CursorStyle::BeamSteady,
-                    (style, _) => style,
-                };
-            }
-            25 => self.grid.cursor_visible = enable,
-            47 | 1047 => {
-                if enable {
-                    self.grid.enter_alt_screen();
-                } else {
-                    self.grid.exit_alt_screen();
-                }
-            }
-            1000 => self.set_mouse_tracking(MouseTracking::Normal, enable),
-            1002 => self.set_mouse_tracking(MouseTracking::ButtonEvent, enable),
-            1003 => self.set_mouse_tracking(MouseTracking::AnyEvent, enable),
-            1004 => self.grid.focus_reporting = enable,
-            1006 => {
-                self.grid.mouse.encoding = if enable {
-                    MouseEncoding::Sgr
-                } else {
-                    MouseEncoding::Default
-                };
-            }
-            1049 => {
-                if enable {
-                    self.grid.enter_alt_screen();
-                    self.grid.erase_display(EraseMode::All);
-                } else {
-                    self.grid.exit_alt_screen();
-                }
-            }
-            2004 => self.grid.bracketed_paste = enable,
-            2026 => self.grid.sync_output = enable,
-            _ => { /* unknown DEC mode — ignored */ }
-        }
-    }
-
-    /// DECRQM state reply: 1 = set, 2 = reset, 0 = not recognised.
-    fn decrqm_state(&self, mode: u16) -> u8 {
-        let on = match mode {
-            1 => self.grid.cursor_keys_app,
-            6 => self.grid.origin_mode,
-            7 => self.grid.auto_wrap,
-            25 => self.grid.cursor_visible,
-            1004 => self.grid.focus_reporting,
-            2004 => self.grid.bracketed_paste,
-            2026 => self.grid.sync_output,
-            _ => return 0,
-        };
-        if on {
-            1
-        } else {
-            2
-        }
-    }
-
-    /// Emit `CSI I` (focus in) / `CSI O` (focus out) when the host
-    /// signals a focus change and DEC 1004 is on. Called by the runtime,
-    /// not by the parser.
-    pub fn emit_focus(&mut self, focused: bool) {
-        if !self.grid.focus_reporting {
+    /// Resizes the screen, clamped to at least 2×1. A request for the current
+    /// size does nothing.
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        let state = &mut self.state;
+        let screen = state.buffers.active();
+        if (cols, rows) == (screen.cols(), screen.rows()) {
             return;
         }
-        self.response_buf
-            .extend_from_slice(if focused { b"\x1b[I" } else { b"\x1b[O" });
-    }
-}
-
-impl VtEmulator {
-    /// Feed raw bytes from the PTY through the parser.
-    pub fn process(&mut self, bytes: &[u8]) {
-        // Take the scratch buffer out so the parser can borrow `self.parser`
-        // while `apply_action` borrows the rest of `self`. Put it back (kept
-        // capacity) at the end — no per-read allocation.
-        let mut actions = std::mem::take(&mut self.action_buf);
-        actions.clear();
-        self.parser.advance(bytes, |a| actions.push(a));
-        for action in actions.drain(..) {
-            self.apply_action(action);
-        }
-        self.action_buf = actions;
+        state.buffers.resize(cols.max(MIN_COLS), rows.max(MIN_ROWS));
+        state.all_changed = true;
     }
 
-    /// Resize the visible grid (columns and rows in cells, not pixels).
-    pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.grid.resize(cols, rows);
-    }
-
-    /// Zero-copy borrowed [`RenderView`] for the per-frame render path —
-    /// borrows the grid instead of cloning it. No allocation; consume it
-    /// within the frame.
+    /// The shown screen, borrowed.
     pub fn view(&self) -> RenderView<'_> {
-        RenderView {
-            rows: self.grid.all_rows(),
-            visible_rows: self.grid.visible_rows(),
-            first: LineNo(self.grid.lines_evicted()),
-            cursor: self.cursor_state(),
+        let state = &self.state;
+        let screen = state.buffers.active();
+        let cursor = CursorState {
+            row: screen.y,
+            col: screen.x.min(screen.cols() - 1),
+            visible: !state.cursor.hidden,
+            shape: state.cursor.shape,
+        };
+        RenderView::new(screen, state.buffers.first(), cursor, &state.colors)
+    }
+
+    /// The modes the caller encodes input and draws by.
+    pub fn modes(&self) -> Modes {
+        Modes {
+            alt_screen: self.state.buffers.alt_active(),
+            ..self.state.modes
         }
     }
 
-    /// Take and clear the pending PTY response buffer (DA, DSR, focus
-    /// notifications, …). The caller writes the returned bytes to the PTY.
+    /// The replies to the program, in order, since the last take.
     pub fn take_responses(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.response_buf)
+        std::mem::take(&mut self.state.responses)
     }
 
-    pub fn mouse_protocol(&self) -> MouseProtocol {
-        self.grid.mouse
-    }
-    pub fn bracketed_paste(&self) -> bool {
-        self.grid.bracketed_paste
-    }
-    pub fn cursor_keys_app(&self) -> bool {
-        self.grid.cursor_keys_app
-    }
-    pub fn focus_reporting(&self) -> bool {
-        self.grid.focus_reporting
-    }
-    pub fn title(&self) -> &str {
-        &self.title
+    /// The lines that changed since the last take.
+    pub fn take_changes(&mut self) -> Changes {
+        let mut lines = Vec::new();
+        self.state.buffers.take_changes(&mut lines);
+        Changes {
+            all: std::mem::take(&mut self.state.all_changed),
+            lines,
+        }
     }
 
-    /// The working directory the program last reported (OSC 7), as it sent
-    /// it; `None` until it does, and again after a full reset.
-    pub fn cwd(&self) -> Option<&str> {
-        self.cwd.as_deref()
+    /// Reports a focus change to the program when it asked for focus reports
+    /// (`?1004`).
+    pub fn emit_focus(&mut self, focused: bool) {
+        if self.state.modes.focus_reporting {
+            let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+            self.state.responses.extend_from_slice(report);
+        }
     }
 }

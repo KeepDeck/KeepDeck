@@ -5,13 +5,15 @@
 
 use keepdeck_vt::{MouseEncoding, MouseTracking, VtEmulator};
 
+use crate::support::{emulator, feed};
+
 fn emu() -> VtEmulator {
-    VtEmulator::new(80, 24, 0)
+    emulator(80, 24, 0)
 }
 
 #[test]
 fn default_protocol_is_off_and_legacy() {
-    let p = emu().mouse_protocol();
+    let p = emu().modes().mouse;
     assert_eq!(p.tracking, MouseTracking::Off);
     assert_eq!(p.encoding, MouseEncoding::Default);
 }
@@ -21,9 +23,9 @@ fn tracking_and_encoding_compose_without_clobbering() {
     // 1000 (click tracking) then 1006 (SGR) — both must end up set. This is the
     // exact case the conflated enum broke.
     let mut e = emu();
-    e.process(b"\x1b[?1000h");
-    e.process(b"\x1b[?1006h");
-    let p = e.mouse_protocol();
+    feed(&mut e, b"\x1b[?1000h");
+    feed(&mut e, b"\x1b[?1006h");
+    let p = e.modes().mouse;
     assert_eq!(p.tracking, MouseTracking::Normal);
     assert_eq!(p.encoding, MouseEncoding::Sgr);
 }
@@ -32,9 +34,9 @@ fn tracking_and_encoding_compose_without_clobbering() {
 fn compose_is_order_independent() {
     // SGR first, then tracking — same result.
     let mut e = emu();
-    e.process(b"\x1b[?1006h");
-    e.process(b"\x1b[?1002h");
-    let p = e.mouse_protocol();
+    feed(&mut e, b"\x1b[?1006h");
+    feed(&mut e, b"\x1b[?1002h");
+    let p = e.modes().mouse;
     assert_eq!(p.tracking, MouseTracking::ButtonEvent);
     assert_eq!(p.encoding, MouseEncoding::Sgr);
 }
@@ -42,17 +44,17 @@ fn compose_is_order_independent() {
 #[test]
 fn decset_1003_tracks_any_event() {
     let mut e = emu();
-    e.process(b"\x1b[?1003h");
-    assert_eq!(e.mouse_protocol().tracking, MouseTracking::AnyEvent);
+    feed(&mut e, b"\x1b[?1003h");
+    assert_eq!(e.modes().mouse.tracking, MouseTracking::AnyEvent);
 }
 
 #[test]
 fn disabling_tracking_leaves_encoding_intact() {
     let mut e = emu();
-    e.process(b"\x1b[?1000h");
-    e.process(b"\x1b[?1006h");
-    e.process(b"\x1b[?1000l"); // turn click tracking back off
-    let p = e.mouse_protocol();
+    feed(&mut e, b"\x1b[?1000h");
+    feed(&mut e, b"\x1b[?1006h");
+    feed(&mut e, b"\x1b[?1000l"); // turn click tracking back off
+    let p = e.modes().mouse;
     assert_eq!(p.tracking, MouseTracking::Off);
     assert_eq!(p.encoding, MouseEncoding::Sgr, "encoding must survive");
 }
@@ -60,19 +62,20 @@ fn disabling_tracking_leaves_encoding_intact() {
 #[test]
 fn disabling_sgr_leaves_tracking_intact() {
     let mut e = emu();
-    e.process(b"\x1b[?1002h");
-    e.process(b"\x1b[?1006h");
-    e.process(b"\x1b[?1006l"); // back to legacy encoding
-    let p = e.mouse_protocol();
+    feed(&mut e, b"\x1b[?1002h");
+    feed(&mut e, b"\x1b[?1006h");
+    feed(&mut e, b"\x1b[?1006l"); // back to legacy encoding
+    let p = e.modes().mouse;
     assert_eq!(p.tracking, MouseTracking::ButtonEvent);
     assert_eq!(p.encoding, MouseEncoding::Default);
 }
 
 #[test]
-fn resetting_a_nonactive_level_is_a_noop() {
-    // current = AnyEvent (1003); a 1002 reset must NOT downgrade it.
+fn resetting_any_tracking_level_turns_tracking_off() {
+    // xterm's `resetModePrivate`: a reset of 9, 1000, 1002 or 1003 sets the
+    // protocol to NONE, whichever level is on.
     let mut e = emu();
-    e.process(b"\x1b[?1003h");
-    e.process(b"\x1b[?1002l");
-    assert_eq!(e.mouse_protocol().tracking, MouseTracking::AnyEvent);
+    feed(&mut e, b"\x1b[?1003h");
+    feed(&mut e, b"\x1b[?1002l");
+    assert_eq!(e.modes().mouse.tracking, MouseTracking::Off);
 }

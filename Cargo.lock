@@ -3037,6 +3037,8 @@ name = "keepdeck-vt"
 version = "0.1.0"
 dependencies = [
  "keepdeck-purity",
+ "serde_json",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

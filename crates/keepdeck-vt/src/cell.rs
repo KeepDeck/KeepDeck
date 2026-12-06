@@ -1,0 +1,318 @@
+//! A screen cell and a row of them.
+
+use std::sync::Arc;
+
+use crate::{CellFlags, TermColor};
+
+/// The marker of an empty cell's text: a cell never written, erased, a blank
+/// a wide pair left, padding after a wide cluster, or a wide cluster's
+/// spacer. NUL is never printed, so no cluster starts with it.
+const EMPTY: char = '\0';
+
+/// One column of the screen: a grapheme cluster (or nothing) and how it is
+/// drawn.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cell {
+    /// The cluster's first code point, or `EMPTY`.
+    ch: char,
+    fg: TermColor,
+    bg: TermColor,
+    flags: CellFlags,
+    /// What few cells carry.
+    extra: Option<Box<CellExtra>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct CellExtra {
+    /// The cluster's code points after the first.
+    joined: Vec<char>,
+    underline_color: Option<TermColor>,
+    hyperlink: Option<Arc<str>>,
+}
+
+impl Cell {
+    /// A cell with these attributes: `ch` `EMPTY` for an empty one.
+    pub(crate) fn new(
+        ch: char,
+        fg: TermColor,
+        bg: TermColor,
+        flags: CellFlags,
+        underline_color: Option<TermColor>,
+        hyperlink: Option<Arc<str>>,
+    ) -> Self {
+        let extra = (underline_color.is_some() || hyperlink.is_some()).then(|| {
+            Box::new(CellExtra {
+                joined: Vec::new(),
+                underline_color,
+                hyperlink,
+            })
+        });
+        Self {
+            ch,
+            fg,
+            bg,
+            flags,
+            extra,
+        }
+    }
+
+    /// The marker of an empty cell's text, for building one.
+    pub(crate) const EMPTY: char = EMPTY;
+
+    /// The cluster's first code point; a space for an empty cell.
+    pub fn base(&self) -> char {
+        if self.ch == EMPTY {
+            ' '
+        } else {
+            self.ch
+        }
+    }
+
+    /// The cluster's other code points: marks, selectors, joiners.
+    pub fn joined(&self) -> &[char] {
+        self.extra.as_ref().map_or(&[], |extra| &extra.joined)
+    }
+
+    pub fn fg(&self) -> TermColor {
+        self.fg
+    }
+
+    pub fn bg(&self) -> TermColor {
+        self.bg
+    }
+
+    pub fn flags(&self) -> CellFlags {
+        self.flags
+    }
+
+    /// The underline's own colour (SGR 58); `None` draws it in the text's.
+    pub fn underline_color(&self) -> Option<TermColor> {
+        self.extra.as_ref().and_then(|extra| extra.underline_color)
+    }
+
+    /// The URI of the OSC 8 hyperlink the cell was written under.
+    pub fn hyperlink(&self) -> Option<&str> {
+        self.extra
+            .as_ref()
+            .and_then(|extra| extra.hyperlink.as_deref())
+    }
+
+    /// Whether the cell holds a cluster. A printed space does; an empty cell
+    /// does not (xterm's `hasContent`).
+    pub(crate) fn has_content(&self) -> bool {
+        self.ch != EMPTY
+    }
+
+    pub(crate) fn is_wide(&self) -> bool {
+        self.flags.wide_char()
+    }
+
+    pub(crate) fn is_spacer(&self) -> bool {
+        self.flags.wide_char_spacer()
+    }
+
+    /// The columns xterm gives the cell (`getWidth`): 2 for a wide head, 0
+    /// for a spacer, 1 otherwise.
+    pub(crate) fn width(&self) -> usize {
+        if self.is_wide() {
+            2
+        } else if self.is_spacer() {
+            0
+        } else {
+            1
+        }
+    }
+
+    pub(crate) fn flags_mut(&mut self) -> &mut CellFlags {
+        &mut self.flags
+    }
+
+    /// The cluster's code points, in order.
+    pub(crate) fn cluster(&self) -> impl Iterator<Item = char> + '_ {
+        let first = self.has_content().then_some(self.ch);
+        first.into_iter().chain(self.joined().iter().copied())
+    }
+
+    /// How many code points the cluster holds.
+    pub(crate) fn cluster_len(&self) -> usize {
+        usize::from(self.has_content()) + self.joined().len()
+    }
+
+    /// Adds `c` to the cell's cluster.
+    pub(crate) fn join(&mut self, c: char) {
+        self.extra.get_or_insert_with(Box::default).joined.push(c);
+    }
+}
+
+/// A row of the screen, or of the history above it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Row {
+    cells: Vec<Cell>,
+    /// This row continues the one above: the line wrapped into it.
+    wrapped: bool,
+    /// Its cells, its `wrapped` flag or its place changed since the last
+    /// take of changes.
+    changed: bool,
+}
+
+impl Row {
+    /// `cols` copies of `fill`.
+    pub(crate) fn new(cols: usize, fill: &Cell, wrapped: bool) -> Self {
+        Self {
+            cells: vec![fill.clone(); cols],
+            wrapped,
+            changed: true,
+        }
+    }
+
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    /// Whether this row continues the one above it (it holds the rest of a
+    /// line that wrapped).
+    pub fn wrapped(&self) -> bool {
+        self.wrapped
+    }
+
+    pub(crate) fn cells_mut(&mut self) -> &mut Vec<Cell> {
+        self.changed = true;
+        &mut self.cells
+    }
+
+    pub(crate) fn set_wrapped(&mut self, wrapped: bool) {
+        if self.wrapped != wrapped {
+            self.changed = true;
+            self.wrapped = wrapped;
+        }
+    }
+
+    pub(crate) fn mark(&mut self) {
+        self.changed = true;
+    }
+
+    pub(crate) fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Every cell becomes `fill` and the row no longer wraps; it keeps its
+    /// allocation.
+    pub(crate) fn reset(&mut self, cols: usize, fill: &Cell, wrapped: bool) {
+        self.cells.clear();
+        self.cells.resize(cols, fill.clone());
+        self.wrapped = wrapped;
+        self.changed = true;
+    }
+
+    /// xterm's `getTrimmedLength`: the column after the last cell with
+    /// content, counting a wide head's spacer.
+    pub(crate) fn trimmed_len(&self) -> usize {
+        self.cells
+            .iter()
+            .rposition(Cell::has_content)
+            .map_or(0, |at| at + self.cells[at].width())
+    }
+
+    /// Cells `start..end` are about to be written: a wide pair the write cuts
+    /// in half loses its other half too, which becomes `blank`. No cell is
+    /// ever left half a pair.
+    pub(crate) fn cut_pairs(&mut self, start: usize, end: usize, blank: &Cell) {
+        let cells = &mut self.cells;
+        if start > 0 && cells.get(start - 1).is_some_and(Cell::is_wide) {
+            cells[start - 1] = blank.clone();
+        }
+        if end < cells.len() && cells[end - 1].is_wide() {
+            cells[end] = blank.clone();
+        }
+        self.changed = true;
+    }
+
+    /// `replaceCells`: cells `start..end` become `fill`; with `respect_protect`
+    /// protected cells stay (DECSED, DECSEL).
+    pub(crate) fn replace_cells(
+        &mut self,
+        start: usize,
+        end: usize,
+        fill: &Cell,
+        respect_protect: bool,
+    ) {
+        let len = self.cells.len();
+        let end = end.min(len);
+        if start >= end {
+            return;
+        }
+        let kept = |cell: &Cell| respect_protect && cell.flags.protected();
+        if start > 0 && self.cells[start - 1].is_wide() && !kept(&self.cells[start - 1]) {
+            self.cells[start - 1] = fill.clone();
+        }
+        if end < len && self.cells[end - 1].is_wide() && !kept(&self.cells[end]) {
+            self.cells[end] = fill.clone();
+        }
+        for cell in &mut self.cells[start..end] {
+            if !kept(cell) {
+                *cell = fill.clone();
+            }
+        }
+        self.changed = true;
+    }
+
+    /// `insertCells`: `n` cells of `fill` go in at `pos`; the cells pushed
+    /// past the end leave. A pair cut at `pos` or at the end is blanked.
+    pub(crate) fn insert_cells(&mut self, pos: usize, n: usize, fill: &Cell) {
+        let len = self.cells.len();
+        let pos = pos % len;
+        if pos > 0 && self.cells[pos - 1].is_wide() {
+            // The pair's head goes, and its spacer with it: moved right it
+            // would be a tail with no head.
+            self.cells[pos - 1] = fill.clone();
+            self.cells[pos] = fill.clone();
+        }
+        let n = n.min(len - pos);
+        self.cells[pos..].rotate_right(n);
+        for cell in &mut self.cells[pos..pos + n] {
+            *cell = fill.clone();
+        }
+        if self.cells[len - 1].is_wide() {
+            self.cells[len - 1] = fill.clone();
+        }
+        self.changed = true;
+    }
+
+    /// `deleteCells`: `n` cells leave at `pos` and `fill` comes in at the end.
+    /// A pair cut at `pos` is blanked.
+    pub(crate) fn delete_cells(&mut self, pos: usize, n: usize, fill: &Cell) {
+        let len = self.cells.len();
+        let pos = pos % len;
+        let n = n.min(len - pos);
+        self.cells[pos..].rotate_left(n);
+        for cell in &mut self.cells[len - n..] {
+            *cell = fill.clone();
+        }
+        if pos > 0 && self.cells[pos - 1].is_wide() {
+            self.cells[pos - 1] = fill.clone();
+        }
+        if self.cells[pos].is_spacer() {
+            self.cells[pos] = fill.clone();
+        }
+        self.changed = true;
+    }
+
+    /// Every cell becomes `fill`; with `respect_protect` protected cells stay.
+    pub(crate) fn fill(&mut self, fill: &Cell, respect_protect: bool) {
+        let end = self.cells.len();
+        self.replace_cells(0, end, fill, respect_protect);
+    }
+
+    /// The row takes `cols` cells: new ones are `fill`; a cut that leaves a
+    /// wide head at the end blanks it.
+    pub(crate) fn resize(&mut self, cols: usize, fill: &Cell) {
+        if cols == self.cells.len() {
+            return;
+        }
+        self.cells.resize(cols, fill.clone());
+        if self.cells.last().is_some_and(Cell::is_wide) {
+            self.cells[cols - 1] = fill.clone();
+        }
+        self.changed = true;
+    }
+}

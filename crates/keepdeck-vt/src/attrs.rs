@@ -1,54 +1,80 @@
-//! Per-cell text attribute flags.
+//! What a cell shows besides its text and colours: its flags and its
+//! underline style.
 
-/// Bit-packed cell flags. `u16` because we already use 10 bits; future
-/// flags (e.g. extended underline styles) won't need to widen.
+/// A cell's flags, bit-packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CellFlags(u16);
 
+/// How a cell is underlined (xterm's `UnderlineStyle`, SGR 4 and its
+/// sub-parameters).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UnderlineStyle {
+    #[default]
+    None,
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
+impl UnderlineStyle {
+    /// The style of SGR `4:n`, for `n` from 0 to 5.
+    pub(crate) fn from_code(code: u16) -> Self {
+        match code {
+            1 => Self::Single,
+            2 => Self::Double,
+            3 => Self::Curly,
+            4 => Self::Dotted,
+            5 => Self::Dashed,
+            _ => Self::None,
+        }
+    }
+
+    fn code(self) -> u16 {
+        match self {
+            Self::None => 0,
+            Self::Single => 1,
+            Self::Double => 2,
+            Self::Curly => 3,
+            Self::Dotted => 4,
+            Self::Dashed => 5,
+        }
+    }
+}
+
 impl CellFlags {
-    pub const BOLD: u16 = 1 << 0;
-    pub const FAINT: u16 = 1 << 1;
-    pub const ITALIC: u16 = 1 << 2;
-    pub const UNDERLINE: u16 = 1 << 3;
-    pub const DOUBLE_UNDERLINE: u16 = 1 << 4;
-    pub const INVERSE: u16 = 1 << 5;
-    pub const STRIKE: u16 = 1 << 6;
-    pub const BLINK_SLOW: u16 = 1 << 7;
-    pub const BLINK_FAST: u16 = 1 << 8;
-    pub const HIDDEN: u16 = 1 << 9;
-    /// Left half of a wide character (e.g. CJK, emoji). The right half is
-    /// the spacer cell that follows.
-    pub const WIDE_CHAR: u16 = 1 << 10;
-    /// Right half of a wide character — placeholder, has no glyph of its own.
-    pub const WIDE_CHAR_SPACER: u16 = 1 << 11;
-    /// Soft-wrap marker: set on the **last cell** of a row whose content
-    /// overflowed and continued on the next row. Inspected by reflow to
-    /// rejoin logical lines when the column count changes. Distinct from
-    /// a hard line break (CR/LF), which does not set this flag.
-    pub const WRAPLINE: u16 = 1 << 12;
+    pub(crate) const BOLD: u16 = 1 << 0;
+    pub(crate) const FAINT: u16 = 1 << 1;
+    pub(crate) const ITALIC: u16 = 1 << 2;
+    const UNDERLINE_SHIFT: u16 = 3;
+    const UNDERLINE_MASK: u16 = 0b111 << Self::UNDERLINE_SHIFT;
+    pub(crate) const INVERSE: u16 = 1 << 6;
+    pub(crate) const STRIKE: u16 = 1 << 7;
+    pub(crate) const BLINK: u16 = 1 << 8;
+    pub(crate) const HIDDEN: u16 = 1 << 9;
+    /// The head of a cluster more than one column wide; its spacer follows.
+    pub(crate) const WIDE: u16 = 1 << 10;
+    /// The second column of a wide cluster: it has no text of its own.
+    pub(crate) const SPACER: u16 = 1 << 11;
+    pub(crate) const OVERLINE: u16 = 1 << 12;
+    /// Written under DECSCA: DECSED and DECSEL leave it.
+    pub(crate) const PROTECTED: u16 = 1 << 13;
 
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-
-    pub fn bits(self) -> u16 {
-        self.0
-    }
-
-    pub fn contains(self, flag: u16) -> bool {
+    pub(crate) fn contains(self, flag: u16) -> bool {
         self.0 & flag != 0
     }
 
-    pub fn set(&mut self, flag: u16) {
-        self.0 |= flag;
+    pub(crate) fn set(&mut self, flag: u16, on: bool) {
+        if on {
+            self.0 |= flag;
+        } else {
+            self.0 &= !flag;
+        }
     }
 
-    pub fn clear(&mut self, flag: u16) {
-        self.0 &= !flag;
-    }
-
-    pub fn reset(&mut self) {
-        self.0 = 0;
+    pub(crate) fn with_underline_style(self, style: UnderlineStyle) -> Self {
+        Self(self.0 & !Self::UNDERLINE_MASK | style.code() << Self::UNDERLINE_SHIFT)
     }
 
     pub fn bold(self) -> bool {
@@ -60,34 +86,60 @@ impl CellFlags {
     pub fn italic(self) -> bool {
         self.contains(Self::ITALIC)
     }
-    pub fn underline(self) -> bool {
-        self.contains(Self::UNDERLINE)
-    }
-    pub fn double_underline(self) -> bool {
-        self.contains(Self::DOUBLE_UNDERLINE)
-    }
     pub fn inverse(self) -> bool {
         self.contains(Self::INVERSE)
     }
     pub fn strike(self) -> bool {
         self.contains(Self::STRIKE)
     }
-    pub fn blink_slow(self) -> bool {
-        self.contains(Self::BLINK_SLOW)
-    }
-    pub fn blink_fast(self) -> bool {
-        self.contains(Self::BLINK_FAST)
+    pub fn blink(self) -> bool {
+        self.contains(Self::BLINK)
     }
     pub fn hidden(self) -> bool {
         self.contains(Self::HIDDEN)
     }
     pub fn wide_char(self) -> bool {
-        self.contains(Self::WIDE_CHAR)
+        self.contains(Self::WIDE)
     }
     pub fn wide_char_spacer(self) -> bool {
-        self.contains(Self::WIDE_CHAR_SPACER)
+        self.contains(Self::SPACER)
     }
-    pub fn wrap_line(self) -> bool {
-        self.contains(Self::WRAPLINE)
+    pub fn overline(self) -> bool {
+        self.contains(Self::OVERLINE)
+    }
+    pub(crate) fn protected(self) -> bool {
+        self.contains(Self::PROTECTED)
+    }
+    pub fn underline_style(self) -> UnderlineStyle {
+        UnderlineStyle::from_code((self.0 & Self::UNDERLINE_MASK) >> Self::UNDERLINE_SHIFT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CellFlags, UnderlineStyle};
+
+    #[test]
+    fn flags_round_trip_underline_style() {
+        let styles = [
+            UnderlineStyle::None,
+            UnderlineStyle::Single,
+            UnderlineStyle::Double,
+            UnderlineStyle::Curly,
+            UnderlineStyle::Dotted,
+            UnderlineStyle::Dashed,
+        ];
+        let mut neighbours = CellFlags::default();
+        neighbours.set(CellFlags::ITALIC, true);
+        neighbours.set(CellFlags::INVERSE, true);
+        for style in styles {
+            let flags = neighbours.with_underline_style(style);
+            assert_eq!(flags.underline_style(), style);
+            assert!(
+                flags.italic() && flags.inverse(),
+                "{style:?} keeps the flags beside it"
+            );
+            assert_eq!(flags.with_underline_style(UnderlineStyle::None), neighbours);
+        }
     }
 }

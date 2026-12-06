@@ -84,12 +84,15 @@ pub struct Underline {
     pub color: Rgba,
 }
 
-/// Curly, dotted and dashed arrive with SGR 4:3–4:5 and 58 as cases of this
-/// enum.
+/// SGR 4's styles: 4:1 single (and plain 4), 4:2 double (and 21), 4:3 curly,
+/// 4:4 dotted, 4:5 dashed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnderlineStyle {
     Single,
     Double,
+    Curly,
+    Dotted,
+    Dashed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

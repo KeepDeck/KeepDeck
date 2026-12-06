@@ -1,16 +1,25 @@
 #![doc = include_str!("../README.md")]
 
-pub mod attrs;
-pub mod color;
-pub mod emulator;
-pub mod grid;
-pub mod lines;
+mod attrs;
+mod buffers;
+mod cell;
+mod changes;
+mod charset;
+mod color;
+mod emulator;
+mod lines;
+mod modes;
 mod parser;
+mod pen;
+mod screen;
+mod view;
+mod width;
 
-pub use attrs::CellFlags;
-pub use color::{xterm_256, TermColor};
-pub use emulator::{CursorState, RenderView, VtEmulator};
-pub use grid::{
-    Cell, CellExtra, CursorStyle, MouseEncoding, MouseProtocol, MouseTracking, PromptMarker, Row,
-};
+pub use attrs::{CellFlags, UnderlineStyle};
+pub use cell::{Cell, Row};
+pub use changes::Changes;
+pub use color::{Colors, Palette, TermColor};
+pub use emulator::{Setup, VtEmulator};
 pub use lines::LineNo;
+pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
+pub use view::{CursorShape, CursorState, RenderView};

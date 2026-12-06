@@ -1,0 +1,19 @@
+//! keepdeck-vt's screen tests, one binary: each module is the tests of one
+//! behaviour, `support` what they share.
+
+mod alt_screen;
+mod changes;
+mod charsets;
+mod color;
+mod emulator_smoke;
+mod history;
+mod lnm;
+mod mouse_protocol;
+mod pure;
+mod reflow;
+mod resize;
+mod scrollback;
+mod sgr;
+mod support;
+mod tabs;
+mod unicode;

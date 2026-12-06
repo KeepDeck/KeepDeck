@@ -585,6 +585,45 @@ fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
 }
 
 #[test]
+fn every_underline_style_draws_a_stroke() {
+    // Curly, dotted and dashed draw as the single stroke until the renderer
+    // draws their own shapes.
+    let underline_color = rgb(200, 100, 50);
+    let styles = [
+        UnderlineStyle::Single,
+        UnderlineStyle::Curly,
+        UnderlineStyle::Dotted,
+        UnderlineStyle::Dashed,
+    ];
+    let mut frame = frame();
+    for (col, style) in styles.into_iter().enumerate() {
+        frame.rows[0].cells[col + 2] = FrameCell {
+            style: CellStyle {
+                underline: Some(Underline {
+                    style,
+                    color: underline_color,
+                }),
+                ..CellStyle::default()
+            },
+            ..blank()
+        };
+    }
+    let pixels = draw(&frame);
+    let row_is =
+        |col: u32, y: u32, color: Rgba| (0..CELL_W).all(|x| pixels.in_cell(0, col, x, y) == color);
+    for (col, style) in (2..).zip(styles) {
+        for (y, color) in [
+            (24, BACKGROUND),
+            (25, underline_color),
+            (26, underline_color),
+            (27, BACKGROUND),
+        ] {
+            assert!(row_is(col, y, color), "{style:?} underline, row {y}");
+        }
+    }
+}
+
+#[test]
 fn block_elements_fill_their_fraction() {
     let ink = rgb(30, 220, 120);
     let mut frame = frame();

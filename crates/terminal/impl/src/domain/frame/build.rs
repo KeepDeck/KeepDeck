@@ -4,7 +4,10 @@
 
 use std::iter;
 
-use keepdeck_vt::{xterm_256, Cell, CursorStyle, LineNo, RenderView, TermColor};
+use keepdeck_vt::{
+    Cell, Colors, CursorShape as VtCursorShape, LineNo, RenderView, TermColor,
+    UnderlineStyle as VtUnderline,
+};
 
 use super::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
@@ -12,9 +15,9 @@ use super::{
 };
 use crate::domain::theme::{Rgba, TerminalTheme};
 
-/// The Frame `screen` shows through `viewport`, in `theme`'s colours, with
-/// `highlights` laid over. Its rows are numbered as keepdeck-vt numbers the
-/// screen's (`screen.first` the first's).
+/// The Frame `screen` shows through `viewport`, in the screen's colours, with
+/// `highlights` laid over in `theme`'s. Its rows are numbered as keepdeck-vt
+/// numbers the screen's (`screen.first()` the first's).
 pub fn build(
     screen: RenderView<'_>,
     viewport: Viewport,
@@ -22,20 +25,21 @@ pub fn build(
     highlights: &[Highlight],
 ) -> Frame {
     let shown = Shown::of(&screen, viewport);
-    let cursor = cursor(&screen, &shown, theme);
+    let colors = screen.colors();
+    let cursor = cursor(&screen, &shown);
     let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
-    let rows: Vec<FrameRow> = screen.rows[shown.start..shown.end]
-        .iter()
+    let rows: Vec<FrameRow> = screen
+        .rows(shown.start..shown.end)
         .enumerate()
         .map(|(index, row)| FrameRow {
-            line: LineNo(screen.first.0 + (shown.start + index) as u64),
+            line: LineNo(screen.first().0 + (shown.start + index) as u64),
             cells: row
-                .cells
+                .cells()
                 .iter()
                 .enumerate()
                 .map(|(col, cell)| {
                     let under_block = block.is_some_and(|cursor| covers(&cursor, index, col));
-                    frame_cell(cell, theme, under_block)
+                    frame_cell(cell, colors, theme, under_block)
                 })
                 .collect(),
         })
@@ -46,7 +50,7 @@ pub fn build(
         offset_px: shown.offset_px,
         cursor,
         highlights,
-        background: theme.background,
+        background: rgba(colors.background()),
     }
 }
 
@@ -63,7 +67,7 @@ impl Shown {
     /// to the lines held, and one more when it is drawn a part of a row up and
     /// a row is held below; with none below there is nothing to offset by.
     fn of(screen: &RenderView<'_>, viewport: Viewport) -> Shown {
-        let held = screen.rows.len();
+        let held = screen.held();
         let bottom = screen.visible_start();
         match viewport {
             Viewport::Bottom => Shown {
@@ -72,7 +76,7 @@ impl Shown {
                 offset_px: 0.0,
             },
             Viewport::At { top, offset_px } => {
-                let start = usize::try_from(top.0.saturating_sub(screen.first.0))
+                let start = usize::try_from(top.0.saturating_sub(screen.first().0))
                     .map_or(bottom, |from_first| from_first.min(bottom));
                 let end = start + (held - bottom);
                 if offset_px > 0.0 && offset_px.is_finite() && end < held {
@@ -95,16 +99,17 @@ impl Shown {
 
 /// The cursor, when the program shows it (DECTCEM) and its line is shown: on
 /// the last column while a wrap is pending, two columns wide on a wide
-/// character, in the theme's cursor colour.
-fn cursor(screen: &RenderView<'_>, shown: &Shown, theme: &TerminalTheme) -> Option<FrameCursor> {
-    let at = screen.visible_start() + screen.cursor.row;
-    if !screen.cursor.visible || at < shown.start || at >= shown.end {
+/// character, in the screen's cursor colour.
+fn cursor(screen: &RenderView<'_>, shown: &Shown) -> Option<FrameCursor> {
+    let state = screen.cursor();
+    let at = screen.visible_start() + state.row;
+    if !state.visible || at < shown.start || at >= shown.end {
         return None;
     }
-    let cells = &screen.rows[at].cells;
+    let cells = screen.row(at).cells();
     let last = cells.len().checked_sub(1)?;
-    let col = screen.cursor.col.min(last);
-    let columns = if cells[col].flags.wide_char() && col < last {
+    let col = state.col.min(last);
+    let columns = if cells[col].flags().wide_char() && col < last {
         2
     } else {
         1
@@ -113,17 +118,17 @@ fn cursor(screen: &RenderView<'_>, shown: &Shown, theme: &TerminalTheme) -> Opti
         row: to_u16(at - shown.start),
         col: to_u16(col),
         columns,
-        shape: shape(screen.cursor.style),
-        color: theme.cursor,
+        shape: shape(state.shape),
+        color: rgba(screen.colors().cursor()),
     })
 }
 
-/// DECSCUSR's shape; a blinking style draws as its steady one.
-fn shape(style: CursorStyle) -> CursorShape {
-    match style {
-        CursorStyle::BlockSteady | CursorStyle::BlockBlink => CursorShape::Block,
-        CursorStyle::UnderlineSteady | CursorStyle::UnderlineBlink => CursorShape::Underline,
-        CursorStyle::BeamSteady | CursorStyle::BeamBlink => CursorShape::Beam,
+/// DECSCUSR's shape; the Frame draws no blink.
+fn shape(shape: VtCursorShape) -> CursorShape {
+    match shape {
+        VtCursorShape::Block => CursorShape::Block,
+        VtCursorShape::Underline => CursorShape::Underline,
+        VtCursorShape::Bar => CursorShape::Beam,
     }
 }
 
@@ -134,10 +139,15 @@ fn covers(cursor: &FrameCursor, row: usize, col: usize) -> bool {
 }
 
 /// One cell as it is drawn. Hidden text keeps only its background; a block
-/// cursor paints its cell in the cursor's colours; an underline is drawn in
-/// the cell's foreground.
-fn frame_cell(cell: &Cell, theme: &TerminalTheme, under_block_cursor: bool) -> FrameCell {
-    let flags = cell.flags;
+/// cursor paints its cell in the cursor's colour with the theme's cursor text;
+/// an underline is drawn in its own colour (SGR 58) or the cell's foreground.
+fn frame_cell(
+    cell: &Cell,
+    colors: &Colors,
+    theme: &TerminalTheme,
+    under_block_cursor: bool,
+) -> FrameCell {
+    let flags = cell.flags();
     let hidden = flags.hidden();
     let width = if flags.wide_char_spacer() {
         CellWidth::WideTail
@@ -152,19 +162,20 @@ fn frame_cell(cell: &Cell, theme: &TerminalTheme, under_block_cursor: bool) -> F
         text(cell)
     };
     let (fg, bg) = if under_block_cursor {
-        (theme.cursor_text, theme.cursor)
+        (theme.cursor_text, rgba(colors.cursor()))
     } else {
-        colours(cell, theme)
+        colours(cell, colors)
     };
-    let underline = if hidden {
-        None
-    } else if flags.double_underline() {
-        Some(UnderlineStyle::Double)
-    } else if flags.underline() {
-        Some(UnderlineStyle::Single)
-    } else {
-        None
+    let underline = match flags.underline_style() {
+        _ if hidden => None,
+        VtUnderline::None => None,
+        VtUnderline::Single => Some(UnderlineStyle::Single),
+        VtUnderline::Double => Some(UnderlineStyle::Double),
+        VtUnderline::Curly => Some(UnderlineStyle::Curly),
+        VtUnderline::Dotted => Some(UnderlineStyle::Dotted),
+        VtUnderline::Dashed => Some(UnderlineStyle::Dashed),
     };
+    let underline_color = underline_colour(cell, colors, fg);
     FrameCell {
         text,
         width,
@@ -174,7 +185,10 @@ fn frame_cell(cell: &Cell, theme: &TerminalTheme, under_block_cursor: bool) -> F
             bold: flags.bold(),
             italic: flags.italic(),
             strike: flags.strike() && !hidden,
-            underline: underline.map(|style| Underline { style, color: fg }),
+            underline: underline.map(|style| Underline {
+                style,
+                color: underline_color,
+            }),
         },
     }
 }
@@ -182,17 +196,34 @@ fn frame_cell(cell: &Cell, theme: &TerminalTheme, under_block_cursor: bool) -> F
 /// A character and its combining marks are one cluster; a space with none is
 /// nothing to draw.
 fn text(cell: &Cell) -> CellText {
-    let marks = cell
-        .extra
-        .as_deref()
-        .map_or(&[][..], |extra| extra.zerowidth.as_slice());
+    let marks = cell.joined();
     if !marks.is_empty() {
-        CellText::Cluster(iter::once(cell.c).chain(marks.iter().copied()).collect())
-    } else if cell.c == ' ' {
+        CellText::Cluster(
+            iter::once(cell.base())
+                .chain(marks.iter().copied())
+                .collect(),
+        )
+    } else if cell.base() == ' ' {
         CellText::Blank
     } else {
-        CellText::Char(cell.c)
+        CellText::Char(cell.base())
     }
+}
+
+/// An underline's colour as xterm's renderer picks it
+/// (`TextureAtlas.ts:524-535`): SGR 58's colour when the cell has one — an
+/// index made bright by bold like the text's, never swapped by inverse — else
+/// the drawn foreground; faint halves its alpha as it does the glyph's.
+fn underline_colour(cell: &Cell, colors: &Colors, fg: Rgba) -> Rgba {
+    let flags = cell.flags();
+    let color = match cell.underline_color() {
+        None => return fg,
+        Some(TermColor::Indexed(index)) if flags.bold() && index < 8 => {
+            rgba(colors.indexed(index + 8))
+        }
+        Some(color) => resolve(color, fg, colors),
+    };
+    faint(color, flags.faint())
 }
 
 /// A cell's foreground and background, in xterm.js's order: inverse swaps the
@@ -200,43 +231,48 @@ fn text(cell: &Cell) -> CellText {
 /// bright when it is one of the eight base colours (`drawBoldTextInBrightColors`),
 /// never the background; faint halves the foreground's alpha, rounding up
 /// (xterm.js's dim opacity of 0.5).
-fn colours(cell: &Cell, theme: &TerminalTheme) -> (Rgba, Rgba) {
-    let flags = cell.flags;
+fn colours(cell: &Cell, colors: &Colors) -> (Rgba, Rgba) {
+    let flags = cell.flags();
+    let foreground = rgba(colors.foreground());
+    let background = rgba(colors.background());
     let ((fg, fg_default), (bg, bg_default)) = if flags.inverse() {
-        ((cell.bg, theme.background), (cell.fg, theme.foreground))
+        ((cell.bg(), background), (cell.fg(), foreground))
     } else {
-        ((cell.fg, theme.foreground), (cell.bg, theme.background))
+        ((cell.fg(), foreground), (cell.bg(), background))
     };
     let fg = match fg {
-        TermColor::Indexed(index) if flags.bold() && index < 8 => {
-            theme.ansi[usize::from(index) + 8]
-        }
-        color => resolve(color, fg_default, theme),
+        TermColor::Indexed(index) if flags.bold() && index < 8 => rgba(colors.indexed(index + 8)),
+        color => resolve(color, fg_default, colors),
     };
-    let bg = resolve(bg, bg_default, theme);
-    let fg = if flags.faint() {
-        Rgba {
-            a: fg.a.div_ceil(2),
-            ..fg
-        }
-    } else {
-        fg
-    };
-    (fg, bg)
+    let bg = resolve(bg, bg_default, colors);
+    (faint(fg, flags.faint()), bg)
 }
 
-/// A colour code in the theme: `Default` is `default`, the sixteen base
-/// indexes are the theme's, the rest of the 256 the xterm standard's, and a
-/// 24-bit colour itself.
-fn resolve(color: TermColor, default: Rgba, theme: &TerminalTheme) -> Rgba {
-    let [r, g, b] = match color {
-        TermColor::Default => return default,
-        TermColor::Indexed(index) => match xterm_256(index) {
-            Some(rgb) => rgb,
-            None => return theme.ansi[usize::from(index)],
-        },
-        TermColor::Rgb { r, g, b } => [r, g, b],
-    };
+/// A faint colour: its alpha halved, rounding up (xterm.js's dim opacity of
+/// 0.5).
+fn faint(color: Rgba, faint: bool) -> Rgba {
+    if faint {
+        Rgba {
+            a: color.a.div_ceil(2),
+            ..color
+        }
+    } else {
+        color
+    }
+}
+
+/// A colour code in the screen's colours: `Default` is `default`, an index
+/// the screen's 256 colours, and a 24-bit colour itself.
+fn resolve(color: TermColor, default: Rgba, colors: &Colors) -> Rgba {
+    match color {
+        TermColor::Default => default,
+        TermColor::Indexed(index) => rgba(colors.indexed(index)),
+        TermColor::Rgb { r, g, b } => rgba([r, g, b]),
+    }
+}
+
+/// An opaque colour.
+fn rgba([r, g, b]: [u8; 3]) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 

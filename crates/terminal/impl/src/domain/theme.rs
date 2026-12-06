@@ -1,6 +1,11 @@
 //! The colours a terminal is drawn in: data from the page, never literals in
 //! Rust.
 
+#[cfg(test)]
+mod tests;
+
+use keepdeck_vt::Palette;
+
 /// A colour, straight alpha, 8 bits a channel — as the page's theme writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgba {
@@ -21,6 +26,20 @@ pub struct TerminalTheme {
     pub cursor_text: Rgba,
     /// The page's `selectionBackground`.
     pub selection: Rgba,
-    /// ANSI 0–15; 16–255 are the xterm standard (`keepdeck_vt::xterm_256`).
+    /// ANSI 0–15; 16–255 are the xterm standard (keepdeck-vt's `Colors`).
     pub ansi: [Rgba; 16],
+}
+
+impl TerminalTheme {
+    /// The base colours the screen starts from: the theme's foreground,
+    /// background, cursor and sixteen ANSI colours, their alpha dropped.
+    pub fn palette(&self) -> Palette {
+        let rgb = |color: Rgba| [color.r, color.g, color.b];
+        Palette {
+            foreground: rgb(self.foreground),
+            background: rgb(self.background),
+            cursor: rgb(self.cursor),
+            ansi: self.ansi.map(rgb),
+        }
+    }
 }

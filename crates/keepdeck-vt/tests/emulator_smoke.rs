@@ -1,381 +1,395 @@
-//! Emulator integration tests — feed bytes, view, check grid state.
+//! The everyday sequences end to end: printing, cursor moves, editing,
+//! replies, wrapping, erasing with the background, and the other xterm
+//! sequences.
 
-use keepdeck_vt::{Cell, CursorStyle, PromptMarker, TermColor, VtEmulator};
+use keepdeck_vt::{CursorShape, TermColor, UnderlineStyle};
 
-fn cells_text(row_cells: &[Cell]) -> String {
-    row_cells.iter().map(|c| c.c).collect()
-}
+use crate::support::{cell, cursor, emulator, feed, row_text, screen, screen_text, wrapped};
 
 #[test]
 fn prints_text_into_grid() {
-    let mut em = VtEmulator::new(20, 4, 0);
-    em.process(b"hello");
-    let snap = em.view();
-    assert_eq!(&cells_text(&snap.rows[0].cells)[..5], "hello");
-    assert_eq!(snap.cursor.row, 0);
-    assert_eq!(snap.cursor.col, 5);
+    let em = screen(10, 3, 0, b"hello");
+    assert_eq!(row_text(&em, 0), "hello");
+    assert_eq!(cursor(&em), (0, 5));
 }
 
 #[test]
 fn linefeed_and_carriage_return() {
-    let mut em = VtEmulator::new(10, 3, 0);
-    em.process(b"abc\r\nxyz");
-    let snap = em.view();
-    assert_eq!(&cells_text(&snap.rows[0].cells)[..3], "abc");
-    assert_eq!(&cells_text(&snap.rows[1].cells)[..3], "xyz");
-    assert_eq!(snap.cursor.row, 1);
-    assert_eq!(snap.cursor.col, 3);
+    let em = screen(10, 3, 0, b"ab\r\ncd");
+    assert_eq!(screen_text(&em), ["ab", "cd", ""]);
+    assert_eq!(cursor(&em), (1, 2));
 }
 
 #[test]
 fn cup_positions_cursor() {
-    let mut em = VtEmulator::new(20, 5, 0);
-    em.process(b"\x1b[3;7H");
-    let snap = em.view();
-    // 1-based: row 3 col 7 -> 0-based (2, 6)
-    assert_eq!(snap.cursor.row, 2);
-    assert_eq!(snap.cursor.col, 6);
-}
-
-#[test]
-fn sgr_colours_propagate_to_cells() {
-    let mut em = VtEmulator::new(10, 2, 0);
-    em.process(b"\x1b[1;31mhi\x1b[m");
-    let snap = em.view();
-    let h = &snap.rows[0].cells[0];
-    assert_eq!(h.c, 'h');
-    assert!(h.flags.bold());
-    assert_eq!(h.fg, TermColor::Indexed(1));
-    // After reset, current attrs cleared — subsequent prints would be default.
+    let em = screen(10, 5, 0, b"\x1b[3;4Hx");
+    assert_eq!(row_text(&em, 2), "   x");
 }
 
 #[test]
 fn ech_clears_in_place_without_moving_cursor() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"hello");
-    // Move back 5, ECH 3.
-    em.process(b"\x1b[5D\x1b[3X");
-    let snap = em.view();
-    assert_eq!(snap.cursor.col, 0, "ECH must not move the cursor");
-    assert_eq!(&cells_text(&snap.rows[0].cells)[..5], "   lo");
+    let em = screen(10, 2, 0, b"abcdef\x1b[3G\x1b[2X");
+    assert_eq!(row_text(&em, 0), "ab  ef");
+    assert_eq!(cursor(&em), (0, 2));
 }
 
 #[test]
 fn ich_inserts_blank_cells() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"hello\x1b[5D\x1b[2@");
-    let snap = em.view();
-    assert_eq!(&cells_text(&snap.rows[0].cells)[..7], "  hello");
+    let em = screen(10, 2, 0, b"abcdef\x1b[3G\x1b[2@");
+    assert_eq!(row_text(&em, 0), "ab  cdef");
 }
 
 #[test]
 fn dch_deletes_cells() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"hello\x1b[5D\x1b[2P");
-    let snap = em.view();
-    assert_eq!(&cells_text(&snap.rows[0].cells)[..3], "llo");
+    let em = screen(10, 2, 0, b"abcdef\x1b[3G\x1b[2P");
+    assert_eq!(row_text(&em, 0), "abef");
 }
 
 #[test]
 fn rep_repeats_last_character() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"-\x1b[4b");
-    let snap = em.view();
-    assert_eq!(&cells_text(&snap.rows[0].cells)[..5], "-----");
+    let em = screen(10, 2, 0, b"x\x1b[3b");
+    assert_eq!(row_text(&em, 0), "xxxx");
 }
 
 #[test]
 fn da_emits_vt102_reply() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"\x1b[c");
-    assert_eq!(em.take_responses(), b"\x1b[?6c".to_vec());
+    let mut em = screen(10, 2, 0, b"\x1b[c");
+    assert_eq!(em.take_responses(), b"\x1b[?6c");
 }
 
 #[test]
 fn dsr_cursor_position_reply() {
-    let mut em = VtEmulator::new(20, 5, 0);
-    em.process(b"\x1b[3;7H\x1b[6n");
-    let reply = em.take_responses();
-    assert_eq!(reply, b"\x1b[3;7R".to_vec());
-}
-
-#[test]
-fn alt_screen_swap_preserves_main() {
-    let mut em = VtEmulator::new(10, 2, 0);
-    em.process(b"main");
-    em.process(b"\x1b[?1049h"); // enter alt
-    let alt = em.view();
-    assert_eq!(&cells_text(&alt.rows[0].cells)[..4], "    "); // cleared
-    em.process(b"alt!");
-    em.process(b"\x1b[?1049l"); // exit
-    let back = em.view();
-    assert_eq!(&cells_text(&back.rows[0].cells)[..4], "main");
-}
-
-#[test]
-fn osc_title_stored() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"\x1b]0;Hello\x07");
-    assert_eq!(em.title(), "Hello");
-}
-
-#[test]
-fn osc_7_cwd_stored() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"\x1b]7;file:///tmp\x07");
-    assert_eq!(em.cwd(), Some("file:///tmp"));
+    let mut em = screen(10, 5, 0, b"\x1b[3;4H\x1b[6n\x1b[5n");
+    assert_eq!(em.take_responses(), b"\x1b[3;4R\x1b[0n");
 }
 
 #[test]
 fn osc_8_hyperlink_attaches_to_cells() {
-    let mut em = VtEmulator::new(20, 1, 0);
-    em.process(b"a\x1b]8;;https://x\x07hi\x1b]8;;\x07b");
-    let snap = em.view();
-    let link = |col: usize| {
-        snap.rows[0].cells[col]
-            .extra
-            .as_ref()
-            .and_then(|extra| extra.hyperlink.as_deref())
-    };
-    // 'a' has no hyperlink, 'h' and 'i' do, 'b' doesn't.
-    assert!(link(0).is_none(), "'a' should not be linked");
-    assert_eq!(link(1), Some("https://x"));
-    assert_eq!(link(2), Some("https://x"));
-    assert!(link(3).is_none(), "'b' should not be linked");
-}
-
-#[test]
-fn osc_133_prompt_marker_attached_to_next_cell_only() {
-    let mut em = VtEmulator::new(20, 1, 0);
-    em.process(b"\x1b]133;A\x07$ ");
-    let snap = em.view();
-    // 'A' marker should attach to '$' (first printed cell), not ' '.
-    let first = &snap.rows[0].cells[0];
-    let space = &snap.rows[0].cells[1];
-    assert_eq!(
-        first.extra.as_ref().and_then(|e| e.prompt.clone()),
-        Some(PromptMarker::Start)
-    );
-    assert!(space
-        .extra
-        .as_ref()
-        .and_then(|e| e.prompt.as_ref())
-        .is_none());
+    let em = screen(10, 2, 0, b"\x1b]8;;https://x.test\x07ab\x1b]8;;\x07c");
+    assert_eq!(cell(&em, 0, 0).hyperlink(), Some("https://x.test"));
+    assert_eq!(cell(&em, 0, 1).hyperlink(), Some("https://x.test"));
+    assert_eq!(cell(&em, 0, 2).hyperlink(), None);
 }
 
 #[test]
 fn autowrap_carries_into_next_row() {
-    let mut em = VtEmulator::new(4, 3, 0);
-    em.process(b"abcdef"); // 4 cols → wrap after 4 chars
-    let snap = em.view();
-    assert_eq!(&cells_text(&snap.rows[0].cells), "abcd");
-    assert_eq!(&cells_text(&snap.rows[1].cells)[..2], "ef");
+    let em = screen(4, 3, 0, b"abcdef");
+    assert_eq!(screen_text(&em), ["abcd", "ef", ""]);
 }
 
 #[test]
-fn autowrap_marks_wrapline_on_overflowed_row() {
-    // The last cell of a row whose content continues on the next row
-    // must carry CellFlags::WRAPLINE. The continuation row, when not
-    // itself overflowed, must not.
-    let mut em = VtEmulator::new(5, 3, 0);
-    em.process(b"helloworld");
-    let snap = em.view();
+fn autowrap_marks_the_continuing_row_wrapped() {
+    let em = screen(4, 3, 0, b"abcdef");
+    assert!(!wrapped(&em, 0));
     assert!(
-        snap.rows[0].cells[4].flags.wrap_line(),
-        "row 0 last cell must carry WRAPLINE after overflow"
-    );
-    assert!(
-        !snap.rows[1].cells[4].flags.wrap_line(),
-        "row 1 did not overflow further — WRAPLINE must stay clear"
+        wrapped(&em, 1),
+        "the row the line wrapped into continues it"
     );
 }
 
 #[test]
 fn hard_break_does_not_set_wrapline() {
-    // CR/LF is a hard line break: the row being left must not be
-    // marked WRAPLINE even if it ends at the right edge.
-    let mut em = VtEmulator::new(5, 2, 0);
-    em.process(b"hello\r\nworld");
-    let snap = em.view();
-    assert!(
-        !snap.rows[0].cells[4].flags.wrap_line(),
-        "hard linebreak must not set WRAPLINE"
-    );
+    let em = screen(4, 3, 0, b"abcd\r\nef");
+    assert!(!wrapped(&em, 1));
 }
 
 #[test]
 fn focus_reporting_emits_on_demand() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    // Without DEC 1004, no output.
+    let mut em = emulator(4, 2, 0);
     em.emit_focus(true);
-    assert!(em.take_responses().is_empty());
-    // Enable DEC 1004, then focus event.
-    em.process(b"\x1b[?1004h");
+    assert!(em.take_responses().is_empty(), "nothing before ?1004");
+    feed(&mut em, b"\x1b[?1004h");
     em.emit_focus(true);
-    assert_eq!(em.take_responses(), b"\x1b[I".to_vec());
     em.emit_focus(false);
-    assert_eq!(em.take_responses(), b"\x1b[O".to_vec());
+    assert_eq!(em.take_responses(), b"\x1b[I\x1b[O");
 }
 
 #[test]
 fn cursor_style_set_via_decscusr() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"\x1b[5 q"); // beam blink
-    let snap = em.view();
-    assert_eq!(snap.cursor.style, CursorStyle::BeamBlink);
-}
-
-#[test]
-fn resize_grows_grid_to_taller_visible_region() {
-    // Regression: a previous Grid::resize built the target row count
-    // from `visible_start() + rows`, which itself depended on the
-    // still-old `visible_rows`. Each push grew `visible_start()` by 1
-    // in lock-step, so the loop never terminated when `rows >
-    // visible_rows`.
-    let mut em = VtEmulator::new(80, 24, 0);
-    em.process(b"hello");
-    em.resize(120, 40);
-    let snap = em.view();
-    assert_eq!(snap.rows.len(), 40, "visible row count should be 40");
-    assert_eq!(snap.rows[0].cells.len(), 120, "row width should be 120");
-    assert_eq!(snap.rows[0].cells[0].c, 'h', "original content preserved");
-}
-
-#[test]
-fn resize_shrinks_visible_region_into_scrollback() {
-    let mut em = VtEmulator::new(80, 24, 100);
-    em.process(b"top\n");
-    em.resize(80, 10);
-    let snap = em.view();
-    assert_eq!(snap.rows.len(), 10);
-}
-
-#[test]
-fn resize_keeps_top_content_anchored_through_shrink_and_grow() {
-    // Top-anchored resize: the visible region pins to row 0 of the row
-    // buffer. Top content never scrolls in response to window resizes
-    // (matches the user's Warp configuration). A shrink truncates blank
-    // rows at the bottom and a subsequent grow pads with blanks again,
-    // both leaving the original text exactly where it was.
-    let mut em = VtEmulator::new(80, 24, 100);
-    em.process(b"hello world");
-    em.resize(80, 10);
-    em.resize(80, 24);
-    let snap = em.view();
-    let first_row: String = snap.rows[0].cells.iter().map(|c| c.c).collect();
-    assert!(
-        first_row.starts_with("hello world"),
-        "expected first visible row to start with 'hello world', got {first_row:?}"
-    );
+    let mut em = screen(4, 2, 0, b"\x1b[5 q");
+    assert_eq!(em.view().cursor().shape, CursorShape::Bar);
+    feed(&mut em, b"\x1b[4 q");
+    assert_eq!(em.view().cursor().shape, CursorShape::Underline);
+    feed(&mut em, b"\x1b[0 q");
+    assert_eq!(em.view().cursor().shape, CursorShape::Block);
 }
 
 #[test]
 fn bce_erase_line_fills_current_background() {
-    // Background-color-erase: set bg to red, then EL (erase line) must
-    // paint the erased cells with the current background, not Default.
-    let mut em = VtEmulator::new(10, 2, 0);
-    em.process(b"\x1b[41m"); // SGR 41 — bg = red (indexed 1)
-    em.process(b"\x1b[2K"); // EL mode 2 — erase whole line
-    let snap = em.view();
-    for (i, cell) in snap.rows[0].cells.iter().enumerate() {
-        assert_eq!(
-            cell.bg,
-            TermColor::Indexed(1),
-            "erased cell {i} should carry the current bg (red)"
-        );
-    }
+    let em = screen(4, 2, 0, b"abcd\x1b[44m\x1b[1G\x1b[K");
+    assert_eq!(cell(&em, 0, 3).bg(), TermColor::Indexed(4));
 }
 
 #[test]
 fn bce_erase_chars_fills_current_background() {
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"abcde");
-    em.process(b"\x1b[1;1H"); // home
-    em.process(b"\x1b[44m"); // bg = blue (indexed 4)
-    em.process(b"\x1b[3X"); // ECH 3
-    let snap = em.view();
-    for (i, cell) in snap.rows[0].cells[..3].iter().enumerate() {
+    let em = screen(4, 2, 0, b"abcd\x1b[44m\x1b[1G\x1b[2X");
+    assert_eq!(cell(&em, 0, 1).bg(), TermColor::Indexed(4));
+    assert_eq!(cell(&em, 0, 2).bg(), TermColor::Default);
+}
+
+#[test]
+fn bce_scroll_exposed_row_fills_current_background() {
+    let em = screen(4, 2, 0, b"\x1b[44m\n\n");
+    assert_eq!(cell(&em, 1, 0).bg(), TermColor::Indexed(4));
+}
+
+#[test]
+fn bce_default_background_stays_default() {
+    let em = screen(4, 2, 0, b"\x1b[1;4mab\x1b[1G\x1b[K");
+    let erased = cell(&em, 0, 0);
+    assert_eq!(erased.bg(), TermColor::Default);
+    assert!(!erased.flags().bold(), "erase takes the background alone");
+    assert_eq!(erased.flags().underline_style(), UnderlineStyle::None);
+}
+
+#[test]
+fn wide_char_occupies_two_cells() {
+    let em = screen(6, 2, 0, "漢x".as_bytes());
+    assert!(cell(&em, 0, 0).flags().wide_char());
+    assert!(cell(&em, 0, 1).flags().wide_char_spacer());
+    assert_eq!(cell(&em, 0, 2).base(), 'x');
+    assert_eq!(cursor(&em), (0, 3));
+}
+
+#[test]
+fn narrow_char_still_one_cell() {
+    let em = screen(6, 2, 0, b"a");
+    assert!(!cell(&em, 0, 0).flags().wide_char());
+    assert_eq!(cursor(&em), (0, 1));
+}
+
+#[test]
+fn reverse_wraparound_backspace_crosses_wrapped_line() {
+    let mut em = screen(4, 3, 0, b"\x1b[?45habcdef\x08\x08");
+    assert_eq!(cursor(&em), (1, 0));
+    feed(&mut em, b"\x08");
+    assert_eq!(
+        cursor(&em),
+        (0, 3),
+        "back onto the row the line wrapped from"
+    );
+    assert!(!wrapped(&em, 1));
+    let mut plain = screen(4, 3, 0, b"abcdef\x08\x08");
+    assert_eq!(cursor(&plain), (1, 0));
+    feed(&mut plain, b"\x08");
+    assert_eq!(cursor(&plain), (1, 0), "without ?45 it stays");
+}
+
+#[test]
+fn decsed_keeps_protected_cells() {
+    let em = screen(6, 2, 0, b"a\x1b[1\"qb\x1b[0\"qc\x1b[?2J");
+    assert_eq!(row_text(&em, 0), " b");
+    let plain = screen(6, 2, 0, b"a\x1b[1\"qb\x1b[0\"qc\x1b[2J");
+    assert_eq!(row_text(&plain, 0), "", "ED ignores protection");
+}
+
+#[test]
+fn decic_and_decdc_shift_columns() {
+    let mut em = screen(6, 2, 0, b"abcd\r\nefgh\x1b[1;2H\x1b['}");
+    assert_eq!(screen_text(&em), ["a bcd", "e fgh"]);
+    feed(&mut em, b"\x1b[2'~");
+    assert_eq!(screen_text(&em), ["acd", "egh"]);
+}
+
+#[test]
+fn sl_and_sr_shift_screen() {
+    let mut em = screen(6, 2, 0, b"abcd\r\nefgh\x1b[2 @");
+    assert_eq!(screen_text(&em), ["cd", "gh"]);
+    feed(&mut em, b"\x1b[ A");
+    assert_eq!(screen_text(&em), [" cd", " gh"]);
+}
+
+#[test]
+fn csi_s_and_u_are_decsc_and_decrc() {
+    let em = screen(6, 3, 0, b"\x1b[2;3H\x1b[s\x1b[H\x1b[ux");
+    assert_eq!(row_text(&em, 1), "  x");
+}
+
+#[test]
+fn decrc_after_full_history_scroll_keeps_screen_row() {
+    let mut em = screen(4, 3, 2, b"1\r\n2\r\n3\r\n4\r\n5\x1b[2;2H\x1b7");
+    feed(&mut em, b"\x1b[3;1H\n\n\n\n\x1b8");
+    assert_eq!(cursor(&em), (1, 1), "the saved line is a held index");
+}
+
+#[test]
+fn decrc_after_ed3_goes_to_saved_row_clamped() {
+    let mut em = screen(
+        4,
+        3,
+        5,
+        b"1\r\n2\r\n3\r\n4\r\n5\x1b[3;2H\x1b7\x1b[3J\x1b[H\x1b8",
+    );
+    assert_eq!(
+        cursor(&em),
+        (2, 1),
+        "history 2 + row 2, clamped to the last row"
+    );
+    feed(&mut em, b"x");
+    assert_eq!(row_text(&em, 2), "5x");
+}
+
+#[test]
+fn decrc_restores_underline_off_over_current_style() {
+    let em = screen(4, 2, 0, b"\x1b[0m\x1b7\x1b[4:3m\x1b8x");
+    assert_eq!(
+        cell(&em, 0, 0).flags().underline_style(),
+        UnderlineStyle::None
+    );
+}
+
+#[test]
+fn decrc_restores_gl_table_but_not_g_sets() {
+    // DECRC goes back to column 0 and brings back DEC graphics in GL; G0
+    // still holds US, so SI shows it.
+    let em = screen(6, 2, 0, b"\x1b(0\x1b7\x1b(Bqq\x1b8q\x0fq");
+    assert_eq!(row_text(&em, 0), "─q");
+}
+
+#[test]
+fn underline_colour_without_underline_is_not_stored() {
+    let em = screen(4, 2, 0, b"\x1b[58;5;1mx\x1b[4my");
+    assert_eq!(cell(&em, 0, 0).underline_color(), None);
+    assert_eq!(
+        cell(&em, 0, 1).underline_color(),
+        Some(TermColor::Indexed(1))
+    );
+}
+
+#[test]
+fn decaln_fills_e() {
+    let em = screen(3, 2, 0, b"ab\x1b#8");
+    assert_eq!(screen_text(&em), ["EEE", "EEE"]);
+    assert_eq!(cursor(&em), (0, 0));
+}
+
+#[test]
+fn irm_inserts_on_print() {
+    let em = screen(6, 2, 0, b"abc\x1b[1G\x1b[4hx");
+    assert_eq!(row_text(&em, 0), "xabc");
+}
+
+#[test]
+fn origin_mode_homes_to_region() {
+    let mut em = screen(4, 5, 0, b"\x1b[2;4r\x1b[?6h");
+    assert_eq!(cursor(&em), (1, 0));
+    feed(&mut em, b"\x1b[10;1H");
+    assert_eq!(cursor(&em), (3, 0), "clamped to the region");
+}
+
+#[test]
+fn decstr_keeps_screen_and_resets_pen_and_modes() {
+    let mut em = screen(6, 3, 0, b"ab\x1b[1m\x1b[?25l\x1b[?1h\x1b[4h\x1b[!p");
+    assert_eq!(row_text(&em, 0), "ab");
+    assert!(em.view().cursor().visible);
+    assert!(!em.modes().cursor_keys_app);
+    feed(&mut em, b"c");
+    assert!(!cell(&em, 0, 2).flags().bold());
+    assert_eq!(row_text(&em, 0), "abc", "insert mode is off");
+}
+
+#[test]
+fn decstr_drops_the_link() {
+    let em = screen(6, 3, 0, b"\x1b]8;;https://x.test\x07\x1b[!px");
+    assert_eq!(cell(&em, 0, 0).hyperlink(), None);
+}
+
+#[test]
+fn ed1_at_last_column_clears_wrap_of_row_below() {
+    let em = screen(4, 3, 0, b"abcdefgh\x1b[1;4H\x1b[1J");
+    assert!(!wrapped(&em, 1));
+    assert_eq!(row_text(&em, 1), "efgh");
+}
+
+#[test]
+fn ed1_on_last_row_clears_nothing_below() {
+    let em = screen(4, 2, 2, b"abcdefgh\x1b[2;4H\x1b[1J");
+    assert_eq!(screen_text(&em), ["", ""]);
+}
+
+#[test]
+fn rep_repeats_the_last_cluster() {
+    let em = screen(10, 2, 0, "e\u{301}\x1b[2b".as_bytes());
+    assert_eq!(row_text(&em, 0), "e\u{301}e\u{301}e\u{301}");
+}
+
+#[test]
+fn rep_after_any_sequence_does_nothing() {
+    for between in [&b"\r"[..], b"\x1b[m", b"\x1b7", b"\x1b]0;t\x07"] {
+        let mut bytes = b"\x1b[2Gx".to_vec();
+        bytes.extend_from_slice(between);
+        bytes.extend_from_slice(b"\x1b[3b");
+        let em = screen(10, 2, 0, &bytes);
+        assert_eq!(row_text(&em, 0).trim(), "x", "after {between:?}");
+    }
+}
+
+#[test]
+fn rep_after_rep_is_noop() {
+    let em = screen(10, 2, 0, b"x\x1b[b\x1b[b");
+    assert_eq!(row_text(&em, 0), "xx");
+}
+
+#[test]
+fn rep_of_huge_count_equals_printing_it() {
+    for count in [237, 1001] {
+        let repeated = screen(10, 4, 5, format!("ab\x1b[{count}b").as_bytes());
+        let printed = screen(10, 4, 5, format!("ab{}", "b".repeat(count)).as_bytes());
         assert_eq!(
-            cell.bg,
-            TermColor::Indexed(4),
-            "ECH cell {i} should carry the current bg (blue)"
+            crate::support::held_texts(&repeated),
+            crate::support::held_texts(&printed)
+        );
+        assert_eq!(cursor(&repeated), cursor(&printed));
+        assert_eq!(
+            repeated.view().first(),
+            printed.view().first(),
+            "count {count}"
         );
     }
 }
 
 #[test]
-fn bce_scroll_exposed_row_fills_current_background() {
-    // A row newly exposed by scrolling inherits the current background.
-    let mut em = VtEmulator::new(8, 3, 0);
-    em.process(b"\x1b[42m"); // bg = green (indexed 2)
-    em.process(b"\x1b[5S"); // SU 5 — scroll up past the viewport height
-    let snap = em.view();
-    let last = snap.rows.len() - 1;
-    assert_eq!(
-        snap.rows[last].cells[0].bg,
-        TermColor::Indexed(2),
-        "scroll-exposed row should carry the current bg (green)"
-    );
+fn huge_rep_count_is_bounded() {
+    let em = screen(80, 24, 1000, b"x\x1b[2147483647b");
+    assert_eq!(row_text(&em, 0).len(), 80);
 }
 
 #[test]
-fn bce_default_background_stays_default() {
-    // No SGR bg set: erase must remain Default (no spurious colour).
-    let mut em = VtEmulator::new(6, 1, 0);
-    em.process(b"xyz");
-    em.process(b"\x1b[2K");
-    let snap = em.view();
-    assert_eq!(snap.rows[0].cells[0].bg, TermColor::Default);
+fn huge_il_dl_su_sd_counts_clear_the_region() {
+    for op in ["L", "M", "S", "T"] {
+        let em = screen(
+            4,
+            3,
+            0,
+            format!("a\r\nb\r\nc\x1b[1;1H\x1b[2147483647{op}").as_bytes(),
+        );
+        assert_eq!(screen_text(&em), ["", "", ""], "CSI {op}");
+    }
 }
 
 #[test]
-fn wide_char_occupies_two_cells() {
-    use keepdeck_vt::CellFlags;
-    // U+3042 あ (Hiragana) is East-Asian Wide → 2 cells. The base cell
-    // carries WIDE_CHAR, the next is a WIDE_CHAR_SPACER, and the cursor
-    // advances by 2.
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process("あ".as_bytes());
-    let snap = em.view();
-    assert_eq!(snap.rows[0].cells[0].c, 'あ');
-    assert!(
-        snap.rows[0].cells[0].flags.contains(CellFlags::WIDE_CHAR),
-        "base cell must be flagged WIDE_CHAR"
-    );
-    assert!(
-        snap.rows[0].cells[1]
-            .flags
-            .contains(CellFlags::WIDE_CHAR_SPACER),
-        "following cell must be a WIDE_CHAR_SPACER"
-    );
-    assert_eq!(snap.cursor.col, 2, "cursor advances by 2 for a wide char");
+fn apc_with_non_ascii_prints_the_rest() {
+    let em = screen(10, 2, 0, "\x1b_abé1\x1b\\2".as_bytes());
+    assert_eq!(row_text(&em, 0), "12");
 }
 
 #[test]
-fn narrow_char_still_one_cell() {
-    use keepdeck_vt::CellFlags;
-    let mut em = VtEmulator::new(10, 1, 0);
-    em.process(b"A");
-    let snap = em.view();
-    assert!(!snap.rows[0].cells[0].flags.contains(CellFlags::WIDE_CHAR));
-    assert_eq!(snap.cursor.col, 1);
+fn non_ascii_aborts_csi() {
+    let em = screen(10, 2, 0, "\x1b[1é2m".as_bytes());
+    assert_eq!(row_text(&em, 0), "2m");
 }
 
 #[test]
-fn wide_char_wraps_whole_at_right_edge() {
-    use keepdeck_vt::CellFlags;
-    // 3-col grid, two narrow chars then a wide one: the wide char can't fit
-    // in the last column, so it wraps to the next row as a pair.
-    let mut em = VtEmulator::new(3, 2, 0);
-    em.process(b"ab");
-    em.process("漢".as_bytes());
-    let snap = em.view();
-    // Wrapped onto row 1, cells 0-1.
-    assert_eq!(snap.rows[1].cells[0].c, '漢');
-    assert!(snap.rows[1].cells[0].flags.contains(CellFlags::WIDE_CHAR));
-    assert!(snap.rows[1].cells[1]
-        .flags
-        .contains(CellFlags::WIDE_CHAR_SPACER));
-    assert_eq!(snap.cursor.row, 1);
-    assert_eq!(snap.cursor.col, 2);
+fn c1_inside_osc_abandons_it() {
+    let em = screen(10, 2, 0, "\x1b]8;;u\u{9b}1Gx".as_bytes());
+    assert_eq!(row_text(&em, 0), "x");
+    assert_eq!(cell(&em, 0, 0).hyperlink(), None);
+}
+
+#[test]
+fn unregistered_sequences_change_nothing() {
+    let em = screen(6, 3, 0, b"\x1b[2;3H\x1b7\x1b[H\x1b[?u\x1b[>4;2mx");
+    assert_eq!(row_text(&em, 0), "x", "CSI ? u is not DECRC");
+    assert!(!cell(&em, 0, 0).flags().faint());
+    assert!(!cell(&em, 0, 0).flags().bold());
 }

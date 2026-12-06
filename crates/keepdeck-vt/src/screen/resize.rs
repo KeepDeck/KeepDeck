@@ -1,0 +1,69 @@
+//! A size change (xterm's `Buffer.resize`, `common/buffer/Buffer.ts:150-265`):
+//! the height goes through the history, the width through the reflow (the
+//! main buffer) or a cut (the alternate one).
+
+use super::Screen;
+use crate::{Cell, Row};
+
+impl Screen {
+    /// Resizes to `cols` × `rows`, both already clamped.
+    pub(crate) fn resize(&mut self, cols: usize, rows: usize) {
+        let null = Cell::default();
+        let (old_cols, old_rows) = (self.cols, self.rows());
+        if cols > old_cols {
+            for row in &mut self.ring.lines {
+                row.resize(cols, &null);
+            }
+        }
+        let mut ybase = self.history();
+        let mut pulled = 0;
+        if rows > old_rows {
+            for _ in old_rows..rows {
+                let lines = self.ring.lines.len();
+                if lines < rows + ybase {
+                    if ybase > 0 && lines <= ybase + self.y + pulled + 1 {
+                        // No line below the cursor: one comes back from the
+                        // history.
+                        ybase -= 1;
+                        pulled += 1;
+                    } else {
+                        self.ring.lines.push_back(Row::new(cols, &null, false));
+                    }
+                }
+            }
+        } else {
+            for _ in rows..old_rows {
+                let lines = self.ring.lines.len();
+                if lines > rows + ybase {
+                    if lines > ybase + self.y + 1 {
+                        // A line below the cursor goes, whatever it holds.
+                        self.ring.lines.pop_back();
+                    } else {
+                        // The top row goes into the history.
+                        ybase += 1;
+                    }
+                }
+            }
+        }
+        self.ring.rows = rows;
+        let excess = self.ring.lines.len().saturating_sub(self.ring.limit + rows);
+        if excess > 0 {
+            self.ring.trim_front(excess);
+            self.saved.line = self.saved.line.saturating_sub(excess);
+        }
+        self.x = self.x.min(cols - 1);
+        self.y = self.y.min(rows - 1) + pulled;
+        self.saved.x = self.saved.x.min(cols - 1);
+        self.top = 0;
+        self.bottom = rows - 1;
+        if self.reflows {
+            self.reflow(old_cols, cols, rows);
+        }
+        if cols < old_cols {
+            for row in &mut self.ring.lines {
+                row.resize(cols, &null);
+            }
+        }
+        self.cols = cols;
+    }
+}

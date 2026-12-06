@@ -2,12 +2,23 @@
 name = "keepdeck-vt"
 version = "0.1.0"
 edition = "2021"
-description = "A VT emulator by the xterm standard — parser, screen grid and line numbers — forked from ClaudeWrapper's term_core: no IO, clock, threads or product rule."
+description = "A VT emulator that follows xterm.js 5.5 — parser, screen and line numbers — forked from ClaudeWrapper's term_core: no IO, clock, threads or product rule."
+
+# The screen tests are one binary, so their shared helpers are one crate's.
+autotests = false
+
+[[test]]
+name = "vt"
+path = "tests/vt.rs"
 
 [dependencies]
 # How many cells a character takes (wide CJK and emoji take two).
 unicode-width = "0.2"
+# Where one grapheme cluster ends.
+unicode-segmentation = "1.13"
 
 [dev-dependencies]
 # Its source read for IO, a clock, randomness and threads.
 keepdeck-purity = { path = "../keepdeck-purity" }
+# The width tests read the generated fixture of single RGI emoji.
+serde_json = "1"

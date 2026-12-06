@@ -287,7 +287,12 @@ fn decorations(
     };
     if let Some(underline) = cell.style.underline {
         match underline.style {
-            UnderlineStyle::Single => line(UNDERLINE, underline.color),
+            // Curly, dotted and dashed draw as a single stroke until the
+            // renderer draws their own shapes.
+            UnderlineStyle::Single
+            | UnderlineStyle::Curly
+            | UnderlineStyle::Dotted
+            | UnderlineStyle::Dashed => line(UNDERLINE, underline.color),
             UnderlineStyle::Double => {
                 for fraction in DOUBLE_UNDERLINE {
                     line(fraction, underline.color);

@@ -4,8 +4,19 @@ Forked from ClaudeWrapper `crates/term_core` (github.com/arttttt/AnyClaude,
 commit b44ab96dccb2f308578e1a5173f818d88aeed35c), Apache License 2.0
 (https://www.apache.org/licenses/LICENSE-2.0). Same author as KeepDeck.
 
-Parsing and grid behaviour are term_core's, unchanged. The sources were
-formatted with rustfmt. What changed in the fork:
+The parser and the screen are ported from xterm.js 5.5.0
+(github.com/xtermjs/xterm.js), MIT License:
+
+  Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+  Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+  Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+The width of a grapheme cluster follows the rules of string-width 8.3.0
+(github.com/sindresorhus/string-width), MIT License, Copyright (c) Sindre
+Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com).
+
+The sources were formatted with rustfmt. What changed in the fork, first while
+term_core's parsing and grid behaviour stood unchanged:
 
 - The package is `keepdeck-vt` (was `term_core`), with its own description;
   the workspace-lints table and the `dump` example are gone.
@@ -51,3 +62,41 @@ formatted with rustfmt. What changed in the fork:
 - Comments that named the removed items, ClaudeWrapper's renderer or its
   design documents (a spec's or a research note's sections) are reworded to
   the xterm or ECMA-48 behaviour they stand for.
+
+The parser and the screen were then rewritten to follow xterm.js 5.5.0:
+
+- The parser is a port of xterm's: the UTF-8 decoder (`Utf8ToUtf32`; a
+  malformed sequence is dropped, never U+FFFD), the VT500 transition table
+  over code points, params with sub-params, and OSC collection up to xterm's
+  payload limit. CSI and ESC dispatch by their exact prefix, intermediates
+  and final byte. One fix to xterm: continuation bytes held across chunks
+  are counted by number, so a sequence split after a `0x80` byte decodes.
+  DCS payloads are read and dropped.
+- `grid.rs` (with its rewrap) is replaced by a port of xterm's `Buffer`: the
+  line ring with its scrollback limit and evicted count, the cursor and its
+  pending wrap, the scroll region, tab stops, the saved cursor (DECSC), the
+  wrapped flags, erase, insert and delete, scroll, resize, and the reflow of
+  `BufferReflow.ts`. The main and alternate buffers switch as xterm's
+  `BufferSet` does, and both resize.
+- Printing works by grapheme cluster as Ink counts it: UAX #29 cluster
+  boundaries (`unicode-segmentation`, a new dependency) and string-width's
+  widths, with the Unicode sets V8 knows generated into `src/width/sets.rs`
+  by `conformance/unicodeSets.test.ts`. A cluster wider than two columns is
+  padded; one that widens or narrows moves the cursor; a default-ignorable
+  standing alone takes no cell; a cluster holds at most 32 code points. Fixes
+  to xterm's wide-character hygiene: inserting cells blanks a spacer left
+  without its head, a cut row blanks a wide head left without its spacer.
+- The SGR pen carries the underline styles (4:0–4:5), the underline colour
+  (58/59), overline, protection and the hyperlink (OSC 8). REP, DECSC/DECRC
+  with the charsets, DECSTR, RIS, ED3, DECALN, DECSCA with DECSED/DECSEL,
+  LNM, the G0–G3 charsets with DEC graphics, IRM, origin mode, reverse
+  wraparound, and the DECRQM replies are xterm's.
+- `VtEmulator::new` takes a `Setup` (size, scrollback, base palette, LNM,
+  cursor blink); `process` returns how many bytes it consumed;
+  `take_changes` reports the changed lines. `RenderView` is opaque, with the
+  cursor shape and a `Colors` that resolves colour codes; `Cell` and `Row`
+  are read through methods. `xterm_256` is replaced by `Colors::indexed`.
+- The title, the working directory (OSC 7) and the prompt marks (OSC 133)
+  are read and dropped until the emulator reports them as facts.
+- The tests are one integration binary, `tests/vt.rs`, with shared helpers in
+  `tests/support`.

@@ -1,253 +1,230 @@
-//! Parser smoke tests — feed bytes, collect Actions, assert.
+use super::{ident, Action, Parser, OSC_PAYLOAD_LIMIT};
 
-use super::*;
+/// An action, owned, for comparing.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Print(String),
+    Execute(char),
+    Csi(u32, Vec<i32>, Vec<Vec<i32>>),
+    Esc(u32),
+    DcsEnd,
+    Osc(Option<(u32, String)>),
+}
 
-fn collect(input: &[u8]) -> Vec<Action> {
-    let mut p = Parser::new();
-    let mut out = Vec::new();
-    p.advance(input, |a| out.push(a));
-    out
+fn parse_chunks(chunks: &[&[u8]]) -> Vec<Seen> {
+    let mut parser = Parser::new();
+    let mut seen = Vec::new();
+    for chunk in chunks {
+        parser.advance(chunk, |action| {
+            seen.push(match action {
+                Action::Print(chars) => Seen::Print(chars.iter().collect()),
+                Action::Execute(c) => Seen::Execute(c),
+                Action::Csi { ident, params } => Seen::Csi(
+                    ident,
+                    params.iter().collect(),
+                    (0..params.len()).map(|i| params.sub(i).to_vec()).collect(),
+                ),
+                Action::Esc { ident } => Seen::Esc(ident),
+                Action::DcsUnhook => Seen::DcsEnd,
+                Action::OscEnd(osc) => Seen::Osc(osc.map(|osc| (osc.id, osc.data.to_string()))),
+            });
+        });
+    }
+    seen
+}
+
+fn parse(bytes: &[u8]) -> Vec<Seen> {
+    parse_chunks(&[bytes])
+}
+
+fn print(text: &str) -> Seen {
+    Seen::Print(text.to_string())
+}
+
+fn csi(ident: u32, params: &[i32]) -> Seen {
+    Seen::Csi(ident, params.to_vec(), vec![Vec::new(); params.len()])
+}
+
+const ST: u32 = ident(b"", b'\\');
+
+#[test]
+fn prints_ascii_and_utf8_as_one_run() {
+    assert_eq!(parse("ab€😀".as_bytes()), [print("ab€😀")]);
 }
 
 #[test]
-fn prints_ascii() {
+fn print_run_ends_at_a_control_and_at_chunk_end() {
     assert_eq!(
-        collect(b"abc"),
-        vec![Action::Print('a'), Action::Print('b'), Action::Print('c'),]
-    );
-}
-
-#[test]
-fn decodes_utf8_two_byte() {
-    // U+00E9 é = 0xC3 0xA9
-    assert_eq!(collect(&[0xC3, 0xA9]), vec![Action::Print('é')]);
-}
-
-#[test]
-fn decodes_utf8_four_byte_emoji() {
-    // 🦀 (U+1F980) = F0 9F A6 80
-    assert_eq!(
-        collect(&[0xF0, 0x9F, 0xA6, 0x80]),
-        vec![Action::Print('🦀')]
-    );
-}
-
-#[test]
-fn c0_controls() {
-    assert_eq!(collect(b"\x07"), vec![Action::Bell]);
-    assert_eq!(collect(b"\x08"), vec![Action::Backspace]);
-    assert_eq!(collect(b"\t"), vec![Action::Tab]);
-    assert_eq!(collect(b"\n"), vec![Action::LineFeed]);
-    assert_eq!(collect(b"\r"), vec![Action::CarriageReturn]);
-}
-
-#[test]
-fn csi_cursor_moves() {
-    assert_eq!(collect(b"\x1b[5A"), vec![Action::CursorUp(5)]);
-    assert_eq!(collect(b"\x1b[B"), vec![Action::CursorDown(1)]);
-    assert_eq!(
-        collect(b"\x1b[3;7H"),
-        vec![Action::CursorPosition { row: 3, col: 7 }]
-    );
-    assert_eq!(
-        collect(b"\x1b[H"),
-        vec![Action::CursorPosition { row: 1, col: 1 }]
-    );
-}
-
-#[test]
-fn csi_edit_primitives_p0() {
-    // ECH / DCH / ICH / REP / VPA — the ECMA-48 edits a TUI redraws with.
-    assert_eq!(collect(b"\x1b[3X"), vec![Action::EraseChars(3)]);
-    assert_eq!(collect(b"\x1b[2P"), vec![Action::DeleteChars(2)]);
-    assert_eq!(collect(b"\x1b[5@"), vec![Action::InsertChars(5)]);
-    assert_eq!(collect(b"\x1b[4b"), vec![Action::RepeatLast(4)]);
-    assert_eq!(collect(b"\x1b[10d"), vec![Action::CursorVerticalAbs(10)]);
-    assert_eq!(collect(b"\x1b[2E"), vec![Action::CursorNextLine(2)]);
-    assert_eq!(collect(b"\x1b[2F"), vec![Action::CursorPrevLine(2)]);
-}
-
-#[test]
-fn csi_erase_modes() {
-    assert_eq!(
-        collect(b"\x1b[J"),
-        vec![Action::EraseDisplay(EraseMode::ToEnd)]
-    );
-    assert_eq!(
-        collect(b"\x1b[2J"),
-        vec![Action::EraseDisplay(EraseMode::All)]
-    );
-    assert_eq!(
-        collect(b"\x1b[K"),
-        vec![Action::EraseLine(EraseMode::ToEnd)]
-    );
-}
-
-#[test]
-fn csi_device_attributes() {
-    assert_eq!(collect(b"\x1b[c"), vec![Action::DeviceAttributes]);
-}
-
-#[test]
-fn csi_dsr() {
-    assert_eq!(collect(b"\x1b[6n"), vec![Action::DeviceStatusReport(6)]);
-}
-
-#[test]
-fn dec_private_modes() {
-    assert_eq!(collect(b"\x1b[?25h"), vec![Action::DecModeSet(25)]);
-    assert_eq!(collect(b"\x1b[?1049l"), vec![Action::DecModeReset(1049)]);
-    assert_eq!(collect(b"\x1b[?7h"), vec![Action::DecModeSet(7)]);
-    assert_eq!(collect(b"\x1b[?1004h"), vec![Action::DecModeSet(1004)]);
-    assert_eq!(collect(b"\x1b[?2026h"), vec![Action::DecModeSet(2026)]);
-}
-
-#[test]
-fn sgr_basic() {
-    assert_eq!(
-        collect(b"\x1b[1;31m"),
-        vec![
-            Action::SetAttr(SgrAction::SetFlag(CellFlags::BOLD)),
-            Action::SetAttr(SgrAction::Foreground(TermColor::Indexed(1))),
+        parse_chunks(&[b"a\r\nb", b"c"]),
+        [
+            print("a"),
+            Seen::Execute('\r'),
+            Seen::Execute('\n'),
+            print("b"),
+            print("c")
         ]
     );
-    assert_eq!(collect(b"\x1b[m"), vec![Action::SetAttr(SgrAction::Reset)]);
-    assert_eq!(collect(b"\x1b[0m"), vec![Action::SetAttr(SgrAction::Reset)]);
 }
 
 #[test]
-fn sgr_truecolor_and_indexed() {
-    assert_eq!(
-        collect(b"\x1b[38;2;255;128;0m"),
-        vec![Action::SetAttr(SgrAction::Foreground(TermColor::Rgb {
-            r: 255,
-            g: 128,
-            b: 0
-        }))]
-    );
-    assert_eq!(
-        collect(b"\x1b[48;5;42m"),
-        vec![Action::SetAttr(SgrAction::Background(TermColor::Indexed(
-            42
-        )))]
-    );
+fn del_is_ignored_in_ground() {
+    assert_eq!(parse(b"a\x7fb"), [print("a"), print("b")]);
 }
 
 #[test]
-fn sgr_extended_underline() {
+fn csi_params_and_sub_params() {
     assert_eq!(
-        collect(b"\x1b[4;2m"),
-        vec![Action::SetAttr(SgrAction::SetFlag(
-            CellFlags::DOUBLE_UNDERLINE
-        ))]
+        parse(b"\x1b[1;2:3:4;5m"),
+        [Seen::Csi(
+            ident(b"", b'm'),
+            vec![1, 2, 5],
+            vec![vec![], vec![3, 4], vec![]]
+        )]
+    );
+    assert_eq!(
+        parse(b"\x1b[38:2::1:2:3m"),
+        [Seen::Csi(
+            ident(b"", b'm'),
+            vec![38],
+            vec![vec![2, -1, 1, 2, 3]]
+        )]
     );
 }
 
 #[test]
-fn cursor_style_decscusr() {
-    // DECSCUSR — `CSI Ps SP q`. Space is the intermediate.
-    assert_eq!(collect(b"\x1b[3 q"), vec![Action::SetCursorStyle(3)]);
-    assert_eq!(collect(b"\x1b[6 q"), vec![Action::SetCursorStyle(6)]);
+fn empty_sequence_has_one_zero_param() {
+    assert_eq!(parse(b"\x1b[m"), [csi(ident(b"", b'm'), &[0])]);
+    assert_eq!(parse(b"\x1b[;5H"), [csi(ident(b"", b'H'), &[0, 5])]);
 }
 
 #[test]
-fn osc_title_bel_terminator() {
-    assert_eq!(
-        collect(b"\x1b]0;hello world\x07"),
-        vec![Action::SetTitle("hello world".to_string())]
-    );
-    assert_eq!(
-        collect(b"\x1b]2;another title\x07"),
-        vec![Action::SetTitle("another title".to_string())]
-    );
+fn prefix_and_intermediates_make_the_ident() {
+    assert_eq!(parse(b"\x1b[?25h"), [csi(ident(b"?", b'h'), &[25])]);
+    assert_eq!(parse(b"\x1b[>4;2m"), [csi(ident(b">", b'm'), &[4, 2])]);
+    assert_eq!(parse(b"\x1b[2 q"), [csi(ident(b" ", b'q'), &[2])]);
+    assert_eq!(parse(b"\x1b[?2$p"), [csi(ident(b"?$", b'p'), &[2])]);
 }
 
 #[test]
-fn osc_cwd() {
+fn params_are_capped_and_clamped() {
+    let many = format!("\x1b[{}m", vec!["1"; 40].join(";"));
+    let Seen::Csi(_, params, _) = &parse(many.as_bytes())[0] else {
+        panic!("a CSI");
+    };
+    assert_eq!(params.len(), 32);
     assert_eq!(
-        collect(b"\x1b]7;file:///Users/me/proj\x07"),
-        vec![Action::SetCwd("file:///Users/me/proj".to_string())]
-    );
-}
-
-#[test]
-fn osc_hyperlink_and_close() {
-    assert_eq!(
-        collect(b"\x1b]8;;https://example.com\x07"),
-        vec![Action::Hyperlink {
-            params: String::new(),
-            url: "https://example.com".to_string(),
-        }]
-    );
-    assert_eq!(
-        collect(b"\x1b]8;;\x07"),
-        vec![Action::Hyperlink {
-            params: String::new(),
-            url: String::new(),
-        }]
+        parse(b"\x1b[99999999999A"),
+        [csi(ident(b"", b'A'), &[0x7FFF_FFFF])]
     );
 }
 
 #[test]
-fn osc_133_prompt_markers() {
+fn c0_inside_csi_executes() {
     assert_eq!(
-        collect(b"\x1b]133;A\x07"),
-        vec![Action::PromptMarker(PromptKind::Start)]
-    );
-    assert_eq!(
-        collect(b"\x1b]133;B\x07"),
-        vec![Action::PromptMarker(PromptKind::End)]
-    );
-    assert_eq!(
-        collect(b"\x1b]133;P;k=v\x07"),
-        vec![Action::PromptMarker(PromptKind::Cont("k=v".to_string()))]
+        parse(b"\x1b[1\n2H"),
+        [Seen::Execute('\n'), csi(ident(b"", b'H'), &[12])]
     );
 }
 
 #[test]
-fn esc_simple_sequences() {
-    assert_eq!(collect(b"\x1b7"), vec![Action::SaveCursor]);
-    assert_eq!(collect(b"\x1b8"), vec![Action::RestoreCursor]);
-    assert_eq!(collect(b"\x1bM"), vec![Action::ReverseIndex]);
-    assert_eq!(collect(b"\x1bD"), vec![Action::Index]);
-    assert_eq!(collect(b"\x1bE"), vec![Action::NextLine]);
-    assert_eq!(collect(b"\x1b="), vec![Action::KeypadAppMode(true)]);
-    assert_eq!(collect(b"\x1b>"), vec![Action::KeypadAppMode(false)]);
+fn non_ascii_in_a_sequence_errors_to_ground() {
+    assert_eq!(parse("\x1b[1é2m".as_bytes()), [print("2m")]);
+    assert_eq!(parse("\x1bé1".as_bytes()), [print("1")]);
+}
+
+#[test]
+fn esc_sequences() {
+    assert_eq!(
+        parse(b"\x1b7\x1b(0\x1b#8\x1bc"),
+        [
+            Seen::Esc(ident(b"", b'7')),
+            Seen::Esc(ident(b"(", b'0')),
+            Seen::Esc(ident(b"#", b'8')),
+            Seen::Esc(ident(b"", b'c')),
+        ]
+    );
+}
+
+#[test]
+fn c1_controls_execute() {
+    assert_eq!(
+        parse("\u{84}\u{85}".as_bytes()),
+        [Seen::Execute('\u{84}'), Seen::Execute('\u{85}')]
+    );
+}
+
+#[test]
+fn osc_ends_at_bel_st_and_8bit_st() {
+    let osc = |id: u32, data: &str| Seen::Osc(Some((id, data.to_string())));
+    assert_eq!(parse(b"\x1b]8;;u\x07"), [osc(8, ";u")]);
+    assert_eq!(parse(b"\x1b]0;t\x1b\\"), [osc(0, "t"), Seen::Esc(ST)]);
+    assert_eq!(
+        parse("\x1b]2;t\u{9c}x".as_bytes()),
+        [osc(2, "t"), print("x")]
+    );
+}
+
+#[test]
+fn osc_split_across_chunks_collects_once() {
+    assert_eq!(
+        parse_chunks(&[b"\x1b]8;;ht", b"tp\x07"]),
+        [Seen::Osc(Some((8, ";http".to_string())))]
+    );
+}
+
+#[test]
+fn uncollected_osc_is_read_and_dropped() {
+    assert_eq!(parse(b"\x1b]999;x\x07a"), [Seen::Osc(None), print("a")]);
+}
+
+#[test]
+fn osc_without_payload_applies_with_no_data() {
+    assert_eq!(parse(b"\x1b]8\x07"), [Seen::Osc(Some((8, String::new())))]);
+}
+
+#[test]
+fn osc_cancelled_is_not_applied() {
+    assert_eq!(parse(b"\x1b]0;t\x18a"), [Seen::Osc(None), print("a")]);
+}
+
+#[test]
+fn osc_over_the_limit_is_dropped_whole() {
+    let mut bytes = b"\x1b]0;".to_vec();
+    bytes.extend(std::iter::repeat_n(b'x', OSC_PAYLOAD_LIMIT));
+    bytes.push(0x07);
+    assert_eq!(
+        parse(&bytes),
+        [Seen::Osc(Some((0, "x".repeat(OSC_PAYLOAD_LIMIT))))]
+    );
+    bytes.insert(4, b'x');
+    assert_eq!(parse(&bytes), [Seen::Osc(None)]);
 }
 
 #[test]
 fn dcs_body_is_eaten_and_st_returns_to_ground() {
-    // ESC P ... ESC \  — the DCS body must not produce printable Actions,
-    // AND the 7-bit ST (`ESC \`) must return the parser to Ground so that
-    // text after the sequence prints normally. Trailing `AB` proves the
-    // parser recovered (regression guard for the ESC-\ hang).
-    let actions = collect(b"\x1bPq#1234\x1b\\AB");
     assert_eq!(
-        actions,
-        vec![Action::Print('A'), Action::Print('B')],
-        "DCS body must be eaten and ESC \\ must restore Ground; got {actions:?}"
+        parse(b"\x1bP1$qm\x1b\\x"),
+        [Seen::DcsEnd, Seen::Esc(ST), print("x")]
     );
 }
 
 #[test]
 fn sos_pm_apc_bodies_are_eaten_and_st_returns_to_ground() {
-    // SOS (ESC X), PM (ESC ^), APC (ESC _) — same contract as DCS: body
-    // eaten, `ESC \` restores Ground, following text prints.
-    for intro in [b"\x1bX", b"\x1b^", b"\x1b_"] {
-        let mut input = intro.to_vec();
-        input.extend_from_slice(b"payload;data\x1b\\Z");
-        let actions = collect(&input);
-        assert_eq!(
-            actions,
-            vec![Action::Print('Z')],
-            "string state {intro:?} must eat body and recover on ESC \\; got {actions:?}"
-        );
+    for bytes in [b"\x1bXab\x1b\\x", b"\x1b^ab\x1b\\x", b"\x1b_ab\x1b\\x"] {
+        assert_eq!(parse(bytes), [Seen::Esc(ST), print("x")], "{bytes:?}");
     }
 }
 
 #[test]
 fn string_states_recover_on_8bit_st() {
-    // The 8-bit C1 ST (0x9C) terminator must still work for DCS.
-    let actions = collect(b"\x1bPq#1\x9cY");
-    assert_eq!(actions, vec![Action::Print('Y')]);
+    assert_eq!(
+        parse("\x1bPq#0\u{9c}x".as_bytes()),
+        [Seen::DcsEnd, print("x")]
+    );
+    assert_eq!(parse("\x1b_ab\u{9c}x".as_bytes()), [print("x")]);
+}
+
+#[test]
+fn raw_8bit_st_is_not_a_terminator() {
+    assert_eq!(parse(b"\x1b_ab\x9cx\x1b\\y"), [Seen::Esc(ST), print("y")]);
 }

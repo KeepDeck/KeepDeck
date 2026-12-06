@@ -1,9 +1,6 @@
-//! The builder's rules, each on a screen keepdeck-vt drew from real bytes (or,
-//! where the fork cannot yet produce one, on rows written by hand).
+//! The builder's rules, each on a screen keepdeck-vt drew from real bytes.
 
-use keepdeck_vt::{
-    Cell, CellExtra, CellFlags, CursorState, CursorStyle, LineNo, RenderView, Row, VtEmulator,
-};
+use keepdeck_vt::{LineNo, Setup, VtEmulator};
 
 use super::*;
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -26,9 +23,29 @@ fn theme() -> TerminalTheme {
     }
 }
 
+/// An emulator in the theme's palette, with `scrollback` lines of history.
+fn emulator(cols: usize, rows: usize, scrollback: usize) -> VtEmulator {
+    VtEmulator::new(Setup {
+        cols,
+        rows,
+        scrollback,
+        palette: theme().palette(),
+        new_line_mode: false,
+        cursor_blink: true,
+    })
+}
+
+/// Gives the emulator every byte, however many it takes a call.
+fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let taken = em.process(bytes);
+        bytes = &bytes[taken..];
+    }
+}
+
 fn screen(cols: usize, rows: usize, bytes: &[u8]) -> VtEmulator {
-    let mut em = VtEmulator::new(cols, rows, 100);
-    em.process(bytes);
+    let mut em = emulator(cols, rows, 100);
+    feed(&mut em, bytes);
     em
 }
 
@@ -303,7 +320,6 @@ fn a_hidden_cursor_is_not_in_the_frame() {
 #[test]
 fn a_cursor_at_a_pending_wrap_stands_on_the_last_column() {
     let em = screen(4, 2, b"abcd");
-    assert_eq!(em.view().cursor.col, 4, "the fork reports the pending wrap");
     let f = frame(&em, Viewport::Bottom, &[]);
     assert_eq!(f.cursor.map(|c| c.col), Some(3));
 }
@@ -335,9 +351,9 @@ fn the_viewport_shows_lines_from_its_top() {
 
 #[test]
 fn top_is_clamped_to_the_lines_held() {
-    let mut em = VtEmulator::new(4, 2, 2);
-    em.process(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
-    assert_eq!(em.view().first, LineNo(2), "the fork keeps lines 2–5");
+    let mut em = emulator(4, 2, 2);
+    feed(&mut em, b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    assert_eq!(em.view().first(), LineNo(2), "the fork keeps lines 2–5");
     assert_eq!(lines(&frame(&em, at(0, 0.0), &[])), [2, 3]);
     assert_eq!(lines(&frame(&em, at(3, 0.0), &[])), [3, 4]);
     assert_eq!(lines(&frame(&em, at(99, 0.0), &[])), [4, 5]);
@@ -433,51 +449,89 @@ fn highlights_keep_the_order_given() {
     );
 }
 
-/// The Frame of one row written by hand, for what the fork cannot yet put on
-/// its screen.
-fn row_of(cells: Vec<Cell>) -> Frame {
-    let rows = [Row { cells }];
-    let screen = RenderView {
-        rows: &rows,
-        visible_rows: 1,
-        first: LineNo(0),
-        cursor: CursorState {
-            row: 0,
-            col: 0,
-            visible: false,
-            style: CursorStyle::BlockSteady,
-        },
-    };
-    build(screen, Viewport::Bottom, &theme(), &[])
-}
-
 #[test]
-fn a_wide_tail_draws_no_glyph_whatever_it_holds() {
-    let mut tail = Cell {
-        c: 'x',
-        ..Cell::default()
-    };
-    tail.flags.set(CellFlags::WIDE_CHAR_SPACER);
-    let f = row_of(vec![tail]);
-    assert_eq!(cell(&f, 0, 0).text, CellText::Blank);
-    assert_eq!(cell(&f, 0, 0).width, CellWidth::WideTail);
+fn a_wide_tail_draws_no_glyph() {
+    let f = frame(
+        &screen(4, 1, "\x1b[?25l漢".as_bytes()),
+        Viewport::Bottom,
+        &[],
+    );
+    assert_eq!(cell(&f, 0, 0).text, CellText::Char('漢'));
+    assert_eq!(cell(&f, 0, 1).text, CellText::Blank);
+    assert_eq!(cell(&f, 0, 1).width, CellWidth::WideTail);
 }
 
 #[test]
 fn a_cluster_is_one_cell_of_text() {
-    // The fork stores no combining marks yet.
-    let marked = |c: char| Cell {
-        c,
-        extra: Some(Box::new(CellExtra {
-            zerowidth: vec!['\u{301}'],
-            ..CellExtra::default()
-        })),
-        ..Cell::default()
-    };
-    let f = row_of(vec![marked('e'), marked(' '), Cell::default()]);
+    let f = frame(
+        &screen(4, 1, "\x1b[?25le\u{301} \u{301}".as_bytes()),
+        Viewport::Bottom,
+        &[],
+    );
     assert_eq!(cell(&f, 0, 0).text, CellText::Cluster("e\u{301}".into()));
     assert_eq!(cell(&f, 0, 1).text, CellText::Cluster(" \u{301}".into()));
     assert_eq!(cell(&f, 0, 2).text, CellText::Blank);
+}
+
+#[test]
+fn sgr_58_colours_underline() {
+    let em = screen(
+        10,
+        1,
+        b"\x1b[?25l\x1b[4;58;2;1;2;3mA\x1b[58;5;2mB\x1b[1;58;5;2mC\x1b[22;59mD\x1b[2;58;5;2mE",
+    );
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let t = theme();
+    let colour = |col| cell(&f, 0, col).style.underline.map(|u| u.color);
+    assert_eq!(colour(0), Some(rgba(1, 2, 3, 255)));
+    assert_eq!(colour(1), Some(t.ansi[2]));
+    assert_eq!(colour(2), Some(t.ansi[10]), "bold brightens an index");
+    assert_eq!(
+        colour(3),
+        Some(t.foreground),
+        "SGR 59 goes back to the text's"
+    );
+    assert_eq!(
+        colour(4),
+        Some(Rgba {
+            a: 128,
+            ..t.ansi[2]
+        }),
+        "faint halves it"
+    );
+}
+
+#[test]
+fn underline_colour_ignores_inverse() {
+    let em = screen(10, 1, b"\x1b[?25l\x1b[4;7;31;58;5;2mA\x1b[59mB");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let t = theme();
+    assert_eq!(
+        cell(&f, 0, 0).style.underline.map(|u| u.color),
+        Some(t.ansi[2])
+    );
+    assert_eq!(
+        cell(&f, 0, 1).style.underline.map(|u| u.color),
+        Some(t.background),
+        "with none, the drawn foreground"
+    );
+}
+
+#[test]
+fn curly_underline_reaches_frame() {
+    let em = screen(10, 1, b"\x1b[?25l\x1b[4:3mA\x1b[4:4mB\x1b[4:5mC\x1b[4:0mD");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let style = |col| cell(&f, 0, col).style.underline.map(|u| u.style);
+    assert_eq!(style(0), Some(UnderlineStyle::Curly));
+    assert_eq!(style(1), Some(UnderlineStyle::Dotted));
+    assert_eq!(style(2), Some(UnderlineStyle::Dashed));
+    assert_eq!(style(3), None);
+}
+
+#[test]
+fn cursor_bar_becomes_beam() {
+    let f = frame(&screen(4, 2, b"\x1b[6 q"), Viewport::Bottom, &[]);
+    assert_eq!(f.cursor.map(|c| c.shape), Some(CursorShape::Beam));
 }
 
 #[test]
@@ -491,10 +545,10 @@ fn a_redraw_of_the_same_screen_builds_an_equal_frame() {
     // A beam cursor leaves its cell's colours, so moving it changes no row.
     let mut em = screen(4, 2, b"\x1b[5 qhi");
     let first = frame(&em, Viewport::Bottom, &[]);
-    em.process(b"\x1b[H\x1b[2Jhi");
+    feed(&mut em, b"\x1b[H\x1b[2Jhi");
     let again = frame(&em, Viewport::Bottom, &[]);
     assert_eq!(again, first);
-    em.process(b"\x1b[2;1Hx");
+    feed(&mut em, b"\x1b[2;1Hx");
     let changed = frame(&em, Viewport::Bottom, &[]);
     assert_ne!(changed, again);
     assert_eq!(changed.rows[0], again.rows[0]);
