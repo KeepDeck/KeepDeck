@@ -144,11 +144,11 @@ struct Stage {
 
 impl Display {
     /// Puts a layer-hosting view directly below `webview` in its superview
-    /// and one directly above it, makes the page transparent, builds the painter (SF Mono) and starts
-    /// the render thread, the display link, the supervisor and the observer
-    /// of the main run loop's commits. The window is the webview's, and the
-    /// host's parent is the webview's superview, found by position, never by
-    /// class. `facts` gets every code, `Fact::Transparency` first, on the
+    /// and one directly above it, makes the page transparent, builds the
+    /// painter (SF Mono) and starts the render thread, the display link, the
+    /// supervisor and the observer of the main run loop's commits. The window
+    /// is the webview's, and the hosts' parent is the webview's superview,
+    /// found by position, never by class. `facts` gets every code, `Fact::Transparency` first, on the
     /// main thread or the render thread, inside the display's own calls: it
     /// must not call the display back. Everything that can fail is done
     /// before the page is made transparent: a display that cannot attach
@@ -301,7 +301,7 @@ impl Drop for Display {
     /// The observers are removed (the run loop's and the notifications'),
     /// the render thread stops (every surface let go in its transaction) and
     /// is joined; then the stage goes, and with it the deadline's timer, the
-    /// display link and the host view with every layer on it.
+    /// display link and both host views with every layer on them.
     ///
     /// The join waits for the input the render thread is handling, which is
     /// unbounded if that input waits for a drawable that never comes: wgpu

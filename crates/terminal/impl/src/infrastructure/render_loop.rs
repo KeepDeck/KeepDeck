@@ -1,7 +1,8 @@
 //! The render loop: on each tick of the display, it draws every shown pane
 //! whose view's latest Frame differs from the one it shows, and it sleeps
 //! when none does. A view shown in two slots — its hole and the ghost — has
-//! two panes, each drawn from the view's one Frame. It is the only taker of the drawables of the panes it was handed.
+//! two panes, each drawn from the view's one Frame. It is the only taker of
+//! the drawables of the panes it was handed.
 //! It knows wgpu and Frames, no platform: whatever runs it gives it its
 //! inputs on one thread and carries out its outputs — starting and stopping
 //! the ticks, waking the thread that prepares panes, reporting facts.

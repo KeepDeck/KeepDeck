@@ -1,5 +1,5 @@
 //! The display's refresh, as ticks for the render thread. From macOS 14 the
-//! host view's CADisplayLink, run on a thread of its own: it follows the
+//! below host view's CADisplayLink, run on a thread of its own: it follows the
 //! window's display and keeps the tightest time. Before 14 there is only
 //! CVDisplayLink, deprecated since macOS 15 and used nowhere else. Either way
 //! a tick is queued at most once, and the link pauses while the render loop
