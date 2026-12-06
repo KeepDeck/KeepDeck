@@ -4,7 +4,10 @@
 // - the reporting listener, bound while the protocol takes wheel events
 //   (`onProtocolChange`, 721-768; the listener 690-704);
 // - the always-on listener (800-825).
-// The turn's `amount` is `getLinesScrolled`, which the caller computes.
+// The turn's `lines` are `getLinesScrolled`'s whole lines with the
+// fast-scroll factor applied, which the caller computes; its first branch,
+// no vertical scroll while Shift is held, is ported here
+// (`browser/Viewport.ts:349-352`, as `_getPixelsScrolled` 301-304).
 // `viewport.handleWheel` scrolls xterm's DOM viewport; KeepDeck's view
 // scrolls whole lines, so here a turn of no whole line scrolls nothing.
 
@@ -28,8 +31,8 @@ export interface WheelTurn {
 export type WheelResult = { send: string } | "scrollView" | "nothing";
 
 export interface WheelPane {
-  /** What one turn of `amount` lines does. */
-  turn(turn: WheelTurn, amount: number): WheelResult;
+  /** What one turn of `lines` lines does. */
+  turn(turn: WheelTurn, lines: number): WheelResult;
 }
 
 /** The wheel listeners over `pane`'s mouse service, for a buffer with or
@@ -44,7 +47,8 @@ export function wheelPane(pane: MousePane, hasScrollback: boolean, applicationCu
   pane.mouse.activeProtocol = pane.mouse.activeProtocol;
 
   return {
-    turn(turn, amount) {
+    turn(turn, lines) {
+      const amount = turn.shift ? 0 : lines;
       if (reporting) {
         // `sendEvent`'s wheel branch (641-651).
         if (amount === 0) {

@@ -203,6 +203,27 @@ fn zero_scrollback_main_wheel_sends_arrows() {
 }
 
 #[test]
+fn shift_wheel_does_nothing() {
+    // xterm reads no vertical scroll with Shift held: no report, no arrows,
+    // no scroll of the view.
+    let shifted = MouseEvent {
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        ..wheel_up(4, 2)
+    };
+    for (scrollback, setup) in [
+        (0, &b"\x1b[?1000h\x1b[?1006h"[..]),
+        (0, b"\x1b[?1049h"),
+        (1000, b""),
+    ] {
+        let mut em = after(80, 24, scrollback, setup);
+        assert_eq!(em.wheel(&shifted, 3), Wheel::Nothing, "{setup:?}");
+    }
+}
+
+#[test]
 fn zero_line_wheel_does_nothing() {
     let mut em = after(80, 24, 0, b"\x1b[?1049h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
@@ -302,6 +323,11 @@ fn mouse_matches_xterm() {
             let turn = MouseEvent {
                 x: 40,
                 y: 38,
+                mods: Mods {
+                    shift: flag(&row["shift"]),
+                    alt: flag(&row["option"]),
+                    ..Mods::default()
+                },
                 ..event(4, 2, MouseButton::Wheel, action(text(&row["action"])))
             };
             let lines = u32::try_from(number(&row["lines"])).expect("lines");
@@ -314,7 +340,7 @@ fn mouse_matches_xterm() {
         }
     }
     assert!(
-        reports > 6_000 && wheels >= 720,
+        reports > 6_000 && wheels >= 2160,
         "the table was read: {reports}, {wheels}"
     );
 }

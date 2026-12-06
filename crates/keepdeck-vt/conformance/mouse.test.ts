@@ -111,14 +111,18 @@ function wheelRows(): object[] {
           for (const scrollback of [0, 1000]) {
             for (const lines of [0, 1, 3]) {
               for (const action of ["up", "down"]) {
-                const pane = mousePane(80, 24);
-                pane.mouse.activeProtocol = protocol;
-                pane.mouse.activeEncoding = encoding;
-                // `buffer.hasScrollback`: the normal buffer with a limit.
-                const wheel = wheelPane(pane, !alt && scrollback > 0, decckm);
-                const turn = { col: 4, row: 2, x: 40, y: 38, deltaY: action === "up" ? -1 : 1, ctrl: false, alt: false, shift: false };
-                const result = wheel.turn(turn, lines);
-                rows.push({ kind: "wheel", protocol, encoding, decckm, alt, scrollback, lines, action, result });
+                // Option is the fast-scroll modifier, already in `lines`;
+                // Shift reads no vertical scroll.
+                for (const [shift, option] of [[false, false], [true, false], [false, true]]) {
+                  const pane = mousePane(80, 24);
+                  pane.mouse.activeProtocol = protocol;
+                  pane.mouse.activeEncoding = encoding;
+                  // `buffer.hasScrollback`: the normal buffer with a limit.
+                  const wheel = wheelPane(pane, !alt && scrollback > 0, decckm);
+                  const turn = { col: 4, row: 2, x: 40, y: 38, deltaY: action === "up" ? -1 : 1, ctrl: false, alt: option, shift };
+                  const result = wheel.turn(turn, lines);
+                  rows.push({ kind: "wheel", protocol, encoding, decckm, alt, scrollback, lines, action, shift, option, result });
+                }
               }
             }
           }

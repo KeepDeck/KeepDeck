@@ -78,7 +78,10 @@ impl MouseReports {
 
     /// What a wheel turn of `lines` whole lines does: a report when the
     /// program tracks the wheel, arrow keys on a screen with no scrollback,
-    /// else a scroll of the view.
+    /// else a scroll of the view. With Shift held, nothing: xterm reads no
+    /// vertical scroll then (`Viewport.getLinesScrolled` and
+    /// `_getPixelsScrolled`, `browser/Viewport.ts:301-304, 349-352`), so it
+    /// neither reports, nor sends arrows, nor scrolls.
     pub(crate) fn wheel(
         &mut self,
         event: &MouseEvent,
@@ -86,7 +89,7 @@ impl MouseReports {
         modes: Modes,
         screen: &Screen,
     ) -> Wheel {
-        if lines == 0 {
+        if lines == 0 || event.mods.shift {
             return Wheel::Nothing;
         }
         // xterm's VT200, DRAG and ANY take wheel events (690-704).
