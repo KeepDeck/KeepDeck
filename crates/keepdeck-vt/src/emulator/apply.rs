@@ -136,6 +136,12 @@ impl State {
     pub(super) fn apply(&mut self, action: Action<'_>) -> Flow {
         let open = self.modes.synchronized_output;
         let prints = matches!(action, Action::Print(_) | Action::PrintAscii(_));
+        // A sequence that dispatches nothing (an ignored CSI, one a CAN or
+        // SUB aborts, SOS/PM/APC ended by 0x9C) leaves the run going, where
+        // xterm's next print is a call of its own. That call only blanks the
+        // wide pair the cursor stands in; a print here overwrites no half of
+        // a pair without blanking the other (wide-pair hygiene), with the
+        // same pen, so the cells come out the same.
         let continues = mem::replace(&mut self.printing, prints);
         match action {
             Action::Print(chars) => self.print(chars, continues),
