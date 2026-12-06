@@ -24,9 +24,11 @@ fn core_video_ticks_at_the_display_s_rate_and_pauses() {
             count += 1;
         }
     }
+    // Loose enough for a loaded machine, tight enough to catch every other
+    // refresh, or two ticks a refresh; the harness measures the rate itself.
     let measured = f64::from(count) / start.elapsed().as_secs_f64();
     assert!(
-        (measured - rate).abs() <= rate * 0.1,
+        (measured - rate).abs() <= rate * 0.25,
         "{measured:.1} ticks a second at a nominal {rate:.1} Hz"
     );
 

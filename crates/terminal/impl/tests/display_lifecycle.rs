@@ -197,9 +197,11 @@ mod checks {
         let [(at, Fact::Sync(CommitSync::OnArrival))] = reported[..] else {
             panic!("{reported:?}");
         };
+        // The wait is 100 ms; a loop nothing woke would sleep the pump's
+        // whole second. The bound leaves a loaded machine room between them.
         let waited = at - laid;
         assert!(
-            waited < Duration::from_millis(300),
+            waited < Duration::from_millis(700),
             "placed {waited:?} after its arrival"
         );
         println!("a new page life waits for its marker and wakes the idle loop to give up: ok");
