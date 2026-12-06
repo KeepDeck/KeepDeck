@@ -95,7 +95,9 @@ pub enum AttachError {
     NoRunLoopSource,
 }
 
-/// Where facts go: any thread may report one.
+/// Where facts go: any thread may report one. It is called inside the
+/// display's own calls and passes, so it must not call the [`Display`] back;
+/// a glue that answers a fact with a call hops to the main queue first.
 type Facts = Arc<dyn Fn(Fact) + Send + Sync>;
 
 /// One window's terminal display. It lives on the main thread, where it was
@@ -142,10 +144,11 @@ impl Display {
     /// the render thread, the display link, the supervisor and the observer
     /// of the main run loop's commits. The window is the webview's, and the
     /// host's parent is the webview's superview, found by position, never by
-    /// class. `facts` gets every code, `Fact::Transparency` first.
-    /// Everything that can fail is done before the page is
-    /// made transparent: a display that cannot attach leaves the window as it
-    /// was.
+    /// class. `facts` gets every code, `Fact::Transparency` first, on the
+    /// main thread or the render thread, inside the display's own calls: it
+    /// must not call the display back. Everything that can fail is done
+    /// before the page is made transparent: a display that cannot attach
+    /// leaves the window as it was.
     pub fn attach(
         mtm: MainThreadMarker,
         webview: &NSView,
@@ -279,6 +282,12 @@ impl Drop for Display {
     /// the render thread stops (every surface let go in its transaction) and
     /// is joined; then the stage goes, and with it the deadline's timer, the
     /// display link and the host view with every layer on it.
+    ///
+    /// The join waits for the input the render thread is handling, which is
+    /// unbounded if that input waits for a drawable that never comes: wgpu
+    /// takes a drawable with no timeout, and a window AppKit still reports
+    /// visible while nothing displays it can hold all three. An accepted
+    /// risk, not a refresh at most.
     fn drop(&mut self) {
         self.observer.take();
         self.supervisor.take();
