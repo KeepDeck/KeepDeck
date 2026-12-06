@@ -122,7 +122,11 @@ pub struct Wait {
 pub enum Effect {
     /// Every pane goes.
     HideAll,
-    /// The panes become exactly this layout's, placed so.
+    /// This layout goes on the stage, placed so: each slot it shows shows
+    /// there. A slot only a waiting layout shows keeps its pane, hidden and
+    /// drawn as its Frame changes, for that layout's commit — the stage keeps
+    /// exactly the [`listed`](Epochs::listed) slots, which hold this
+    /// layout's — and every other pane goes.
     Place(Layout, Placement),
     /// How layouts are placed from now on.
     Report(CommitSync),
@@ -168,7 +172,8 @@ impl Epochs {
         self.applied.as_ref().filter(|_| self.on_stage)
     }
 
-    /// The slots the layout on the stage and every waiting layout show.
+    /// The slots the layout on the stage and every waiting layout show: the
+    /// panes the stage keeps.
     pub fn listed(&self) -> BTreeSet<Slot> {
         let placed = self.placed().map(|(layout, _)| layout);
         placed

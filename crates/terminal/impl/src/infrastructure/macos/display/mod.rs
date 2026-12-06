@@ -406,16 +406,14 @@ impl Stage {
         }
     }
 
-    /// The panes become `layout`'s, placed by `placement`: every slot it
-    /// shows has its pane shown — a hole at its rects, blurred as it says,
-    /// the ghost at its rect, as opaque as it says; a pane only a waiting
-    /// layout shows stays, hidden, drawn as its Frame changes, for that
-    /// layout's commit; every other pane goes. Panes made at another scale
-    /// take this one.
+    /// `layout`, the epochs' placed one, on the stage by `placement`: every
+    /// slot it shows has its pane shown — a hole at its rects, blurred as it
+    /// says, the ghost at its rect, as opaque as it says; the panes of the
+    /// other slots the epochs list stay, hidden; every other pane goes.
+    /// Panes made at another scale take this one.
     fn place(&mut self, layout: &Layout, placement: Placement) {
         let places = layout.places();
-        let mut kept = self.epochs.listed();
-        kept.extend(layout.slots());
+        let kept = self.epochs.listed();
         let gone: Vec<Slot> = self
             .panes
             .keys()

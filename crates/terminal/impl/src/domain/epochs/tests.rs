@@ -29,11 +29,20 @@ fn l(epoch: u64) -> Layout {
 }
 
 /// `event` handled as the display handles it: the epochs move on, and the
-/// effects it asked for are returned.
+/// effects it asked for are returned. The stage keeps exactly the listed
+/// slots when it places a layout, so each placed layout's slots are listed.
 fn on(epochs: &mut Epochs, event: Event) -> Vec<Effect> {
     let Next { state, effects } = update(epochs, event);
     if let Some(state) = state {
         *epochs = state;
+    }
+    for effect in &effects {
+        if let Effect::Place(layout, _) = effect {
+            assert!(
+                layout.slots().is_subset(&epochs.listed()),
+                "a placed layout's slots are kept"
+            );
+        }
     }
     effects
 }
