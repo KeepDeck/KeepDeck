@@ -25,25 +25,6 @@ use objc2_quartz_core::CADisplayLink;
 
 use crate::infrastructure::render_loop::Input;
 
-/// Which display link ticks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    /// The host view's CADisplayLink.
-    View,
-    /// CVDisplayLink.
-    Cv,
-}
-
-/// The view's display link where the system has it (`view_link`: macOS 14
-/// and later), CVDisplayLink before.
-pub(super) fn kind(view_link: bool) -> Kind {
-    if view_link {
-        Kind::View
-    } else {
-        Kind::Cv
-    }
-}
-
 /// What a display link shares with the render thread: where ticks go, and
 /// whether one is already queued — a tick the render thread has not taken
 /// yet is not queued again.
@@ -83,7 +64,7 @@ pub(super) struct Ticker {
 pub(super) enum Ticks {
     View {
         pace: Arc<Pace>,
-        link: OnTickThread<Retained<CADisplayLink>>,
+        link: OnTickThread,
         run_loop: TickRunLoop,
     },
     Cv {
@@ -96,11 +77,13 @@ pub(super) enum Ticks {
 }
 
 impl Ticker {
-    /// The ticks of `view`'s display, from the display link the system has.
+    /// The ticks of `view`'s display, from the display link the system has:
+    /// the view's own from macOS 14, CVDisplayLink before.
     pub fn new(view: &NSView, beat: Arc<Beat>) -> Option<Ticker> {
-        match kind(objc2::available!(macos = 14.0)) {
-            Kind::View => Some(Ticker::view(view, beat)),
-            Kind::Cv => Ticker::cv(display_of(view.window()?.screen()), beat),
+        if objc2::available!(macos = 14.0) {
+            Some(Ticker::view(view, beat))
+        } else {
+            Ticker::cv(display_of(view.window()?.screen()), beat)
         }
     }
 
@@ -193,7 +176,7 @@ impl Drop for Ticker {
         if let Ticks::View { link, run_loop, .. } = &*self.ticks {
             let link = link.clone();
             run_loop.perform(move || {
-                link.0.invalidate();
+                link.on_tick_thread().invalidate();
                 if let Some(current) = CFRunLoop::current() {
                     current.stop();
                 }
@@ -227,7 +210,7 @@ impl Ticks {
                 pace.wanted.store(on, Ordering::SeqCst);
                 if on && pace.paused.swap(false, Ordering::SeqCst) {
                     let link = link.clone();
-                    run_loop.perform(move || link.0.setPaused(false));
+                    run_loop.perform(move || link.on_tick_thread().setPaused(false));
                 }
             }
             Ticks::Cv { link, .. } => {
@@ -294,28 +277,29 @@ impl Target {
     }
 }
 
-/// A value used only on the view link's thread: there it is added to the run
-/// loop, paused, resumed and invalidated; other threads only retain and
-/// release it, which any Objective-C object allows from any thread.
-pub(super) struct OnTickThread<T>(T);
+/// The view's display link, used only on its own thread: there it is added
+/// to the run loop, paused, resumed and invalidated; other threads only
+/// retain and release it, which any Objective-C object allows from any
+/// thread.
+#[derive(Clone)]
+pub(super) struct OnTickThread(Retained<CADisplayLink>);
 
-impl<T> OnTickThread<T> {
-    /// The value, on the tick thread.
-    fn into_inner(self) -> T {
+impl OnTickThread {
+    /// The link, on the tick thread.
+    fn into_inner(self) -> Retained<CADisplayLink> {
         self.0
     }
-}
 
-impl<T: Clone> Clone for OnTickThread<T> {
-    fn clone(&self) -> Self {
-        OnTickThread(self.0.clone())
+    /// The link, borrowed on the tick thread.
+    fn on_tick_thread(&self) -> &CADisplayLink {
+        &self.0
     }
 }
 
 // SAFETY: see the type's documentation.
-unsafe impl<T> Send for OnTickThread<T> {}
+unsafe impl Send for OnTickThread {}
 // SAFETY: see the type's documentation.
-unsafe impl<T> Sync for OnTickThread<T> {}
+unsafe impl Sync for OnTickThread {}
 
 /// The view link thread's run loop, as other threads reach it: only to
 /// perform a block on it and wake it, which CFRunLoop allows from any thread.
@@ -328,7 +312,7 @@ unsafe impl Sync for TickRunLoop {}
 
 impl TickRunLoop {
     /// Run `block` on the tick thread, in any of its modes.
-    fn perform(&self, block: impl Fn() + 'static) {
+    fn perform(&self, block: impl Fn() + Send + 'static) {
         let block = RcBlock::new(block);
         // SAFETY: a CoreFoundation constant, set before any code runs.
         let common = unsafe { kCFRunLoopCommonModes };

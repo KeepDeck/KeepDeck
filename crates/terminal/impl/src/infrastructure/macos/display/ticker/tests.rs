@@ -3,12 +3,6 @@ use std::time::{Duration, Instant};
 use super::*;
 
 #[test]
-fn the_view_link_from_14_and_core_video_before() {
-    assert_eq!(kind(true), Kind::View);
-    assert_eq!(kind(false), Kind::Cv);
-}
-
-#[test]
 #[allow(deprecated)]
 fn core_video_ticks_at_the_display_s_rate_and_pauses() {
     let (input, inputs) = mpsc::channel();
