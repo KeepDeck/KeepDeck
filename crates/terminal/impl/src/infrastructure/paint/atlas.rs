@@ -162,7 +162,10 @@ pub(super) struct GlyphAtlas {
     packers: Vec<ShelfPacker>,
     /// Layer currently being packed into.
     current_layer: usize,
-    /// Where each glyph sits, and the tick it was last drawn on.
+    /// Where each glyph sits, and the tick it was last drawn on. FxHash, as
+    /// the shape cache's char tier: a glyph's key (a face's glyph, its size
+    /// and subpixel bin) is from a bounded set, and only the glyphs of the
+    /// last ticks stay.
     entries: FxHashMap<CacheKey, Kept<PlacedGlyph>>,
     /// CPU mirror of all layers, laid out layer-major (layer 0 first).
     cpu_data: Vec<u8>,

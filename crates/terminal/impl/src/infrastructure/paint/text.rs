@@ -126,10 +126,15 @@ struct ShapeKey {
 /// drop out. Primary face lookups (`FaceKey → FaceInfo`) are kept for the
 /// lifetime of the cache (handful of entries, no growth concern).
 pub(super) struct TextShapeCache {
-    /// Keyed by text from the terminal: hashed with std's keyed hasher, which
-    /// crafted text cannot make collide.
+    /// Keyed by the terminal's text, strings of any length, an unbounded
+    /// set: hashed with std's keyed hasher, so no text can pile its keys
+    /// into a few buckets.
     entries: HashMap<ShapeKey, Kept<ShapedText>>,
-    /// The face's glyph for a char, `None` when it has none.
+    /// The face's glyph for a char, `None` when it has none. Hashed with the
+    /// text stack's FxHash, which no key guards: the terminal's text chooses
+    /// the chars, but a char and a face are a bounded set (Unicode's chars
+    /// times a few faces) and only those drawn in the last ticks stay, so
+    /// text can crowd its buckets with no more than the last ticks drew.
     char_entries: FxHashMap<CharGlyphKey, Kept<Option<u16>>>,
     face_cache: FxHashMap<FaceKey, Option<FaceInfo>>,
     tick: Tick,
