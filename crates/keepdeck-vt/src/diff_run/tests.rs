@@ -1,0 +1,886 @@
+//! The diff-run's files and tests: the committed streams against both
+//! references' snapshots, the classifier on hand-built pairs, and the
+//! campaign over a directory of generated streams (`#[ignore]`).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::classify::{classify, Frame};
+use super::{
+    run, xterm_color, xterm_underline_color, Class, Improvement, Item, Line, Marks, ModesShown,
+    Outcome, Reference, Shot, Shown, Step, Stream, Style,
+};
+use crate::{width, Palette};
+
+const REFERENCES: [&str; 2] = ["today", "unicode11"];
+
+fn conformance() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance")
+}
+
+fn number(value: &Value) -> usize {
+    value.as_u64().expect("a number") as usize
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex"))
+        .collect()
+}
+
+/// The pane's theme, from the replies table's header.
+fn palette() -> Palette {
+    let text = std::fs::read_to_string(conformance().join("replies.json")).expect("replies.json");
+    let header: Value = serde_json::from_str(&text).expect("json");
+    let rgb = |value: &Value| {
+        let bytes = unhex(value.as_str().expect("a colour"));
+        [bytes[0], bytes[1], bytes[2]]
+    };
+    let header = &header["header"];
+    let ansi: Vec<[u8; 3]> = header["ansi"]
+        .as_array()
+        .expect("sixteen")
+        .iter()
+        .map(rgb)
+        .collect();
+    Palette {
+        foreground: rgb(&header["foreground"]),
+        background: rgb(&header["background"]),
+        cursor: rgb(&header["cursor"]),
+        ansi: ansi.try_into().expect("sixteen colours"),
+    }
+}
+
+fn read_stream(path: &Path) -> Stream {
+    let text = std::fs::read_to_string(path).expect("a stream");
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let header: Value = serde_json::from_str(lines.next().expect("a header")).expect("json");
+    let steps = lines
+        .map(|line| {
+            let step: Value = serde_json::from_str(line).expect("json");
+            if let Some(bytes) = step["bytes"].as_str() {
+                Step::Bytes(unhex(bytes))
+            } else if let Some(size) = step["resize"].as_array() {
+                Step::Resize(number(&size[0]), number(&size[1]))
+            } else {
+                assert_eq!(step["quiet"], json!(true), "a step: {line}");
+                Step::Quiet
+            }
+        })
+        .collect();
+    Stream {
+        cols: number(&header["cols"]),
+        rows: number(&header["rows"]),
+        scrollback: number(&header["scrollback"]),
+        steps,
+    }
+}
+
+fn read_style(value: &Value) -> Style {
+    let field = |at: usize| value[at].as_i64().expect("a number");
+    let underline = field(5) as u8;
+    let link = value[7].as_str().expect("a link");
+    Style {
+        fg: xterm_color(field(0), field(1)),
+        bg: xterm_color(field(2), field(3)),
+        flags: field(4) as u8,
+        underline,
+        underline_color: (underline != 0)
+            .then(|| xterm_underline_color(field(6)))
+            .flatten(),
+        link: (!link.is_empty()).then(|| link.to_string()),
+    }
+}
+
+/// A snapshot line at `cols`: one code point a cell from its text, its
+/// exceptions, its style runs.
+fn read_line(value: &Value, cols: usize, styles: &[Style]) -> Line {
+    let text: Vec<char> = value[1].as_str().expect("text").chars().collect();
+    let mut cells: Vec<(Vec<char>, u8)> = (0..cols)
+        .map(|col| match text.get(col) {
+            Some(&c) => (vec![c], 1),
+            None => (Vec::new(), 1),
+        })
+        .collect();
+    for exception in value[2].as_array().expect("exceptions") {
+        let col = number(&exception[0]);
+        let chars = exception[1]
+            .as_array()
+            .expect("code points")
+            .iter()
+            .map(|point| {
+                char::from_u32(number(point) as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
+            .collect();
+        cells[col] = (chars, number(&exception[2]) as u8);
+    }
+    let runs: Vec<(usize, usize)> = value[3]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .map(|run| (number(&run[0]), number(&run[1])))
+        .collect();
+    let cells = cells
+        .into_iter()
+        .enumerate()
+        .map(|(col, (chars, width))| {
+            let run = runs
+                .iter()
+                .rev()
+                .find(|run| run.0 <= col)
+                .map_or(0, |run| run.1);
+            Shown::new(chars, width, styles[run].clone())
+        })
+        .collect();
+    Line {
+        wrapped: value[0] == json!(1),
+        cells,
+    }
+}
+
+/// A reference's snapshots of `stream`, its lines read at the width each
+/// point had.
+fn read_reference(path: &Path, stream: &Stream) -> Reference {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|_| panic!("{}: VT_CONFORMANCE=write pnpm test:vt", path.display()));
+    let snapshot: Value = serde_json::from_str(&text).expect("json");
+    let styles: Vec<Style> = snapshot["styles"]
+        .as_array()
+        .expect("styles")
+        .iter()
+        .map(read_style)
+        .collect();
+    let lines = snapshot["lines"].as_array().expect("lines");
+    let mut cols_at = Vec::with_capacity(stream.steps.len());
+    let mut cols = stream.cols.max(2);
+    for step in &stream.steps {
+        if let Step::Resize(width, _) = step {
+            cols = (*width).max(2);
+        }
+        cols_at.push(cols);
+    }
+    let points = snapshot["points"]
+        .as_array()
+        .expect("points")
+        .iter()
+        .map(|point| {
+            let step = number(&point["step"]);
+            let cursor = point["cursor"].as_array().expect("a cursor");
+            let modes = point["modes"].as_array().expect("modes");
+            let shot = Shot {
+                alt: point["buffer"] == json!("alt"),
+                history: number(&point["history"]),
+                lines: point["held"]
+                    .as_array()
+                    .expect("held")
+                    .iter()
+                    .map(|index| read_line(&lines[number(index)], cols_at[step], &styles))
+                    .collect(),
+                cursor: (
+                    number(&cursor[0]),
+                    number(&cursor[1]),
+                    cursor[2] == json!(1),
+                ),
+                modes: ModesShown {
+                    cursor_keys: modes[0] == json!(1),
+                    bracketed_paste: modes[1] == json!(1),
+                    tracking: modes[2].as_str().expect("tracking").to_string(),
+                    focus: modes[3] == json!(1),
+                    encoding: modes[4].as_str().expect("encoding").to_string(),
+                },
+                replies: unhex(point["replies"].as_str().expect("replies")),
+            };
+            (step, shot)
+        })
+        .collect();
+    Reference {
+        widths: snapshot["widths"]
+            .as_array()
+            .expect("widths")
+            .iter()
+            .filter_map(|pair| {
+                let point = char::from_u32(number(&pair[0]) as u32)?;
+                Some((point, number(&pair[1]) as u8))
+            })
+            .collect(),
+        error: snapshot["referenceError"].as_object().map(|error| {
+            (
+                number(&error["step"]),
+                error["message"].as_str().expect("a message").to_string(),
+            )
+        }),
+        points,
+    }
+}
+
+/// The streams in `dir`, by name.
+fn streams(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("the streams")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".jsonl").map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Every stream in `streams` against both references' snapshots in
+/// `snapshots`: the outcomes by reference and stream.
+fn run_all(streams_dir: &Path, snapshots: &Path) -> BTreeMap<&'static str, Vec<(String, Outcome)>> {
+    let palette = palette();
+    let mut all = BTreeMap::new();
+    for name in streams(streams_dir) {
+        let stream = read_stream(&streams_dir.join(format!("{name}.jsonl")));
+        for reference in REFERENCES {
+            let path = snapshots.join(format!("{name}.{reference}.json"));
+            let outcome = run(&stream, &read_reference(&path, &stream), palette);
+            all.entry(reference)
+                .or_insert_with(Vec::new)
+                .push((name.clone(), outcome));
+        }
+    }
+    all
+}
+
+/// Per reference: the class counts (`lnm` has no predicate and stays 0),
+/// the compared and skipped points, the reference errors and every
+/// unclassified divergence.
+fn report(all: &BTreeMap<&'static str, Vec<(String, Outcome)>>) -> Value {
+    let mut report = serde_json::Map::new();
+    for (reference, outcomes) in all {
+        let mut classes: BTreeMap<&str, usize> = BTreeMap::from([("lnm", 0)]);
+        let (mut compared, mut skipped) = (0, 0);
+        let mut errors = Vec::new();
+        let mut unclassified = Vec::new();
+        for (name, outcome) in outcomes {
+            compared += outcome.compared;
+            skipped += outcome.skipped;
+            if let Some((step, message)) = &outcome.reference_error {
+                errors.push(json!({ "stream": name, "step": step, "message": message }));
+            }
+            for divergence in &outcome.divergences {
+                *classes.entry(divergence.class.name()).or_default() += 1;
+                if divergence.class == Class::Unclassified {
+                    unclassified.push(json!({
+                        "stream": name,
+                        "step": divergence.step,
+                        "item": format!("{:?}", divergence.item),
+                        "detail": divergence.detail,
+                    }));
+                }
+            }
+            if outcome.compared == 0 {
+                unclassified.push(json!({ "stream": name, "detail": "no point was compared" }));
+            }
+        }
+        report.insert(
+            reference.to_string(),
+            json!({
+                "streams": outcomes.len(),
+                "compared": compared,
+                "skipped": skipped,
+                "classes": classes,
+                "referenceErrors": errors,
+                "unclassified": unclassified,
+            }),
+        );
+    }
+    Value::Object(report)
+}
+
+fn unclassified(report: &Value) -> Vec<String> {
+    REFERENCES
+        .iter()
+        .flat_map(|reference| {
+            report[reference]["unclassified"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |divergence| format!("{reference}: {divergence}"))
+        })
+        .collect()
+}
+
+#[test]
+fn committed_streams_match_xterm_or_fall_in_a_class() {
+    let dir = conformance();
+    let all = run_all(&dir.join("streams"), &dir.join("snapshots"));
+    let report = report(&all);
+    for reference in REFERENCES {
+        eprintln!("{reference}: {}", report[reference]);
+    }
+    assert!(
+        report["today"]["streams"].as_u64() > Some(60),
+        "the streams were read"
+    );
+    let unclassified = unclassified(&report);
+    assert!(
+        unclassified.is_empty(),
+        "{} unclassified:\n{}",
+        unclassified.len(),
+        unclassified.join("\n")
+    );
+}
+
+/// The campaign: every stream in `VT_CAMPAIGN_DIR` against the snapshots
+/// beside it (`pnpm test:vt` with the same variable writes them). Writes
+/// `report.json` there.
+#[test]
+#[ignore = "the campaign: VT_CAMPAIGN_DIR holds the streams and their snapshots"]
+fn campaign() {
+    let dir = PathBuf::from(std::env::var("VT_CAMPAIGN_DIR").expect("VT_CAMPAIGN_DIR"));
+    let all = run_all(&dir, &dir);
+    let report = report(&all);
+    let text = serde_json::to_string_pretty(&report).expect("json");
+    std::fs::write(dir.join("report.json"), text).expect("report.json");
+    for reference in REFERENCES {
+        eprintln!(
+            "{reference}: {} streams, {} compared, {} skipped, classes {}, {} reference errors",
+            report[reference]["streams"],
+            report[reference]["compared"],
+            report[reference]["skipped"],
+            report[reference]["classes"],
+            report[reference]["referenceErrors"]
+                .as_array()
+                .map_or(0, Vec::len)
+        );
+    }
+    let unclassified = unclassified(&report);
+    assert!(
+        unclassified.is_empty(),
+        "{} unclassified (report.json):\n{}",
+        unclassified.len(),
+        unclassified
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+// --- The classifier on hand-built pairs ------------------------------------
+
+/// A cell: its text and width (`""` with width 0 is a spacer).
+fn cell(text: &str, width: u8) -> Shown {
+    Shown::new(text.chars().collect(), width, Style::default())
+}
+
+fn row(wrapped: bool, cells: Vec<Shown>) -> Line {
+    Line { wrapped, cells }
+}
+
+/// Narrow cells, one a char.
+fn narrow(text: &str) -> Vec<Shown> {
+    text.chars().map(|c| cell(&c.to_string(), 1)).collect()
+}
+
+fn shot(alt: bool, lines: Vec<Line>, rows: usize) -> Shot {
+    Shot {
+        alt,
+        history: lines.len() - rows,
+        lines,
+        cursor: (0, 0, false),
+        modes: ModesShown {
+            cursor_keys: false,
+            bracketed_paste: false,
+            tracking: "none".to_string(),
+            focus: false,
+            encoding: "DEFAULT".to_string(),
+        },
+        replies: Vec::new(),
+    }
+}
+
+/// xterm measuring every code point of `text` as Ink does alone, but for
+/// `apart`.
+fn widths(text: &str, apart: &[(char, u8)]) -> BTreeMap<char, u8> {
+    let mut widths: BTreeMap<char, u8> = text
+        .chars()
+        .filter(|c| !c.is_ascii())
+        .map(|c| (c, width::ink_width(&c.to_string()) as u8))
+        .collect();
+    widths.extend(apart.iter().copied());
+    widths
+}
+
+/// The classes `classify` gives, by item.
+fn classes(
+    ours: &Shot,
+    theirs: &Shot,
+    widths: &BTreeMap<char, u8>,
+    marks: &mut Marks,
+) -> Vec<(Item, Class)> {
+    let frame = Frame {
+        cols: ours.lines[0].cells.len(),
+        scrollback: 10,
+        first: 0,
+        ours,
+        theirs,
+        widths,
+    };
+    classify(&frame, marks)
+        .into_iter()
+        .map(|(item, class, _)| (item, class))
+        .collect()
+}
+
+#[test]
+fn classifier_does_not_excuse_a_wrong_join() {
+    // UAX #29 joins `e` and U+0301 and xterm's width of the mark is 0:
+    // splitting them is a bug, whatever the widths say.
+    let ours = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell("e", 1), cell("\u{301}", 1), cell("b", 1), cell("", 1)],
+        )],
+        1,
+    );
+    let theirs = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell("e\u{301}", 1), cell("b", 1), cell("", 1), cell("", 1)],
+        )],
+        1,
+    );
+    let widths = widths("\u{301}", &[]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn classifier_does_not_excuse_a_blank_after_a_narrow_cluster() {
+    // `漢` spans two columns: no padding follows it.
+    let ours = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell("漢", 2), cell("", 0), cell("", 1), cell("c", 1)],
+        )],
+        1,
+    );
+    let theirs = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell("漢", 2), cell("", 0), cell("b", 1), cell("c", 1)],
+        )],
+        1,
+    );
+    let widths = widths("漢", &[]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn classifier_excuses_a_uax29_join_xterm_splits() {
+    for cluster in ["\u{915}\u{93f}", "\u{915}\u{94d}\u{937}"] {
+        // Ours joins the spacing mark or the conjunct; xterm gives the last
+        // code point a cell of its own.
+        let chars: Vec<char> = cluster.chars().collect();
+        let span = width::ink_width(cluster).max(1);
+        let mut mine = vec![Shown::new(
+            chars.clone(),
+            span.min(2) as u8,
+            Style::default(),
+        )];
+        mine.extend((1..span).map(|at| cell("", u8::from(at != 1))));
+        mine.extend(narrow("xyz"));
+        mine.resize(5, cell("", 1));
+        let head: String = chars[..chars.len() - 1].iter().collect();
+        let mut xterm = vec![cell(&head, 1), cell(&chars[chars.len() - 1].to_string(), 1)];
+        xterm.extend(narrow("xyz"));
+        xterm.resize(5, cell("", 1));
+        let ours = shot(false, vec![row(false, mine)], 1);
+        let theirs = shot(false, vec![row(false, xterm)], 1);
+        let widths = widths(cluster, &[]);
+        assert_eq!(
+            classes(&ours, &theirs, &widths, &mut Marks::default()),
+            [(Item::Row(0), Class::Widths)],
+            "{cluster}"
+        );
+    }
+}
+
+#[test]
+fn classifier_excuses_a_dropped_default_ignorable() {
+    // xterm keeps U+200B (width 0) in the cell before; ours drops it alone.
+    let ours = shot(false, vec![row(false, narrow("ab  "))], 1);
+    let mut xterm = vec![cell("a\u{200b}", 1)];
+    xterm.extend(narrow("b  "));
+    let theirs = shot(false, vec![row(false, xterm)], 1);
+    let widths = widths("\u{200b}", &[('\u{200b}', 0)]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Widths)]
+    );
+}
+
+#[test]
+fn classifier_excuses_padding() {
+    // `कोः` spans three columns as Ink counts it: the third is padding,
+    // where xterm (as wide as two here) has the next character.
+    let cluster = "\u{915}\u{94b}\u{903}";
+    assert_eq!(width::ink_width(cluster), 3);
+    let ours = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell(cluster, 2), cell("", 0), cell("", 1), cell("x", 1)],
+        )],
+        1,
+    );
+    let theirs = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell(cluster, 2), cell("", 0), cell("x", 1), cell("", 1)],
+        )],
+        1,
+    );
+    let widths = widths(cluster, &[]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Widths)]
+    );
+}
+
+#[test]
+fn classifier_excuses_a_wider_emoji_and_its_row() {
+    // Unicode 6 gives 👍 one column, Ink two: the row from there on, and
+    // the row that continues it, are `widths`.
+    let mut first = vec![cell("👍", 2), cell("", 0)];
+    first.extend(narrow("ab"));
+    let ours = shot(false, vec![row(false, first), row(true, narrow("c   "))], 2);
+    let mut first = vec![cell("👍", 1)];
+    first.extend(narrow("abc"));
+    let theirs = shot(false, vec![row(false, first), row(true, narrow("    "))], 2);
+    let widths = widths("👍", &[('👍', 1)]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(1), Class::Widths), (Item::Row(0), Class::Widths)]
+    );
+}
+
+/// `aaa👍` and `zz` on four columns: ours wraps the emoji (two columns),
+/// xterm's fits (one).
+fn shifted(theirs_last: &str) -> (Shot, Shot, BTreeMap<char, u8>) {
+    let mut wrapped = vec![cell("👍", 2), cell("", 0)];
+    wrapped.extend(narrow("  "));
+    let ours = shot(
+        false,
+        vec![
+            row(false, narrow("aaa ")),
+            row(true, wrapped),
+            row(false, narrow("zz  ")),
+        ],
+        3,
+    );
+    let mut first = narrow("aaa");
+    first.push(cell("👍", 1));
+    let theirs = shot(
+        false,
+        vec![
+            row(false, first),
+            row(false, narrow(theirs_last)),
+            row(false, narrow("    ")),
+        ],
+        3,
+    );
+    (ours, theirs, widths("👍", &[('👍', 1)]))
+}
+
+#[test]
+fn displacement_matches_lines_shifted_by_a_wider_emoji() {
+    let (ours, theirs, widths) = shifted("zz  ");
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [
+            (Item::Row(2), Class::Widths),
+            (Item::Row(1), Class::Widths),
+            (Item::Row(0), Class::Displaced)
+        ]
+    );
+}
+
+#[test]
+fn displacement_fails_on_changed_content() {
+    let (ours, theirs, widths) = shifted("zy  ");
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [
+            (Item::Row(2), Class::Widths),
+            (Item::Row(1), Class::Widths),
+            (Item::Row(0), Class::Unclassified)
+        ]
+    );
+}
+
+#[test]
+fn reflow_class_is_alt_only() {
+    // xterm shows again the cells a narrowing to two columns cut.
+    for alt in [true, false] {
+        let ours = shot(alt, vec![row(false, narrow("ab  "))], 1);
+        let theirs = shot(alt, vec![row(false, narrow("abcd"))], 1);
+        let mut marks = Marks {
+            narrowest: alt.then_some(2),
+            ..Marks::default()
+        };
+        let expected = if alt {
+            Class::Reflow
+        } else {
+            Class::Unclassified
+        };
+        assert_eq!(
+            classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
+            [(Item::Row(0), expected)],
+            "alt {alt}"
+        );
+    }
+}
+
+#[test]
+fn wide_pair_hygiene_needs_the_rest_of_the_row_to_match() {
+    // DECAWM off: a narrow `z` over `漢`'s tail. xterm keeps the head; ours
+    // blanks it.
+    let ours = shot(false, vec![row(false, narrow("a z"))], 1);
+    let theirs = shot(
+        false,
+        vec![row(false, vec![cell("a", 1), cell("漢", 2), cell("z", 1)])],
+        1,
+    );
+    let widths = widths("漢", &[]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(
+            Item::Row(0),
+            Class::Improvement(Improvement::WidePairHygiene)
+        )]
+    );
+    let other = shot(
+        false,
+        vec![row(false, vec![cell("b", 1), cell("漢", 2), cell("z", 1)])],
+        1,
+    );
+    assert_eq!(
+        classes(&ours, &other, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn classifier_excuses_a_split_mark_whose_base_was_written_over() {
+    // xterm gave the halfwidth sound mark a cell of its own after `カ`;
+    // ours joined it. `カ` is gone, written over: xterm's lone mark is the
+    // evidence (rule 3 on one side).
+    let ours = shot(false, vec![row(false, narrow("abEE"))], 1);
+    let theirs = shot(
+        false,
+        vec![row(
+            false,
+            vec![
+                cell("a", 1),
+                cell("b", 1),
+                cell("\u{ff9e}", 1),
+                cell("E", 1),
+            ],
+        )],
+        1,
+    );
+    let widths = widths("\u{ff9e}", &[]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Widths)]
+    );
+}
+
+#[test]
+fn displacement_matches_a_line_a_wider_character_moved_along() {
+    // A cursor a width moved writes the same text a column further.
+    let ours = shot(false, vec![row(false, narrow("  kC"))], 1);
+    let theirs = shot(false, vec![row(false, narrow(" kC "))], 1);
+    let mut marks = Marks {
+        displaced: true,
+        ..Marks::default()
+    };
+    assert_eq!(
+        classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
+        [(Item::Row(0), Class::Displaced)]
+    );
+    let other = shot(false, vec![row(false, narrow(" kD "))], 1);
+    assert_eq!(
+        classes(&ours, &other, &BTreeMap::new(), &mut marks),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn sgr59_improvement_needs_only_the_underline_colour_to_differ() {
+    let underlined = |colour: Option<crate::TermColor>, text: &str| {
+        let style = Style {
+            underline: 1,
+            underline_color: colour,
+            ..Style::default()
+        };
+        Shown::new(text.chars().collect(), 1, style)
+    };
+    let white = Some(crate::TermColor::Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    });
+    let ours = shot(false, vec![row(false, vec![underlined(None, "f")])], 1);
+    let theirs = shot(false, vec![row(false, vec![underlined(white, "f")])], 1);
+    assert_eq!(
+        classes(&ours, &theirs, &BTreeMap::new(), &mut Marks::default()),
+        [(
+            Item::Row(0),
+            Class::Improvement(Improvement::Sgr59DefaultUnderline)
+        )]
+    );
+    let other = shot(false, vec![row(false, vec![underlined(white, "g")])], 1);
+    assert_eq!(
+        classes(&ours, &other, &BTreeMap::new(), &mut Marks::default()),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn a_width_written_over_still_opens_displacement() {
+    // 👍 takes two columns here and one in Unicode 6; erased, it leaves
+    // only the cursor moved, and what follows lands a column apart.
+    let stream = Stream {
+        cols: 4,
+        rows: 1,
+        scrollback: 10,
+        steps: vec![Step::Bytes("👍\x1b[2Kx".as_bytes().to_vec()), Step::Quiet],
+    };
+    let mut theirs = shot(false, vec![row(false, narrow(" x  "))], 1);
+    theirs.cursor = (2, 0, false);
+    for (written, expected) in [("👍", Class::Displaced), ("ab", Class::Unclassified)] {
+        let stream = Stream {
+            steps: vec![
+                Step::Bytes(format!("{written}\x1b[2Kx").into_bytes()),
+                Step::Quiet,
+            ],
+            ..stream.clone()
+        };
+        let reference = Reference {
+            widths: widths("👍", &[('👍', 1)]),
+            error: None,
+            points: vec![(1, theirs.clone())],
+        };
+        let classes: Vec<(Item, Class)> = run(&stream, &reference, palette())
+            .divergences
+            .into_iter()
+            .map(|divergence| (divergence.item, divergence.class))
+            .collect();
+        assert_eq!(
+            classes,
+            [(Item::Row(0), expected), (Item::Cursor, expected)],
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn cluster_cap_needs_ours_to_be_xterm_s_first_32() {
+    let long: String = std::iter::once('e')
+        .chain(std::iter::repeat_n('\u{301}', 40))
+        .collect();
+    let capped: String = long.chars().take(32).collect();
+    let theirs = shot(
+        false,
+        vec![row(false, vec![cell(&long, 1), cell("x", 1)])],
+        1,
+    );
+    let widths = widths("\u{301}", &[]);
+    for (ours, expected) in [
+        (capped.as_str(), Class::Improvement(Improvement::ClusterCap)),
+        ("e\u{301}", Class::Unclassified),
+    ] {
+        let ours = shot(
+            false,
+            vec![row(false, vec![cell(ours, 1), cell("x", 1)])],
+            1,
+        );
+        assert_eq!(
+            classes(&ours, &theirs, &widths, &mut Marks::default()),
+            [(Item::Row(0), expected)]
+        );
+    }
+}
+
+#[test]
+fn ed1_class_needs_the_marked_line_and_equal_cells() {
+    let ours = shot(
+        false,
+        vec![row(false, narrow("ab")), row(false, narrow("cd"))],
+        2,
+    );
+    let theirs = shot(
+        false,
+        vec![row(false, narrow("ab")), row(true, narrow("cd"))],
+        2,
+    );
+    let other = shot(
+        false,
+        vec![row(false, narrow("ab")), row(true, narrow("ce"))],
+        2,
+    );
+    for (theirs, marked, expected) in [
+        (
+            &theirs,
+            true,
+            Class::Improvement(Improvement::Ed1WrapBelowCursor),
+        ),
+        (&theirs, false, Class::Unclassified),
+        (&other, true, Class::Unclassified),
+    ] {
+        let mut marks = Marks::default();
+        if marked {
+            marks.ed1.insert(1);
+        }
+        assert_eq!(
+            classes(&ours, theirs, &BTreeMap::new(), &mut marks),
+            [(Item::Row(0), expected)]
+        );
+    }
+}
+
+#[test]
+fn a_cursor_report_follows_a_widths_cursor() {
+    // 👍 moved the cursor on a widths row: the CPR it answered is widths
+    // too, and any other reply is not.
+    let mut first = vec![cell("👍", 2), cell("", 0)];
+    first.extend(narrow("ab"));
+    let mut ours = shot(false, vec![row(false, first)], 1);
+    let mut second = vec![cell("👍", 1)];
+    second.extend(narrow("ab "));
+    let mut theirs = shot(false, vec![row(false, second)], 1);
+    (ours.cursor, theirs.cursor) = ((4, 0, false), (3, 0, false));
+    let widths = widths("👍", &[('👍', 1)]);
+    for (replies, expected) in [
+        ((&b"\x1b[1;5R"[..], &b"\x1b[1;4R"[..]), Class::Widths),
+        (
+            (&b"\x1b[1;5R\x1b[0n"[..], &b"\x1b[1;4R"[..]),
+            Class::Unclassified,
+        ),
+    ] {
+        ours.replies = replies.0.to_vec();
+        theirs.replies = replies.1.to_vec();
+        let found = classes(&ours, &theirs, &widths, &mut Marks::default());
+        assert_eq!(found.last(), Some(&(Item::Replies, expected)));
+    }
+}

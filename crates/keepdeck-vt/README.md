@@ -80,9 +80,46 @@ writes them anew. The generators are `conformance/*.test.ts`:
   from the layouts, not recorded; `conformance/manual/README.md` is the
   person's check of it.
 
+- `snapshots.test.ts`: the diff-run's references. Every stream under
+  `tests/conformance/streams` runs through `@xterm/headless` 5.5 twice —
+  `today` (the pane's options, Unicode 6) and `unicode11` (the same with the
+  Unicode 11 addon) — and what a program shows at each quiet point goes into
+  `tests/conformance/snapshots/<stream>.<reference>.json`.
+
 The Rust tests (`tests/replies.rs`, `tests/mouse.rs`, `tests/paste.rs`,
 `tests/move_to_cell.rs`, `tests/keys.rs`) read the committed tables and
 hold the crate to them byte for byte.
+
+### The diff-run
+
+A stream is JSONL: a header `{cols, rows, scrollback, source}`, then steps
+`{bytes: hex}`, `{resize: [cols, rows]}` and `{quiet: true}` (a point where
+both sides are compared). The scrollback is 1000, as today's least, but in
+one stream that fills 10 000. The committed streams are:
+
+- scenarios written by hand (the SGR matrix, charsets, tabs, regions, the
+  alternate screen, height and width changes, wide characters and clusters,
+  a UTF-8 sequence split after `E2 80`, modes, a full history with
+  DECSC/DECRC and ED3, erases and edits, ED1 in the last column, start-up
+  probes, Ink-like frames, OSC titles and colours);
+- recordings of plain tools, made with macOS `script -q -r` and turned into
+  a stream by `node conformance/record/toStream.ts REC 100 30 SOURCE`
+  (a quiet point at every gap of 300 ms or more), each run as
+  `sh -c 'export TERM=xterm-256color; stty cols 100 rows 30; …'` with keys
+  from a pipe kept open past the program's exit:
+  `ls -la -G` and `git --no-pager log --graph --decorate --color=always
+  -n 150` on this repository (150 keeps the recording under 256 KiB),
+  `vim -u NONE -N` editing a file and quitting, `less` on this README,
+  `python3 -I conformance/record/curses_demo.py` and a `printf` of Unicode
+  samples. Nothing that lists processes, and no agent CLI, is recorded;
+- the first 50 streams of the fuzz grammar (`fuzz-NNNN`), written by
+  `VT_CAMPAIGN_DIR=… VT_CAMPAIGN_STREAMS=50 cargo test -p keepdeck-vt
+  --release --lib props::tests::write_campaign_streams -- --ignored`.
+
+`src/diff_run` replays each stream into a `VtEmulator` with the pane's
+options and palette, compares it with each reference at every quiet point
+(skipping a point while a synchronized update is open) and classifies every
+divergence; one with no class fails the test.
 
 ## Speed
 

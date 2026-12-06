@@ -1,0 +1,507 @@
+//! The diff-run against `@xterm/headless` 5.5: a stream replayed into a
+//! `VtEmulator` and compared, at every quiet point, with the snapshot xterm
+//! left there (`conformance/snapshots.test.ts`). What differs is classified
+//! (`classify`); a difference with no class is a bug.
+//!
+//! This file holds the model both sides are read into, the replay and the
+//! comparison; `tests.rs` reads the files.
+
+mod classify;
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) use classify::{Class, Improvement};
+
+use crate::{
+    CellFlags, MouseEncoding, MouseTracking, Palette, Row, Setup, TermColor, UnderlineStyle,
+    VtEmulator,
+};
+
+/// A stream: the screen it starts with, then its steps.
+#[derive(Debug, Clone)]
+pub(crate) struct Stream {
+    pub(crate) cols: usize,
+    pub(crate) rows: usize,
+    pub(crate) scrollback: usize,
+    pub(crate) steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Step {
+    Bytes(Vec<u8>),
+    Resize(usize, usize),
+    /// A quiet point: both sides are compared here.
+    Quiet,
+}
+
+/// How a cell is drawn, as both sides are compared.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Style {
+    pub(crate) fg: TermColor,
+    pub(crate) bg: TermColor,
+    /// Bold 1, dim 2, italic 4, blink 8, inverse 16, invisible 32,
+    /// strikethrough 64, overline 128.
+    pub(crate) flags: u8,
+    /// xterm's `UnderlineStyle`, 0 (none) to 5 (dashed).
+    pub(crate) underline: u8,
+    /// Only while underlined.
+    pub(crate) underline_color: Option<TermColor>,
+    pub(crate) link: Option<String>,
+}
+
+/// One cell: its code points (none for a blank, a written space or a
+/// spacer), its columns as xterm's `getWidth` gives them (2 for a wide head,
+/// 0 for a spacer or xterm's lone zero-width cell, 1 otherwise) and its
+/// style.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Shown {
+    pub(crate) chars: Vec<char>,
+    pub(crate) width: u8,
+    pub(crate) style: Style,
+}
+
+impl Shown {
+    /// A cell read from either side. An empty cell and a written space are
+    /// one (the public API does not tell them apart).
+    pub(crate) fn new(mut chars: Vec<char>, width: u8, style: Style) -> Self {
+        if width == 1 && chars == [' '] {
+            chars.clear();
+        }
+        Self {
+            chars,
+            width,
+            style,
+        }
+    }
+
+    /// No code point, one column.
+    pub(crate) fn is_blank(&self) -> bool {
+        self.chars.is_empty() && self.width == 1
+    }
+}
+
+/// A held line, cells `0..cols-1`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Line {
+    pub(crate) wrapped: bool,
+    pub(crate) cells: Vec<Shown>,
+}
+
+/// The modes compared: DECCKM, bracketed paste, mouse tracking (xterm's
+/// names), focus reporting and the mouse encoding (xterm's names).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ModesShown {
+    pub(crate) cursor_keys: bool,
+    pub(crate) bracketed_paste: bool,
+    pub(crate) tracking: String,
+    pub(crate) focus: bool,
+    pub(crate) encoding: String,
+}
+
+/// What a side shows at a quiet point.
+#[derive(Debug, Clone)]
+pub(crate) struct Shot {
+    pub(crate) alt: bool,
+    pub(crate) history: usize,
+    /// Held lines, oldest first.
+    pub(crate) lines: Vec<Line>,
+    /// `x` (`cols` while a wrap is pending), `y`, hidden.
+    pub(crate) cursor: (usize, usize, bool),
+    pub(crate) modes: ModesShown,
+    pub(crate) replies: Vec<u8>,
+}
+
+/// One reference's snapshots of a stream.
+#[derive(Debug, Clone)]
+pub(crate) struct Reference {
+    /// xterm's width of every non-ASCII code point the stream holds.
+    pub(crate) widths: BTreeMap<char, u8>,
+    /// The step xterm threw at, and what it threw.
+    pub(crate) error: Option<(usize, String)>,
+    /// Each point's step, and what xterm showed there.
+    pub(crate) points: Vec<(usize, Shot)>,
+}
+
+/// What differed at a compared point.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Item {
+    Buffer,
+    /// A held line, counted from the last (screen rows first).
+    Row(usize),
+    History,
+    Cursor,
+    Modes,
+    Replies,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Divergence {
+    pub(crate) step: usize,
+    pub(crate) item: Item,
+    pub(crate) class: Class,
+    /// The two sides, for the report.
+    pub(crate) detail: String,
+}
+
+/// One stream against one reference.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Outcome {
+    pub(crate) compared: usize,
+    /// Points skipped while an update was open.
+    pub(crate) skipped: usize,
+    pub(crate) divergences: Vec<Divergence>,
+    pub(crate) reference_error: Option<(usize, String)>,
+}
+
+/// What the replay records for the classes, across points.
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    /// The narrowest width the alternate buffer has had since it was last
+    /// entered, while it is shown.
+    pub(crate) narrowest: Option<usize>,
+    /// Lines (by our number) whose `wrapped` an ED1 in the last column sets
+    /// apart from xterm's.
+    pub(crate) ed1: BTreeSet<u64>,
+    /// Where a character xterm loses after a split `E2 80` landed: our line
+    /// number and column.
+    pub(crate) utf8: Vec<(u64, usize)>,
+    /// A `widths` or `utf8-split-after-80` divergence was seen, or a code
+    /// point the two sides place apart was written, and no point has matched
+    /// fully since.
+    pub(crate) displaced: bool,
+}
+
+/// Replays `stream` and compares it with `reference` at every quiet point.
+pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> Outcome {
+    let mut em = VtEmulator::new(Setup {
+        cols: stream.cols,
+        rows: stream.rows,
+        scrollback: stream.scrollback,
+        palette,
+        new_line_mode: true,
+        cursor_blink: true,
+    });
+    let mut outcome = Outcome {
+        reference_error: reference.error.clone(),
+        ..Outcome::default()
+    };
+    let mut marks = Marks::default();
+    let mut points = reference.points.iter().peekable();
+    let mut their_replies = Vec::new();
+    let mut utf8 = Utf8Tail::default();
+    let rules = classify::Rules {
+        widths: &reference.widths,
+    };
+    for (index, step) in stream.steps.iter().enumerate() {
+        if reference
+            .error
+            .as_ref()
+            .is_some_and(|error| error.0 == index)
+        {
+            break;
+        }
+        let alt_before = em.modes().alt_screen;
+        match step {
+            Step::Bytes(bytes) => {
+                feed_marking_ed1(&mut em, bytes, stream.scrollback, &mut marks.ed1);
+                // A width the two sides count apart moves the cursor even
+                // when what it wrote is gone by the next point (written
+                // over, scrolled away, on the other buffer).
+                if String::from_utf8_lossy(bytes)
+                    .chars()
+                    .any(|c| rules.places_apart(c))
+                {
+                    marks.displaced = true;
+                }
+                if utf8.after(bytes) {
+                    let view = em.view();
+                    let cursor = view.cursor();
+                    let line = view.first().0 + (view.visible_start() + cursor.row) as u64;
+                    marks.utf8.push((line, cursor.col));
+                }
+            }
+            Step::Resize(cols, rows) => em.resize(*cols, *rows),
+            Step::Quiet => {
+                // xterm's replies since its previous point, compared or not.
+                let Some((_, theirs)) = points.next_if(|point| point.0 == index) else {
+                    outcome.divergences.push(Divergence {
+                        step: index,
+                        item: Item::Buffer,
+                        class: Class::Unclassified,
+                        detail: "the reference has no snapshot here".to_string(),
+                    });
+                    continue;
+                };
+                their_replies.extend_from_slice(&theirs.replies);
+                if em.modes().synchronized_output {
+                    outcome.skipped += 1;
+                    continue;
+                }
+                outcome.compared += 1;
+                let ours = shot(&mut em);
+                let theirs = Shot {
+                    replies: std::mem::take(&mut their_replies),
+                    ..theirs.clone()
+                };
+                let found = classify::classify(
+                    &classify::Frame {
+                        cols: em.view().cols(),
+                        scrollback: stream.scrollback,
+                        first: em.view().first().0,
+                        ours: &ours,
+                        theirs: &theirs,
+                        widths: &reference.widths,
+                    },
+                    &mut marks,
+                );
+                outcome
+                    .divergences
+                    .extend(found.into_iter().map(|(item, class, detail)| Divergence {
+                        step: index,
+                        item,
+                        class,
+                        detail,
+                    }));
+            }
+        }
+        track_alt(&em, alt_before, &mut marks);
+    }
+    outcome
+}
+
+/// The alternate buffer's narrowest width since it was entered.
+fn track_alt(em: &VtEmulator, alt_before: bool, marks: &mut Marks) {
+    let cols = em.view().cols();
+    marks.narrowest = match (alt_before, em.modes().alt_screen) {
+        (_, false) => None,
+        (false, true) => Some(cols),
+        (true, true) => Some(
+            marks
+                .narrowest
+                .map_or(cols, |narrowest| narrowest.min(cols)),
+        ),
+    };
+}
+
+/// Feeds `bytes`, split before every ED1 (`CSI 1 J`, `CSI ? 1 J`, with ESC
+/// `[` or C1): before each, a cursor in the last column marks the lines
+/// xterm's ED1 treats apart from ours — the screen row below the cursor,
+/// the line at ring index `y + 1`, and on the last row of a ring that wraps
+/// (the alternate buffer, or no scrollback) with no history, the top line.
+fn feed_marking_ed1(em: &mut VtEmulator, bytes: &[u8], scrollback: usize, ed1: &mut BTreeSet<u64>) {
+    let mut from = 0;
+    for at in ed1_starts(bytes) {
+        feed(em, &bytes[from..at]);
+        from = at;
+        let view = em.view();
+        let cursor = view.cursor();
+        let (cols, rows) = (view.cols(), view.visible_rows());
+        if cursor.col + 1 < cols {
+            continue;
+        }
+        let first = view.first().0;
+        let start = view.visible_start();
+        if cursor.row + 1 < rows {
+            ed1.insert(first + (start + cursor.row + 1) as u64);
+        }
+        if cursor.row + 1 < view.held() {
+            ed1.insert(first + (cursor.row + 1) as u64);
+        }
+        let wraps = em.modes().alt_screen || scrollback == 0;
+        if cursor.row + 1 == rows && start == 0 && wraps {
+            ed1.insert(first);
+        }
+    }
+    feed(em, &bytes[from..]);
+}
+
+/// Where each ED1 sequence starts in `bytes`.
+fn ed1_starts(bytes: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    for at in 0..bytes.len() {
+        let body = match bytes[at..] {
+            [0x1b, b'[', ..] => &bytes[at + 2..],
+            [0xc2, 0x9b, ..] => &bytes[at + 2..],
+            _ => continue,
+        };
+        let body = body.strip_prefix(b"?").unwrap_or(body);
+        let digits = body.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        let number = &body[..digits];
+        let is_one = !number.is_empty()
+            && number.iter().rev().skip(1).all(|&byte| byte == b'0')
+            && number.last() == Some(&b'1');
+        let rest = &body[digits..];
+        let params_end = rest
+            .iter()
+            .take_while(|&&byte| byte == b';' || byte.is_ascii_digit())
+            .count();
+        if is_one && rest.get(params_end) == Some(&b'J') {
+            starts.push(at);
+        }
+    }
+    starts
+}
+
+fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let taken = em.process(bytes);
+        bytes = &bytes[taken.max(1)..];
+    }
+}
+
+/// Whether a step ends inside a UTF-8 sequence whose held bytes include
+/// `0x80`, across steps.
+#[derive(Debug, Default)]
+struct Utf8Tail {
+    held: Vec<u8>,
+    needed: usize,
+}
+
+impl Utf8Tail {
+    fn after(&mut self, bytes: &[u8]) -> bool {
+        for &byte in bytes {
+            if self.needed > 0 && (0x80..=0xbf).contains(&byte) {
+                self.held.push(byte);
+                self.needed -= 1;
+                if self.needed == 0 {
+                    self.held.clear();
+                }
+                continue;
+            }
+            self.held.clear();
+            self.needed = match byte {
+                0xc2..=0xdf => 1,
+                0xe0..=0xef => 2,
+                0xf0..=0xf4 => 3,
+                _ => 0,
+            };
+            if self.needed > 0 {
+                self.held.push(byte);
+            }
+        }
+        self.needed > 0 && self.held.contains(&0x80)
+    }
+}
+
+/// What we show now, our replies taken.
+fn shot(em: &mut VtEmulator) -> Shot {
+    let replies = em.take_responses();
+    let modes = em.modes();
+    let view = em.view();
+    let cursor = view.cursor();
+    Shot {
+        alt: modes.alt_screen,
+        history: view.visible_start(),
+        lines: view.rows(0..view.held()).map(line).collect(),
+        cursor: (cursor.col, cursor.row, !cursor.visible),
+        modes: ModesShown {
+            cursor_keys: modes.cursor_keys_app,
+            bracketed_paste: modes.bracketed_paste,
+            tracking: match modes.mouse.tracking {
+                MouseTracking::Off => "none",
+                MouseTracking::X10 => "x10",
+                MouseTracking::Normal => "vt200",
+                MouseTracking::ButtonEvent => "drag",
+                MouseTracking::AnyEvent => "any",
+            }
+            .to_string(),
+            focus: modes.focus_reporting,
+            encoding: match modes.mouse.encoding {
+                MouseEncoding::Default => "DEFAULT",
+                MouseEncoding::Sgr => "SGR",
+                MouseEncoding::SgrPixels => "SGR_PIXELS",
+            }
+            .to_string(),
+        },
+        replies,
+    }
+}
+
+/// One of our rows as compared.
+fn line(row: &Row) -> Line {
+    Line {
+        wrapped: row.wrapped(),
+        cells: row
+            .cells()
+            .iter()
+            .map(|cell| {
+                let flags = cell.flags();
+                let chars = if cell.has_content() {
+                    cell.cluster().collect()
+                } else {
+                    Vec::new()
+                };
+                Shown::new(
+                    chars,
+                    cell.width() as u8,
+                    style(
+                        cell.fg(),
+                        cell.bg(),
+                        flags,
+                        cell.underline_color(),
+                        cell.hyperlink(),
+                    ),
+                )
+            })
+            .collect(),
+    }
+}
+
+fn style(
+    fg: TermColor,
+    bg: TermColor,
+    flags: CellFlags,
+    underline_color: Option<TermColor>,
+    link: Option<&str>,
+) -> Style {
+    let bits = [
+        flags.bold(),
+        flags.faint(),
+        flags.italic(),
+        flags.blink(),
+        flags.inverse(),
+        flags.hidden(),
+        flags.strike(),
+        flags.overline(),
+    ]
+    .iter()
+    .enumerate()
+    .fold(0, |bits, (at, &on)| bits | u8::from(on) << at);
+    let underline = match flags.underline_style() {
+        UnderlineStyle::None => 0,
+        UnderlineStyle::Single => 1,
+        UnderlineStyle::Double => 2,
+        UnderlineStyle::Curly => 3,
+        UnderlineStyle::Dotted => 4,
+        UnderlineStyle::Dashed => 5,
+    };
+    Style {
+        fg,
+        bg,
+        flags: bits,
+        underline,
+        underline_color: underline_color
+            .filter(|&colour| underline != 0 && colour != TermColor::Default),
+        link: link.map(str::to_string),
+    }
+}
+
+/// xterm's colour: its mode (0 default, 1 P16, 2 P256, 3 RGB) and value.
+pub(crate) fn xterm_color(mode: i64, value: i64) -> TermColor {
+    match mode {
+        1 | 2 => TermColor::Indexed((value & 0xff) as u8),
+        3 => TermColor::Rgb {
+            r: (value >> 16 & 0xff) as u8,
+            g: (value >> 8 & 0xff) as u8,
+            b: (value & 0xff) as u8,
+        },
+        _ => TermColor::Default,
+    }
+}
+
+/// xterm's raw underline colour (`extended.underlineColor`): 0
+/// (`CM_DEFAULT`) and −1 are none.
+pub(crate) fn xterm_underline_color(raw: i64) -> Option<TermColor> {
+    (raw != 0 && raw != -1).then(|| xterm_color(raw >> 24 & 3, raw & 0xff_ffff))
+}

@@ -6,6 +6,8 @@ mod cell;
 mod changes;
 mod charset;
 mod color;
+#[cfg(test)]
+mod diff_run;
 mod emulator;
 mod encode;
 mod facts;

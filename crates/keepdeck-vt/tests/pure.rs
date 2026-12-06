@@ -18,13 +18,14 @@ fn keepdeck_vt_names_nothing_that_does_io_keeps_time_or_starts_a_thread() {
         "unicode-width and unicode-segmentation are its dependencies"
     );
     // lib, attrs, buffers, buffers/check, cell, changes, charset, color,
-    // emulator, emulator/{apply, check, osc}, encode/{mod, keys, mouse,
-    // move_to_cell, paste}, facts, facts/base64, lines/mod, modes,
-    // parser/{mod, params, table, utf8}, pen, props/{mod, run, streams},
-    // screen/{mod, check, print, reflow, resize, ring}, view, width/{mod,
-    // sets}: the fuzzing's and the properties' own code is held to the same
-    // rules, all but their `tests.rs`
-    assert!(vt.files.len() >= 38, "its source was found: {:?}", vt.files);
+    // diff_run/{mod, classify}, emulator, emulator/{apply, check, osc},
+    // encode/{mod, keys, mouse, move_to_cell, paste}, facts, facts/base64,
+    // lines/mod, modes, parser/{mod, params, table, utf8}, pen,
+    // props/{mod, run, streams}, screen/{mod, check, print, reflow, resize,
+    // ring}, view, width/{mod, sets}: the fuzzing's, the properties' and the
+    // diff-run's own code is held to the same rules, all but their
+    // `tests.rs`
+    assert!(vt.files.len() >= 40, "its source was found: {:?}", vt.files);
     assert!(
         vt.breaches.is_empty(),
         "keepdeck-vt is not pure:\n{}",
