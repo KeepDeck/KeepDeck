@@ -52,9 +52,13 @@ pub(super) struct Made {
 pub(super) struct RowInstances {
     pub rects: Vec<RectInstance>,
     pub glyphs: Vec<GlyphInstance>,
-    /// The glyphs the row draws, each once: used again on every reuse, so
-    /// the atlas keeps them.
+    /// The glyphs the row draws: used again on every reuse, so the atlas
+    /// keeps them.
     pub keys: Vec<CacheKey>,
+    /// `keys` holds each glyph once. A row is made with a key per glyph it
+    /// draws and they are made unique at its first reuse, so a row made anew
+    /// on every tick never sorts them.
+    unique: bool,
     /// No glyph was left out: only a complete row is drawn again.
     pub complete: bool,
 }
@@ -65,7 +69,18 @@ impl RowInstances {
         self.rects.clear();
         self.glyphs.clear();
         self.keys.clear();
+        self.unique = false;
         self.complete = true;
+    }
+
+    /// The glyphs the row draws, each once.
+    fn unique_keys(&mut self) -> &[CacheKey] {
+        if !self.unique {
+            self.keys.sort_unstable();
+            self.keys.dedup();
+            self.unique = true;
+        }
+        &self.keys
     }
 }
 
@@ -106,13 +121,12 @@ impl RowCache {
             let unchanged = at
                 .zip(old.as_deref())
                 .is_some_and(|(at, old)| old.rows[at].cells == row.cells);
-            let kept =
-                unchanged && instances.complete && typesetter.raster.atlas.touch(&instances.keys);
+            let kept = unchanged
+                && instances.complete
+                && typesetter.raster.atlas.touch(instances.unique_keys());
             if !kept {
                 instances.clear();
                 make(row, typesetter, &mut instances);
-                instances.keys.sort_unstable();
-                instances.keys.dedup();
             }
             rows.push(instances);
         }
