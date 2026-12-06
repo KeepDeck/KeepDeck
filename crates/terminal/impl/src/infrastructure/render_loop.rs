@@ -203,14 +203,15 @@ impl RenderLoop {
 
     /// Whether `view`'s latest Frame is not what it shows. Frames are
     /// compared by value: a Frame equal to the one shown is not drawn again,
-    /// however it was made.
+    /// however it was made. The Frame the last draw showed is the same one
+    /// until another is submitted, and is known equal without reading a cell.
     fn dirty(&self, view: ViewId) -> bool {
         let Some(driven) = self.panes.get(&view) else {
             return false;
         };
         let latest = lock(&self.shared.latest).get(&view).cloned();
         match (latest, &driven.shown) {
-            (Some(latest), Some(shown)) => latest != *shown,
+            (Some(latest), Some(shown)) => !Arc::ptr_eq(&latest, shown) && latest != *shown,
             (Some(_), None) => true,
             (None, _) => false,
         }
