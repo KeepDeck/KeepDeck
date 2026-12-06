@@ -148,3 +148,15 @@ fn take_clears() {
     let changes = em.take_changes();
     assert!(!changes.all && changes.lines.is_empty());
 }
+
+#[test]
+fn regression_a_resize_drains_the_rows_it_brings_back() {
+    // A grow pulls the history's line back onto the screen; the take after
+    // the resize reports it, and nothing is left for the next take.
+    let mut em = screen(2, 1, 1, b"   ");
+    em.take_changes();
+    em.resize(3, 2);
+    assert!(em.take_changes().all);
+    let again = em.take_changes();
+    assert!(!again.all && again.lines.is_empty(), "{again:?}");
+}

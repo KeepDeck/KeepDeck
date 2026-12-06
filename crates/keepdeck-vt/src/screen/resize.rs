@@ -65,5 +65,8 @@ impl Screen {
             }
         }
         self.cols = cols;
+        // Any held line may have changed — the history's rows came back to
+        // the screen or were rewrapped — so the next take reads them all.
+        self.mark = self.ring.evicted;
     }
 }
