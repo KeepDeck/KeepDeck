@@ -431,7 +431,6 @@ const TOKENS: &[&str] = &[
 /// the cursor's.
 fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
     let view = em.view();
-    let cols = view.cols();
     let mut start = view.held();
     if above_cursor {
         start = view.visible_start() + view.cursor().row;
@@ -452,11 +451,16 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         let next = (index + 1 < start).then(|| view.row(index + 1));
         let gap = next
             .filter(|next| next.wrapped() && next.cells()[0].is_wide())
-            .map_or(0, |next| next.cells()[0].span(cols) - 1);
+            .map_or(0, |next| written_span(&next.cells()[0]) - 1);
         let mut covered = 0;
         for (at, cell) in cells.iter().enumerate() {
             if cell.has_content() {
-                covered = at + if cell.is_wide() { cell.span(cols) } else { 1 };
+                covered = at
+                    + if cell.is_wide() {
+                        written_span(cell)
+                    } else {
+                        1
+                    };
             }
         }
         let left = gap.min(cells.len().saturating_sub(covered));
@@ -466,7 +470,7 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         }
     }
     for line in &mut lines {
-        *line = compared(line, cols);
+        *line = compared(line);
         while line
             .last()
             .is_some_and(|cell| !cell.has_content() && !cell.is_spacer())
@@ -475,6 +479,13 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         }
     }
     lines
+}
+
+/// The columns a wide head's cluster took where it was written: Ink's span
+/// whatever the row's width now, as the padding it was written with stays in
+/// the row through a narrowing that cuts the cluster to fewer columns.
+fn written_span(head: &Cell) -> usize {
+    head.span(usize::MAX)
 }
 
 /// `line` as the reflow property compares it: without the blank cells that
@@ -487,7 +498,7 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
 ///   the one the head left when it wrapped (xterm's
 ///   `getWrappedLineTrimmedLength`), even when it was never one: a
 ///   narrowing that puts an empty run there loses a cell of it.
-fn compared(line: &[Cell], cols: usize) -> Vec<Cell> {
+fn compared(line: &[Cell]) -> Vec<Cell> {
     let mut kept: Vec<Cell> = Vec::with_capacity(line.len());
     let mut padding = 0;
     for cell in line {
@@ -503,7 +514,7 @@ fn compared(line: &[Cell], cols: usize) -> Vec<Cell> {
             {
                 kept.pop();
             }
-            cell.span(cols) - 2
+            written_span(cell) - 2
         } else if cell.is_spacer() {
             padding
         } else {
@@ -759,4 +770,20 @@ fn campaign_stream(seed: u64) -> String {
     }
     out.push_str("{\"quiet\":true}\n");
     out
+}
+
+#[test]
+fn a_cluster_a_narrowing_cuts_compares_with_the_padding_it_was_written_with() {
+    // `कोः` is three columns to Ink: on a row of three it leaves a padding
+    // cell, which a narrowing to two carries onto the next row before the
+    // space. Read with the cluster's span on the row it stands on, the
+    // padding would count as content after the narrowing, and not before.
+    let mut em = fed(setup_of(3, 1, 33), "कोः \r\n".as_bytes()).expect("fed");
+    let before = logical_lines(&em, true);
+    em.resize(2, 1);
+    let after = logical_lines(&em, false);
+    // The head, its spacer and the space: no padding left as content.
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].len(), 3);
+    assert_eq!(after[0], before[0]);
 }
