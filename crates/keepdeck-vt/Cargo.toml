@@ -11,6 +11,11 @@ autotests = false
 name = "vt"
 path = "tests/vt.rs"
 
+# Its speed on a pane's kinds of output (`cargo bench -p keepdeck-vt`).
+[[bench]]
+name = "vt"
+harness = false
+
 [dependencies]
 # How many cells a character takes (wide CJK and emoji take two).
 unicode-width = "0.2"
@@ -20,5 +25,7 @@ unicode-segmentation = "1.13"
 [dev-dependencies]
 # Its source read for IO, a clock, randomness and threads.
 keepdeck-purity = { path = "../keepdeck-purity" }
-# The width tests read the generated fixture of single RGI emoji.
+# The tests read the conformance tables xterm generates.
 serde_json = "1"
+# The benches.
+criterion = "0.8"
