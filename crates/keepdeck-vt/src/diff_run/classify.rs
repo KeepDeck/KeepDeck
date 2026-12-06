@@ -450,12 +450,12 @@ fn is_sgr59_cell(ours: &Line, theirs: &Line, col: usize) -> bool {
 fn cursor_class(frame: &Frame<'_>, rows: &Rows) -> Class {
     let (ours, theirs) = (frame.ours.cursor, frame.theirs.cursor);
     let screen = frame.ours.lines.len() - frame.ours.history;
-    if ours.2 != theirs.2 || ours.1 != theirs.1 || ours.1 >= screen {
+    if ours.hidden != theirs.hidden || ours.y != theirs.y || ours.y >= screen {
         return Class::Unclassified;
     }
-    let from_end = screen - 1 - ours.1;
+    let from_end = screen - 1 - ours.y;
     match rows.widths.get(from_end) {
-        Some(Some(start)) if *start <= ours.0.min(theirs.0) => Class::Widths,
+        Some(Some(start)) if *start <= ours.x.min(theirs.x) => Class::Widths,
         _ => Class::Unclassified,
     }
 }

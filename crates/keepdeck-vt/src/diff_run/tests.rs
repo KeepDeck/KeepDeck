@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 
 use super::classify::{classify, Frame};
 use super::{
-    run, xterm_color, xterm_underline_color, Class, Improvement, Item, Line, Marks, ModesShown,
-    Outcome, Reference, Shot, Shown, Step, Stream, Style,
+    run, xterm_color, xterm_underline_color, Class, CursorShown, Improvement, Item, Line, Marks,
+    ModesShown, Outcome, Reference, Shot, Shown, Step, Stream, Style,
 };
 use crate::{width, Palette};
 
@@ -178,11 +178,11 @@ fn read_reference(path: &Path, stream: &Stream) -> Reference {
                     .iter()
                     .map(|index| read_line(&lines[number(index)], cols_at[step], &styles))
                     .collect(),
-                cursor: (
-                    number(&cursor[0]),
-                    number(&cursor[1]),
-                    cursor[2] == json!(1),
-                ),
+                cursor: CursorShown {
+                    x: number(&cursor[0]),
+                    y: number(&cursor[1]),
+                    hidden: cursor[2] == json!(1),
+                },
                 modes: ModesShown {
                     cursor_keys: modes[0] == json!(1),
                     bracketed_paste: modes[1] == json!(1),
@@ -380,12 +380,21 @@ fn narrow(text: &str) -> Vec<Shown> {
     text.chars().map(|c| cell(&c.to_string(), 1)).collect()
 }
 
+/// A shown cursor at `x`, `y`.
+fn at(x: usize, y: usize) -> CursorShown {
+    CursorShown {
+        x,
+        y,
+        hidden: false,
+    }
+}
+
 fn shot(alt: bool, lines: Vec<Line>, rows: usize) -> Shot {
     Shot {
         alt,
         history: lines.len() - rows,
         lines,
-        cursor: (0, 0, false),
+        cursor: at(0, 0),
         modes: ModesShown {
             cursor_keys: false,
             bracketed_paste: false,
@@ -868,7 +877,7 @@ fn a_width_written_over_still_opens_displacement() {
         steps: vec![Step::Bytes("👍\x1b[2Kx".as_bytes().to_vec()), Step::Quiet],
     };
     let mut theirs = shot(false, vec![row(false, narrow(" x  "))], 1);
-    theirs.cursor = (2, 0, false);
+    theirs.cursor = at(2, 0);
     for (written, expected) in [("👍", Class::Displaced), ("ab", Class::Unclassified)] {
         let stream = Stream {
             steps: vec![
@@ -970,7 +979,7 @@ fn a_cursor_report_follows_a_widths_cursor() {
     let mut second = vec![cell("👍", 1)];
     second.extend(narrow("ab "));
     let mut theirs = shot(false, vec![row(false, second)], 1);
-    (ours.cursor, theirs.cursor) = ((4, 0, false), (3, 0, false));
+    (ours.cursor, theirs.cursor) = (at(4, 0), at(3, 0));
     let widths = widths("👍", &[('👍', 1)]);
     for (replies, expected) in [
         ((&b"\x1b[1;5R"[..], &b"\x1b[1;4R"[..]), Class::Widths),
@@ -1036,7 +1045,7 @@ fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
     // with no widths cell left to show for it.
     let ours = shot(false, vec![row(false, narrow("xy  "))], 1);
     let mut theirs = shot(false, vec![row(false, narrow(" xy "))], 1);
-    theirs.cursor = (1, 0, false);
+    theirs.cursor = at(1, 0);
     let moved = || Marks {
         cursor_moved: true,
         written_moved: [(false, 0)].into(),
@@ -1201,7 +1210,7 @@ fn displacement_takes_extra_lines_off_the_alternate_buffer() {
 fn a_cursor_report_follows_a_displaced_cursor() {
     let ours = shot(false, vec![row(false, narrow("ab  "))], 1);
     let mut theirs = ours.clone();
-    theirs.cursor = (1, 0, false);
+    theirs.cursor = at(1, 0);
     let mut ours = ours;
     (ours.replies, theirs.replies) = (b"\x1b[1;1R".to_vec(), b"\x1b[1;2R".to_vec());
     let mut marks = Marks {
@@ -1229,7 +1238,7 @@ fn a_c1_control_places_nothing_apart() {
         steps: vec![Step::Bytes("\u{9b}2Cx".as_bytes().to_vec()), Step::Quiet],
     };
     let found = altered(&stream, widths("\u{9b}", &[('\u{9b}', 0)]), |theirs| {
-        theirs.cursor.0 = 0;
+        theirs.cursor.x = 0;
     });
     assert_eq!(found, [(Item::Cursor, Class::Unclassified)]);
 }
@@ -1276,7 +1285,7 @@ fn a_width_marks_the_cursor_and_the_line_it_writes_as_moved() {
         };
         let found = altered(&stream, widths("👍", &[('👍', 1)]), |theirs| {
             theirs.lines[0] = row(false, narrow("zzzz"));
-            theirs.cursor.0 = 0;
+            theirs.cursor.x = 0;
         });
         assert_eq!(
             found,
@@ -1398,7 +1407,7 @@ fn kept_alternate_lines_come_back_down_only_with_rows() {
                 cells.resize(theirs.lines[index].cells.len(), cell("", 1));
                 theirs.lines[theirs.history + index] = row(false, cells);
             }
-            theirs.cursor.1 = screen - 1;
+            theirs.cursor.y = screen - 1;
         });
         assert!(!found.is_empty(), "{stream:?}");
         assert!(

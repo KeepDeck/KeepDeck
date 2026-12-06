@@ -106,10 +106,18 @@ pub(crate) struct Shot {
     pub(crate) history: usize,
     /// Held lines, oldest first.
     pub(crate) lines: Vec<Line>,
-    /// `x` (`cols` while a wrap is pending), `y`, hidden.
-    pub(crate) cursor: (usize, usize, bool),
+    pub(crate) cursor: CursorShown,
     pub(crate) modes: ModesShown,
     pub(crate) replies: Vec<u8>,
+}
+
+/// Where a side's cursor stands on its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CursorShown {
+    /// `cols` while a wrap is pending.
+    pub(crate) x: usize,
+    pub(crate) y: usize,
+    pub(crate) hidden: bool,
 }
 
 /// One reference's snapshots of a stream.
@@ -472,7 +480,11 @@ fn shot(em: &mut VtEmulator) -> Shot {
         alt: modes.alt_screen,
         history: view.visible_start(),
         lines: view.rows(0..view.held()).map(line).collect(),
-        cursor: (cursor.col, cursor.row, !cursor.visible),
+        cursor: CursorShown {
+            x: cursor.col,
+            y: cursor.row,
+            hidden: !cursor.visible,
+        },
         modes: ModesShown {
             cursor_keys: modes.cursor_keys_app,
             bracketed_paste: modes.bracketed_paste,
