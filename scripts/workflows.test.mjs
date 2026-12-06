@@ -225,6 +225,9 @@ describe("ci workflow", () => {
     expect(frontend).toBeGreaterThanOrEqual(0);
     expect(tests).toBeGreaterThan(frontend);
     expect(clippy).toBeGreaterThan(frontend);
+    // keepdeck-vt's benches run on every run, after Clippy, not gated.
+    const benches = rustRuns.indexOf("cargo bench -p keepdeck-vt --bench vt -- --quick --noplot");
+    expect(benches).toBeGreaterThan(clippy);
   });
 });
 

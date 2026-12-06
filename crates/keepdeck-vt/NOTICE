@@ -149,3 +149,5 @@ reports, and the encoders of what the user does:
   and the screen writes it a row's part at a time, as printing it byte by
   byte would (a charset that maps, or DECAWM off, prints it byte by byte;
   the run's first byte joins a cluster that ends in a prepended mark).
+- `benches/vt.rs` measures the emulator on a pane's kinds of output; CI
+  runs it on every push, not gated.

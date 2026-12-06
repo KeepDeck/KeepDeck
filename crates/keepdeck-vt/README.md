@@ -84,6 +84,13 @@ The Rust tests (`tests/replies.rs`, `tests/mouse.rs`, `tests/paste.rs`,
 `tests/move_to_cell.rs`, `tests/keys.rs`) read the committed tables and
 hold the crate to them byte for byte.
 
+## Speed
+
+`cargo bench -p keepdeck-vt --bench vt` measures it on a pane's kinds of
+output: plain lines into a full history, coloured compiler output, an Ink
+app's synchronized redraws, wide text and clusters, and a reflow of a long
+history. CI runs it on every push; a slowdown shows in the log.
+
 ## What it does not know
 
 Pixels, fonts, colours as a theme paints them, scrolling a view, selection, or
