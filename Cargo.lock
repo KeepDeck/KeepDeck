@@ -3007,6 +3007,7 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "objc2-web-kit",
+ "rustc-hash 1.1.0",
  "serde",
  "serde_json",
  "wgpu",

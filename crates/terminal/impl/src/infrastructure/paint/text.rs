@@ -43,6 +43,7 @@ use cosmic_text::{
     fontdb, Attrs, Buffer, CacheKey, Family, FontSystem, LayoutGlyph, Metrics, Shaping, Style,
     SwashCache, SwashContent, Weight,
 };
+use rustc_hash::FxHashMap;
 
 use super::aging::{forget_unused, Kept, Tick};
 use super::atlas::{GlyphFormat, RasterizedGlyph};
@@ -125,10 +126,12 @@ struct ShapeKey {
 /// drop out. Primary face lookups (`FaceKey → FaceInfo`) are kept for the
 /// lifetime of the cache (handful of entries, no growth concern).
 pub(super) struct TextShapeCache {
+    /// Keyed by text from the terminal: hashed with std's keyed hasher, which
+    /// crafted text cannot make collide.
     entries: HashMap<ShapeKey, Kept<ShapedText>>,
     /// The face's glyph for a char, `None` when it has none.
-    char_entries: HashMap<CharGlyphKey, Kept<Option<u16>>>,
-    face_cache: HashMap<FaceKey, Option<FaceInfo>>,
+    char_entries: FxHashMap<CharGlyphKey, Kept<Option<u16>>>,
+    face_cache: FxHashMap<FaceKey, Option<FaceInfo>>,
     tick: Tick,
     family: String,
 }
@@ -138,8 +141,8 @@ impl TextShapeCache {
     pub(super) fn new(family: String) -> Self {
         Self {
             entries: HashMap::new(),
-            char_entries: HashMap::new(),
-            face_cache: HashMap::new(),
+            char_entries: FxHashMap::default(),
+            face_cache: FxHashMap::default(),
             tick: Tick::default(),
             family,
         }

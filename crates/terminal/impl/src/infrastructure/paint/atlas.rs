@@ -30,9 +30,8 @@
 //!    space is reused. Only when *every* layer fills in a single tick do we
 //!    compact wholesale (reset all + redraw) as a last resort.
 
-use std::collections::HashMap;
-
 use cosmic_text::CacheKey;
+use rustc_hash::FxHashMap;
 
 use super::aging::{forget_unused, Kept, Tick};
 
@@ -164,7 +163,7 @@ pub(super) struct GlyphAtlas {
     /// Layer currently being packed into.
     current_layer: usize,
     /// Where each glyph sits, and the tick it was last drawn on.
-    entries: HashMap<CacheKey, Kept<PlacedGlyph>>,
+    entries: FxHashMap<CacheKey, Kept<PlacedGlyph>>,
     /// CPU mirror of all layers, laid out layer-major (layer 0 first).
     cpu_data: Vec<u8>,
     /// Which layers changed since the last `upload` (so we re-upload only those).
@@ -210,7 +209,7 @@ impl GlyphAtlas {
                 .map(|_| ShelfPacker::new(ATLAS_SIZE, ATLAS_SIZE))
                 .collect(),
             current_layer: 0,
-            entries: HashMap::with_capacity(2048),
+            entries: FxHashMap::with_capacity_and_hasher(2048, Default::default()),
             cpu_data: vec![0u8; layer_bytes() * MAX_LAYERS],
             layer_dirty: [false; MAX_LAYERS],
             texture,

@@ -18,6 +18,9 @@ serde = { version = "1", features = ["derive"] }
 # the one wait for the adapter and the device.
 wgpu = { version = "31", default-features = false, features = ["std", "metal", "wgsl"] }
 cosmic-text = "0.14"
+# The painter's caches' hasher (a glyph's key is looked up for every glyph
+# drawn): the one cosmic-text and wgpu already hash with, at their version.
+rustc-hash = "1"
 bytemuck = { version = "1", features = ["derive"] }
 futures-executor = "0.3"
 

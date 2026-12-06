@@ -3,6 +3,7 @@
 //! its last ticks. The glyph atlas and both tiers of the shape cache age so.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 /// A cache's tick count; it wraps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,7 +46,11 @@ impl<T> Kept<T> {
 /// Drop from `map` what was not used within the last `max_unused` ticks
 /// before `now`: unused for `max_unused` ticks an entry stays, for one more it
 /// goes.
-pub(super) fn forget_unused<K, T>(map: &mut HashMap<K, Kept<T>>, now: Tick, max_unused: u32) {
+pub(super) fn forget_unused<K, T, S: BuildHasher>(
+    map: &mut HashMap<K, Kept<T>, S>,
+    now: Tick,
+    max_unused: u32,
+) {
     map.retain(|_, kept| now.0.wrapping_sub(kept.last_used.0) <= max_unused);
 }
 
