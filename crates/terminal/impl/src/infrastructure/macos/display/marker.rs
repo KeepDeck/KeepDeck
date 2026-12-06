@@ -18,6 +18,15 @@ pub(super) struct Seen {
     pub origin: Point,
 }
 
+/// What a look at WebKit's tree found: this page life's marker, and whether
+/// the page life before's is still there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Reading {
+    pub seen: Option<Seen>,
+    /// The page before still shows: its marker is still in the tree.
+    pub page_before: bool,
+}
+
 /// The marker, found once and then followed.
 pub(super) struct Marker {
     format: MarkerFormat,
@@ -26,7 +35,8 @@ pub(super) struct Marker {
     /// The page life before's marker, and the epoch it showed last. A new
     /// page's tree replaces the old one only at its first commit: until then
     /// the old marker is still in the tree and still reads, as the old page's
-    /// last epoch, which the new life would take for one of its own.
+    /// last epoch, which the new life would take for one of its own. Held
+    /// only until it leaves the tree or this life's marker is found.
     retired: Option<(Retained<CALayer>, u32)>,
 }
 
@@ -43,13 +53,24 @@ impl Marker {
     /// origin on `stage`. The layer found last, while it is still in the
     /// tree and still reads; otherwise, if `walk`, the first one in the
     /// whole tree that reads, the page life before's left behind passed over.
-    pub fn read(&mut self, page: &CALayer, stage: &CALayer, walk: bool) -> Option<Seen> {
+    /// And whether the page life before's marker is still in the tree.
+    pub fn read(&mut self, page: &CALayer, stage: &CALayer, walk: bool) -> Reading {
         let found = self
             .follow(page, stage)
             .or_else(|| walk.then(|| self.walk(page, stage)).flatten());
-        let (layer, seen) = found?;
-        self.cached = Some((layer, seen.k));
-        Some(seen)
+        let seen = found.map(|(layer, seen)| {
+            self.cached = Some((layer, seen.k));
+            seen
+        });
+        let page_before = seen.is_none()
+            && self
+                .retired
+                .as_ref()
+                .is_some_and(|(old, _)| attached(old, page));
+        if !page_before {
+            self.retired = None;
+        }
+        Reading { seen, page_before }
     }
 
     /// A new page life: the marker found so far is the old page's, and is

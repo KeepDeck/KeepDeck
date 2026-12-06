@@ -41,7 +41,26 @@ fn arrive(epochs: &mut Epochs, layout: Layout, placement: Placement) -> Vec<Effe
 }
 
 fn commit(epochs: &mut Epochs, marker: Option<u32>, placement: Placement) -> Vec<Effect> {
-    on(epochs, Event::Commit { marker, placement })
+    on(
+        epochs,
+        Event::Commit {
+            marker,
+            placement,
+            page_before: false,
+        },
+    )
+}
+
+/// A commit in which the page before still shows.
+fn under_the_page_before(epochs: &mut Epochs, marker: Option<u32>) -> Vec<Effect> {
+    on(
+        epochs,
+        Event::Commit {
+            marker,
+            placement: p1(),
+            page_before: true,
+        },
+    )
 }
 
 /// The wait the epochs' timer is for, if any.
@@ -224,14 +243,54 @@ fn a_marker_refound_in_the_same_page_life_places_the_last_layout() {
 
 #[test]
 fn connect_starts_a_new_page_life() {
-    let mut epochs = exact_with(9);
-    assert_eq!(on(&mut epochs, Event::Connect), [Effect::HideAll]);
+    let mut epochs = Epochs::new(MARKER);
+    arrive(&mut epochs, l(9), p1());
+    assert_eq!(
+        on(&mut epochs, Event::Connect),
+        [Effect::HideAll],
+        "nothing on the stage: every pane made for a waiting layout goes"
+    );
+    assert!(epochs.idle());
     assert_eq!(arrive(&mut epochs, l(1), p1()), [], "not dropped: it waits");
     assert_eq!(
         commit(&mut epochs, Some(1), p1()),
         placing_and(l(1), p1(), CommitSync::Exact),
         "the new life's first find"
     );
+}
+
+#[test]
+fn the_page_before_s_panes_stay_until_the_commit_that_takes_it_away() {
+    let mut epochs = exact_with(9);
+    assert_eq!(on(&mut epochs, Event::Connect), [], "they stay for now");
+    assert!(!epochs.idle(), "each commit looks for the page before");
+    assert_eq!(arrive(&mut epochs, l(1), p1()), [], "the new life's waits");
+    assert_eq!(
+        timer(&epochs),
+        None,
+        "no marker can show before the new page"
+    );
+    assert_eq!(under_the_page_before(&mut epochs, None), []);
+    assert_eq!(
+        commit(&mut epochs, None, p1()),
+        [Effect::HideAll],
+        "the page before went in this commit, and its panes with it"
+    );
+    assert!(timer(&epochs).is_some(), "the new life's wait starts now");
+    assert_eq!(commit(&mut epochs, None, p1()), [], "once");
+}
+
+#[test]
+fn a_layout_of_the_new_page_takes_over_the_panes_of_the_page_before() {
+    let mut epochs = exact_with(9);
+    on(&mut epochs, Event::Connect);
+    arrive(&mut epochs, l(1), p1());
+    assert_eq!(
+        under_the_page_before(&mut epochs, Some(1)),
+        placing_and(l(1), p1(), CommitSync::Exact),
+        "the new page's marker shows: its layout replaces the panes, none hidden first"
+    );
+    assert!(!epochs.retiring);
 }
 
 #[test]

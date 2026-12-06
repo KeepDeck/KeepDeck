@@ -9,10 +9,11 @@
 //! walk and decoding and checks that the pane is where that commit shows the
 //! hole.
 //!
-//! A new page asks the attach door before its first commit, so a load hides
-//! the panes through the door; a marker gone from a living page (WebKit's
-//! tree rebuilt, the WebContent process crashed) is played by removing the
-//! marker element.
+//! A new page asks the attach door before its first commit, while WebKit
+//! still shows the page before: its panes stay under its holes until the
+//! commit that takes that page away. A marker gone from a living page
+//! (WebKit's tree rebuilt, the WebContent process crashed) is played by
+//! removing the marker element.
 
 #[cfg(target_os = "macos")]
 mod support;
@@ -185,6 +186,12 @@ post({ kind: 'connect' });
         watching: bool,
         /// The panes visible in that commit.
         visible_when_gone: Option<usize>,
+        /// The marker of the page before a load, while it is in the tree.
+        page_before: Option<Retained<CALayer>>,
+        /// Commits that still showed the page before.
+        under_page_before: u32,
+        /// Of those, the ones in which no pane showed under its holes.
+        bare_under_page_before: u32,
     }
 
     pub fn run() {
@@ -334,7 +341,15 @@ post({ kind: 'connect' });
             Duration::from_secs(10),
             || doors.done.get() == 2,
         );
-        seen.borrow_mut().checked.clear();
+        {
+            let mut seen = seen.borrow_mut();
+            seen.checked.clear();
+            let page = webview.layer().expect("the page's layer");
+            let format = doors.format.get().expect("the attach door's marker");
+            seen.page_before =
+                find_marker(&page, f64::from(format.width), f64::from(format.height));
+            assert!(seen.page_before.is_some(), "the short page's marker");
+        }
         load(webview, EPOCHS);
         pump_until(
             "the new page runs its epochs",
@@ -353,6 +368,12 @@ post({ kind: 'connect' });
             seen.checked.len() >= 60,
             "{} of {checked}",
             seen.checked.len()
+        );
+        assert!(seen.under_page_before > 0, "commits showed the page before");
+        assert_eq!(
+            seen.bare_under_page_before, 0,
+            "the page before's holes showed no pane in {} of {} commits",
+            seen.bare_under_page_before, seen.under_page_before
         );
         assert!(
             !reported.iter().any(|fact| matches!(fact, Fact::Gpu(_))),
@@ -424,6 +445,13 @@ post({ kind: 'connect' });
             }
             return;
         };
+        if seen.page_before.as_deref() == Some(&*marker) {
+            seen.under_page_before += 1;
+            if shown.is_empty() {
+                seen.bare_under_page_before += 1;
+            }
+            return;
+        }
         let bounds = marker.bounds();
         let x = marker.convertRect_toLayer(bounds, Some(&page)).origin.x;
         let k = (x / width).round();

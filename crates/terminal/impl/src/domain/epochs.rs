@@ -8,7 +8,9 @@
 //! commit shows. A page whose marker is never found is placed on arrival,
 //! after a short wait, and the display says so; a marker that vanishes in a
 //! commit is a page gone (its process crashed) or a tree WebKit rebuilt, and
-//! every pane hides in that very commit.
+//! every pane hides in that very commit. A new page connects before its first
+//! commit, while WebKit still shows the page before; the panes of that page
+//! stay under its holes until the commit that takes them away.
 //!
 //! The display runs the machine on the main thread and calls [`update`]
 //! itself, inside the run loop's pass before each commit: a hop to a runtime
@@ -75,6 +77,9 @@ pub struct Epochs {
     mode: Mode,
     /// On arrival: look for the marker once after a layout arrived.
     recheck: bool,
+    /// The page life before left panes on the stage, under its page, which
+    /// WebKit shows until the new page's first commit.
+    retiring: bool,
 }
 
 /// What the display tells the machine.
@@ -89,10 +94,13 @@ pub enum Event {
         placement: Placement,
     },
     /// A commit is about to happen: the epoch its marker shows (None: no
-    /// marker in WebKit's tree), with the viewport at `placement`.
+    /// marker of this page life in WebKit's tree), with the viewport at
+    /// `placement`; `page_before`: the page life before's marker is still in
+    /// the tree, so the page before still shows.
     Commit {
         marker: Option<u32>,
         placement: Placement,
+        page_before: bool,
     },
     /// The wait for the marker is over.
     GiveUp(Wait),
@@ -133,13 +141,14 @@ impl Epochs {
             found: false,
             mode: Mode::Waiting,
             recheck: false,
+            retiring: false,
         }
     }
 
-    /// Nothing waits, nothing is placed and no lost layout waits for its
-    /// marker: a commit has nothing to do.
+    /// Nothing waits, nothing is placed, no lost layout waits for its marker
+    /// and no page before is going: a commit has nothing to do.
     pub fn idle(&self) -> bool {
-        self.pending.is_empty() && !self.on_stage && !self.lost()
+        self.pending.is_empty() && !self.on_stage && !self.lost() && !self.retiring
     }
 
     /// Whether a commit should look for the marker in all of WebKit's tree
@@ -175,25 +184,35 @@ impl Epochs {
     }
 
     /// The wait for the marker going on now: in a page life that has not
-    /// found it, from its oldest waiting layout's arrival.
+    /// found it, from its oldest waiting layout's arrival — or, while the
+    /// page before still shows, from the commit that takes it away, since
+    /// the new page's marker cannot show before.
     fn wait(&self) -> Option<Wait> {
         let oldest = self
             .pending
             .first()
-            .filter(|_| self.mode == Mode::Waiting)?;
+            .filter(|_| self.mode == Mode::Waiting && !self.retiring)?;
         Some(Wait {
             life: self.life,
             oldest: oldest.epoch,
         })
     }
 
-    /// A new page life: everything forgotten, every pane hidden.
+    /// A new page life: everything forgotten. Panes the page before left on
+    /// the stage stay under its holes while it shows; with none, every pane
+    /// (one only made for a waiting layout) goes now.
     fn connect(&mut self) -> Vec<Effect> {
+        let retiring = self.on_stage || self.retiring;
         *self = Epochs {
             life: self.life + 1,
+            retiring,
             ..Epochs::new(self.format)
         };
-        vec![Effect::HideAll]
+        if retiring {
+            Vec::new()
+        } else {
+            vec![Effect::HideAll]
+        }
     }
 
     /// `layout` arrived; `placement` is where it would go now.
@@ -218,9 +237,30 @@ impl Epochs {
     }
 
     /// The commit about to happen shows the marker's `marker`, with the
-    /// viewport at `placement`.
-    fn commit(&mut self, marker: Option<u32>, placement: Placement) -> Vec<Effect> {
+    /// viewport at `placement`, and the page before if `page_before`.
+    fn commit(
+        &mut self,
+        marker: Option<u32>,
+        placement: Placement,
+        page_before: bool,
+    ) -> Vec<Effect> {
         self.recheck = false;
+        // The page before goes in this commit, or this page shows its marker:
+        // the panes it left go, unless a layout of this page takes them over
+        // in the same commit.
+        let retired = self.retiring && (!page_before || marker.is_some());
+        if retired {
+            self.retiring = false;
+        }
+        let mut effects = self.placed_at(marker, placement);
+        if retired && !places(&effects) {
+            effects.insert(0, Effect::HideAll);
+        }
+        effects
+    }
+
+    /// What the commit places, by the marker this page life shows.
+    fn placed_at(&mut self, marker: Option<u32>, placement: Placement) -> Vec<Effect> {
         let mut effects = match (self.mode, marker) {
             (Mode::Exact, Some(k)) => self.reached(k, placement, None),
             (Mode::Exact, None) => {
@@ -353,7 +393,11 @@ pub fn update(state: &Epochs, event: Event) -> Next<Epochs, Effect> {
     let effects = match event {
         Event::Connect => next.connect(),
         Event::Arrive { layout, placement } => next.arrive(layout, placement),
-        Event::Commit { marker, placement } => next.commit(marker, placement),
+        Event::Commit {
+            marker,
+            placement,
+            page_before,
+        } => next.commit(marker, placement, page_before),
         Event::GiveUp(wait) => next.give_up(wait),
         Event::Rebuilt => next.rebuilt(),
     };

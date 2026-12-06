@@ -166,9 +166,12 @@ mod checks {
         facts: &Receiver<(Instant, Fact)>,
     ) {
         let _ = display.connect();
-        assert!(
-            visible(webview).is_empty(),
-            "a new page life hides every pane"
+        // No page before shows its marker here: its panes go at the first
+        // commit.
+        pump_until(
+            "a new page life hides the panes of the page before",
+            Duration::from_millis(100),
+            || visible(webview).is_empty(),
         );
         // Quiet: a turn that sleeps 300 ms through.
         pump_until("a quiet window", Duration::from_secs(3), || {

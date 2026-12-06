@@ -33,7 +33,7 @@ use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{NSView, NSWindow};
 
 use self::host::{make_transparent, Host, PaneLayers};
-use self::marker::Marker;
+use self::marker::{Marker, Reading};
 use self::observer::{Deadline, Observer};
 use self::supervisor::{occluded, Flags, Supervisor};
 use self::ticker::{Beat, Ticker};
@@ -195,9 +195,10 @@ impl Display {
         })
     }
 
-    /// A new page life, on every page load: every pane hides, the epochs
-    /// are forgotten, and the old page's marker is not read for the new
-    /// page's. Returns the marker the page renders.
+    /// A new page life, on every page load: the epochs are forgotten, and
+    /// the old page's marker is not read for the new page's. The old page's
+    /// panes stay under its holes while WebKit still shows it, and go in the
+    /// commit that takes it away. Returns the marker the page renders.
     pub fn connect(&self) -> MarkerFormat {
         let mut stage = self.stage.borrow_mut();
         stage.marker.retire();
@@ -279,15 +280,19 @@ impl Stage {
             return;
         }
         let walk = self.epochs.wants_walk();
-        let seen = self
-            .webview
-            .layer()
-            .and_then(|page| self.marker.read(&page, self.host.stage(), walk));
+        let Reading { seen, page_before } = match self.webview.layer() {
+            Some(page) => self.marker.read(&page, self.host.stage(), walk),
+            None => Reading {
+                seen: None,
+                page_before: false,
+            },
+        };
         let origin = seen.map_or_else(|| self.fallback_origin(), |seen| seen.origin);
         let placement = Placement::new(origin, self.scale);
         self.handle(Event::Commit {
             marker: seen.map(|seen| seen.k),
             placement,
+            page_before,
         });
     }
 

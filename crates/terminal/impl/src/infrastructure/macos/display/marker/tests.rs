@@ -1,6 +1,6 @@
-use objc2::rc::Retained;
+use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CALayer, CATransaction};
 
 use super::*;
 use crate::domain::marker::MARKER;
@@ -48,7 +48,7 @@ fn the_deepest_marker_layer_carries_the_epoch() {
     let content = layer(0.0, 0.0, 400.0, 272.0);
     tree.page.addSublayer(&content);
     chain(&content, 5);
-    let seen = Marker::new(MARKER).read(&tree.page, &tree.stage, true);
+    let seen = Marker::new(MARKER).read(&tree.page, &tree.stage, true).seen;
     assert_eq!(
         seen,
         Some(Seen {
@@ -64,7 +64,7 @@ fn a_layer_of_the_marker_s_size_that_does_not_decode_is_passed_over() {
     let stray = layer(1.4, 100.0, 3.0, 5.0);
     tree.page.addSublayer(&stray);
     chain(&tree.page, 9);
-    let seen = Marker::new(MARKER).read(&tree.page, &tree.stage, true);
+    let seen = Marker::new(MARKER).read(&tree.page, &tree.stage, true).seen;
     assert_eq!(seen.map(|seen| seen.k), Some(9));
 }
 
@@ -76,15 +76,17 @@ fn a_detached_marker_is_found_only_by_a_walk() {
     assert_eq!(
         marker
             .read(&tree.page, &tree.stage, true)
+            .seen
             .map(|seen| seen.k),
         Some(5)
     );
     old.removeFromSuperlayer();
     chain(&tree.page, 7);
-    assert_eq!(marker.read(&tree.page, &tree.stage, false), None);
+    assert_eq!(marker.read(&tree.page, &tree.stage, false).seen, None);
     assert_eq!(
         marker
             .read(&tree.page, &tree.stage, true)
+            .seen
             .map(|seen| seen.k),
         Some(7)
     );
@@ -104,6 +106,7 @@ fn the_marker_found_last_is_followed_without_a_walk() {
     assert_eq!(
         marker
             .read(&tree.page, &tree.stage, false)
+            .seen
             .map(|seen| seen.k),
         Some(6)
     );
@@ -117,7 +120,7 @@ fn the_marker_of_the_page_life_before_is_not_read_in_a_new_one() {
     marker.read(&tree.page, &tree.stage, true);
     marker.retire();
     assert_eq!(
-        marker.read(&tree.page, &tree.stage, true),
+        marker.read(&tree.page, &tree.stage, true).seen,
         None,
         "the old page's marker, still in the tree"
     );
@@ -125,6 +128,7 @@ fn the_marker_of_the_page_life_before_is_not_read_in_a_new_one() {
     assert_eq!(
         marker
             .read(&tree.page, &tree.stage, true)
+            .seen
             .map(|seen| seen.k),
         Some(1),
         "the new page's, after the old one"
@@ -133,6 +137,7 @@ fn the_marker_of_the_page_life_before_is_not_read_in_a_new_one() {
     assert_eq!(
         marker
             .read(&tree.page, &tree.stage, false)
+            .seen
             .map(|seen| seen.k),
         Some(1)
     );
@@ -145,7 +150,7 @@ fn a_marker_left_behind_that_moves_again_is_read() {
     let outer = chain(&tree.page, 5);
     marker.read(&tree.page, &tree.stage, true);
     marker.retire();
-    assert_eq!(marker.read(&tree.page, &tree.stage, true), None);
+    assert_eq!(marker.read(&tree.page, &tree.stage, true).seen, None);
     // SAFETY: the test owns the tree.
     let inner = unsafe { outer.sublayers() }
         .and_then(|layers| layers.firstObject())
@@ -154,8 +159,63 @@ fn a_marker_left_behind_that_moves_again_is_read() {
     assert_eq!(
         marker
             .read(&tree.page, &tree.stage, true)
+            .seen
             .map(|seen| seen.k),
         Some(1),
         "a page that kept its marker element runs its epochs on it"
     );
+}
+
+/// The deepest layer of the chain `outer` starts.
+fn inner(outer: &CALayer) -> Retained<CALayer> {
+    // SAFETY: the test owns the tree.
+    unsafe { outer.sublayers() }
+        .and_then(|layers| layers.firstObject())
+        .expect("the inner layer")
+}
+
+#[test]
+fn the_page_before_shows_while_its_marker_is_in_the_tree_and_is_let_go_after() {
+    let tree = tree();
+    let mut marker = Marker::new(MARKER);
+    let (old, weak) = autoreleasepool(|_| {
+        let old = chain(&tree.page, 40);
+        marker.read(&tree.page, &tree.stage, true);
+        let weak = Weak::from_retained(&inner(&old));
+        (old, weak)
+    });
+    marker.retire();
+    let reading = autoreleasepool(|_| marker.read(&tree.page, &tree.stage, true));
+    assert_eq!(
+        reading,
+        Reading {
+            seen: None,
+            page_before: true
+        }
+    );
+
+    old.removeFromSuperlayer();
+    drop(old);
+    // The transaction the removal is in lets the layer go when it commits.
+    CATransaction::flush();
+    let reading = autoreleasepool(|_| marker.read(&tree.page, &tree.stage, true));
+    assert!(!reading.page_before, "its tree is gone");
+    assert!(
+        weak.load().is_none(),
+        "the old page's marker is not held after its tree went"
+    );
+}
+
+#[test]
+fn this_life_s_marker_found_lets_the_page_before_s_go() {
+    let tree = tree();
+    let mut marker = Marker::new(MARKER);
+    chain(&tree.page, 40);
+    marker.read(&tree.page, &tree.stage, true);
+    marker.retire();
+    chain(&tree.page, 1);
+    let reading = marker.read(&tree.page, &tree.stage, true);
+    assert_eq!(reading.seen.map(|seen| seen.k), Some(1));
+    assert!(!reading.page_before, "this page's marker shows");
+    assert!(marker.retired.is_none(), "the old marker is let go");
 }
