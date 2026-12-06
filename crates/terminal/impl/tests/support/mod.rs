@@ -215,6 +215,36 @@ pub fn phys_footprint() -> u64 {
     unsafe { info.assume_init() }.ri_phys_footprint
 }
 
+/// How long [`settled_footprint`] watches: three of the periods, 251 ms on
+/// macOS 15, on which the system lets go of the drawables of layers gone.
+const SETTLE: Duration = Duration::from_millis(3 * 251);
+
+/// The process's physical footprint without what is only on its way out:
+/// the least it reads over [`SETTLE`], the run loop turning, each reading
+/// after malloc gave back its free pages. Read at once after a pane goes,
+/// the footprint counts up to three of its drawables (3.75 MB each at
+/// 1280 × 768), which the system lets go only at its next period, and the
+/// pages malloc keeps of what was freed; neither is something that grows.
+pub fn settled_footprint() -> u64 {
+    let until = Instant::now() + SETTLE;
+    let mut least = u64::MAX;
+    loop {
+        // SAFETY: every zone (null), all it can give back (goal 0).
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        least = least.min(phys_footprint());
+        if Instant::now() >= until {
+            return least;
+        }
+        pump(Duration::from_millis(5));
+    }
+}
+
+extern "C" {
+    /// malloc/malloc.h: gives back to the system the free pages of `zone`,
+    /// or of every zone if it is null, until `goal` bytes (0: all it can).
+    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     static CGRectNull: CGRect;

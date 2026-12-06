@@ -36,8 +36,8 @@ mod checks {
     use objc2_quartz_core::CAMetalLayer;
 
     use super::support::{
-        above, app, blurs, containers, ghosts, host, metal, phys_footprint, pump, pump_until,
-        pump_until_drawn, screen, visible, window, Shot, BACKGROUND, TEXT,
+        above, app, blurs, containers, ghosts, host, metal, pump, pump_until, pump_until_drawn,
+        screen, settled_footprint, visible, window, Shot, BACKGROUND, TEXT,
     };
 
     const V: ViewId = ViewId(1);
@@ -45,7 +45,9 @@ mod checks {
     const CYCLES: u32 = 150;
     const WARM_UP: u32 = 10;
     /// What the footprint may grow by from the warm baseline, as the
-    /// surface's own life-cycle test allows.
+    /// surface's own life-cycle test allows. Settled readings still differ by
+    /// up to one drawable the system holds for seconds after its pane went
+    /// (3.8 MB at 81 × 24), which this leaves room for.
     const TOLERANCE: u64 = 8 << 20;
     /// The stand-in webview's frame in the content view (y up): its top-left
     /// on the stage (y down) is (20, 180 − 160) = (20, 20).
@@ -644,10 +646,10 @@ mod checks {
                 "cycle {cycle}: the stage is empty"
             );
             if cycle == WARM_UP {
-                warm = phys_footprint();
+                warm = settled_footprint();
             }
         }
-        let grown = phys_footprint().saturating_sub(warm);
+        let grown = settled_footprint().saturating_sub(warm);
         assert!(
             grown <= TOLERANCE,
             "the footprint grew {:.1} MB from cycle {WARM_UP} to {CYCLES}",
