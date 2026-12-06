@@ -140,6 +140,8 @@ fn cjk_emoji(c: &mut Criterion) {
     group.finish();
 }
 
+/// Two reflows an iteration: 10 000 lines of 100 characters narrowed from
+/// 120 columns to 80, then widened back.
 fn reflow_10k(c: &mut Criterion) {
     let mut em = emulator(120, 40, 10_000);
     feed(

@@ -79,7 +79,10 @@ writes them anew. The generators are `conformance/*.test.ts`:
 - `keys.test.ts`: every key of the ABC and Russian – PC layouts with every
   modifier, as WebKit reports it (`conformance/webkit.ts`,
   `conformance/layouts.ts`), through xterm's key path, beside what today's
-  KeepDeck sends. What macOS gives with Option, Ctrl or Cmd held is read
+  KeepDeck sends. That `today` column is the terminal feature's check (its
+  key tests read it, this crate's do not), made here from the page's key
+  map until that rule leaves the page; it moves with the rule. What macOS
+  gives with Option, Ctrl or Cmd held is read
   from the layouts, not recorded; `conformance/manual/README.md` is the
   person's check of it.
 
@@ -184,10 +187,12 @@ points per reference with no divergence left unclassified:
 
 `cargo bench -p keepdeck-vt --bench vt` measures it on a pane's kinds of
 output: plain lines into a full history, coloured compiler output, an Ink
-app's synchronized redraws, wide text and clusters, and a reflow of a long
-history. CI runs it on every push; a slowdown shows in the log. The last
-run: plain lines 293 MiB/s, compiler output 140 MiB/s, Ink redraws 68.5
-MiB/s, wide text and clusters 32.6 MiB/s, a reflow of 10 000 lines 10 ms.
+app's synchronized redraws, wide text and clusters, and the reflow of a
+long history (`reflow_10k`: two reflows, 10 000 lines narrowed from 120
+columns to 80 and widened back). CI runs it on every push; a slowdown
+shows in the log. The last run: plain lines 293 MiB/s, compiler output 140
+MiB/s, Ink redraws 68.5 MiB/s, wide text and clusters 32.6 MiB/s, 10 000
+lines narrowed and widened back 10 ms.
 
 ## What it does not know
 
