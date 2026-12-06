@@ -7,6 +7,10 @@
 use keepdeck_vt::{CharKey, Key, KeyPress, Mods};
 use serde_json::Value;
 
+#[path = "hex.rs"]
+mod hex;
+pub use hex::unhex;
+
 /// One row of `keys.json`, with what one of its columns sends.
 pub struct KeyRow {
     /// Where the row stands, for a failure's message: the layout, the key
@@ -120,15 +124,6 @@ pub fn fixture_rows(json: &str) -> Vec<Value> {
 pub fn fixture_part(json: &str, part: &str) -> Value {
     let mut fixture: Value = serde_json::from_str(json).expect("the fixture is JSON");
     fixture[part].take()
-}
-
-/// A fixture's bytes, written as lowercase hex.
-pub fn unhex(text: &str) -> Vec<u8> {
-    assert!(text.len().is_multiple_of(2), "whole bytes: {text}");
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
-        .collect()
 }
 
 /// A fixture field read as text.

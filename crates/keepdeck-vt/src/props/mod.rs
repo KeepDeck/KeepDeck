@@ -6,3 +6,5 @@
 mod run;
 mod streams;
 mod tests;
+
+pub(crate) use run::feed;

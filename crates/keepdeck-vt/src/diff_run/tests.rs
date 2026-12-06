@@ -12,7 +12,11 @@ use super::{
     run, xterm_color, xterm_underline_color, Class, CursorShown, Improvement, Item, Line, Marks,
     ModesShown, Outcome, Reference, Shot, Shown, Step, Stream, Style,
 };
-use crate::{width, Palette};
+use crate::{props, width, Palette};
+
+#[path = "../../tests/conformance/hex.rs"]
+mod hex;
+use hex::unhex;
 
 const REFERENCES: [&str; 2] = ["today", "unicode11"];
 
@@ -22,12 +26,6 @@ fn conformance() -> PathBuf {
 
 fn number(value: &Value) -> usize {
     value.as_u64().expect("a number") as usize
-}
-
-fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len() / 2)
-        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex"))
-        .collect()
 }
 
 /// The pane's theme, from the replies table's header.
@@ -1253,7 +1251,7 @@ fn altered(
     let mut em = super::emulator(stream, palette());
     for step in &stream.steps {
         match step {
-            Step::Bytes(bytes) => super::feed(&mut em, bytes),
+            Step::Bytes(bytes) => props::feed(&mut em, bytes).expect("process reads it all"),
             Step::Resize(cols, rows) => em.resize(*cols, *rows),
             Step::Quiet => {}
         }

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use classify::{Class, Improvement};
 
 use crate::{
-    CellFlags, MouseEncoding, MouseTracking, Palette, Row, Setup, TermColor, UnderlineStyle,
+    props, CellFlags, MouseEncoding, MouseTracking, Palette, Row, Setup, TermColor, UnderlineStyle,
     VtEmulator,
 };
 
@@ -378,7 +378,7 @@ fn track_xterm_alt(
 fn feed_marking_ed1(em: &mut VtEmulator, bytes: &[u8], scrollback: usize, ed1: &mut BTreeSet<u64>) {
     let mut from = 0;
     for at in ed1_starts(bytes) {
-        feed(em, &bytes[from..at]);
+        props::feed(em, &bytes[from..at]).expect("process reads it all");
         from = at;
         let view = em.view();
         let cursor = view.cursor();
@@ -399,7 +399,7 @@ fn feed_marking_ed1(em: &mut VtEmulator, bytes: &[u8], scrollback: usize, ed1: &
             ed1.insert(first);
         }
     }
-    feed(em, &bytes[from..]);
+    props::feed(em, &bytes[from..]).expect("process reads it all");
 }
 
 /// Where each ED1 sequence starts in `bytes`.
@@ -427,13 +427,6 @@ fn ed1_starts(bytes: &[u8]) -> Vec<usize> {
         }
     }
     starts
-}
-
-fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
-    while !bytes.is_empty() {
-        let taken = em.process(bytes);
-        bytes = &bytes[taken.max(1)..];
-    }
 }
 
 /// Whether a step ends inside a UTF-8 sequence whose held bytes include
