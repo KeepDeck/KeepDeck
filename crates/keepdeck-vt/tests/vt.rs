@@ -12,6 +12,7 @@ mod history;
 mod lnm;
 mod modes;
 mod mouse;
+mod move_to_cell;
 mod paste;
 mod pure;
 mod reflow;

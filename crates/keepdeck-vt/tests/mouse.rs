@@ -2,7 +2,7 @@
 
 use keepdeck_vt::{Mods, MouseAction, MouseButton, MouseEvent, VtEmulator, Wheel};
 
-use crate::support::{emulator, feed};
+use crate::support::{bytes, emulator, feed, fixture_rows, flag, number, text, unhex};
 
 fn event(col: usize, row: usize, button: MouseButton, action: MouseAction) -> MouseEvent {
     MouseEvent {
@@ -208,4 +208,113 @@ fn zero_line_wheel_does_nothing() {
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
     let mut em = after(80, 24, 0, b"\x1b[?1000h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
+}
+
+/// The DECSET that turns on xterm's protocol or encoding `name`.
+fn decset(name: &str) -> &'static [u8] {
+    match name {
+        "NONE" | "DEFAULT" => b"",
+        "X10" => b"\x1b[?9h",
+        "VT200" => b"\x1b[?1000h",
+        "DRAG" => b"\x1b[?1002h",
+        "ANY" => b"\x1b[?1003h",
+        "SGR" => b"\x1b[?1006h",
+        "SGR_PIXELS" => b"\x1b[?1016h",
+        _ => panic!("no such protocol or encoding: {name}"),
+    }
+}
+
+fn button(name: &str) -> MouseButton {
+    match name {
+        "left" => MouseButton::Left,
+        "middle" => MouseButton::Middle,
+        "right" => MouseButton::Right,
+        "none" => MouseButton::None,
+        "wheel" => MouseButton::Wheel,
+        _ => panic!("no such button: {name}"),
+    }
+}
+
+fn action(name: &str) -> MouseAction {
+    match name {
+        "up" => MouseAction::Up,
+        "down" => MouseAction::Down,
+        "move" => MouseAction::Move,
+        _ => panic!("no such action: {name}"),
+    }
+}
+
+fn mouse_event(json: &serde_json::Value) -> MouseEvent {
+    let pixel = |key: &str| u32::try_from(number(&json[key])).expect("a pixel");
+    MouseEvent {
+        col: number(&json["col"]),
+        row: number(&json["row"]),
+        x: pixel("x"),
+        y: pixel("y"),
+        button: button(text(&json["button"])),
+        action: action(text(&json["action"])),
+        mods: Mods {
+            shift: json["shift"].as_bool().unwrap_or(false),
+            alt: json["alt"].as_bool().unwrap_or(false),
+            ctrl: json["ctrl"].as_bool().unwrap_or(false),
+            meta: false,
+        },
+    }
+}
+
+fn wheel_result(json: &serde_json::Value) -> Wheel {
+    match json.as_str() {
+        Some("scrollView") => Wheel::ScrollView,
+        Some("nothing") => Wheel::Nothing,
+        _ => Wheel::Send(unhex(text(&json["send"]))),
+    }
+}
+
+#[test]
+fn mouse_matches_xterm() {
+    let rows = fixture_rows(include_str!("conformance/mouse.json"));
+    let (mut reports, mut wheels) = (0, 0);
+    for row in rows {
+        let protocol = text(&row["protocol"]);
+        let encoding = text(&row["encoding"]);
+        let modes = [decset(protocol), decset(encoding)].concat();
+        if text(&row["kind"]) == "report" {
+            let mut em = after(number(&row["cols"]), number(&row["rows"]), 0, &modes);
+            for (at, step) in row["events"].as_array().expect("events").iter().enumerate() {
+                let sent = em.report_mouse(&mouse_event(&step["event"]));
+                assert_eq!(
+                    sent,
+                    bytes(&step["bytes"]),
+                    "{protocol} {encoding}, event {at}: {step}"
+                );
+                reports += 1;
+            }
+        } else {
+            let mut setup = Vec::new();
+            if flag(&row["alt"]) {
+                setup.extend_from_slice(b"\x1b[?1049h");
+            }
+            if flag(&row["decckm"]) {
+                setup.extend_from_slice(b"\x1b[?1h");
+            }
+            setup.extend_from_slice(&modes);
+            let mut em = after(80, 24, number(&row["scrollback"]), &setup);
+            let turn = MouseEvent {
+                x: 40,
+                y: 38,
+                ..event(4, 2, MouseButton::Wheel, action(text(&row["action"])))
+            };
+            let lines = u32::try_from(number(&row["lines"])).expect("lines");
+            assert_eq!(
+                em.wheel(&turn, lines),
+                wheel_result(&row["result"]),
+                "{row}"
+            );
+            wheels += 1;
+        }
+    }
+    assert!(
+        reports > 6_000 && wheels >= 720,
+        "the table was read: {reports}, {wheels}"
+    );
 }

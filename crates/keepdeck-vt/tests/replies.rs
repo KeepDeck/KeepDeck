@@ -2,9 +2,11 @@
 //! KeepDeck's options (and as the browser terminal answers a colour query):
 //! the edges a reader looks for.
 
-use keepdeck_vt::{CursorShape, VtEmulator};
+use keepdeck_vt::{CursorShape, Palette, Setup, VtEmulator};
 
-use crate::support::{emulator, feed, screen, PALETTE};
+use crate::support::{
+    bytes, emulator, feed, fixture_header, fixture_rows, flag, number, screen, text, unhex, PALETTE,
+};
 
 /// What `bytes` make the emulator answer.
 fn replies(em: &mut VtEmulator, bytes: &[u8]) -> Vec<u8> {
@@ -287,4 +289,60 @@ fn decset_12_sets_blink() {
 fn cursor_blink_survives_ris() {
     assert_eq!(answer(b"\x1b[?12l\x1bc\x1b[?12$p"), "\x1b[?12;2$y");
     assert_eq!(answer(b"\x1b[4 q\x1bc\x1bP$q q\x1b\\"), "\x1bP1$r4 q\x1b\\");
+}
+
+/// A colour of the fixture's header, six hex digits.
+fn header_rgb(value: &serde_json::Value) -> [u8; 3] {
+    let rgb = unhex(text(value));
+    [rgb[0], rgb[1], rgb[2]]
+}
+
+/// The emulator the fixture's header describes: today's pane options and
+/// its theme as the base palette.
+fn pane(header: &serde_json::Value) -> VtEmulator {
+    let ansi: Vec<[u8; 3]> = header["ansi"]
+        .as_array()
+        .expect("sixteen colours")
+        .iter()
+        .map(header_rgb)
+        .collect();
+    VtEmulator::new(Setup {
+        cols: number(&header["cols"]),
+        rows: number(&header["rows"]),
+        scrollback: number(&header["scrollback"]),
+        palette: Palette {
+            foreground: header_rgb(&header["foreground"]),
+            background: header_rgb(&header["background"]),
+            cursor: header_rgb(&header["cursor"]),
+            ansi: ansi.try_into().expect("sixteen colours"),
+        },
+        new_line_mode: flag(&header["convertEol"]),
+        cursor_blink: flag(&header["cursorBlink"]),
+    })
+}
+
+#[test]
+fn replies_match_xterm_byte_for_byte() {
+    const FIXTURE: &str = include_str!("conformance/replies.json");
+    let header = fixture_header(FIXTURE);
+    let rows = fixture_rows(FIXTURE);
+    assert!(rows.len() > 500, "the table was read");
+    for row in rows {
+        let mut em = pane(&header);
+        feed(&mut em, &unhex(text(&row["setup"])));
+        em.set_focused(flag(&row["focused"]));
+        em.take_responses();
+        feed(&mut em, &unhex(text(&row["query"])));
+        for focused in row["focus"].as_array().expect("focus moves") {
+            em.set_focused(flag(focused));
+        }
+        let replies = em.take_responses();
+        let expected = bytes(&row["reply"]).unwrap_or_default();
+        assert_eq!(
+            String::from_utf8_lossy(&replies),
+            String::from_utf8_lossy(&expected),
+            "{}",
+            row["id"]
+        );
+    }
 }

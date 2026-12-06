@@ -8,11 +8,18 @@
     "lib": ["ES2024"],
     "types": ["node"],
     "experimentalDecorators": true,
+    // xterm's own sources, read through the paths below, leave parameters
+    // unread and let switch cases fall through.
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": false,
+    // `common/Types` is checked against xterm's declarations, whose
+    // `const enum`s the check reads there; at run time they come from
+    // `xterm/types.ts`.
+    "isolatedModules": false,
     "paths": {
-      "common/Types": ["./xterm/types.ts"],
       "common/*": ["../../../node_modules/@xterm/xterm/src/common/*"],
       "browser/*": ["../../../node_modules/@xterm/xterm/src/browser/*"]
     }
   },
-  "include": ["./**/*.test.ts"]
+  "include": ["./**/*.test.ts", "./xterm/types.ts"]
 }

@@ -110,3 +110,53 @@ pub fn cursor(em: &VtEmulator) -> (usize, usize) {
     let cursor = em.view().cursor();
     (cursor.row, cursor.col)
 }
+
+/// The rows of a conformance table, `tests/conformance/*.json`.
+pub fn fixture_rows(json: &str) -> Vec<serde_json::Value> {
+    fixture_part(json, "rows")
+        .as_array()
+        .expect("a table has rows")
+        .clone()
+}
+
+/// The header of a conformance table: what it was generated from.
+pub fn fixture_header(json: &str) -> serde_json::Value {
+    fixture_part(json, "header")
+}
+
+fn fixture_part(json: &str, part: &str) -> serde_json::Value {
+    let mut fixture: serde_json::Value = serde_json::from_str(json).expect("the fixture is JSON");
+    fixture[part].take()
+}
+
+/// A fixture's bytes, written as lowercase hex.
+pub fn unhex(text: &str) -> Vec<u8> {
+    assert!(text.len().is_multiple_of(2), "whole bytes: {text}");
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+        .collect()
+}
+
+/// A fixture field read as text.
+pub fn text(value: &serde_json::Value) -> &str {
+    value.as_str().unwrap_or_else(|| panic!("text: {value}"))
+}
+
+/// A fixture field read as a whole number.
+pub fn number(value: &serde_json::Value) -> usize {
+    let n = value
+        .as_u64()
+        .unwrap_or_else(|| panic!("a number: {value}"));
+    usize::try_from(n).expect("fits")
+}
+
+/// A fixture field read as a flag.
+pub fn flag(value: &serde_json::Value) -> bool {
+    value.as_bool().unwrap_or_else(|| panic!("a flag: {value}"))
+}
+
+/// A fixture's bytes: hex, or `null` for none.
+pub fn bytes(value: &serde_json::Value) -> Option<Vec<u8>> {
+    (!value.is_null()).then(|| unhex(text(value)))
+}

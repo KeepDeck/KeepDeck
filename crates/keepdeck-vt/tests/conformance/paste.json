@@ -1,0 +1,27 @@
+{
+  "header": {"xterm":"@xterm/xterm 5.5.0"},
+  "rows": [
+    {"text":"plain","bracketed":false,"bytes":"706c61696e"},
+    {"text":"plain","bracketed":true,"bytes":"1b5b3230307e706c61696e1b5b3230317e"},
+    {"text":"one\ntwo","bracketed":false,"bytes":"6f6e650d74776f"},
+    {"text":"one\ntwo","bracketed":true,"bytes":"1b5b3230307e6f6e650d74776f1b5b3230317e"},
+    {"text":"one\r\ntwo","bracketed":false,"bytes":"6f6e650d74776f"},
+    {"text":"one\r\ntwo","bracketed":true,"bytes":"1b5b3230307e6f6e650d74776f1b5b3230317e"},
+    {"text":"one\rtwo","bracketed":false,"bytes":"6f6e650d74776f"},
+    {"text":"one\rtwo","bracketed":true,"bytes":"1b5b3230307e6f6e650d74776f1b5b3230317e"},
+    {"text":"a\r\r\nb\n\nc\r","bracketed":false,"bytes":"610d0d620d0d630d"},
+    {"text":"a\r\r\nb\n\nc\r","bracketed":true,"bytes":"1b5b3230307e610d0d620d0d630d1b5b3230317e"},
+    {"text":"\n","bracketed":false,"bytes":"0d"},
+    {"text":"\n","bracketed":true,"bytes":"1b5b3230307e0d1b5b3230317e"},
+    {"text":"\r\n","bracketed":false,"bytes":"0d"},
+    {"text":"\r\n","bracketed":true,"bytes":"1b5b3230307e0d1b5b3230317e"},
+    {"text":"","bracketed":false,"bytes":""},
+    {"text":"","bracketed":true,"bytes":"1b5b3230307e1b5b3230317e"},
+    {"text":"é漢🙂 é","bracketed":false,"bytes":"c3a9e6bca2f09f99822065cc81"},
+    {"text":"é漢🙂 é","bracketed":true,"bytes":"1b5b3230307ec3a9e6bca2f09f99822065cc811b5b3230317e"},
+    {"text":"x\u001b[201~y","bracketed":false,"bytes":"781b5b3230317e79"},
+    {"text":"x\u001b[201~y","bracketed":true,"bytes":"1b5b3230307e781b5b3230317e791b5b3230317e"},
+    {"text":"tab\tand\u0007bell","bracketed":false,"bytes":"74616209616e640762656c6c"},
+    {"text":"tab\tand\u0007bell","bracketed":true,"bytes":"1b5b3230307e74616209616e640762656c6c1b5b3230317e"}
+  ]
+}
