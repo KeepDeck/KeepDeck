@@ -63,9 +63,26 @@ Its two dependencies are `unicode-segmentation` and `unicode-width`.
 ## Conformance
 
 `pnpm test:vt` runs the checks against the JavaScript the crate follows. It
-regenerates nothing by default: it fails when `src/width/sets.rs` or
-`tests/conformance/rgi_singles.json` differ from what V8 makes of the Unicode
-sets. `VT_CONFORMANCE=write pnpm test:vt` writes them anew.
+regenerates nothing by default: it fails when a file it generates differs
+from what the JavaScript makes now. `VT_CONFORMANCE=write pnpm test:vt`
+writes them anew. The generators are `conformance/*.test.ts`:
+
+- `unicodeSets.test.ts`: `src/width/sets.rs` and
+  `tests/conformance/rgi_singles.json`, from V8's Unicode sets;
+- `replies.test.ts`, `mouse.test.ts`, `paste.test.ts` and
+  `moveToCell.test.ts`: what xterm 5.5 answers and sends, run as it is
+  (`@xterm/headless`, and xterm's own sources with the browser parts ported
+  in `conformance/xterm`);
+- `keys.test.ts`: every key of the ABC and Russian – PC layouts with every
+  modifier, as WebKit reports it (`conformance/webkit.ts`,
+  `conformance/layouts.ts`), through xterm's key path, beside what today's
+  KeepDeck sends. What macOS gives with Option, Ctrl or Cmd held is read
+  from the layouts, not recorded; `conformance/manual/README.md` is the
+  person's check of it.
+
+The Rust tests (`tests/replies.rs`, `tests/mouse.rs`, `tests/paste.rs`,
+`tests/move_to_cell.rs`, `tests/keys.rs`) read the committed tables and
+hold the crate to them byte for byte.
 
 ## What it does not know
 

@@ -9,6 +9,9 @@ mod emulator_smoke;
 mod facts;
 mod focus;
 mod history;
+mod keys;
+#[path = "conformance/keys_rows.rs"]
+mod keys_rows;
 mod lnm;
 mod modes;
 mod mouse;

@@ -141,3 +141,6 @@ reports, and the encoders of what the user does:
   Option+click). Two fixes to `moveToCellSequence`: a walk that would never
   end sends nothing instead of hanging, and a row above the screen reads as
   no line.
+- The replies, the mouse, the paste, Option+click and the keys are checked
+  byte for byte against tables xterm 5.5 itself generates
+  (`tests/conformance/*.json`, written by `conformance/*.test.ts`).
