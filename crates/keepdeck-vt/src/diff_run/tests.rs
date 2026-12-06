@@ -317,6 +317,20 @@ fn committed_streams_match_xterm_or_fall_in_a_class() {
         report["today"]["streams"].as_u64() > Some(60),
         "the streams were read"
     );
+    // A reference error ends a stream's comparison: only the stream made
+    // for it may throw in xterm, where it is made to.
+    for reference in REFERENCES {
+        let errors: Vec<(&str, u64)> = report[reference]["referenceErrors"]
+            .as_array()
+            .expect("the errors")
+            .iter()
+            .map(|error| {
+                let stream = error["stream"].as_str().expect("a stream");
+                (stream, error["step"].as_u64().expect("a step"))
+            })
+            .collect();
+        assert_eq!(errors, [("ed1-last-row-no-history", 2)], "{reference}");
+    }
     let unclassified = unclassified(&report);
     assert!(
         unclassified.is_empty(),
