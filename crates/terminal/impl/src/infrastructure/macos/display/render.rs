@@ -10,6 +10,7 @@
 //! the window as it was.
 
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -69,28 +70,38 @@ impl Running {
             ticks,
             facts,
         } = self;
-        while let Ok(input) = inputs.recv() {
-            let stop = matches!(input, Input::Stop);
-            if matches!(input, Input::Tick) {
-                beat.taken();
-            }
-            for output in committed(|| render.handle(input)) {
-                match output {
-                    Output::Ticks(on) => ticks.want(on),
-                    Output::NewPainter => {
-                        if let Some(main) = CFRunLoop::main() {
-                            main.wake_up();
+        reporting_a_panic(&facts, || {
+            while let Ok(input) = inputs.recv() {
+                let stop = matches!(input, Input::Stop);
+                if matches!(input, Input::Tick) {
+                    beat.taken();
+                }
+                for output in committed(|| render.handle(input)) {
+                    match output {
+                        Output::Ticks(on) => ticks.want(on),
+                        Output::NewPainter => {
+                            if let Some(main) = CFRunLoop::main() {
+                                main.wake_up();
+                            }
                         }
+                        Output::Fact(fact) => facts(Fact::Gpu(fact)),
                     }
-                    Output::Fact(fact) => facts(Fact::Gpu(fact)),
+                }
+                if stop {
+                    break;
                 }
             }
-            if stop {
-                break;
-            }
-        }
+        });
         ticks.want(false);
         committed(|| drop(render));
+    }
+}
+
+/// `work`, and [`Fact::RenderStopped`] reported if it panicked: no pane is
+/// drawn any more, and the glue knows why.
+fn reporting_a_panic(facts: &Facts, work: impl FnOnce()) {
+    if panic::catch_unwind(AssertUnwindSafe(work)).is_err() {
+        facts(Fact::RenderStopped);
     }
 }
 

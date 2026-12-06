@@ -1,6 +1,33 @@
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::*;
+
+/// A sink that keeps what it is told.
+fn kept() -> (Facts, Arc<Mutex<Vec<Fact>>>) {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&kept);
+    let facts: Facts = Arc::new(move |fact| into.lock().unwrap().push(fact));
+    (facts, kept)
+}
+
+#[test]
+fn a_render_thread_that_panics_says_it_stopped() {
+    let (facts, kept) = kept();
+    reporting_a_panic(&facts, || panic!("a paint bug"));
+    assert!(
+        matches!(kept.lock().unwrap().as_slice(), [Fact::RenderStopped]),
+        "{:?}",
+        kept.lock().unwrap()
+    );
+}
+
+#[test]
+fn a_render_thread_that_ends_says_nothing() {
+    let (facts, kept) = kept();
+    reporting_a_panic(&facts, || {});
+    assert!(kept.lock().unwrap().is_empty());
+}
 
 #[test]
 fn a_render_thread_never_handed_its_loop_ends() {

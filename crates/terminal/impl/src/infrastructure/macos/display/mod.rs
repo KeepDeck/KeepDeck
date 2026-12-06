@@ -57,6 +57,9 @@ pub enum Fact {
     /// How layouts are placed, on each change.
     Sync(CommitSync),
     Gpu(GpuFact),
+    /// The render thread panicked: final for this display, whose panes keep
+    /// the last frame they showed.
+    RenderStopped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
