@@ -44,7 +44,7 @@ use crate::domain::layout::{Layout, ViewId};
 use crate::domain::marker::{MarkerFormat, MARKER};
 use crate::domain::place::{fallback_origin, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
-use crate::infrastructure::paint::{Acquired, PaintError, Painted, Painter, TextSize};
+use crate::infrastructure::paint::{Acquired, PaintError, Painter, TextSize};
 pub use crate::infrastructure::render_loop::GpuFact;
 use crate::infrastructure::render_loop::{lock, Adopted, Input, Painting, RenderLoop, Shared};
 
@@ -458,9 +458,9 @@ impl Stage {
                 return layers;
             }
         };
-        let shown = match surface.acquire() {
+        match surface.acquire() {
             Ok(Acquired::Ready(drawable)) => {
-                let painted = {
+                let drew = {
                     let mut painting = lock(&self.shared.painting);
                     let Painting {
                         generation: now,
@@ -468,33 +468,30 @@ impl Stage {
                     } = &mut *painting;
                     match painter.as_mut() {
                         Some(painter) if *now == generation => {
-                            Some(painter.draw(&mut pane, drawable.view(), &frame))
+                            painter.draw(&mut pane, drawable.view(), &frame);
+                            true
                         }
-                        _ => None,
+                        // A painter rebuilt since the pane was made: the
+                        // render loop drops this pane, and it is prepared
+                        // again.
+                        _ => false,
                     }
                 };
-                match painted {
-                    Some(painted) => {
-                        drawable.present();
-                        (painted == Painted::Whole).then_some(frame)
-                    }
-                    // A painter rebuilt since the pane was made: the render
-                    // loop drops this pane, and it is prepared again.
-                    None => None,
+                if drew {
+                    drawable.present();
                 }
             }
-            Ok(Acquired::Occluded | Acquired::TimedOut) => None,
+            Ok(Acquired::Occluded | Acquired::TimedOut) => {}
             Err(error) => {
                 (self.facts)(Fact::Gpu(GpuFact::Surface(view, error)));
                 return layers;
             }
-        };
+        }
         let _ = self.input.send(Input::Adopt(Box::new(Adopted {
             view,
             generation,
             surface,
             pane,
-            shown,
         })));
         layers
     }

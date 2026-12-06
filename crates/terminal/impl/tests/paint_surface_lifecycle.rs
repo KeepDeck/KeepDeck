@@ -8,13 +8,13 @@
 mod support;
 
 use std::ffi::c_void;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
 use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
-use keepdeck_terminal::infrastructure::paint::{Acquired, Painted, Painter, PixelSize};
+use keepdeck_terminal::infrastructure::paint::{Acquired, Painter, PixelSize};
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
@@ -48,7 +48,7 @@ fn a_hundred_and_fifty_attaches_leave_the_footprint_at_its_warm_baseline() {
     // thread will: it has no run loop, so it commits Core Animation itself.
     thread::spawn(move || {
         let mut painter = Painter::new(sf_mono(), |_| {}).expect("a painter of SF Mono");
-        let frame = three_glyphs();
+        let frame = Arc::new(three_glyphs());
         for cycle in 1..=CYCLES {
             let layer = autoreleasepool(|_| attach_draw_detach(&mut painter, &frame, cycle == 1));
             CATransaction::flush();
@@ -95,7 +95,11 @@ fn a_hundred_and_fifty_attaches_leave_the_footprint_at_its_warm_baseline() {
 /// three go. Dropping the surface waits for the GPU to finish with its
 /// drawables, so once the thread commits, nothing else holds the layer.
 /// Returns the layer, held weakly.
-fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak<CAMetalLayer> {
+fn attach_draw_detach(
+    painter: &mut Painter,
+    frame: &Arc<Frame>,
+    first: bool,
+) -> Weak<CAMetalLayer> {
     let layer = CAMetalLayer::new();
     layer.setContentsScale(2.0);
     layer.setBounds(CGRect::new(
@@ -154,10 +158,7 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
         let Acquired::Ready(drawable) = surface.acquire().expect("a drawable") else {
             panic!("a layer of no window is neither hidden nor late");
         };
-        assert_eq!(
-            painter.draw(&mut pane, drawable.view(), frame),
-            Painted::Whole
-        );
+        painter.draw(&mut pane, drawable.view(), frame);
         drawable.present();
         painter.end_tick();
     }

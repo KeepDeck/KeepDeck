@@ -4,7 +4,6 @@ use super::*;
 use crate::domain::frame::CellText;
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::tests::{painter, screen, Target, TEXT};
-use crate::infrastructure::paint::Painted;
 
 #[test]
 fn a_pane_s_cell_is_its_text_measured_at_its_scale_and_again_at_a_new_one() {
@@ -42,11 +41,9 @@ fn drawing_again_keeps_the_pane_s_buffers() {
             a: 255,
         };
     }
+    let frame = Arc::new(frame);
 
-    assert_eq!(
-        painter.draw(&mut pane, &target.view, &frame),
-        Painted::Whole
-    );
+    painter.draw(&mut pane, &target.view, &frame);
     let rects = pane
         .rect_instances
         .buffer()
@@ -58,10 +55,7 @@ fn drawing_again_keeps_the_pane_s_buffers() {
         .cloned()
         .expect("the glyphs' buffer");
     for _ in 0..9 {
-        assert_eq!(
-            painter.draw(&mut pane, &target.view, &frame),
-            Painted::Whole
-        );
+        painter.draw(&mut pane, &target.view, &frame);
         assert_eq!(pane.rect_instances.buffer(), Some(&rects));
         assert_eq!(pane.glyph_instances.buffer(), Some(&glyphs));
     }
@@ -93,5 +87,38 @@ fn a_pane_s_drawable_is_its_grid() {
             width: 0,
             height: 0
         }
+    );
+}
+
+#[test]
+fn a_pane_shows_what_it_last_drew_whole_at_its_cell() {
+    let mut painter = painter();
+    let mut pane = painter.pane(2.0, TEXT);
+    let target = Target::new(
+        &painter,
+        PixelSize {
+            width: 160,
+            height: 64,
+        },
+    );
+    assert!(pane.shows().is_none(), "nothing drawn yet");
+
+    let frame = Arc::new(screen(10, 2, CellText::Char('x')));
+    painter.draw(&mut pane, &target.view, &frame);
+    assert!(
+        pane.shows().is_some_and(|shown| Arc::ptr_eq(shown, &frame)),
+        "the Frame drawn"
+    );
+    let other = Arc::new(screen(10, 2, CellText::Char('y')));
+    painter.draw(&mut pane, &target.view, &other);
+    assert!(
+        pane.shows().is_some_and(|shown| Arc::ptr_eq(shown, &other)),
+        "the Frame drawn last"
+    );
+
+    painter.rescale(&mut pane, 1.0);
+    assert!(
+        pane.shows().is_none(),
+        "drawn at another scale: the pane shows no Frame of its new cell"
     );
 }

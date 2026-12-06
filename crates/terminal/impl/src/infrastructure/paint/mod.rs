@@ -17,6 +17,7 @@ mod instances;
 mod pane;
 mod pipeline;
 mod populate;
+mod rows;
 mod surface;
 mod text;
 
@@ -58,19 +59,6 @@ pub struct TextSize {
 pub struct PixelSize {
     pub width: u32,
     pub height: u32,
-}
-
-/// What a draw showed of its Frame.
-#[must_use = "a pane drawn with glyphs missing is drawn again after the tick ends"]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Painted {
-    /// All the Frame says.
-    Whole,
-    /// All but glyphs the atlas had no room for this tick: they show when the
-    /// pane is drawn again after [`Painter::end_tick`], which compacts the
-    /// atlas. Until then the pane's pixels are not its Frame's, so it is
-    /// drawn again even though its Frame did not change.
-    GlyphsMissing,
 }
 
 /// Codes; wgpu's own error travels as data.
@@ -328,10 +316,14 @@ impl Painter {
     }
 
     /// Draw `frame` into `target`, of [`Self::FORMAT`] and as big as the pane
-    /// shows, and submit it; whether all of it was drawn. The Frame's offset
-    /// is drawn rounded to whole pixels: off the pixel grid, every glyph would
-    /// be blurred by the atlas's linear sampling.
-    pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Frame) -> Painted {
+    /// shows, and submit it; the pane shows it from then on if all of it was
+    /// drawn. A glyph the atlas had no room for this tick is left out: it
+    /// shows when the pane is drawn again after [`Painter::end_tick`], which
+    /// compacts the atlas — until then the pane shows no Frame, so it is
+    /// drawn again though its Frame did not change. The Frame's offset is
+    /// drawn rounded to whole pixels: off the pixel grid, every glyph would be
+    /// blurred by the atlas's linear sampling.
+    pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Arc<Frame>) {
         self.drew = true;
         let mut typesetter = Typesetter {
             shapes: &mut self.shapes,
@@ -342,6 +334,7 @@ impl Painter {
             },
         };
         populate(frame, &pane.cell, &mut typesetter, &mut pane.drawn);
+        pane.rows.drew(frame, pane.cell, !pane.drawn.glyphs_missing);
 
         let Gpu { device, queue, .. } = &self.gpu;
         self.atlas.upload(queue);
@@ -390,11 +383,6 @@ impl Painter {
             draw_range(&mut pass, &self.rect_pipeline, rects, under..total);
         }
         queue.submit([encoder.finish()]);
-        if drawn.glyphs_missing {
-            Painted::GlyphsMissing
-        } else {
-            Painted::Whole
-        }
     }
 
     /// The end of a display tick: the atlas and the shape cache age, and the

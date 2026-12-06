@@ -4,16 +4,19 @@
 //! buffers across frames, and its cell is measured from the face at its text
 //! size and scale.
 
+use std::sync::Arc;
+
 use super::instances::{GlyphInstance, Instances, RectInstance};
 use super::populate::Drawn;
+use super::rows::RowCache;
 use super::text::FaceInfo;
 use super::{PixelSize, TextSize};
 use crate::domain::frame::Frame;
 use crate::domain::metrics::CellMetrics;
 
 /// One pane on the GPU: its cell, its uniforms and its instance buffers, kept
-/// across frames. The [`super::Painter`] draws it into a target, whose size is
-/// the pane's.
+/// across frames, and what it drew last. The [`super::Painter`] draws it into
+/// a target, whose size is the pane's.
 pub struct Pane {
     pub(super) cell: CellLayout,
     pub(super) uniforms: wgpu::Buffer,
@@ -21,6 +24,7 @@ pub struct Pane {
     pub(super) rect_instances: Instances<RectInstance>,
     pub(super) glyph_instances: Instances<GlyphInstance>,
     pub(super) drawn: Drawn,
+    pub(super) rows: RowCache,
 }
 
 impl Pane {
@@ -50,7 +54,15 @@ impl Pane {
             rect_instances: Instances::new("keepdeck-terminal/pane_rects"),
             glyph_instances: Instances::new("keepdeck-terminal/pane_glyphs"),
             drawn: Drawn::default(),
+            rows: RowCache::default(),
         }
+    }
+
+    /// The Frame the pane shows: the one it last drew whole, at its current
+    /// cell. None before its first whole draw and after a new scale, until
+    /// it is drawn again.
+    pub(crate) fn shows(&self) -> Option<&Arc<Frame>> {
+        self.rows.shows(&self.cell)
     }
 
     /// The size of a drawable that shows `frame` in this pane: its grid, in

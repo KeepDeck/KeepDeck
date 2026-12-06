@@ -57,7 +57,8 @@ impl Rig {
 
     /// A new layer at 2×, a surface on it and a pane, made with the loop's
     /// painter and handed over for `view` as made by painter `generation`,
-    /// showing `shown`.
+    /// with `shown` drawn into it first, as the display draws a pane's first
+    /// frame where it makes the pane.
     fn adopt(
         &mut self,
         view: ViewId,
@@ -65,17 +66,28 @@ impl Rig {
         shown: Option<Frame>,
     ) -> (Retained<CAMetalLayer>, Vec<Output>) {
         let layer = layer();
-        let (surface, pane) = {
+        let (mut surface, mut pane) = {
             let painting = lock(&self.shared.painting);
             let painter = painting.painter.as_ref().expect("a painter");
             (surface(painter, &layer), painter.pane(2.0, TEXT))
         };
+        if let Some(frame) = shown {
+            autoreleasepool(|_| {
+                let Ok(Acquired::Ready(drawable)) = surface.acquire() else {
+                    panic!("a layer of no window is neither hidden nor late");
+                };
+                let mut painting = lock(&self.shared.painting);
+                let painter = painting.painter.as_mut().expect("a painter");
+                painter.draw(&mut pane, drawable.view(), &Arc::new(frame));
+                drawable.present();
+            });
+            CATransaction::flush();
+        }
         let outputs = self.handle(Input::Adopt(Box::new(Adopted {
             view,
             generation,
             surface,
             pane,
-            shown: shown.map(Arc::new),
         })));
         (layer, outputs)
     }
@@ -357,7 +369,6 @@ fn a_failed_rebuild_leaves_no_painter_and_draws_nothing() {
         generation: 1,
         surface,
         pane,
-        shown: None,
     })));
     assert!(
         outputs.is_empty(),

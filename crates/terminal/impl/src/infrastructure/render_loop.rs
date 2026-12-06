@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::domain::frame::Frame;
 use crate::domain::layout::ViewId;
 use crate::infrastructure::paint::{
-    Acquired, Face, GpuFault, PaintError, Painted, Painter, Pane, PaneSurface,
+    Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
 };
 
 /// What the render loop and whoever prepares panes share.
@@ -92,16 +92,14 @@ pub(crate) enum Input {
 }
 
 /// A pane handed over to be drawn: its first frame was drawn where it was
-/// made.
+/// made — or, when that draw left glyphs out or got no drawable, the pane
+/// shows no Frame and is drawn on the next tick.
 pub(crate) struct Adopted {
     pub view: ViewId,
     /// The painter generation the surface and pane were made with.
     pub generation: u64,
     pub surface: PaneSurface,
     pub pane: Pane,
-    /// The Frame its first draw showed; None when that draw left glyphs out
-    /// or got no drawable: it is drawn on the next tick.
-    pub shown: Option<Arc<Frame>>,
 }
 
 /// What the render loop asks of whoever runs it.
@@ -136,8 +134,6 @@ pub enum GpuFact {
 struct Driven {
     surface: PaneSurface,
     pane: Pane,
-    /// The Frame its last draw showed whole; None: draw it again.
-    shown: Option<Arc<Frame>>,
 }
 
 pub(crate) struct RenderLoop {
@@ -209,17 +205,19 @@ impl RenderLoop {
         !self.occluded && !self.asleep && !self.painterless
     }
 
-    /// Whether `view`'s latest Frame is not what it shows. Frames are
-    /// compared by value: a Frame equal to the one shown is not drawn again,
-    /// however it was made. The Frame the last draw showed is the same one
-    /// until another is submitted, and is known equal without reading a cell.
+    /// Whether `view`'s latest Frame is not what its pane shows (none, after
+    /// a draw that left glyphs out, a new scale, or before its first draw).
+    /// Frames are compared by value: a Frame equal to the one shown is not
+    /// drawn again, however it was made. The Frame the last draw showed is
+    /// the same one until another is submitted, and is known equal without
+    /// reading a cell.
     fn dirty(&self, view: ViewId) -> bool {
         let Some(driven) = self.panes.get(&view) else {
             return false;
         };
         let latest = lock(&self.shared.latest).get(&view).cloned();
-        match (latest, &driven.shown) {
-            (Some(latest), Some(shown)) => !Arc::ptr_eq(&latest, shown) && latest != *shown,
+        match (latest, driven.pane.shows()) {
+            (Some(latest), Some(shown)) => !Arc::ptr_eq(&latest, shown) && *latest != **shown,
             (Some(_), None) => true,
             (None, _) => false,
         }
@@ -235,17 +233,9 @@ impl RenderLoop {
             view,
             surface,
             pane,
-            shown,
             ..
         } = *adopted;
-        self.panes.insert(
-            view,
-            Driven {
-                surface,
-                pane,
-                shown,
-            },
-        );
+        self.panes.insert(view, Driven { surface, pane });
     }
 
     /// Draw every dirty pane; whether there was one.
@@ -285,15 +275,11 @@ impl RenderLoop {
         let Acquired::Ready(drawable) = driven.surface.acquire()? else {
             return Ok(());
         };
-        let painted = match lock(&self.shared.painting).painter.as_mut() {
+        match lock(&self.shared.painting).painter.as_mut() {
             Some(painter) => painter.draw(&mut driven.pane, drawable.view(), &frame),
             None => return Ok(()),
-        };
+        }
         drawable.present();
-        driven.shown = match painted {
-            Painted::Whole => Some(frame),
-            Painted::GlyphsMissing => None,
-        };
         Ok(())
     }
 
@@ -304,7 +290,6 @@ impl RenderLoop {
         };
         for driven in self.panes.values_mut() {
             painter.rescale(&mut driven.pane, scale);
-            driven.shown = None;
         }
     }
 

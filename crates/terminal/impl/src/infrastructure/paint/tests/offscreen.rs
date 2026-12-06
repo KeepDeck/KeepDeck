@@ -2,6 +2,8 @@
 //! drawn into a texture and read back. SF Mono 13 on a 16 px line at 2×: cells
 //! of 16 × 32 px; the target is 10 columns × 4 rows.
 
+use std::sync::Arc;
+
 use super::{drawing_tick, fill_atlas, painter, Target, TEXT};
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
@@ -10,7 +12,7 @@ use crate::domain::frame::{
 use crate::domain::metrics::CellMetrics;
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
-use crate::infrastructure::paint::{Face, PaintError, Painted, Painter, PixelSize, TextSize};
+use crate::infrastructure::paint::{Face, PaintError, Painter, PixelSize, TextSize};
 use keepdeck_vt::LineNo;
 
 const SCALE: f32 = 2.0;
@@ -102,7 +104,8 @@ fn draw(frame: &Frame) -> Pixels {
     let mut painter = painter();
     let mut pane = painter.pane(SCALE, TEXT);
     let target = Target::new(&painter, SIZE);
-    assert_eq!(painter.draw(&mut pane, &target.view, frame), Painted::Whole);
+    painter.draw(&mut pane, &target.view, &Arc::new(frame.clone()));
+    assert!(pane.shows().is_some(), "drawn whole");
     Pixels(target.read(&painter))
 }
 
@@ -609,15 +612,13 @@ fn empty_atlas(painter: &mut Painter) {
 fn a_glyph_packed_into_a_later_layer_draws_as_in_the_first() {
     let mut frame = frame();
     frame.rows[1].cells[3] = text('M', FOREGROUND);
+    let frame = Arc::new(frame);
     let mut painter = painter();
     let mut pane = painter.pane(SCALE, TEXT);
     let target = Target::new(&painter, SIZE);
 
     empty_atlas(&mut painter);
-    assert_eq!(
-        painter.draw(&mut pane, &target.view, &frame),
-        Painted::Whole
-    );
+    painter.draw(&mut pane, &target.view, &frame);
     assert_eq!(pane.drawn.glyphs[0].layer, 0);
     let in_the_first = target.read(&painter);
 
@@ -626,10 +627,7 @@ fn a_glyph_packed_into_a_later_layer_draws_as_in_the_first() {
         painter.atlas.get_or_insert(filler(60_000), whole_layer),
         Ok(Some(_))
     ));
-    assert_eq!(
-        painter.draw(&mut pane, &target.view, &frame),
-        Painted::Whole
-    );
+    painter.draw(&mut pane, &target.view, &frame);
     assert_eq!(pane.drawn.glyphs[0].layer, 1, "layer 0 is full");
     assert!(target.read(&painter) == in_the_first);
     empty_atlas(&mut painter);
@@ -640,22 +638,22 @@ fn a_glyph_the_full_atlas_has_no_room_for_is_missing_until_the_tick_ends() {
     let mut frame = frame();
     frame.rows[0].cells[0] = text('M', FOREGROUND);
     let whole = draw(&frame);
+    let frame = Arc::new(frame);
     let mut painter = painter();
     let mut pane = painter.pane(SCALE, TEXT);
     let target = Target::new(&painter, SIZE);
 
     empty_atlas(&mut painter);
     fill_atlas(&mut painter);
-    assert_eq!(
-        painter.draw(&mut pane, &target.view, &frame),
-        Painted::GlyphsMissing
-    );
+    painter.draw(&mut pane, &target.view, &frame);
+    assert!(pane.shows().is_none(), "a glyph left out: no Frame shows");
     assert!(Pixels(target.read(&painter)).cell_is(0, 0, BACKGROUND));
 
     painter.end_tick();
-    assert_eq!(
-        painter.draw(&mut pane, &target.view, &frame),
-        Painted::Whole
+    painter.draw(&mut pane, &target.view, &frame);
+    assert!(
+        pane.shows().is_some_and(|shown| Arc::ptr_eq(shown, &frame)),
+        "drawn again after the tick, it shows its Frame"
     );
     assert!(target.read(&painter) == whole.0, "drawn again, it is whole");
 }

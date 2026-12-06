@@ -23,7 +23,7 @@ pub(crate) use support::*;
 #[cfg(target_os = "macos")]
 mod support {
     use std::sync::mpsc;
-    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
     use keepdeck_vt::LineNo;
 
@@ -99,7 +99,7 @@ mod support {
                 height: 1,
             },
         );
-        let nothing = Frame {
+        let nothing = Arc::new(Frame {
             rows: Vec::new(),
             offset_px: 0.0,
             cursor: None,
@@ -110,11 +110,9 @@ mod support {
                 b: 0,
                 a: 255,
             },
-        };
-        assert_eq!(
-            painter.draw(&mut pane, &target.view, &nothing),
-            Painted::Whole
-        );
+        });
+        painter.draw(&mut pane, &target.view, &nothing);
+        assert!(pane.shows().is_some(), "an empty Frame is drawn whole");
         painter.end_tick();
     }
 
