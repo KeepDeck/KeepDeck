@@ -159,8 +159,13 @@ impl Screen {
             let mut group: Vec<Row> = (first..first + len)
                 .map(|i| mem::take(&mut self.ring.lines[i]))
                 .collect();
-            let last_len = group[len - 1].trimmed_len();
-            let lengths = new_line_lengths(&group, old_cols, cols);
+            // xterm copies in place, backwards: its rows give at least
+            // `cols` cells, so a cell never moves left of where it was read.
+            // A row a wider cluster wrapped from gives fewer, so the cells
+            // are read from the rows as they were.
+            let source = group.clone();
+            let last_len = source[len - 1].trimmed_len();
+            let lengths = new_line_lengths(&source, old_cols, cols);
             let lines_to_add = lengths.len() as isize - len as isize;
             let held = self.ring.lines.len() as isize;
             let trimmed = if ybase == 0 && self.y as isize != held - 1 {
@@ -182,15 +187,12 @@ impl Screen {
             let mut src_col = last_len;
             while src_line >= 0 {
                 let count = src_col.min(dest_col);
-                if dest_line < 0 || src_line as usize >= group.len() {
+                if dest_line < 0 || src_line as usize >= source.len() {
                     break;
                 }
-                copy_cells(
-                    &mut group,
-                    (src_line as usize, src_col - count),
-                    (dest_line as usize, dest_col - count),
-                    count,
-                );
+                let (src, dest) = (src_col - count, dest_col - count);
+                group[dest_line as usize].cells_mut()[dest..dest + count]
+                    .clone_from_slice(&source[src_line as usize].cells()[src..src + count]);
                 dest_col -= count;
                 if dest_col == 0 {
                     dest_line -= 1;
@@ -199,14 +201,13 @@ impl Screen {
                 src_col -= count;
                 if src_col == 0 {
                     src_line -= 1;
-                    src_col = wrapped_trimmed_len(&group, src_line.max(0) as usize, old_cols);
+                    src_col = wrapped_trimmed_len(&source, src_line.max(0) as usize, old_cols);
                 }
             }
-            // A wide character that wrapped leaves the end of its row empty.
+            // A wide character that wrapped leaves the end of its row empty;
+            // so does a row whose cells moved left, past its new length.
             for (row, &length) in group.iter_mut().zip(&lengths) {
-                if length < cols {
-                    row.cells_mut()[length] = null.clone();
-                }
+                row.replace_cells(length, old_cols, &null, false);
             }
             let new_rows = group.split_off(len);
             for (i, row) in group.into_iter().enumerate() {

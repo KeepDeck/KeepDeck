@@ -165,3 +165,35 @@ fn regression_narrowing_steps_over_the_short_rows_wide_clusters_left() {
     // The cluster's fourth column, padding, goes on to the next row.
     assert_eq!(held_texts(&em)[3..6], ["a", "ᄀ가", " ァ"]);
 }
+
+#[test]
+fn regression_narrowing_reads_cells_a_row_moved_left_before_they_move() {
+    // The first row gives five cells (`aaaa` and one of the empty cells the
+    // six-column cluster left when it wrapped), fewer than the nine the new
+    // first row takes: the second row's cells move left. Copying them in
+    // place wrote over the cluster before it was read, and left old cells,
+    // a spacer among them, past the second row's new length.
+    let mut em = screen(5, 1, 23, "aaaa\u{a960}\u{1100}\u{1100}\u{1161}".as_bytes());
+    em.resize(10, 1);
+    feed(&mut em, "a\u{30ab}\u{ff9e}a\u{1161}\x1b[L".as_bytes());
+    em.resize(9, 1);
+    let view = em.view();
+    for index in 0..view.held() {
+        let cells = view.row(index).cells();
+        for (col, cell) in cells.iter().enumerate() {
+            if cell.flags().wide_char_spacer() {
+                assert!(
+                    col > 0 && cells[col - 1].flags().wide_char(),
+                    "held row {index}: a spacer at {col} without its head"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        held_texts(&em)[..2],
+        [
+            "aaaa \u{a960}\u{1100}\u{1100}\u{1161}",
+            " a\u{30ab}\u{ff9e} a"
+        ]
+    );
+}
