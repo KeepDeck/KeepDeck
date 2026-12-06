@@ -72,9 +72,19 @@ pub(super) fn populate(
         background: frame.background,
         atlas: typesetter.raster.atlas.generation(),
     };
-    let rows = rows.rows(frame, made, typesetter, |row, typesetter, out| {
-        make_row(row, frame.background, cell, typesetter, out);
-    });
+    let mut last = rows.take(made);
+    let mut made_rows = Vec::with_capacity(frame.rows.len());
+    for row in &frame.rows {
+        let instances = match last.reuse(row, typesetter.raster.atlas) {
+            Ok(kept) => kept,
+            Err(mut anew) => {
+                make_row(row, frame.background, cell, typesetter, &mut anew);
+                anew
+            }
+        };
+        made_rows.push(instances);
+    }
+    let rows = rows.keep(frame, made_rows);
     let (_, h) = cell.size_px();
     drawn.rects.clear();
     drawn.glyphs.clear();

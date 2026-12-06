@@ -19,9 +19,9 @@ use std::sync::Arc;
 use cosmic_text::CacheKey;
 use keepdeck_vt::LineNo;
 
+use super::atlas::GlyphAtlas;
 use super::instances::{GlyphInstance, RectInstance};
 use super::pane::CellLayout;
-use super::populate::Typesetter;
 use crate::domain::frame::{Frame, FrameRow};
 use crate::domain::theme::Rgba;
 
@@ -35,6 +35,13 @@ pub(super) struct RowCache {
     frame: Option<Arc<Frame>>,
     whole: bool,
     /// `frame`'s rows' instances, by index in `frame.rows`.
+    rows: Vec<RowInstances>,
+}
+
+/// The rows of the Frame a pane drew last, taken from its cache while it
+/// draws a new Frame: each new row is looked for among them.
+pub(super) struct Last {
+    frame: Option<Arc<Frame>>,
     rows: Vec<RowInstances>,
 }
 
@@ -92,48 +99,57 @@ impl RowCache {
             .filter(|_| self.whole && self.made.is_some_and(|made| made.cell == *cell))
     }
 
-    /// `frame`'s rows, made at `made`, in order — and kept as the rows of the
-    /// Frame drawn last. Each is the row of its line drawn last if it can be
-    /// drawn again, its glyphs used on this tick; otherwise `make` makes it
-    /// anew from its top, into the lists of the old row of its line when
-    /// there is one.
-    pub(super) fn rows<'t>(
-        &mut self,
-        frame: &Arc<Frame>,
-        made: Made,
-        typesetter: &mut Typesetter<'t>,
-        make: impl Fn(&FrameRow, &mut Typesetter<'t>, &mut RowInstances),
-    ) -> &[RowInstances] {
+    /// The rows drawn last, taken to draw a new Frame made at `made`: none
+    /// when the last ones were made at another stamp.
+    pub(super) fn take(&mut self, made: Made) -> Last {
         if self.made != Some(made) {
             self.made = Some(made);
             self.frame = None;
             self.rows.clear();
         }
-        let old = self.frame.take();
-        let mut old_rows = std::mem::take(&mut self.rows);
-        let mut rows = Vec::with_capacity(frame.rows.len());
-        for row in &frame.rows {
-            let at = old.as_deref().and_then(|old| index_of(old, row.line));
-            let mut instances = at
-                .and_then(|at| old_rows.get_mut(at))
-                .map(std::mem::take)
-                .unwrap_or_default();
-            let unchanged = at
-                .zip(old.as_deref())
-                .is_some_and(|(at, old)| old.rows[at].cells == row.cells);
-            let kept = unchanged
-                && instances.complete
-                && typesetter.raster.atlas.touch(instances.unique_keys());
-            if !kept {
-                instances.clear();
-                make(row, typesetter, &mut instances);
-            }
-            rows.push(instances);
+        Last {
+            frame: self.frame.take(),
+            rows: std::mem::take(&mut self.rows),
         }
+    }
+
+    /// `rows`, `frame`'s in order, kept as the rows of the Frame drawn last.
+    pub(super) fn keep(&mut self, frame: &Arc<Frame>, rows: Vec<RowInstances>) -> &[RowInstances] {
         self.whole = rows.iter().all(|row| row.complete);
         self.frame = Some(Arc::clone(frame));
         self.rows = rows;
         &self.rows
+    }
+}
+
+impl Last {
+    /// `row`'s instances drawn last — its glyphs used on this tick in
+    /// `atlas` — when the Frame drawn last has its line with equal cells, that
+    /// row left no glyph out and each of its glyphs is still in `atlas`.
+    /// Otherwise empty lists to make it anew into: the old row's of its line,
+    /// when there is one, for their room.
+    pub(super) fn reuse(
+        &mut self,
+        row: &FrameRow,
+        atlas: &mut GlyphAtlas,
+    ) -> Result<RowInstances, RowInstances> {
+        let at = self
+            .frame
+            .as_deref()
+            .and_then(|old| index_of(old, row.line));
+        let mut instances = at
+            .and_then(|at| self.rows.get_mut(at))
+            .map(std::mem::take)
+            .unwrap_or_default();
+        let unchanged = at
+            .zip(self.frame.as_deref())
+            .is_some_and(|(at, old)| old.rows[at].cells == row.cells);
+        if unchanged && instances.complete && atlas.touch(instances.unique_keys()) {
+            Ok(instances)
+        } else {
+            instances.clear();
+            Err(instances)
+        }
     }
 }
 
