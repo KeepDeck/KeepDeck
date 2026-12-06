@@ -17,8 +17,8 @@ use objc2_quartz_core::{
     CALayerContentsGravity, CAMetalLayer,
 };
 
-use super::place::{PaneRects, Point, Rect};
 use super::{Opaque, Transparency};
+use crate::domain::place::{PaneRects, Point, Rect};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::rgba;
 

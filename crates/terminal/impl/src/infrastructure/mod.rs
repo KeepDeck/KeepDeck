@@ -2,9 +2,10 @@
 //! [`crate::domain::frame::Frame`] ([`paint`], wgpu only), the render loop
 //! that draws each shown pane when its Frame changes (`render_loop`, wgpu
 //! only) and, on macOS, where its face is and the display its panes are shown
-//! in ([`macos`]). No product rule lives here: the painter draws what a Frame
-//! says, and the display's own rules are mechanism — when to draw, when a
-//! layer moves with the page.
+//! in ([`macos`]). No rule lives here: the painter draws what a Frame says,
+//! the render loop draws what changed whenever the display ticks, and the
+//! display places what the epochs' machine of the domain
+//! ([`crate::domain::epochs`]) decides.
 
 pub mod macos;
 pub mod paint;

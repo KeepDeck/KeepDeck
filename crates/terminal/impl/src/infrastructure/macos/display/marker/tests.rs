@@ -3,6 +3,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_quartz_core::CALayer;
 
 use super::*;
+use crate::domain::marker::MARKER;
 
 /// A page and a stage side by side under one root, as the webview's and the
 /// host's layers are in a window; the page starts 28 points down.
@@ -39,16 +40,6 @@ fn chain(parent: &CALayer, k: u32) -> Retained<CALayer> {
     outer.addSublayer(&inner);
     parent.addSublayer(&outer);
     outer
-}
-
-#[test]
-fn decode_reads_the_epoch_from_the_offset() {
-    assert_eq!(decode(15.0, MARKER), Some(5));
-    assert_eq!(decode(15.4, MARKER), Some(5));
-    assert_eq!(decode(16.6, MARKER), None);
-    assert_eq!(decode(381.0, MARKER), Some(127));
-    assert_eq!(decode(384.0, MARKER), None, "k == period");
-    assert_eq!(decode(-3.0, MARKER), None);
 }
 
 #[test]

@@ -7,6 +7,9 @@ description = "The terminal: what a pane shows, as a pure domain (the Frame and 
 [dependencies]
 # The VT screen the domain builds a Frame from.
 keepdeck-vt = { path = "../../keepdeck-vt" }
+# What the domain's machines are written against (the display runs its
+# epochs' machine itself, on the main thread, so it needs no runtime).
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The page's layout of the terminal views, read as the domain's own data.
 serde = { version = "1", features = ["derive"] }
 # The infrastructure only — the domain names none of these, and a test holds it

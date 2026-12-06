@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::layout::ViewId;
-use crate::infrastructure::macos::display::marker::MARKER;
+use crate::domain::marker::MARKER;
 
 const TOP_LEFT: Point = Point { x: 0.0, y: 0.0 };
 

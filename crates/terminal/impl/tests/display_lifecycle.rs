@@ -22,11 +22,10 @@ mod checks {
     use std::sync::mpsc::{self, Receiver};
     use std::time::{Duration, Instant};
 
+    use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
-    use keepdeck_terminal::infrastructure::macos::display::{
-        CommitSync, Display, Fact, Opaque, Transparency,
-    };
+    use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Opaque, Transparency};
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
     use keepdeck_terminal::infrastructure::paint::{Painter, TextSize};
     use objc2::rc::Weak;

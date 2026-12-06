@@ -1,32 +1,14 @@
-//! The epoch marker: which layer in WebKit's tree it is, and the epoch it
-//! shows. The page renders one small empty element at CSS (0,0) and moves it
-//! right by its own width once per epoch, so where WebKit is about to put it
-//! says which epoch the coming commit shows, and where the page's (0,0) is.
-//! Rust owns its format; the page reads it from the attach door.
+//! The epoch marker in WebKit's layer tree: which layer it is, and the epoch
+//! it shows (the format and its decoding are the domain's,
+//! [`crate::domain::marker`]).
 
 use objc2::rc::Retained;
 use objc2::Message;
 use objc2_core_foundation::CGRect;
 use objc2_quartz_core::CALayer;
 
-use super::place::{marker_origin, Point};
-
-/// The marker the page renders: `width` × `height` CSS px, moved right by
-/// `(epoch % period) × width`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct MarkerFormat {
-    pub width: u32,
-    pub height: u32,
-    pub period: u32,
-}
-
-/// 3 × 5 px, which nothing else on the page is; 128 epochs span 384 px,
-/// within the window's minimum width.
-pub(super) const MARKER: MarkerFormat = MarkerFormat {
-    width: 3,
-    height: 5,
-    period: 128,
-};
+use crate::domain::marker::{decode, MarkerFormat};
+use crate::domain::place::{marker_origin, Point};
 
 /// What the marker shows the coming commit: the epoch, modulo the period,
 /// and where CSS (0,0) is on the stage.
@@ -166,15 +148,6 @@ impl Marker {
         bounds.size.width == f64::from(self.format.width)
             && bounds.size.height == f64::from(self.format.height)
     }
-}
-
-/// The epoch, modulo the period, that an offset of `x` points shows: a whole
-/// number of marker widths, within half a point.
-pub(super) fn decode(x: f64, format: MarkerFormat) -> Option<u32> {
-    let width = f64::from(format.width);
-    let k = (x / width).round();
-    let whole = (x - k * width).abs() <= 0.5;
-    (whole && k >= 0.0 && k < f64::from(format.period)).then_some(k as u32)
 }
 
 /// Whether `layer` is still in `page`'s tree.

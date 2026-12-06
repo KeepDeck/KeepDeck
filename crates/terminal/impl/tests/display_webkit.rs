@@ -34,10 +34,10 @@ mod checks {
     use std::time::Duration;
 
     use block2::RcBlock;
+    use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{Layout, ViewId};
-    use keepdeck_terminal::infrastructure::macos::display::{
-        CommitSync, Display, Fact, MarkerFormat, Transparency,
-    };
+    use keepdeck_terminal::domain::marker::MarkerFormat;
+    use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Transparency};
     use keepdeck_terminal::infrastructure::paint::TextSize;
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;

@@ -11,11 +11,9 @@
 //! webview it gets from Tauri, and routes the page's doors to it. Everything
 //! it reports is a code ([`Fact`]).
 
-mod epoch;
 mod host;
 mod marker;
 mod observer;
-mod place;
 mod render;
 mod supervisor;
 mod ticker;
@@ -30,20 +28,21 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use keepdeck_fsm::Next;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{NSView, NSWindow};
 
-use self::epoch::{Arrival, Epochs, Step};
 use self::host::{make_transparent, Host, PaneLayers};
-pub use self::marker::MarkerFormat;
-use self::marker::{Marker, MARKER};
+use self::marker::Marker;
 use self::observer::{Deadline, Observer};
-use self::place::{fallback_origin, rects, Placement, Point};
 use self::supervisor::{occluded, Flags, Supervisor};
 use self::ticker::{Beat, Ticker};
+use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, ViewId};
+use crate::domain::marker::{MarkerFormat, MARKER};
+use crate::domain::place::{fallback_origin, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{Acquired, PaintError, Painted, Painter, TextSize};
 pub use crate::infrastructure::render_loop::GpuFact;
@@ -58,22 +57,6 @@ pub enum Fact {
     /// How layouts are placed, on each change.
     Sync(CommitSync),
     Gpu(GpuFact),
-}
-
-/// How the page's layouts are placed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommitSync {
-    /// In the commit that shows their epoch's marker: a hole and its pane
-    /// move in one frame.
-    Exact,
-    /// When they arrive: no marker was found in time. A pane may be a frame
-    /// off its hole while it moves.
-    OnArrival,
-    /// The marker went from WebKit's tree (the page's process crashed, or
-    /// WebKit rebuilt the tree): every pane hid in that commit. The layout
-    /// placed last shows again if the marker comes back before the page
-    /// connects anew.
-    Lost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,9 +202,7 @@ impl Display {
     pub fn connect(&self) -> MarkerFormat {
         let mut stage = self.stage.borrow_mut();
         stage.marker.retire();
-        let step = stage.epochs.connect();
-        stage.carry_out(step);
-        stage.deadline.arm(None);
+        stage.handle(Event::Connect);
         MARKER
     }
 
@@ -233,18 +214,10 @@ impl Display {
         let mut stage = self.stage.borrow_mut();
         stage.take_flags();
         let placement = stage.placement_now();
-        let views: Vec<ViewId> = layout.shown.iter().map(|placed| placed.view).collect();
-        match stage.epochs.arrive(layout, placement, Instant::now()) {
-            Arrival::Dropped => {}
-            Arrival::Queued => {
-                for view in views {
-                    stage.prepare_hidden(view);
-                }
-            }
-            Arrival::Now(step) => stage.carry_out(step),
+        stage.handle(Event::Arrive { layout, placement });
+        for view in stage.epochs.listed() {
+            stage.prepare_hidden(view);
         }
-        let deadline = stage.epochs.deadline();
-        stage.deadline.arm(deadline);
     }
 
     /// Show `frame` in `view`: it becomes the view's latest, the render
@@ -300,6 +273,9 @@ impl Stage {
     fn pass(&mut self, now: Instant) {
         self.take_flags();
         self.follow_painter();
+        if let Some(ended) = self.deadline.due(now) {
+            self.handle(ended);
+        }
         if self.epochs.idle() {
             return;
         }
@@ -310,10 +286,23 @@ impl Stage {
             .and_then(|page| self.marker.read(&page, self.host.stage(), walk));
         let origin = seen.map_or_else(|| self.fallback_origin(), |seen| seen.origin);
         let placement = Placement::new(origin, self.scale);
-        let step = self.epochs.commit(seen.map(|seen| seen.k), placement, now);
-        self.carry_out(step);
-        let deadline = self.epochs.deadline();
-        self.deadline.arm(deadline);
+        self.handle(Event::Commit {
+            marker: seen.map(|seen| seen.k),
+            placement,
+        });
+    }
+
+    /// `event` told to the epochs: what it asks of the stage done, in order,
+    /// and the wait the epochs owe now armed.
+    fn handle(&mut self, event: Event) {
+        let Next { state, effects } = epochs::update(&self.epochs, event);
+        if let Some(state) = state {
+            self.epochs = state;
+        }
+        for effect in effects {
+            self.carry_out(effect);
+        }
+        self.deadline.owe(epochs::work(&self.epochs));
     }
 
     /// What the supervisor raised while the stage was busy: a new screen
@@ -369,25 +358,17 @@ impl Stage {
         )
     }
 
-    /// What a commit or an arrival does to the stage, done: every pane hidden
-    /// first, then the layout placed, then the change reported.
-    fn carry_out(&mut self, step: Step) {
-        let Step {
-            hide_all,
-            place,
-            report,
-        } = step;
-        if hide_all {
-            let views: Vec<ViewId> = self.panes.keys().copied().collect();
-            for view in views {
-                self.release(view);
+    /// What the epochs ask of the stage, done.
+    fn carry_out(&mut self, effect: Effect) {
+        match effect {
+            Effect::HideAll => {
+                let views: Vec<ViewId> = self.panes.keys().copied().collect();
+                for view in views {
+                    self.release(view);
+                }
             }
-        }
-        if let Some((layout, placement)) = place {
-            self.place(&layout, placement);
-        }
-        if let Some(sync) = report {
-            (self.facts)(Fact::Sync(sync));
+            Effect::Place(layout, placement) => self.place(&layout, placement),
+            Effect::Report(sync) => (self.facts)(Fact::Sync(sync)),
         }
     }
 
