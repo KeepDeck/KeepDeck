@@ -136,14 +136,16 @@ impl Screen {
         let mut to_insert: Vec<(usize, Vec<Row>)> = Vec::new();
         let mut count_to_insert = 0;
         let mut y = self.ring.lines.len() as isize - 1;
+        // `lines.length`: xterm's `pop` only lowers it, and the pass goes on
+        // reading the rows past it by index (`CircularList.get` checks no
+        // bounds); they leave at the end.
+        let mut kept = self.ring.lines.len();
         while y >= 0 {
             let last = y as usize;
-            match self.ring.lines.get(last) {
-                Some(line) if line.wrapped() || line.trimmed_len() > cols => {}
-                _ => {
-                    y -= 1;
-                    continue;
-                }
+            let line = &self.ring.lines[last];
+            if !line.wrapped() && line.trimmed_len() <= cols {
+                y -= 1;
+                continue;
             }
             let mut first = last;
             while self.ring.lines[first].wrapped() && first > 0 {
@@ -167,7 +169,7 @@ impl Screen {
             let last_len = source[len - 1].trimmed_len();
             let lengths = new_line_lengths(&source, old_cols, cols);
             let lines_to_add = lengths.len() as isize - len as isize;
-            let held = self.ring.lines.len() as isize;
+            let held = kept as isize;
             let trimmed = if ybase == 0 && self.y as isize != held - 1 {
                 (self.y as isize - max as isize + lines_to_add).max(0)
             } else {
@@ -224,15 +226,11 @@ impl Screen {
                 if ybase == 0 {
                     if self.y < rows - 1 {
                         self.y += 1;
-                        self.ring.lines.pop_back();
+                        kept -= 1;
                     } else {
                         ybase += 1;
                     }
-                } else if ybase
-                    < max
-                        .min(self.ring.lines.len() + count_to_insert)
-                        .saturating_sub(rows)
-                {
+                } else if ybase < max.min(kept + count_to_insert).saturating_sub(rows) {
                     ybase += 1;
                 }
             }
@@ -240,6 +238,7 @@ impl Screen {
             self.saved.line = saved.min(ybase + rows - 1);
             y -= 1;
         }
+        self.ring.lines.truncate(kept);
         if !to_insert.is_empty() {
             self.insert_rows(to_insert, count_to_insert, max);
         }

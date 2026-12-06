@@ -37,6 +37,21 @@ fn widening_pulls_history_down_and_keeps_the_cursor_row() {
 }
 
 #[test]
+fn narrowing_rewraps_the_lines_it_popped() {
+    // With no history, each row a line gains moves the cursor down and pops
+    // the last line (Buffer.ts:441-448). `CircularList.pop` only lowers the
+    // list's length, so `_reflowSmaller` goes on reading the popped lines by
+    // index and rewraps them; only their first rows are lost, as the
+    // insertion (Buffer.ts:458-490) no longer holds them.
+    // Rewrapping `cccccc` pops it and `bbbbbb`.
+    let mut em = screen(6, 3, 100, b"aaaaaa\r\nbbbbbb\r\ncccccc\x1b[H");
+    em.resize(2, 3);
+    assert_eq!(held_texts(&em), ["aa", "aa", "aa", "bb", "bb", "cc", "cc"]);
+    assert_eq!(em.view().visible_start(), 4);
+    assert_eq!(cursor(&em), (2, 0));
+}
+
+#[test]
 fn cursor_after_trailing_blank_keeps_its_column() {
     let mut em = screen(6, 3, 10, b"$ ");
     em.resize(4, 3);

@@ -129,6 +129,15 @@ s.b("the cursor stays inside this wrapped line" + f"{CSI}D" * 15).q()
 s.r(17, 10).q().r(11, 10).q().r(45, 10).q().r(80, 12).q().r(23, 10).q().r(30, 10)
 s.write()
 
+# --- Narrowing far below the cursor ---------------------------------------------
+# With no history, every row a line gains moves the cursor down and pops the
+# last line; xterm's reflow still reads the popped lines and rewraps them.
+for count, cols in ((8, 2), (6, 3)):
+    s = Stream(f"narrow-popped-{count}", 12, 8, f"{count} full lines, the cursor home, narrowed to {cols} columns: the reflow pops lines it has still to rewrap")
+    s.b("".join(chr(ord("A") + i) * 12 + "\r\n" for i in range(count - 1)) + chr(ord("A") + count - 1) * 12 + f"{CSI}H").q()
+    s.r(cols, 8)
+    s.write()
+
 # --- Wide characters and clusters ---------------------------------------------------
 s = Stream("clusters", 24, 12, "Wide characters and clusters at the edges; VS16, ZWJ, modifiers, flags, keycaps; marks after CR, SGR and a step boundary; DECAWM off over a wide tail")
 s.b("x" * 23 + "漢" + "\r\n").q()
