@@ -24,15 +24,15 @@ pub struct CssRect {
     pub height: f64,
 }
 
-/// One shown view: its hole; when something crops it, the part of it that
-/// shows — a scroller's viewport, or the stage's visible part while a
-/// floating dock covers the stage's right side (the stage is cut under the
-/// dock, so no stage pane shows through the dock's own terminal); and how
-/// much the page blurs what lies over it.
+/// One shown view: its hole, and how much the page blurs what lies over it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Placed {
     pub view: ViewId,
     pub rect: CssRect,
+    /// The part of the hole that shows, when something covers the rest: the
+    /// page's presentation clips a hole to whatever lies over it — a
+    /// scroller's edge, a floating terminal surface — so no pane shows
+    /// through another.
     pub clip: Option<CssRect>,
     /// The radius, in CSS px, of the blur the page puts over the hole (a
     /// dialog's or a peek's scrim, `backdrop-filter: blur()`); 0 is sharp. A
