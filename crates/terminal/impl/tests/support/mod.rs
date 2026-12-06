@@ -109,6 +109,19 @@ fn shows(window: &NSWindow) -> bool {
         .contains(NSWindowOcclusionState::Visible)
 }
 
+/// Turn the main run loop until the window server's image of `window`
+/// `holds` (None: a point outside it) within a few frames: 120 ms of wall
+/// time, half the quarter second an implicit animation takes. What these
+/// checks wait for is done on the main thread — a layer's place, colour,
+/// opacity or filter, a new pane's first frame — and the image shows it
+/// even while the window is covered; a wait for what the render thread
+/// draws is [`pump_until_drawn`].
+pub fn pump_until_shown(window: &NSWindow, what: &str, holds: impl Fn(&Shot) -> Option<bool>) {
+    pump_until(what, Duration::from_millis(120), || {
+        Shot::of(window).and_then(|shot| holds(&shot)) == Some(true)
+    });
+}
+
 /// Turn the main run loop for at most `limit`.
 pub fn pump(limit: Duration) {
     let until = NSDate::dateWithTimeIntervalSinceNow(limit.as_secs_f64());

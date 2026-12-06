@@ -37,7 +37,7 @@ mod checks {
 
     use super::support::{
         above, app, blurs, containers, ghosts, host, metal, pump, pump_until, pump_until_drawn,
-        screen, settled_footprint, visible, window, Shot, BACKGROUND, TEXT,
+        pump_until_shown, screen, settled_footprint, visible, window, Shot, BACKGROUND, TEXT,
     };
 
     const V: ViewId = ViewId(1);
@@ -285,12 +285,6 @@ mod checks {
             }
             frame
         };
-        // Within a few frames: an implicit animation takes a quarter second.
-        let shows = |what: &str, holds: &dyn Fn(&Shot) -> Option<bool>| {
-            pump_until(what, Duration::from_millis(120), || {
-                Shot::of(window).and_then(|shot| holds(&shot)) == Some(true)
-            });
-        };
         let is = |x: f64, y: f64, shot: &Shot, colour: &dyn Fn([u8; 3]) -> bool| {
             shot.rgb(CGPoint::new(x, y)).map(colour)
         };
@@ -301,15 +295,15 @@ mod checks {
             visible(webview).len() == 1
         });
         // The hole at (10, 10) of the webview is (30, 30) on the canvas.
-        shows("the first row at the hole's top", &|shot| {
+        pump_until_shown(window, "the first row at the hole's top", |shot| {
             is(33.0, 31.0, shot, &red)
         });
-        shows("the background below the grid", &|shot| {
+        pump_until_shown(window, "the background below the grid", |shot| {
             is(33.0, 120.0, shot, &dark)
         });
 
         display.submit(G, first_row_red(GREEN));
-        shows("the new background below the grid", &|shot| {
+        pump_until_shown(window, "the new background below the grid", |shot| {
             is(33.0, 120.0, shot, &green)
         });
 
@@ -321,7 +315,7 @@ mod checks {
         });
         // The top edge exactly at its new place: the first row starts there,
         // with nothing red left above it.
-        shows("the pane at its new place at once", &|shot| {
+        pump_until_shown(window, "the pane at its new place at once", |shot| {
             Some(is(33.0, 71.0, shot, &red)? && !is(33.0, 68.0, shot, &red)?)
         });
         display.close(G);
@@ -361,13 +355,6 @@ mod checks {
         // about +50; one of 4 pixels at 2× shows next to nothing.
         let past_the_edge = CGPoint::new(76.0, 40.0);
         let red_at = |shot: &Shot| shot.rgb(past_the_edge).map(|rgb| i32::from(rgb[0]));
-        let shows = |what: &str, holds: &dyn Fn(i32) -> bool| {
-            pump_until(what, Duration::from_millis(120), || {
-                Shot::of(window)
-                    .and_then(|shot| red_at(&shot))
-                    .is_some_and(holds)
-            });
-        };
         let background = i32::from(BACKGROUND.r);
 
         display.submit(B, frame);
@@ -379,13 +366,15 @@ mod checks {
         let canvas = pane.superlayer().expect("the holes' canvas");
         assert_eq!(blurs(&canvas), [4.0], "one blur, of the layout's radius");
         assert!(blurs(pane).is_empty(), "none on the pane's own layers");
-        shows("the pane soft past the red edge", &|red| {
-            red > background + 25
+        pump_until_shown(window, "the pane soft past the red edge", |shot| {
+            Some(red_at(shot)? > background + 25)
         });
 
         display.layout(blurred(5, 0.0));
         assert!(blurs(&canvas).is_empty(), "no filter left");
-        shows("the pane sharp again", &|red| (red - background).abs() <= 6);
+        pump_until_shown(window, "the pane sharp again", |shot| {
+            Some((red_at(shot)? - background).abs() <= 6)
+        });
         display.close(B);
         println!(
             "a blurred pane is soft on screen in points and sharp again when its blur goes: ok"
@@ -528,11 +517,6 @@ mod checks {
         let above_the_grid = CGPoint::new(middle.x, at.origin.y + 2.0);
         let below_the_ghost = CGPoint::new(middle.x, at.origin.y + height + 3.0);
         let pane_red = CGPoint::new(33.0, 31.0);
-        let shows = |what: &str, holds: &dyn Fn(&Shot) -> Option<bool>| {
-            pump_until(what, Duration::from_millis(120), || {
-                Shot::of(window).and_then(|shot| holds(&shot)) == Some(true)
-            });
-        };
 
         display.submit(D, coloured(red, BACKGROUND));
         display.layout(dragging(8, 1.0));
@@ -545,7 +529,7 @@ mod checks {
         };
         assert_eq!(ghost.frame(), at, "at the layout's rect");
         assert_eq!(ghost.opacity(), 1.0);
-        shows("the ghost opaque, scaled to fit", &|shot| {
+        pump_until_shown(window, "the ghost opaque, scaled to fit", |shot| {
             let (ghost, pane) = (shot.rgb(middle)?, shot.rgb(pane_red)?);
             let (last, background) = (shot.rgb(last_column)?, shot.rgb(above_the_grid)?);
             Some(
@@ -559,7 +543,7 @@ mod checks {
 
         display.layout(dragging(9, 0.5));
         assert_eq!(ghost.opacity(), 0.5, "as opaque as the layout says");
-        shows("the ghost half opaque, at once", &|shot| {
+        pump_until_shown(window, "the ghost half opaque, at once", |shot| {
             // Half the pane's red over the hole's background, just below the
             // ghost: within a few levels, not on its way from opaque.
             let ghost = i32::from(shot.rgb(middle)?[0]);
