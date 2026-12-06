@@ -97,11 +97,13 @@ A stream is JSONL: a header `{cols, rows, scrollback, source}`, then steps
 both sides are compared). The scrollback is 1000, as today's least, but in
 one stream that fills 10 000. The committed streams are:
 
-- scenarios written by hand (the SGR matrix, charsets, tabs, regions, the
-  alternate screen, height and width changes, wide characters and clusters,
-  a UTF-8 sequence split after `E2 80`, modes, a full history with
-  DECSC/DECRC and ED3, erases and edits, ED1 in the last column, start-up
-  probes, Ink-like frames, OSC titles and colours);
+- scenarios (the SGR matrix, charsets, tabs, regions, the alternate
+  screen, height and width changes, wide characters and clusters, a UTF-8
+  sequence split after `E2 80`, modes, a full history with DECSC/DECRC and
+  ED3, erases and edits, ED1 in the last column, start-up probes, Ink-like
+  frames, OSC titles and colours), each written as text and control
+  sequences in `conformance/record/scenarios.py` and turned into streams by
+  `python3 -I conformance/record/scenarios.py tests/conformance/streams`;
 - recordings of plain tools, made with macOS `script -q -r` and turned into
   a stream by `node conformance/record/toStream.ts REC 100 30 SOURCE`
   (a quiet point at every gap of 300 ms or more), each run as
