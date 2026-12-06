@@ -528,6 +528,25 @@ fn classifier_excuses_a_dropped_default_ignorable() {
 }
 
 #[test]
+fn classifier_does_not_excuse_a_lost_zero_width_mark() {
+    // U+FFF9 is a format character UAX #29 does not join, zero-width to
+    // both xterm and Ink and not default-ignorable: xterm keeps it in the
+    // cell before; ours has it nowhere — lost.
+    let mark = '\u{fff9}';
+    assert_eq!(width::ink_width(&mark.to_string()), 0);
+    assert!(!width::joins(&mut String::new(), ['a'], mark) && !width::is_default_ignorable(mark));
+    let ours = shot(false, vec![row(false, narrow("ab  "))], 1);
+    let mut xterm = vec![cell(&format!("a{mark}"), 1)];
+    xterm.extend(narrow("b  "));
+    let theirs = shot(false, vec![row(false, xterm)], 1);
+    let widths = widths(&mark.to_string(), &[]);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut Marks::default()),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
 fn classifier_excuses_padding() {
     // `कोः` spans three columns as Ink counts it: the third is padding,
     // where xterm (as wide as two here) has the next character.
@@ -629,24 +648,38 @@ fn displacement_fails_on_changed_content() {
 
 #[test]
 fn reflow_class_is_alt_only() {
-    // xterm shows again the cells a narrowing to two columns cut.
+    // xterm shows again the cells a narrowing to two columns cut; the main
+    // buffer reflows on both sides, so a cell missing there has no class.
     for alt in [true, false] {
-        let ours = shot(alt, vec![row(false, narrow("ab  "))], 1);
-        let theirs = shot(alt, vec![row(false, narrow("abcd"))], 1);
-        let mut marks = Marks {
-            narrowest: alt.then_some(2),
-            ..Marks::default()
+        let enter = if alt { "\x1b[?1049h" } else { "" };
+        let stream = Stream {
+            cols: 4,
+            rows: 1,
+            scrollback: 10,
+            steps: vec![
+                Step::Bytes(format!("{enter}ab").into_bytes()),
+                Step::Resize(2, 1),
+                Step::Resize(4, 1),
+                Step::Quiet,
+            ],
         };
+        let reference = Reference {
+            widths: BTreeMap::new(),
+            error: None,
+            points: vec![(3, shot(alt, vec![row(false, narrow("abcd"))], 1))],
+        };
+        let rows: Vec<Class> = run(&stream, &reference, palette())
+            .divergences
+            .into_iter()
+            .filter(|divergence| divergence.item == Item::Row(0))
+            .map(|divergence| divergence.class)
+            .collect();
         let expected = if alt {
             Class::Reflow
         } else {
             Class::Unclassified
         };
-        assert_eq!(
-            classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
-            [(Item::Row(0), expected)],
-            "alt {alt}"
-        );
+        assert_eq!(rows, [expected], "alt {alt}");
     }
 }
 
@@ -787,11 +820,39 @@ fn sgr59_improvement_needs_only_the_underline_colour_to_differ() {
             Class::Improvement(Improvement::Sgr59DefaultUnderline)
         )]
     );
-    let other = shot(false, vec![row(false, vec![underlined(white, "g")])], 1);
-    assert_eq!(
-        classes(&ours, &other, &BTreeMap::new(), &mut Marks::default()),
-        [(Item::Row(0), Class::Unclassified)]
+    let red = Some(crate::TermColor::Rgb { r: 255, g: 0, b: 0 });
+    for other in [underlined(white, "g"), underlined(red, "f")] {
+        let other = shot(false, vec![row(false, vec![other])], 1);
+        assert_eq!(
+            classes(&ours, &other, &BTreeMap::new(), &mut Marks::default()),
+            [(Item::Row(0), Class::Unclassified)]
+        );
+    }
+}
+
+#[test]
+fn displacement_takes_extra_lines_only_where_the_history_limit_took_them() {
+    // Ours holds a line more at the top: displaced only if xterm's history
+    // is at its limit (10 here), which dropped it.
+    let ours = shot(
+        false,
+        vec![row(false, narrow("top")), row(false, narrow("ab "))],
+        1,
     );
+    for (history, expected) in [(10, Class::Displaced), (0, Class::Unclassified)] {
+        let mut theirs = shot(false, vec![row(false, narrow("ab "))], 1);
+        theirs.history = history;
+        let mut marks = Marks {
+            displaced: true,
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "history {history}: {found:?}"
+        );
+    }
 }
 
 #[test]

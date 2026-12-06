@@ -236,7 +236,7 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
         }
         let (class, detail) = match (ours, theirs) {
             (Some((ours, number)), Some(theirs)) => (
-                row_class(frame, marks, ours, theirs, number, taint, utf8),
+                row_class(marks, ours, theirs, number, taint, utf8),
                 format!(
                     "ours {} xterm {}{}",
                     describe(ours),
@@ -262,7 +262,6 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
 /// The class of a row pair that differs: every difference must have one,
 /// and the first names the row's.
 fn row_class(
-    frame: &Frame<'_>,
     marks: &Marks,
     ours: &Line,
     theirs: &Line,
@@ -294,7 +293,7 @@ fn row_class(
             Class::Widths
         } else if from(utf8, col) {
             Class::Improvement(Improvement::Utf8SplitAfter80)
-        } else if is_reflow_cell(frame, marks, ours, col) {
+        } else if is_reflow_cell(marks, ours, col) {
             Class::Reflow
         } else if is_capped_cell(ours, theirs, col) {
             Class::Improvement(Improvement::ClusterCap)
@@ -311,11 +310,11 @@ fn row_class(
     }
 }
 
-/// `reflow`: an alternate-screen cell at or past the narrowest width since
-/// the buffer was entered, a blank in default attributes on our side.
-fn is_reflow_cell(frame: &Frame<'_>, marks: &Marks, ours: &Line, col: usize) -> bool {
-    frame.ours.alt
-        && marks.narrowest.is_some_and(|narrowest| col >= narrowest)
+/// `reflow`: a cell at or past the alternate buffer's narrowest width since
+/// it was entered (there is none on the main buffer), a blank in default
+/// attributes on our side.
+fn is_reflow_cell(marks: &Marks, ours: &Line, col: usize) -> bool {
+    marks.narrowest.is_some_and(|narrowest| col >= narrowest)
         && ours
             .cells
             .get(col)
