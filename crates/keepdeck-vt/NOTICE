@@ -77,7 +77,14 @@ The parser and the screen were then rewritten to follow xterm.js 5.5.0:
   pending wrap, the scroll region, tab stops, the saved cursor (DECSC), the
   wrapped flags, erase, insert and delete, scroll, resize, and the reflow of
   `BufferReflow.ts`. The main and alternate buffers switch as xterm's
-  `BufferSet` does, and both resize.
+  `BufferSet` does, and both resize. Fixes to xterm: ED1 in the last
+  column clears the wrapped flag of the screen row below the cursor (xterm
+  clears that of held line `y + 1`, and throws on the last row); the
+  alternate buffer keeps no lines above its screen (xterm keeps the lines a
+  resize made it shorter by while hidden) and a resize cuts its lines to
+  the width; a row a cluster wider than two columns wrapped from gives its
+  cells but the empty ones the cluster left, and a narrowing reads the
+  rows as they were (xterm's reflow knows two columns at most).
 - Printing works by grapheme cluster as Ink counts it: UAX #29 cluster
   boundaries (`unicode-segmentation`, a new dependency) and string-width's
   widths, with the Unicode sets V8 knows generated into `src/width/sets.rs`
@@ -88,12 +95,16 @@ The parser and the screen were then rewritten to follow xterm.js 5.5.0:
   without its head, a cut row blanks a wide head left without its spacer,
   and the blanking of the cell after a run of prints is dropped (every
   cluster is placed with its pair kept whole, so it could only break a pair
-  whose head still stands).
+  whose head still stands). A print run goes on across `process` calls and
+  across the switch between ASCII and the rest, and a resize ends it: xterm
+  begins one at each write, so its cells depend on where a write is cut.
 - The SGR pen carries the underline styles (4:0–4:5), the underline colour
   (58/59), overline, protection and the hyperlink (OSC 8). REP, DECSC/DECRC
   with the charsets, DECSTR, RIS, ED3, DECALN, DECSCA with DECSED/DECSEL,
   LNM, the G0–G3 charsets with DEC graphics, IRM, origin mode, reverse
-  wraparound, and the DECRQM replies are xterm's.
+  wraparound, and the DECRQM replies are xterm's. A fix to xterm: SGR 59
+  returns the underline to the text's colour, where xterm reads it back as
+  white.
 - `VtEmulator::new` takes a `Setup` (size, scrollback, base palette, LNM,
   cursor blink); `process` returns how many bytes it consumed;
   `take_changes` reports the changed lines. `RenderView` is opaque, with the
