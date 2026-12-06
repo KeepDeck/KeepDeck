@@ -339,10 +339,12 @@ fn replies_match_xterm_byte_for_byte() {
         let replies = em.take_responses();
         let expected = bytes(&row["reply"]).unwrap_or_default();
         assert_eq!(
+            replies,
+            expected,
+            "{}: {:?} against {:?}",
+            row["id"],
             String::from_utf8_lossy(&replies),
-            String::from_utf8_lossy(&expected),
-            "{}",
-            row["id"]
+            String::from_utf8_lossy(&expected)
         );
     }
 }
