@@ -121,12 +121,68 @@ options and palette, compares it with each reference at every quiet point
 (skipping a point while a synchronized update is open) and classifies every
 divergence; one with no class fails the test.
 
+Every divergence falls in one class:
+
+- `widths`: a cluster's width or grouping as Ink counts it where xterm
+  counts by its Unicode version and joins only zero-width code points, and
+  what that moved along the rest of its row and the rows it wraps into;
+- `widths·displaced`: rows, history, cursor and cursor reports that a
+  width earlier in the output moved — the logical lines still match, or
+  the lines were written by a cursor a width moved and no point has
+  matched fully since;
+- `reflow`: an alternate-screen cell xterm keeps past the width and shows
+  again when the screen widens; keepdeck-vt cuts alternate lines to the
+  width;
+- `lnm`: LNM is the pane's `convertEol` on both sides, so nothing is
+  expected here and the count stays 0;
+- `improvement:<name>`, where keepdeck-vt differs from xterm on purpose:
+  `cluster-cap` (a cell holds 32 code points, xterm's grows without
+  bound), `ed1-wrap-below-cursor` (xterm's ED1 in the last column clears
+  the wrap of a ring line, not the row below, and throws on the last row
+  with no history), `wide-pair-hygiene` (xterm leaves a wide head whose
+  second column a narrow character overwrote with DECAWM off),
+  `utf8-split-after-80` (xterm loses a character whose UTF-8 sequence a
+  chunk split after a held `0x80`), `sgr59-default-underline` (SGR 59
+  reads back as white in xterm) and `alt-keeps-no-history` (xterm's
+  alternate buffer, made shorter while hidden, keeps lines above its
+  screen and brings them back when it grows).
+
+### The campaigns
+
+Two campaigns go further than `cargo test`, and run by hand:
+
+- The fuzzing: the grammar's streams with every grid invariant checked
+  after every step,
+  `PROPTEST_CASES=200000 cargo test -p keepdeck-vt --release --lib
+  props::tests::fuzz_keeps_the_grid_invariants -- --exact`, and each
+  property the same way at 20 000 cases. A failure's seed stays in
+  `proptest-regressions/`, and its fix has a test of its own.
+- The diff-run over 2000 streams of the grammar: written by
+  `write_campaign_streams` (above) with `VT_CAMPAIGN_STREAMS=2000`, run
+  through xterm by `VT_CAMPAIGN_DIR=… pnpm vitest run -c
+  vitest.vt.config.ts crates/keepdeck-vt/conformance/snapshots.test.ts`,
+  then replayed by `VT_CAMPAIGN_DIR=… cargo test -p keepdeck-vt --release
+  --lib diff_run::tests::campaign -- --ignored --nocapture`, which writes
+  `report.json` beside them and fails on a divergence with no class.
+
+The last run (December 2026) fuzzed 600 000 streams once and 200 000
+twice (30 minutes), each property at 20 000 cases, and compared 5415
+points per reference with no divergence left unclassified:
+
+| Divergences | `today` | `unicode11` |
+|---|---|---|
+| committed streams (275 points) | widths 402, displaced 86, ed1 4, utf8 4, sgr59 2, hygiene 1, reflow 1 | widths 388, displaced 67, ed1 4, utf8 4, hygiene 3, sgr59 2, reflow 1 |
+| 2000 generated streams | widths 11 313, displaced 1693, alt history 81, cluster cap 64, reflow 23, utf8 7 | widths 11 626, displaced 2007, alt history 85, cluster cap 72, reflow 23, utf8 6 |
+| the same with every code point above U+009F taken out | alt history 78, reflow 56 | alt history 78, reflow 56 |
+
 ## Speed
 
 `cargo bench -p keepdeck-vt --bench vt` measures it on a pane's kinds of
 output: plain lines into a full history, coloured compiler output, an Ink
 app's synchronized redraws, wide text and clusters, and a reflow of a long
-history. CI runs it on every push; a slowdown shows in the log.
+history. CI runs it on every push; a slowdown shows in the log. The last
+run: plain lines 293 MiB/s, compiler output 140 MiB/s, Ink redraws 68.5
+MiB/s, wide text and clusters 32.6 MiB/s, a reflow of 10 000 lines 10 ms.
 
 ## What it does not know
 
