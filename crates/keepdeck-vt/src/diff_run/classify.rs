@@ -10,14 +10,14 @@ use crate::{width, TermColor};
 /// Why an item differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Class {
-    /// Widths and clusters as Ink counts them (A5), where xterm 5.5 counts
+    /// Widths and clusters as Ink counts them, where xterm 5.5 counts
     /// by its Unicode version and joins only zero-width code points.
     Widths,
     /// Rows a width difference earlier in the output moved: the logical
     /// lines still match.
     Displaced,
     /// An alternate-screen cell xterm keeps past the width and shows again
-    /// when it grows; keepdeck-vt cuts alternate lines to the width (A1).
+    /// when it grows; keepdeck-vt cuts alternate lines to the width.
     Reflow,
     Improvement(Improvement),
     Unclassified,

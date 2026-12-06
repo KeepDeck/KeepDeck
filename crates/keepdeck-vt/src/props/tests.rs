@@ -132,10 +132,10 @@ proptest! {
         }
     }
 
-    /// P1: a stream split anywhere — inside UTF-8, after `E2 80`, inside an
+    /// A stream split anywhere — inside UTF-8, after `E2 80`, inside an
     /// escape sequence or an OSC — reads as it reads whole.
     #[test]
-    fn p1_chunking_changes_nothing(
+    fn chunking_changes_nothing(
         setup in streams::setup(),
         pieces in vec(streams::piece(FUZZ), 1..16),
         cuts in vec(any::<Index>(), 0..12),
@@ -156,10 +156,10 @@ proptest! {
         }
     }
 
-    /// P2: a run printed by the ASCII fast path is printed as by one code
+    /// A run printed by the ASCII fast path is printed as by one code
     /// point at a time, from any screen state.
     #[test]
-    fn p2_print_ascii_equals_print_by_char(
+    fn print_ascii_equals_print_by_char(
         size in (2..=12usize, 1..=4usize, 0..=3usize),
         printed in vec(0..PIECES.len(), 0..20),
         setup_wraps in any::<bool>(),
@@ -190,10 +190,10 @@ proptest! {
         prop_assert_eq!(by_run.evicted(), by_char.evicted());
     }
 
-    /// P3: after each step every held line whose cells or `wrapped` changed,
+    /// After each step every held line whose cells or `wrapped` changed,
     /// or that is new, is among the changed lines, or every line is.
     #[test]
-    fn p3_changed_lines_are_complete(
+    fn changed_lines_are_complete(
         setup in streams::setup(),
         steps in vec(prop_oneof![4 => streams::bytes(FUZZ).prop_map(Step::Bytes), 1 => streams::resize()], 1..12),
     ) {
@@ -221,14 +221,14 @@ proptest! {
         }
     }
 
-    /// P4: clusters as Ink counts them. A sequence printed into a screen
+    /// Clusters as Ink counts them. A sequence printed into a screen
     /// wide enough not to wrap reads back as the whole text segments: each
     /// cluster (its leading default-ignorables gone, cut to 32 code points)
     /// in a head cell, then its spacer and padding up to
     /// `max(1, ink_width)` columns. A CR and a CUF back, an SGR or an OSC
     /// between two code points segment the two sides apart.
     #[test]
-    fn p4_clusters_are_placed_as_ink_counts_them(
+    fn clusters_are_placed_as_ink_counts_them(
         items in vec(prop_oneof![
             12 => streams::code_point().prop_filter("printed", |&c| printed_alone(c)).prop_map(Item::Char),
             1 => Just(Item::Back),
@@ -245,10 +245,10 @@ proptest! {
         prop_assert_eq!(em.view().cursor().col, end);
     }
 
-    /// P5: a bracketed paste is the unbracketed one between `ESC [ 200 ~`
+    /// A bracketed paste is the unbracketed one between `ESC [ 200 ~`
     /// and `ESC [ 201 ~`, with no line feed.
     #[test]
-    fn p5_bracketed_paste_wraps_the_plain_one(
+    fn bracketed_paste_wraps_the_plain_one(
         text in vec(prop_oneof![4 => any::<char>(), 1 => Just('\n'), 1 => Just('\r'), 1 => Just('\x1b')], 0..40)
             .prop_map(|chars| chars.into_iter().collect::<String>()),
     ) {
@@ -260,10 +260,10 @@ proptest! {
         prop_assert!(!plain.contains(&b'\n'));
     }
 
-    /// P6: on the main buffer with the cursor on the last row, shrinking by
+    /// On the main buffer with the cursor on the last row, shrinking by
     /// `k` rows and growing back restores the screen and the cursor.
     #[test]
-    fn p6_height_round_trip_restores_the_screen(
+    fn height_round_trip_restores_the_screen(
         size in (2..=40usize, 2..=20usize, 1..=64usize),
         pieces in vec(streams::piece(SHORT), 0..12),
         column in any::<Index>(),
@@ -290,11 +290,11 @@ proptest! {
         );
     }
 
-    /// P7: whatever runs on the alternate screen between `?1049h` and
+    /// Whatever runs on the alternate screen between `?1049h` and
     /// `?1049l` leaves the main buffer's lines, numbers and history as they
     /// were.
     #[test]
-    fn p7_the_alt_screen_leaves_main_alone(
+    fn the_alt_screen_leaves_main_alone(
         setup in streams::setup(),
         before in vec(streams::piece(SHORT), 0..8),
         inside in vec(streams::piece(SHORT), 0..12),
@@ -322,10 +322,10 @@ proptest! {
         prop_assert!(held_lines(&em) == main.0, "the main buffer changed");
     }
 
-    /// P8: `process` stops exactly where an open synchronized update
+    /// `process` stops exactly where an open synchronized update
     /// closes, and reads everything else.
     #[test]
-    fn p8_process_stops_only_where_an_update_closes(
+    fn process_stops_only_where_an_update_closes(
         setup in streams::setup(),
         pieces in vec(prop_oneof![
             6 => streams::piece(SHORT),
@@ -362,11 +362,11 @@ proptest! {
         prop_assert_eq!(stops, closes);
     }
 
-    /// P9: a width change keeps the content of every logical line wholly
+    /// A width change keeps the content of every logical line wholly
     /// above the cursor's, in order, but for the lines the history limit
     /// drops from the top.
     #[test]
-    fn p9_reflow_keeps_the_lines_above_the_cursor(
+    fn reflow_keeps_the_lines_above_the_cursor(
         size in (2..=40usize, 1..=10usize, 0..=64usize),
         lines in vec(vec(prop_oneof![
             8 => (0..TOKENS.len()).prop_map(|at| TOKENS[at].as_bytes().to_vec()),
