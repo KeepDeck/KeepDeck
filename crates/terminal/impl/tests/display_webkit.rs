@@ -39,7 +39,7 @@ mod checks {
 
     use block2::RcBlock;
     use keepdeck_terminal::domain::epochs::CommitSync;
-    use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
+    use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::marker::MarkerFormat;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Transparency};
     use objc2::rc::Retained;
@@ -469,12 +469,12 @@ post({ kind: 'connect' });
         println!("every layout is placed in its commit in any mode of the run loop: ok");
     }
 
-    /// A layout that waits for its commit lists a view the one before it
-    /// does not: when the one before is placed, that view's pane stays,
-    /// hidden — the same layers, its first frame already drawn, or shown
-    /// before — and shows in its own layout's commit. The page has run its
-    /// epochs and holds its marker; the test sends the layouts and moves the
-    /// marker itself.
+    /// A layout that waits for its commit shows a slot the one before it
+    /// does not — a view's hole, or its ghost: when the one before is
+    /// placed, that slot's pane stays, hidden — the same layers, its first
+    /// frame already drawn, or shown before — and shows in its own layout's
+    /// commit. The page has run its epochs and holds its marker; the test
+    /// sends the layouts and moves the marker itself.
     fn a_pane_a_waiting_layout_lists_outlives_an_older_layout_s_placing(
         webview: &WKWebView,
         doors: &Doors,
@@ -569,6 +569,51 @@ post({ kind: 'connect' });
         show(older + 3);
         pump_until("W shows again", Duration::from_secs(1), || !w.isHidden());
         same("the layout after placed");
+
+        // W's ghost shown, then not in the next layout but in the one after:
+        // the ghost's pane stays, hidden, as a hole's does.
+        let dragged = |epoch: u64, ghost: bool| Layout {
+            ghost: ghost.then_some(Ghost {
+                view: W,
+                rect: CssRect {
+                    x: 300.0,
+                    y: 200.0,
+                    width: 80.0,
+                    height: 50.0,
+                },
+                opacity: 0.5,
+            }),
+            ..layout(epoch, &[V, W], 160.0)
+        };
+        display.layout(dragged(older + 4, true));
+        show(older + 4);
+        pump_until("the ghost shows", Duration::from_secs(1), || {
+            ghosts(webview).iter().any(|ghost| !ghost.isHidden())
+        });
+        let [ghost] = &ghosts(webview)[..] else {
+            panic!("one ghost pane");
+        };
+        let same_ghost = |what: &str| {
+            let now = ghosts(webview);
+            assert!(
+                matches!(&now[..], [one] if std::ptr::eq(&**one, &**ghost)),
+                "{what}: the ghost's pane is the one shown before"
+            );
+        };
+        display.layout(dragged(older + 5, false));
+        display.layout(dragged(older + 6, true));
+        show(older + 5);
+        pump_until(
+            "the layout without the ghost is placed",
+            Duration::from_secs(1),
+            || ghost.isHidden(),
+        );
+        same_ghost("the layout without the ghost placed");
+        show(older + 6);
+        pump_until("the ghost shows again", Duration::from_secs(1), || {
+            !ghost.isHidden()
+        });
+        same_ghost("the layout with the ghost placed again");
         println!("a pane a waiting layout lists outlives an older layout's placing: ok");
     }
 
