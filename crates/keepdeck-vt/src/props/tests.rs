@@ -372,9 +372,16 @@ proptest! {
             8 => (0..TOKENS.len()).prop_map(|at| TOKENS[at].as_bytes().to_vec()),
             1 => streams::piece(SHORT),
         ], 0..20), 0..30),
+        narrows: bool,
         width in 2..=250usize,
     ) {
         let (cols, rows, limit) = size;
+        // Half the widths narrow (2..=cols), half widen (cols..=250).
+        let width = if narrows {
+            2 + width % (cols - 1)
+        } else {
+            cols + width % (251 - cols)
+        };
         let mut stream: Vec<u8> = lines.iter().flat_map(|line| [line.concat(), b"\r\n".to_vec()].concat()).collect();
         // The main buffer shown, whatever the lines left.
         stream.extend_from_slice(b"\x1b[?47l");
@@ -387,11 +394,17 @@ proptest! {
         // it too: the lines after the reflow are read whole.
         let after = logical_lines(&em, false);
         // Only rows the history limit drops lose lines, or the top line's
-        // start.
-        let evicted = em.view().first() > first;
-        let kept = (0..=if evicted { before.len() } else { 0 }).find(|&dropped| {
+        // start: each line takes a row at least, so no more lines than
+        // rows evicted. A cut start may fall inside a cluster's padding,
+        // which is left empty with its head gone.
+        let evicted = (em.view().first().0 - first.0) as usize;
+        let cut_start = after[0]
+            .iter()
+            .position(|cell| cell.has_content() || cell.is_spacer())
+            .unwrap_or(after[0].len());
+        let kept = (0..=before.len().min(evicted)).find(|&dropped| {
             let old = &before[dropped..];
-            let top = |line: &Vec<Cell>| if evicted { line.ends_with(&after[0]) } else { *line == after[0] };
+            let top = |line: &Vec<Cell>| if evicted > 0 { line.ends_with(&after[0][cut_start..]) } else { *line == after[0] };
             old.is_empty()
                 || (after.len() >= old.len() && top(&old[0]) && old[1..] == after[1..old.len()])
         });
