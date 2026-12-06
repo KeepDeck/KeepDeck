@@ -63,6 +63,15 @@ fn prints_ascii_as_a_byte_run_and_the_rest_as_code_points() {
 }
 
 #[test]
+fn a_control_ends_an_ascii_run() {
+    // The run takes 0x20–0x7E only: a C0 control below it executes.
+    assert_eq!(
+        parse(b"a\x1fb\x20"),
+        [ascii("a"), Seen::Execute('\x1f'), ascii("b ")]
+    );
+}
+
+#[test]
 fn ascii_after_partial_utf8_drops_the_partial() {
     // The first ASCII byte after a cut sequence goes through the decoder,
     // which drops the sequence; the run goes on from the next byte.
