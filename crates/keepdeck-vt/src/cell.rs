@@ -11,7 +11,7 @@ const EMPTY: char = '\0';
 
 /// One column of the screen: a grapheme cluster (or nothing) and how it is
 /// drawn.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default)]
 pub struct Cell {
     /// The cluster's first code point, or `EMPTY`.
     ch: char,
@@ -20,6 +20,29 @@ pub struct Cell {
     flags: CellFlags,
     /// What few cells carry.
     extra: Option<Box<CellExtra>>,
+}
+
+// A row clones a cell for every blank it writes and every cell it copies:
+// what every cell holds is cloned inline wherever that happens, and the rare
+// extra apart, so the hot loops do not hang on how the compiler splits the
+// crate into units.
+impl Clone for Cell {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            ch: self.ch,
+            fg: self.fg,
+            bg: self.bg,
+            flags: self.flags,
+            extra: self.extra.as_deref().map(clone_extra),
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn clone_extra(extra: &CellExtra) -> Box<CellExtra> {
+    Box::new(extra.clone())
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
