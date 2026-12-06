@@ -34,6 +34,10 @@
 //! but a module is read as code: what it stands on cannot be told apart from
 //! what follows it.
 //!
+//! A module of an infrastructure that claims to know no platform (a render
+//! loop that names no AppKit type) is read alone through [`read_file`],
+//! against the paths its test refuses.
+//!
 //! Beyond a reading of the source, and left to review: what a macro expands
 //! to, what an allowed dependency does inside, and a crate renamed on the way
 //! in (`use std as s`).
@@ -85,6 +89,19 @@ pub fn read(crate_dir: &Path, allowed: &[&str]) -> Reading {
 /// with `allowed` the dependencies it may name.
 pub fn read_utility(crate_dir: &Path, allowed: &[&str]) -> Reading {
     read_source(crate_dir, Scope::Crate, allowed)
+}
+
+/// Read one file of the crate at `crate_dir` — `file`, its path from there —
+/// for the paths it must not name: each of `refused` is the start of a path
+/// by its segments, up to three (`objc2_quartz_core`, `std::thread`,
+/// `crate::infrastructure::macos`). A path that opens a group before the
+/// refused segments end is not caught.
+pub fn read_file(crate_dir: &Path, file: &str, refused: &[&str]) -> Reading {
+    let manifest = fs::read_to_string(crate_dir.join("Cargo.toml")).expect("Cargo.toml");
+    let path = crate_dir.join(file);
+    let source = fs::read_to_string(&path).expect("read the source file");
+    let breaches = refused_in(Path::new(file), &source, refused);
+    Reading { files: vec![path], dependencies: dependencies(&manifest), breaches }
 }
 
 /// What is read, and how far its code may reach within its crate.
@@ -153,11 +170,6 @@ fn breaches_in(file: &Path, scope: Scope, source: &str, dependencies: &BTreeSet<
     let in_domain = scope == Scope::Domain;
     let is_domain_root = file.ends_with("src/domain/mod.rs");
     let tokens = tokens(&code);
-    let ident = |i: usize| match tokens.get(i) {
-        Some((_, Token::Ident(name))) => Some(name.as_str()),
-        _ => None,
-    };
-    let is_path = |i: usize| matches!(tokens.get(i), Some((_, Token::Path)));
     let mut found = Vec::new();
     for (i, (line, token)) in tokens.iter().enumerate() {
         let Token::Ident(root) = token else { continue };
@@ -170,22 +182,7 @@ fn breaches_in(file: &Path, scope: Scope, source: &str, dependencies: &BTreeSet<
             found.push(format!("{at}: `{root}` walks in an order drawn at random"));
             continue;
         }
-        // A segment after `::` is no root — unless that `::` leads the path:
-        // nothing named before it, or only a keyword (`use ::std`,
-        // `return ::std::…`).
-        let named_before = match tokens.get(i.wrapping_sub(2)) {
-            Some((_, Token::Ident(before))) => !KEYWORDS.contains(&before.as_str()),
-            // The end of a generic, `Vec::<u8>::new` — but not a return
-            // type's arrow, `-> ::std::…`.
-            Some((_, Token::Other('>'))) => !matches!(tokens.get(i.wrapping_sub(3)), Some((_, Token::Other('-')))),
-            _ => false,
-        };
-        let leads = i < 2 || !named_before;
-        if !is_path(i + 1) || (i > 0 && is_path(i - 1) && !leads) {
-            continue;
-        }
-        let next = ident(i + 2);
-        let then = if is_path(i + 3) { ident(i + 4) } else { None };
+        let Some((next, then)) = path_at(&tokens, i) else { continue };
         let path = format!("{root}::{}", next.unwrap_or("…"));
         match root.as_str() {
             "crate" if in_domain && next != Some("domain") => found.push(format!("{at}: `{path}` leaves the domain")),
@@ -209,6 +206,52 @@ fn breaches_in(file: &Path, scope: Scope, source: &str, dependencies: &BTreeSet<
         }
     }
     found
+}
+
+/// Why each path in one file, `file` its path from the crate's root, that
+/// starts with one of `refused` must not be there.
+fn refused_in(file: &Path, source: &str, refused: &[&str]) -> Vec<String> {
+    let tokens = tokens(&without_tests(&code_of(source)));
+    let mut found = Vec::new();
+    for (i, (line, token)) in tokens.iter().enumerate() {
+        let Token::Ident(root) = token else { continue };
+        let Some((next, then)) = path_at(&tokens, i) else { continue };
+        let segments: Vec<&str> = [Some(root.as_str()), next, then].into_iter().map_while(|segment| segment).collect();
+        let starts = |path: &str| {
+            let wanted: Vec<&str> = path.split("::").collect();
+            segments.len() >= wanted.len() && segments.iter().zip(&wanted).all(|(segment, wanted)| segment == wanted)
+        };
+        if let Some(path) = refused.iter().find(|path| starts(path)) {
+            found.push(format!("{}:{line}: `{}` is refused here (`{path}`)", file.display(), segments.join("::")));
+        }
+    }
+    found
+}
+
+/// The two segments after `tokens[i]`, if a path starts there; each None
+/// where the path ends or opens a group.
+fn path_at(tokens: &[(usize, Token)], i: usize) -> Option<(Option<&str>, Option<&str>)> {
+    let ident = |i: usize| match tokens.get(i) {
+        Some((_, Token::Ident(name))) => Some(name.as_str()),
+        _ => None,
+    };
+    let is_path = |i: usize| matches!(tokens.get(i), Some((_, Token::Path)));
+    // A segment after `::` is no root — unless that `::` leads the path:
+    // nothing named before it, or only a keyword (`use ::std`,
+    // `return ::std::…`).
+    let named_before = match tokens.get(i.wrapping_sub(2)) {
+        Some((_, Token::Ident(before))) => !KEYWORDS.contains(&before.as_str()),
+        // The end of a generic, `Vec::<u8>::new` — but not a return
+        // type's arrow, `-> ::std::…`.
+        Some((_, Token::Other('>'))) => !matches!(tokens.get(i.wrapping_sub(3)), Some((_, Token::Other('-')))),
+        _ => false,
+    };
+    let leads = i < 2 || !named_before;
+    if !is_path(i + 1) || (i > 0 && is_path(i - 1) && !leads) {
+        return None;
+    }
+    let then = if is_path(i + 3) { ident(i + 4) } else { None };
+    Some((ident(i + 2), then))
 }
 
 /// The source with comments gone and every string and char literal emptied,
@@ -464,6 +507,24 @@ mod tests {
     #[test]
     fn a_test_attribute_on_anything_but_a_module_is_read_as_code() {
         assert_eq!(breaches_of("#[cfg(test)]\nfn helper() { std::fs::read(\"x\").ok(); }").len(), 1);
+    }
+
+    /// What a file read against the paths a platform-free module refuses
+    /// breaks.
+    fn refused_of(source: &str) -> Vec<String> {
+        refused_in(Path::new("src/infrastructure/render_loop.rs"), source, &["objc2_quartz_core", "std::thread", "crate::infrastructure::macos"])
+    }
+
+    #[test]
+    fn a_file_read_alone_names_none_of_the_paths_it_refuses() {
+        assert_eq!(
+            refused_of("use objc2_quartz_core::CALayer;"),
+            ["src/infrastructure/render_loop.rs:1: `objc2_quartz_core::CALayer` is refused here (`objc2_quartz_core`)"]
+        );
+        assert_eq!(refused_of("fn go() { ::std::thread::spawn(|| {}); }").len(), 1);
+        assert_eq!(refused_of("use crate::infrastructure::macos::fonts;").len(), 1);
+        assert!(refused_of("use std::sync::Mutex;\nuse crate::infrastructure::paint::Painter;\nuse wgpu::Device;\nuse objc2_quartz_core_extra::X;").is_empty());
+        assert!(refused_of("#[cfg(test)]\nmod tests { use objc2_quartz_core::CALayer; }").is_empty());
     }
 
     #[test]
