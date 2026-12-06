@@ -69,7 +69,7 @@ pub fn pump_until(what: &str, timeout: Duration, mut done: impl FnMut() -> bool)
 }
 
 /// How long a check that needs its window on screen waits for it to show
-/// again: a person may cover the window or switch Spaces for a while.
+/// again after anything hid it: a window above it, or a Space switch.
 const HIDDEN_AT_MOST: Duration = Duration::from_secs(60);
 
 /// Turn the main run loop until `done` holds, which takes the render thread
