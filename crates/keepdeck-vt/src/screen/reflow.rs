@@ -7,7 +7,7 @@
 use std::mem;
 
 use super::Screen;
-use crate::{Cell, Row};
+use crate::{width, Cell, Row};
 
 impl Screen {
     /// Rewraps the held lines from `old_cols` to `cols` columns; the height
@@ -305,25 +305,38 @@ fn copy_cells(group: &mut [Row], src: (usize, usize), dest: (usize, usize), coun
 }
 
 /// `getWrappedLineTrimmedLength`: how many cells row `i` of a wrapped line
-/// gives it. A row that wrapped early before a wide character gives all but
-/// its empty last cell.
+/// gives it. A row that wrapped early before a wide cluster gives all but
+/// the empty cells the cluster left at its end: one for a cluster of two
+/// columns, as in xterm, and up to one less than its span for a wider one.
+/// The padding of a cluster wider than two is its own, never such a cell.
 fn wrapped_trimmed_len(group: &[Row], i: usize, cols: usize) -> usize {
     if i + 1 == group.len() {
         return group[i].trimmed_len();
     }
-    let ends_in_null = group[i]
-        .cells()
-        .get(cols - 1)
-        .is_some_and(|cell| !cell.has_content() && cell.width() == 1);
-    let next_starts_wide = group[i + 1]
+    let gap = group[i + 1]
         .cells()
         .first()
-        .is_some_and(|cell| cell.width() == 2);
-    if ends_in_null && next_starts_wide {
-        cols - 1
-    } else {
-        cols
-    }
+        .filter(|cell| cell.width() == 2)
+        .map_or(0, |head| span(head).min(cols) - 1);
+    cols - gap.min(cols - covered_len(&group[i], cols))
+}
+
+/// The columns a wide head's cluster takes: its spacer, then its padding.
+fn span(head: &Cell) -> usize {
+    let cluster: String = head.cluster().collect();
+    width::ink_width(&cluster).max(2)
+}
+
+/// The column after the row's last cluster, its padding included.
+fn covered_len(row: &Row, cols: usize) -> usize {
+    let cells = &row.cells()[..cols];
+    cells
+        .iter()
+        .rposition(Cell::has_content)
+        .map_or(0, |at| match &cells[at] {
+            head if head.width() == 2 => (at + span(head)).min(cols),
+            _ => at + 1,
+        })
 }
 
 /// `reflowSmallerGetNewLineLengths`: the length of each row a wrapped line
@@ -341,8 +354,14 @@ fn new_line_lengths(group: &[Row], old_cols: usize, cols: usize) -> Vec<usize> {
             break;
         }
         src_col += cols;
-        let old_len = wrapped_trimmed_len(group, src_line.min(group.len() - 1), old_cols);
-        if src_col > old_len {
+        // xterm steps one row: its rows give `old_cols` cells less one at
+        // most, never fewer than `cols`. A row a wider cluster wrapped from
+        // gives fewer, so the step goes on.
+        loop {
+            let old_len = wrapped_trimmed_len(group, src_line.min(group.len() - 1), old_cols);
+            if src_col <= old_len || src_line + 1 >= group.len() {
+                break;
+            }
             src_col -= old_len;
             src_line += 1;
         }

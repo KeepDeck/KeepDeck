@@ -114,3 +114,54 @@ fn widening_leaves_the_cursor_s_line_wrapped() {
     em.resize(8, 3);
     assert_eq!(screen_text(&em), ["abcdef", "x", ""]);
 }
+
+#[test]
+fn regression_widening_drops_the_cells_a_wide_cluster_left_when_it_wrapped() {
+    // `कोः` takes three columns: at column 2 of four it wraps whole and
+    // leaves two empty cells, which are no part of the line.
+    let mut em = screen(4, 3, 10, "  कोः\r\nz".as_bytes());
+    assert_eq!(held_texts(&em), ["", "कोः", "z"]);
+    em.resize(10, 3);
+    assert_eq!(held_texts(&em)[0], "  कोः");
+    assert_eq!(cell(&em, 0, 2).base(), 'क');
+}
+
+#[test]
+fn regression_padding_before_a_wrapped_wide_character_stays() {
+    // `कोः` fills three of four columns with its padding; `漢` wraps and
+    // leaves the fourth. Widening keeps the padding, so `漢` stays where Ink
+    // counts it: after three columns.
+    let mut em = screen(4, 3, 10, "कोः漢\r\nz".as_bytes());
+    em.resize(3, 3);
+    em.resize(10, 3);
+    // The padding reads as a blank.
+    assert_eq!(held_texts(&em)[0], "कोः 漢");
+    assert_eq!(cell(&em, 0, 3).base(), '漢');
+}
+
+#[test]
+fn regression_narrowing_steps_over_the_short_rows_wide_clusters_left() {
+    // Rows a cluster of four columns wrapped from give fewer cells than
+    // the new width; the new rows' lengths are found past them, so no pair
+    // is cut in two.
+    let mut em = screen(7, 1, 6, b"");
+    em.resize(4, 1);
+    feed(&mut em, "一\u{1161}ｶﾞ一a\u{1100}가ァ".as_bytes());
+    em.resize(5, 1);
+    feed(&mut em, b"\x1bD");
+    em.resize(3, 1);
+    let view = em.view();
+    for index in 0..view.held() {
+        let cells = view.row(index).cells();
+        for (col, cell) in cells.iter().enumerate() {
+            if cell.flags().wide_char_spacer() {
+                assert!(
+                    col > 0 && cells[col - 1].flags().wide_char(),
+                    "held row {index}: a spacer at {col} without its head"
+                );
+            }
+        }
+    }
+    // The cluster's fourth column, padding, goes on to the next row.
+    assert_eq!(held_texts(&em)[3..6], ["a", "ᄀ가", " ァ"]);
+}
