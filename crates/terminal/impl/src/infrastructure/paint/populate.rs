@@ -107,6 +107,15 @@ fn make_row(
     out: &mut RowInstances,
 ) {
     let (w, h) = cell.size_px();
+    // A row's lists are made empty: room for a glyph per inked cell at once,
+    // not grown a glyph at a time.
+    let inked = row
+        .cells
+        .iter()
+        .filter(|cell| !matches!(cell.text, CellText::Blank))
+        .count();
+    out.glyphs.reserve(inked);
+    out.keys.reserve(inked);
     for (col, frame_cell) in row.cells.iter().enumerate() {
         let x = col as f32 * w;
         let fg = rgba(frame_cell.fg);
