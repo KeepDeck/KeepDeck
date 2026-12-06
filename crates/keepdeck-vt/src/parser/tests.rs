@@ -1,4 +1,4 @@
-use super::{ident, Action, Flow, Parser, PAYLOAD_LIMIT};
+use super::{ident, Action, Flow, Parser, KEPT_CAPACITY, PAYLOAD_LIMIT};
 
 /// An action, owned, for comparing.
 #[derive(Debug, PartialEq)]
@@ -228,6 +228,21 @@ fn osc_over_the_limit_is_dropped_whole() {
     );
     bytes.insert(4, b'x');
     assert_eq!(parse(&bytes), [Seen::Osc(None)]);
+}
+
+#[test]
+fn a_large_payload_is_freed_when_its_sequence_ends() {
+    // xterm drops its string at every end; a large one is not kept for the
+    // parser's life.
+    for (start, end) in [(&b"\x1b]52;c;"[..], 0x07), (b"\x1bP$q", 0x9c)] {
+        let mut parser = Parser::new();
+        let mut bytes = start.to_vec();
+        bytes.extend(std::iter::repeat_n(b'A', 4 * KEPT_CAPACITY));
+        bytes.extend(char::from_u32(end).unwrap().to_string().bytes());
+        let _ = parser.advance(&bytes, |_| Flow::Continue);
+        let kept = parser.osc.payload.data.capacity() + parser.dcs.payload.data.capacity();
+        assert!(kept <= KEPT_CAPACITY, "{kept}");
+    }
 }
 
 #[test]

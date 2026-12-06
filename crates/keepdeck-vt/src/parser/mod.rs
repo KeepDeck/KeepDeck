@@ -24,6 +24,11 @@ use utf8::Utf8;
 /// the sequence is dropped whole (`PAYLOAD_LIMIT`, `common/parser/Constants.ts`).
 const PAYLOAD_LIMIT: usize = 10_000_000;
 
+/// The most a string sequence's buffer keeps allocated once its sequence is
+/// over; a larger one is freed, as xterm drops its string at every end
+/// (`OscParser.end`: `this._data = ''`).
+const KEPT_CAPACITY: usize = 64 * 1024;
+
 /// The OSC ids whose payload is collected: the ones keepdeck-vt handles. Any
 /// other OSC is read to its end and dropped, as xterm drops an OSC no handler
 /// is registered for.
@@ -205,6 +210,7 @@ impl Parser {
             table::DCS_PUT => self.dcs.put(c),
             table::DCS_UNHOOK => {
                 flow = apply(Action::DcsUnhook(self.dcs.end(success)));
+                self.dcs.payload.clear();
                 if code == 0x1B {
                     next |= table::ESCAPE;
                 }
@@ -214,6 +220,7 @@ impl Parser {
             table::OSC_PUT => self.osc.put(c),
             table::OSC_END => {
                 flow = apply(Action::OscEnd(self.osc.end(success)));
+                self.osc.payload.clear();
                 if code == 0x1B {
                     next |= table::ESCAPE;
                 }
@@ -343,8 +350,13 @@ struct Payload {
 }
 
 impl Payload {
+    /// Empties the data; a large buffer is freed rather than kept.
     fn clear(&mut self) {
-        self.data.clear();
+        if self.data.capacity() > KEPT_CAPACITY {
+            self.data = String::new();
+        } else {
+            self.data.clear();
+        }
         self.units = 0;
         self.over_limit = false;
     }
