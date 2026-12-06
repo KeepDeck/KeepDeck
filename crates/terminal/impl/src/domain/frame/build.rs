@@ -5,7 +5,7 @@
 use std::iter;
 
 use keepdeck_vt::{
-    Cell, Colors, CursorShape as VtCursorShape, LineNo, RenderView, TermColor,
+    Cell, CellFlags, Colors, CursorShape as VtCursorShape, LineNo, RenderView, TermColor,
     UnderlineStyle as VtUnderline,
 };
 
@@ -218,10 +218,7 @@ fn underline_colour(cell: &Cell, colors: &Colors, fg: Rgba) -> Rgba {
     let flags = cell.flags();
     let color = match cell.underline_color() {
         None => return fg,
-        Some(TermColor::Indexed(index)) if flags.bold() && index < 8 => {
-            rgba(colors.indexed(index + 8))
-        }
-        Some(color) => resolve(color, fg, colors),
+        Some(color) => resolve(bright(color, flags), fg, colors),
     };
     faint(color, flags.faint())
 }
@@ -240,12 +237,18 @@ fn colours(cell: &Cell, colors: &Colors) -> (Rgba, Rgba) {
     } else {
         ((cell.fg(), foreground), (cell.bg(), background))
     };
-    let fg = match fg {
-        TermColor::Indexed(index) if flags.bold() && index < 8 => rgba(colors.indexed(index + 8)),
-        color => resolve(color, fg_default, colors),
-    };
+    let fg = resolve(bright(fg, flags), fg_default, colors);
     let bg = resolve(bg, bg_default, colors);
     (faint(fg, flags.faint()), bg)
+}
+
+/// `color` as bold draws it: one of the eight base colours becomes its
+/// bright one (`drawBoldTextInBrightColors`).
+fn bright(color: TermColor, flags: CellFlags) -> TermColor {
+    match color {
+        TermColor::Indexed(index) if flags.bold() && index < 8 => TermColor::Indexed(index + 8),
+        color => color,
+    }
 }
 
 /// A faint colour: its alpha halved, rounding up (xterm.js's dim opacity of
