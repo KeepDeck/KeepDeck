@@ -18,7 +18,7 @@ use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSScreen, NSView, NSWindow,
-    NSWindowStyleMask,
+    NSWindowOcclusionState, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -66,6 +66,47 @@ pub fn pump_until(what: &str, timeout: Duration, mut done: impl FnMut() -> bool)
         assert!(Instant::now() < deadline, "timed out: {what}");
         pump(Duration::from_millis(5));
     }
+}
+
+/// How long a check that needs its window on screen waits for it to show
+/// again: a person may cover the window or switch Spaces for a while.
+const HIDDEN_AT_MOST: Duration = Duration::from_secs(60);
+
+/// Turn the main run loop until `done` holds, which takes the render thread
+/// drawing into `window`; `timeout` counts only the time the window shows.
+/// The render loop draws nothing for a hidden window — covered by another,
+/// or on a Space not shown — so a wait for its drawing stops while the
+/// window is hidden, and a window hidden for longer than [`HIDDEN_AT_MOST`]
+/// fails the check saying so, not as a render thread that never drew.
+pub fn pump_until_drawn(
+    window: &NSWindow,
+    what: &str,
+    timeout: Duration,
+    mut done: impl FnMut() -> bool,
+) {
+    let (mut shown, mut hidden) = (Duration::ZERO, Duration::ZERO);
+    let mut last = Instant::now();
+    while !done() {
+        assert!(shown < timeout, "timed out: {what}");
+        assert!(
+            hidden < HIDDEN_AT_MOST,
+            "{what}: the window was hidden for {hidden:?} (covered, or on a Space not shown); \
+             nothing is drawn for a hidden window, so this check needs it on screen"
+        );
+        let showing = shows(window);
+        pump(Duration::from_millis(5));
+        let now = Instant::now();
+        *if showing { &mut shown } else { &mut hidden } += now - last;
+        last = now;
+    }
+}
+
+/// Whether any part of `window` shows on a screen, as AppKit tells the
+/// display.
+fn shows(window: &NSWindow) -> bool {
+    window
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible)
 }
 
 /// Turn the main run loop for at most `limit`.

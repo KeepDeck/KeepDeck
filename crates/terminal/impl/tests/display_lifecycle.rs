@@ -37,7 +37,7 @@ mod checks {
 
     use super::support::{
         above, app, blurs, containers, ghosts, host, metal, phys_footprint, pump, pump_until,
-        screen, visible, window, Shot, BACKGROUND, TEXT,
+        pump_until_drawn, screen, visible, window, Shot, BACKGROUND, TEXT,
     };
 
     const V: ViewId = ViewId(1);
@@ -567,7 +567,8 @@ mod checks {
         });
 
         display.submit(D, coloured(green, teal));
-        pump_until(
+        pump_until_drawn(
+            window,
             "the ghost follows its Frame",
             Duration::from_secs(1),
             || {
@@ -624,7 +625,8 @@ mod checks {
             assert_eq!(shown.len(), 1, "cycle {cycle}: V shows");
             let layer = metal(&shown[0]);
             let grid = grid(cell, columns, 24);
-            pump_until(
+            pump_until_drawn(
+                window,
                 &format!("cycle {cycle}: the render thread draws the new grid"),
                 Duration::from_secs(5),
                 || layer.drawableSize() == grid,
