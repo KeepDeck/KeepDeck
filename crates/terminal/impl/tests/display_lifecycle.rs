@@ -36,8 +36,8 @@ mod checks {
     use objc2_quartz_core::CAMetalLayer;
 
     use super::support::{
-        app, containers, host, metal, phys_footprint, pump, pump_until, screen, visible, window,
-        Shot, BACKGROUND, TEXT,
+        app, blurs, containers, host, metal, phys_footprint, pump, pump_until, screen, visible,
+        window, Shot, BACKGROUND, TEXT,
     };
 
     const V: ViewId = ViewId(1);
@@ -86,6 +86,9 @@ mod checks {
             &display, &webview, &facts,
         );
         the_screen_shows_a_pane_from_its_hole_s_top_its_background_below_and_moved_at_once(
+            &display, &webview, &window,
+        );
+        a_blurred_pane_is_soft_on_screen_in_points_and_sharp_again_when_its_blur_goes(
             &display, &webview, &window,
         );
         let last = a_hundred_and_fifty_shows_free_every_layer(&display, &webview, &window);
@@ -319,6 +322,67 @@ mod checks {
         );
     }
 
+    /// A pane's blur is a Core Image filter on its container, one filter of
+    /// the layout's radius: on screen it softens the pane in points, as CSS's
+    /// `blur()` of that radius does the page, from the frame its layout is
+    /// placed in; and it goes with the first layout that does not blur.
+    fn a_blurred_pane_is_soft_on_screen_in_points_and_sharp_again_when_its_blur_goes(
+        display: &Display,
+        webview: &NSView,
+        window: &NSWindow,
+    ) {
+        const B: ViewId = ViewId(8);
+        let mut frame = screen(10, 2, ' ');
+        for row in &mut frame.rows {
+            for cell in &mut row.cells[..5] {
+                cell.bg = Rgba {
+                    r: 230,
+                    g: 30,
+                    b: 30,
+                    a: 255,
+                };
+            }
+        }
+        let blurred = |epoch, blur| {
+            let mut layout = layout(epoch, &[B]);
+            layout.shown[0].blur = blur;
+            layout
+        };
+        // Five 8-point columns red from the hole's left at 30: the red edge
+        // at 70. Six points past it, a blur of 4 points (σ) still shows a
+        // fifteenth of the red, which Core Image's linear light lifts to
+        // about +50; one of 4 pixels at 2× shows next to nothing.
+        let past_the_edge = CGPoint::new(76.0, 40.0);
+        let red_at = |shot: &Shot| shot.rgb(past_the_edge).map(|rgb| i32::from(rgb[0]));
+        let shows = |what: &str, holds: &dyn Fn(i32) -> bool| {
+            pump_until(what, Duration::from_millis(120), || {
+                Shot::of(window)
+                    .and_then(|shot| red_at(&shot))
+                    .is_some_and(holds)
+            });
+        };
+        let background = i32::from(BACKGROUND.r);
+
+        display.submit(B, frame);
+        display.layout(blurred(4, 4.0));
+        let shown = visible(webview);
+        let [pane] = &shown[..] else {
+            panic!("B shows: {} panes", shown.len());
+        };
+        assert_eq!(blurs(pane), [4.0], "one blur, of the layout's radius");
+        shows("the pane soft past the red edge", &|red| {
+            red > background + 25
+        });
+
+        display.layout(blurred(5, 0.0));
+        assert!(blurs(pane).is_empty(), "no filter left");
+        shows("the pane sharp again", &|red| (red - background).abs() <= 6);
+        display.close(B);
+        println!(
+            "a blurred pane is soft on screen in points and sharp again when its blur goes: ok"
+        );
+    }
+
     /// Each cycle shows V (its first frame drawn on the main thread), has the
     /// render thread draw it at a new grid, and hides it: its metal layer is
     /// freed, and the footprint stays at its warm baseline. Returns the last
@@ -408,6 +472,7 @@ mod checks {
                         height: 100.0,
                     },
                     clip: None,
+                    blur: 0.0,
                 })
                 .collect(),
         }

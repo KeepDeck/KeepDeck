@@ -23,13 +23,28 @@ pub struct CssRect {
     pub height: f64,
 }
 
-/// One shown view: its hole and, when something crops it (a scroller), the
-/// part of it that shows.
+/// One shown view: its hole; when something crops it, the part of it that
+/// shows — a scroller's viewport, or the stage's visible part while a
+/// floating dock covers the stage's right side (the stage is cut under the
+/// dock, so no stage pane shows through the dock's own terminal); and how
+/// much the page blurs what lies over it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Placed {
     pub view: ViewId,
     pub rect: CssRect,
     pub clip: Option<CssRect>,
+    /// The radius, in CSS px, of the blur the page puts over the hole (a
+    /// dialog's or a peek's scrim, `backdrop-filter: blur()`); 0 is sharp. A
+    /// layout written without it reads 0.
+    #[serde(default)]
+    pub blur: f64,
+}
+
+impl Placed {
+    /// The blur over the hole, if any: only a radius above 0 blurs.
+    pub fn blurred(&self) -> Option<f64> {
+        (self.blur > 0.0).then_some(self.blur)
+    }
 }
 
 /// Every shown view at one epoch. A view not listed is hidden: visibility is

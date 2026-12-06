@@ -21,7 +21,10 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
+use objc2_foundation::{
+    ns_string, NSDate, NSDefaultRunLoopMode, NSNumber, NSObject, NSObjectNSKeyValueCoding,
+    NSRunLoop,
+};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 /// The app, as an accessory that never activates; None without a screen
@@ -105,6 +108,24 @@ pub fn metal(container: &CALayer) -> Retained<CAMetalLayer> {
         .firstObject()
         .and_then(|layer| layer.downcast::<CAMetalLayer>().ok())
         .expect("a CAMetalLayer")
+}
+
+/// The radius of each blur filter on a container, in order: none without a
+/// filter.
+pub fn blurs(container: &CALayer) -> Vec<f64> {
+    let filters = container
+        .filters()
+        .map_or_else(Vec::new, |filters| filters.to_vec());
+    filters
+        .into_iter()
+        .map(|filter| {
+            let filter = filter.downcast::<NSObject>().expect("a filter object");
+            filter
+                .valueForKey(ns_string!("inputRadius"))
+                .and_then(|radius| radius.downcast::<NSNumber>().ok())
+                .map_or(f64::NAN, |radius| radius.as_f64())
+        })
+        .collect()
 }
 
 /// The visible containers.

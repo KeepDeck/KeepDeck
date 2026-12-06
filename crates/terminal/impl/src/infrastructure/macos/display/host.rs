@@ -1,16 +1,19 @@
 //! The host: a layer-hosting view directly below the webview, as big as the
 //! webview's parent, and on it one container layer and one CAMetalLayer per
 //! shown pane. The main thread owns every layer here and changes only their
-//! properties; what a metal layer shows is drawn through its surface.
+//! properties — frames, visibility, a blur filter; what a metal layer shows
+//! is drawn through its surface.
 
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{sel, MainThreadMarker};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColor;
+use objc2_core_image::{kCIInputRadiusKey, CIFilter};
 use objc2_foundation::{
-    ns_string, NSDictionary, NSNull, NSNumber, NSObjectNSKeyValueCoding, NSObjectProtocol, NSString,
+    ns_string, NSArray, NSDictionary, NSNull, NSNumber, NSObjectNSKeyValueCoding, NSObjectProtocol,
+    NSString,
 };
 use objc2_quartz_core::{
     kCAGravityBottomLeft, kCAOnOrderIn, kCAOnOrderOut, CAAction, CAAutoresizingMask, CALayer,
@@ -42,8 +45,8 @@ pub(super) struct Host {
     canvas: Retained<CALayer>,
 }
 
-/// A pane's layers: the container clips; the metal layer is the hole and
-/// shows the pane's drawables over its background.
+/// A pane's layers: the container clips and blurs; the metal layer is the
+/// hole and shows the pane's drawables over its background.
 pub(super) struct PaneLayers {
     container: Retained<CALayer>,
     pub metal: Retained<CAMetalLayer>,
@@ -51,16 +54,20 @@ pub(super) struct PaneLayers {
     background: Rgba,
     /// The metal layer's backing scale.
     scale: f64,
+    /// The radius of the container's blur filter, if it has one.
+    blur: Option<f64>,
 }
 
 impl Host {
     /// A layer-hosting view directly below `webview` in `parent`, as big as
-    /// `parent` and following its size.
-    pub fn new(mtm: MainThreadMarker, webview: &NSView, parent: &NSView) -> Host {
+    /// `parent` and following its size. It says it uses Core Image filters,
+    /// which the panes' blur is.
+    pub fn below(mtm: MainThreadMarker, webview: &NSView, parent: &NSView) -> Host {
         let view = NSView::initWithFrame(mtm.alloc(), parent.bounds());
         let root = CALayer::new();
         view.setLayer(Some(&root));
         view.setWantsLayer(true);
+        view.setLayerUsesCoreImageFilters(true);
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -118,6 +125,7 @@ impl Host {
             metal,
             background,
             scale,
+            blur: None,
         }
     }
 }
@@ -129,10 +137,17 @@ impl Drop for Host {
 }
 
 impl PaneLayers {
-    /// Shown at `rects`.
-    pub fn place(&self, rects: PaneRects) {
+    /// Shown at `rects`, blurred by `blur` — the filter set only when the
+    /// radius changes.
+    pub fn place(&mut self, rects: PaneRects, blur: Option<f64>) {
         self.container.setFrame(cg(rects.container));
         self.metal.setFrame(cg(rects.metal));
+        if blur != self.blur {
+            self.blur = blur;
+            let filters = blur.and_then(self::blur);
+            // SAFETY: an array of Core Image filters, as `filters` takes.
+            unsafe { self.container.setFilters(filters.as_deref()) };
+        }
         self.container.setHidden(false);
     }
 
@@ -191,6 +206,24 @@ pub(super) fn make_transparent(webview: &NSView) -> Transparency {
     }
 }
 
+/// `CIGaussianBlur` of `radius` as `CALayer.filters` takes it. A layer reads
+/// the radius in points, the unit of CSS's `blur()`; Core Image blurs in
+/// linear light, a look the page's blur does not quite have. None only if
+/// Core Image has no such filter, which it has on every macOS the app runs
+/// on: the pane then stays sharp.
+fn blur(radius: f64) -> Option<Retained<NSArray>> {
+    // SAFETY: a filter by its name; nil if there is none.
+    let filter = unsafe { CIFilter::filterWithName(ns_string!("CIGaussianBlur")) }?;
+    // SAFETY: its inputs to their defaults, then its radius, a number, by
+    // Core Image's own key.
+    unsafe {
+        filter.setDefaults();
+        filter.setValue_forKey(Some(&NSNumber::new_f64(radius)), kCIInputRadiusKey);
+    }
+    let filter: &AnyObject = &filter;
+    Some(NSArray::from_slice(&[filter]))
+}
+
 /// No implicit animation on `layer` for any property the display changes:
 /// a layer moves, shows and resizes in the frame its change is committed in.
 /// Per layer, never for a whole transaction, which the page's and AppKit's
@@ -200,7 +233,7 @@ fn still(layer: &CALayer) {
     let none: &ProtocolObject<dyn CAAction> = ProtocolObject::from_ref(&*null);
     // SAFETY: QuartzCore constants, set before any code runs.
     let (order_in, order_out) = unsafe { (kCAOnOrderIn, kCAOnOrderOut) };
-    let keys: [&NSString; 11] = [
+    let keys: [&NSString; 12] = [
         ns_string!("bounds"),
         ns_string!("position"),
         ns_string!("frame"),
@@ -210,10 +243,11 @@ fn still(layer: &CALayer) {
         ns_string!("contents"),
         ns_string!("sublayers"),
         ns_string!("anchorPoint"),
+        ns_string!("filters"),
         order_in,
         order_out,
     ];
-    let actions = NSDictionary::from_slices(&keys, &[none; 11]);
+    let actions = NSDictionary::from_slices(&keys, &[none; 12]);
     layer.setActions(Some(&actions));
 }
 

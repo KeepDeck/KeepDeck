@@ -35,6 +35,10 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "CFCGTypes", "CFDate", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace", "CGDirectDisplay"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CVBase", "CVDisplayLink", "CVReturn"] }
+# The blur a pane's layers show under the page's dialogs: Core Image's
+# Gaussian blur as a layer filter. Linking the framework makes the filter's
+# class there in any process, WebKit's or not.
+objc2-core-image = { version = "0.3", default-features = false, features = ["std", "CIFilter"] }
 
 [dev-dependencies]
 # The domain held pure, read from its source.

@@ -167,7 +167,7 @@ impl Display {
         .map_err(AttachError::Paint)?;
         let render = render::start().map_err(|_| AttachError::NoThread)?;
 
-        let host = Host::new(mtm, webview, &parent);
+        let host = Host::below(mtm, webview, &parent);
         let queue = Arc::new(TickQueue::new(input.clone()));
         let link = DisplayLink::new(host.view(), Arc::clone(&queue))?;
         let deadline = Deadline::new().ok_or(AttachError::NoRunLoopSource)?;
@@ -412,9 +412,9 @@ impl Stage {
             let _ = self.input.send(Input::Rescale(placement.scale as f32));
         }
         self.ensure_panes(placement.scale);
-        for (view, pane) in &self.panes {
+        for (view, pane) in &mut self.panes {
             match places.get(view) {
-                Some(placed) => pane.place(rects(placed, placement)),
+                Some(placed) => pane.place(rects(placed, placement), placed.blurred()),
                 None => pane.hide(),
             }
         }

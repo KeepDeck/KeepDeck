@@ -3001,6 +3001,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-image",
  "objc2-core-video",
  "objc2-foundation",
  "objc2-metal",

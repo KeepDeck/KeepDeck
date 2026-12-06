@@ -17,6 +17,7 @@ fn a_layout_the_page_wrote_reads() {
                     height: 400.0
                 },
                 clip: None,
+                blur: 0.0,
             }],
         }
     );
@@ -45,6 +46,7 @@ fn a_view_listed_twice_is_placed_where_it_is_listed_first() {
             height: 50.0,
         },
         clip: None,
+        blur: 0.0,
     };
     let other = Placed {
         view: ViewId(4),
@@ -58,4 +60,39 @@ fn a_view_listed_twice_is_placed_where_it_is_listed_first() {
     assert_eq!(places.len(), 2, "one place per view");
     assert_eq!(places[&ViewId(3)], &at(10.0));
     assert_eq!(places[&ViewId(4)], &other);
+}
+
+#[test]
+fn a_layout_written_before_blur_still_reads() {
+    let wire = r#"{"epoch":3,"shown":[{"view":1,"rect":{"x":0,"y":0,"width":10,"height":10},"clip":null}]}"#;
+    let layout: Layout = serde_json::from_str(wire).expect("a layout without blur reads");
+    assert_eq!(layout.shown[0].blur, 0.0, "sharp");
+}
+
+#[test]
+fn a_layout_reads_each_pane_s_blur() {
+    let wire = r#"{"epoch":3,"shown":[
+        {"view":1,"rect":{"x":0,"y":0,"width":10,"height":10},"clip":null,"blur":2},
+        {"view":2,"rect":{"x":20,"y":0,"width":10,"height":10},"clip":null,"blur":0}]}"#;
+    let layout: Layout = serde_json::from_str(wire).expect("a layout with blur reads");
+    let blurs: Vec<f64> = layout.shown.iter().map(|placed| placed.blur).collect();
+    assert_eq!(blurs, [2.0, 0.0]);
+}
+
+#[test]
+fn only_a_blur_above_zero_blurs() {
+    let placed = |blur| Placed {
+        view: ViewId(1),
+        rect: CssRect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        },
+        clip: None,
+        blur,
+    };
+    assert_eq!(placed(0.0).blurred(), None);
+    assert_eq!(placed(-1.0).blurred(), None);
+    assert_eq!(placed(2.0).blurred(), Some(2.0));
 }

@@ -7,7 +7,8 @@
 //! The oracle is an observer of its own, after the display's and before Core
 //! Animation's commit: it reads the marker from WebKit's tree with its own
 //! walk and decoding and checks that the pane is where that commit shows the
-//! hole.
+//! hole, blurred as that epoch's layout says (the page blurs it every other
+//! ten epochs).
 //!
 //! A new page asks the attach door before its first commit, while WebKit
 //! still shows the page before: its panes stay under its holes until the
@@ -55,7 +56,7 @@ mod checks {
     };
     use serde::Deserialize;
 
-    use super::support::{app, containers, pump_until, screen, visible, window, TEXT};
+    use super::support::{app, blurs, containers, pump_until, screen, visible, window, TEXT};
 
     const V: ViewId = ViewId(1);
     /// Epochs each page runs, below the marker's period: an epoch is what
@@ -89,7 +90,8 @@ function begin(format) {
     const x = 10 + epoch;
     hole.style.left = `${x}px`;
     marker.style.transform = `translateX(${(epoch % format.period) * format.width}px)`;
-    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null }] } });
+    const blur = Math.floor(epoch / 10) % 2 * 2;
+    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null, blur }] } });
     if (epoch < EPOCHS) requestAnimationFrame(frame); else post({ kind: 'done' });
   };
   requestAnimationFrame(frame);
@@ -112,8 +114,8 @@ post({ kind: 'connect' });
         webview: RefCell<Option<Retained<WKWebView>>>,
         /// The marker, as the attach door said.
         format: Cell<Option<MarkerFormat>>,
-        /// Each epoch's hole, as the page sent it.
-        sent: RefCell<BTreeMap<u64, f64>>,
+        /// Each epoch's layout, as the page sent it.
+        sent: RefCell<BTreeMap<u64, Layout>>,
         /// Pages that ran all their epochs.
         done: Cell<u32>,
     }
@@ -136,7 +138,7 @@ post({ kind: 'connect' });
                 Said::Layout { layout } => {
                     self.sent
                         .borrow_mut()
-                        .insert(layout.epoch.0, layout.shown[0].rect.x);
+                        .insert(layout.epoch.0, layout.clone());
                     display.layout(layout);
                 }
                 Said::Done => self.done.set(self.done.get() + 1),
@@ -177,6 +179,8 @@ post({ kind: 'connect' });
     struct Seen {
         /// Epochs whose pane was checked against the marker.
         checked: BTreeSet<u64>,
+        /// Of those, the ones whose layout blurs the pane.
+        blurred: BTreeSet<u64>,
         mismatches: Vec<String>,
         /// Watching for the commit in which the marker goes.
         watching: bool,
@@ -291,8 +295,14 @@ post({ kind: 'connect' });
             "only {} of {EPOCHS} epochs checked",
             seen.checked.len()
         );
+        let blurred = seen.blurred.len();
+        assert!(
+            blurred >= 10 && seen.checked.len() - blurred >= 10,
+            "{blurred} of {} checked epochs blurred",
+            seen.checked.len()
+        );
         println!(
-            "every layout is placed in the commit that shows its marker: ok ({} epochs checked)",
+            "every layout is placed in the commit that shows its marker: ok ({} epochs checked, {blurred} blurred)",
             seen.checked.len()
         );
     }
@@ -342,6 +352,7 @@ post({ kind: 'connect' });
         {
             let mut seen = seen.borrow_mut();
             seen.checked.clear();
+            seen.blurred.clear();
             let page = webview.layer().expect("the page's layer");
             let format = doors.format.get().expect("the attach door's marker");
             seen.page_before =
@@ -404,6 +415,7 @@ post({ kind: 'connect' });
             {
                 let mut seen = seen.borrow_mut();
                 seen.checked.clear();
+                seen.blurred.clear();
                 let page = webview.layer().expect("the page's layer");
                 let format = doors.format.get().expect("the attach door's marker");
                 seen.page_before =
@@ -478,6 +490,7 @@ post({ kind: 'connect' });
                         height: 100.0,
                     },
                     clip: None,
+                    blur: 0.0,
                 })
                 .collect(),
         };
@@ -620,9 +633,15 @@ post({ kind: 'connect' });
             return;
         }
         let epoch = k as u64;
-        let Some(&hole_x) = doors.sent.borrow().get(&epoch) else {
+        let Some(placed) = doors
+            .sent
+            .borrow()
+            .get(&epoch)
+            .map(|layout| layout.shown[0].clone())
+        else {
             return;
         };
+        let hole_x = placed.rect.x;
         let [pane] = &shown[..] else {
             return;
         };
@@ -640,6 +659,16 @@ post({ kind: 'connect' });
             seen.mismatches.push(format!(
                 "epoch {epoch}: the pane at {:?}, the hole at {expected:?}",
                 pane.frame()
+            ));
+        }
+        let blur: Vec<f64> = placed.blurred().into_iter().collect();
+        if !blur.is_empty() {
+            seen.blurred.insert(epoch);
+        }
+        if blurs(pane) != blur {
+            seen.mismatches.push(format!(
+                "epoch {epoch}: the pane blurred by {:?}, the layout by {blur:?}",
+                blurs(pane)
             ));
         }
     }
