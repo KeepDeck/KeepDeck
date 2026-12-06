@@ -138,6 +138,17 @@ for count, cols in ((8, 2), (6, 3)):
     s.r(cols, 8)
     s.write()
 
+# --- A left shift on the alternate screen after a narrowing ---------------------
+# xterm keeps an alternate line past a narrowing; DCH and SL move what it kept
+# into the columns ours cut to blanks (`reflow`).
+s = Stream("alt-dch-after-narrow", 12, 3, "The alternate screen narrowed under a full row, then DCH 2 at its start")
+s.bq(f"{CSI}?1049h" + "abcdefghijkl").r(4, 3).q()
+s.b(f"{CSI}1;1H{CSI}2P")
+s.write()
+s = Stream("alt-decaln-narrow-sl", 12, 3, "DECALN on the alternate screen made narrow, SL 2, then widened")
+s.b(f"{CSI}?1049h").r(4, 3).bq(f"{ESC}#8{CSI}1;1H{CSI}2 @").r(6, 3)
+s.write()
+
 # --- Wide characters and clusters ---------------------------------------------------
 s = Stream("clusters", 24, 12, "Wide characters and clusters at the edges; VS16, ZWJ, modifiers, flags, keycaps; marks after CR, SGR and a step boundary; DECAWM off over a wide tail")
 s.b("x" * 23 + "漢" + "\r\n").q()
