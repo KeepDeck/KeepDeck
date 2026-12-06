@@ -2,7 +2,8 @@
 // generators' runtime reads here: they live in a declaration file esbuild
 // cannot read (`common/Types.d.ts:66-69, 93-98, 291-315, 349-361,
 // 416-434`). `vitest.vt.config.ts` resolves `common/Types` to this file; the
-// type check reads xterm's declarations themselves.
+// type check reads xterm's declarations themselves, and `typesCheck.ts` holds
+// these values to them.
 
 export enum ScrollSource {
   TERMINAL,
