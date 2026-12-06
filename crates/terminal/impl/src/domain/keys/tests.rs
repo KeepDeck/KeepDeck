@@ -21,17 +21,23 @@ fn enter(mods: Mods) -> KeyPress {
 
 #[test]
 fn keys_match_today_keepdeck() {
-    let rows = keys_rows::rows(include_str!(
-        "../../../../../keepdeck-vt/tests/conformance/keys.json"
-    ));
+    let json = include_str!("../../../../../keepdeck-vt/tests/conformance/keys.json");
+    let rows = keys_rows::rows(json, "today");
+    let xterm = keys_rows::rows(json, "xterm");
     assert!(rows.len() > 2_500, "the table was read");
-    for (place, press, cursor_keys_app, xterm, today) in rows {
+    for (row, xterm) in rows.into_iter().zip(xterm) {
+        let keys_rows::KeyRow {
+            place,
+            press,
+            decckm,
+            sends: today,
+        } = row;
         assert_eq!(
-            key_bytes(&press, modes(cursor_keys_app)),
+            key_bytes(&press, modes(decckm)),
             today,
             "{place}: {press:?}"
         );
-        if today != xterm {
+        if today != xterm.sends {
             assert_eq!(
                 press,
                 enter(Mods {

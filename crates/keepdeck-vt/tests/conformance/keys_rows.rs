@@ -7,12 +7,21 @@
 use keepdeck_vt::{CharKey, Key, KeyPress, Mods};
 use serde_json::Value;
 
-/// One row of `keys.json`: its place (layout, key and modifiers), the press,
-/// whether DECCKM is on, and what xterm and today's KeepDeck send.
-pub type KeyRow = (String, KeyPress, bool, Option<Vec<u8>>, Option<Vec<u8>>);
+/// One row of `keys.json`, with what one of its columns sends.
+pub struct KeyRow {
+    /// Where the row stands, for a failure's message: the layout, the key
+    /// and the modifiers.
+    pub place: String,
+    pub press: KeyPress,
+    /// DECCKM.
+    pub decckm: bool,
+    /// What the column read sends.
+    pub sends: Option<Vec<u8>>,
+}
 
-/// The rows of `keys.json`.
-pub fn rows(json: &str) -> Vec<KeyRow> {
+/// The rows of `keys.json`, each with what `column` sends: `xterm`, or
+/// `today` (today's KeepDeck, the terminal's column).
+pub fn rows(json: &str, column: &str) -> Vec<KeyRow> {
     fixture_rows(json)
         .iter()
         .map(|row| {
@@ -26,14 +35,12 @@ pub fn rows(json: &str) -> Vec<KeyRow> {
                 row["meta"],
                 row["decckm"],
             );
-            let press = press(&row["press"]);
-            (
+            KeyRow {
                 place,
-                press,
-                flag(&row["decckm"]),
-                bytes(&row["xterm"]),
-                bytes(&row["today"]),
-            )
+                press: press(&row["press"]),
+                decckm: flag(&row["decckm"]),
+                sends: bytes(&row[column]),
+            }
         })
         .collect()
 }
