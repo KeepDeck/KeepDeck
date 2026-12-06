@@ -333,8 +333,13 @@ impl Painter {
                 atlas: &mut self.atlas,
             },
         };
-        populate(frame, &pane.cell, &mut typesetter, &mut pane.drawn);
-        pane.rows.drew(frame, pane.cell, !pane.drawn.glyphs_missing);
+        populate(
+            frame,
+            &pane.cell,
+            &mut typesetter,
+            &mut pane.rows,
+            &mut pane.drawn,
+        );
 
         let Gpu { device, queue, .. } = &self.gpu;
         self.atlas.upload(queue);

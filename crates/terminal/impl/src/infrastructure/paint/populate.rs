@@ -8,7 +8,11 @@
 //!
 //! The instances one pane draws for one Frame, in drawing order: the rects
 //! under the text (cell backgrounds, block elements, decorations), the glyphs,
-//! the rects over the text (highlights, a bar cursor).
+//! the rects over the text (highlights, a bar cursor). Each row's rects under
+//! the text and glyphs are made from the row's own top — or kept from the
+//! last draw (`rows`) — and moved down to the row's place.
+
+use std::sync::Arc;
 
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, Style, SwashCache, Weight};
 
@@ -16,8 +20,9 @@ use super::atlas::{AtlasFull, GlyphAtlas};
 use super::block::{block_rects, mono_symbol_substitute};
 use super::instances::{GlyphInstance, RectInstance};
 use super::pane::CellLayout;
+use super::rows::{Made, RowCache, RowInstances};
 use super::text::{rasterize_glyph, TextShapeCache};
-use crate::domain::frame::{CellText, CursorShape, Frame, FrameCell, UnderlineStyle};
+use crate::domain::frame::{CellText, CursorShape, Frame, FrameCell, FrameRow, UnderlineStyle};
 use crate::domain::theme::Rgba;
 
 /// Where a single underline lies on the cell, as a fraction of its height.
@@ -36,8 +41,6 @@ pub(super) struct Drawn {
     /// How many of `rects` are drawn under the text.
     pub under: usize,
     pub glyphs: Vec<GlyphInstance>,
-    /// Some glyph found no room in the atlas, so `glyphs` lacks it.
-    pub glyphs_missing: bool,
 }
 
 /// What sets a cell's text as glyphs: the face's shaping, and what rasterises
@@ -54,58 +57,92 @@ pub(super) struct Raster<'a> {
     pub atlas: &'a mut GlyphAtlas,
 }
 
-/// Fill `drawn` with what `frame` shows, in cells laid out as `cell`.
+/// Fill `drawn` with what `frame` shows, in cells laid out as `cell`: the
+/// rows `rows` kept from the last draw that did not change, every other row
+/// made anew; `rows` keeps this Frame's for the next draw.
 pub(super) fn populate(
-    frame: &Frame,
+    frame: &Arc<Frame>,
     cell: &CellLayout,
     typesetter: &mut Typesetter<'_>,
+    rows: &mut RowCache,
     drawn: &mut Drawn,
 ) {
+    let made = Made {
+        cell: *cell,
+        background: frame.background,
+        atlas: typesetter.raster.atlas.generation(),
+    };
+    let rows = rows.rows(frame, made, typesetter, |row, typesetter, out| {
+        make_row(row, frame.background, cell, typesetter, out);
+    });
+    let (_, h) = cell.size_px();
     drawn.rects.clear();
     drawn.glyphs.clear();
-    drawn.glyphs_missing = false;
-    let (w, h) = cell.size_px();
-    for (row, frame_row) in frame.rows.iter().enumerate() {
-        let y = row as f32 * h;
-        for (col, frame_cell) in frame_row.cells.iter().enumerate() {
-            let x = col as f32 * w;
-            let fg = rgba(frame_cell.fg);
-            if frame_cell.bg != frame.background {
-                drawn.rects.push(RectInstance {
-                    pos: [x, y],
-                    size: [w, h],
-                    color: rgba(frame_cell.bg),
-                });
-            }
-            match &frame_cell.text {
-                CellText::Blank => {}
-                CellText::Char(ch) if block_rects(*ch, x, y, w, h, fg, &mut drawn.rects) => {}
-                text => {
-                    let pen = Pen {
-                        x,
-                        baseline: y + cell.baseline,
-                        font_size: cell.text.size,
-                        scale: cell.scale,
-                        weight: if frame_cell.style.bold {
-                            Weight::BOLD
-                        } else {
-                            Weight::NORMAL
-                        },
-                        style: if frame_cell.style.italic {
-                            Style::Italic
-                        } else {
-                            Style::Normal
-                        },
-                        color: fg,
-                    };
-                    typesetter.set(text, &pen, drawn);
-                }
-            }
-            decorations(frame_cell, [x, y], cell, &mut drawn.rects);
-        }
+    for (index, row) in rows.iter().enumerate() {
+        let down = index as f32 * h;
+        drawn
+            .rects
+            .extend(row.rects.iter().map(|rect| RectInstance {
+                pos: [rect.pos[0], rect.pos[1] + down],
+                ..*rect
+            }));
+        drawn
+            .glyphs
+            .extend(row.glyphs.iter().map(|glyph| GlyphInstance {
+                pos: [glyph.pos[0], glyph.pos[1] + down],
+                ..*glyph
+            }));
     }
     drawn.under = drawn.rects.len();
     over(frame, cell, &mut drawn.rects);
+}
+
+/// The rects under the text and the glyphs of `row`, from its top, into
+/// `out`: a cell of `background` draws no rect.
+fn make_row(
+    row: &FrameRow,
+    background: Rgba,
+    cell: &CellLayout,
+    typesetter: &mut Typesetter<'_>,
+    out: &mut RowInstances,
+) {
+    let (w, h) = cell.size_px();
+    for (col, frame_cell) in row.cells.iter().enumerate() {
+        let x = col as f32 * w;
+        let fg = rgba(frame_cell.fg);
+        if frame_cell.bg != background {
+            out.rects.push(RectInstance {
+                pos: [x, 0.0],
+                size: [w, h],
+                color: rgba(frame_cell.bg),
+            });
+        }
+        match &frame_cell.text {
+            CellText::Blank => {}
+            CellText::Char(ch) if block_rects(*ch, x, 0.0, w, h, fg, &mut out.rects) => {}
+            text => {
+                let pen = Pen {
+                    x,
+                    baseline: cell.baseline,
+                    font_size: cell.text.size,
+                    scale: cell.scale,
+                    weight: if frame_cell.style.bold {
+                        Weight::BOLD
+                    } else {
+                        Weight::NORMAL
+                    },
+                    style: if frame_cell.style.italic {
+                        Style::Italic
+                    } else {
+                        Style::Normal
+                    },
+                    color: fg,
+                };
+                typesetter.set(text, &pen, out);
+            }
+        }
+        decorations(frame_cell, [x, 0.0], cell, &mut out.rects);
+    }
 }
 
 /// A colour as the shaders and Core Graphics take it: straight alpha, each
@@ -130,7 +167,7 @@ impl Typesetter<'_> {
     /// The glyphs of a cell's text. A character goes through the face's own
     /// glyph when it has one, else it is shaped, which falls back to another
     /// face; a cluster is shaped.
-    fn set(&mut self, text: &CellText, pen: &Pen, out: &mut Drawn) {
+    fn set(&mut self, text: &CellText, pen: &Pen, out: &mut RowInstances) {
         match text {
             CellText::Blank => {}
             CellText::Char(ch) => {
@@ -148,7 +185,7 @@ impl Typesetter<'_> {
 
     /// `ch` through the face's cmap, without shaping; `false` when the face
     /// has no glyph for it.
-    fn char(&mut self, ch: char, pen: &Pen, out: &mut Drawn) -> bool {
+    fn char(&mut self, ch: char, pen: &Pen, out: &mut RowInstances) -> bool {
         let Some(glyph) = self
             .shapes
             .shape_char(self.raster.fonts, ch, pen.weight, pen.style)
@@ -167,7 +204,7 @@ impl Typesetter<'_> {
     }
 
     /// `text` shaped, its glyphs set from the pen on the baseline.
-    fn cluster(&mut self, text: &str, pen: &Pen, out: &mut Drawn) {
+    fn cluster(&mut self, text: &str, pen: &Pen, out: &mut RowInstances) {
         let shaped = self.shapes.shape(
             self.raster.fonts,
             text,
@@ -186,25 +223,29 @@ impl Typesetter<'_> {
 
 impl Raster<'_> {
     /// The glyph `key` with its pen at `x, y`, from the atlas — rasterised
-    /// into it on a miss. A glyph with no pixels draws nothing; one with no
-    /// room left in the atlas is missing, and `out` says so.
-    fn place(&mut self, key: CacheKey, x: i32, y: i32, color: [f32; 4], out: &mut Drawn) {
+    /// into it on a miss — and its key. A glyph with no pixels draws nothing;
+    /// one with no room left in the atlas is missing, and `out` is not
+    /// complete.
+    fn place(&mut self, key: CacheKey, x: i32, y: i32, color: [f32; 4], out: &mut RowInstances) {
         let Raster {
             fonts,
             swash,
             atlas,
         } = self;
         match atlas.get_or_insert(key, || rasterize_glyph(fonts, swash, key)) {
-            Ok(Some(placed)) => out.glyphs.push(GlyphInstance {
-                pos: [x as f32 + placed.offset_x, y as f32 - placed.offset_y],
-                size: [placed.width, placed.height],
-                uv_min: placed.uv_min,
-                uv_max: placed.uv_max,
-                color,
-                layer: placed.layer,
-            }),
+            Ok(Some(placed)) => {
+                out.glyphs.push(GlyphInstance {
+                    pos: [x as f32 + placed.offset_x, y as f32 - placed.offset_y],
+                    size: [placed.width, placed.height],
+                    uv_min: placed.uv_min,
+                    uv_max: placed.uv_max,
+                    color,
+                    layer: placed.layer,
+                });
+                out.keys.push(key);
+            }
             Ok(None) => {}
-            Err(AtlasFull) => out.glyphs_missing = true,
+            Err(AtlasFull) => out.complete = false,
         }
     }
 }

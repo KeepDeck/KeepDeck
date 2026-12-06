@@ -1,33 +1,137 @@
-//! What a pane drew last: the Frame, whether the draw left no glyph out, and
-//! the cell it was laid out in.
+//! The row cache: the instances of the rows a pane drew last, so that a row
+//! that did not change is drawn again from them instead of being made anew.
+//! A row's instances are made from its own top and moved to its place when
+//! the pane's are assembled, so a row draws the same at any index — a row
+//! that scrolled up is kept too.
+//!
+//! A row is drawn again from the cache when the Frame drawn last has its line
+//! with equal cells, that row left no glyph out, and every glyph it draws is
+//! still in the atlas — each then used on this tick, so the atlas keeps the
+//! glyphs a kept row draws as it keeps those drawn anew. The line only says
+//! which old row to compare: equal cells are what make a row the same, so a
+//! line number used again never draws wrong pixels. What else a row's
+//! instances depend on is the stamp they were made at — the cell, the Frame's
+//! background (a cell of it draws no rect) and the atlas's generation (a
+//! layer's pixels cleared moves it) — and a different stamp clears the cache.
 
 use std::sync::Arc;
 
-use super::pane::CellLayout;
-use crate::domain::frame::Frame;
+use cosmic_text::CacheKey;
+use keepdeck_vt::LineNo;
 
-/// What a pane drew last.
+use super::instances::{GlyphInstance, RectInstance};
+use super::pane::CellLayout;
+use super::populate::Typesetter;
+use crate::domain::frame::{Frame, FrameRow};
+use crate::domain::theme::Rgba;
+
+/// The instances of the rows a pane drew last, to draw again the rows that
+/// did not change.
 #[derive(Default)]
 pub(super) struct RowCache {
-    /// The cell the Frame drawn last was laid out in.
-    cell: Option<CellLayout>,
+    /// What every kept row was made at.
+    made: Option<Made>,
     /// The Frame the pane drew last, and whether that draw left no glyph out.
     frame: Option<Arc<Frame>>,
     whole: bool,
+    /// `frame`'s rows' instances, by index in `frame.rows`.
+    rows: Vec<RowInstances>,
+}
+
+/// What a row's instances depend on besides its cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Made {
+    pub cell: CellLayout,
+    pub background: Rgba,
+    /// The atlas's generation.
+    pub atlas: u64,
+}
+
+/// One row's instances, positioned from the row's own top (y = 0).
+#[derive(Default)]
+pub(super) struct RowInstances {
+    pub rects: Vec<RectInstance>,
+    pub glyphs: Vec<GlyphInstance>,
+    /// The glyphs the row draws, each once: used again on every reuse, so
+    /// the atlas keeps them.
+    pub keys: Vec<CacheKey>,
+    /// No glyph was left out: only a complete row is drawn again.
+    pub complete: bool,
+}
+
+impl RowInstances {
+    /// Empty and complete, its lists' room kept: ready to be made anew.
+    fn clear(&mut self) {
+        self.rects.clear();
+        self.glyphs.clear();
+        self.keys.clear();
+        self.complete = true;
+    }
 }
 
 impl RowCache {
-    /// The Frame drawn last, if that draw was whole and laid out in `cell`.
+    /// The Frame drawn last, if that draw was whole and made at `cell`.
     pub(super) fn shows(&self, cell: &CellLayout) -> Option<&Arc<Frame>> {
         self.frame
             .as_ref()
-            .filter(|_| self.whole && self.cell.as_ref() == Some(cell))
+            .filter(|_| self.whole && self.made.is_some_and(|made| made.cell == *cell))
     }
 
-    /// `frame` was drawn in `cell`, all of it if `whole`.
-    pub(super) fn drew(&mut self, frame: &Arc<Frame>, cell: CellLayout, whole: bool) {
-        self.cell = Some(cell);
+    /// `frame`'s rows, made at `made`, in order — and kept as the rows of the
+    /// Frame drawn last. Each is the row of its line drawn last if it can be
+    /// drawn again, its glyphs used on this tick; otherwise `make` makes it
+    /// anew from its top, into the lists of the old row of its line when
+    /// there is one.
+    pub(super) fn rows<'t>(
+        &mut self,
+        frame: &Arc<Frame>,
+        made: Made,
+        typesetter: &mut Typesetter<'t>,
+        make: impl Fn(&FrameRow, &mut Typesetter<'t>, &mut RowInstances),
+    ) -> &[RowInstances] {
+        if self.made != Some(made) {
+            self.made = Some(made);
+            self.frame = None;
+            self.rows.clear();
+        }
+        let old = self.frame.take();
+        let mut old_rows = std::mem::take(&mut self.rows);
+        let mut rows = Vec::with_capacity(frame.rows.len());
+        for row in &frame.rows {
+            let at = old.as_deref().and_then(|old| index_of(old, row.line));
+            let mut instances = at
+                .and_then(|at| old_rows.get_mut(at))
+                .map(std::mem::take)
+                .unwrap_or_default();
+            let unchanged = at
+                .zip(old.as_deref())
+                .is_some_and(|(at, old)| old.rows[at].cells == row.cells);
+            let kept =
+                unchanged && instances.complete && typesetter.raster.atlas.touch(&instances.keys);
+            if !kept {
+                instances.clear();
+                make(row, typesetter, &mut instances);
+                instances.keys.sort_unstable();
+                instances.keys.dedup();
+            }
+            rows.push(instances);
+        }
+        self.whole = rows.iter().all(|row| row.complete);
         self.frame = Some(Arc::clone(frame));
-        self.whole = whole;
+        self.rows = rows;
+        &self.rows
     }
 }
+
+/// Where `line` is among `old`'s rows, which are consecutive lines.
+fn index_of(old: &Frame, line: LineNo) -> Option<usize> {
+    let first = old.rows.first()?.line;
+    let at = usize::try_from(line.0.checked_sub(first.0)?).ok()?;
+    old.rows
+        .get(at)
+        .filter(|old_row| old_row.line == line)
+        .map(|_| at)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests;

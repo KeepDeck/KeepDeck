@@ -194,3 +194,50 @@ fn a_full_layer_sends_packing_to_the_next_and_past_the_last_the_atlas_is_full() 
         Ok(Some(PlacedGlyph { layer: 0, .. }))
     ));
 }
+
+#[test]
+fn clearing_a_layer_moves_the_generation_on() {
+    let gpu = Gpu::new(std::sync::Arc::new(|_| {})).expect("a Metal device");
+    let mut atlas = GlyphAtlas::new(&gpu.device);
+    assert!(matches!(
+        atlas.get_or_insert(filler(1), square),
+        Ok(Some(_))
+    ));
+    for _ in 0..MAX_UNUSED_TICKS {
+        atlas.end_tick();
+    }
+    assert_eq!(atlas.generation(), 0, "a tick that clears nothing");
+    atlas.end_tick();
+    assert_eq!(atlas.generation(), 1, "the emptied layer is cleared");
+
+    let mut glyphs = 2..;
+    while atlas
+        .get_or_insert(filler(glyphs.next().expect("a glyph")), whole_layer)
+        .is_ok()
+    {}
+    atlas.end_tick();
+    assert_eq!(atlas.generation(), 2, "the full atlas is compacted, once");
+    atlas.end_tick();
+    assert_eq!(atlas.generation(), 2, "nothing to clear");
+}
+
+#[test]
+fn touching_keeps_a_glyph_and_says_when_one_is_gone() {
+    let gpu = Gpu::new(std::sync::Arc::new(|_| {})).expect("a Metal device");
+    let mut atlas = GlyphAtlas::new(&gpu.device);
+    let (key, other) = (filler(1), filler(2));
+    assert!(matches!(atlas.get_or_insert(key, square), Ok(Some(_))));
+    for _ in 0..MAX_UNUSED_TICKS + 2 {
+        assert!(atlas.touch(&[key]), "in the atlas");
+        atlas.end_tick();
+    }
+    assert!(atlas.touch(&[key]), "touched every tick: kept");
+    assert!(
+        !atlas.touch(&[key, other]),
+        "one of them is not in the atlas"
+    );
+    for _ in 0..=MAX_UNUSED_TICKS {
+        atlas.end_tick();
+    }
+    assert!(!atlas.touch(&[key]), "untouched: forgotten");
+}

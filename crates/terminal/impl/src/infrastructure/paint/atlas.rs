@@ -1,9 +1,10 @@
 //! From ClaudeWrapper term_gpu atlas.rs at b44ab96d (Apache-2.0); changed: the
 //! texture binds as a 2D array on wgpu 31 whatever its layer count; the
-//! accessors and the eviction generation nothing reads yet are gone; its
-//! `end_frame` is `end_tick`, run at the end of each display tick that drew
-//! (the painter's `end_tick`), and ages entries as the shape cache does
-//! (`aging`).
+//! accessors nothing reads are gone; its `end_frame` is `end_tick`, run at the
+//! end of each display tick that drew (the painter's `end_tick`), and ages
+//! entries as the shape cache does (`aging`); its generation moves once per
+//! layer whose pixels are cleared, and the row cache reads it; a row the row
+//! cache keeps `touch`es its glyphs.
 //!
 //! Glyph atlas: an RGBA8 **texture array** + Shelf-Next-Fit packer per layer +
 //! frame-counter eviction.
@@ -38,7 +39,7 @@ use super::aging::{forget_unused, Kept, Tick};
 const ATLAS_SIZE: u32 = 1024;
 const GLYPH_PAD: u32 = 1;
 /// Ticks that drew without a glyph before it is evicted.
-const MAX_UNUSED_TICKS: u32 = 10;
+pub(super) const MAX_UNUSED_TICKS: u32 = 10;
 /// Layers in the texture array. Four 1024² RGBA8 layers = 16 MiB; with
 /// whole-layer reclaim this is far more than a terminal needs at steady state,
 /// so the wholesale-compaction fallback effectively never fires.
@@ -173,6 +174,11 @@ pub(super) struct GlyphAtlas {
     tick: Tick,
     /// Set when a glyph could not pack into ANY layer this tick.
     out_of_space: bool,
+    /// One more for each layer whose pixels were cleared: an instance made
+    /// before may point at pixels that are gone. A forgotten entry's region
+    /// is never packed again until its layer is cleared, so this is all that
+    /// makes an instance's place stale.
+    generation: u64,
 }
 
 impl GlyphAtlas {
@@ -211,6 +217,7 @@ impl GlyphAtlas {
             view,
             tick: Tick::default(),
             out_of_space: false,
+            generation: 0,
         }
     }
 
@@ -246,6 +253,24 @@ impl GlyphAtlas {
         Ok(Some(placed))
     }
 
+    /// Each of `keys` used on this tick, as a hit of [`Self::get_or_insert`]
+    /// is; false if one is not in the atlas (those before it stay used).
+    pub(super) fn touch(&mut self, keys: &[CacheKey]) -> bool {
+        let tick = self.tick;
+        keys.iter().all(|key| match self.entries.get_mut(key) {
+            Some(kept) => {
+                kept.used(tick);
+                true
+            }
+            None => false,
+        })
+    }
+
+    /// How many times a layer's pixels were cleared.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Advance the tick counter, then evict stale entries and reclaim empty
     /// layers — or, if the atlas filled this tick, compact wholesale.
     pub(super) fn end_tick(&mut self) {
@@ -262,6 +287,7 @@ impl GlyphAtlas {
             self.entries.clear();
             self.current_layer = 0;
             self.out_of_space = false;
+            self.generation += 1;
             return;
         }
 
@@ -282,6 +308,7 @@ impl GlyphAtlas {
                 let base = layer * layer_bytes();
                 self.cpu_data[base..base + layer_bytes()].fill(0);
                 self.layer_dirty[layer] = true;
+                self.generation += 1;
             }
         }
         // Start next tick's packing from layer 0 so partially-filled / freshly
