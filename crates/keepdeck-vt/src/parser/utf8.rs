@@ -50,6 +50,11 @@ impl Utf8 {
         }
     }
 
+    /// Whether no sequence is open: the next byte starts afresh.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.owed == 0
+    }
+
     fn open(&mut self, bits: u8, len: u8) -> Option<char> {
         self.code = u32::from(bits);
         self.len = len;

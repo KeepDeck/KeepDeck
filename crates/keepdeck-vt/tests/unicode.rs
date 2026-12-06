@@ -190,6 +190,14 @@ fn prepended_mark_joins_the_next_character() {
     let em = screen(6, 2, 0, "\u{600}1".as_bytes());
     assert_eq!(cell(&em, 0, 0).joined(), ['1']);
     assert_eq!(cursor(&em), (0, 1));
+    // Through the ASCII run: only its first byte joins, also when the run
+    // comes in a later chunk.
+    let mut em = emulator(6, 2, 0);
+    feed(&mut em, "\u{600}".as_bytes());
+    feed(&mut em, b"12");
+    assert_eq!(cell(&em, 0, 0).joined(), ['1']);
+    assert_eq!(cell(&em, 0, 1).base(), '2');
+    assert_eq!(cursor(&em), (0, 2));
 }
 
 #[test]

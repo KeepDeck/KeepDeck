@@ -61,6 +61,7 @@ fn actions(bytes: &[u8]) -> Vec<String> {
     let _ = Parser::new().advance(bytes, |action| {
         seen.push(match action {
             Action::Print(chars) => chars.iter().collect(),
+            Action::PrintAscii(run) => run.iter().map(|&byte| char::from(byte)).collect(),
             Action::Csi { ident, .. } => format!("csi {ident:x}"),
             other => format!("{other:?}"),
         });

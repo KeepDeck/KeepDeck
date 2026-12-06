@@ -1,4 +1,6 @@
 use super::{Print, Screen};
+use crate::charset::Charset;
+use crate::parser::Params;
 use crate::pen::Pen;
 
 fn printed(screen: &mut Screen, text: &str) {
@@ -59,4 +61,100 @@ fn has_scrollback_is_main_with_a_limit() {
     assert!(Screen::main(4, 2, 1).has_scrollback());
     assert!(!Screen::main(4, 2, 0).has_scrollback());
     assert!(!Screen::alt(4, 2).has_scrollback());
+}
+
+/// A sequence of choices, the same on every run.
+struct Choices(u64);
+
+impl Choices {
+    /// A number below `n`.
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % n
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}
+
+/// A screen in a chosen state, and the join state its printing left.
+fn chosen_screen(choices: &mut Choices, pen: &Pen) -> (Screen, usize) {
+    let (cols, rows) = (2 + choices.below(9), 1 + choices.below(4));
+    let mut screen = Screen::main(cols, rows, choices.below(3));
+    let print = Print {
+        pen,
+        wraparound: choices.below(4) > 0,
+        insert: false,
+    };
+    let mut join = 0;
+    screen.begin_print(pen);
+    for _ in 0..choices.below(20) {
+        let piece = choices.pick(&["a", "漢", "\u{600}", "e\u{301}", " ", "\u{200b}", "👍🏽", "~"]);
+        for c in piece.chars() {
+            screen.print(c, &print, &mut join);
+        }
+    }
+    // The cursor moved elsewhere, as a CUP leaves it: onto a wide pair's
+    // spacer, into the pending-wrap column, anywhere.
+    if choices.below(2) == 0 {
+        screen.x = choices.below(cols + 1);
+        screen.y = choices.below(rows);
+        join = 0;
+    }
+    (screen, join)
+}
+
+#[test]
+fn print_ascii_equals_print_by_char() {
+    let mut choices = Choices(7);
+    let mut coloured = Pen::default();
+    let mut params = Params::new();
+    params.add_param(41);
+    coloured.sgr(&params);
+    let charsets = [
+        Charset::Us,
+        Charset::Us,
+        Charset::DecSpecial,
+        Charset::Swiss,
+    ];
+    for case in 0..4_000 {
+        let pen = if choices.below(2) == 0 {
+            Pen::default()
+        } else {
+            coloured.clone()
+        };
+        let state = choices.0;
+        let (mut by_run, mut run_join) = chosen_screen(&mut choices, &pen);
+        choices.0 = state;
+        let (mut by_char, mut char_join) = chosen_screen(&mut choices, &pen);
+        let print = Print {
+            pen: &pen,
+            wraparound: choices.below(4) > 0,
+            insert: choices.below(3) == 0,
+        };
+        let charset = choices.pick(&charsets);
+        let run: Vec<u8> = (0..choices.below(25))
+            .map(|_| choices.pick(b" a1`f}~#[Zz"))
+            .collect();
+
+        by_run.begin_print(&pen);
+        by_run.print_ascii(&run, charset, &print, &mut run_join);
+        by_char.begin_print(&pen);
+        for &byte in &run {
+            by_char.print(charset.map(char::from(byte)), &print, &mut char_join);
+        }
+
+        let what = format!(
+            "case {case}: {:?} under {charset:?}",
+            String::from_utf8_lossy(&run)
+        );
+        assert_eq!(by_run.ring.lines, by_char.ring.lines, "{what}");
+        assert_eq!((by_run.x, by_run.y), (by_char.x, by_char.y), "{what}");
+        assert_eq!(run_join, char_join, "{what}");
+        assert_eq!(by_run.evicted(), by_char.evicted(), "{what}");
+    }
 }

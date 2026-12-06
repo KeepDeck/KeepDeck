@@ -144,3 +144,8 @@ reports, and the encoders of what the user does:
 - The replies, the mouse, the paste, Option+click and the keys are checked
   byte for byte against tables xterm 5.5 itself generates
   (`tests/conformance/*.json`, written by `conformance/*.test.ts`).
+- Printable ASCII takes a fast path: in ground, with no UTF-8 sequence
+  open, the parser hands a run of bytes 0x20–0x7E over as one `PrintAscii`,
+  and the screen writes it a row's part at a time, as printing it byte by
+  byte would (a charset that maps, or DECAWM off, prints it byte by byte;
+  the run's first byte joins a cluster that ends in a prepended mark).

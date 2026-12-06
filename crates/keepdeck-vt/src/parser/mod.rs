@@ -5,7 +5,9 @@
 //!
 //! What xterm reads ahead in one go comes out as one action here too: a run of
 //! printable code points is one `Print`. A run also ends where a chunk of
-//! input ends, as xterm's does. The data of an OSC or a DCS is collected only
+//! input ends, as xterm's does. A run of printable ASCII bytes read while no
+//! UTF-8 sequence is open is one `PrintAscii` instead, its bytes neither
+//! decoded nor looked up one by one. The data of an OSC or a DCS is collected only
 //! for the sequences keepdeck-vt handles; any other is read and dropped.
 
 mod params;
@@ -44,6 +46,8 @@ pub(crate) enum Flow {
 pub(crate) enum Action<'a> {
     /// A run of printable code points.
     Print(&'a [char]),
+    /// A run of printable ASCII bytes, 0x20–0x7E.
+    PrintAscii(&'a [u8]),
     /// A C0 or C1 control, whether the screen handles it or not.
     Execute(char),
     /// A CSI sequence: `ident` is its prefix and intermediates, then its
@@ -71,6 +75,10 @@ pub(crate) struct Osc<'a> {
 pub(crate) struct Dcs<'a> {
     pub(crate) ident: u32,
     pub(crate) data: &'a str,
+}
+
+fn is_printable_ascii(byte: u8) -> bool {
+    (0x20..0x7F).contains(&byte)
 }
 
 /// `ident` of a CSI, ESC or DCS sequence with these intermediates (a prefix
@@ -119,10 +127,26 @@ impl Parser {
         bytes: &[u8],
         mut apply: impl FnMut(Action<'_>) -> Flow,
     ) -> usize {
-        for (at, &byte) in bytes.iter().enumerate() {
+        let mut at = 0;
+        while let Some(&byte) = bytes.get(at) {
+            // In ground, with no UTF-8 sequence open, printable ASCII is read
+            // as a run. A byte after a partial sequence goes through the
+            // decoder, which drops the sequence.
+            if self.state == table::GROUND && self.utf8.is_idle() && is_printable_ascii(byte) {
+                let len = bytes[at..]
+                    .iter()
+                    .position(|&byte| !is_printable_ascii(byte))
+                    .unwrap_or(bytes.len() - at);
+                self.end_runs(&mut apply);
+                // A print never stops the parser.
+                let _ = apply(Action::PrintAscii(&bytes[at..at + len]));
+                at += len;
+                continue;
+            }
+            at += 1;
             if let Some(c) = self.utf8.push(byte) {
                 if self.code_point(c, &mut apply) == Flow::Stop {
-                    return at + 1;
+                    return at;
                 }
             }
         }

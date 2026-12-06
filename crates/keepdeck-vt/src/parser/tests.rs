@@ -4,6 +4,7 @@ use super::{ident, Action, Flow, Parser, PAYLOAD_LIMIT};
 #[derive(Debug, PartialEq)]
 enum Seen {
     Print(String),
+    Ascii(String),
     Execute(char),
     Csi(u32, Vec<i32>, Vec<Vec<i32>>),
     Esc(u32),
@@ -18,6 +19,7 @@ fn parse_chunks(chunks: &[&[u8]]) -> Vec<Seen> {
         let _ = parser.advance(chunk, |action| {
             seen.push(match action {
                 Action::Print(chars) => Seen::Print(chars.iter().collect()),
+                Action::PrintAscii(run) => Seen::Ascii(String::from_utf8(run.to_vec()).unwrap()),
                 Action::Execute(c) => Seen::Execute(c),
                 Action::Csi { ident, params } => Seen::Csi(
                     ident,
@@ -44,6 +46,10 @@ fn print(text: &str) -> Seen {
     Seen::Print(text.to_string())
 }
 
+fn ascii(text: &str) -> Seen {
+    Seen::Ascii(text.to_string())
+}
+
 fn csi(ident: u32, params: &[i32]) -> Seen {
     Seen::Csi(ident, params.to_vec(), vec![Vec::new(); params.len()])
 }
@@ -51,8 +57,20 @@ fn csi(ident: u32, params: &[i32]) -> Seen {
 const ST: u32 = ident(b"", b'\\');
 
 #[test]
-fn prints_ascii_and_utf8_as_one_run() {
-    assert_eq!(parse("ab€😀".as_bytes()), [print("ab€😀")]);
+fn prints_ascii_as_a_byte_run_and_the_rest_as_code_points() {
+    assert_eq!(parse("ab€😀".as_bytes()), [ascii("ab"), print("€😀")]);
+    assert_eq!(parse("€ab".as_bytes()), [print("€"), ascii("ab")]);
+}
+
+#[test]
+fn ascii_after_partial_utf8_drops_the_partial() {
+    // The first ASCII byte after a cut sequence goes through the decoder,
+    // which drops the sequence; the run goes on from the next byte.
+    assert_eq!(parse(b"\xe2\x82abc"), [print("a"), ascii("bc")]);
+    assert_eq!(
+        parse_chunks(&[b"\xe2\x82", b"abc"]),
+        [print("a"), ascii("bc")]
+    );
 }
 
 #[test]
@@ -60,18 +78,18 @@ fn print_run_ends_at_a_control_and_at_chunk_end() {
     assert_eq!(
         parse_chunks(&[b"a\r\nb", b"c"]),
         [
-            print("a"),
+            ascii("a"),
             Seen::Execute('\r'),
             Seen::Execute('\n'),
-            print("b"),
-            print("c")
+            ascii("b"),
+            ascii("c")
         ]
     );
 }
 
 #[test]
 fn del_is_ignored_in_ground() {
-    assert_eq!(parse(b"a\x7fb"), [print("a"), print("b")]);
+    assert_eq!(parse(b"a\x7fb"), [ascii("a"), ascii("b")]);
 }
 
 #[test]
@@ -131,8 +149,8 @@ fn c0_inside_csi_executes() {
 
 #[test]
 fn non_ascii_in_a_sequence_errors_to_ground() {
-    assert_eq!(parse("\x1b[1é2m".as_bytes()), [print("2m")]);
-    assert_eq!(parse("\x1bé1".as_bytes()), [print("1")]);
+    assert_eq!(parse("\x1b[1é2m".as_bytes()), [ascii("2m")]);
+    assert_eq!(parse("\x1bé1".as_bytes()), [ascii("1")]);
 }
 
 #[test]
@@ -163,7 +181,7 @@ fn osc_ends_at_bel_st_and_8bit_st() {
     assert_eq!(parse(b"\x1b]0;t\x1b\\"), [osc(0, "t"), Seen::Esc(ST)]);
     assert_eq!(
         parse("\x1b]2;t\u{9c}x".as_bytes()),
-        [osc(2, "t"), print("x")]
+        [osc(2, "t"), ascii("x")]
     );
 }
 
@@ -177,7 +195,7 @@ fn osc_split_across_chunks_collects_once() {
 
 #[test]
 fn uncollected_osc_is_read_and_dropped() {
-    assert_eq!(parse(b"\x1b]999;x\x07a"), [Seen::Osc(None), print("a")]);
+    assert_eq!(parse(b"\x1b]999;x\x07a"), [Seen::Osc(None), ascii("a")]);
 }
 
 #[test]
@@ -187,7 +205,7 @@ fn osc_without_payload_applies_with_no_data() {
 
 #[test]
 fn osc_cancelled_is_not_applied() {
-    assert_eq!(parse(b"\x1b]0;t\x18a"), [Seen::Osc(None), print("a")]);
+    assert_eq!(parse(b"\x1b]0;t\x18a"), [Seen::Osc(None), ascii("a")]);
 }
 
 #[test]
@@ -207,14 +225,14 @@ fn osc_over_the_limit_is_dropped_whole() {
 fn dcs_body_is_eaten_and_st_returns_to_ground() {
     assert_eq!(
         parse(b"\x1bP1+qm\x1b\\x"),
-        [Seen::DcsEnd(None), Seen::Esc(ST), print("x")]
+        [Seen::DcsEnd(None), Seen::Esc(ST), ascii("x")]
     );
 }
 
 #[test]
 fn sos_pm_apc_bodies_are_eaten_and_st_returns_to_ground() {
     for bytes in [b"\x1bXab\x1b\\x", b"\x1b^ab\x1b\\x", b"\x1b_ab\x1b\\x"] {
-        assert_eq!(parse(bytes), [Seen::Esc(ST), print("x")], "{bytes:?}");
+        assert_eq!(parse(bytes), [Seen::Esc(ST), ascii("x")], "{bytes:?}");
     }
 }
 
@@ -222,14 +240,14 @@ fn sos_pm_apc_bodies_are_eaten_and_st_returns_to_ground() {
 fn string_states_recover_on_8bit_st() {
     assert_eq!(
         parse("\x1bPq#0\u{9c}x".as_bytes()),
-        [Seen::DcsEnd(None), print("x")]
+        [Seen::DcsEnd(None), ascii("x")]
     );
-    assert_eq!(parse("\x1b_ab\u{9c}x".as_bytes()), [print("x")]);
+    assert_eq!(parse("\x1b_ab\u{9c}x".as_bytes()), [ascii("x")]);
 }
 
 #[test]
 fn raw_8bit_st_is_not_a_terminator() {
-    assert_eq!(parse(b"\x1b_ab\x9cx\x1b\\y"), [Seen::Esc(ST), print("y")]);
+    assert_eq!(parse(b"\x1b_ab\x9cx\x1b\\y"), [Seen::Esc(ST), ascii("y")]);
 }
 
 const DECRQSS: u32 = ident(b"$", b'q');
@@ -251,7 +269,7 @@ fn decrqss_data_is_collected_to_its_st() {
 
 #[test]
 fn decrqss_cancelled_or_broken_off_is_not_applied() {
-    assert_eq!(parse(b"\x1bP$qm\x18x"), [Seen::DcsEnd(None), print("x")]);
+    assert_eq!(parse(b"\x1bP$qm\x18x"), [Seen::DcsEnd(None), ascii("x")]);
     // A C1 control leaves the string without its end; the next DCS starts
     // afresh.
     assert_eq!(

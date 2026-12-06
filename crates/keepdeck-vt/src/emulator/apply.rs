@@ -138,6 +138,7 @@ impl State {
         let open = self.modes.synchronized_output;
         match action {
             Action::Print(chars) => self.print(chars),
+            Action::PrintAscii(run) => self.print_ascii(run),
             Action::Execute(c) => {
                 self.execute(c);
                 self.join = 0;
@@ -191,6 +192,18 @@ impl State {
         for &c in chars {
             screen.print(charset.map(c), &print, &mut self.join);
         }
+    }
+
+    fn print_ascii(&mut self, run: &[u8]) {
+        let charset = self.charsets.active();
+        let print = Print {
+            pen: &self.pen,
+            wraparound: self.screen_modes.wraparound,
+            insert: self.screen_modes.insert,
+        };
+        let screen = self.buffers.active_mut();
+        screen.begin_print(&self.pen);
+        screen.print_ascii(run, charset, &print, &mut self.join);
     }
 
     fn execute(&mut self, c: char) {

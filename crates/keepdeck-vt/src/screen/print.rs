@@ -7,6 +7,7 @@
 //! when nothing may join it; the caller keeps it between prints.
 
 use super::Screen;
+use crate::charset::Charset;
 use crate::pen::Pen;
 use crate::{width, Cell, CellFlags};
 
@@ -70,6 +71,66 @@ impl Screen {
         let mut utf8 = [0; 4];
         let span = width::ink_width(c.encode_utf8(&mut utf8)).max(1);
         self.put(c, span, print, join);
+    }
+
+    /// Prints a run of printable ASCII bytes as `print` prints them one by
+    /// one under `charset`, a row's part at a time: each byte is a cluster of
+    /// one column. Under a charset that maps, or with DECAWM off, the run
+    /// goes byte by byte.
+    pub(crate) fn print_ascii(
+        &mut self,
+        run: &[u8],
+        charset: Charset,
+        print: &Print<'_>,
+        join: &mut usize,
+    ) {
+        let Some((&first, mut rest)) = run.split_first() else {
+            return;
+        };
+        if charset != Charset::Us || !print.wraparound {
+            for &byte in run {
+                self.print(charset.map(char::from(byte)), print, join);
+            }
+            return;
+        }
+        // Only a cluster whose last code point is not ASCII (a prepended
+        // mark) can take an ASCII byte: the first byte asks. ASCII after
+        // ASCII never joins.
+        if self.ascii_may_join(*join) {
+            self.print(char::from(first), print, join);
+        } else {
+            rest = run;
+        }
+        let cols = self.cols;
+        let blank = print.pen.blank();
+        while !rest.is_empty() {
+            if self.x >= cols {
+                self.wrap(print.pen);
+                self.x = 0;
+            }
+            let (x, y) = (self.x, self.y);
+            let (part, next) = rest.split_at(rest.len().min(cols - x));
+            let row = self.row_mut(y);
+            if print.insert {
+                row.insert_cells(x, part.len(), &blank);
+            }
+            row.cut_pairs(x, x + part.len(), &blank);
+            for (cell, &byte) in row.cells_mut()[x..].iter_mut().zip(part) {
+                *cell = print.pen.cell(char::from(byte));
+            }
+            self.x = x + part.len();
+            *join = 1;
+            rest = next;
+        }
+    }
+
+    /// Whether the cluster before the cursor may take an ASCII byte: it ends
+    /// in a code point that is not ASCII.
+    fn ascii_may_join(&self, join: usize) -> bool {
+        self.join_target(join).is_some_and(|(head, _)| {
+            let cell = &self.row(self.y).cells()[head];
+            cell.cluster().last().is_some_and(|c| !c.is_ascii())
+        })
     }
 
     /// The head of the cluster a code point may join, and the cluster's span:
