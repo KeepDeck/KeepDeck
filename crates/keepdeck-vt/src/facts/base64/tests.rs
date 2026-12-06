@@ -37,6 +37,7 @@ fn padding_only_at_the_end_of_a_whole_length() {
         "padding on a length not a multiple of 4"
     );
     assert_eq!(decode("a==="), None, "three = are not padding");
+    assert_eq!(decode("aGVs===="), None, "nor four");
 }
 
 #[test]
