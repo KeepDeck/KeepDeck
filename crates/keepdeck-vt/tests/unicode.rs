@@ -163,6 +163,20 @@ fn padding_wraps_with_its_cluster() {
 }
 
 #[test]
+fn regression_a_mark_after_a_resize_joins_only_a_cluster_of_the_join_state_s_span() {
+    // `ᄀᄀ가` takes four columns and leaves a join state of 4. The resize
+    // moves the cursor but keeps the join state: the cell four columns back
+    // is now `⏭`, two columns wide, and the mark must not join it as a
+    // cluster of four.
+    let mut em = emulator(2, 1, 0);
+    em.resize(9, 1);
+    feed(&mut em, "aｦ⏭\u{1100}\u{1100}\u{1161}".as_bytes());
+    em.resize(6, 7);
+    feed(&mut em, "\u{BC1}".as_bytes());
+    assert!(pairs_hold(&em));
+}
+
+#[test]
 fn narrowing_steps_the_cursor_back() {
     let em = screen(6, 2, 0, "❤\u{FE0F}\u{200D}x".as_bytes());
     assert!(!cell(&em, 0, 0).flags().wide_char());

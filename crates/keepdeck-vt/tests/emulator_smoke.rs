@@ -326,6 +326,27 @@ fn rep_of_huge_count_equals_printing_it() {
 }
 
 #[test]
+fn regression_rep_after_a_resize_counts_the_repeated_cluster_s_columns() {
+    // The resize puts the cursor on `ァ`'s second column and keeps its join
+    // state of two: REP repeats `a`, the cell two columns back, one column
+    // each, and a count past what changes anything lands as printing it.
+    for count in [9, 40] {
+        let mut repeated = screen(26, 2, 0, "aァ".as_bytes());
+        repeated.resize(3, 5);
+        feed(&mut repeated, format!("\x1b[{count}b").as_bytes());
+        let mut printed = screen(26, 2, 0, "aァ".as_bytes());
+        printed.resize(3, 5);
+        feed(&mut printed, "a".repeat(count).as_bytes());
+        assert_eq!(
+            crate::support::held_texts(&repeated),
+            crate::support::held_texts(&printed),
+            "count {count}"
+        );
+        assert_eq!(cursor(&repeated), cursor(&printed), "count {count}");
+    }
+}
+
+#[test]
 fn huge_rep_count_is_bounded() {
     let em = screen(80, 24, 1000, b"x\x1b[2147483647b");
     assert_eq!(row_text(&em, 0).len(), 80);

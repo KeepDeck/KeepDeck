@@ -126,7 +126,7 @@ impl Screen {
 
     /// Whether the cluster before the cursor may take an ASCII byte: it ends
     /// in a code point that is not ASCII.
-    fn ascii_may_join(&self, join: usize) -> bool {
+    fn ascii_may_join(&mut self, join: usize) -> bool {
         self.join_target(join).is_some_and(|(head, _)| {
             let cell = &self.row(self.y).cells()[head];
             cell.cluster().last().is_some_and(|c| !c.is_ascii())
@@ -136,10 +136,13 @@ impl Screen {
     /// The head of the cluster a code point may join, and the cluster's span:
     /// the cell before the cursor (the one before that when it is a wide
     /// cluster's spacer) after a span of 1 or 2, the cell `join` columns back
-    /// after a wider one. There is none at the line's start or on an empty
-    /// cell.
-    fn join_target(&self, join: usize) -> Option<(usize, usize)> {
-        let (x, cells) = (self.x, self.row(self.y).cells());
+    /// after a wider one — when a cluster of that span stands there: a resize
+    /// moves the cursor and keeps the join state. There is none at the
+    /// line's start or on an empty cell.
+    fn join_target(&mut self, join: usize) -> Option<(usize, usize)> {
+        let (x, cols) = (self.x, self.cols);
+        let (row, scratch) = self.cursor_row_and_scratch();
+        let cells = row.cells();
         let (head, span) = match join {
             0 => return None,
             1 | 2 => {
@@ -149,7 +152,15 @@ impl Screen {
                 }
                 (head, cells.get(head)?.width().max(1))
             }
-            _ => (x.checked_sub(join)?, join),
+            _ => {
+                let head = x.checked_sub(join)?;
+                scratch.clear();
+                scratch.extend(cells.get(head)?.cluster());
+                if width::ink_width(scratch).clamp(1, cols) != join {
+                    return None;
+                }
+                (head, join)
+            }
         };
         cells
             .get(head)
@@ -296,7 +307,13 @@ impl Screen {
         let Some(&first) = cluster.first() else {
             return;
         };
-        let per_row = (self.cols / (*join).max(1)).max(1);
+        // The columns one repeat takes: the cluster's own span, which the
+        // join state names only while the cursor stands right after it (a
+        // resize moves the cursor and keeps the join state).
+        self.scratch.clear();
+        self.scratch.extend(cluster);
+        let span = width::ink_width(&self.scratch).clamp(1, self.cols);
+        let per_row = self.cols / span;
         let enough = (self.ring.limit + self.rows() + 2).saturating_mul(per_row);
         let merges = width::joins(&mut self.scratch, cluster.iter().copied(), first);
         // Repeats that join each other fill one cluster up to its cap; past it
