@@ -44,6 +44,19 @@ fn scroll_above_a_status_line_marks_rows_below_the_region() {
 }
 
 #[test]
+fn a_line_feed_onto_a_continuation_row_marks_it() {
+    // `abcdef` wraps `ef` onto row 1. LF, VT and FF from row 0 end the
+    // wrap there (xterm's `lineFeed`; IND and NEL leave it): the row's
+    // cells stay, its flag changes, and its line is reported.
+    for bytes in [&b"\x1b[1;1H\n"[..], b"\x1b[1;1H\x0b", b"\x1b[1;1H\x0c"] {
+        let mut em = screen(4, 3, 10, b"abcdef");
+        assert!(em.view().row(1).wrapped());
+        assert_eq!(changed_by(&mut em, bytes), (false, vec![1]), "{bytes:?}");
+        assert!(!em.view().row(1).wrapped(), "{bytes:?}");
+    }
+}
+
+#[test]
 fn su_sd_il_dl_ri_mark_moved_rows() {
     for (bytes, expected) in [
         (&b"\x1b[S"[..], vec![0, 1, 2, 3]),
