@@ -648,25 +648,27 @@ fn displacement_fails_on_changed_content() {
 
 #[test]
 fn reflow_class_is_alt_only() {
-    // xterm shows again the cells a narrowing to two columns cut; the main
-    // buffer reflows on both sides, so a cell missing there has no class.
+    // Past the narrowest width the alternate buffer had, a blank of ours
+    // where xterm shows a cell is reflow; back on the main buffer, which
+    // reflows on both sides, it has no class.
     for alt in [true, false] {
-        let enter = if alt { "\x1b[?1049h" } else { "" };
+        let leave = if alt { "" } else { "\x1b[?1049l" };
         let stream = Stream {
             cols: 4,
             rows: 1,
             scrollback: 10,
             steps: vec![
-                Step::Bytes(format!("{enter}ab").into_bytes()),
+                Step::Bytes(b"\x1b[?1049h".to_vec()),
                 Step::Resize(2, 1),
                 Step::Resize(4, 1),
+                Step::Bytes(format!("{leave}ab").into_bytes()),
                 Step::Quiet,
             ],
         };
         let reference = Reference {
             widths: BTreeMap::new(),
             error: None,
-            points: vec![(3, shot(alt, vec![row(false, narrow("abcd"))], 1))],
+            points: vec![(4, shot(alt, vec![row(false, narrow("abcd"))], 1))],
         };
         let rows: Vec<Class> = run(&stream, &reference, palette())
             .divergences
