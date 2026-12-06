@@ -58,10 +58,15 @@ fn a_view_listed_twice_is_placed_where_it_is_listed_first() {
         shown: vec![at(10.0), other.clone(), at(90.0)],
         ghost: None,
     };
-    let places = layout.places();
-    assert_eq!(places.len(), 2, "one place per view");
-    assert_eq!(places[&ViewId(3)], &at(10.0));
-    assert_eq!(places[&ViewId(4)], &other);
+    assert_eq!(
+        layout.shows(Slot::Hole(ViewId(3))),
+        Some(Shown::Hole(&at(10.0)))
+    );
+    assert_eq!(
+        layout.shows(Slot::Hole(ViewId(4))),
+        Some(Shown::Hole(&other))
+    );
+    assert_eq!(layout.slots().len(), 2, "one hole per view");
 }
 
 #[test]
@@ -150,6 +155,11 @@ fn a_layout_s_slots_are_its_holes_and_its_ghost_s() {
             Slot::Ghost(ViewId(2))
         ])
     );
+    assert_eq!(
+        layout.shows(Slot::Ghost(ViewId(2))),
+        Some(Shown::Ghost(&ghost(2)))
+    );
+    assert_eq!(layout.shows(Slot::Ghost(ViewId(1))), None, "not dragged");
     layout.ghost = Some(ghost(3));
     let slots = layout.slots();
     assert!(
@@ -157,6 +167,7 @@ fn a_layout_s_slots_are_its_holes_and_its_ghost_s() {
         "a ghost need not be listed"
     );
     assert!(!slots.contains(&Slot::Hole(ViewId(3))), "nor is it a hole");
+    assert_eq!(layout.shows(Slot::Hole(ViewId(3))), None);
     layout.ghost = None;
     assert_eq!(
         layout.slots(),

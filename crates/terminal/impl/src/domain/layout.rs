@@ -2,7 +2,7 @@
 //! hole moves, resizes, shows or hides, or the dragged pane moves — one whole
 //! snapshot per epoch.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
@@ -87,23 +87,44 @@ impl Slot {
     }
 }
 
+/// How a layout shows a view in one of its slots.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shown<'a> {
+    /// In its hole, placed so.
+    Hole(&'a Placed),
+    /// As the ghost.
+    Ghost(&'a Ghost),
+}
+
 impl Layout {
-    /// Every slot the layout shows a view in: each listed view's hole, and
-    /// the ghost's — a view need not be listed to be dragged.
+    /// How the layout shows `slot`'s view there, if it does: a hole where
+    /// the view is listed first — a view listed twice is placed there — and
+    /// the ghost if the view is the ghost's.
+    pub fn shows(&self, slot: Slot) -> Option<Shown<'_>> {
+        match slot {
+            Slot::Hole(view) => self
+                .shown
+                .iter()
+                .find(|placed| placed.view == view)
+                .map(Shown::Hole),
+            Slot::Ghost(view) => self
+                .ghost
+                .as_ref()
+                .filter(|ghost| ghost.view == view)
+                .map(Shown::Ghost),
+        }
+    }
+
+    /// Every slot the layout [`shows`](Layout::shows) a view in: each listed
+    /// view's hole, and the ghost's — a view need not be listed to be
+    /// dragged.
     pub fn slots(&self) -> BTreeSet<Slot> {
         let holes = self.shown.iter().map(|placed| Slot::Hole(placed.view));
         let ghost = self.ghost.map(|ghost| Slot::Ghost(ghost.view));
-        holes.chain(ghost).collect()
-    }
-
-    /// Each listed view's place: a view listed twice is placed where it is
-    /// listed first.
-    pub fn places(&self) -> BTreeMap<ViewId, &Placed> {
-        let mut places = BTreeMap::new();
-        for placed in &self.shown {
-            places.entry(placed.view).or_insert(placed);
-        }
-        places
+        holes
+            .chain(ghost)
+            .filter(|&slot| self.shows(slot).is_some())
+            .collect()
     }
 }
 

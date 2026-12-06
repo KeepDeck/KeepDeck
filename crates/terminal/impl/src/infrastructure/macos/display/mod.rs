@@ -41,7 +41,7 @@ use self::render::Running;
 use self::supervisor::{occluded, Supervisor};
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
-use crate::domain::layout::{Layout, Slot, ViewId};
+use crate::domain::layout::{Layout, Shown, Slot, ViewId};
 use crate::domain::marker::{MarkerFormat, MARKER};
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
@@ -412,7 +412,6 @@ impl Stage {
     /// other slots the epochs list stay, hidden; every other pane goes.
     /// Panes made at another scale take this one.
     fn place(&mut self, layout: &Layout, placement: Placement) {
-        let places = layout.places();
         let kept = self.epochs.listed();
         let gone: Vec<Slot> = self
             .panes
@@ -432,15 +431,14 @@ impl Stage {
         }
         self.ensure_panes(placement.scale);
         for (slot, pane) in &mut self.panes {
-            match *slot {
-                Slot::Hole(view) => match places.get(&view) {
-                    Some(placed) => pane.place(rects(placed, placement), placed.blurred()),
-                    None => pane.hide(),
-                },
-                Slot::Ghost(view) => match layout.ghost.filter(|ghost| ghost.view == view) {
-                    Some(ghost) => pane.place_ghost(ghost_rect(&ghost, placement), ghost.opacity),
-                    None => pane.hide(),
-                },
+            match layout.shows(*slot) {
+                Some(Shown::Hole(placed)) => {
+                    pane.place(rects(placed, placement), placed.blurred());
+                }
+                Some(Shown::Ghost(ghost)) => {
+                    pane.place_ghost(ghost_rect(ghost, placement), ghost.opacity);
+                }
+                None => pane.hide(),
             }
         }
     }
