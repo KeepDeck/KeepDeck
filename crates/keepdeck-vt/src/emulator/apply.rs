@@ -171,7 +171,6 @@ impl State {
         for &c in chars {
             screen.print(charset.map(c), &print, &mut self.join);
         }
-        screen.end_print(&self.pen);
     }
 
     fn execute(&mut self, c: char) {

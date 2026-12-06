@@ -13,7 +13,6 @@ fn printed(screen: &mut Screen, text: &str) {
     for c in text.chars() {
         screen.print(c, &print, &mut join);
     }
-    screen.end_print(&pen);
 }
 
 #[test]

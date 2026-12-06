@@ -85,7 +85,10 @@ The parser and the screen were then rewritten to follow xterm.js 5.5.0:
   padded; one that widens or narrows moves the cursor; a default-ignorable
   standing alone takes no cell; a cluster holds at most 32 code points. Fixes
   to xterm's wide-character hygiene: inserting cells blanks a spacer left
-  without its head, a cut row blanks a wide head left without its spacer.
+  without its head, a cut row blanks a wide head left without its spacer,
+  and the blanking of the cell after a run of prints is dropped (every
+  cluster is placed with its pair kept whole, so it could only break a pair
+  whose head still stands).
 - The SGR pen carries the underline styles (4:0–4:5), the underline colour
   (58/59), overline, protection and the hyperlink (OSC 8). REP, DECSC/DECRC
   with the charsets, DECSTR, RIS, ED3, DECALN, DECSCA with DECSED/DECSEL,

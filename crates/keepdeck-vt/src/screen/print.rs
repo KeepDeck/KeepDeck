@@ -47,17 +47,6 @@ impl Screen {
         }
     }
 
-    /// After a run of prints: a spacer left at the cursor with no head
-    /// becomes a blank.
-    pub(crate) fn end_print(&mut self, pen: &Pen) {
-        let (x, y) = (self.x, self.y);
-        let cells = self.row(y).cells();
-        let orphan = x < self.cols && cells[x].is_spacer() && !(x > 0 && cells[x - 1].is_wide());
-        if orphan {
-            self.row_mut(y).cells_mut()[x] = pen.blank();
-        }
-    }
-
     /// Prints the code point `c`: it joins the last cluster when no cluster
     /// boundary falls before it, is dropped when it is a default-ignorable
     /// standing alone, and starts a new cluster otherwise.
@@ -272,7 +261,6 @@ impl Screen {
             self.count_rows(rest / per_row);
             print_all(self, rest % per_row, join);
         }
-        self.end_print(print.pen);
     }
 
     /// `rows` whole rows of repeats that change no cell: each is a scroll

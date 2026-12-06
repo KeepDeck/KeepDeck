@@ -64,6 +64,22 @@ fn dsr_cursor_position_reply() {
 }
 
 #[test]
+fn decrqm_ansi_modes_follow_xterm_s_table() {
+    // 2 (KAM) is permanently reset, 12 (SRM) permanently set, 4 is IRM, and
+    // a mode xterm does not know is 0.
+    let mut em = screen(
+        10,
+        2,
+        0,
+        b"\x1b[2$p\x1b[4$p\x1b[4h\x1b[4$p\x1b[12$p\x1b[99$p",
+    );
+    assert_eq!(
+        em.take_responses(),
+        b"\x1b[2;4$y\x1b[4;2$y\x1b[4;1$y\x1b[12;3$y\x1b[99;0$y"
+    );
+}
+
+#[test]
 fn osc_8_hyperlink_attaches_to_cells() {
     let em = screen(10, 2, 0, b"\x1b]8;;https://x.test\x07ab\x1b]8;;\x07c");
     assert_eq!(cell(&em, 0, 0).hyperlink(), Some("https://x.test"));

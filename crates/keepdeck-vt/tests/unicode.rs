@@ -65,6 +65,14 @@ fn vs16_at_right_edge_moves_cluster_to_next_line() {
 }
 
 #[test]
+fn vs16_filling_the_last_two_columns_stays_on_the_line() {
+    let em = screen(4, 3, 0, "ab❤\u{FE0F}".as_bytes());
+    assert_eq!(row_text(&em, 0), "ab❤\u{FE0F}");
+    assert!(cell(&em, 0, 2).flags().wide_char());
+    assert_eq!(cursor(&em), (0, 3), "a wrap pending on the last column");
+}
+
+#[test]
 fn vs16_at_right_edge_without_autowrap_is_dropped() {
     let em = screen(4, 3, 0, "\x1b[?7labc❤\u{FE0F}".as_bytes());
     assert_eq!(row_text(&em, 0), "abc❤");
@@ -208,6 +216,7 @@ fn join_state_resets_on_control_csi_esc_and_string_end() {
         "\x1b[?u",
         "\x1b7",
         "\x1bPq\x1b\\",
+        "\x1bPq\u{9c}",
         "\x1b]0;t\x07",
     ] {
         let em = screen(6, 3, 0, format!("e{between}\u{301}").as_bytes());
@@ -265,6 +274,15 @@ fn overwriting_wide_head_blanks_its_tail() {
 fn decawm_off_overwrite_of_tail_blanks_head() {
     let em = screen(4, 2, 0, "\x1b[?7lab漢x".as_bytes());
     assert_eq!(row_text(&em, 0), "ab x");
+    assert!(pairs_hold(&em));
+}
+
+#[test]
+fn a_run_starting_on_a_tail_blanks_the_pair_even_when_nothing_prints() {
+    // The wide character does not fit the last column and is dropped; the
+    // pair the cursor stood on is blanked before it.
+    let em = screen(4, 2, 0, "\x1b[?7lab漢\x1b[4G字".as_bytes());
+    assert_eq!(row_text(&em, 0), "ab");
     assert!(pairs_hold(&em));
 }
 

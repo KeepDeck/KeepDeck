@@ -3,7 +3,7 @@
 
 use keepdeck_vt::LineNo;
 
-use crate::support::{cursor, feed, held_texts, screen, screen_text};
+use crate::support::{cell, cursor, feed, held_texts, row_text, screen, screen_text};
 
 #[test]
 fn narrowing_keeps_the_cursor_row_and_cuts_its_line() {
@@ -92,4 +92,25 @@ fn alt_is_cut_not_reflowed() {
     assert_eq!(screen_text(&em), ["abcd", "z", ""]);
     em.resize(6, 3);
     assert_eq!(screen_text(&em), ["abcd", "z", ""]);
+}
+
+#[test]
+fn a_cut_blanks_a_wide_head_left_without_its_spacer() {
+    let mut em = screen(5, 2, 10, "\x1b[?1049habc漢".as_bytes());
+    em.resize(4, 2);
+    assert_eq!(row_text(&em, 0), "abc");
+    assert!(!cell(&em, 0, 3).flags().wide_char());
+}
+
+#[test]
+fn widening_leaves_the_cursor_s_line_wrapped() {
+    // `reflowLargerGetLinesToRemove` skips the lines holding the cursor
+    // (BufferReflow.ts:46); the program redraws them.
+    let mut em = screen(4, 3, 10, b"abcdef");
+    em.resize(8, 3);
+    assert_eq!(screen_text(&em), ["abcd", "ef", ""]);
+    assert_eq!(cursor(&em), (1, 2));
+    let mut em = screen(4, 3, 10, b"abcdef\r\nx");
+    em.resize(8, 3);
+    assert_eq!(screen_text(&em), ["abcdef", "x", ""]);
 }

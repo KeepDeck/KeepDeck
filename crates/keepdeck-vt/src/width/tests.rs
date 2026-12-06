@@ -27,6 +27,7 @@ fn keycap_with_and_without_vs16_is_two() {
     assert_eq!(width("1\u{FE0F}\u{20E3}"), 2);
     assert_eq!(width("1\u{20E3}"), 2);
     assert_eq!(width("1\u{FE0F}"), 1);
+    assert_eq!(width("a\u{FE0F}\u{20E3}"), 1);
 }
 
 #[test]
