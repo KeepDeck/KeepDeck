@@ -18,7 +18,6 @@ fn hole(rect: CssRect) -> Placed {
         view: ViewId(1),
         rect,
         clip: None,
-        blur: 0.0,
     }
 }
 
@@ -69,7 +68,6 @@ fn a_clip_crops_the_container_and_the_pane_stays_put() {
         view: ViewId(1),
         rect: css(0.0, 40.0, 640.0, 400.0),
         clip: Some(css(0.0, 50.0, 640.0, 300.0)),
-        blur: 0.0,
     };
     let rects = rects(&placed, Placement::new(TOP_LEFT, 2.0));
     assert_eq!(

@@ -22,9 +22,9 @@ fn l(epoch: u64) -> Layout {
                 height: 400.0,
             },
             clip: None,
-            blur: 0.0,
         }],
         ghost: None,
+        blur: 0.0,
     }
 }
 

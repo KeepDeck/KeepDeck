@@ -2,8 +2,8 @@
 //! directly below the webview, where the holes show, and one directly above
 //! it, where the dragged pane's ghost shows; on each, one container layer and
 //! one CAMetalLayer per pane. The main thread owns every layer here and
-//! changes only their properties — frames, visibility, a blur filter, an
-//! opacity; what a metal layer shows is drawn through its surface.
+//! changes only their properties — frames, visibility, the holes' blur
+//! filter, an opacity; what a metal layer shows is drawn through its surface.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -60,6 +60,8 @@ impl Fit {
 pub(super) struct Host {
     view: Retained<NSView>,
     canvas: Retained<CALayer>,
+    /// The radius of the canvas's blur filter, if it has one.
+    blur: Option<f64>,
 }
 
 define_class!(
@@ -78,9 +80,9 @@ define_class!(
     }
 );
 
-/// A pane's layers: the container clips, blurs a hole and fades the ghost;
-/// the metal layer is the hole, or the ghost, and shows the pane's drawables
-/// over its background.
+/// A pane's layers: the container clips and fades the ghost; the metal
+/// layer is the hole, or the ghost, and shows the pane's drawables over its
+/// background.
 pub(super) struct PaneLayers {
     container: Retained<CALayer>,
     pub metal: Retained<CAMetalLayer>,
@@ -88,13 +90,15 @@ pub(super) struct PaneLayers {
     background: Rgba,
     /// The metal layer's backing scale.
     scale: f64,
-    /// The radius of the container's blur filter, if it has one.
-    blur: Option<f64>,
 }
 
 impl Host {
     /// The view directly below `webview` in `parent`, where the holes show.
-    /// It says it uses Core Image filters, which the panes' blur is.
+    /// It says it uses Core Image filters, as AppKit asks of a view whose
+    /// layer tree has them (the holes' blur): without the flag AppKit may
+    /// render the tree out of process, where it draws no filter. On macOS 15
+    /// the blur showed, and cost the same, without it; the flag stays for
+    /// the contract, not for an effect seen.
     pub fn below(mtm: MainThreadMarker, webview: &NSView, parent: &NSView) -> Host {
         let view = NSView::initWithFrame(mtm.alloc(), parent.bounds());
         let host = host(view, webview, parent, NSWindowOrderingMode::Below);
@@ -163,7 +167,23 @@ impl Host {
             metal,
             background,
             scale,
-            blur: None,
+        }
+    }
+
+    /// Every pane on the canvas blurred by `radius`, or none: one Core Image
+    /// filter on the canvas, set only when the radius changes. One filter
+    /// over all the panes, not one per pane: under a modal over sixteen
+    /// panes drawn every refresh, a filter on each pane's container cost the
+    /// window server half a core more, as much with the panes still, since
+    /// it blurs each anew at every composite; the one on the canvas costs it
+    /// nothing measurable, and the GPU about 13 points of utilisation while
+    /// the panes change, none while they are still.
+    pub fn blur(&mut self, radius: Option<f64>) {
+        if radius != self.blur {
+            self.blur = radius;
+            let filters = radius.and_then(gaussian);
+            // SAFETY: an array of Core Image filters, as `filters` takes.
+            unsafe { self.canvas.setFilters(filters.as_deref()) };
         }
     }
 }
@@ -200,21 +220,18 @@ fn host(
     );
     root.addSublayer(&canvas);
     parent.addSubview_positioned_relativeTo(&view, order, Some(webview));
-    Host { view, canvas }
+    Host {
+        view,
+        canvas,
+        blur: None,
+    }
 }
 
 impl PaneLayers {
-    /// Shown at `rects`, blurred by `blur` — the filter set only when the
-    /// radius changes.
-    pub fn place(&mut self, rects: PaneRects, blur: Option<f64>) {
+    /// Shown at `rects`.
+    pub fn place(&self, rects: PaneRects) {
         self.container.setFrame(cg(rects.container));
         self.metal.setFrame(cg(rects.metal));
-        if blur != self.blur {
-            self.blur = blur;
-            let filters = blur.and_then(self::blur);
-            // SAFETY: an array of Core Image filters, as `filters` takes.
-            unsafe { self.container.setFilters(filters.as_deref()) };
-        }
         self.container.setHidden(false);
     }
 
@@ -290,8 +307,8 @@ pub(super) fn make_transparent(webview: &NSView) -> Transparency {
 /// the radius in points, the unit of CSS's `blur()`; Core Image blurs in
 /// linear light, a look the page's blur does not quite have. None only if
 /// Core Image has no such filter, which it has on every macOS the app runs
-/// on: the pane then stays sharp.
-fn blur(radius: f64) -> Option<Retained<NSArray>> {
+/// on: the panes then stay sharp.
+fn gaussian(radius: f64) -> Option<Retained<NSArray>> {
     // SAFETY: a filter by its name; nil if there is none.
     let filter = unsafe { CIFilter::filterWithName(ns_string!("CIGaussianBlur")) }?;
     // SAFETY: its inputs to their defaults, then its radius, a number, by

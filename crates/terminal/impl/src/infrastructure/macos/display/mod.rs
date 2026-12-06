@@ -237,11 +237,11 @@ impl Display {
         MARKER
     }
 
-    /// The page's layout: every listed view shown at its hole, blurred as it
-    /// says, and its ghost's view above the page, every other pane hidden —
-    /// in the commit that shows its epoch, which it waits for with every
-    /// newly shown pane's first frame drawn into its hidden layers; or now,
-    /// on arrival, or when that commit already happened.
+    /// The page's layout: every listed view shown at its hole, the holes
+    /// blurred as it says, and its ghost's view above the page, every other
+    /// pane hidden — in the commit that shows its epoch, which it waits for
+    /// with every newly shown pane's first frame drawn into its hidden
+    /// layers; or now, on arrival, or when that commit already happened.
     pub fn layout(&self, layout: Layout) {
         let mut stage = self.stage.borrow_mut();
         stage.follow_scale();
@@ -408,10 +408,10 @@ impl Stage {
     }
 
     /// `layout`, the epochs' placed one, on the stage by `placement`: every
-    /// slot it shows has its pane shown — a hole at its rects, blurred as it
-    /// says, the ghost at its rect, as opaque as it says; the panes of the
-    /// other slots the epochs list stay, hidden; every other pane goes.
-    /// Panes made at another scale take this one.
+    /// slot it shows has its pane shown — a hole at its rects, the ghost at
+    /// its rect, as opaque as it says — and the holes are blurred as it says;
+    /// the panes of the other slots the epochs list stay, hidden; every
+    /// other pane goes. Panes made at another scale take this one.
     fn place(&mut self, layout: &Layout, placement: Placement) {
         let kept = self.epochs.listed();
         let gone: Vec<Slot> = self
@@ -433,15 +433,14 @@ impl Stage {
         self.ensure_panes(placement.scale);
         for (slot, pane) in &mut self.panes {
             match layout.shows(*slot) {
-                Some(Shown::Hole(placed)) => {
-                    pane.place(rects(placed, placement), placed.blurred());
-                }
+                Some(Shown::Hole(placed)) => pane.place(rects(placed, placement)),
                 Some(Shown::Ghost(ghost)) => {
                     pane.place_ghost(ghost_rect(ghost, placement), ghost.opacity);
                 }
                 None => pane.hide(),
             }
         }
+        self.below.blur(layout.blurred());
     }
 
     /// A pane, hidden and made at `scale`, for every slot that shows a view

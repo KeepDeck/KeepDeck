@@ -99,7 +99,7 @@ function begin(format) {
     const ghost = Math.floor(epoch / 15) % 2 === 0
       ? { view: 1, rect: { x: 20 + 3 * step, y: 120 + 2 * step, width: 80, height: 50 }, opacity: 0.4 + 0.1 * (epoch % 6) }
       : null;
-    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null, blur }], ghost } });
+    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null }], ghost, blur } });
     if (epoch < EPOCHS) requestAnimationFrame(frame); else post({ kind: 'done' });
   };
   requestAnimationFrame(frame);
@@ -505,10 +505,10 @@ post({ kind: 'connect' });
                         height: 100.0,
                     },
                     clip: None,
-                    blur: 0.0,
                 })
                 .collect(),
             ghost: None,
+            blur: 0.0,
         };
         let display = doors.display.borrow();
         let display = display.as_ref().expect("a display");
@@ -723,14 +723,14 @@ post({ kind: 'connect' });
                 pane.frame()
             ));
         }
-        let blur: Vec<f64> = placed.blurred().into_iter().collect();
+        let blur: Vec<f64> = layout.blurred().into_iter().collect();
         if !blur.is_empty() {
             seen.blurred.insert(epoch);
         }
-        if blurs(pane) != blur {
+        if blurs(&canvas) != blur {
             seen.mismatches.push(format!(
-                "epoch {epoch}: the pane blurred by {:?}, the layout by {blur:?}",
-                blurs(pane)
+                "epoch {epoch}: the holes blurred by {:?}, the layout by {blur:?}",
+                blurs(&canvas)
             ));
         }
         let shows = |ghost: &CALayer| (ghost.frame(), ghost.opacity());

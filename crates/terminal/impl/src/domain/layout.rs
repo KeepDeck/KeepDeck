@@ -24,7 +24,7 @@ pub struct CssRect {
     pub height: f64,
 }
 
-/// One shown view: its hole, and how much the page blurs what lies over it.
+/// One shown view: its hole.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Placed {
     pub view: ViewId,
@@ -34,18 +34,6 @@ pub struct Placed {
     /// scroller's edge, a floating terminal surface — so no pane shows
     /// through another.
     pub clip: Option<CssRect>,
-    /// The radius, in CSS px, of the blur the page puts over the hole (a
-    /// dialog's or a peek's scrim, `backdrop-filter: blur()`); 0 is sharp. A
-    /// layout written without it reads 0.
-    #[serde(default)]
-    pub blur: f64,
-}
-
-impl Placed {
-    /// The blur over the hole, if any: only a radius above 0 blurs.
-    pub fn blurred(&self) -> Option<f64> {
-        (self.blur > 0.0).then_some(self.blur)
-    }
 }
 
 /// The pane being dragged, shown live above the page at `rect` (its content
@@ -68,6 +56,12 @@ pub struct Layout {
     /// nothing is dragged. A layout written without it has none, as serde
     /// reads a missing `Option`.
     pub ghost: Option<Ghost>,
+    /// The radius, in CSS px, of the blur the page puts over every hole — a
+    /// dialog's or a peek's scrim, `backdrop-filter: blur()` over the whole
+    /// page; 0 is sharp. One radius for the layout: every scrim the page has
+    /// covers all of it. A layout written without it reads 0.
+    #[serde(default)]
+    pub blur: f64,
 }
 
 /// Where a view shows: in its hole below the page, or as the ghost above it.
@@ -97,6 +91,11 @@ pub enum Shown<'a> {
 }
 
 impl Layout {
+    /// The blur over the holes, if any: only a radius above 0 blurs.
+    pub fn blurred(&self) -> Option<f64> {
+        (self.blur > 0.0).then_some(self.blur)
+    }
+
     /// How the layout shows `slot`'s view there, if it does: a hole where
     /// the view is listed first — a view listed twice is placed there — and
     /// the ghost if the view is the ghost's.

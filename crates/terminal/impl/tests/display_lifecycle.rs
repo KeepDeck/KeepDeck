@@ -328,10 +328,10 @@ mod checks {
         );
     }
 
-    /// A pane's blur is a Core Image filter on its container, one filter of
-    /// the layout's radius: on screen it softens the pane in points, as CSS's
-    /// `blur()` of that radius does the page, from the frame its layout is
-    /// placed in; and it goes with the first layout that does not blur.
+    /// The holes' blur is one Core Image filter, of the layout's radius, on
+    /// the canvas below the page: on screen it softens the pane in points, as
+    /// CSS's `blur()` of that radius does the page, from the frame its layout
+    /// is placed in; and it goes with the first layout that does not blur.
     fn a_blurred_pane_is_soft_on_screen_in_points_and_sharp_again_when_its_blur_goes(
         display: &Display,
         webview: &NSView,
@@ -349,10 +349,9 @@ mod checks {
                 };
             }
         }
-        let blurred = |epoch, blur| {
-            let mut layout = layout(epoch, &[B]);
-            layout.shown[0].blur = blur;
-            layout
+        let blurred = |epoch, blur| Layout {
+            blur,
+            ..layout(epoch, &[B])
         };
         // Five 8-point columns red from the hole's left at 30: the red edge
         // at 70. Six points past it, a blur of 4 points (σ) still shows a
@@ -375,13 +374,15 @@ mod checks {
         let [pane] = &shown[..] else {
             panic!("B shows: {} panes", shown.len());
         };
-        assert_eq!(blurs(pane), [4.0], "one blur, of the layout's radius");
+        let canvas = pane.superlayer().expect("the holes' canvas");
+        assert_eq!(blurs(&canvas), [4.0], "one blur, of the layout's radius");
+        assert!(blurs(pane).is_empty(), "none on the pane's own layers");
         shows("the pane soft past the red edge", &|red| {
             red > background + 25
         });
 
         display.layout(blurred(5, 0.0));
-        assert!(blurs(pane).is_empty(), "no filter left");
+        assert!(blurs(&canvas).is_empty(), "no filter left");
         shows("the pane sharp again", &|red| (red - background).abs() <= 6);
         display.close(B);
         println!(
@@ -696,10 +697,10 @@ mod checks {
                         height: 100.0,
                     },
                     clip: None,
-                    blur: 0.0,
                 })
                 .collect(),
             ghost: None,
+            blur: 0.0,
         }
     }
 
