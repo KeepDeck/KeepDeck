@@ -188,9 +188,9 @@ Two campaigns go further than `cargo test`, and run by hand:
   classes have nothing to excuse, and the controls check wide characters,
   wrapping, reflow and pair hygiene on their own.
 
-The last run (December 2026) fuzzed 600 000 streams once and 200 000
-twice (30 minutes), each property at 20 000 cases, and compared 5415
-points per reference:
+The last run (December 2026) fuzzed 200 000 streams (6 minutes), each
+property at 20 000 cases (the reflow property at 100 000), and compared
+5415 points per reference:
 
 | Divergences | `today` | `unicode11` |
 |---|---|---|
