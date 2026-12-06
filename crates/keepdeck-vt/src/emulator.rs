@@ -53,6 +53,9 @@ struct State {
     /// LNM: survives RIS and DECSTR, as xterm's option does.
     new_line_mode: bool,
     cursor: Cursor,
+    /// Whether the terminal has the focus, as the caller last said; RIS
+    /// keeps it.
+    focused: bool,
     /// The span of the last printed cluster, or 0 when nothing may join it
     /// (xterm's `precedingJoinState`).
     join: usize,
@@ -93,6 +96,7 @@ impl VtEmulator {
                     blink: setup.cursor_blink,
                     hidden: false,
                 },
+                focused: false,
                 join: 0,
                 responses: Vec::new(),
                 facts: Vec::new(),
@@ -168,12 +172,16 @@ impl VtEmulator {
         }
     }
 
-    /// Reports a focus change to the program when it asked for focus reports
-    /// (`?1004`).
-    pub fn emit_focus(&mut self, focused: bool) {
-        if self.state.modes.focus_reporting {
-            let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
-            self.state.responses.extend_from_slice(report);
+    /// The terminal gained or lost the focus. A change is reported to a
+    /// program that asked for focus reports (`?1004`), as xterm's textarea
+    /// focus and blur do.
+    pub fn set_focused(&mut self, focused: bool) {
+        let state = &mut self.state;
+        if state.focused != focused {
+            state.focused = focused;
+            if state.modes.focus_reporting {
+                state.report_focus();
+            }
         }
     }
 }

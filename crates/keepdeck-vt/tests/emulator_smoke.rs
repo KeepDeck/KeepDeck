@@ -4,7 +4,7 @@
 
 use keepdeck_vt::{CursorShape, TermColor, UnderlineStyle};
 
-use crate::support::{cell, cursor, emulator, feed, row_text, screen, screen_text, wrapped};
+use crate::support::{cell, cursor, feed, row_text, screen, screen_text, wrapped};
 
 #[test]
 fn prints_text_into_grid() {
@@ -79,17 +79,6 @@ fn autowrap_marks_the_continuing_row_wrapped() {
 fn hard_break_does_not_set_wrapline() {
     let em = screen(4, 3, 0, b"abcd\r\nef");
     assert!(!wrapped(&em, 1));
-}
-
-#[test]
-fn focus_reporting_emits_on_demand() {
-    let mut em = emulator(4, 2, 0);
-    em.emit_focus(true);
-    assert!(em.take_responses().is_empty(), "nothing before ?1004");
-    feed(&mut em, b"\x1b[?1004h");
-    em.emit_focus(true);
-    em.emit_focus(false);
-    assert_eq!(em.take_responses(), b"\x1b[I\x1b[O");
 }
 
 #[test]

@@ -121,3 +121,8 @@ reports, and the encoders of what the user does:
   requests (OSC 52, decoded as forgiving base64, a query never answered)
   are `Fact`s the caller takes with `take_facts`, replacing the old title
   and working-directory getters and the per-cell prompt marker.
+- `emit_focus` is replaced by `set_focused`: the emulator keeps the focus
+  (unfocused at first, kept by RIS) and reports a change while `?1004` is
+  on; each `?1004h` reports the focus as it stands, as the browser terminal
+  does. `tests/mouse_protocol.rs` became `tests/modes.rs`, with every mode
+  the caller reads.

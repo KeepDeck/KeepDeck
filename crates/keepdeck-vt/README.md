@@ -14,8 +14,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   the rows (scrollback first, then the screen) with the first one's line
   number, the cursor and the colours; `modes` to encode input and draw by
   (mouse protocol, bracketed paste, application cursor keys, focus reporting,
-  synchronized output, the alternate screen); `take_responses` to write back
-  to the program; `take_facts` for what the program reported about itself
+  synchronized output, the alternate screen); `set_focused` when the
+  terminal gains or loses the focus; `take_responses` to write back to the
+  program; `take_facts` for what the program reported about itself
   (title, icon name, working directory, prompt marks, clipboard requests);
   `take_changes` for the lines that changed since the last take.
 - `Cell`, `Row`, `CellFlags`, `UnderlineStyle`, `TermColor` — what a cell

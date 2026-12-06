@@ -421,7 +421,14 @@ impl State {
                     _ => MouseEncoding::SgrPixels,
                 };
             }
-            1004 => self.modes.focus_reporting = on,
+            1004 => {
+                self.modes.focus_reporting = on;
+                // Each `?1004h` reports the focus as it stands (xterm's
+                // `_reportFocus`).
+                if on {
+                    self.report_focus();
+                }
+            }
             1048 if on => self.save_cursor(),
             1048 => self.restore_cursor(),
             1049 | 47 | 1047 if on => {
@@ -441,6 +448,12 @@ impl State {
             2026 => self.modes.synchronized_output = on,
             _ => {}
         }
+    }
+
+    /// `ESC [ I` when the terminal has the focus, `ESC [ O` when not.
+    pub(super) fn report_focus(&mut self) {
+        let report: &[u8] = if self.focused { b"\x1b[I" } else { b"\x1b[O" };
+        self.responses.extend_from_slice(report);
     }
 
     /// Enters or leaves the alternate screen; a switch changes every line.
@@ -596,7 +609,7 @@ impl State {
     }
 
     /// RIS (`fullReset`): the pen, both buffers, the charsets, the modes and
-    /// the mouse. LNM, the cursor's look and the colours stay.
+    /// the mouse. LNM, the cursor's look, the colours and the focus stay.
     fn full_reset(&mut self) {
         self.pen = Pen::default();
         self.buffers.reset();
