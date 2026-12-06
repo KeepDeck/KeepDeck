@@ -84,6 +84,9 @@ mod checks {
         a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
             &display, &webview, &facts,
         );
+        a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
+            &display, &webview, &facts,
+        );
         let last = a_hundred_and_fifty_shows_free_every_layer(&display, &webview, &window);
         assert!(
             facts
@@ -195,6 +198,40 @@ mod checks {
             "placed {waited:?} after its arrival"
         );
         println!("a new page life waits for its marker and wakes the idle loop to give up: ok");
+    }
+
+    /// A view listed by a layout that waits for its commit, whose first
+    /// Frame comes before that commit, has its pane drawn then, hidden — not
+    /// in the commit that shows it.
+    fn a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
+        display: &Display,
+        webview: &NSView,
+        facts: &Receiver<(Instant, Fact)>,
+    ) {
+        const X: ViewId = ViewId(5);
+        let _ = display.connect();
+        pump_until(
+            "the page before's panes go",
+            Duration::from_millis(100),
+            || visible(webview).is_empty(),
+        );
+        display.layout(layout(1, &[X]));
+        assert!(containers(webview).is_empty(), "no Frame for X: no pane");
+        display.submit(X, screen(80, 24, 'x'));
+        assert_eq!(
+            containers(webview).len(),
+            1,
+            "X's first frame is drawn as its Frame comes"
+        );
+        assert!(visible(webview).is_empty(), "hidden until its commit");
+        pump_until("the wait ends", Duration::from_secs(1), || {
+            facts
+                .try_iter()
+                .any(|(_, fact)| matches!(fact, Fact::Sync(CommitSync::OnArrival)))
+        });
+        assert_eq!(visible(webview).len(), 1, "X shows");
+        display.close(X);
+        println!("a frame that comes while its layout waits is drawn before the layout shows: ok");
     }
 
     /// Each cycle shows V (its first frame drawn on the main thread), has the

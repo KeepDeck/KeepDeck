@@ -215,14 +215,12 @@ impl Display {
         stage.take_flags();
         let placement = stage.placement_now();
         stage.handle(Event::Arrive { layout, placement });
-        for view in stage.epochs.listed() {
-            stage.prepare_hidden(view);
-        }
     }
 
-    /// Show `frame` in `view`: it becomes the view's latest, the render
-    /// thread draws it on its next tick, and a view the placed layout lists
-    /// shows now if it had no Frame yet.
+    /// Show `frame` in `view`: it becomes the view's latest, and the render
+    /// thread draws it on its next tick. A view that had no Frame yet gets
+    /// its pane now if a layout lists it — shown now if it is the one on the
+    /// stage, drawn hidden for one that waits for its commit.
     pub fn submit(&self, view: ViewId, frame: Frame) {
         let mut stage = self.stage.borrow_mut();
         stage.take_flags();
@@ -232,9 +230,13 @@ impl Display {
         }
         lock(&stage.shared.latest).insert(view, frame);
         if !stage.panes.contains_key(&view) {
-            if let Some((layout, placement)) = stage.epochs.placed().cloned() {
-                if layout.shown.iter().any(|placed| placed.view == view) {
+            match stage.epochs.placed().cloned() {
+                Some((layout, placement)) if layout.places().contains_key(&view) => {
                     stage.place(&layout, placement);
+                }
+                _ => {
+                    let scale = stage.scale;
+                    stage.ensure_panes(scale);
                 }
             }
         }
@@ -306,6 +308,8 @@ impl Stage {
         for effect in effects {
             self.carry_out(effect);
         }
+        let scale = self.scale;
+        self.ensure_panes(scale);
         self.deadline.owe(epochs::work(&self.epochs));
     }
 
@@ -357,15 +361,14 @@ impl Stage {
     }
 
     /// The panes become exactly `layout`'s, placed by `placement`: an
-    /// unlisted pane goes, a listed view with a Frame and no pane gets one,
-    /// and every listed pane takes its rects and shows. Panes made at
-    /// another scale take this one.
+    /// unlisted pane goes, and every listed view has its pane at its rects,
+    /// shown. Panes made at another scale take this one.
     fn place(&mut self, layout: &Layout, placement: Placement) {
-        let listed = layout.places();
+        let places = layout.places();
         let gone: Vec<ViewId> = self
             .panes
             .keys()
-            .filter(|view| !listed.contains_key(view))
+            .filter(|view| !places.contains_key(view))
             .copied()
             .collect();
         for view in gone {
@@ -378,23 +381,27 @@ impl Stage {
         if rescaled {
             let _ = self.input.send(Input::Rescale(placement.scale as f32));
         }
-        for (&view, placed) in &listed {
-            self.prepare_hidden(view);
+        self.ensure_panes(placement.scale);
+        for (view, placed) in places {
             if let Some(pane) = self.panes.get(&view) {
                 pane.place(rects(placed, placement));
             }
         }
     }
 
-    /// A pane for `view`, hidden, if it has none and has a Frame.
-    fn prepare_hidden(&mut self, view: ViewId) {
-        if self.panes.contains_key(&view) {
-            return;
-        }
-        let frame = lock(&self.shared.latest).get(&view).cloned();
-        if let Some(frame) = frame {
-            let pane = self.prepare(view, frame);
-            self.panes.insert(view, pane);
+    /// A pane, hidden and made at `scale`, for every view that has a Frame
+    /// and a place — in the layout on the stage or in one that waits for its
+    /// commit — so its first frame is drawn before the commit that shows it.
+    fn ensure_panes(&mut self, scale: f64) {
+        for view in self.epochs.listed() {
+            if self.panes.contains_key(&view) {
+                continue;
+            }
+            let frame = lock(&self.shared.latest).get(&view).cloned();
+            if let Some(frame) = frame {
+                let pane = self.prepare(view, frame, scale);
+                self.panes.insert(view, pane);
+            }
         }
     }
 
@@ -402,8 +409,8 @@ impl Stage {
     /// there is a painter — its surface and its first frame, drawn and
     /// presented here, before the commit that shows it; then the render
     /// thread takes it over.
-    fn prepare(&self, view: ViewId, frame: Arc<Frame>) -> PaneLayers {
-        let layers = self.host.new_pane(frame.background, self.scale);
+    fn prepare(&self, view: ViewId, frame: Arc<Frame>, scale: f64) -> PaneLayers {
+        let layers = self.host.new_pane(frame.background, scale);
         let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
             Retained::as_ptr(&layers.metal) as *mut c_void
         );
@@ -412,7 +419,7 @@ impl Stage {
             let Some(painter) = painting.painter.as_ref() else {
                 return layers;
             };
-            let pane = painter.pane(self.scale as f32, self.text);
+            let pane = painter.pane(scale as f32, self.text);
             // SAFETY: `target` is the pane's live CAMetalLayer.
             let surface = unsafe { painter.surface(target, pane.size_for(&frame)) };
             (painting.generation, surface.map(|surface| (surface, pane)))
