@@ -36,7 +36,7 @@ mod checks {
 
     use block2::RcBlock;
     use keepdeck_terminal::domain::epochs::CommitSync;
-    use keepdeck_terminal::domain::layout::{Layout, ViewId};
+    use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::marker::MarkerFormat;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Transparency};
     use objc2::rc::Retained;
@@ -55,7 +55,7 @@ mod checks {
     };
     use serde::Deserialize;
 
-    use super::support::{app, pump_until, screen, visible, window, TEXT};
+    use super::support::{app, containers, pump_until, screen, visible, window, TEXT};
 
     const V: ViewId = ViewId(1);
     /// Epochs each page runs, below the marker's period: an epoch is what
@@ -250,6 +250,7 @@ post({ kind: 'connect' });
         );
         a_new_page_starts_a_new_page_life(&webview, &doors, &facts, &mut reported, &seen);
         every_layout_is_placed_in_its_commit_in_any_mode_of_the_run_loop(&webview, &doors, &seen);
+        a_pane_a_waiting_layout_lists_outlives_an_older_layout_s_placing(&webview, &doors);
 
         oracle.invalidate();
         doors.display.borrow_mut().take();
@@ -439,6 +440,107 @@ post({ kind: 'connect' });
             );
         }
         println!("every layout is placed in its commit in any mode of the run loop: ok");
+    }
+
+    /// A layout that waits for its commit lists a view the one before it
+    /// does not: when the one before is placed, that view's pane stays,
+    /// hidden — the same layers, its first frame already drawn, or shown
+    /// before — and shows in its own layout's commit. The page has run its
+    /// epochs and holds its marker; the test sends the layouts and moves the
+    /// marker itself.
+    fn a_pane_a_waiting_layout_lists_outlives_an_older_layout_s_placing(
+        webview: &WKWebView,
+        doors: &Doors,
+    ) {
+        const W: ViewId = ViewId(2);
+        let format = doors.format.get().expect("the attach door's marker");
+        let show = |epoch: u64| {
+            let k = epoch % u64::from(format.period);
+            script(
+                webview,
+                &format!(
+                    "marker.style.transform = 'translateX({}px)'",
+                    k * u64::from(format.width)
+                ),
+            );
+        };
+        // The page's holes are 10 points down; these, `y`.
+        let layout = |epoch: u64, views: &[ViewId], y: f64| Layout {
+            epoch: Epoch(epoch),
+            shown: views
+                .iter()
+                .map(|&view| Placed {
+                    view,
+                    rect: CssRect {
+                        x: 40.0 + 220.0 * (view.0 - 1) as f64,
+                        y,
+                        width: 200.0,
+                        height: 100.0,
+                    },
+                    clip: None,
+                })
+                .collect(),
+        };
+        let display = doors.display.borrow();
+        let display = display.as_ref().expect("a display");
+        display.submit(W, screen(80, 24, 'v'));
+        let before = containers(webview);
+        let top = |pane: &CALayer| pane.frame().origin.y;
+        let page_top = visible(webview).first().map(|pane| top(pane));
+        let at = |y: f64| page_top.map(|page_top| page_top + y - 10.0);
+        assert!(page_top.is_some(), "the page's pane shows");
+        let older = EPOCHS + 1;
+        display.layout(layout(older, &[V], 150.0));
+        display.layout(layout(older + 1, &[V, W], 150.0));
+        let made: Vec<_> = containers(webview)
+            .into_iter()
+            .filter(|layer| before.iter().all(|old| !std::ptr::eq(&**old, &**layer)))
+            .collect();
+        let [w] = &made[..] else {
+            panic!("W's pane is made as its layout arrives: {} new", made.len());
+        };
+        assert!(w.isHidden(), "hidden until its commit");
+        let same = |what: &str| {
+            assert!(
+                containers(webview)
+                    .iter()
+                    .any(|layer| std::ptr::eq(&**layer, &**w)),
+                "{what}: W's pane is the one made as its layout arrived"
+            );
+        };
+
+        show(older);
+        pump_until("the older layout is placed", Duration::from_secs(1), || {
+            visible(webview).first().map(|pane| top(pane)) == at(150.0)
+        });
+        same("the older layout placed");
+        assert!(w.isHidden(), "not listed by the older layout: hidden");
+        assert_eq!(visible(webview).len(), 1, "only V shows");
+
+        show(older + 1);
+        pump_until(
+            "W shows in its layout's commit",
+            Duration::from_secs(1),
+            || !w.isHidden(),
+        );
+        same("its own layout placed");
+        assert_eq!(visible(webview).len(), 2);
+
+        // Shown, then not listed by the next layout but by the one after.
+        display.layout(layout(older + 2, &[V], 160.0));
+        display.layout(layout(older + 3, &[V, W], 160.0));
+        show(older + 2);
+        pump_until("the next layout is placed", Duration::from_secs(1), || {
+            visible(webview)
+                .iter()
+                .any(|pane| Some(top(pane)) == at(160.0))
+        });
+        same("the next layout placed");
+        assert!(w.isHidden(), "not listed by the next layout: hidden");
+        show(older + 3);
+        pump_until("W shows again", Duration::from_secs(1), || !w.isHidden());
+        same("the layout after placed");
+        println!("a pane a waiting layout lists outlives an older layout's placing: ok");
     }
 
     /// Run `script` in the page.

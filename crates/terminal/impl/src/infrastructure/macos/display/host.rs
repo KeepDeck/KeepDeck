@@ -136,6 +136,11 @@ impl PaneLayers {
         self.container.setHidden(false);
     }
 
+    /// Not shown in this commit: kept for a layout that waits for its own.
+    pub fn hide(&self) {
+        self.container.setHidden(true);
+    }
+
     /// The metal layer at `scale`; whether that is a new one.
     pub fn rescale(&mut self, scale: f64) -> bool {
         if scale == self.scale {

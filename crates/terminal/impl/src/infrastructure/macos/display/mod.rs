@@ -387,15 +387,18 @@ impl Stage {
         }
     }
 
-    /// The panes become exactly `layout`'s, placed by `placement`: an
-    /// unlisted pane goes, and every listed view has its pane at its rects,
-    /// shown. Panes made at another scale take this one.
+    /// The panes become `layout`'s, placed by `placement`: every listed view
+    /// has its pane at its rects, shown; a pane only a waiting layout lists
+    /// stays, hidden, drawn as its Frame changes, for that layout's commit;
+    /// every other pane goes. Panes made at another scale take this one.
     fn place(&mut self, layout: &Layout, placement: Placement) {
         let places = layout.places();
+        let mut kept = self.epochs.listed();
+        kept.extend(places.keys().copied());
         let gone: Vec<ViewId> = self
             .panes
             .keys()
-            .filter(|view| !places.contains_key(view))
+            .filter(|view| !kept.contains(view))
             .copied()
             .collect();
         for view in gone {
@@ -409,9 +412,10 @@ impl Stage {
             let _ = self.input.send(Input::Rescale(placement.scale as f32));
         }
         self.ensure_panes(placement.scale);
-        for (view, placed) in places {
-            if let Some(pane) = self.panes.get(&view) {
-                pane.place(rects(placed, placement));
+        for (view, pane) in &self.panes {
+            match places.get(view) {
+                Some(placed) => pane.place(rects(placed, placement)),
+                None => pane.hide(),
             }
         }
     }
