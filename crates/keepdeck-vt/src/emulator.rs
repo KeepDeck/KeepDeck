@@ -67,6 +67,10 @@ struct State {
     /// The span of the last printed cluster, or 0 when nothing may join it
     /// (xterm's `precedingJoinState`).
     join: usize,
+    /// The last action printed: a print continues its run, which xterm
+    /// prints in one call however the input was cut, so it does not begin
+    /// one. A resize ends the run, as xterm's next write prints anew.
+    printing: bool,
     responses: Vec<u8>,
     facts: Vec<Fact>,
     /// Treat every held line as changed at the next take.
@@ -107,6 +111,7 @@ impl VtEmulator {
                 focused: false,
                 mouse_reports: MouseReports::default(),
                 join: 0,
+                printing: false,
                 responses: Vec::new(),
                 facts: Vec::new(),
                 all_changed: false,
@@ -176,6 +181,7 @@ impl VtEmulator {
         }
         state.buffers.resize(cols.max(MIN_COLS), rows.max(MIN_ROWS));
         state.all_changed = true;
+        state.printing = false;
     }
 
     /// The shown screen, borrowed.

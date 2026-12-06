@@ -341,3 +341,29 @@ fn ich_and_dch_never_split_a_pair() {
         assert!(pairs_hold(&em), "{edit:?}: {:?}", row_text(&em, 0));
     }
 }
+
+#[test]
+fn regression_a_print_cut_on_a_spacer_reads_as_whole() {
+    // DECAWM off: 👨 does not fit after ァ and is dropped, leaving the
+    // cursor on ァ's second column. xterm prints the run in one call, so
+    // the joiners after it join ァ wherever the input was cut.
+    let stream = "\x1b[?7lァ👨\u{200d}👩\u{200d}👧".as_bytes();
+    let whole = screen(2, 1, 0, stream);
+    assert_eq!(row_text(&whole, 0), "ァ\u{200d}\u{200d}");
+    for cut in 0..=stream.len() {
+        let mut split = emulator(2, 1, 0);
+        feed(&mut split, &stream[..cut]);
+        feed(&mut split, &stream[cut..]);
+        assert_eq!(row_text(&split, 0), row_text(&whole, 0), "cut at {cut}");
+    }
+}
+
+#[test]
+fn a_resize_ends_a_print_run() {
+    // xterm prints the write after a resize anew: on ァ's second column,
+    // it blanks the pair first.
+    let mut em = screen(2, 1, 0, "\x1b[?7lァ👨".as_bytes());
+    em.resize(2, 2);
+    feed(&mut em, "\u{200d}".as_bytes());
+    assert!(!row_text(&em, 0).contains('ァ'), "{:?}", row_text(&em, 0));
+}

@@ -3,6 +3,8 @@
 //! intermediates and its final together, and only the ones xterm registers
 //! do anything: any other changes nothing.
 
+use std::mem;
+
 use super::State;
 use crate::charset::Charset;
 use crate::encode::MouseReports;
@@ -136,9 +138,11 @@ impl State {
     /// caller sees the update whole before the bytes after it.
     pub(super) fn apply(&mut self, action: Action<'_>) -> Flow {
         let open = self.modes.synchronized_output;
+        let prints = matches!(action, Action::Print(_) | Action::PrintAscii(_));
+        let continues = mem::replace(&mut self.printing, prints);
         match action {
-            Action::Print(chars) => self.print(chars),
-            Action::PrintAscii(run) => self.print_ascii(run),
+            Action::Print(chars) => self.print(chars, continues),
+            Action::PrintAscii(run) => self.print_ascii(run, continues),
             Action::Execute(c) => {
                 self.execute(c);
                 self.join = 0;
@@ -179,8 +183,9 @@ impl State {
         self.screen_modes.origin
     }
 
-    /// A run of printed code points, each mapped through the GL set.
-    fn print(&mut self, chars: &[char]) {
+    /// A run of printed code points, each mapped through the GL set;
+    /// `continues` the run the last action printed.
+    fn print(&mut self, chars: &[char], continues: bool) {
         let charset = self.charsets.active();
         let print = Print {
             pen: &self.pen,
@@ -188,13 +193,15 @@ impl State {
             insert: self.screen_modes.insert,
         };
         let screen = self.buffers.active_mut();
-        screen.begin_print(&self.pen);
+        if !continues {
+            screen.begin_print(&self.pen);
+        }
         for &c in chars {
             screen.print(charset.map(c), &print, &mut self.join);
         }
     }
 
-    fn print_ascii(&mut self, run: &[u8]) {
+    fn print_ascii(&mut self, run: &[u8], continues: bool) {
         let charset = self.charsets.active();
         let print = Print {
             pen: &self.pen,
@@ -202,7 +209,9 @@ impl State {
             insert: self.screen_modes.insert,
         };
         let screen = self.buffers.active_mut();
-        screen.begin_print(&self.pen);
+        if !continues {
+            screen.begin_print(&self.pen);
+        }
         screen.print_ascii(run, charset, &print, &mut self.join);
     }
 
