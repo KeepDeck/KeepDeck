@@ -1,5 +1,5 @@
 //! The fuzzing (`process` + `resize` with the grid invariants after every
-//! step), the properties P1–P9, and the writer of the diff-run's generated
+//! step), the properties, and the writer of the diff-run's generated
 //! streams. Run long in release: `PROPTEST_CASES=200000 cargo test -p
 //! keepdeck-vt --release props::tests::fuzz`.
 
@@ -404,8 +404,8 @@ proptest! {
     }
 }
 
-/// The pieces P9's lines are made of: words, spaces, wide characters and
-/// clusters, colours.
+/// The pieces the reflow property's lines are made of: words, spaces, wide
+/// characters and clusters, colours.
 const TOKENS: &[&str] = &[
     "ab",
     "xyz",
@@ -477,8 +477,9 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
     lines
 }
 
-/// `line` as P9 compares it: without the blank cells that pad a cluster
-/// wider than two, and without the empty cells right before a wide head.
+/// `line` as the reflow property compares it: without the blank cells that
+/// pad a cluster wider than two, and without the empty cells right before a
+/// wide head.
 /// - A padding cell is blank, not content: a character printed over it
 ///   (after a BS, a CUB) stands where Ink's grid has the padding, and a
 ///   reflow may put the padding back before it.
@@ -513,7 +514,8 @@ fn compared(line: &[Cell], cols: usize) -> Vec<Cell> {
     kept
 }
 
-/// What P4 writes: code points, and the breaks between them.
+/// What the cluster placement property writes: code points, and the breaks
+/// between them.
 #[derive(Debug, Clone)]
 enum Item {
     Char(char),
@@ -529,8 +531,8 @@ fn printed_alone(c: char) -> bool {
     !(c < ' ' || ('\u{7F}'..='\u{9F}').contains(&c) || c == '\u{FEFF}')
 }
 
-/// A cell as P4 reads it: its cluster, and whether it is a wide head, a
-/// spacer, or empty.
+/// A cell as the cluster placement property reads it: its cluster, and
+/// whether it is a wide head, a spacer, or empty.
 #[derive(Debug, Clone, PartialEq)]
 enum Shape {
     Empty,
@@ -551,8 +553,9 @@ fn shape(cell: &Cell) -> Shape {
     }
 }
 
-/// P4's model: the bytes to send, the row they leave (as wide as the row
-/// the test makes) and the cursor's column after them.
+/// The cluster placement property's model, the print rules of Ink's grid:
+/// the bytes to send, the row they leave (as wide as the row the test makes)
+/// and the cursor's column after them.
 fn clusters_model(items: &[Item]) -> (Vec<u8>, Vec<Shape>, usize) {
     let cols = 2 * items.len() + 4;
     let mut bytes = Vec::new();
@@ -605,7 +608,7 @@ fn clusters_model(items: &[Item]) -> (Vec<u8>, Vec<Shape>, usize) {
     (bytes, row, x)
 }
 
-/// The pieces P2's screens are printed from.
+/// The pieces the ASCII run property's screens are printed from.
 const PIECES: &[&str] = &[
     "a",
     "漢",

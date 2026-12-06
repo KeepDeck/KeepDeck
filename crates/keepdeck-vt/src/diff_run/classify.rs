@@ -632,7 +632,8 @@ impl Rules<'_> {
     /// Whether the cells at `col` are a widths cell: on either side,
     /// 1. their widths differ;
     /// 2. a code point is measured differently by xterm and by Ink alone;
-    /// 3. the cluster is grouped differently and A5 explains each parting
+    /// 3. the cluster is grouped differently and the two sides' cluster
+    ///    rules (UAX #29 here, xterm's zero-width joins) explain each parting
     ///    code point — read on both cells, or on xterm's alone when ours was
     ///    written over since;
     /// 4. ours is padding of a cluster over two columns.
