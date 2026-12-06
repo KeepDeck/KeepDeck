@@ -2,10 +2,8 @@
 //! step: what no sequence, resize or reset may break.
 
 use super::Screen;
+use crate::width::CLUSTER_CAP;
 use crate::Row;
-
-/// The most code points a cell's cluster holds (`print`'s cap).
-const CLUSTER_CAP: usize = 32;
 
 impl Screen {
     /// The first invariant this buffer breaks, or `Ok` when it keeps them

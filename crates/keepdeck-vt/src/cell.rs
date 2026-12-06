@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{CellFlags, TermColor};
+use crate::{width, CellFlags, TermColor};
 
 /// The marker of an empty cell's text: a cell never written, erased, a blank
 /// a wide pair left, padding after a wide cluster, or a wide cluster's
@@ -154,6 +154,11 @@ impl Cell {
     pub(crate) fn cluster(&self) -> impl Iterator<Item = char> + '_ {
         let first = self.has_content().then_some(self.ch);
         first.into_iter().chain(self.joined().iter().copied())
+    }
+
+    /// The columns the cluster takes on a row of `cols` (`width::span`).
+    pub(crate) fn span(&self, cols: usize) -> usize {
+        width::span(&self.cluster().collect::<String>(), cols)
     }
 
     /// How many code points the cluster holds.

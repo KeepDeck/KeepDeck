@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use super::{Item, Line, Marks, Shot, Shown, Style};
-use crate::{width, TermColor};
+use crate::width::{self, CLUSTER_CAP};
+use crate::TermColor;
 
 /// Why an item differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -412,8 +413,8 @@ fn is_hygiene_cell(ours: &Line, theirs: &Line, col: usize) -> bool {
 fn is_capped_cell(ours: &Line, theirs: &Line, col: usize) -> bool {
     match (ours.cells.get(col), theirs.cells.get(col)) {
         (Some(ours), Some(theirs)) => {
-            theirs.chars.len() > 32
-                && ours.chars == theirs.chars[..32]
+            theirs.chars.len() > CLUSTER_CAP
+                && ours.chars == theirs.chars[..CLUSTER_CAP]
                 && (ours.width, &ours.style) == (theirs.width, &theirs.style)
         }
         _ => false,
@@ -577,7 +578,7 @@ fn logical(lines: &[Line], first: Option<u64>) -> Vec<Logical> {
             .and_then(|next| next.cells.first())
             .filter(|head| head.width == 2)
             .map_or(0, |head| match first {
-                Some(_) => span(head).max(2) - 1,
+                Some(_) => span(head, cells.len()) - 1,
                 None => 1,
             });
         let left = cells
@@ -609,10 +610,9 @@ fn logical(lines: &[Line], first: Option<u64>) -> Vec<Logical> {
     out
 }
 
-/// The columns our wide head's cluster takes, as Ink counts it.
-fn span(head: &Shown) -> usize {
-    let cluster: String = head.chars.iter().collect();
-    width::ink_width(&cluster).max(1)
+/// The columns our cluster at `head` takes on a row of `cols`.
+fn span(head: &Shown, cols: usize) -> usize {
+    width::span(&head.chars.iter().collect::<String>(), cols)
 }
 
 /// The `widths` rules, over xterm's widths.
@@ -745,7 +745,7 @@ fn is_padding(ours: &[Shown], col: usize) -> bool {
         .rev()
         .find(|&head| ours[head].width == 2)
         .is_some_and(|head| {
-            let span = span(&ours[head]);
+            let span = span(&ours[head], ours.len());
             span > 2 && col >= head + 2 && col < head + span
         })
 }

@@ -9,10 +9,8 @@
 use super::Screen;
 use crate::charset::Charset;
 use crate::pen::Pen;
-use crate::{width, Cell, CellFlags};
-
-/// The most code points one cell's cluster holds; a further joiner is dropped.
-const CLUSTER_CAP: usize = 32;
+use crate::width::{self, CLUSTER_CAP};
+use crate::{Cell, CellFlags};
 
 /// What a print reads besides the screen.
 pub(crate) struct Print<'a> {
@@ -58,7 +56,7 @@ impl Screen {
             let target = &row.cells()[head];
             if width::joins(scratch, target.cluster(), c) {
                 if target.cluster_len() < CLUSTER_CAP {
-                    let new = width::ink_width(scratch).clamp(1, cols);
+                    let new = width::span(scratch, cols);
                     self.extend(head, old, new, c, print, join);
                 }
                 return;
@@ -69,7 +67,7 @@ impl Screen {
             return;
         }
         let mut utf8 = [0; 4];
-        let span = width::ink_width(c.encode_utf8(&mut utf8)).max(1);
+        let span = width::span(c.encode_utf8(&mut utf8), cols);
         self.put(c, span, print, join);
     }
 
@@ -156,7 +154,7 @@ impl Screen {
                 let head = x.checked_sub(join)?;
                 scratch.clear();
                 scratch.extend(cells.get(head)?.cluster());
-                if width::ink_width(scratch).clamp(1, cols) != join {
+                if width::span(scratch, cols) != join {
                     return None;
                 }
                 (head, join)
@@ -312,7 +310,7 @@ impl Screen {
         // resize moves the cursor and keeps the join state).
         self.scratch.clear();
         self.scratch.extend(cluster);
-        let span = width::ink_width(&self.scratch).clamp(1, self.cols);
+        let span = width::span(&self.scratch, self.cols);
         let per_row = self.cols / span;
         let enough = (self.ring.limit + self.rows() + 2).saturating_mul(per_row);
         let merges = width::joins(&mut self.scratch, cluster.iter().copied(), first);

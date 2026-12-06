@@ -16,6 +16,10 @@ const ZWJ: char = '\u{200D}';
 const VS16: char = '\u{FE0F}';
 const KEYCAP: char = '\u{20E3}';
 const SKIN_TONES: (char, char) = ('\u{1F3FB}', '\u{1F3FF}');
+/// The most code points one cell's cluster holds; a further joiner is
+/// dropped, so a cluster ends there.
+pub(crate) const CLUSTER_CAP: usize = 32;
+
 /// The longest cluster string-width checks for a ZWJ sequence, in UTF-16 units.
 const ZWJ_SEQUENCE_LIMIT: usize = 50;
 
@@ -40,6 +44,13 @@ pub(crate) fn joins(
 /// stands alone.
 pub(crate) fn is_default_ignorable(c: char) -> bool {
     holds(sets::DEFAULT_IGNORABLE, c)
+}
+
+/// The columns the grapheme cluster `cluster` takes on a row of `cols`: as
+/// many as Ink counts, at least one (Ink's grid gives a cluster it counts as
+/// zero a column of its own) and at most the row.
+pub(crate) fn span(cluster: &str, cols: usize) -> usize {
+    ink_width(cluster).clamp(1, cols)
 }
 
 /// How many columns string-width 8.3.0 gives the grapheme cluster `cluster`.

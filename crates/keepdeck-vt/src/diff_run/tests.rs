@@ -489,7 +489,7 @@ fn classifier_excuses_a_uax29_join_xterm_splits() {
         // Ours joins the spacing mark or the conjunct; xterm gives the last
         // code point a cell of its own.
         let chars: Vec<char> = cluster.chars().collect();
-        let span = width::ink_width(cluster).max(1);
+        let span = width::span(cluster, 5);
         let mut mine = vec![Shown::new(
             chars.clone(),
             span.min(2) as u8,

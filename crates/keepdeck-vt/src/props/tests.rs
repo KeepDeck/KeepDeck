@@ -431,6 +431,7 @@ const TOKENS: &[&str] = &[
 /// the cursor's.
 fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
     let view = em.view();
+    let cols = view.cols();
     let mut start = view.held();
     if above_cursor {
         start = view.visible_start() + view.cursor().row;
@@ -451,11 +452,11 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         let next = (index + 1 < start).then(|| view.row(index + 1));
         let gap = next
             .filter(|next| next.wrapped() && next.cells()[0].is_wide())
-            .map_or(0, |next| span_of(&next.cells()[0]) - 1);
+            .map_or(0, |next| next.cells()[0].span(cols) - 1);
         let mut covered = 0;
         for (at, cell) in cells.iter().enumerate() {
             if cell.has_content() {
-                covered = at + if cell.is_wide() { span_of(cell) } else { 1 };
+                covered = at + if cell.is_wide() { cell.span(cols) } else { 1 };
             }
         }
         let left = gap.min(cells.len().saturating_sub(covered));
@@ -465,7 +466,7 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
         }
     }
     for line in &mut lines {
-        *line = compared(line);
+        *line = compared(line, cols);
         while line
             .last()
             .is_some_and(|cell| !cell.has_content() && !cell.is_spacer())
@@ -485,7 +486,7 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
 ///   the one the head left when it wrapped (xterm's
 ///   `getWrappedLineTrimmedLength`), even when it was never one: a
 ///   narrowing that puts an empty run there loses a cell of it.
-fn compared(line: &[Cell]) -> Vec<Cell> {
+fn compared(line: &[Cell], cols: usize) -> Vec<Cell> {
     let mut kept: Vec<Cell> = Vec::with_capacity(line.len());
     let mut padding = 0;
     for cell in line {
@@ -501,7 +502,7 @@ fn compared(line: &[Cell]) -> Vec<Cell> {
             {
                 kept.pop();
             }
-            span_of(cell) - 2
+            cell.span(cols) - 2
         } else if cell.is_spacer() {
             padding
         } else {
@@ -510,12 +511,6 @@ fn compared(line: &[Cell]) -> Vec<Cell> {
         kept.push(cell.clone());
     }
     kept
-}
-
-/// The columns a wide head's cluster takes, as Ink counts it.
-fn span_of(head: &Cell) -> usize {
-    let cluster: String = head.cluster().collect();
-    width::ink_width(&cluster).max(2)
 }
 
 /// What P4 writes: code points, and the breaks between them.
@@ -569,12 +564,12 @@ fn clusters_model(items: &[Item]) -> (Vec<u8>, Vec<Shape>, usize) {
             let kept: String = cluster
                 .chars()
                 .skip_while(|&c| width::is_default_ignorable(c))
-                .take(32)
+                .take(width::CLUSTER_CAP)
                 .collect();
             if kept.is_empty() {
                 continue;
             }
-            let span = width::ink_width(&kept).max(1);
+            let span = width::span(&kept, cols);
             row[*x] = Shape::Head {
                 cluster: kept,
                 wide: span >= 2,

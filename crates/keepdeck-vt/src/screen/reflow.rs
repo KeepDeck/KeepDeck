@@ -7,7 +7,7 @@
 use std::mem;
 
 use super::Screen;
-use crate::{width, Cell, Row};
+use crate::{Cell, Row};
 
 impl Screen {
     /// Rewraps the held lines from `old_cols` to `cols` columns; the height
@@ -317,14 +317,8 @@ fn wrapped_trimmed_len(group: &[Row], i: usize, cols: usize) -> usize {
         .cells()
         .first()
         .filter(|cell| cell.width() == 2)
-        .map_or(0, |head| span(head).min(cols) - 1);
+        .map_or(0, |head| head.span(cols) - 1);
     cols - gap.min(cols - covered_len(&group[i], cols))
-}
-
-/// The columns a wide head's cluster takes: its spacer, then its padding.
-fn span(head: &Cell) -> usize {
-    let cluster: String = head.cluster().collect();
-    width::ink_width(&cluster).max(2)
 }
 
 /// The column after the row's last cluster, its padding included.
@@ -334,7 +328,7 @@ fn covered_len(row: &Row, cols: usize) -> usize {
         .iter()
         .rposition(Cell::has_content)
         .map_or(0, |at| match &cells[at] {
-            head if head.width() == 2 => (at + span(head)).min(cols),
+            head if head.width() == 2 => (at + head.span(cols)).min(cols),
             _ => at + 1,
         })
 }
