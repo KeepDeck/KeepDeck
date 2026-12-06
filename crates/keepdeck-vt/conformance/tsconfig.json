@@ -1,0 +1,18 @@
+{
+  // keepdeck-vt's conformance generators (`pnpm test:vt`): outside the app's
+  // program and lint globs, so the app never sees xterm's module paths. They
+  // run under Node, with V8's newest regular expressions.
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "experimentalDecorators": true,
+    "paths": {
+      "common/Types": ["./xterm/types.ts"],
+      "common/*": ["../../../node_modules/@xterm/xterm/src/common/*"],
+      "browser/*": ["../../../node_modules/@xterm/xterm/src/browser/*"]
+    }
+  },
+  "include": ["./**/*.test.ts"]
+}

@@ -44,6 +44,13 @@ jobs:
       - name: Test
         run: pnpm test
 
+      # keepdeck-vt's conformance fixtures, generated from xterm 5.5 and V8
+      # (crates/keepdeck-vt/conformance): a generator fails when the fixture
+      # it would write differs from the committed one. The Rust tests read
+      # them in the rust job.
+      - name: keepdeck-vt conformance fixtures are current
+        run: pnpm test:vt
+
       # Every tracked shell script but the reporters' lib fragments, which are
       # checked where they run: inlined into each generated hook copy.
       # shellcheck ships on the ubuntu runner.
