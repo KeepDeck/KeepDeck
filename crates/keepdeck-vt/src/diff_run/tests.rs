@@ -985,3 +985,425 @@ fn a_cursor_report_follows_a_widths_cursor() {
         assert_eq!(found.last(), Some(&(Item::Replies, expected)));
     }
 }
+
+#[test]
+fn a_row_stays_widths_from_its_column_until_it_matches() {
+    // 👍 makes the row widths from column 0; written over by `x` on both
+    // sides, the row still differs where it moved, and stays widths until
+    // the two match again.
+    let mut first = vec![cell("👍", 2), cell("", 0)];
+    first.extend(narrow("ab"));
+    let mut second = vec![cell("👍", 1)];
+    second.extend(narrow("ab "));
+    let widths = widths("👍", &[('👍', 1)]);
+    let point = |ours: Vec<Shown>, theirs: Vec<Shown>| {
+        (
+            shot(false, vec![row(false, ours)], 1),
+            shot(false, vec![row(false, theirs)], 1),
+        )
+    };
+    let written_over = point(narrow("x ab"), narrow("xab "));
+    let mut marks = Marks::default();
+    let (ours, theirs) = point(first, second);
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut marks),
+        [(Item::Row(0), Class::Widths)]
+    );
+    assert_eq!(
+        classes(&written_over.0, &written_over.1, &widths, &mut marks),
+        [(Item::Row(0), Class::Widths)]
+    );
+    let (ours, theirs) = point(narrow("same"), narrow("same"));
+    assert_eq!(classes(&ours, &theirs, &widths, &mut marks), []);
+    assert_eq!(
+        classes(&written_over.0, &written_over.1, &widths, &mut marks),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+    assert_eq!(
+        classes(
+            &written_over.0,
+            &written_over.1,
+            &widths,
+            &mut Marks::default()
+        ),
+        [(Item::Row(0), Class::Unclassified)]
+    );
+}
+
+#[test]
+fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
+    // A width moved the cursor: the cursor and the lines it wrote differ
+    // with no widths cell left to show for it.
+    let ours = shot(false, vec![row(false, narrow("xy  "))], 1);
+    let mut theirs = shot(false, vec![row(false, narrow(" xy "))], 1);
+    theirs.cursor = (1, 0, false);
+    let moved = || Marks {
+        cursor_moved: true,
+        written_moved: [(false, 0)].into(),
+        ..Marks::default()
+    };
+    let none = BTreeMap::new();
+    assert_eq!(
+        classes(&ours, &theirs, &none, &mut moved()),
+        [
+            (Item::Row(0), Class::Displaced),
+            (Item::Cursor, Class::Displaced)
+        ]
+    );
+    for (mut marks, expected) in [
+        (
+            Marks {
+                written_moved: Default::default(),
+                ..moved()
+            },
+            [
+                (Item::Row(0), Class::Unclassified),
+                (Item::Cursor, Class::Displaced),
+            ],
+        ),
+        (
+            Marks {
+                cursor_moved: false,
+                ..moved()
+            },
+            [
+                (Item::Row(0), Class::Displaced),
+                (Item::Cursor, Class::Unclassified),
+            ],
+        ),
+    ] {
+        assert_eq!(classes(&ours, &theirs, &none, &mut marks), expected);
+    }
+    // The cursors meet: no longer moved; a point that matches fully ends
+    // the lines too.
+    let mut marks = moved();
+    let mut met = theirs.clone();
+    met.cursor = ours.cursor;
+    classes(&ours, &met, &none, &mut marks);
+    assert!(!marks.cursor_moved && !marks.written_moved.is_empty());
+    classes(&ours, &ours, &none, &mut marks);
+    assert!(marks.written_moved.is_empty());
+}
+
+#[test]
+fn a_line_one_side_holds_is_displaced_only_after_a_moved_cursor() {
+    // xterm wrapped a moved line once more and scrolled a line ours kept.
+    let ours = shot(
+        false,
+        vec![row(false, narrow("top ")), row(false, narrow("ab  "))],
+        1,
+    );
+    let theirs = shot(false, vec![row(false, narrow("ab  "))], 1);
+    let none = BTreeMap::new();
+    for (mut marks, expected) in [
+        (
+            Marks {
+                cursor_moved: true,
+                ..Marks::default()
+            },
+            Class::Displaced,
+        ),
+        (
+            Marks {
+                written_moved: [(false, 1)].into(),
+                ..Marks::default()
+            },
+            Class::Displaced,
+        ),
+        (Marks::default(), Class::Unclassified),
+    ] {
+        let found = classes(&ours, &theirs, &none, &mut marks);
+        assert_eq!(
+            found,
+            [(Item::Row(1), expected), (Item::History, expected)],
+            "{expected:?}"
+        );
+    }
+}
+
+#[test]
+fn history_rows_are_read_from_the_top_when_the_two_sides_scrolled_apart() {
+    // xterm scrolled once more after a width moved the cursor: both
+    // histories start at the same line, so ours `two` meets xterm's second
+    // line, not the one as far from the end.
+    let screen = || row(false, narrow("    "));
+    let ours = shot(
+        false,
+        vec![
+            row(false, narrow("one ")),
+            row(false, narrow("two ")),
+            screen(),
+        ],
+        1,
+    );
+    let none = BTreeMap::new();
+    for (second, moved, expected) in [
+        ("two ", true, Class::Displaced),
+        ("six ", true, Class::Unclassified),
+        ("two ", false, Class::Unclassified),
+    ] {
+        let theirs = shot(
+            false,
+            vec![
+                row(false, narrow("one ")),
+                row(false, narrow(second)),
+                row(false, narrow("new ")),
+                screen(),
+            ],
+            1,
+        );
+        let mut marks = Marks {
+            cursor_moved: moved,
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &none, &mut marks);
+        assert_eq!(
+            found.iter().find(|found| found.0 == Item::Row(1)),
+            Some(&(Item::Row(1), expected)),
+            "{second} {moved}"
+        );
+    }
+}
+
+#[test]
+fn displacement_takes_extra_lines_off_the_alternate_buffer() {
+    // The alternate buffer keeps no history: a line ours holds above the
+    // same screen was scrolled off xterm's.
+    let ours = shot(
+        true,
+        vec![row(false, narrow("top")), row(false, narrow("ab "))],
+        2,
+    );
+    for (alt, expected) in [(true, Class::Displaced), (false, Class::Unclassified)] {
+        let mut ours = ours.clone();
+        ours.alt = alt;
+        let theirs = Shot {
+            alt,
+            ..shot(
+                true,
+                vec![row(false, narrow("ab ")), row(false, narrow("   "))],
+                2,
+            )
+        };
+        let mut marks = Marks {
+            displaced: true,
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "alt {alt}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cursor_report_follows_a_displaced_cursor() {
+    let ours = shot(false, vec![row(false, narrow("ab  "))], 1);
+    let mut theirs = ours.clone();
+    theirs.cursor = (1, 0, false);
+    let mut ours = ours;
+    (ours.replies, theirs.replies) = (b"\x1b[1;1R".to_vec(), b"\x1b[1;2R".to_vec());
+    let mut marks = Marks {
+        cursor_moved: true,
+        ..Marks::default()
+    };
+    let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+    assert_eq!(
+        found,
+        [
+            (Item::Cursor, Class::Displaced),
+            (Item::Replies, Class::Displaced)
+        ]
+    );
+}
+
+#[test]
+fn a_c1_control_places_nothing_apart() {
+    // CSI as a C1 code point moves the cursor; xterm's width of it is 0,
+    // but it is never printed.
+    let stream = Stream {
+        cols: 4,
+        rows: 1,
+        scrollback: 10,
+        steps: vec![Step::Bytes("\u{9b}2Cx".as_bytes().to_vec()), Step::Quiet],
+    };
+    let found = altered(&stream, widths("\u{9b}", &[('\u{9b}', 0)]), |theirs| {
+        theirs.cursor.0 = 0;
+    });
+    assert_eq!(found, [(Item::Cursor, Class::Unclassified)]);
+}
+
+/// The classes `run` gives `stream`, its one quiet point last, when xterm's
+/// snapshot there is ours with `alter` applied.
+fn altered(
+    stream: &Stream,
+    widths: BTreeMap<char, u8>,
+    alter: impl FnOnce(&mut Shot),
+) -> Vec<(Item, Class)> {
+    let mut em = super::emulator(stream, palette());
+    for step in &stream.steps {
+        match step {
+            Step::Bytes(bytes) => super::feed(&mut em, bytes),
+            Step::Resize(cols, rows) => em.resize(*cols, *rows),
+            Step::Quiet => {}
+        }
+    }
+    let mut theirs = super::shot(&mut em);
+    alter(&mut theirs);
+    let reference = Reference {
+        widths,
+        error: None,
+        points: vec![(stream.steps.len() - 1, theirs)],
+    };
+    run(stream, &reference, palette())
+        .divergences
+        .into_iter()
+        .map(|divergence| (divergence.item, divergence.class))
+        .collect()
+}
+
+#[test]
+fn a_width_marks_the_cursor_and_the_line_it_writes_as_moved() {
+    // 👍 is a column in xterm's Unicode 6: what the cursor writes after it
+    // lands apart, even where nothing on the screen shows the shift.
+    for (written, expected) in [("👍", Class::Displaced), ("ab", Class::Unclassified)] {
+        let stream = Stream {
+            cols: 4,
+            rows: 1,
+            scrollback: 10,
+            steps: vec![bytes(&format!("{written}\x1b[2Kxy")), Step::Quiet],
+        };
+        let found = altered(&stream, widths("👍", &[('👍', 1)]), |theirs| {
+            theirs.lines[0] = row(false, narrow("zzzz"));
+            theirs.cursor.0 = 0;
+        });
+        assert_eq!(
+            found,
+            [(Item::Row(0), expected), (Item::Cursor, expected)],
+            "{written}"
+        );
+    }
+}
+
+/// A stream of 3 columns, `rows` high, through `steps`, then a point.
+fn alt_stream(rows: usize, steps: &[Step]) -> Stream {
+    let mut steps = steps.to_vec();
+    steps.push(Step::Quiet);
+    Stream {
+        cols: 3,
+        rows,
+        scrollback: 10,
+        steps,
+    }
+}
+
+fn bytes(text: &str) -> Step {
+    Step::Bytes(text.as_bytes().to_vec())
+}
+
+const KEPT: Improvement = Improvement::AltKeepsNoHistory;
+
+#[test]
+fn xterm_s_alternate_buffer_keeps_lines_only_if_made_shorter_while_hidden() {
+    // xterm keeps `1`, scrolled off its alternate screen, above it.
+    let print = bytes("\x1b[?1049h1\r\n2\r\n3");
+    for (stream, expected) in [
+        (
+            alt_stream(4, &[Step::Resize(3, 2), print.clone()]),
+            Class::Improvement(KEPT),
+        ),
+        (
+            alt_stream(2, std::slice::from_ref(&print)),
+            Class::Unclassified,
+        ),
+        (
+            alt_stream(
+                4,
+                &[
+                    bytes("\x1b[?1049h"),
+                    Step::Resize(3, 2),
+                    bytes("1\r\n2\r\n3"),
+                ],
+            ),
+            Class::Unclassified,
+        ),
+    ] {
+        let found = altered(&stream, BTreeMap::new(), |theirs| {
+            theirs.lines.insert(0, row(false, narrow("1  ")));
+            theirs.history = 1;
+        });
+        assert_eq!(
+            found,
+            [(Item::Row(2), expected), (Item::History, expected)],
+            "{stream:?}"
+        );
+    }
+}
+
+#[test]
+fn kept_alternate_lines_come_back_down_only_with_rows() {
+    // Given a row more, xterm brings `1` back down over its screen.
+    let print = bytes("\x1b[?1049h1\r\n2\r\n3");
+    let kept = Class::Improvement(KEPT);
+    for (stream, expected) in [
+        (
+            alt_stream(4, &[Step::Resize(3, 2), print.clone(), Step::Resize(3, 3)]),
+            kept,
+        ),
+        // Never made shorter.
+        (
+            alt_stream(2, &[print.clone(), Step::Resize(3, 3)]),
+            Class::Unclassified,
+        ),
+        // Made shorter while shown: xterm's limit follows.
+        (
+            alt_stream(
+                4,
+                &[
+                    bytes("\x1b[?1049h"),
+                    Step::Resize(3, 2),
+                    bytes("1\r\n2\r\n3"),
+                    Step::Resize(3, 3),
+                ],
+            ),
+            Class::Unclassified,
+        ),
+        // Left after it was made shorter while hidden: xterm's limit is
+        // the rows again.
+        (
+            alt_stream(
+                2,
+                &[
+                    Step::Resize(3, 4),
+                    Step::Resize(3, 2),
+                    bytes("\x1b[?1049h"),
+                    bytes("\x1b[?1049l"),
+                    print.clone(),
+                    Step::Resize(3, 3),
+                ],
+            ),
+            Class::Unclassified,
+        ),
+        // No rows given.
+        (
+            alt_stream(4, &[Step::Resize(3, 2), print.clone(), Step::Resize(4, 2)]),
+            Class::Unclassified,
+        ),
+    ] {
+        let found = altered(&stream, BTreeMap::new(), |theirs| {
+            let screen = theirs.lines.len() - theirs.history;
+            for (index, text) in ["1", "2", "3"].into_iter().enumerate().take(screen) {
+                let mut cells = narrow(text);
+                cells.resize(theirs.lines[index].cells.len(), cell("", 1));
+                theirs.lines[theirs.history + index] = row(false, cells);
+            }
+            theirs.cursor.1 = screen - 1;
+        });
+        assert!(!found.is_empty(), "{stream:?}");
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "{stream:?}: {found:?}"
+        );
+    }
+}

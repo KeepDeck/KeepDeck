@@ -166,6 +166,30 @@ pub(crate) struct Marks {
     /// Where a character xterm loses after a split `E2 80` landed: our line
     /// number and column.
     pub(crate) utf8: Vec<(u64, usize)>,
+    /// Rows (by buffer and our number) a `widths` taint reached at a point,
+    /// and from which column, until the row matches xterm's again: what
+    /// the widths laid out stays where it was when the cells that show the
+    /// cause are written over.
+    pub(crate) tainted: BTreeMap<(bool, u64), usize>,
+    /// The cursor may stand where a width the two sides count apart moved
+    /// it: such a code point was written, or a point found the cursors apart
+    /// in a widths class, and no point has found them together since.
+    pub(crate) cursor_moved: bool,
+    /// Lines (by buffer and our number) written while `cursor_moved`, until
+    /// a point matches fully: what a moved cursor writes lands elsewhere,
+    /// and the rows it pairs with move as the two sides scroll apart.
+    pub(crate) written_moved: BTreeSet<(bool, u64)>,
+    /// xterm's alternate buffer's line limit (see `alt-keeps-no-history`):
+    /// raised by every resize while the buffer is not shown, set to the
+    /// rows by a resize while it is and when it is left.
+    pub(crate) xterm_alt_limit: usize,
+    /// xterm's alternate buffer, shown, has had its limit over the rows: it
+    /// keeps what scrolls off it; until the buffer is left.
+    pub(crate) alt_kept: bool,
+    /// A resize gave the shown alternate buffer rows while `alt_kept`: what
+    /// xterm kept came back down onto its screen, and what follows lands
+    /// apart; until the buffer is left.
+    pub(crate) alt_brought_back: bool,
     /// A `widths` or `utf8-split-after-80` divergence was seen, or a code
     /// point the two sides place apart was written, and no point has matched
     /// fully since.
@@ -174,19 +198,15 @@ pub(crate) struct Marks {
 
 /// Replays `stream` and compares it with `reference` at every quiet point.
 pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> Outcome {
-    let mut em = VtEmulator::new(Setup {
-        cols: stream.cols,
-        rows: stream.rows,
-        scrollback: stream.scrollback,
-        palette,
-        new_line_mode: true,
-        cursor_blink: true,
-    });
+    let mut em = emulator(stream, palette);
     let mut outcome = Outcome {
         reference_error: reference.error.clone(),
         ..Outcome::default()
     };
-    let mut marks = Marks::default();
+    let mut marks = Marks {
+        xterm_alt_limit: stream.rows,
+        ..Marks::default()
+    };
     let mut points = reference.points.iter().peekable();
     let mut their_replies = Vec::new();
     let mut utf8 = Utf8Tail::default();
@@ -202,6 +222,7 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
             break;
         }
         let alt_before = em.modes().alt_screen;
+        let rows_before = em.view().visible_rows();
         match step {
             Step::Bytes(bytes) => {
                 feed_marking_ed1(&mut em, bytes, stream.scrollback, &mut marks.ed1);
@@ -213,6 +234,20 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                     .any(|c| rules.places_apart(c))
                 {
                     marks.displaced = true;
+                    marks.cursor_moved = true;
+                }
+                let changes = em.take_changes();
+                if marks.cursor_moved {
+                    let alt = em.modes().alt_screen;
+                    let view = em.view();
+                    let first = view.first().0;
+                    if changes.all {
+                        let held = first..first + view.held() as u64;
+                        marks.written_moved.extend(held.map(|line| (alt, line)));
+                    } else {
+                        let lines = changes.lines.iter();
+                        marks.written_moved.extend(lines.map(|line| (alt, line.0)));
+                    }
                 }
                 if utf8.after(bytes) {
                     let view = em.view();
@@ -266,8 +301,22 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
             }
         }
         track_alt(&em, alt_before, &mut marks);
+        let resized = matches!(step, Step::Resize(..));
+        track_xterm_alt(&em, alt_before, resized.then_some(rows_before), &mut marks);
     }
     outcome
+}
+
+/// An emulator with the pane's options, `stream`'s size and `palette`.
+fn emulator(stream: &Stream, palette: Palette) -> VtEmulator {
+    VtEmulator::new(Setup {
+        cols: stream.cols,
+        rows: stream.rows,
+        scrollback: stream.scrollback,
+        palette,
+        new_line_mode: true,
+        cursor_blink: true,
+    })
 }
 
 /// The alternate buffer's narrowest width since it was entered.
@@ -282,6 +331,35 @@ fn track_alt(em: &VtEmulator, alt_before: bool, marks: &mut Marks) {
                 .map_or(cols, |narrowest| narrowest.min(cols)),
         ),
     };
+}
+
+/// Follows xterm's alternate buffer's line limit through the resizes as
+/// its `Buffer.resize` sets it (lowered only while the buffer holds lines,
+/// that is while it is shown), and marks the buffer shown with the limit
+/// over its rows (it keeps what scrolls off) and then given rows by a
+/// resize (what it kept comes back down). `resized_from` is the rows
+/// before a resize.
+fn track_xterm_alt(
+    em: &VtEmulator,
+    alt_before: bool,
+    resized_from: Option<usize>,
+    marks: &mut Marks,
+) {
+    let alt = em.modes().alt_screen;
+    let rows = em.view().visible_rows();
+    let grew = resized_from.is_some_and(|before| rows > before);
+    marks.alt_brought_back = alt && (marks.alt_brought_back || (marks.alt_kept && grew));
+    if resized_from.is_some() {
+        marks.xterm_alt_limit = if alt {
+            rows
+        } else {
+            marks.xterm_alt_limit.max(rows)
+        };
+    }
+    if alt_before && !alt {
+        marks.xterm_alt_limit = rows;
+    }
+    marks.alt_kept = alt && (marks.alt_kept || marks.xterm_alt_limit > rows);
 }
 
 /// Feeds `bytes`, split before every ED1 (`CSI 1 J`, `CSI ? 1 J`, with ESC

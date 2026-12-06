@@ -47,6 +47,12 @@ pub(crate) enum Improvement {
     /// keeps only the colour bits, so it reads back (and is drawn) as RGB
     /// white; keepdeck-vt returns to the text's colour, as SGR 59 means.
     Sgr59DefaultUnderline,
+    /// xterm sets its alternate buffer's line limit on a resize only while
+    /// the buffer holds lines: made shorter while the buffer is not shown,
+    /// it keeps lines scrolled off its top, as many as the rows it lost, and
+    /// a resize that gives it rows brings them back down. The alternate
+    /// buffer has no scrollback, and keepdeck-vt's keeps none.
+    AltKeepsNoHistory,
 }
 
 impl Class {
@@ -64,6 +70,7 @@ impl Class {
             Self::Improvement(Improvement::Sgr59DefaultUnderline) => {
                 "improvement:sgr59-default-underline"
             }
+            Self::Improvement(Improvement::AltKeepsNoHistory) => "improvement:alt-keeps-no-history",
             Self::Unclassified => "unclassified",
         }
     }
@@ -104,6 +111,9 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
     let rules = Rules {
         widths: frame.widths,
     };
+    // A width the two sides count apart moved something since the last
+    // point that matched.
+    let moved = marks.displaced || marks.cursor_moved || !marks.written_moved.is_empty();
     let rows = rows(frame, &rules, marks);
     for (from_end, class, detail) in &rows.diverging {
         found.push((Item::Row(*from_end), *class, detail.clone()));
@@ -111,17 +121,23 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
     if ours.history != theirs.history {
         found.push((
             Item::History,
-            Class::Unclassified,
+            unpaired_class(frame, marks),
             format!("ours {} xterm {}", ours.history, theirs.history),
         ));
     }
     if ours.cursor != theirs.cursor {
-        let class = cursor_class(frame, &rows);
+        let class = match cursor_class(frame, &rows) {
+            Class::Unclassified if marks.cursor_moved => Class::Displaced,
+            class => class,
+        };
+        marks.cursor_moved |= class.shifts();
         found.push((
             Item::Cursor,
             class,
             format!("ours {:?} xterm {:?}", ours.cursor, theirs.cursor),
         ));
+    } else {
+        marks.cursor_moved = false;
     }
     if ours.modes != theirs.modes {
         found.push((
@@ -138,7 +154,7 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
             .find(|found| found.0 == Item::Cursor)
             .map(|found| found.1);
         let class = match cursor {
-            Some(class @ Class::Widths) if cpr_only => class,
+            Some(class @ (Class::Widths | Class::Displaced)) if cpr_only => class,
             _ => Class::Unclassified,
         };
         found.push((
@@ -171,8 +187,29 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
             }
         }
     }
+    // The two sides scrolled a different number of times: their history
+    // rows are read from the top.
+    if moved && ours.history != theirs.history {
+        for found in &mut found {
+            if let (Item::Row(from_end), Class::Unclassified) = (&found.0, found.1) {
+                if scrolled_apart(frame, &rules, *from_end) {
+                    found.1 = Class::Displaced;
+                }
+            }
+        }
+    }
+    // xterm's alternate buffer brought what it kept back down onto its
+    // screen: what follows lands apart.
+    if ours.alt && marks.alt_brought_back {
+        for found in &mut found {
+            if found.1 == Class::Unclassified && movable(&found.0) {
+                found.1 = Class::Improvement(Improvement::AltKeepsNoHistory);
+            }
+        }
+    }
     if found.is_empty() {
         marks.displaced = false;
+        marks.written_moved.clear();
     }
     found
 }
@@ -184,7 +221,7 @@ struct Rows {
     diverging: Vec<(usize, Class, String)>,
 }
 
-fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
+fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &mut Marks) -> Rows {
     let (ours, theirs) = (&frame.ours.lines, &frame.theirs.lines);
     let count = ours.len().max(theirs.len());
     let pair = |from_end: usize| {
@@ -207,10 +244,14 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
                 if continues && above_widths.is_some() {
                     Some(0)
                 } else {
-                    (0..frame.cols).find(|&col| {
-                        rules.widths_cell(&ours.cells, &theirs.cells, col)
-                            && !is_hygiene_cell(ours, theirs, col)
-                    })
+                    (0..frame.cols)
+                        .find(|&col| {
+                            rules.widths_cell(&ours.cells, &theirs.cells, col)
+                                && !is_hygiene_cell(ours, theirs, col)
+                        })
+                        .into_iter()
+                        .chain(marks.tainted.get(&(frame.ours.alt, number)).copied())
+                        .min()
                 },
                 if continues && above_utf8.is_some() {
                     Some(0)
@@ -231,12 +272,31 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
             (Some((ours, _)), Some(theirs)) => ours != theirs,
             _ => true,
         };
+        if let (Some((_, number)), Some(_)) = (ours, theirs) {
+            let key = (frame.ours.alt, number);
+            match taint {
+                Some(col) if differs => {
+                    marks.tainted.insert(key, col);
+                }
+                _ if !differs => {
+                    marks.tainted.remove(&key);
+                }
+                _ => {}
+            }
+        }
         if !differs {
             continue;
         }
         let (class, detail) = match (ours, theirs) {
             (Some((ours, number)), Some(theirs)) => (
-                row_class(marks, ours, theirs, number, taint, utf8),
+                match row_class(marks, ours, theirs, number, taint, utf8) {
+                    Class::Unclassified
+                        if marks.written_moved.contains(&(frame.ours.alt, number)) =>
+                    {
+                        Class::Displaced
+                    }
+                    class => class,
+                },
                 format!(
                     "ours {} xterm {}{}",
                     describe(ours),
@@ -245,11 +305,11 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
                 ),
             ),
             (Some((ours, _)), None) => (
-                Class::Unclassified,
+                unpaired_class(frame, marks),
                 format!("ours {} xterm none", describe(ours)),
             ),
             (None, Some(theirs)) => (
-                Class::Unclassified,
+                unpaired_class(frame, marks),
                 format!("ours none xterm {}", describe(theirs)),
             ),
             (None, None) => continue,
@@ -257,6 +317,21 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> Rows {
         diverging.push((from_end, class, detail));
     }
     Rows { widths, diverging }
+}
+
+/// The class of a line one side holds and the other does not, and of the
+/// history lengths that differ: xterm's alternate buffer keeping lines
+/// (`alt-keeps-no-history`), or `widths·displaced` while a cursor a width
+/// moved, or lines it wrote that still differ, can have wrapped and
+/// scrolled a different number of times.
+fn unpaired_class(frame: &Frame<'_>, marks: &Marks) -> Class {
+    if frame.ours.alt && marks.alt_kept && frame.ours.history == 0 && frame.theirs.history > 0 {
+        Class::Improvement(Improvement::AltKeepsNoHistory)
+    } else if marks.cursor_moved || !marks.written_moved.is_empty() {
+        Class::Displaced
+    } else {
+        Class::Unclassified
+    }
 }
 
 /// The class of a row pair that differs: every difference must have one,
@@ -416,7 +491,7 @@ fn without_cprs(bytes: &[u8]) -> Vec<u8> {
 pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
     let ours = logical(&frame.ours.lines, Some(frame.first));
     let theirs = logical(&frame.theirs.lines, None);
-    let at_limit = |shot: &Shot| !shot.alt && shot.history >= frame.scrollback;
+    let at_limit = |shot: &Shot| at_limit(shot, frame.scrollback);
     let paired = ours.len().min(theirs.len());
     let extra_ok = match ours.len().cmp(&theirs.len()) {
         std::cmp::Ordering::Greater => at_limit(frame.theirs),
@@ -438,6 +513,31 @@ pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> 
                 || split
                 || (0..ours.len().max(theirs.len())).any(|col| rules.widths_cell(ours, theirs, col))
         })
+}
+
+/// Whether `shot`'s history holds all it can: the alternate buffer keeps
+/// none, so what scrolls off it is gone.
+fn at_limit(shot: &Shot, scrollback: usize) -> bool {
+    shot.alt || shot.history >= scrollback
+}
+
+/// Whether row `from_end`, a history row of both sides that scrolled a
+/// different number of times with neither history at its limit, matches
+/// the other side's row at the same index from the top (or holds a widths
+/// cell): both histories start at the same line.
+fn scrolled_apart(frame: &Frame<'_>, rules: &Rules<'_>, from_end: usize) -> bool {
+    let (ours, theirs) = (frame.ours, frame.theirs);
+    if at_limit(ours, frame.scrollback) || at_limit(theirs, frame.scrollback) {
+        return false;
+    }
+    let Some(index) = ours.lines.len().checked_sub(from_end + 1) else {
+        return false;
+    };
+    if index >= ours.history.min(theirs.history) {
+        return false;
+    }
+    let (ours, theirs) = (&ours.lines[index], &theirs.lines[index]);
+    ours == theirs || (0..frame.cols).any(|col| rules.widths_cell(&ours.cells, &theirs.cells, col))
 }
 
 /// `cells` from the first that is not a blank in default attributes: a
@@ -565,7 +665,7 @@ impl Rules<'_> {
     /// sides: xterm and Ink measure it apart, xterm gives it no columns, or
     /// UAX #29 joins it to a cluster before it.
     pub(crate) fn places_apart(&self, c: char) -> bool {
-        if c.is_ascii() {
+        if c.is_ascii() || c.is_control() {
             return false;
         }
         let mut utf8 = [0; 4];
