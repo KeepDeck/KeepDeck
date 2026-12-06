@@ -412,7 +412,7 @@ fn without_cprs(bytes: &[u8]) -> Vec<u8> {
 /// Displacement: both sides' logical lines, aligned from the last, match
 /// pair by pair (or hold a widths or the split cell), and the lines one side
 /// has more of lie at the top, which the other side's history limit took.
-/// A pair matches with its leading blanks cut: a width that moved the
+/// A pair is read with its leading blanks cut: a width that moved the
 /// cursor moves what it writes along the row.
 pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
     let ours = logical(&frame.ours.lines, Some(frame.first));
@@ -431,10 +431,13 @@ pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> 
                 .numbers
                 .iter()
                 .any(|number| marks.utf8.iter().any(|mark| mark.0 == *number));
-            leading_blanks_cut(&ours.cells) == leading_blanks_cut(&theirs.cells)
+            let (ours, theirs) = (
+                leading_blanks_cut(&ours.cells),
+                leading_blanks_cut(&theirs.cells),
+            );
+            ours == theirs
                 || split
-                || (0..ours.cells.len().max(theirs.cells.len()))
-                    .any(|col| rules.widths_cell(&ours.cells, &theirs.cells, col))
+                || (0..ours.len().max(theirs.len())).any(|col| rules.widths_cell(ours, theirs, col))
         })
 }
 
@@ -531,8 +534,8 @@ impl Rules<'_> {
     /// 1. their widths differ;
     /// 2. a code point is measured differently by xterm and by Ink alone;
     /// 3. the cluster is grouped differently and A5 explains each parting
-    ///    code point — read on both cells, or on one alone when the other
-    ///    side's cell was written over since (`grouped_apart`);
+    ///    code point — read on both cells, or on xterm's alone when ours was
+    ///    written over since;
     /// 4. ours is padding of a cluster over two columns.
     pub(crate) fn widths_cell(&self, ours: &[Shown], theirs: &[Shown], col: usize) -> bool {
         let (mine, xterm) = (ours.get(col), theirs.get(col));
@@ -556,11 +559,6 @@ impl Rules<'_> {
                 return true;
             }
         }
-        if mine.is_some_and(|cell| self.ours_grouped_apart(cell))
-            || xterm.is_some_and(|cell| self.xterm_grouped_apart(cell))
-        {
-            return true;
-        }
         is_padding(ours, col)
     }
 
@@ -581,18 +579,11 @@ impl Rules<'_> {
                 .any(|&base| width::joins(&mut scratch, [base], c))
     }
 
-    /// Rule 3 on our cell alone: it holds, after its first code point, one
-    /// xterm gives columns of its own (3a).
-    fn ours_grouped_apart(&self, cell: &Shown) -> bool {
-        cell.chars
-            .iter()
-            .skip(1)
-            .any(|&d| self.xterm(d).is_some_and(|width| width != 0))
-    }
-
-    /// Rule 3 on xterm's cell alone: it starts with a code point it gives
-    /// columns of its own and UAX #29 joins to a cluster before it (3a), or
-    /// holds after its first a zero-width one UAX #29 does not join (3b).
+    /// Rule 3 on xterm's cell alone, when the cells share no first code
+    /// point (ours was written over since): it starts with a code point it
+    /// gives columns of its own and UAX #29 joins to whatever is before it
+    /// (3a), or holds after its first a zero-width one UAX #29 does not join
+    /// (3b).
     fn xterm_grouped_apart(&self, cell: &Shown) -> bool {
         let mut scratch = String::new();
         let split_off = cell.chars.first().is_some_and(|&d| {
@@ -622,7 +613,7 @@ impl Rules<'_> {
             .take_while(|(a, b)| a == b)
             .count();
         if common == 0 {
-            return false;
+            return self.xterm_grouped_apart(xterm);
         }
         let prefix = &mine.chars[..common];
         let mut scratch = String::new();

@@ -726,6 +726,44 @@ fn displacement_matches_a_line_a_wider_character_moved_along() {
 }
 
 #[test]
+fn displacement_reads_a_moved_line_s_widths_after_its_leading_blanks() {
+    // Ours wrote the flag a column further and as wide as Ink counts
+    // `🇺🇦` + VS16 (one column); xterm gave each regional indicator one.
+    // Only with the leading blanks cut do the cells pair up.
+    let flag = "\u{1f1fa}\u{1f1e6}\u{fe0f}";
+    let ours = shot(
+        false,
+        vec![row(
+            false,
+            vec![cell("", 1), cell("", 1), cell(flag, 1), cell("%", 1)],
+        )],
+        1,
+    );
+    let theirs = shot(
+        false,
+        vec![row(
+            false,
+            vec![
+                cell("", 1),
+                cell("\u{1f1fa}", 1),
+                cell("\u{1f1e6}\u{fe0f}", 1),
+                cell("%", 1),
+            ],
+        )],
+        1,
+    );
+    let widths = widths(flag, &[]);
+    let mut marks = Marks {
+        displaced: true,
+        ..Marks::default()
+    };
+    assert_eq!(
+        classes(&ours, &theirs, &widths, &mut marks),
+        [(Item::Row(0), Class::Displaced)]
+    );
+}
+
+#[test]
 fn sgr59_improvement_needs_only_the_underline_colour_to_differ() {
     let underlined = |colour: Option<crate::TermColor>, text: &str| {
         let style = Style {
