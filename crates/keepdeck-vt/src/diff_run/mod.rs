@@ -537,11 +537,11 @@ fn style(
         flags.bold(),
         flags.faint(),
         flags.italic(),
-        flags.blink(),
+        flags.contains(CellFlags::BLINK),
         flags.inverse(),
         flags.hidden(),
         flags.strike(),
-        flags.overline(),
+        flags.contains(CellFlags::OVERLINE),
     ]
     .iter()
     .enumerate()

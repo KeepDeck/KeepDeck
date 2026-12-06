@@ -99,16 +99,8 @@ fn sgr_58_sets_underline_colour_and_59_resets() {
 }
 
 #[test]
-fn sgr_53_and_55_toggle_overline() {
-    assert!(styled("53").flags().overline());
-    assert!(!styled("53;55").flags().overline());
-}
-
-#[test]
 fn sgr_6_is_ignored() {
-    let x = styled("6");
-    assert!(!x.flags().blink());
-    assert_eq!(x.flags(), styled("").flags());
+    assert_eq!(styled("6").flags(), styled("").flags());
 }
 
 #[test]
@@ -132,8 +124,8 @@ fn sgr_0_keeps_hyperlink() {
 
 #[test]
 fn every_flag_reaches_the_cell() {
-    let x = styled("1;3;5;7;8;9");
+    let x = styled("1;3;7;8;9");
     let flags = x.flags();
-    assert!(flags.bold() && flags.italic() && flags.blink());
+    assert!(flags.bold() && flags.italic());
     assert!(flags.inverse() && flags.hidden() && flags.strike());
 }

@@ -151,3 +151,7 @@ reports, and the encoders of what the user does:
   the run's first byte joins a cluster that ends in a prepended mark).
 - `benches/vt.rs` measures the emulator on a pane's kinds of output; CI
   runs it on every push, not gated.
+- `CellFlags::blink` and `CellFlags::overline` are removed: nothing outside
+  the crate reads them, and the crate reads the flags themselves.
+  `Cell::hyperlink` is back, for the pane's link handling; until that reads
+  it, the diff-run compares it with xterm's link.

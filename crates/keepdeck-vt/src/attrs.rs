@@ -92,9 +92,6 @@ impl CellFlags {
     pub fn strike(self) -> bool {
         self.contains(Self::STRIKE)
     }
-    pub fn blink(self) -> bool {
-        self.contains(Self::BLINK)
-    }
     pub fn hidden(self) -> bool {
         self.contains(Self::HIDDEN)
     }
@@ -103,9 +100,6 @@ impl CellFlags {
     }
     pub fn wide_char_spacer(self) -> bool {
         self.contains(Self::SPACER)
-    }
-    pub fn overline(self) -> bool {
-        self.contains(Self::OVERLINE)
     }
     pub(crate) fn protected(self) -> bool {
         self.contains(Self::PROTECTED)
