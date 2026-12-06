@@ -4,6 +4,7 @@
 
 #![allow(dead_code)] // each test binary uses its own part of it
 
+use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::time::{Duration, Instant};
 
@@ -130,14 +131,112 @@ pub fn phys_footprint() -> u64 {
     unsafe { info.assume_init() }.ri_phys_footprint
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    static CGRectNull: CGRect;
+    fn CGWindowListCreateImage(rect: CGRect, options: u32, window: u32, image: u32) -> *mut c_void;
+    fn CGImageGetWidth(image: *mut c_void) -> usize;
+    fn CGImageGetHeight(image: *mut c_void) -> usize;
+    fn CGImageGetBytesPerRow(image: *mut c_void) -> usize;
+    fn CGImageGetBitsPerPixel(image: *mut c_void) -> usize;
+    fn CGImageGetDataProvider(image: *mut c_void) -> *mut c_void;
+    fn CGDataProviderCopyData(provider: *mut c_void) -> *mut c_void;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFDataGetBytePtr(data: *mut c_void) -> *const u8;
+    fn CFDataGetLength(data: *mut c_void) -> isize;
+    fn CFRelease(object: *mut c_void);
+}
+
+/// What the screen shows of one window: its pixels (BGRA), and where its
+/// content view's top-left is among them.
+pub struct Shot {
+    width: usize,
+    height: usize,
+    bytes_per_row: usize,
+    pixels: Vec<u8>,
+    scale: f64,
+    /// The content view's top below the window's top, in points.
+    title: f64,
+}
+
+impl Shot {
+    /// What `window` shows now, as the window server composites it: only
+    /// this window, its frame without the shadow. None if Core Graphics
+    /// gives no image.
+    pub fn of(window: &NSWindow) -> Option<Shot> {
+        /// kCGWindowListOptionIncludingWindow: this window only.
+        const ONLY_THIS_WINDOW: u32 = 8;
+        /// kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution.
+        const IMAGE: u32 = 1 | 8;
+        let title = window.frame().size.height
+            - window
+                .contentView()
+                .map_or(0.0, |content| content.frame().size.height);
+        // SAFETY: Core Graphics' C API on this process's own window; every
+        // object made here is released here.
+        unsafe {
+            let image = CGWindowListCreateImage(
+                CGRectNull,
+                ONLY_THIS_WINDOW,
+                window.windowNumber() as u32,
+                IMAGE,
+            );
+            if image.is_null() {
+                return None;
+            }
+            let (width, height, bytes_per_row, bits) = (
+                CGImageGetWidth(image),
+                CGImageGetHeight(image),
+                CGImageGetBytesPerRow(image),
+                CGImageGetBitsPerPixel(image),
+            );
+            let data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+            let shot = (!data.is_null() && bits == 32).then(|| {
+                let length = CFDataGetLength(data) as usize;
+                Shot {
+                    width,
+                    height,
+                    bytes_per_row,
+                    pixels: std::slice::from_raw_parts(CFDataGetBytePtr(data), length).to_vec(),
+                    scale: window.backingScaleFactor(),
+                    title,
+                }
+            });
+            if !data.is_null() {
+                CFRelease(data);
+            }
+            CFRelease(image);
+            shot.filter(|shot| shot.pixels.len() >= shot.bytes_per_row * shot.height)
+        }
+    }
+
+    /// The colour at `point` of the canvas (the content view's coordinates,
+    /// y down from its top), as the screen shows it.
+    pub fn rgb(&self, point: CGPoint) -> Option<[u8; 3]> {
+        let x = (point.x * self.scale).round() as usize;
+        let y = ((self.title + point.y) * self.scale).round() as usize;
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let at = y * self.bytes_per_row + x * 4;
+        Some([self.pixels[at + 2], self.pixels[at + 1], self.pixels[at]])
+    }
+}
+
+/// The background of every [`screen`].
+pub const BACKGROUND: Rgba = Rgba {
+    r: 18,
+    g: 18,
+    b: 20,
+    a: 255,
+};
+
 /// `columns` × `rows` cells of `ch`.
 pub fn screen(columns: usize, rows: u64, ch: char) -> Frame {
-    let background = Rgba {
-        r: 18,
-        g: 18,
-        b: 20,
-        a: 255,
-    };
+    let background = BACKGROUND;
     let cell = FrameCell {
         text: CellText::Char(ch),
         width: CellWidth::Single,

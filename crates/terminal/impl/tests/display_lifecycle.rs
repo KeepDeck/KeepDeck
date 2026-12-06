@@ -25,6 +25,7 @@ mod checks {
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
+    use keepdeck_terminal::domain::theme::Rgba;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Opaque, Transparency};
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
     use keepdeck_terminal::infrastructure::paint::{Painter, TextSize};
@@ -36,6 +37,7 @@ mod checks {
 
     use super::support::{
         app, containers, host, metal, phys_footprint, pump, pump_until, screen, visible, window,
+        Shot,
     };
 
     const TEXT: TextSize = TextSize {
@@ -86,6 +88,9 @@ mod checks {
         );
         a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
             &display, &webview, &facts,
+        );
+        the_screen_shows_a_pane_from_its_hole_s_top_its_background_below_and_moved_at_once(
+            &display, &webview, &window,
         );
         let last = a_hundred_and_fifty_shows_free_every_layer(&display, &webview, &window);
         assert!(
@@ -232,6 +237,88 @@ mod checks {
         assert_eq!(visible(webview).len(), 1, "X shows");
         display.close(X);
         println!("a frame that comes while its layout waits is drawn before the layout shows: ok");
+    }
+
+    /// What the window shows, captured: a pane whose grid is smaller than
+    /// its hole shows its first row at the hole's top and the Frame's
+    /// background below its grid; a new background shows there as the Frame
+    /// that has it comes; and a moved hole shows its pane there within a few
+    /// frames, not on its way through an animation.
+    fn the_screen_shows_a_pane_from_its_hole_s_top_its_background_below_and_moved_at_once(
+        display: &Display,
+        webview: &NSView,
+        window: &NSWindow,
+    ) {
+        const G: ViewId = ViewId(7);
+        const RED: Rgba = Rgba {
+            r: 230,
+            g: 30,
+            b: 30,
+            a: 255,
+        };
+        const GREEN: Rgba = Rgba {
+            r: 30,
+            g: 200,
+            b: 30,
+            a: 255,
+        };
+        let red = |rgb: [u8; 3]| rgb[0] > 150 && rgb[1] < 100 && rgb[2] < 100;
+        let green = |rgb: [u8; 3]| rgb[1] > 140 && rgb[0] < 100 && rgb[2] < 100;
+        // Ten columns, two rows: the first row red, under a 200 × 100 hole.
+        let first_row_red = |background: Rgba| {
+            let mut frame = screen(10, 2, ' ');
+            frame.background = background;
+            for cell in &mut frame.rows[0].cells {
+                cell.bg = RED;
+            }
+            for cell in &mut frame.rows[1].cells {
+                cell.bg = background;
+            }
+            frame
+        };
+        // Within a few frames: an implicit animation takes a quarter second.
+        let shows = |what: &str, holds: &dyn Fn(&Shot) -> Option<bool>| {
+            pump_until(what, Duration::from_millis(120), || {
+                Shot::of(window).and_then(|shot| holds(&shot)) == Some(true)
+            });
+        };
+        let is = |x: f64, y: f64, shot: &Shot, colour: &dyn Fn([u8; 3]) -> bool| {
+            shot.rgb(CGPoint::new(x, y)).map(colour)
+        };
+        let dark = |rgb: [u8; 3]| rgb.iter().all(|&channel| channel < 60);
+        display.submit(G, first_row_red(super::support::BACKGROUND));
+        display.layout(layout(2, &[G]));
+        pump_until("G shows", Duration::from_secs(1), || {
+            visible(webview).len() == 1
+        });
+        // The hole at (10, 10) of the webview is (30, 30) on the canvas.
+        shows("the first row at the hole's top", &|shot| {
+            is(33.0, 31.0, shot, &red)
+        });
+        shows("the background below the grid", &|shot| {
+            is(33.0, 120.0, shot, &dark)
+        });
+
+        display.submit(G, first_row_red(GREEN));
+        shows("the new background below the grid", &|shot| {
+            is(33.0, 120.0, shot, &green)
+        });
+
+        let mut moved = layout(3, &[G]);
+        moved.shown[0].rect.y = 50.0;
+        display.layout(moved);
+        pump_until("the hole moves", Duration::from_secs(1), || {
+            visible(webview).first().map(|pane| pane.frame().origin.y) == Some(70.0)
+        });
+        // The top edge exactly at its new place: the first row starts there,
+        // with nothing red left above it.
+        shows("the pane at its new place at once", &|shot| {
+            Some(is(33.0, 71.0, shot, &red)? && !is(33.0, 68.0, shot, &red)?)
+        });
+        display.close(G);
+        println!(
+            "the screen shows a pane from its hole's top, its background below, and moved at once: ok"
+        );
     }
 
     /// Each cycle shows V (its first frame drawn on the main thread), has the
