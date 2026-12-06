@@ -2,7 +2,7 @@
 //! drawn into a texture and read back. SF Mono 13 on a 16 px line at 2×: cells
 //! of 16 × 32 px; the target is 10 columns × 4 rows.
 
-use super::{drawing_tick, fill_atlas, painter, Target};
+use super::{drawing_tick, fill_atlas, painter, Target, TEXT};
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
     FrameSpan, Underline, UnderlineStyle,
@@ -13,10 +13,6 @@ use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
 use crate::infrastructure::paint::{Face, PaintError, Painted, Painter, PixelSize, TextSize};
 use keepdeck_vt::LineNo;
 
-const TEXT: TextSize = TextSize {
-    size: 13.0,
-    line_height: 16.0,
-};
 const SCALE: f32 = 2.0;
 const COLS: usize = 10;
 const ROWS: usize = 4;

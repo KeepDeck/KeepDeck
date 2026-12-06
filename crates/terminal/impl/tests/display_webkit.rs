@@ -39,7 +39,6 @@ mod checks {
     use keepdeck_terminal::domain::layout::{Layout, ViewId};
     use keepdeck_terminal::domain::marker::MarkerFormat;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Transparency};
-    use keepdeck_terminal::infrastructure::paint::TextSize;
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
@@ -56,12 +55,8 @@ mod checks {
     };
     use serde::Deserialize;
 
-    use super::support::{app, pump_until, screen, visible, window};
+    use super::support::{app, pump_until, screen, visible, window, TEXT};
 
-    const TEXT: TextSize = TextSize {
-        size: 13.0,
-        line_height: 16.0,
-    };
     const V: ViewId = ViewId(1);
     /// Epochs each page runs, below the marker's period: an epoch is what
     /// the marker shows.

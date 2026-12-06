@@ -12,6 +12,7 @@ use keepdeck_terminal::domain::frame::{
     CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow,
 };
 use keepdeck_terminal::domain::theme::Rgba;
+use keepdeck_terminal::infrastructure::paint::TextSize;
 use keepdeck_vt::LineNo;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
@@ -225,6 +226,12 @@ impl Shot {
         Some([self.pixels[at + 2], self.pixels[at + 1], self.pixels[at]])
     }
 }
+
+/// The text size the tests draw at.
+pub const TEXT: TextSize = TextSize {
+    size: 13.0,
+    line_height: 16.0,
+};
 
 /// The background of every [`screen`].
 pub const BACKGROUND: Rgba = Rgba {

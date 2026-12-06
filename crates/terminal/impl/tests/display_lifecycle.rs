@@ -28,7 +28,7 @@ mod checks {
     use keepdeck_terminal::domain::theme::Rgba;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Opaque, Transparency};
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
-    use keepdeck_terminal::infrastructure::paint::{Painter, TextSize};
+    use keepdeck_terminal::infrastructure::paint::Painter;
     use objc2::rc::Weak;
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSView, NSWindow};
@@ -37,13 +37,9 @@ mod checks {
 
     use super::support::{
         app, containers, host, metal, phys_footprint, pump, pump_until, screen, visible, window,
-        Shot,
+        Shot, BACKGROUND, TEXT,
     };
 
-    const TEXT: TextSize = TextSize {
-        size: 13.0,
-        line_height: 16.0,
-    };
     const V: ViewId = ViewId(1);
     const W: ViewId = ViewId(2);
     const CYCLES: u32 = 150;
@@ -288,7 +284,7 @@ mod checks {
             shot.rgb(CGPoint::new(x, y)).map(colour)
         };
         let dark = |rgb: [u8; 3]| rgb.iter().all(|&channel| channel < 60);
-        display.submit(G, first_row_red(super::support::BACKGROUND));
+        display.submit(G, first_row_red(BACKGROUND));
         display.layout(layout(2, &[G]));
         pump_until("G shows", Duration::from_secs(1), || {
             visible(webview).len() == 1

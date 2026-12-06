@@ -5,23 +5,17 @@
 use std::ffi::c_void;
 use std::sync::mpsc;
 
-use keepdeck_vt::LineNo;
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
 
 use super::*;
-use crate::domain::frame::{CellStyle, CellText, CellWidth, FrameCell, FrameRow};
+use crate::domain::frame::CellText;
 use crate::domain::metrics::CellMetrics;
-use crate::domain::theme::Rgba;
 use crate::infrastructure::macos::fonts::sf_mono;
-use crate::infrastructure::paint::tests::fill_atlas;
-use crate::infrastructure::paint::{LostReason, PixelSize, TextSize};
+use crate::infrastructure::paint::tests::{fill_atlas, screen, TEXT};
+use crate::infrastructure::paint::{LostReason, PixelSize};
 
-const TEXT: TextSize = TextSize {
-    size: 13.0,
-    line_height: 16.0,
-};
 const VIEW: ViewId = ViewId(7);
 
 /// A render loop over a painter of its own.
@@ -118,40 +112,6 @@ fn surface(painter: &Painter, layer: &CAMetalLayer) -> PaneSurface {
     };
     // SAFETY: `layer` is a live CAMetalLayer.
     unsafe { painter.surface(target, one) }.expect("a surface on the layer")
-}
-
-/// A screen of `columns` × `rows` cells of `text`.
-fn screen(columns: usize, rows: u64, text: CellText) -> Frame {
-    let background = Rgba {
-        r: 18,
-        g: 18,
-        b: 20,
-        a: 255,
-    };
-    let cell = FrameCell {
-        text,
-        width: CellWidth::Single,
-        fg: Rgba {
-            r: 212,
-            g: 212,
-            b: 216,
-            a: 255,
-        },
-        bg: background,
-        style: CellStyle::default(),
-    };
-    Frame {
-        rows: (0..rows)
-            .map(|line| FrameRow {
-                line: LineNo(line),
-                cells: vec![cell.clone(); columns],
-            })
-            .collect(),
-        offset_px: 0.0,
-        cursor: None,
-        highlights: Vec::new(),
-        background,
-    }
 }
 
 fn blank(columns: usize, rows: u64) -> Frame {

@@ -25,10 +25,54 @@ mod support {
     use std::sync::mpsc;
     use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+    use keepdeck_vt::LineNo;
+
     use super::*;
+    use crate::domain::frame::{CellStyle, CellText, CellWidth, FrameCell, FrameRow};
     use crate::domain::theme::Rgba;
     use crate::infrastructure::macos::fonts::sf_mono;
     use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
+
+    /// The text size the tests draw at.
+    pub(crate) const TEXT: TextSize = TextSize {
+        size: 13.0,
+        line_height: 16.0,
+    };
+
+    /// A screen of `columns` × `rows` cells of `text`, in the theme's
+    /// colours.
+    pub(crate) fn screen(columns: usize, rows: u64, text: CellText) -> Frame {
+        let background = Rgba {
+            r: 18,
+            g: 18,
+            b: 20,
+            a: 255,
+        };
+        let cell = FrameCell {
+            text,
+            width: CellWidth::Single,
+            fg: Rgba {
+                r: 212,
+                g: 212,
+                b: 216,
+                a: 255,
+            },
+            bg: background,
+            style: CellStyle::default(),
+        };
+        Frame {
+            rows: (0..rows)
+                .map(|line| FrameRow {
+                    line: LineNo(line),
+                    cells: vec![cell.clone(); columns],
+                })
+                .collect(),
+            offset_px: 0.0,
+            cursor: None,
+            highlights: Vec::new(),
+            background,
+        }
+    }
 
     /// Fill what is left of `painter`'s atlas with glyphs no text draws: a
     /// glyph not yet in it finds no room until the tick ends.
@@ -47,13 +91,7 @@ mod support {
     /// A display tick that drew: an empty Frame drawn into a pixel, then the
     /// tick's end.
     pub(in crate::infrastructure::paint) fn drawing_tick(painter: &mut Painter) {
-        let mut pane = painter.pane(
-            2.0,
-            TextSize {
-                size: 13.0,
-                line_height: 16.0,
-            },
-        );
+        let mut pane = painter.pane(2.0, TEXT);
         let target = Target::new(
             painter,
             PixelSize {

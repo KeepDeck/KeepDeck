@@ -12,19 +12,15 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use keepdeck_terminal::domain::frame::{
-    CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow,
-};
-use keepdeck_terminal::domain::theme::Rgba;
+use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
-use keepdeck_terminal::infrastructure::paint::{Acquired, Painted, Painter, PixelSize, TextSize};
-use keepdeck_vt::LineNo;
+use keepdeck_terminal::infrastructure::paint::{Acquired, Painted, Painter, PixelSize};
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
-use support::phys_footprint;
+use support::{phys_footprint, screen, TEXT};
 
 const CYCLES: u32 = 150;
 const WARM_UP: u32 = 10;
@@ -153,7 +149,7 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
         );
         surface.resize(SIZE);
     }
-    let mut pane = painter.pane(2.0, text_size());
+    let mut pane = painter.pane(2.0, TEXT);
     for _ in 0..FRAMES {
         let Acquired::Ready(drawable) = surface.acquire().expect("a drawable") else {
             panic!("a layer of no window is neither hidden nor late");
@@ -171,41 +167,11 @@ fn attach_draw_detach(painter: &mut Painter, frame: &Frame, first: bool) -> Weak
     weak
 }
 
-fn text_size() -> TextSize {
-    TextSize {
-        size: 13.0,
-        line_height: 16.0,
-    }
-}
-
 /// `abc` on the theme's background.
 fn three_glyphs() -> Frame {
-    let background = Rgba {
-        r: 18,
-        g: 18,
-        b: 20,
-        a: 255,
-    };
-    let cell = |ch| FrameCell {
-        text: CellText::Char(ch),
-        width: CellWidth::Single,
-        fg: Rgba {
-            r: 212,
-            g: 212,
-            b: 216,
-            a: 255,
-        },
-        bg: background,
-        style: CellStyle::default(),
-    };
-    Frame {
-        rows: vec![FrameRow {
-            line: LineNo(0),
-            cells: vec![cell('a'), cell('b'), cell('c')],
-        }],
-        offset_px: 0.0,
-        cursor: None,
-        highlights: Vec::new(),
-        background,
+    let mut frame = screen(3, 1, 'a');
+    for (cell, ch) in frame.rows[0].cells.iter_mut().zip(['a', 'b', 'c']) {
+        cell.text = CellText::Char(ch);
     }
+    frame
 }
