@@ -1,7 +1,8 @@
 //! Where the page shows terminals: the layout it sends whenever a terminal's
-//! hole moves, resizes, shows or hides — one whole snapshot per epoch.
+//! hole moves, resizes, shows or hides, or the dragged pane moves — one whole
+//! snapshot per epoch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -47,6 +48,15 @@ impl Placed {
     }
 }
 
+/// The pane being dragged, shown live above the page at `rect` (its content
+/// scaled to fit, its aspect kept), `opacity` opaque.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Ghost {
+    pub view: ViewId,
+    pub rect: CssRect,
+    pub opacity: f64,
+}
+
 /// Every shown view at one epoch. A view not listed is hidden: visibility is
 /// membership, so a layout that is skipped loses nothing. A view listed twice
 /// counts once, as first listed.
@@ -54,9 +64,38 @@ impl Placed {
 pub struct Layout {
     pub epoch: Epoch,
     pub shown: Vec<Placed>,
+    /// A view shown above the page too, following the pointer; none while
+    /// nothing is dragged. A layout written without it has none, as serde
+    /// reads a missing `Option`.
+    pub ghost: Option<Ghost>,
+}
+
+/// Where a view shows: in its hole below the page, or as the ghost above it.
+/// Each slot is a pane of its own, drawn from the view's one Frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Slot {
+    Hole(ViewId),
+    Ghost(ViewId),
+}
+
+impl Slot {
+    /// The view the slot shows.
+    pub fn view(self) -> ViewId {
+        match self {
+            Slot::Hole(view) | Slot::Ghost(view) => view,
+        }
+    }
 }
 
 impl Layout {
+    /// Every slot the layout shows a view in: each listed view's hole, and
+    /// the ghost's — a view need not be listed to be dragged.
+    pub fn slots(&self) -> BTreeSet<Slot> {
+        let holes = self.shown.iter().map(|placed| Slot::Hole(placed.view));
+        let ghost = self.ghost.map(|ghost| Slot::Ghost(ghost.view));
+        holes.chain(ghost).collect()
+    }
+
     /// Each listed view's place: a view listed twice is placed where it is
     /// listed first.
     pub fn places(&self) -> BTreeMap<ViewId, &Placed> {

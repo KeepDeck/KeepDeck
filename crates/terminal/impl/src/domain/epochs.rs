@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
-use super::layout::{Epoch, Layout, ViewId};
+use super::layout::{Epoch, Layout, Slot};
 use super::marker::MarkerFormat;
 use super::place::Placement;
 
@@ -168,13 +168,13 @@ impl Epochs {
         self.applied.as_ref().filter(|_| self.on_stage)
     }
 
-    /// The views the layout on the stage and every waiting layout list.
-    pub fn listed(&self) -> BTreeSet<ViewId> {
+    /// The slots the layout on the stage and every waiting layout show.
+    pub fn listed(&self) -> BTreeSet<Slot> {
         let placed = self.placed().map(|(layout, _)| layout);
         placed
             .into_iter()
             .chain(&self.pending)
-            .flat_map(|layout| layout.shown.iter().map(|placed| placed.view))
+            .flat_map(Layout::slots)
             .collect()
     }
 

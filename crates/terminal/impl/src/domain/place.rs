@@ -3,7 +3,7 @@
 //! top-left, as CSS's do, and every edge lands on a device pixel as WebKit
 //! puts the page's.
 
-use super::layout::{CssRect, Placed};
+use super::layout::{CssRect, Ghost, Placed};
 use super::marker::MarkerFormat;
 
 /// A point on the canvas.
@@ -67,6 +67,12 @@ pub fn rects(placed: &Placed, placement: Placement) -> PaneRects {
             ..hole
         },
     }
+}
+
+/// Where the ghost's layers go: its rect on the canvas, each edge snapped as
+/// a hole's.
+pub fn ghost_rect(ghost: &Ghost, placement: Placement) -> Rect {
+    on_canvas(ghost.rect, placement)
 }
 
 /// CSS (0,0) on the canvas from the marker, which the page puts there and

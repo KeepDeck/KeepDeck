@@ -17,6 +17,8 @@ use crate::infrastructure::paint::tests::{fill_atlas, screen, TEXT};
 use crate::infrastructure::paint::{LostReason, PixelSize};
 
 const VIEW: ViewId = ViewId(7);
+/// `VIEW` in its hole.
+const HOLE: Slot = Slot::Hole(VIEW);
 
 /// A render loop over a painter of its own.
 struct Rig {
@@ -56,12 +58,12 @@ impl Rig {
     }
 
     /// A new layer at 2×, a surface on it and a pane, made with the loop's
-    /// painter and handed over for `view` as made by painter `generation`,
+    /// painter and handed over for `slot` as made by painter `generation`,
     /// with `shown` drawn into it first, as the display draws a pane's first
     /// frame where it makes the pane.
     fn adopt(
         &mut self,
-        view: ViewId,
+        slot: Slot,
         generation: u64,
         shown: Option<Frame>,
     ) -> (Retained<CAMetalLayer>, Vec<Output>) {
@@ -84,7 +86,7 @@ impl Rig {
             CATransaction::flush();
         }
         let outputs = self.handle(Input::Adopt(Box::new(Adopted {
-            view,
+            slot,
             generation,
             surface,
             pane,
@@ -134,7 +136,7 @@ fn blank(columns: usize, rows: u64) -> Frame {
 fn an_equal_frame_is_not_drawn_again() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (_layer, adopted) = rig.adopt(VIEW, 0, Some(blank(80, 24)));
+    let (_layer, adopted) = rig.adopt(HOLE, 0, Some(blank(80, 24)));
     assert!(adopted.is_empty(), "{adopted:?}");
 
     let outputs = rig.submit(VIEW, blank(80, 24));
@@ -145,7 +147,7 @@ fn an_equal_frame_is_not_drawn_again() {
 fn a_changed_frame_is_drawn_once_then_the_loop_sleeps() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (layer, _) = rig.adopt(VIEW, 0, Some(blank(80, 24)));
+    let (layer, _) = rig.adopt(HOLE, 0, Some(blank(80, 24)));
 
     let outputs = rig.submit(VIEW, blank(100, 30));
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
@@ -163,7 +165,7 @@ fn a_changed_frame_is_drawn_once_then_the_loop_sleeps() {
 fn frames_that_come_once_per_refresh_keep_the_ticks_on() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (layer, _) = rig.adopt(VIEW, 0, Some(blank(80, 24)));
+    let (layer, _) = rig.adopt(HOLE, 0, Some(blank(80, 24)));
     let outputs = rig.submit(VIEW, blank(81, 24));
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
 
@@ -182,7 +184,7 @@ fn frames_that_come_once_per_refresh_keep_the_ticks_on() {
 fn glyphs_missing_are_drawn_again_on_the_next_tick() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(10, 4)));
-    let (_layer, _) = rig.adopt(VIEW, 0, Some(blank(10, 4)));
+    let (_layer, _) = rig.adopt(HOLE, 0, Some(blank(10, 4)));
     fill_atlas(
         lock(&rig.shared.painting)
             .painter
@@ -207,7 +209,7 @@ fn glyphs_missing_are_drawn_again_on_the_next_tick() {
 fn an_adopted_pane_without_a_shown_frame_is_drawn_on_the_next_tick() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (layer, outputs) = rig.adopt(VIEW, 0, None);
+    let (layer, outputs) = rig.adopt(HOLE, 0, None);
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
 
     rig.handle(Input::Tick);
@@ -222,7 +224,7 @@ fn an_occluded_window_draws_nothing_until_it_shows() {
     for hide in hidden {
         let mut rig = Rig::new(sf_mono());
         lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-        let (layer, _) = rig.adopt(VIEW, 0, Some(blank(80, 24)));
+        let (layer, _) = rig.adopt(HOLE, 0, Some(blank(80, 24)));
         let before = layer.drawableSize();
 
         assert!(rig.handle(hide(true)).is_empty());
@@ -248,13 +250,13 @@ fn an_occluded_window_draws_nothing_until_it_shows() {
 fn a_release_frees_the_layer_and_its_drawables() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (layer, _) = rig.adopt(VIEW, 0, None);
+    let (layer, _) = rig.adopt(HOLE, 0, None);
     rig.handle(Input::Tick);
     let weak = Weak::from_retained(&layer);
     drop(layer);
     assert!(weak.load().is_some(), "the surface holds its layer");
 
-    rig.handle(Input::Release(VIEW));
+    rig.handle(Input::Release(HOLE));
     assert!(weak.load().is_none(), "the layer outlived its release");
 }
 
@@ -262,7 +264,7 @@ fn a_release_frees_the_layer_and_its_drawables() {
 fn a_rescale_resizes_to_the_new_cell() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (layer, _) = rig.adopt(VIEW, 0, None);
+    let (layer, _) = rig.adopt(HOLE, 0, None);
     rig.handle(Input::Tick);
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
     rig.handle(Input::Tick);
@@ -283,7 +285,7 @@ fn lost() -> Input {
 fn a_lost_device_rebuilds_the_painter_and_drops_every_pane() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
-    let (layer, _) = rig.adopt(VIEW, 0, None);
+    let (layer, _) = rig.adopt(HOLE, 0, None);
     rig.handle(Input::Tick);
     let weak = Weak::from_retained(&layer);
     drop(layer);
@@ -323,14 +325,14 @@ fn an_adoption_from_an_old_painter_is_dropped() {
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
     rig.handle(lost());
 
-    let (stale, outputs) = rig.adopt(VIEW, 0, None);
+    let (stale, outputs) = rig.adopt(HOLE, 0, None);
     assert!(outputs.is_empty(), "{outputs:?}");
     let weak = Weak::from_retained(&stale);
     drop(stale);
     assert!(weak.load().is_none(), "a pane of an old painter is dropped");
     assert!(rig.handle(Input::Tick).is_empty());
 
-    let (layer, outputs) = rig.adopt(VIEW, 1, None);
+    let (layer, outputs) = rig.adopt(HOLE, 1, None);
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
     rig.handle(Input::Tick);
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
@@ -365,7 +367,7 @@ fn a_failed_rebuild_leaves_no_painter_and_draws_nothing() {
     let other = Painter::new(sf_mono(), |_| {}).expect("a painter of SF Mono");
     let (surface, pane) = (surface(&other, &layer), other.pane(2.0, TEXT));
     let outputs = rig.handle(Input::Adopt(Box::new(Adopted {
-        view: VIEW,
+        slot: HOLE,
         generation: 1,
         surface,
         pane,
@@ -376,4 +378,38 @@ fn a_failed_rebuild_leaves_no_painter_and_draws_nothing() {
     );
     assert!(rig.handle(Input::Tick).is_empty());
     assert_eq!(layer.drawableSize(), CGSize::new(1.0, 1.0), "nothing drawn");
+}
+
+/// The Frame `slot`'s pane shows.
+fn shows(rig: &Rig, slot: Slot) -> Option<Arc<Frame>> {
+    rig.render.panes.get(&slot)?.pane.shows().cloned()
+}
+
+#[test]
+fn a_view_s_hole_and_ghost_are_drawn_from_its_one_frame() {
+    let ghost = Slot::Ghost(VIEW);
+    let mut rig = Rig::new(sf_mono());
+    lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
+    let (_hole, _) = rig.adopt(HOLE, 0, Some(blank(80, 24)));
+    let (_ghost, _) = rig.adopt(ghost, 0, Some(blank(80, 24)));
+
+    rig.submit(VIEW, screen(80, 24, CellText::Char('a')));
+    rig.handle(Input::Tick);
+    let latest = lock(&rig.shared.latest).get(&VIEW).cloned();
+    let latest = latest.expect("the view's Frame");
+    for slot in [HOLE, ghost] {
+        let shown = shows(&rig, slot).expect("drawn whole");
+        assert!(
+            Arc::ptr_eq(&shown, &latest),
+            "{slot:?} shows the view's Frame"
+        );
+    }
+
+    rig.handle(Input::Release(ghost));
+    assert!(shows(&rig, ghost).is_none(), "the ghost is gone");
+    rig.submit(VIEW, screen(80, 24, CellText::Char('b')));
+    rig.handle(Input::Tick);
+    let latest = lock(&rig.shared.latest).get(&VIEW).cloned();
+    let shown = shows(&rig, HOLE).expect("the hole is still drawn");
+    assert!(Arc::ptr_eq(&shown, &latest.expect("the view's Frame")));
 }

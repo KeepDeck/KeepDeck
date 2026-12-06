@@ -8,7 +8,9 @@
 //! Animation's commit: it reads the marker from WebKit's tree with its own
 //! walk and decoding and checks that the pane is where that commit shows the
 //! hole, blurred as that epoch's layout says (the page blurs it every other
-//! ten epochs).
+//! ten epochs), and that the ghost shows above the page as that layout says
+//! (the page drags the pane for fifteen epochs out of thirty, moving the
+//! ghost and changing its opacity at every one).
 //!
 //! A new page asks the attach door before its first commit, while WebKit
 //! still shows the page before: its panes stay under its holes until the
@@ -56,7 +58,9 @@ mod checks {
     };
     use serde::Deserialize;
 
-    use super::support::{app, blurs, containers, pump_until, screen, visible, window, TEXT};
+    use super::support::{
+        above, app, blurs, canvas, containers, ghosts, pump_until, screen, visible, window, TEXT,
+    };
 
     const V: ViewId = ViewId(1);
     /// Epochs each page runs, below the marker's period: an epoch is what
@@ -91,7 +95,11 @@ function begin(format) {
     hole.style.left = `${x}px`;
     marker.style.transform = `translateX(${(epoch % format.period) * format.width}px)`;
     const blur = Math.floor(epoch / 10) % 2 * 2;
-    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null, blur }] } });
+    const step = epoch % 60;
+    const ghost = Math.floor(epoch / 15) % 2 === 0
+      ? { view: 1, rect: { x: 20 + 3 * step, y: 120 + 2 * step, width: 80, height: 50 }, opacity: 0.4 + 0.1 * (epoch % 6) }
+      : null;
+    post({ kind: 'layout', layout: { epoch, shown: [{ view: 1, rect: { x, y: 10, width: 200, height: 100 }, clip: null, blur }], ghost } });
     if (epoch < EPOCHS) requestAnimationFrame(frame); else post({ kind: 'done' });
   };
   requestAnimationFrame(frame);
@@ -181,6 +189,8 @@ post({ kind: 'connect' });
         checked: BTreeSet<u64>,
         /// Of those, the ones whose layout blurs the pane.
         blurred: BTreeSet<u64>,
+        /// Of those, the ones whose layout has a ghost.
+        ghosted: BTreeSet<u64>,
         mismatches: Vec<String>,
         /// Watching for the commit in which the marker goes.
         watching: bool,
@@ -295,15 +305,18 @@ post({ kind: 'connect' });
             "only {} of {EPOCHS} epochs checked",
             seen.checked.len()
         );
-        let blurred = seen.blurred.len();
+        let (checked, blurred, ghosted) =
+            (seen.checked.len(), seen.blurred.len(), seen.ghosted.len());
         assert!(
-            blurred >= 10 && seen.checked.len() - blurred >= 10,
-            "{blurred} of {} checked epochs blurred",
-            seen.checked.len()
+            blurred >= 10 && checked - blurred >= 10,
+            "{blurred} of {checked} checked epochs blurred"
+        );
+        assert!(
+            ghosted >= 10 && checked - ghosted >= 10,
+            "{ghosted} of {checked} checked epochs with a ghost"
         );
         println!(
-            "every layout is placed in the commit that shows its marker: ok ({} epochs checked, {blurred} blurred)",
-            seen.checked.len()
+            "every layout is placed in the commit that shows its marker: ok ({checked} epochs checked, {blurred} blurred, {ghosted} with a ghost)"
         );
     }
 
@@ -353,6 +366,7 @@ post({ kind: 'connect' });
             let mut seen = seen.borrow_mut();
             seen.checked.clear();
             seen.blurred.clear();
+            seen.ghosted.clear();
             let page = webview.layer().expect("the page's layer");
             let format = doors.format.get().expect("the attach door's marker");
             seen.page_before =
@@ -416,6 +430,7 @@ post({ kind: 'connect' });
                 let mut seen = seen.borrow_mut();
                 seen.checked.clear();
                 seen.blurred.clear();
+                seen.ghosted.clear();
                 let page = webview.layer().expect("the page's layer");
                 let format = doors.format.get().expect("the attach door's marker");
                 seen.page_before =
@@ -493,6 +508,7 @@ post({ kind: 'connect' });
                     blur: 0.0,
                 })
                 .collect(),
+            ghost: None,
         };
         let display = doors.display.borrow();
         let display = display.as_ref().expect("a display");
@@ -613,9 +629,14 @@ post({ kind: 'connect' });
         };
         let (width, height) = (f64::from(format.width), f64::from(format.height));
         let shown = visible(webview);
+        let above = above(webview).and_then(|host| canvas(&host));
+        let ghosts: Vec<_> = ghosts(webview)
+            .into_iter()
+            .filter(|ghost| !ghost.isHidden())
+            .collect();
         let Some(marker) = find_marker(&page, width, height) else {
             if seen.watching && seen.visible_when_gone.is_none() {
-                seen.visible_when_gone = Some(shown.len());
+                seen.visible_when_gone = Some(shown.len() + ghosts.len());
             }
             return;
         };
@@ -633,14 +654,10 @@ post({ kind: 'connect' });
             return;
         }
         let epoch = k as u64;
-        let Some(placed) = doors
-            .sent
-            .borrow()
-            .get(&epoch)
-            .map(|layout| layout.shown[0].clone())
-        else {
+        let Some(layout) = doors.sent.borrow().get(&epoch).cloned() else {
             return;
         };
+        let placed = &layout.shown[0];
         let hole_x = placed.rect.x;
         let [pane] = &shown[..] else {
             return;
@@ -669,6 +686,34 @@ post({ kind: 'connect' });
             seen.mismatches.push(format!(
                 "epoch {epoch}: the pane blurred by {:?}, the layout by {blur:?}",
                 blurs(pane)
+            ));
+        }
+        let shows = |ghost: &CALayer| (ghost.frame(), ghost.opacity());
+        let showing: Vec<_> = ghosts.iter().map(|ghost| shows(ghost)).collect();
+        let expected: Vec<_> = layout
+            .ghost
+            .zip(above)
+            .map(|(ghost, above)| {
+                let corner = marker.convertRect_toLayer(bounds, Some(&above)).origin;
+                let (left, top) = (corner.x - k * width + ghost.rect.x, corner.y + ghost.rect.y);
+                let (x0, y0) = (snap(left), snap(top));
+                let frame = CGRect::new(
+                    CGPoint::new(x0, y0),
+                    CGSize::new(
+                        snap(left + ghost.rect.width) - x0,
+                        snap(top + ghost.rect.height) - y0,
+                    ),
+                );
+                (frame, ghost.opacity as f32)
+            })
+            .into_iter()
+            .collect();
+        if !expected.is_empty() {
+            seen.ghosted.insert(epoch);
+        }
+        if showing != expected {
+            seen.mismatches.push(format!(
+                "epoch {epoch}: the ghost shows {showing:?}, the layout says {expected:?}"
             ));
         }
     }

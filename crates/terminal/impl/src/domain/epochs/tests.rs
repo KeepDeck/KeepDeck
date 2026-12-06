@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::layout::{CssRect, Placed};
+use crate::domain::layout::{CssRect, Ghost, Placed, ViewId};
 use crate::domain::marker::MARKER;
 use crate::domain::place::Point;
 use keepdeck_fsm::Work;
@@ -24,6 +24,7 @@ fn l(epoch: u64) -> Layout {
             clip: None,
             blur: 0.0,
         }],
+        ghost: None,
     }
 }
 
@@ -379,12 +380,43 @@ fn a_rebuilt_painter_makes_every_pane_anew_where_the_stage_has_it() {
 }
 
 #[test]
-fn the_listed_views_are_the_placed_and_the_waiting_layouts_views() {
+fn the_listed_slots_are_the_placed_and_the_waiting_layouts_slots() {
     let mut epochs = exact_with(3);
     let mut other = l(4);
     other.shown[0].view = ViewId(2);
     arrive(&mut epochs, other, p1());
-    assert_eq!(epochs.listed(), BTreeSet::from([ViewId(1), ViewId(2)]));
+    assert_eq!(
+        epochs.listed(),
+        BTreeSet::from([Slot::Hole(ViewId(1)), Slot::Hole(ViewId(2))])
+    );
     commit(&mut epochs, None, p1());
     assert_eq!(epochs.listed(), BTreeSet::new(), "lost: nothing is listed");
+}
+
+#[test]
+fn the_ghost_of_a_waiting_and_of_the_placed_layout_is_listed() {
+    let ghost = Slot::Ghost(ViewId(2));
+    let mut epochs = exact_with(3);
+    let mut dragging = l(4);
+    dragging.ghost = Some(Ghost {
+        view: ViewId(2),
+        rect: CssRect {
+            x: 10.0,
+            y: 10.0,
+            width: 80.0,
+            height: 50.0,
+        },
+        opacity: 0.6,
+    });
+    arrive(&mut epochs, dragging.clone(), p1());
+    assert!(epochs.listed().contains(&ghost), "waiting");
+    assert_eq!(commit(&mut epochs, Some(4), p1()), placing(dragging, p1()));
+    assert!(epochs.listed().contains(&ghost), "placed");
+    arrive(&mut epochs, l(5), p1());
+    assert!(
+        epochs.listed().contains(&ghost),
+        "placed, a layout without it waiting"
+    );
+    assert_eq!(commit(&mut epochs, Some(5), p1()), placing(l(5), p1()));
+    assert!(!epochs.listed().contains(&ghost), "the drag is over");
 }

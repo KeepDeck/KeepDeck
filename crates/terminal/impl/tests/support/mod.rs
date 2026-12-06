@@ -78,26 +78,47 @@ pub fn pump(limit: Duration) {
 
 /// The host view: the sibling directly below `webview`.
 pub fn host(webview: &NSView) -> Option<Retained<NSView>> {
+    sibling(webview, -1)
+}
+
+/// The ghost's host view: the sibling directly above `webview`.
+pub fn above(webview: &NSView) -> Option<Retained<NSView>> {
+    sibling(webview, 1)
+}
+
+/// The sibling `by` places from `webview` among its parent's subviews,
+/// back to front.
+fn sibling(webview: &NSView, by: isize) -> Option<Retained<NSView>> {
     // SAFETY: read on the main thread.
     let parent = unsafe { webview.superview() }?;
     let siblings = parent.subviews();
     let index = siblings.iter().position(|view| &*view == webview)?;
-    siblings.iter().nth(index.checked_sub(1)?)
+    siblings.iter().nth(index.checked_add_signed(by)?)
 }
 
-/// The containers on the canvas: the host's root layer's first sublayer's
-/// sublayers.
-pub fn containers(webview: &NSView) -> Vec<Retained<CALayer>> {
-    let Some(canvas) = host(webview)
-        .and_then(|host| host.layer())
-        // SAFETY: read on the main thread.
-        .and_then(|root| unsafe { root.sublayers() })
-        .and_then(|layers| layers.firstObject())
-    else {
+/// A host view's canvas: its root layer's first sublayer.
+pub fn canvas(host: &NSView) -> Option<Retained<CALayer>> {
+    // SAFETY: read on the main thread.
+    unsafe { host.layer()?.sublayers() }?.firstObject()
+}
+
+/// The containers on a host view's canvas.
+fn on_canvas(host: Option<Retained<NSView>>) -> Vec<Retained<CALayer>> {
+    let Some(canvas) = host.and_then(|host| canvas(&host)) else {
         return Vec::new();
     };
     // SAFETY: read on the main thread.
     unsafe { canvas.sublayers() }.map_or_else(Vec::new, |layers| layers.to_vec())
+}
+
+/// The containers below the page, where the holes show.
+pub fn containers(webview: &NSView) -> Vec<Retained<CALayer>> {
+    on_canvas(host(webview))
+}
+
+/// The containers above the page, where the ghost shows.
+pub fn ghosts(webview: &NSView) -> Vec<Retained<CALayer>> {
+    on_canvas(above(webview))
 }
 
 /// The metal layer in a container.

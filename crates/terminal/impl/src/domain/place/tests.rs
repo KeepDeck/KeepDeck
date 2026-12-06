@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::layout::ViewId;
+use crate::domain::layout::{Ghost, ViewId};
 use crate::domain::marker::MARKER;
 
 const TOP_LEFT: Point = Point { x: 0.0, y: 0.0 };
@@ -138,5 +138,28 @@ fn the_part_of_the_webview_under_the_title_bar_is_the_fallback_inset() {
         fallback_origin(Point { x: 8.0, y: 4.0 }, 600.0, 650.0),
         Point { x: 8.0, y: 4.0 },
         "a webview below the title bar has no inset"
+    );
+}
+
+#[test]
+fn the_ghost_lands_on_device_pixels_as_a_hole_does() {
+    let rect = css(10.3, 20.6, 80.2, 50.1);
+    let placement = Placement::new(Point { x: 3.1, y: 28.0 }, 2.0);
+    let ghost = Ghost {
+        view: ViewId(1),
+        rect,
+        opacity: 0.5,
+    };
+    let at = ghost_rect(&ghost, placement);
+    assert_eq!(at, rects(&hole(rect), placement).container);
+    assert_eq!(
+        at,
+        Rect {
+            x: 13.5,
+            y: 48.5,
+            width: 80.0,
+            height: 50.0
+        },
+        "each edge on the 2x grid"
     );
 }

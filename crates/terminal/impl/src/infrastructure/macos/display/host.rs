@@ -1,23 +1,24 @@
-//! The host: a layer-hosting view directly below the webview, as big as the
-//! webview's parent, and on it one container layer and one CAMetalLayer per
-//! shown pane. The main thread owns every layer here and changes only their
-//! properties — frames, visibility, a blur filter; what a metal layer shows
-//! is drawn through its surface.
+//! The hosts: two layer-hosting views as big as the webview's parent, one
+//! directly below the webview, where the holes show, and one directly above
+//! it, where the dragged pane's ghost shows; on each, one container layer and
+//! one CAMetalLayer per pane. The main thread owns every layer here and
+//! changes only their properties — frames, visibility, a blur filter, an
+//! opacity; what a metal layer shows is drawn through its surface.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{sel, MainThreadMarker};
+use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColor;
 use objc2_core_image::{kCIInputRadiusKey, CIFilter};
 use objc2_foundation::{
     ns_string, NSArray, NSDictionary, NSNull, NSNumber, NSObjectNSKeyValueCoding, NSObjectProtocol,
-    NSString,
+    NSPoint, NSString,
 };
 use objc2_quartz_core::{
-    kCAGravityBottomLeft, kCAOnOrderIn, kCAOnOrderOut, CAAction, CAAutoresizingMask, CALayer,
-    CALayerContentsGravity, CAMetalLayer,
+    kCAGravityBottomLeft, kCAGravityResizeAspect, kCAOnOrderIn, kCAOnOrderOut, CAAction,
+    CAAutoresizingMask, CALayer, CALayerContentsGravity, CAMetalLayer,
 };
 
 use super::{Opaque, Transparency};
@@ -25,28 +26,61 @@ use crate::domain::place::{PaneRects, Point, Rect};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::rgba;
 
-/// Where a drawable sits in a metal layer larger or smaller than it: at the
-/// visual top-left, cropped or left uncovered there, never scaled. CALayer.h:
-/// "'bottom' always means Minimum Y and 'top' always means Maximum Y"; the
-/// canvas is geometry-flipped, so its descendants' minimum Y is the visual top,
-/// and bottom-left is the visual top-left. (Top-left would pin the drawable to
-/// the visual bottom and shift every pane down by the part of a cell its hole
-/// has beyond the grid.)
-fn gravity() -> &'static CALayerContentsGravity {
-    // SAFETY: a QuartzCore constant, set before any code runs.
-    unsafe { kCAGravityBottomLeft }
+/// How a pane's drawable sits in its metal layer, larger or smaller than it.
+#[derive(Clone, Copy)]
+pub(super) enum Fit {
+    /// At the visual top-left, cropped or left uncovered there, never
+    /// scaled: a hole. CALayer.h: "'bottom' always means Minimum Y and 'top'
+    /// always means Maximum Y"; the canvas is geometry-flipped, so its
+    /// descendants' minimum Y is the visual top, and bottom-left is the
+    /// visual top-left. (Top-left would pin the drawable to the visual bottom
+    /// and shift every pane down by the part of a cell its hole has beyond
+    /// the grid.)
+    Grid,
+    /// Scaled to fit the layer, its aspect kept: the ghost.
+    Scaled,
 }
 
-/// The view below the webview and the canvas on it: a geometry-flipped layer
-/// as big as the view, so y runs down from the top as CSS's does and every
-/// pane stays put at the top while the window grows.
+impl Fit {
+    fn gravity(self) -> &'static CALayerContentsGravity {
+        // SAFETY: QuartzCore constants, set before any code runs.
+        unsafe {
+            match self {
+                Fit::Grid => kCAGravityBottomLeft,
+                Fit::Scaled => kCAGravityResizeAspect,
+            }
+        }
+    }
+}
+
+/// A view by the webview and the canvas on it: a geometry-flipped layer as
+/// big as the view, so y runs down from the top as CSS's does and every pane
+/// stays put at the top while the window grows. Both hosts' canvases share
+/// one geometry, so one placement serves both.
 pub(super) struct Host {
     view: Retained<NSView>,
     canvas: Retained<CALayer>,
 }
 
-/// A pane's layers: the container clips and blurs; the metal layer is the
-/// hole and shows the pane's drawables over its background.
+define_class!(
+    /// The above host's view: hit-testing finds nothing in it, so no click,
+    /// wheel or drag stops at it.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KeepDeckTerminalPassView"]
+    struct PassView;
+
+    impl PassView {
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
+            std::ptr::null_mut()
+        }
+    }
+);
+
+/// A pane's layers: the container clips, blurs a hole and fades the ghost;
+/// the metal layer is the hole, or the ghost, and shows the pane's drawables
+/// over its background.
 pub(super) struct PaneLayers {
     container: Retained<CALayer>,
     pub metal: Retained<CAMetalLayer>,
@@ -59,29 +93,32 @@ pub(super) struct PaneLayers {
 }
 
 impl Host {
-    /// A layer-hosting view directly below `webview` in `parent`, as big as
-    /// `parent` and following its size. It says it uses Core Image filters,
-    /// which the panes' blur is.
+    /// The view directly below `webview` in `parent`, where the holes show.
+    /// It says it uses Core Image filters, which the panes' blur is.
     pub fn below(mtm: MainThreadMarker, webview: &NSView, parent: &NSView) -> Host {
         let view = NSView::initWithFrame(mtm.alloc(), parent.bounds());
-        let root = CALayer::new();
-        view.setLayer(Some(&root));
-        view.setWantsLayer(true);
-        view.setLayerUsesCoreImageFilters(true);
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        let host = host(view, webview, parent, NSWindowOrderingMode::Below);
+        host.view.setLayerUsesCoreImageFilters(true);
+        host
+    }
+
+    /// The view directly above `webview` in `parent`, where the ghost shows,
+    /// hidden until a ghost pane is made. No event stops at it: its hit-test
+    /// finds nothing, it takes no dragged types, and it is hidden whenever no
+    /// ghost exists, so clicks, the wheel, cursor updates and Finder drops
+    /// reach the page.
+    pub fn above(mtm: MainThreadMarker, webview: &NSView, parent: &NSView) -> Host {
+        // SAFETY: NSView's designated initialiser, which PassView keeps.
+        let view: Retained<PassView> =
+            unsafe { msg_send![mtm.alloc::<PassView>(), initWithFrame: parent.bounds()] };
+        let host = host(
+            Retained::into_super(view),
+            webview,
+            parent,
+            NSWindowOrderingMode::Above,
         );
-        let canvas = CALayer::new();
-        still(&canvas);
-        canvas.setGeometryFlipped(true);
-        canvas.setFrame(view.bounds());
-        canvas.setAutoresizingMask(
-            CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
-        );
-        root.addSublayer(&canvas);
-        parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(webview));
-        Host { view, canvas }
+        host.view.setHidden(true);
+        host
     }
 
     pub fn view(&self) -> &NSView {
@@ -107,15 +144,16 @@ impl Host {
     }
 
     /// A pane's layers on the canvas, hidden until placed: the metal layer at
-    /// `scale`, showing `background` wherever no drawable covers it.
-    pub fn new_pane(&self, background: Rgba, scale: f64) -> PaneLayers {
+    /// `scale`, its drawable sitting in it as `fit` says, showing
+    /// `background` wherever no drawable covers it.
+    pub fn new_pane(&self, background: Rgba, scale: f64, fit: Fit) -> PaneLayers {
         let container = CALayer::new();
         still(&container);
         container.setHidden(true);
         container.setMasksToBounds(true);
         let metal = CAMetalLayer::new();
         still(&metal);
-        metal.setContentsGravity(gravity());
+        metal.setContentsGravity(fit.gravity());
         metal.setContentsScale(scale);
         metal.setBackgroundColor(Some(&color(background)));
         container.addSublayer(&metal);
@@ -136,6 +174,35 @@ impl Drop for Host {
     }
 }
 
+/// `view` made a layer-hosting view as big as `parent` and following its
+/// size, with a geometry-flipped canvas, put next to `webview` in `parent` on
+/// the side `order` says. Its root layer is still too: AppKit hides and
+/// shows the view through it, which would fade it in and out.
+fn host(
+    view: Retained<NSView>,
+    webview: &NSView,
+    parent: &NSView,
+    order: NSWindowOrderingMode,
+) -> Host {
+    let root = CALayer::new();
+    still(&root);
+    view.setLayer(Some(&root));
+    view.setWantsLayer(true);
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    let canvas = CALayer::new();
+    still(&canvas);
+    canvas.setGeometryFlipped(true);
+    canvas.setFrame(view.bounds());
+    canvas.setAutoresizingMask(
+        CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
+    );
+    root.addSublayer(&canvas);
+    parent.addSubview_positioned_relativeTo(&view, order, Some(webview));
+    Host { view, canvas }
+}
+
 impl PaneLayers {
     /// Shown at `rects`, blurred by `blur` — the filter set only when the
     /// radius changes.
@@ -148,6 +215,19 @@ impl PaneLayers {
             // SAFETY: an array of Core Image filters, as `filters` takes.
             unsafe { self.container.setFilters(filters.as_deref()) };
         }
+        self.container.setHidden(false);
+    }
+
+    /// The ghost: shown at `rect`, the metal layer filling it, `opacity`
+    /// opaque.
+    pub fn place_ghost(&self, rect: Rect, opacity: f64) {
+        self.container.setFrame(cg(rect));
+        self.metal.setFrame(cg(Rect {
+            x: 0.0,
+            y: 0.0,
+            ..rect
+        }));
+        self.container.setOpacity(opacity as f32);
         self.container.setHidden(false);
     }
 
@@ -233,7 +313,7 @@ fn still(layer: &CALayer) {
     let none: &ProtocolObject<dyn CAAction> = ProtocolObject::from_ref(&*null);
     // SAFETY: QuartzCore constants, set before any code runs.
     let (order_in, order_out) = unsafe { (kCAOnOrderIn, kCAOnOrderOut) };
-    let keys: [&NSString; 12] = [
+    let keys: [&NSString; 13] = [
         ns_string!("bounds"),
         ns_string!("position"),
         ns_string!("frame"),
@@ -244,10 +324,11 @@ fn still(layer: &CALayer) {
         ns_string!("sublayers"),
         ns_string!("anchorPoint"),
         ns_string!("filters"),
+        ns_string!("opacity"),
         order_in,
         order_out,
     ];
-    let actions = NSDictionary::from_slices(&keys, &[none; 12]);
+    let actions = NSDictionary::from_slices(&keys, &[none; 13]);
     layer.setActions(Some(&actions));
 }
 

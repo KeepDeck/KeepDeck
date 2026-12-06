@@ -1,6 +1,7 @@
 //! The render loop: on each tick of the display, it draws every shown pane
-//! whose latest Frame differs from the one it shows, and it sleeps when none
-//! does. It is the only taker of the drawables of the panes it was handed.
+//! whose view's latest Frame differs from the one it shows, and it sleeps
+//! when none does. A view shown in two slots — its hole and the ghost — has
+//! two panes, each drawn from the view's one Frame. It is the only taker of the drawables of the panes it was handed.
 //! It knows wgpu and Frames, no platform: whatever runs it gives it its
 //! inputs on one thread and carries out its outputs — starting and stopping
 //! the ticks, waking the thread that prepares panes, reporting facts.
@@ -17,7 +18,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::domain::frame::Frame;
-use crate::domain::layout::ViewId;
+use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::paint::{
     Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
 };
@@ -79,7 +80,7 @@ pub(crate) enum Input {
     /// A shown pane, from now on drawn here.
     Adopt(Box<Adopted>),
     /// The pane is no longer shown: its surface and its drawables go.
-    Release(ViewId),
+    Release(Slot),
     Occluded(bool),
     Asleep(bool),
     /// The window's backing scale changed: every pane's cell is measured
@@ -95,7 +96,7 @@ pub(crate) enum Input {
 /// made — or, when that draw left glyphs out or got no drawable, the pane
 /// shows no Frame and is drawn on the next tick.
 pub(crate) struct Adopted {
-    pub view: ViewId,
+    pub slot: Slot,
     /// The painter generation the surface and pane were made with.
     pub generation: u64,
     pub surface: PaneSurface,
@@ -127,7 +128,7 @@ pub enum GpuFact {
     RebuildFailed(PaintError),
     /// A pane's surface failed (lost, outdated, invalid): it is not drawn
     /// until it is shown again.
-    Surface(ViewId, PaintError),
+    Surface(Slot, PaintError),
 }
 
 /// A pane the loop draws.
@@ -142,7 +143,7 @@ pub(crate) struct RenderLoop {
     face: Face,
     /// Where a new painter's faults go.
     input: Sender<Input>,
-    panes: BTreeMap<ViewId, Driven>,
+    panes: BTreeMap<Slot, Driven>,
     occluded: bool,
     asleep: bool,
     /// A rebuild failed: there is no painter, and nothing is drawn any more.
@@ -182,15 +183,15 @@ impl RenderLoop {
             Input::Tick => idle_tick = !self.tick(&mut outputs),
             Input::Submitted | Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
-            Input::Release(view) => {
-                self.panes.remove(&view);
+            Input::Release(slot) => {
+                self.panes.remove(&slot);
             }
             Input::Occluded(occluded) => self.occluded = occluded,
             Input::Asleep(asleep) => self.asleep = asleep,
             Input::Rescale(scale) => self.rescale(scale),
             Input::Fault(fault) => self.fault(fault, &mut outputs),
         }
-        let dirty = self.panes.keys().any(|&view| self.dirty(view));
+        let dirty = self.panes.keys().any(|&slot| self.dirty(slot));
         let wanted = self.drawing() && (dirty || (self.ticking && !idle_tick));
         if wanted != self.ticking {
             self.ticking = wanted;
@@ -205,17 +206,17 @@ impl RenderLoop {
         !self.occluded && !self.asleep && !self.painterless
     }
 
-    /// Whether `view`'s latest Frame is not what its pane shows (none, after
-    /// a draw that left glyphs out, a new scale, or before its first draw).
-    /// Frames are compared by value: a Frame equal to the one shown is not
-    /// drawn again, however it was made. The Frame the last draw showed is
-    /// the same one until another is submitted, and is known equal without
-    /// reading a cell.
-    fn dirty(&self, view: ViewId) -> bool {
-        let Some(driven) = self.panes.get(&view) else {
+    /// Whether the latest Frame of `slot`'s view is not what its pane shows
+    /// (none, after a draw that left glyphs out, a new scale, or before its
+    /// first draw). Frames are compared by value: a Frame equal to the one
+    /// shown is not drawn again, however it was made. The Frame the last draw
+    /// showed is the same one until another is submitted, and is known equal
+    /// without reading a cell.
+    fn dirty(&self, slot: Slot) -> bool {
+        let Some(driven) = self.panes.get(&slot) else {
             return false;
         };
-        let latest = lock(&self.shared.latest).get(&view).cloned();
+        let latest = lock(&self.shared.latest).get(&slot.view()).cloned();
         match (latest, driven.pane.shows()) {
             (Some(latest), Some(shown)) => !Arc::ptr_eq(&latest, shown) && *latest != **shown,
             (Some(_), None) => true,
@@ -230,12 +231,12 @@ impl RenderLoop {
             return;
         }
         let Adopted {
-            view,
+            slot,
             surface,
             pane,
             ..
         } = *adopted;
-        self.panes.insert(view, Driven { surface, pane });
+        self.panes.insert(slot, Driven { surface, pane });
     }
 
     /// Draw every dirty pane; whether there was one.
@@ -243,20 +244,20 @@ impl RenderLoop {
         if !self.drawing() {
             return false;
         }
-        let views: Vec<ViewId> = self
+        let slots: Vec<Slot> = self
             .panes
             .keys()
             .copied()
-            .filter(|&view| self.dirty(view))
+            .filter(|&slot| self.dirty(slot))
             .collect();
-        let found = !views.is_empty();
-        for view in views {
-            let Some(frame) = lock(&self.shared.latest).get(&view).cloned() else {
+        let found = !slots.is_empty();
+        for slot in slots {
+            let Some(frame) = lock(&self.shared.latest).get(&slot.view()).cloned() else {
                 continue;
             };
-            if let Err(error) = self.draw(view, frame) {
-                self.panes.remove(&view);
-                outputs.push(Output::Fact(GpuFact::Surface(view, error)));
+            if let Err(error) = self.draw(slot, frame) {
+                self.panes.remove(&slot);
+                outputs.push(Output::Fact(GpuFact::Surface(slot, error)));
             }
         }
         if let Some(painter) = lock(&self.shared.painting).painter.as_mut() {
@@ -265,10 +266,10 @@ impl RenderLoop {
         found
     }
 
-    /// Draw `frame` into `view`'s pane, resized to its grid first. A hidden
+    /// Draw `frame` into `slot`'s pane, resized to its grid first. A hidden
     /// window or a late drawable leaves it to the next tick.
-    fn draw(&mut self, view: ViewId, frame: Arc<Frame>) -> Result<(), PaintError> {
-        let Some(driven) = self.panes.get_mut(&view) else {
+    fn draw(&mut self, slot: Slot, frame: Arc<Frame>) -> Result<(), PaintError> {
+        let Some(driven) = self.panes.get_mut(&slot) else {
             return Ok(());
         };
         driven.surface.resize(driven.pane.size_for(&frame));

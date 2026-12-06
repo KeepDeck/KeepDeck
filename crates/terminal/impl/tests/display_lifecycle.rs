@@ -23,7 +23,7 @@ mod checks {
     use std::time::{Duration, Instant};
 
     use keepdeck_terminal::domain::epochs::CommitSync;
-    use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
+    use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
     use keepdeck_terminal::domain::theme::Rgba;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Opaque, Transparency};
@@ -36,8 +36,8 @@ mod checks {
     use objc2_quartz_core::CAMetalLayer;
 
     use super::support::{
-        app, blurs, containers, host, metal, phys_footprint, pump, pump_until, screen, visible,
-        window, Shot, BACKGROUND, TEXT,
+        above, app, blurs, containers, ghosts, host, metal, phys_footprint, pump, pump_until,
+        screen, visible, window, Shot, BACKGROUND, TEXT,
     };
 
     const V: ViewId = ViewId(1);
@@ -89,6 +89,12 @@ mod checks {
             &display, &webview, &window,
         );
         a_blurred_pane_is_soft_on_screen_in_points_and_sharp_again_when_its_blur_goes(
+            &display, &webview, &window,
+        );
+        the_ghost_host_is_directly_above_the_webview_hidden_without_a_ghost_and_no_point_stops_at_it(
+            &display, &webview,
+        );
+        a_ghost_shows_its_view_live_above_the_page_and_goes_with_its_layout(
             &display, &webview, &window,
         );
         let last = a_hundred_and_fifty_shows_free_every_layer(&display, &webview, &window);
@@ -383,6 +389,219 @@ mod checks {
         );
     }
 
+    /// The ghost's host is the webview's sibling directly above it, the
+    /// holes' directly below; it is hidden while there is no ghost pane, and
+    /// while one shows no point of the webview hit-tests to it or to anything
+    /// in it. A ghost needs no hole of its view, and its pane is made — shown
+    /// at once — when its view's first Frame comes.
+    fn the_ghost_host_is_directly_above_the_webview_hidden_without_a_ghost_and_no_point_stops_at_it(
+        display: &Display,
+        webview: &NSView,
+    ) {
+        const D: ViewId = ViewId(11);
+        // SAFETY: read on the main thread.
+        let parent = unsafe { webview.superview() }.expect("a parent");
+        let siblings = parent.subviews();
+        let index = |view: &NSView| siblings.iter().position(|sibling| &*sibling == view);
+        let (below, over) = (
+            host(webview).expect("a host view"),
+            above(webview).expect("a ghost host view"),
+        );
+        let first = index(&below).expect("the host among the siblings");
+        assert_eq!(
+            [index(webview), index(&over)],
+            [Some(first + 1), Some(first + 2)],
+            "below, the webview, above: adjacent"
+        );
+        assert!(over.isHidden(), "no ghost: hidden");
+
+        // No hole: D is dragged from somewhere the page does not list.
+        let mut dragging = layout(6, &[]);
+        // The webview's left half.
+        dragging.ghost = Some(Ghost {
+            view: D,
+            rect: CssRect {
+                x: 0.0,
+                y: 0.0,
+                width: WEBVIEW.size.width / 2.0,
+                height: WEBVIEW.size.height,
+            },
+            opacity: 1.0,
+        });
+        display.layout(dragging);
+        assert!(over.isHidden(), "no Frame for D: no ghost pane");
+        display.submit(D, screen(10, 2, ' '));
+        assert!(!over.isHidden(), "a ghost pane: shown");
+        assert_eq!(
+            ghosts(webview).iter().filter(|g| !g.isHidden()).count(),
+            1,
+            "the ghost shows as its Frame comes"
+        );
+        // SAFETY: read on the main thread.
+        let frame_view = unsafe { parent.superview() };
+        let mut stopped = Vec::new();
+        for column in 0..20 {
+            for row in 0..15 {
+                let point = CGPoint::new(
+                    WEBVIEW.origin.x + (f64::from(column) + 0.5) * WEBVIEW.size.width / 20.0,
+                    WEBVIEW.origin.y + (f64::from(row) + 0.5) * WEBVIEW.size.height / 15.0,
+                );
+                let hit = parent.hitTest(parent.convertPoint_toView(point, frame_view.as_deref()));
+                if hit.as_deref() != Some(webview) {
+                    stopped.push(point);
+                }
+            }
+        }
+        assert!(
+            stopped.is_empty(),
+            "points that missed the webview: {stopped:?}"
+        );
+
+        display.layout(layout(7, &[]));
+        assert!(over.isHidden(), "the ghost gone: hidden again");
+        assert!(ghosts(webview).is_empty());
+        display.close(D);
+        println!(
+            "the ghost host is directly above the webview, hidden without a ghost, and no point stops at it: ok"
+        );
+    }
+
+    /// The ghost is a pane of its own above the page, drawn from its view's
+    /// Frame: at its layout's rect, its content scaled to fit, its aspect
+    /// kept, as opaque as the layout says from the frame its layout is placed
+    /// in; it follows each new Frame of its view, background and all; and it
+    /// goes, layers and drawables, with the first layout without it, or with
+    /// its view.
+    fn a_ghost_shows_its_view_live_above_the_page_and_goes_with_its_layout(
+        display: &Display,
+        webview: &NSView,
+        window: &NSWindow,
+    ) {
+        const D: ViewId = ViewId(12);
+        let rgba = |r, g, b| Rgba { r, g, b, a: 255 };
+        // Every cell `cells` but the last column's, blue.
+        let coloured = |cells: Rgba, background: Rgba| {
+            let mut frame = screen(10, 2, ' ');
+            frame.background = background;
+            for row in &mut frame.rows {
+                for (column, cell) in row.cells.iter_mut().enumerate() {
+                    cell.bg = if column == 9 {
+                        rgba(30, 30, 220)
+                    } else {
+                        cells
+                    };
+                }
+            }
+            frame
+        };
+        let (red, green, teal) = (rgba(230, 30, 30), rgba(30, 200, 30), rgba(20, 90, 200));
+        // The grid's width and 10 points more than its aspect's height: the
+        // content, scaled, fills the ghost's width, and its background shows
+        // above and below it.
+        let cell = Painter::new(sf_mono(), |_| {})
+            .expect("a painter of SF Mono")
+            .cell_metrics(TEXT, window.backingScaleFactor() as f32);
+        let grid = grid(cell, 10, 2);
+        let (width, height) = (66.0, (66.0 * grid.height / grid.width).round() + 10.0);
+        // Over D's hole below its grid, where the hole shows the background.
+        let dragging = |epoch, opacity| {
+            let mut layout = layout(epoch, &[D]);
+            layout.ghost = Some(Ghost {
+                view: D,
+                rect: CssRect {
+                    x: 110.0,
+                    y: 60.0,
+                    width,
+                    height,
+                },
+                opacity,
+            });
+            layout
+        };
+        // The webview's top-left is (20, 20) on the canvas.
+        let at = CGRect::new(CGPoint::new(130.0, 80.0), CGSize::new(width, height));
+        let middle = CGPoint::new(at.origin.x + width / 2.0, at.origin.y + height / 2.0);
+        let last_column = CGPoint::new(at.origin.x + width - 3.0, middle.y);
+        let above_the_grid = CGPoint::new(middle.x, at.origin.y + 2.0);
+        let below_the_ghost = CGPoint::new(middle.x, at.origin.y + height + 3.0);
+        let pane_red = CGPoint::new(33.0, 31.0);
+        let shows = |what: &str, holds: &dyn Fn(&Shot) -> Option<bool>| {
+            pump_until(what, Duration::from_millis(120), || {
+                Shot::of(window).and_then(|shot| holds(&shot)) == Some(true)
+            });
+        };
+
+        display.submit(D, coloured(red, BACKGROUND));
+        display.layout(dragging(8, 1.0));
+        let shown: Vec<_> = ghosts(webview)
+            .into_iter()
+            .filter(|g| !g.isHidden())
+            .collect();
+        let [ghost] = &shown[..] else {
+            panic!("one ghost shows: {}", shown.len());
+        };
+        assert_eq!(ghost.frame(), at, "at the layout's rect");
+        assert_eq!(ghost.opacity(), 1.0);
+        shows("the ghost opaque, scaled to fit", &|shot| {
+            let (ghost, pane) = (shot.rgb(middle)?, shot.rgb(pane_red)?);
+            let (last, background) = (shot.rgb(last_column)?, shot.rgb(above_the_grid)?);
+            Some(
+                pane[0] > 150
+                    && i32::from(ghost[0]) >= i32::from(pane[0]) * 9 / 10
+                    && last[2] > 150
+                    && last[0] < 100
+                    && background.iter().all(|&channel| channel < 60),
+            )
+        });
+
+        display.layout(dragging(9, 0.5));
+        assert_eq!(ghost.opacity(), 0.5, "as opaque as the layout says");
+        shows("the ghost half opaque, at once", &|shot| {
+            // Half the pane's red over the hole's background, just below the
+            // ghost: within a few levels, not on its way from opaque.
+            let ghost = i32::from(shot.rgb(middle)?[0]);
+            let pane = i32::from(shot.rgb(pane_red)?[0]);
+            let beneath = i32::from(shot.rgb(below_the_ghost)?[0]);
+            Some((ghost * 2 - (pane + beneath)).abs() <= 20)
+        });
+
+        display.submit(D, coloured(green, teal));
+        pump_until(
+            "the ghost follows its Frame",
+            Duration::from_secs(1),
+            || {
+                // Half the ghost over D's hole, which shows teal there now
+                // too: green over teal, and teal — not the old background
+                // over teal, about half as blue.
+                Shot::of(window).is_some_and(|shot| {
+                    let cells = shot.rgb(middle).is_some_and(|rgb| rgb[1] > rgb[0] + 40);
+                    let background = shot
+                        .rgb(above_the_grid)
+                        .is_some_and(|rgb| rgb[2] > 150 && rgb[0] < 80);
+                    cells && background
+                })
+            },
+        );
+
+        let weak = Weak::from_retained(&metal(ghost));
+        drop(shown);
+        display.layout(layout(10, &[D]));
+        assert!(ghosts(webview).is_empty(), "the ghost's layers go");
+        assert!(above(webview).expect("a ghost host view").isHidden());
+        pump_until(
+            "the ghost's metal layer is freed",
+            Duration::from_secs(2),
+            || weak.load().is_none(),
+        );
+
+        display.layout(dragging(11, 1.0));
+        assert_eq!(ghosts(webview).len(), 1, "dragged again");
+        display.close(D);
+        assert!(ghosts(webview).is_empty(), "the ghost goes with its view");
+        assert!(above(webview).expect("a ghost host view").isHidden());
+        println!("a ghost shows its view live above the page and goes with its layout: ok");
+    }
+
     /// Each cycle shows V (its first frame drawn on the main thread), has the
     /// render thread draw it at a new grid, and hides it: its metal layer is
     /// freed, and the footprint stays at its warm baseline. Returns the last
@@ -443,13 +662,18 @@ mod checks {
         webview: &NSView,
         last: Weak<CAMetalLayer>,
     ) {
-        let host = host(webview).expect("a host view");
+        let hosts = [
+            host(webview).expect("a host view"),
+            above(webview).expect("a ghost host view"),
+        ];
         drop(display);
-        // SAFETY: read on the main thread.
-        assert!(
-            unsafe { host.superview() }.is_none(),
-            "the host view is gone"
-        );
+        for host in hosts {
+            // SAFETY: read on the main thread.
+            assert!(
+                unsafe { host.superview() }.is_none(),
+                "the host views are gone"
+            );
+        }
         pump_until("the last layer is freed", Duration::from_secs(2), || {
             last.load().is_none()
         });
@@ -475,6 +699,7 @@ mod checks {
                     blur: 0.0,
                 })
                 .collect(),
+            ghost: None,
         }
     }
 
