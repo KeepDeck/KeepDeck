@@ -132,28 +132,37 @@ divergence; one with no class fails the test.
 Every divergence falls in one class:
 
 - `widths`: a cluster's width or grouping as Ink counts it where xterm
-  counts by its Unicode version and joins only zero-width code points, and
-  what that moved along the rest of its row and the rows it wraps into;
+  counts by its Unicode version and joins only zero-width code points — a
+  cell whose cluster the two sides measure apart, or that xterm splits
+  where UAX #29 joins — and what that moved along the rest of its row and
+  the rows it wraps into;
 - `widths·displaced`: rows, history, cursor and cursor reports that a
-  width earlier in the output moved — the logical lines still match, or
-  the lines were written by a cursor a width moved and no point has
-  matched fully since;
+  width earlier in the output moved, read by content: the logical lines,
+  aligned from the last, still match pair by pair (cut to what a side whose
+  first row continues a line still holds, and past as many empty lines as
+  the drift), or a line written since lies within the drift of its own,
+  where the drift is how far Ink's span and xterm's advance set apart the
+  clusters that reached print (read by a parser beside the emulator's, as
+  xterm joins and advances); a mark in a title or a DCS moves nothing;
 - `reflow`: an alternate-screen cell xterm keeps past the width and shows
-  again when the screen widens; keepdeck-vt cuts alternate lines to the
-  width;
+  again when the screen widens, or that a left shift (DCH, SL, DECDC)
+  since brought into view; keepdeck-vt cuts alternate lines to the width;
 - `lnm`: LNM is the pane's `convertEol` on both sides, so nothing is
   expected here and the count stays 0;
 - `improvement:<name>`, where keepdeck-vt differs from xterm on purpose:
   `cluster-cap` (a cell holds 32 code points, xterm's grows without
   bound), `ed1-wrap-below-cursor` (xterm's ED1 in the last column clears
   the wrap of a ring line, not the row below, and throws on the last row
-  with no history), `wide-pair-hygiene` (xterm leaves a wide head whose
-  second column a narrow character overwrote with DECAWM off),
+  with no history; a reflow that rewraps that line keeps the class),
+  `wide-pair-hygiene` (xterm leaves half a wide pair — a head whose second
+  column a narrow character overwrote with DECAWM off, a tail with no head
+  — or blanks the tail of a pair keepdeck-vt holds whole),
   `utf8-split-after-80` (xterm loses a character whose UTF-8 sequence a
   chunk split after a held `0x80`), `sgr59-default-underline` (SGR 59
   reads back as white in xterm) and `alt-keeps-no-history` (xterm's
   alternate buffer, made shorter while hidden, keeps lines above its
-  screen and brings them back when it grows).
+  screen and brings them back when it grows: only where its rows and its
+  cursor stand that many rows lower).
 
 ### The campaigns
 
@@ -175,13 +184,19 @@ Two campaigns go further than `cargo test`, and run by hand:
 
 The last run (December 2026) fuzzed 600 000 streams once and 200 000
 twice (30 minutes), each property at 20 000 cases, and compared 5415
-points per reference with no divergence left unclassified:
+points per reference:
 
 | Divergences | `today` | `unicode11` |
 |---|---|---|
-| committed streams (275 points) | widths 402, displaced 86, ed1 4, utf8 4, sgr59 2, hygiene 1, reflow 1 | widths 388, displaced 67, ed1 4, utf8 4, hygiene 3, sgr59 2, reflow 1 |
-| 2000 generated streams | widths 11 313, displaced 1693, alt history 81, cluster cap 64, reflow 23, utf8 7 | widths 11 626, displaced 2007, alt history 85, cluster cap 72, reflow 23, utf8 6 |
-| the same with every code point above U+009F taken out | alt history 78, reflow 56 | alt history 78, reflow 56 |
+| committed streams (284 points) | widths 403, displaced 85, reflow 8, ed1 4, utf8 4, sgr59 2, hygiene 1 | widths 387, displaced 68, reflow 8, ed1 4, utf8 4, hygiene 3, sgr59 2 |
+| 2000 generated streams | widths 11 299, displaced 1701, alt history 77, cluster cap 55, reflow 23, utf8 7, **unclassified 19** (2 streams) | widths 11 532, displaced 2083, alt history 80, cluster cap 65, reflow 23, utf8 6, **unclassified 30** (3 streams) |
+| the same, every code point above U+009F taken out | alt history 78, reflow 56 | alt history 78, reflow 56 |
+
+The unclassified ones (`fuzz-1196` and `fuzz-1401` under both references,
+`fuzz-0309` and `fuzz-1041` under `unicode11`) are lines a width moved
+onto other rows that an erase or a scroll then took on one side only: the
+same streams with the code points above U+009F taken out are clean, but no
+content left on the screen shows the move, so no class takes them.
 
 ## Speed
 

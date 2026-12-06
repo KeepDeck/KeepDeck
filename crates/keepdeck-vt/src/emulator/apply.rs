@@ -30,7 +30,7 @@ const HTS: char = '\u{88}';
 
 // The CSI sequences xterm registers (`InputHandler.ts:220-272`).
 const ICH: u32 = ident(b"", b'@');
-const SL: u32 = ident(b" ", b'@');
+pub(crate) const SL: u32 = ident(b" ", b'@');
 const CUU: u32 = ident(b"", b'A');
 const SR: u32 = ident(b" ", b'A');
 const CUD: u32 = ident(b"", b'B');
@@ -41,20 +41,20 @@ const CPL: u32 = ident(b"", b'F');
 const CHA: u32 = ident(b"", b'G');
 const CUP: u32 = ident(b"", b'H');
 const CHT: u32 = ident(b"", b'I');
-const ED: u32 = ident(b"", b'J');
-const DECSED: u32 = ident(b"?", b'J');
+pub(crate) const ED: u32 = ident(b"", b'J');
+pub(crate) const DECSED: u32 = ident(b"?", b'J');
 const EL: u32 = ident(b"", b'K');
 const DECSEL: u32 = ident(b"?", b'K');
 const IL: u32 = ident(b"", b'L');
 const DL: u32 = ident(b"", b'M');
-const DCH: u32 = ident(b"", b'P');
+pub(crate) const DCH: u32 = ident(b"", b'P');
 const SU: u32 = ident(b"", b'S');
 const SD: u32 = ident(b"", b'T');
 const ECH: u32 = ident(b"", b'X');
 const CBT: u32 = ident(b"", b'Z');
 const HPA: u32 = ident(b"", b'`');
 const HPR: u32 = ident(b"", b'a');
-const REP: u32 = ident(b"", b'b');
+pub(crate) const REP: u32 = ident(b"", b'b');
 const DA1: u32 = ident(b"", b'c');
 const DA2: u32 = ident(b">", b'c');
 const VPA: u32 = ident(b"", b'd');
@@ -65,17 +65,17 @@ const SM: u32 = ident(b"", b'h');
 const DECSET: u32 = ident(b"?", b'h');
 const RM: u32 = ident(b"", b'l');
 const DECRST: u32 = ident(b"?", b'l');
-const SGR: u32 = ident(b"", b'm');
+pub(crate) const SGR: u32 = ident(b"", b'm');
 const DSR: u32 = ident(b"", b'n');
 const DECDSR: u32 = ident(b"?", b'n');
-const DECSTR: u32 = ident(b"!", b'p');
+pub(crate) const DECSTR: u32 = ident(b"!", b'p');
 const DECSCUSR: u32 = ident(b" ", b'q');
 const DECSTBM: u32 = ident(b"", b'r');
 const SCOSC: u32 = ident(b"", b's');
 const XTWINOPS: u32 = ident(b"", b't');
 const SCORC: u32 = ident(b"", b'u');
 const DECIC: u32 = ident(b"'", b'}');
-const DECDC: u32 = ident(b"'", b'~');
+pub(crate) const DECDC: u32 = ident(b"'", b'~');
 const DECSCA: u32 = ident(b"\"", b'q');
 const DECRQM_ANSI: u32 = ident(b"$", b'p');
 const DECRQM: u32 = ident(b"?$", b'p');
@@ -89,7 +89,7 @@ const ESC_HTS: u32 = ident(b"", b'H');
 const RI: u32 = ident(b"", b'M');
 const DECKPAM: u32 = ident(b"", b'=');
 const DECKPNM: u32 = ident(b"", b'>');
-const RIS: u32 = ident(b"", b'c');
+pub(crate) const RIS: u32 = ident(b"", b'c');
 const LS2: u32 = ident(b"", b'n');
 const LS3: u32 = ident(b"", b'o');
 const LS3R: u32 = ident(b"", b'|');
@@ -112,7 +112,7 @@ const DESIGNATORS: &[(u8, Option<usize>)] = &[
 ];
 
 /// A count parameter: 0 or missing is 1 (`params[0] || 1`).
-fn count(param: i32) -> i64 {
+pub(crate) fn count(param: i32) -> i64 {
     i64::from(param.max(1))
 }
 

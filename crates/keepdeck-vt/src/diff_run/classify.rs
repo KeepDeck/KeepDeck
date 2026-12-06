@@ -128,7 +128,11 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
     }
     if ours.cursor != theirs.cursor {
         let class = match cursor_class(frame, &rows) {
-            Class::Unclassified if marks.cursor_moved => Class::Displaced,
+            Class::Unclassified
+                if marks.cursor_moved && cursor_moved_along(frame, &rules, marks.drift) =>
+            {
+                Class::Displaced
+            }
             class => class,
         };
         marks.cursor_moved |= class.shifts();
@@ -199,20 +203,104 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
             }
         }
     }
-    // xterm's alternate buffer brought what it kept back down onto its
-    // screen: what follows lands apart.
-    if ours.alt && marks.alt_brought_back {
+    // xterm's alternate buffer may have brought what it kept back down onto
+    // its screen: the class holds where its rows and its cursor show it,
+    // standing that many rows lower.
+    if ours.alt && marks.alt_brought_back && brought_down(frame, &found).is_some() {
+        let kept = Class::Improvement(Improvement::AltKeepsNoHistory);
+        let mut cursor_kept = false;
         for found in &mut found {
-            if found.1 == Class::Unclassified && movable(&found.0) {
-                found.1 = Class::Improvement(Improvement::AltKeepsNoHistory);
+            let screen_row = matches!(found.0, Item::Row(from_end) if from_end < screen_rows(ours));
+            if found.1 == Class::Unclassified && (screen_row || found.0 == Item::Cursor) {
+                found.1 = kept;
+                cursor_kept |= found.0 == Item::Cursor;
+            }
+        }
+        for found in &mut found {
+            if found.0 == Item::Replies && found.1 == Class::Unclassified && cpr_only && cursor_kept
+            {
+                found.1 = kept;
             }
         }
     }
+    // xterm's ED1 left a line's wrapped flag apart, and a width change since
+    // rewrapped the lines each side's flags join.
+    if marks.ed1_reflowed {
+        for found in &mut found {
+            if found.1 == Class::Unclassified && movable(&found.0) {
+                found.1 = Class::Improvement(Improvement::Ed1WrapBelowCursor);
+            }
+        }
+    }
+    let unclassified = found.iter().any(|found| found.1 == Class::Unclassified);
+    marks.ed1_shown = !unclassified
+        && found
+            .iter()
+            .any(|found| found.1 == Class::Improvement(Improvement::Ed1WrapBelowCursor));
     if found.is_empty() {
         marks.displaced = false;
         marks.written_moved.clear();
+        marks.drift = 0;
     }
     found
+}
+
+/// The screen rows a shot shows.
+fn screen_rows(shot: &Shot) -> usize {
+    shot.lines.len() - shot.history
+}
+
+/// How many rows xterm's alternate buffer brought down onto its screen,
+/// when that explains every screen row and the cursor still unclassified:
+/// the least `down` for which every cell (and wrapped flag) where such a
+/// row of ours differs from xterm's is the one xterm shows `down` rows
+/// lower (a blank in default attributes past xterm's screen) — what was
+/// written since landed in the same place on both — and the cursor is
+/// `down` rows lower on xterm's.
+fn brought_down(frame: &Frame<'_>, found: &[(Item, Class, String)]) -> Option<usize> {
+    let (ours, theirs) = (frame.ours, frame.theirs);
+    let rows = screen_rows(ours);
+    if screen_rows(theirs) != rows {
+        return None;
+    }
+    let (our_screen, their_screen) = (&ours.lines[ours.history..], &theirs.lines[theirs.history..]);
+    let open: Vec<&Item> = found
+        .iter()
+        .filter(|found| found.1 == Class::Unclassified)
+        .map(|found| &found.0)
+        .filter(|item| {
+            matches!(item, Item::Row(from_end) if *from_end < rows) || **item == Item::Cursor
+        })
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    (1..rows).find(|&down| {
+        open.iter().all(|item| match item {
+            Item::Row(from_end) => {
+                let at = rows - 1 - from_end;
+                let (mine, beside, lower) = (
+                    &our_screen[at],
+                    &their_screen[at],
+                    their_screen.get(at + down),
+                );
+                let wrapped = mine.wrapped == beside.wrapped
+                    || mine.wrapped == lower.is_some_and(|lower| lower.wrapped);
+                wrapped
+                    && mine.cells.iter().enumerate().all(|(col, cell)| {
+                        Some(cell) == beside.cells.get(col)
+                            || match lower {
+                                Some(lower) => Some(cell) == lower.cells.get(col),
+                                None => is_plain_blank(cell),
+                            }
+                    })
+            }
+            _ => {
+                let (ours, theirs) = (ours.cursor, theirs.cursor);
+                ours.y + down == theirs.y && (ours.x, ours.hidden) == (theirs.x, theirs.hidden)
+            }
+        })
+    })
 }
 
 /// The rows compared: each held line's pair, aligned from the last.
@@ -248,7 +336,7 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &mut Marks) -> Rows {
                     (0..frame.cols)
                         .find(|&col| {
                             rules.widths_cell(&ours.cells, &theirs.cells, col)
-                                && !is_hygiene_cell(ours, theirs, col)
+                                && !is_hygiene_cell(&ours.cells, &theirs.cells, col)
                         })
                         .into_iter()
                         .chain(marks.tainted.get(&(frame.ours.alt, number)).copied())
@@ -290,9 +378,14 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &mut Marks) -> Rows {
         }
         let (class, detail) = match (ours, theirs) {
             (Some((ours, number)), Some(theirs)) => (
-                match row_class(marks, ours, theirs, number, taint, utf8) {
+                match row_class(marks, frame.ours.alt, ours, theirs, number, taint, utf8) {
                     Class::Unclassified
-                        if marks.written_moved.contains(&(frame.ours.alt, number)) =>
+                        if marks
+                            .written_moved
+                            .get(&(frame.ours.alt, number))
+                            .is_some_and(|&drift| {
+                                moved_along(rules, &ours.cells, &theirs.cells, drift)
+                            }) =>
                     {
                         Class::Displaced
                     }
@@ -321,24 +414,93 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &mut Marks) -> Rows {
 }
 
 /// The class of a line one side holds and the other does not, and of the
-/// history lengths that differ: xterm's alternate buffer keeping lines
-/// (`alt-keeps-no-history`), or `widths·displaced` while a cursor a width
-/// moved, or lines it wrote that still differ, can have wrapped and
-/// scrolled a different number of times.
+/// history lengths that differ, before the logical lines are read: xterm's
+/// alternate buffer keeping lines (`alt-keeps-no-history`).
 fn unpaired_class(frame: &Frame<'_>, marks: &Marks) -> Class {
     if frame.ours.alt && marks.alt_kept && frame.ours.history == 0 && frame.theirs.history > 0 {
         Class::Improvement(Improvement::AltKeepsNoHistory)
-    } else if marks.cursor_moved || !marks.written_moved.is_empty() {
-        Class::Displaced
     } else {
         Class::Unclassified
     }
+}
+
+/// Whether a row pair is one a cursor a width moved explains: explained
+/// as it stands, or apart by no more than a move of `drift` columns makes
+/// it (see `drifted`).
+fn moved_along(rules: &Rules<'_>, ours: &[Shown], theirs: &[Shown], drift: usize) -> bool {
+    rules.explained(ours, theirs) || drifted(ours, theirs, drift)
+}
+
+/// Whether two cell runs are what one run becomes when what it holds moves
+/// by at most `drift` columns: equal once at most `2 * drift` cells are
+/// taken out of the two (a move of `k` columns opens `k` cells on one side
+/// and pushes `k` off or over on the other). Some drift is needed: cells
+/// that nothing printed can have moved are not explained by it.
+fn drifted(ours: &[Shown], theirs: &[Shown], drift: usize) -> bool {
+    if drift == 0 {
+        return false;
+    }
+    let budget = drift.saturating_mul(2);
+    let same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
+    let (ours, theirs) = (&ours[same..], &theirs[same..]);
+    let same = ours
+        .iter()
+        .rev()
+        .zip(theirs.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (ours, theirs) = (&ours[..ours.len() - same], &theirs[..theirs.len() - same]);
+    if ours.len() + theirs.len() <= budget {
+        return true;
+    }
+    if ours.len().abs_diff(theirs.len()) > budget {
+        return false;
+    }
+    // Cells taken out to match `ours[..i]` with `theirs[..j]`, within the
+    // band `|i - j| <= budget`; a row at a time.
+    let far = usize::MAX / 2;
+    let mut row: Vec<usize> = (0..=theirs.len())
+        .map(|j| if j <= budget { j } else { far })
+        .collect();
+    for (i, mine) in ours.iter().enumerate() {
+        let i = i + 1;
+        let (low, high) = (i.saturating_sub(budget), (i + budget).min(theirs.len()));
+        let mut next = vec![far; theirs.len() + 1];
+        if low == 0 {
+            next[0] = i;
+        }
+        for j in low.max(1)..=high {
+            next[j] = if *mine == theirs[j - 1] {
+                row[j - 1]
+            } else {
+                row[j].min(next[j - 1]) + 1
+            };
+        }
+        row = next;
+    }
+    row[theirs.len()] <= budget
+}
+
+/// Whether the rows the two cursors stand on are a pair a moved cursor
+/// explains.
+fn cursor_moved_along(frame: &Frame<'_>, rules: &Rules<'_>, drift: usize) -> bool {
+    fn row(shot: &Shot) -> Option<&Line> {
+        shot.lines.get(shot.history + shot.cursor.y)
+    }
+    let (ours, theirs) = (frame.ours.cursor, frame.theirs.cursor);
+    let within = ours.y != theirs.y || ours.x.abs_diff(theirs.x) <= drift;
+    within
+        && match (row(frame.ours), row(frame.theirs)) {
+            (Some(ours), Some(theirs)) => moved_along(rules, &ours.cells, &theirs.cells, drift),
+            _ => false,
+        }
 }
 
 /// The class of a row pair that differs: every difference must have one,
 /// and the first names the row's.
 fn row_class(
     marks: &Marks,
+    alt: bool,
     ours: &Line,
     theirs: &Line,
     number: u64,
@@ -363,17 +525,17 @@ fn row_class(
         if ours.cells.get(col) == theirs.cells.get(col) {
             continue;
         }
-        classes.push(if is_hygiene_cell(ours, theirs, col) {
+        classes.push(if is_hygiene_cell(&ours.cells, &theirs.cells, col) {
             Class::Improvement(Improvement::WidePairHygiene)
         } else if from(taint, col) {
             Class::Widths
         } else if from(utf8, col) {
             Class::Improvement(Improvement::Utf8SplitAfter80)
-        } else if is_reflow_cell(marks, ours, col) {
+        } else if is_reflow_cell(marks, number, ours, col) {
             Class::Reflow
         } else if is_capped_cell(ours, theirs, col) {
             Class::Improvement(Improvement::ClusterCap)
-        } else if is_sgr59_cell(ours, theirs, col) {
+        } else if marks.sgr59.contains(&(alt, number)) && is_sgr59_cell(ours, theirs, col) {
             Class::Improvement(Improvement::Sgr59DefaultUnderline)
         } else {
             Class::Unclassified
@@ -387,25 +549,33 @@ fn row_class(
 }
 
 /// `reflow`: a cell at or past the alternate buffer's narrowest width since
-/// it was entered (there is none on the main buffer), a blank in default
-/// attributes on our side.
-fn is_reflow_cell(marks: &Marks, ours: &Line, col: usize) -> bool {
-    marks.narrowest.is_some_and(|narrowest| col >= narrowest)
-        && ours
-            .cells
-            .get(col)
-            .is_some_and(|cell| cell.is_blank() && cell.style == Style::default())
+/// it was entered (there is none on the main buffer), less the cells its
+/// line moved left since, a blank in default attributes on our side.
+fn is_reflow_cell(marks: &Marks, number: u64, ours: &Line, col: usize) -> bool {
+    let shift = marks.alt_shift_all + marks.alt_shifts.get(&number).copied().unwrap_or(0);
+    marks
+        .narrowest
+        .is_some_and(|narrowest| col + shift >= narrowest)
+        && ours.cells.get(col).is_some_and(is_plain_blank)
 }
 
-/// `wide-pair-hygiene`: xterm has a wide head at `col` with no tail after
-/// it, where ours has a blank.
-fn is_hygiene_cell(ours: &Line, theirs: &Line, col: usize) -> bool {
-    let head = theirs.cells.get(col).is_some_and(|cell| cell.width == 2);
-    let tail = theirs
-        .cells
-        .get(col + 1)
-        .is_some_and(|cell| cell.width == 0 && cell.chars.is_empty());
-    head && !tail && ours.cells.get(col).is_some_and(Shown::is_blank)
+/// `wide-pair-hygiene`: xterm has half a wide pair at `col`, where ours has
+/// a blank — a head with no tail after it, or a tail with no head before —
+/// or xterm has blanked the tail of a pair ours holds whole (its print run
+/// ended with DECAWM off on the tail of the last column's pair).
+fn is_hygiene_cell(ours: &[Shown], theirs: &[Shown], col: usize) -> bool {
+    let cell = |col: usize| theirs.get(col);
+    let is_head = |col: usize| cell(col).is_some_and(|cell| cell.width == 2);
+    let is_tail =
+        |cell: Option<&Shown>| cell.is_some_and(|cell| cell.width == 0 && cell.chars.is_empty());
+    let orphan = (is_head(col) && !is_tail(cell(col + 1)))
+        || (is_tail(cell(col)) && !col.checked_sub(1).is_some_and(is_head));
+    let tail_blanked = col
+        .checked_sub(1)
+        .is_some_and(|head| is_head(head) && ours.get(head) == cell(head))
+        && is_tail(ours.get(col))
+        && !is_tail(cell(col));
+    (orphan && ours.get(col).is_some_and(Shown::is_blank)) || tail_blanked
 }
 
 /// `cluster-cap`: xterm's cell holds more than 32 code points, ours its
@@ -485,35 +655,69 @@ fn without_cprs(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Displacement: both sides' logical lines, aligned from the last, match
-/// pair by pair (or hold a widths or the split cell), and the lines one side
-/// has more of lie at the top, which the other side's history limit took.
-/// A pair is read with its leading blanks cut: a width that moved the
-/// cursor moves what it writes along the row.
+/// pair by pair (or hold a widths or the split cell, or are a moved line
+/// within its drift), and the lines one side has more of lie at the top,
+/// which the other side's history limit took. A pair is read with its
+/// leading blanks cut: a width that moved the cursor moves what it writes
+/// along the row. An empty line one side holds and the other does not is
+/// passed over, as many as the drift: a line a width wrapped onto a row
+/// more scrolls a row more, and a cursor moved by rows (CPL, CUU) then
+/// lands beside other lines.
 pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
     let ours = logical(&frame.ours.lines, Some(frame.first));
     let theirs = logical(&frame.theirs.lines, None);
     let at_limit = |shot: &Shot| at_limit(shot, frame.scrollback);
-    let paired = ours.len().min(theirs.len());
-    let extra_ok = match ours.len().cmp(&theirs.len()) {
-        std::cmp::Ordering::Greater => at_limit(frame.theirs),
-        std::cmp::Ordering::Less => at_limit(frame.ours),
-        std::cmp::Ordering::Equal => true,
+    // A side whose first held row continues a line lost that line's start
+    // (scrolled off, erased by ED 3): only as much as it still holds pairs,
+    // from the end.
+    let cut = |shot: &Shot| shot.lines.first().is_some_and(|line| line.wrapped);
+    let pairs = |at_ours: usize, at_theirs: usize| {
+        let (ours, theirs) = (&ours[at_ours], &theirs[at_theirs]);
+        let split = ours
+            .numbers
+            .iter()
+            .any(|number| marks.utf8.iter().any(|mark| mark.0 == *number));
+        let drift = ours
+            .numbers
+            .iter()
+            .filter_map(|number| marks.written_moved.get(&(frame.ours.alt, *number)))
+            .max();
+        let (mut mine, mut xterm) = (&ours.cells[..], &theirs.cells[..]);
+        if at_theirs == 0 && xterm.len() < mine.len() && cut(frame.theirs) {
+            mine = &mine[mine.len() - xterm.len()..];
+        }
+        if at_ours == 0 && mine.len() < xterm.len() && cut(frame.ours) {
+            xterm = &xterm[xterm.len() - mine.len()..];
+        }
+        split
+            || rules.explained(mine, xterm)
+            || rules.explained(leading_blanks_cut(mine), leading_blanks_cut(xterm))
+            || drift.is_some_and(|&drift| drifted(mine, xterm, drift))
     };
-    extra_ok
-        && (1..=paired).all(|back| {
-            let (ours, theirs) = (&ours[ours.len() - back], &theirs[theirs.len() - back]);
-            let split = ours
-                .numbers
-                .iter()
-                .any(|number| marks.utf8.iter().any(|mark| mark.0 == *number));
-            let (ours, theirs) = (
-                leading_blanks_cut(&ours.cells),
-                leading_blanks_cut(&theirs.cells),
-            );
-            ours == theirs
-                || split
-                || (0..ours.len().max(theirs.len())).any(|col| rules.widths_cell(ours, theirs, col))
-        })
+    let empty = |line: &Logical| line.cells.is_empty();
+    let mut passes = marks.drift;
+    let (mut left_ours, mut left_theirs) = (ours.len(), theirs.len());
+    while left_ours > 0 && left_theirs > 0 {
+        let (at_ours, at_theirs) = (left_ours - 1, left_theirs - 1);
+        if pairs(at_ours, at_theirs) {
+            (left_ours, left_theirs) = (at_ours, at_theirs);
+        } else if passes > 0 && empty(&ours[at_ours]) {
+            (left_ours, passes) = (at_ours, passes - 1);
+        } else if passes > 0 && empty(&theirs[at_theirs]) {
+            (left_theirs, passes) = (at_theirs, passes - 1);
+        } else {
+            return false;
+        }
+    }
+    let above = |left: usize, lines: &[Logical]| {
+        lines[..left].iter().filter(|line| !empty(line)).count() == 0 && left <= passes
+    };
+    match (left_ours, left_theirs) {
+        (0, 0) => true,
+        (left, 0) => at_limit(frame.theirs) || above(left, &ours),
+        (0, left) => at_limit(frame.ours) || above(left, &theirs),
+        _ => false,
+    }
 }
 
 /// Whether `shot`'s history holds all it can: the alternate buffer keeps
@@ -538,7 +742,12 @@ fn scrolled_apart(frame: &Frame<'_>, rules: &Rules<'_>, from_end: usize) -> bool
         return false;
     }
     let (ours, theirs) = (&ours.lines[index], &theirs.lines[index]);
-    ours == theirs || (0..frame.cols).any(|col| rules.widths_cell(&ours.cells, &theirs.cells, col))
+    ours == theirs || (ours.cells != theirs.cells && rules.explained(&ours.cells, &theirs.cells))
+}
+
+/// Whether `cell` is a blank in default attributes.
+fn is_plain_blank(cell: &Shown) -> bool {
+    cell.is_blank() && cell.style == Style::default()
 }
 
 /// `cells` from the first that is not a blank in default attributes: a
@@ -546,7 +755,7 @@ fn scrolled_apart(frame: &Frame<'_>, rules: &Rules<'_>, from_end: usize) -> bool
 fn leading_blanks_cut(cells: &[Shown]) -> &[Shown] {
     let start = cells
         .iter()
-        .position(|cell| !(cell.is_blank() && cell.style == Style::default()))
+        .position(|cell| !is_plain_blank(cell))
         .unwrap_or(cells.len());
     &cells[start..]
 }
@@ -596,11 +805,7 @@ fn logical(lines: &[Line], first: Option<u64>) -> Vec<Logical> {
         }
     }
     for line in &mut out {
-        while line
-            .cells
-            .last()
-            .is_some_and(|cell| cell.is_blank() && cell.style == Style::default())
-        {
+        while line.cells.last().is_some_and(is_plain_blank) {
             line.cells.pop();
         }
     }
@@ -622,7 +827,7 @@ pub(crate) struct Rules<'a> {
 
 impl Rules<'_> {
     /// xterm's width of `c`, when known.
-    fn xterm(&self, c: char) -> Option<usize> {
+    pub(super) fn xterm(&self, c: char) -> Option<usize> {
         if c.is_ascii() {
             return Some(usize::from(!c.is_ascii_control()));
         }
@@ -630,17 +835,20 @@ impl Rules<'_> {
     }
 
     /// Whether the cells at `col` are a widths cell: on either side,
-    /// 1. their widths differ;
+    /// 1. their widths differ, and a cell's cluster is one Ink and xterm
+    ///    measure apart (Ink's span against xterm's width of its first code
+    ///    point);
     /// 2. a code point is measured differently by xterm and by Ink alone;
     /// 3. the cluster is grouped differently and the two sides' cluster
     ///    rules (UAX #29 here, xterm's zero-width joins) explain each parting
     ///    code point — read on both cells, or on xterm's alone when ours was
-    ///    written over since;
+    ///    written over since, or on xterm's cell and the one beside it,
+    ///    which UAX #29 reads as one cluster;
     /// 4. ours is padding of a cluster over two columns.
     pub(crate) fn widths_cell(&self, ours: &[Shown], theirs: &[Shown], col: usize) -> bool {
         let (mine, xterm) = (ours.get(col), theirs.get(col));
         if let (Some(mine), Some(xterm)) = (mine, xterm) {
-            if mine.width != xterm.width {
+            if mine.width != xterm.width && (self.spans_apart(mine) || self.spans_apart(xterm)) {
                 return true;
             }
         }
@@ -659,24 +867,30 @@ impl Rules<'_> {
                 return true;
             }
         }
-        is_padding(ours, col)
+        xterm_split(theirs, col) || is_padding(ours, col)
     }
 
-    /// Whether writing `c` may place what follows differently on the two
-    /// sides: xterm and Ink measure it apart, xterm gives it no columns, or
-    /// UAX #29 joins it to a cluster before it.
-    pub(crate) fn places_apart(&self, c: char) -> bool {
-        if c.is_ascii() || c.is_control() {
+    /// Whether two cell runs differ only where the classes explain: the
+    /// same, or holding a widths cell (which moves what follows it), or
+    /// apart only in `wide-pair-hygiene` cells.
+    fn explained(&self, ours: &[Shown], theirs: &[Shown]) -> bool {
+        let len = ours.len().max(theirs.len());
+        ours == theirs
+            || (0..len).any(|col| self.widths_cell(ours, theirs, col))
+            || (0..len)
+                .all(|col| ours.get(col) == theirs.get(col) || is_hygiene_cell(ours, theirs, col))
+    }
+
+    /// Whether Ink and xterm give `cell`'s cluster a different number of
+    /// columns: Ink's span of the cluster (one or two cells) against xterm's
+    /// width of its first code point.
+    fn spans_apart(&self, cell: &Shown) -> bool {
+        let Some(&first) = cell.chars.first() else {
             return false;
-        }
-        let mut utf8 = [0; 4];
-        let mut scratch = String::new();
-        let xterm = self.xterm(c);
-        xterm.is_some_and(|width| width != width::ink_width(c.encode_utf8(&mut utf8)))
-            || xterm == Some(0)
-            || ['a', '\u{1100}', '\u{ac00}']
-                .iter()
-                .any(|&base| width::joins(&mut scratch, [base], c))
+        };
+        let cluster: String = cell.chars.iter().collect();
+        let ink = width::span(&cluster, 2);
+        self.xterm(first).is_some_and(|xterm| xterm != ink)
     }
 
     /// Rule 3 on xterm's cell alone, when the cells share no first code
@@ -734,6 +948,30 @@ impl Rules<'_> {
             (ours, theirs) => ours.unwrap_or(true) && theirs.unwrap_or(true),
         }
     }
+}
+
+/// Rule 3 across xterm's cells: the cluster at `col` and the one right
+/// after it, or the one right before it and this one, are one cluster for
+/// UAX #29 that xterm gave cells of their own (a ZWJ sequence, jamo).
+fn xterm_split(theirs: &[Shown], col: usize) -> bool {
+    let joins_next = |at: usize| {
+        let Some(cell) = theirs.get(at).filter(|cell| !cell.chars.is_empty()) else {
+            return false;
+        };
+        let next = at + usize::from(cell.width.max(1));
+        theirs
+            .get(next)
+            .and_then(|next| next.chars.first())
+            .is_some_and(|&d| width::joins(&mut String::new(), cell.chars.iter().copied(), d))
+    };
+    let before = (1..=2)
+        .filter_map(|back| col.checked_sub(back))
+        .find(|&at| {
+            theirs
+                .get(at)
+                .is_some_and(|cell| at + usize::from(cell.width.max(1)) == col)
+        });
+    joins_next(col) || before.is_some_and(joins_next)
 }
 
 /// Rule 4: our cell at `col` is a blank past the second column of a cluster

@@ -7,11 +7,14 @@
 //! comparison; `tests.rs` reads the files.
 
 mod classify;
+mod reader;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 pub(crate) use classify::{Class, Improvement};
+use reader::{Marked, Printed, Reader};
 
 use crate::{
     props, CellFlags, MouseEncoding, MouseTracking, Palette, Row, Setup, TermColor, UnderlineStyle,
@@ -168,9 +171,23 @@ pub(crate) struct Marks {
     /// The narrowest width the alternate buffer has had since it was last
     /// entered, while it is shown.
     pub(crate) narrowest: Option<usize>,
+    /// How many cells each alternate line (by our number) moved left by DCH
+    /// since the buffer was entered, and every line by SL and DECDC: cells
+    /// xterm kept past a narrower width come into view as far.
+    pub(crate) alt_shifts: BTreeMap<u64, usize>,
+    pub(crate) alt_shift_all: usize,
     /// Lines (by our number) whose `wrapped` an ED1 in the last column sets
     /// apart from xterm's.
     pub(crate) ed1: BTreeSet<u64>,
+    /// The last point differed by `ed1-wrap-below-cursor` and nothing else
+    /// left unclassified.
+    pub(crate) ed1_shown: bool,
+    /// Since that point only resizes ran, one of them changing the width:
+    /// each side rewrapped the lines its own wrapped flags join.
+    pub(crate) ed1_reflowed: bool,
+    /// Lines (by buffer and our number) printed while xterm's pen held SGR
+    /// 59's colour.
+    pub(crate) sgr59: BTreeSet<(bool, u64)>,
     /// Where a character xterm loses after a split `E2 80` landed: our line
     /// number and column.
     pub(crate) utf8: Vec<(u64, usize)>,
@@ -183,10 +200,16 @@ pub(crate) struct Marks {
     /// it: such a code point was written, or a point found the cursors apart
     /// in a widths class, and no point has found them together since.
     pub(crate) cursor_moved: bool,
-    /// Lines (by buffer and our number) written while `cursor_moved`, until
-    /// a point matches fully: what a moved cursor writes lands elsewhere,
-    /// and the rows it pairs with move as the two sides scroll apart.
-    pub(crate) written_moved: BTreeSet<(bool, u64)>,
+    /// Lines (by buffer and our number) written while `cursor_moved`, each
+    /// with the `drift` when it was last written, until a point matches
+    /// fully: what a moved cursor writes lands at most that many columns
+    /// elsewhere, and the rows it pairs with move as the sides scroll apart.
+    pub(crate) written_moved: BTreeMap<(bool, u64), usize>,
+    /// How many columns what was printed since a point last matched fully
+    /// can have moved things apart: the printed clusters' drift (see
+    /// `Rules::drift`), and a column for each character xterm's decoder
+    /// lost.
+    pub(crate) drift: usize,
     /// xterm's alternate buffer's line limit (see `alt-keeps-no-history`):
     /// raised by every resize while the buffer is not shown, set to the
     /// rows by a resize while it is and when it is left.
@@ -194,13 +217,13 @@ pub(crate) struct Marks {
     /// xterm's alternate buffer, shown, has had its limit over the rows: it
     /// keeps what scrolls off it; until the buffer is left.
     pub(crate) alt_kept: bool,
-    /// A resize gave the shown alternate buffer rows while `alt_kept`: what
-    /// xterm kept came back down onto its screen, and what follows lands
-    /// apart; until the buffer is left.
+    /// A resize gave the shown alternate buffer rows while `alt_kept`:
+    /// what xterm kept may have come back down onto its screen; until the
+    /// buffer is left.
     pub(crate) alt_brought_back: bool,
-    /// A `widths` or `utf8-split-after-80` divergence was seen, or a code
-    /// point the two sides place apart was written, and no point has matched
-    /// fully since.
+    /// A `widths` or `utf8-split-after-80` divergence was seen, or a
+    /// cluster with a drift was printed, and no point has matched fully
+    /// since.
     pub(crate) displaced: bool,
 }
 
@@ -218,9 +241,12 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
     let mut points = reference.points.iter().peekable();
     let mut their_replies = Vec::new();
     let mut utf8 = Utf8Tail::default();
+    let mut reader = Reader::new();
     let rules = classify::Rules {
         widths: &reference.widths,
     };
+    // Since the last point: only resizes, and one changed the width.
+    let (mut only_resizes, mut width_changed) = (true, false);
     for (index, step) in stream.steps.iter().enumerate() {
         if reference
             .error
@@ -233,39 +259,60 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
         let rows_before = em.view().visible_rows();
         match step {
             Step::Bytes(bytes) => {
-                feed_marking_ed1(&mut em, bytes, stream.scrollback, &mut marks.ed1);
+                only_resizes = false;
+                let printed = feed(
+                    &mut em,
+                    &mut reader,
+                    bytes,
+                    &rules,
+                    stream.scrollback,
+                    &mut marks,
+                );
                 // A width the two sides count apart moves the cursor even
                 // when what it wrote is gone by the next point (written
                 // over, scrolled away, on the other buffer).
-                if String::from_utf8_lossy(bytes)
-                    .chars()
-                    .any(|c| rules.places_apart(c))
-                {
+                if printed.drift > 0 {
+                    marks.drift += printed.drift;
                     marks.displaced = true;
                     marks.cursor_moved = true;
                 }
                 let changes = em.take_changes();
+                let alt = em.modes().alt_screen;
+                let view = em.view();
+                let first = view.first().0;
+                let changed: Vec<(bool, u64)> = if changes.all {
+                    (first..first + view.held() as u64)
+                        .map(|line| (alt, line))
+                        .collect()
+                } else {
+                    changes.lines.iter().map(|line| (alt, line.0)).collect()
+                };
                 if marks.cursor_moved {
-                    let alt = em.modes().alt_screen;
-                    let view = em.view();
-                    let first = view.first().0;
-                    if changes.all {
-                        let held = first..first + view.held() as u64;
-                        marks.written_moved.extend(held.map(|line| (alt, line)));
-                    } else {
-                        let lines = changes.lines.iter();
-                        marks.written_moved.extend(lines.map(|line| (alt, line.0)));
-                    }
+                    let drift = marks.drift;
+                    marks
+                        .written_moved
+                        .extend(changed.iter().map(|&line| (line, drift)));
+                }
+                if printed.under_sgr59 {
+                    marks.sgr59.extend(changed);
                 }
                 if utf8.after(bytes) {
-                    let view = em.view();
-                    let cursor = view.cursor();
-                    let line = view.first().0 + (view.visible_start() + cursor.row) as u64;
-                    marks.utf8.push((line, cursor.col));
+                    marks.utf8.push((cursor_line(&em), em.view().cursor().col));
+                    marks.drift += 1;
                 }
             }
-            Step::Resize(cols, rows) => em.resize(*cols, *rows),
+            Step::Resize(cols, rows) => {
+                let (before, line) = (em.view().cols(), cursor_line(&em));
+                em.resize(*cols, *rows);
+                width_changed |= em.view().cols() != before;
+                if alt_before && em.modes().alt_screen {
+                    let moved = cursor_line(&em) as i64 - line as i64;
+                    marks.follow_alt_lines(em.view().first().0, moved);
+                }
+            }
             Step::Quiet => {
+                marks.ed1_reflowed = marks.ed1_shown && only_resizes && width_changed;
+                (only_resizes, width_changed) = (true, false);
                 // xterm's replies since its previous point, compared or not.
                 let Some((_, theirs)) = points.next_if(|point| point.0 == index) else {
                     outcome.divergences.push(Divergence {
@@ -315,6 +362,49 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
     outcome
 }
 
+impl Marks {
+    /// The alternate buffer's lines are numbered by where they stand: a
+    /// resize that moves the cursor's line `moved` numbers moves every
+    /// line's marks with it, and drops those of lines above `first`.
+    fn follow_alt_lines(&mut self, first: u64, moved: i64) {
+        let to = |number: u64| number.checked_add_signed(moved).filter(|&to| to >= first);
+        let follow = |set: &mut BTreeSet<(bool, u64)>| {
+            *set = mem::take(set)
+                .into_iter()
+                .filter_map(|(alt, number)| match alt {
+                    true => to(number).map(|to| (true, to)),
+                    false => Some((false, number)),
+                })
+                .collect();
+        };
+        follow(&mut self.sgr59);
+        self.written_moved = mem::take(&mut self.written_moved)
+            .into_iter()
+            .filter_map(|((alt, number), drift)| match alt {
+                true => to(number).map(|to| ((true, to), drift)),
+                false => Some(((false, number), drift)),
+            })
+            .collect();
+        self.tainted = mem::take(&mut self.tainted)
+            .into_iter()
+            .filter_map(|((alt, number), col)| match alt {
+                true => to(number).map(|to| ((true, to), col)),
+                false => Some(((false, number), col)),
+            })
+            .collect();
+        self.alt_shifts = mem::take(&mut self.alt_shifts)
+            .into_iter()
+            .filter_map(|(number, count)| to(number).map(|to| (to, count)))
+            .collect();
+    }
+}
+
+/// The number of the line the cursor stands on.
+fn cursor_line(em: &VtEmulator) -> u64 {
+    let view = em.view();
+    view.first().0 + (view.visible_start() + view.cursor().row) as u64
+}
+
 /// An emulator with the pane's options, `stream`'s size and `palette`.
 fn emulator(stream: &Stream, palette: Palette) -> VtEmulator {
     VtEmulator::new(Setup {
@@ -327,9 +417,14 @@ fn emulator(stream: &Stream, palette: Palette) -> VtEmulator {
     })
 }
 
-/// The alternate buffer's narrowest width since it was entered.
+/// The alternate buffer's narrowest width since it was entered; the left
+/// shifts start again with it.
 fn track_alt(em: &VtEmulator, alt_before: bool, marks: &mut Marks) {
     let cols = em.view().cols();
+    if alt_before != em.modes().alt_screen {
+        marks.alt_shifts.clear();
+        marks.alt_shift_all = 0;
+    }
     marks.narrowest = match (alt_before, em.modes().alt_screen) {
         (_, false) => None,
         (false, true) => Some(cols),
@@ -370,63 +465,61 @@ fn track_xterm_alt(
     marks.alt_kept = alt && (marks.alt_kept || marks.xterm_alt_limit > rows);
 }
 
-/// Feeds `bytes`, split before every ED1 (`CSI 1 J`, `CSI ? 1 J`, with ESC
-/// `[` or C1): before each, a cursor in the last column marks the lines
-/// xterm's ED1 treats apart from ours — the screen row below the cursor,
-/// the line at ring index `y + 1`, and on the last row of a ring that wraps
-/// (the alternate buffer, or no scrollback) with no history, the top line.
-fn feed_marking_ed1(em: &mut VtEmulator, bytes: &[u8], scrollback: usize, ed1: &mut BTreeSet<u64>) {
-    let mut from = 0;
-    for at in ed1_starts(bytes) {
-        props::feed(em, &bytes[from..at]).expect("process reads it all");
-        from = at;
-        let view = em.view();
-        let cursor = view.cursor();
-        let (cols, rows) = (view.cols(), view.visible_rows());
-        if cursor.col + 1 < cols {
-            continue;
-        }
-        let first = view.first().0;
-        let start = view.visible_start();
-        if cursor.row + 1 < rows {
-            ed1.insert(first + (start + cursor.row + 1) as u64);
-        }
-        if cursor.row + 1 < view.held() {
-            ed1.insert(first + (cursor.row + 1) as u64);
-        }
-        let wraps = em.modes().alt_screen || scrollback == 0;
-        if cursor.row + 1 == rows && start == 0 && wraps {
-            ed1.insert(first);
+/// Feeds `bytes` to `em`, stopping after each sequence `reader` marks to
+/// note what it did: the lines an ED1 in the last column sets apart, and how
+/// far DCH, SL and DECDC moved alternate lines left. Returns what the bytes
+/// printed.
+fn feed(
+    em: &mut VtEmulator,
+    reader: &mut Reader,
+    bytes: &[u8],
+    rules: &classify::Rules<'_>,
+    scrollback: usize,
+    marks: &mut Marks,
+) -> Printed {
+    let mut printed = Printed::default();
+    let mut at = 0;
+    while at < bytes.len() {
+        let (read, marked) = reader.read(&bytes[at..], rules, &mut printed);
+        props::feed(em, &bytes[at..at + read]).expect("process reads it all");
+        at += read;
+        let alt = em.modes().alt_screen;
+        match marked {
+            Some(Marked::Ed1) => mark_ed1(em, scrollback, &mut marks.ed1),
+            Some(Marked::DeleteChars(count)) if alt => {
+                *marks.alt_shifts.entry(cursor_line(em)).or_default() += count;
+            }
+            Some(Marked::ShiftLeft(count)) if alt => marks.alt_shift_all += count,
+            _ => {}
         }
     }
-    props::feed(em, &bytes[from..]).expect("process reads it all");
+    printed
 }
 
-/// Where each ED1 sequence starts in `bytes`.
-fn ed1_starts(bytes: &[u8]) -> Vec<usize> {
-    let mut starts = Vec::new();
-    for at in 0..bytes.len() {
-        let body = match bytes[at..] {
-            [0x1b, b'[', ..] => &bytes[at + 2..],
-            [0xc2, 0x9b, ..] => &bytes[at + 2..],
-            _ => continue,
-        };
-        let body = body.strip_prefix(b"?").unwrap_or(body);
-        let digits = body.iter().take_while(|byte| byte.is_ascii_digit()).count();
-        let number = &body[..digits];
-        let is_one = !number.is_empty()
-            && number.iter().rev().skip(1).all(|&byte| byte == b'0')
-            && number.last() == Some(&b'1');
-        let rest = &body[digits..];
-        let params_end = rest
-            .iter()
-            .take_while(|&&byte| byte == b';' || byte.is_ascii_digit())
-            .count();
-        if is_one && rest.get(params_end) == Some(&b'J') {
-            starts.push(at);
-        }
+/// After an ED1 (the cursor stays where it was): with the cursor in the
+/// last column, marks the lines xterm's ED1 treats apart from ours — the
+/// screen row below the cursor, the line at ring index `y + 1`, and on the
+/// last row of a ring that wraps (the alternate buffer, or no scrollback)
+/// with no history, the top line.
+fn mark_ed1(em: &VtEmulator, scrollback: usize, ed1: &mut BTreeSet<u64>) {
+    let view = em.view();
+    let cursor = view.cursor();
+    let (cols, rows) = (view.cols(), view.visible_rows());
+    if cursor.col + 1 < cols {
+        return;
     }
-    starts
+    let first = view.first().0;
+    let start = view.visible_start();
+    if cursor.row + 1 < rows {
+        ed1.insert(first + (start + cursor.row + 1) as u64);
+    }
+    if cursor.row + 1 < view.held() {
+        ed1.insert(first + (cursor.row + 1) as u64);
+    }
+    let wraps = em.modes().alt_screen || scrollback == 0;
+    if cursor.row + 1 == rows && start == 0 && wraps {
+        ed1.insert(first);
+    }
 }
 
 /// Whether a step ends inside a UTF-8 sequence whose held bytes include

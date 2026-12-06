@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::classify::{classify, Frame};
+use super::classify::{classify, Frame, Rules};
+use super::reader::{Printed, Reader};
 use super::{
     run, xterm_color, xterm_underline_color, Class, CursorShown, Improvement, Item, Line, Marks,
     ModesShown, Outcome, Reference, Shot, Shown, Step, Stream, Style,
@@ -768,10 +769,10 @@ fn displacement_matches_a_line_a_wider_character_moved_along() {
 }
 
 #[test]
-fn displacement_reads_a_moved_line_s_widths_after_its_leading_blanks() {
+fn a_cluster_xterm_splits_is_widths_wherever_it_stands() {
     // Ours wrote the flag a column further and as wide as Ink counts
     // `🇺🇦` + VS16 (one column); xterm gave each regional indicator one.
-    // Only with the leading blanks cut do the cells pair up.
+    // The cells never pair up, but xterm's two make one UAX #29 cluster.
     let flag = "\u{1f1fa}\u{1f1e6}\u{fe0f}";
     let ours = shot(
         false,
@@ -801,7 +802,7 @@ fn displacement_reads_a_moved_line_s_widths_after_its_leading_blanks() {
     };
     assert_eq!(
         classes(&ours, &theirs, &widths, &mut marks),
-        [(Item::Row(0), Class::Displaced)]
+        [(Item::Row(0), Class::Widths)]
     );
 }
 
@@ -822,20 +823,76 @@ fn sgr59_improvement_needs_only_the_underline_colour_to_differ() {
     });
     let ours = shot(false, vec![row(false, vec![underlined(None, "f")])], 1);
     let theirs = shot(false, vec![row(false, vec![underlined(white, "f")])], 1);
+    let printed = || Marks {
+        sgr59: [(false, 0)].into(),
+        ..Marks::default()
+    };
     assert_eq!(
-        classes(&ours, &theirs, &BTreeMap::new(), &mut Marks::default()),
+        classes(&ours, &theirs, &BTreeMap::new(), &mut printed()),
         [(
             Item::Row(0),
             Class::Improvement(Improvement::Sgr59DefaultUnderline)
         )]
     );
+    // The line was not printed under SGR 59 (an explicit white lost), or
+    // on the other buffer.
+    for mut marks in [
+        Marks::default(),
+        Marks {
+            sgr59: [(true, 0)].into(),
+            ..Marks::default()
+        },
+    ] {
+        assert_eq!(
+            classes(&ours, &theirs, &BTreeMap::new(), &mut marks),
+            [(Item::Row(0), Class::Unclassified)]
+        );
+    }
     let red = Some(crate::TermColor::Rgb { r: 255, g: 0, b: 0 });
     for other in [underlined(white, "g"), underlined(red, "f")] {
         let other = shot(false, vec![row(false, vec![other])], 1);
         assert_eq!(
-            classes(&ours, &other, &BTreeMap::new(), &mut Marks::default()),
+            classes(&ours, &other, &BTreeMap::new(), &mut printed()),
             [(Item::Row(0), Class::Unclassified)]
         );
+    }
+}
+
+#[test]
+fn sgr59_marks_what_is_printed_until_the_colour_is_set_again() {
+    // xterm's pen reads SGR 59's colour back as white until SGR 0, SGR 58,
+    // DECSTR or RIS; an RGB 58 carries 59 as a parameter of its own.
+    let white = |theirs: &mut Shot| {
+        let cell = &mut theirs.lines[0].cells[0];
+        cell.style.underline_color = Some(crate::TermColor::Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        });
+    };
+    let sgr59 = Class::Improvement(Improvement::Sgr59DefaultUnderline);
+    for (written, expected) in [
+        ("\x1b[4;59mf", sgr59),
+        ("\x1b[4;59;24;4mf", sgr59),
+        ("\x1b[4;59mf\x1b[mf", sgr59),
+        ("\x1b[4;59;0;4mf", Class::Unclassified),
+        ("\x1b[4;59;58;5;1mf", Class::Unclassified),
+        ("\x1b[4;59m\x1b[!p\x1b[4mf", Class::Unclassified),
+        ("\x1b[4;59m\x1bc\x1b[4mf", Class::Unclassified),
+        ("\x1b[4;58;2;59;1;1mf", Class::Unclassified),
+        ("\x1b[4mf", Class::Unclassified),
+    ] {
+        let stream = Stream {
+            cols: 4,
+            rows: 1,
+            scrollback: 10,
+            steps: vec![bytes(written), Step::Quiet],
+        };
+        let found = altered(&stream, BTreeMap::new(), |theirs| {
+            white(theirs);
+            theirs.lines[0].cells[0].style.underline = 1;
+        });
+        assert_eq!(found, [(Item::Row(0), expected)], "{written:?}");
     }
 }
 
@@ -1046,7 +1103,8 @@ fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
     theirs.cursor = at(1, 0);
     let moved = || Marks {
         cursor_moved: true,
-        written_moved: [(false, 0)].into(),
+        written_moved: [((false, 0), 1)].into(),
+        drift: 1,
         ..Marks::default()
     };
     let none = BTreeMap::new();
@@ -1058,6 +1116,18 @@ fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
         ]
     );
     for (mut marks, expected) in [
+        // Moved further than what was printed can move it.
+        (
+            Marks {
+                written_moved: [((false, 0), 0)].into(),
+                drift: 0,
+                ..moved()
+            },
+            [
+                (Item::Row(0), Class::Unclassified),
+                (Item::Cursor, Class::Unclassified),
+            ],
+        ),
         (
             Marks {
                 written_moved: Default::default(),
@@ -1082,19 +1152,52 @@ fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
         assert_eq!(classes(&ours, &theirs, &none, &mut marks), expected);
     }
     // The cursors meet: no longer moved; a point that matches fully ends
-    // the lines too.
+    // the lines and the drift too.
     let mut marks = moved();
     let mut met = theirs.clone();
     met.cursor = ours.cursor;
     classes(&ours, &met, &none, &mut marks);
     assert!(!marks.cursor_moved && !marks.written_moved.is_empty());
     classes(&ours, &ours, &none, &mut marks);
-    assert!(marks.written_moved.is_empty());
+    assert!(marks.written_moved.is_empty() && marks.drift == 0);
 }
 
 #[test]
-fn a_line_one_side_holds_is_displaced_only_after_a_moved_cursor() {
-    // xterm wrapped a moved line once more and scrolled a line ours kept.
+fn a_moved_line_is_displaced_only_as_far_as_the_drift_reaches() {
+    // A line written while the cursor was moved: what differs must be what
+    // a move of at most the drift's columns makes of it.
+    let ours = shot(false, vec![row(false, narrow("abcdX=ef"))], 1);
+    let none = BTreeMap::new();
+    for (theirs, drift, expected) in [
+        // Moved 2 right: 2 cells open, 2 written over at the end.
+        ("abcdefgh", 2, Class::Displaced),
+        ("ab  cdX=", 2, Class::Displaced),
+        ("ab  cdX=", 1, Class::Unclassified),
+        // Moved 1 left across the row.
+        ("bcdX=ef ", 1, Class::Displaced),
+        // Not a move: the same columns, other cells.
+        ("abcdY=ef", 4, Class::Displaced),
+        ("abcdY=ef", 0, Class::Unclassified),
+        ("zzzzzzzz", 3, Class::Unclassified),
+    ] {
+        let theirs = shot(false, vec![row(false, narrow(theirs))], 1);
+        let mut marks = Marks {
+            written_moved: [((false, 0), drift)].into(),
+            drift,
+            ..Marks::default()
+        };
+        assert_eq!(
+            classes(&ours, &theirs, &none, &mut marks),
+            [(Item::Row(0), expected)],
+            "{theirs:?} {drift}"
+        );
+    }
+}
+
+#[test]
+fn a_moved_cursor_alone_does_not_excuse_a_line_one_side_holds() {
+    // Ours holds a line xterm's history, under its limit, does not: no
+    // logical line and no limit accounts for it, whatever moved.
     let ours = shot(
         false,
         vec![row(false, narrow("top ")), row(false, narrow("ab  "))],
@@ -1102,28 +1205,29 @@ fn a_line_one_side_holds_is_displaced_only_after_a_moved_cursor() {
     );
     let theirs = shot(false, vec![row(false, narrow("ab  "))], 1);
     let none = BTreeMap::new();
-    for (mut marks, expected) in [
-        (
-            Marks {
-                cursor_moved: true,
-                ..Marks::default()
-            },
-            Class::Displaced,
-        ),
-        (
-            Marks {
-                written_moved: [(false, 1)].into(),
-                ..Marks::default()
-            },
-            Class::Displaced,
-        ),
-        (Marks::default(), Class::Unclassified),
+    for mut marks in [
+        Marks {
+            cursor_moved: true,
+            displaced: true,
+            drift: 4,
+            ..Marks::default()
+        },
+        Marks {
+            written_moved: [((false, 0), 4), ((false, 1), 4)].into(),
+            displaced: true,
+            drift: 4,
+            ..Marks::default()
+        },
+        Marks::default(),
     ] {
         let found = classes(&ours, &theirs, &none, &mut marks);
         assert_eq!(
             found,
-            [(Item::Row(1), expected), (Item::History, expected)],
-            "{expected:?}"
+            [
+                (Item::Row(1), Class::Unclassified),
+                (Item::History, Class::Unclassified)
+            ],
+            "{marks:?}"
         );
     }
 }
@@ -1213,6 +1317,7 @@ fn a_cursor_report_follows_a_displaced_cursor() {
     (ours.replies, theirs.replies) = (b"\x1b[1;1R".to_vec(), b"\x1b[1;2R".to_vec());
     let mut marks = Marks {
         cursor_moved: true,
+        drift: 1,
         ..Marks::default()
     };
     let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
@@ -1273,8 +1378,13 @@ fn altered(
 #[test]
 fn a_width_marks_the_cursor_and_the_line_it_writes_as_moved() {
     // 👍 is a column in xterm's Unicode 6: what the cursor writes after it
-    // lands apart, even where nothing on the screen shows the shift.
-    for (written, expected) in [("👍", Class::Displaced), ("ab", Class::Unclassified)] {
+    // lands a column apart, even where nothing on the screen shows the
+    // shift; other cells, or a cursor further off, it does not explain.
+    for (written, their_row, back, expected) in [
+        ("👍", " xy ", 1, Class::Displaced),
+        ("👍", "zzzz", 1, Class::Unclassified),
+        ("ab", " xy ", 1, Class::Unclassified),
+    ] {
         let stream = Stream {
             cols: 4,
             rows: 1,
@@ -1282,14 +1392,78 @@ fn a_width_marks_the_cursor_and_the_line_it_writes_as_moved() {
             steps: vec![bytes(&format!("{written}\x1b[2Kxy")), Step::Quiet],
         };
         let found = altered(&stream, widths("👍", &[('👍', 1)]), |theirs| {
-            theirs.lines[0] = row(false, narrow("zzzz"));
-            theirs.cursor.x = 0;
+            theirs.lines[0] = row(false, narrow(their_row));
+            theirs.cursor.x -= back;
         });
         assert_eq!(
             found,
             [(Item::Row(0), expected), (Item::Cursor, expected)],
-            "{written}"
+            "{written} {their_row:?}"
         );
+    }
+}
+
+#[test]
+fn only_what_reaches_print_moves_the_cursor() {
+    // A mark beside a difference the widths do not make: in a title, in a
+    // DCS, or printed where both sides measure it alike. The SGR, the CUF
+    // and the row stay unclassified.
+    let mark = widths("\u{301}😀", &[('😀', 1)]);
+    for (written, alter) in [
+        ("\x1b]0;😀\x07\x1b[7mAB\x1b[0m", "style"),
+        ("\x1bP1$r😀\x1b\\\x1b[7mAB\x1b[0m", "style"),
+        ("\x1b[7mAB\x1b[0m e\u{301}", "style"),
+        ("e\u{301} \x1b[3CX", "cuf"),
+    ] {
+        let stream = Stream {
+            cols: 10,
+            rows: 2,
+            scrollback: 10,
+            steps: vec![bytes(written), Step::Quiet],
+        };
+        let found = altered(&stream, mark.clone(), |theirs| match alter {
+            "style" => theirs.lines[0].cells[0].style = Style::default(),
+            _ => {
+                let cells = &mut theirs.lines[0].cells;
+                let x = cells.remove(6);
+                cells.insert(5, x);
+                theirs.cursor.x -= 1;
+            }
+        });
+        assert!(!found.is_empty(), "{written:?}");
+        assert!(
+            found.iter().all(|(_, class)| *class == Class::Unclassified),
+            "{written:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn rep_repeats_the_drift_of_what_it_repeats() {
+    // 👍 and REP 2, erased: `wxyz` after them three columns apart, as far
+    // as xterm's stands.
+    for (repeat, erased, expected) in [
+        ("\x1b[2b", 6, Class::Displaced),
+        ("", 2, Class::Unclassified),
+    ] {
+        let stream = Stream {
+            cols: 14,
+            rows: 1,
+            scrollback: 10,
+            steps: vec![
+                bytes(&format!("a👍{repeat}wxyz\r\x1b[C\x1b[{erased}X")),
+                Step::Quiet,
+            ],
+        };
+        let found = altered(&stream, widths("👍", &[('👍', 1)]), |theirs| {
+            let cells = &mut theirs.lines[0].cells;
+            let w = cells
+                .iter()
+                .position(|cell| cell.chars == ['w'])
+                .expect("w");
+            cells[w..w + 7].rotate_right(3);
+        });
+        assert_eq!(found, [(Item::Row(0), expected)], "{repeat:?}");
     }
 }
 
@@ -1413,4 +1587,262 @@ fn kept_alternate_lines_come_back_down_only_with_rows() {
             "{stream:?}: {found:?}"
         );
     }
+}
+
+/// The drift the reader finds in `bytes`, xterm measuring as `widths`.
+fn drift_of(bytes: &str, widths: &BTreeMap<char, u8>) -> usize {
+    let rules = Rules { widths };
+    let mut printed = Printed::default();
+    let mut reader = Reader::new();
+    let mut rest = bytes.as_bytes();
+    while !rest.is_empty() {
+        let (read, _) = reader.read(rest, &rules, &mut printed);
+        rest = &rest[read..];
+    }
+    printed.drift
+}
+
+#[test]
+fn a_zero_width_code_point_with_nothing_to_join_takes_a_column_in_xterm() {
+    // xterm joins a zero-width code point only to a cell its join state
+    // names; after a sequence it names none, and a ZWJ takes a column where
+    // Ink drops it.
+    let zwj = widths("\u{200d}", &[('\u{200d}', 0)]);
+    assert_eq!(drift_of("a\u{200d}", &zwj), 0);
+    assert_eq!(drift_of("a\x1b[m\u{200d}", &zwj), 1);
+    assert_eq!(drift_of("a\r\u{200d}", &zwj), 1);
+}
+
+#[test]
+fn a_cluster_that_grows_and_narrows_back_drifts_as_its_widest() {
+    // ❤ and VS16 are two columns to Ink, one to xterm: a cluster that
+    // takes a ZWJ after them and narrows back has already wrapped as the
+    // wider one.
+    let heart = widths("❤\u{fe0f}\u{200d}", &[('❤', 1)]);
+    let ink = |text: &str| width::span(text, usize::MAX);
+    assert_eq!(ink("❤"), 1);
+    assert_eq!(ink("❤\u{fe0f}"), 2);
+    assert_eq!(drift_of("❤\u{fe0f}", &heart), 1);
+    assert_eq!(
+        drift_of("❤\u{fe0f}\u{200d}", &heart),
+        ink("❤\u{fe0f}")
+            .abs_diff(1)
+            .max(ink("❤\u{fe0f}\u{200d}").abs_diff(1))
+    );
+    assert_eq!(drift_of("❤\u{fe0f}\u{200d}", &heart), 1);
+}
+
+#[test]
+fn an_ascii_byte_after_a_prepend_drifts_with_its_cluster() {
+    // U+0600 is a prepended mark: Ink groups the ASCII byte after it into
+    // its cluster, xterm gives the mark a column and the byte another.
+    let prepend = widths("\u{600}", &[('\u{600}', 0)]);
+    let ink = width::span("\u{600}x", usize::MAX);
+    assert_eq!(drift_of("\u{600}x", &prepend), ink.abs_diff(2));
+    assert_ne!(
+        drift_of("\u{600}x", &prepend),
+        drift_of("\u{600}", &prepend)
+    );
+}
+
+#[test]
+fn alternate_marks_follow_their_lines_through_a_resize() {
+    // Alternate lines are numbered by where they stand: a resize that
+    // moves the cursor's line two up moves every alternate mark with it,
+    // drops the ones it takes above the screen, and leaves the main
+    // buffer's alone.
+    let mut marks = Marks {
+        written_moved: [((true, 5), 1), ((true, 1), 1), ((false, 5), 1)].into(),
+        sgr59: [(true, 6), (false, 6)].into(),
+        tainted: [((true, 4), 0)].into(),
+        alt_shifts: [(5, 2), (0, 1)].into(),
+        ..Marks::default()
+    };
+    marks.follow_alt_lines(2, -2);
+    assert_eq!(
+        marks.written_moved,
+        [((false, 5), 1), ((true, 3), 1)].into()
+    );
+    assert_eq!(marks.sgr59, [(false, 6), (true, 4)].into());
+    assert_eq!(marks.tainted, [((true, 2), 0)].into());
+    assert_eq!(marks.alt_shifts, [(3, 2)].into());
+}
+
+#[test]
+fn a_side_whose_first_row_continues_a_line_pairs_what_it_still_holds() {
+    // xterm's history lost the start of `abcdefgh` (scrolled off, or ED 3
+    // took it): its first held row continues the line, so only the end
+    // pairs. A first row that starts a line is a line of its own.
+    let ours = shot(
+        false,
+        vec![
+            row(false, narrow("abcd")),
+            row(true, narrow("efgh")),
+            row(false, narrow("    ")),
+        ],
+        1,
+    );
+    for (wrapped, expected) in [(true, Class::Displaced), (false, Class::Unclassified)] {
+        let theirs = shot(
+            false,
+            vec![row(wrapped, narrow("efgh")), row(false, narrow("    "))],
+            1,
+        );
+        let mut marks = Marks {
+            displaced: true,
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "wrapped {wrapped}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_line_one_side_holds_is_passed_over_as_far_as_the_drift() {
+    // A width wrapped a line onto a row more on ours: an empty line stands
+    // where xterm's has none. The drift's rows may be passed over, no more.
+    let lines = |texts: [&str; 4]| texts.map(|text| row(false, narrow(text))).to_vec();
+    let ours = shot(false, lines(["ab  ", "    ", "    ", "cd  "]), 4);
+    let theirs = shot(false, lines(["ab  ", "cd  ", "    ", "    "]), 4);
+    for (drift, expected) in [(2, Class::Displaced), (1, Class::Unclassified)] {
+        let mut marks = Marks {
+            displaced: true,
+            drift,
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert_eq!(
+            found,
+            [(Item::Row(2), expected), (Item::Row(0), expected)],
+            "drift {drift}"
+        );
+    }
+}
+
+#[test]
+fn a_wide_head_facing_a_blank_is_not_widths_when_both_sides_measure_it_alike() {
+    // 中 is two columns on both sides: standing a column apart is no width
+    // of theirs to excuse.
+    let ours = shot(
+        false,
+        vec![row(false, vec![cell("中", 2), cell("", 0), cell("a", 1)])],
+        1,
+    );
+    let theirs = shot(
+        false,
+        vec![row(false, vec![cell("a", 1), cell("中", 2), cell("", 0)])],
+        1,
+    );
+    let found = classes(&ours, &theirs, &widths("中", &[]), &mut Marks::default());
+    assert_eq!(found, [(Item::Row(0), Class::Unclassified)]);
+}
+
+#[test]
+fn wide_pair_hygiene_takes_xterm_s_orphan_tail_and_its_blanked_tail() {
+    // xterm leaves a tail with no head where ours has a blank, and blanks
+    // the tail of a pair ours holds whole; any other cell is no hygiene.
+    let hygiene = Class::Improvement(Improvement::WidePairHygiene);
+    let pair = || vec![cell("中", 2), cell("", 0)];
+    for (mine, xterm, expected) in [
+        (
+            narrow("a b"),
+            vec![cell("a", 1), cell("", 0), cell("b", 1)],
+            hygiene,
+        ),
+        (
+            [pair(), narrow("b")].concat(),
+            [vec![cell("中", 2)], narrow(" b")].concat(),
+            hygiene,
+        ),
+        (
+            [pair(), narrow("b")].concat(),
+            [vec![cell("文", 2)], narrow(" b")].concat(),
+            Class::Unclassified,
+        ),
+    ] {
+        let ours = shot(false, vec![row(false, mine)], 1);
+        let theirs = shot(false, vec![row(false, xterm)], 1);
+        let found = classes(&ours, &theirs, &widths("中文", &[]), &mut Marks::default());
+        assert_eq!(found, [(Item::Row(0), expected)]);
+    }
+}
+
+#[test]
+fn reflow_counts_the_cells_a_left_shift_brought_back_into_view() {
+    // The alternate screen was 2 columns at its narrowest, then a DCH of 2
+    // moved its row left: xterm's `ef`, kept past the cut, now stands at
+    // columns 2 and 3, where ours has blanks.
+    let ours = shot(true, vec![row(false, narrow("cd  "))], 1);
+    let theirs = shot(true, vec![row(false, narrow("cdef"))], 1);
+    for (shift, expected) in [(2, Class::Reflow), (0, Class::Unclassified)] {
+        let mut marks = Marks {
+            narrowest: Some(4),
+            alt_shifts: [(0, shift)].into(),
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert_eq!(found, [(Item::Row(0), expected)], "shift {shift}");
+    }
+}
+
+#[test]
+fn ed1_s_mark_holds_through_the_reflow_that_rewraps_its_line() {
+    // xterm's ED 1 left a wrapped flag apart, and a width change rewrapped
+    // the lines it joins: what differs since is the improvement's.
+    let ours = shot(
+        false,
+        vec![row(false, narrow("ab")), row(false, narrow("  "))],
+        1,
+    );
+    let theirs = shot(false, vec![row(false, narrow("  "))], 1);
+    for (reflowed, expected) in [
+        (true, Class::Improvement(Improvement::Ed1WrapBelowCursor)),
+        (false, Class::Unclassified),
+    ] {
+        let mut marks = Marks {
+            ed1_reflowed: reflowed,
+            ..Marks::default()
+        };
+        let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "{reflowed}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn kept_alternate_lines_do_not_excuse_a_cursor_moved_along_its_row() {
+    // xterm's alternate buffer brought lines back down, but this row and
+    // cursor stand apart along the row (CUF one too far), not rows lower.
+    let ours = shot(
+        true,
+        vec![row(false, narrow("a X ")), row(false, narrow("    "))],
+        2,
+    );
+    let mut theirs = shot(
+        true,
+        vec![row(false, narrow("a  X")), row(false, narrow("    "))],
+        2,
+    );
+    let mut ours = ours;
+    ours.cursor = at(3, 0);
+    theirs.cursor = at(4, 0);
+    let mut marks = Marks {
+        alt_brought_back: true,
+        ..Marks::default()
+    };
+    let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+    assert_eq!(
+        found,
+        [
+            (Item::Row(1), Class::Unclassified),
+            (Item::Cursor, Class::Unclassified)
+        ]
+    );
 }

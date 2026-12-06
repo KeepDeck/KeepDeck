@@ -2,7 +2,7 @@
 //! lines out. It reads the bytes as xterm 5.5 does and applies each action as
 //! xterm's `InputHandler` does (`apply`).
 
-mod apply;
+pub(crate) mod apply;
 mod osc;
 
 #[cfg(test)]
