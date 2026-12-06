@@ -48,9 +48,12 @@ interface Core {
  * attributes. */
 interface CellData extends IBufferCell {
   bg: number;
-  extended: { underlineColor: number; urlId: number };
+  extended: { underlineColor: number; urlId: number; _ext: number };
   getUnderlineStyle(): number;
 }
+
+/** `ExtFlags.UNDERLINE_STYLE`: the bits of the underline style stored. */
+const UNDERLINE_STYLE = 0x1c000000;
 
 /** `BgFlags.HAS_EXTENDED`: the cell's extended attributes apply. */
 const HAS_EXTENDED = 0x10000000;
@@ -116,9 +119,12 @@ function style(cell: CellData, core: Core): (number | string)[] {
     (cell.isStrikethrough() ? 64 : 0) |
     (cell.isOverline() ? 128 : 0);
   const extended = (cell.bg & HAS_EXTENDED) !== 0;
-  const underline = cell.getUnderlineStyle();
-  const underlineColor = extended && underline !== 0 ? cell.extended.underlineColor : 0;
   const urlId = extended ? cell.extended.urlId : 0;
+  // xterm reads a linked cell's underline as dashed, the way it draws a
+  // link; the style the cell holds is read instead.
+  const drawn = cell.getUnderlineStyle();
+  const underline = drawn !== 0 && urlId ? (cell.extended._ext & UNDERLINE_STYLE) / 2 ** 26 : drawn;
+  const underlineColor = extended && underline !== 0 ? cell.extended.underlineColor : 0;
   const link = urlId ? (core._oscLinkService.getLinkData(urlId)?.uri ?? "") : "";
   return [
     cell.getFgColorMode() / MODE_SHIFT,
