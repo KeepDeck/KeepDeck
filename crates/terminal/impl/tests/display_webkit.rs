@@ -32,7 +32,7 @@ mod checks {
     use std::collections::{BTreeMap, BTreeSet};
     use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use block2::RcBlock;
     use keepdeck_terminal::domain::epochs::CommitSync;
@@ -43,11 +43,12 @@ mod checks {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+    use objc2_app_kit::NSEventTrackingRunLoopMode;
     use objc2_core_foundation::{
-        kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
-        CGPoint, CGRect, CGSize,
+        kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRetained, CFRunLoop, CFRunLoopActivity,
+        CFRunLoopObserver, CGPoint, CGRect, CGSize,
     };
-    use objc2_foundation::{ns_string, NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{ns_string, NSDate, NSObject, NSObjectProtocol, NSRunLoop, NSString};
     use objc2_quartz_core::CALayer;
     use objc2_web_kit::{
         WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebView,
@@ -253,6 +254,7 @@ post({ kind: 'connect' });
             &seen,
         );
         a_new_page_starts_a_new_page_life(&webview, &doors, &facts, &mut reported, &seen);
+        every_layout_is_placed_in_its_commit_in_any_mode_of_the_run_loop(&webview, &doors, &seen);
 
         oracle.invalidate();
         doors.display.borrow_mut().take();
@@ -380,6 +382,68 @@ post({ kind: 'connect' });
             "{reported:?}"
         );
         println!("a new page starts a new page life: ok");
+    }
+
+    /// How the main run loop is turned while a page runs its epochs.
+    #[derive(Clone, Copy, Debug)]
+    enum Turn {
+        /// In the mode AppKit runs during a live resize or a drag.
+        Tracking,
+        /// Polled, never waiting: Core Animation commits at the loop's exit,
+        /// and no turn is about to wait.
+        Polled,
+    }
+
+    /// The pass runs in every mode the main run loop runs in, and at the
+    /// loop's exit as well as before it waits: a page whose epochs run while
+    /// the loop tracks, then while it is only polled, has each layout placed
+    /// in the commit that shows its marker.
+    fn every_layout_is_placed_in_its_commit_in_any_mode_of_the_run_loop(
+        webview: &WKWebView,
+        doors: &Doors,
+        seen: &RefCell<Seen>,
+    ) {
+        for turn in [Turn::Tracking, Turn::Polled] {
+            let pages = doors.done.get();
+            {
+                let mut seen = seen.borrow_mut();
+                seen.checked.clear();
+                let page = webview.layer().expect("the page's layer");
+                let format = doors.format.get().expect("the attach door's marker");
+                seen.page_before =
+                    find_marker(&page, f64::from(format.width), f64::from(format.height));
+            }
+            load(webview, EPOCHS);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while doors.done.get() == pages {
+                assert!(Instant::now() < deadline, "timed out: {turn:?}");
+                match turn {
+                    Turn::Tracking => {
+                        let until = NSDate::dateWithTimeIntervalSinceNow(0.005);
+                        // SAFETY: an AppKit constant, set before any code runs.
+                        let mode = unsafe { NSEventTrackingRunLoopMode };
+                        NSRunLoop::currentRunLoop().runMode_beforeDate(mode, &until);
+                    }
+                    Turn::Polled => {
+                        // SAFETY: a Core Foundation constant.
+                        let mode = unsafe { kCFRunLoopDefaultMode };
+                        CFRunLoop::run_in_mode(mode, 0.0, false);
+                    }
+                }
+            }
+            let seen = seen.borrow();
+            assert!(
+                seen.mismatches.is_empty(),
+                "{turn:?}: {:#?}",
+                seen.mismatches
+            );
+            assert!(
+                seen.checked.len() >= 60,
+                "{turn:?}: only {} of {EPOCHS} epochs checked",
+                seen.checked.len()
+            );
+        }
+        println!("every layout is placed in its commit in any mode of the run loop: ok");
     }
 
     /// Run `script` in the page.
