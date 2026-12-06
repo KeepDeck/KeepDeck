@@ -158,15 +158,6 @@ impl Ticker {
     pub fn ticks(&self) -> Arc<Ticks> {
         Arc::clone(&self.ticks)
     }
-
-    /// The window moved to `screen`: CVDisplayLink ticks with its display.
-    /// The view's link follows its view by itself.
-    #[allow(deprecated)]
-    pub fn follow(&self, screen: Option<Retained<NSScreen>>) {
-        if let Ticks::Cv { link, .. } = &*self.ticks {
-            link.0.set_current_cg_display(display_of(screen));
-        }
-    }
 }
 
 impl Drop for Ticker {
@@ -198,6 +189,15 @@ impl Drop for Ticks {
 }
 
 impl Ticks {
+    /// The window moved to `screen`: CVDisplayLink ticks with its display.
+    /// The view's link follows its view by itself.
+    #[allow(deprecated)]
+    pub fn follow(&self, screen: Option<Retained<NSScreen>>) {
+        if let Ticks::Cv { link, .. } = self {
+            link.0.set_current_cg_display(display_of(screen));
+        }
+    }
+
     /// Tick, or stop ticking. A paused view link resumes on its own thread.
     #[allow(deprecated)]
     pub fn want(&self, on: bool) {

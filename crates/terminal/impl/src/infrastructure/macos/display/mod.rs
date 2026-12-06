@@ -18,7 +18,7 @@ mod render;
 mod supervisor;
 mod ticker;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -35,7 +35,7 @@ use objc2_app_kit::{NSView, NSWindow};
 use self::host::{make_transparent, Host, PaneLayers};
 use self::marker::{Marker, Reading};
 use self::observer::{Deadline, Observer};
-use self::supervisor::{occluded, Flags, Supervisor};
+use self::supervisor::{occluded, Supervisor};
 use self::ticker::{Beat, Ticker};
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
@@ -121,9 +121,10 @@ struct Stage {
     generation: u64,
     input: Sender<Input>,
     facts: Facts,
-    ticker: Ticker,
-    /// What the supervisor could not hand over while the stage was busy.
-    flags: Rc<Flags>,
+    /// Held for its life: the display link stops when it goes.
+    _ticker: Ticker,
+    /// The window's backing scale changed, and the stage has not read it.
+    rescaled: Rc<Cell<bool>>,
 }
 
 impl Display {
@@ -166,7 +167,8 @@ impl Display {
             ticker.ticks(),
             Arc::clone(&facts),
         );
-        let flags = Rc::new(Flags::default());
+        let rescaled = Rc::new(Cell::new(false));
+        let ticks = ticker.ticks();
         let stage = Rc::new(RefCell::new(Stage {
             webview: webview.retain(),
             scale: window.backingScaleFactor(),
@@ -181,10 +183,16 @@ impl Display {
             generation: 0,
             input: input.clone(),
             facts,
-            ticker,
-            flags: Rc::clone(&flags),
+            _ticker: ticker,
+            rescaled: Rc::clone(&rescaled),
         }));
-        let supervisor = Supervisor::start(&window, Rc::downgrade(&stage), flags, input.clone());
+        let supervisor = Supervisor::start(
+            &window,
+            Rc::downgrade(&stage),
+            rescaled,
+            input.clone(),
+            ticks,
+        );
         let observer = Observer::start(Rc::downgrade(&stage));
         Ok(Display {
             stage,
@@ -212,7 +220,7 @@ impl Display {
     /// layers; or now, on arrival, or when that commit already happened.
     pub fn layout(&self, layout: Layout) {
         let mut stage = self.stage.borrow_mut();
-        stage.take_flags();
+        stage.follow_scale();
         let placement = stage.placement_now();
         stage.handle(Event::Arrive { layout, placement });
     }
@@ -223,7 +231,7 @@ impl Display {
     /// stage, drawn hidden for one that waits for its commit.
     pub fn submit(&self, view: ViewId, frame: Frame) {
         let mut stage = self.stage.borrow_mut();
-        stage.take_flags();
+        stage.follow_scale();
         let frame = Arc::new(frame);
         if let Some(pane) = stage.panes.get_mut(&view) {
             pane.paint_background(frame.background);
@@ -273,7 +281,7 @@ impl Stage {
     /// transaction. A stage with nothing waiting and nothing placed does
     /// nothing.
     fn pass(&mut self, now: Instant) {
-        self.take_flags();
+        self.follow_scale();
         self.follow_painter();
         if let Some(ended) = self.deadline.due(now) {
             self.handle(ended);
@@ -313,14 +321,10 @@ impl Stage {
         self.deadline.owe(epochs::work(&self.epochs));
     }
 
-    /// What the supervisor raised while the stage was busy: a new screen
-    /// for the display link; a new backing scale, which the next pass places
-    /// the placed layout at.
-    fn take_flags(&mut self) {
-        if self.flags.screen.take() {
-            self.ticker.follow(self.window.screen());
-        }
-        if self.flags.scale.take() {
+    /// A new backing scale the window reported, which the next pass places
+    /// the layout on the stage at.
+    fn follow_scale(&mut self) {
+        if self.rescaled.take() {
             self.scale = self.window.backingScaleFactor();
         }
     }

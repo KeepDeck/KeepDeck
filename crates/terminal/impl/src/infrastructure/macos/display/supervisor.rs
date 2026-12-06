@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -22,18 +23,9 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSOperationQueue,
 };
 
+use super::ticker::Ticks;
 use super::Stage;
 use crate::infrastructure::render_loop::Input;
-
-/// What a handler could not hand the stage because the stage was busy: the
-/// stage takes it at its next turn.
-#[derive(Default)]
-pub(super) struct Flags {
-    /// The window's backing scale changed.
-    pub scale: Cell<bool>,
-    /// The window's screen, or the screens, changed.
-    pub screen: Cell<bool>,
-}
 
 /// The notification observers; dropping it removes them.
 pub(super) struct Supervisor {
@@ -54,13 +46,16 @@ pub(super) fn occluded(window: &NSWindow) -> bool {
 }
 
 impl Supervisor {
-    /// Observe `window` and the machine for the stage `stage`, which shares
-    /// `flags` and whose render thread takes `input`.
+    /// Observe `window` and the machine for the stage `stage`, whose render
+    /// thread takes `input` and whose display link `ticks`. A new backing
+    /// scale raises `rescaled`, which the stage takes now, or at its next
+    /// turn while it is busy.
     pub fn start(
         window: &NSWindow,
         stage: Weak<RefCell<Stage>>,
-        flags: Rc<Flags>,
+        rescaled: Rc<Cell<bool>>,
         input: Sender<Input>,
+        ticks: Arc<Ticks>,
     ) -> Supervisor {
         let mut supervisor = Supervisor {
             observers: Vec::new(),
@@ -87,39 +82,24 @@ impl Supervisor {
                 }
             },
         );
-        // A flag raised, and taken by the stage now unless it is busy.
-        let flag = |raise: fn(&Flags)| {
-            let (stage, flags) = (stage.clone(), Rc::clone(&flags));
-            move |_: &NSNotification| {
-                raise(&flags);
-                if let Some(stage) = stage.upgrade() {
-                    if let Ok(mut stage) = stage.try_borrow_mut() {
-                        stage.take_flags();
-                    }
+        supervisor.observe(&windows, backing, Some(window), None, move |_| {
+            rescaled.set(true);
+            if let Some(stage) = stage.upgrade() {
+                if let Ok(mut stage) = stage.try_borrow_mut() {
+                    stage.follow_scale();
                 }
             }
+        });
+        // The window's screen, or the screens, changed: the display link
+        // ticks with the window's display.
+        let follow = || {
+            let (window, ticks) = (window.retain(), Arc::clone(&ticks));
+            move || ticks.follow(window.screen())
         };
-        supervisor.observe(
-            &windows,
-            backing,
-            Some(window),
-            None,
-            flag(|flags| flags.scale.set(true)),
-        );
-        supervisor.observe(
-            &windows,
-            screen,
-            Some(window),
-            None,
-            flag(|flags| flags.screen.set(true)),
-        );
-        supervisor.observe(
-            &windows,
-            screens,
-            None,
-            None,
-            flag(|flags| flags.screen.set(true)),
-        );
+        let moved = follow();
+        supervisor.observe(&windows, screen, Some(window), None, move |_| moved());
+        let changed = follow();
+        supervisor.observe(&windows, screens, None, None, move |_| changed());
 
         let machine = NSWorkspace::sharedWorkspace().notificationCenter();
         let main = NSOperationQueue::mainQueue();
@@ -134,10 +114,10 @@ impl Supervisor {
         supervisor.observe(&machine, sleep, None, Some(&main), move |_| {
             let _ = sleeping.send(Input::Asleep(true));
         });
-        let woken = flag(|flags| flags.screen.set(true));
-        supervisor.observe(&machine, wake, None, Some(&main), move |notification| {
+        let woken = follow();
+        supervisor.observe(&machine, wake, None, Some(&main), move |_| {
             let _ = input.send(Input::Asleep(false));
-            woken(notification);
+            woken();
         });
         supervisor
     }
