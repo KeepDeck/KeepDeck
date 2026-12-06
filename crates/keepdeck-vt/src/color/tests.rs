@@ -32,6 +32,7 @@ fn malformed_specs_are_no_colour() {
         "rgb:12345/1/1",
         "rgb:g/0/0",
         "#12345",
+        "#123456789abcdef",
         "#",
         "",
         "red",
