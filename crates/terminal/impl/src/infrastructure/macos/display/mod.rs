@@ -35,6 +35,7 @@ use objc2_app_kit::{NSView, NSWindow};
 use self::host::{make_transparent, Host, PaneLayers};
 use self::marker::{Marker, Reading};
 use self::observer::{Deadline, Observer};
+use self::render::Running;
 use self::supervisor::{occluded, Supervisor};
 use self::ticker::{Beat, Ticker};
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
@@ -84,6 +85,11 @@ pub enum AttachError {
     NoDisplayLink,
     /// No painter could be built.
     Paint(PaintError),
+    /// A thread of the display (the render thread, the view link's) could
+    /// not be started.
+    NoThread,
+    /// The main run loop's observer or timer could not be made.
+    NoRunLoopSource,
 }
 
 /// Where facts go: any thread may report one.
@@ -133,9 +139,10 @@ impl Display {
     /// the render thread, the display link, the supervisor and the observer
     /// of the main run loop's commits. The window is the webview's, and the
     /// host's parent is the webview's superview, found by position, never by
-    /// class. `facts` gets every code,
-    /// `Fact::Transparency` first. A display that cannot attach leaves the
-    /// window as it was.
+    /// class. `facts` gets every code, `Fact::Transparency` first.
+    /// Everything that can fail is done before the page is
+    /// made transparent: a display that cannot attach leaves the window as it
+    /// was.
     pub fn attach(
         mtm: MainThreadMarker,
         webview: &NSView,
@@ -151,22 +158,14 @@ impl Display {
             let _ = faults.send(Input::Fault(fault));
         })
         .map_err(AttachError::Paint)?;
+        let render = render::start().map_err(|_| AttachError::NoThread)?;
 
         let host = Host::new(mtm, webview, &parent);
         let beat = Arc::new(Beat::new(input.clone()));
-        let ticker =
-            Ticker::new(host.view(), Arc::clone(&beat)).ok_or(AttachError::NoDisplayLink)?;
+        let ticker = Ticker::new(host.view(), Arc::clone(&beat))?;
+        let deadline = Deadline::new().ok_or(AttachError::NoRunLoopSource)?;
         let facts: Facts = Arc::new(facts);
-        facts(Fact::Transparency(make_transparent(webview)));
         let shared = Arc::new(Shared::new(painter));
-        let _ = input.send(Input::Occluded(occluded(&window)));
-        let render = render::spawn(
-            RenderLoop::new(Arc::clone(&shared), sf_mono(), input.clone()),
-            inputs,
-            beat,
-            ticker.ticks(),
-            Arc::clone(&facts),
-        );
         let rescaled = Rc::new(Cell::new(false));
         let ticks = ticker.ticks();
         let stage = Rc::new(RefCell::new(Stage {
@@ -177,15 +176,27 @@ impl Display {
             panes: BTreeMap::new(),
             epochs: Epochs::new(MARKER),
             marker: Marker::new(MARKER),
-            deadline: Deadline::new(),
+            deadline,
             text,
-            shared,
+            shared: Arc::clone(&shared),
             generation: 0,
             input: input.clone(),
-            facts,
+            facts: Arc::clone(&facts),
             _ticker: ticker,
             rescaled: Rc::clone(&rescaled),
         }));
+        let observer =
+            Observer::start(Rc::downgrade(&stage)).ok_or(AttachError::NoRunLoopSource)?;
+
+        facts(Fact::Transparency(make_transparent(webview)));
+        let _ = input.send(Input::Occluded(occluded(&window)));
+        let render = render.run(Running {
+            render: RenderLoop::new(Arc::clone(&shared), sf_mono(), input.clone()),
+            inputs,
+            beat,
+            ticks: Arc::clone(&ticks),
+            facts,
+        });
         let supervisor = Supervisor::start(
             &window,
             Rc::downgrade(&stage),
@@ -193,7 +204,6 @@ impl Display {
             input.clone(),
             ticks,
         );
-        let observer = Observer::start(Rc::downgrade(&stage));
         Ok(Display {
             stage,
             observer: Some(observer),

@@ -23,6 +23,7 @@ use objc2_core_video::{kCVReturnSuccess, CVDisplayLink, CVOptionFlags, CVReturn,
 use objc2_foundation::{ns_string, NSNumber, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
 use objc2_quartz_core::CADisplayLink;
 
+use super::AttachError;
 use crate::infrastructure::render_loop::Input;
 
 /// What a display link shares with the render thread: where ticks go, and
@@ -79,18 +80,19 @@ pub(super) enum Ticks {
 impl Ticker {
     /// The ticks of `view`'s display, from the display link the system has:
     /// the view's own from macOS 14, CVDisplayLink before.
-    pub fn new(view: &NSView, beat: Arc<Beat>) -> Option<Ticker> {
+    pub fn new(view: &NSView, beat: Arc<Beat>) -> Result<Ticker, AttachError> {
         if objc2::available!(macos = 14.0) {
-            Some(Ticker::view(view, beat))
+            Ticker::view(view, beat).ok_or(AttachError::NoThread)
         } else {
-            Ticker::cv(display_of(view.window()?.screen()), beat)
+            let screen = view.window().and_then(|window| window.screen());
+            Ticker::cv(display_of(screen), beat).ok_or(AttachError::NoDisplayLink)
         }
     }
 
     /// `view`'s CADisplayLink, made here on the main thread and run on a
     /// thread of its own, in the common modes, so it ticks through a live
-    /// resize too.
-    fn view(view: &NSView, beat: Arc<Beat>) -> Ticker {
+    /// resize too; None if that thread does not start.
+    fn view(view: &NSView, beat: Arc<Beat>) -> Option<Ticker> {
         let pace = Arc::new(Pace {
             beat,
             wanted: AtomicBool::new(false),
@@ -110,23 +112,22 @@ impl Ticker {
                 // SAFETY: this thread's own run loop, in a mode it runs.
                 unsafe { link.addToRunLoop_forMode(&NSRunLoop::currentRunLoop(), common) };
                 drop(link);
-                let current = CFRunLoop::current().expect("a thread has a run loop");
-                let _ = started.send(TickRunLoop(current));
-                // Until the link is invalidated and the run loop stopped.
-                CFRunLoop::run();
+                if let Some(current) = CFRunLoop::current() {
+                    let _ = started.send(TickRunLoop(current));
+                    // Until the link is invalidated and the run loop stopped.
+                    CFRunLoop::run();
+                }
             })
-            .expect("the tick thread starts");
-        let run_loop = run_loop
-            .recv()
-            .expect("the tick thread reports its run loop");
-        Ticker {
+            .ok()?;
+        let run_loop = run_loop.recv().ok()?;
+        Some(Ticker {
             ticks: Arc::new(Ticks::View {
                 pace,
                 link: OnTickThread(link),
                 run_loop,
             }),
             thread: Some(thread),
-        }
+        })
     }
 
     /// CVDisplayLink on `display`, ticking on CoreVideo's own thread; None if

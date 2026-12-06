@@ -32,8 +32,9 @@ pub(super) struct Observer {
 impl Observer {
     /// Runs `stage`'s pass before every commit of the main run loop, for as
     /// long as the stage lives. A pass in a turn that runs inside a borrow
-    /// of the stage (a nested run loop) is skipped.
-    pub fn start(stage: Weak<RefCell<Stage>>) -> Observer {
+    /// of the stage (a nested run loop) is skipped. None if Core Foundation
+    /// makes no observer.
+    pub fn start(stage: Weak<RefCell<Stage>>) -> Option<Observer> {
         let pass = RcBlock::new(move |_: *mut CFRunLoopObserver, _: CFRunLoopActivity| {
             let Some(stage) = stage.upgrade() else {
                 return;
@@ -49,10 +50,9 @@ impl Observer {
         // hands it and keeps only a weak stage.
         let observer = unsafe {
             CFRunLoopObserver::with_handler(None, activities.0, true, ORDER, Some(&pass))
-        }
-        .expect("a run loop observer");
-        main_loop().add_observer(Some(&observer), common());
-        Observer { observer }
+        }?;
+        CFRunLoop::main()?.add_observer(Some(&observer), common());
+        Some(Observer { observer })
     }
 }
 
@@ -79,13 +79,13 @@ const NEVER: f64 = f64::MAX;
 const ONCE: f64 = 1.0e9;
 
 impl Deadline {
-    pub fn new() -> Deadline {
+    /// None if Core Foundation makes no timer.
+    pub fn new() -> Option<Deadline> {
         let wake = RcBlock::new(|_: *mut CFRunLoopTimer| {});
         // SAFETY: the default allocator; the block does nothing.
-        let timer = unsafe { CFRunLoopTimer::with_handler(None, NEVER, ONCE, 0, 0, Some(&wake)) }
-            .expect("a run loop timer");
-        main_loop().add_timer(Some(&timer), common());
-        Deadline { timer, armed: None }
+        let timer = unsafe { CFRunLoopTimer::with_handler(None, NEVER, ONCE, 0, 0, Some(&wake)) }?;
+        CFRunLoop::main()?.add_timer(Some(&timer), common());
+        Some(Deadline { timer, armed: None })
     }
 
     /// The timer the epochs owe now, as the framework runs a machine's work:
@@ -128,10 +128,6 @@ impl Drop for Deadline {
     fn drop(&mut self) {
         self.timer.invalidate();
     }
-}
-
-fn main_loop() -> CFRetained<CFRunLoop> {
-    CFRunLoop::main().expect("the main run loop")
 }
 
 fn common() -> Option<&'static objc2_core_foundation::CFRunLoopMode> {

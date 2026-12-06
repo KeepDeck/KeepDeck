@@ -4,8 +4,13 @@
 //! each input is handled inside an autorelease pool and an explicit Core
 //! Animation transaction: without them its layers and drawables would never
 //! be let go.
+//!
+//! It is started before the display changes anything, and waits for the
+//! loop it runs: a display that cannot start it fails to attach and leaves
+//! the window as it was.
 
-use std::sync::mpsc::Receiver;
+use std::io;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
@@ -17,41 +22,76 @@ use super::ticker::{Beat, Ticks};
 use super::{Fact, Facts};
 use crate::infrastructure::render_loop::{Input, Output, RenderLoop};
 
-/// The render thread, running `render` on `inputs` until it is told to stop.
-pub(super) fn spawn(
-    mut render: RenderLoop,
-    inputs: Receiver<Input>,
-    beat: Arc<Beat>,
-    ticks: Arc<Ticks>,
-    facts: Facts,
-) -> JoinHandle<()> {
-    thread::Builder::new()
+/// The render thread, started and waiting for what it runs; dropped before
+/// [`Started::run`], it ends.
+pub(super) struct Started {
+    hand: Sender<Running>,
+    thread: JoinHandle<()>,
+}
+
+/// What the render thread runs: the loop on `inputs`, its ticks from `beat`
+/// and `ticks`, its facts to `facts`.
+pub(super) struct Running {
+    pub render: RenderLoop,
+    pub inputs: Receiver<Input>,
+    pub beat: Arc<Beat>,
+    pub ticks: Arc<Ticks>,
+    pub facts: Facts,
+}
+
+/// A render thread, waiting.
+pub(super) fn start() -> io::Result<Started> {
+    let (hand, taken) = mpsc::channel::<Running>();
+    let thread = thread::Builder::new()
         .name("keepdeck-terminal-render".into())
         .spawn(move || {
-            while let Ok(input) = inputs.recv() {
-                let stop = matches!(input, Input::Stop);
-                if matches!(input, Input::Tick) {
-                    beat.taken();
-                }
-                for output in committed(|| render.handle(input)) {
-                    match output {
-                        Output::Ticks(on) => ticks.want(on),
-                        Output::NewPainter => {
-                            if let Some(main) = CFRunLoop::main() {
-                                main.wake_up();
-                            }
+            if let Ok(running) = taken.recv() {
+                running.run();
+            }
+        })?;
+    Ok(Started { hand, thread })
+}
+
+impl Started {
+    /// The thread runs `running` until it is told to stop.
+    pub fn run(self, running: Running) -> JoinHandle<()> {
+        let _ = self.hand.send(running);
+        self.thread
+    }
+}
+
+impl Running {
+    fn run(self) {
+        let Running {
+            mut render,
+            inputs,
+            beat,
+            ticks,
+            facts,
+        } = self;
+        while let Ok(input) = inputs.recv() {
+            let stop = matches!(input, Input::Stop);
+            if matches!(input, Input::Tick) {
+                beat.taken();
+            }
+            for output in committed(|| render.handle(input)) {
+                match output {
+                    Output::Ticks(on) => ticks.want(on),
+                    Output::NewPainter => {
+                        if let Some(main) = CFRunLoop::main() {
+                            main.wake_up();
                         }
-                        Output::Fact(fact) => facts(Fact::Gpu(fact)),
                     }
-                }
-                if stop {
-                    break;
+                    Output::Fact(fact) => facts(Fact::Gpu(fact)),
                 }
             }
-            ticks.want(false);
-            committed(|| drop(render));
-        })
-        .expect("the render thread starts")
+            if stop {
+                break;
+            }
+        }
+        ticks.want(false);
+        committed(|| drop(render));
+    }
 }
 
 /// `work` inside an autorelease pool and a Core Animation transaction of its
@@ -64,3 +104,6 @@ fn committed<R>(work: impl FnOnce() -> R) -> R {
         done
     })
 }
+
+#[cfg(test)]
+mod tests;
