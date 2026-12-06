@@ -15,7 +15,9 @@ use crate::domain::frame::{
 };
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::atlas::MAX_UNUSED_TICKS;
-use crate::infrastructure::paint::tests::{drawing_tick, fill_atlas, painter, Target, TEXT};
+use crate::infrastructure::paint::tests::{
+    drawing_tick, empty_atlas, fill_atlas, painter, Target, TEXT,
+};
 use crate::infrastructure::paint::{Painter, Pane, PixelSize};
 
 const SCALE: f32 = 2.0;
@@ -128,13 +130,6 @@ fn marked(pane: &Pane) -> Vec<bool> {
         .iter()
         .map(|row| row.glyphs.iter().any(|glyph| glyph.color == SENTINEL))
         .collect()
-}
-
-/// Empty the painter's atlas: full, it is compacted at the end of a tick that
-/// drew.
-fn empty_atlas(painter: &mut Painter) {
-    fill_atlas(painter);
-    drawing_tick(painter);
 }
 
 #[test]

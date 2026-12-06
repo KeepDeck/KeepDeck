@@ -88,6 +88,13 @@ mod support {
         }
     }
 
+    /// Empty the painter's atlas: full, it is compacted at the end of a tick
+    /// that drew.
+    pub(in crate::infrastructure::paint) fn empty_atlas(painter: &mut Painter) {
+        fill_atlas(painter);
+        drawing_tick(painter);
+    }
+
     /// A display tick that drew: an empty Frame drawn into a pixel, then the
     /// tick's end.
     pub(in crate::infrastructure::paint) fn drawing_tick(painter: &mut Painter) {

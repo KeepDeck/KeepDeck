@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::{drawing_tick, fill_atlas, painter, Target, TEXT};
+use super::{empty_atlas, fill_atlas, painter, Target, TEXT};
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
     FrameSpan, Underline, UnderlineStyle,
@@ -599,13 +599,6 @@ fn block_elements_fill_their_fraction() {
         let want = if x >= CELL_W / 2 { ink } else { BACKGROUND };
         assert_eq!(pixel, want, "▐ at ({x}, {y})");
     }
-}
-
-/// Empty the painter's atlas: full, it is compacted at the end of a tick that
-/// drew.
-fn empty_atlas(painter: &mut Painter) {
-    fill_atlas(painter);
-    drawing_tick(painter);
 }
 
 #[test]
