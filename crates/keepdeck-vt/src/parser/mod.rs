@@ -29,14 +29,67 @@ const PAYLOAD_LIMIT: usize = 10_000_000;
 /// (`OscParser.end`: `this._data = ''`).
 const KEPT_CAPACITY: usize = 64 * 1024;
 
-/// The OSC ids whose payload is collected: the ones keepdeck-vt handles. Any
-/// other OSC is read to its end and dropped, as xterm drops an OSC no handler
-/// is registered for.
-const COLLECTED_OSC: &[u32] = &[0, 1, 2, 4, 7, 8, 10, 11, 12, 52, 104, 110, 111, 112, 133];
+/// The OSC sequences keepdeck-vt handles, by id: only their payload is
+/// collected, and the emulator handles each. Any other OSC is read to its end
+/// and dropped, as xterm drops an OSC no handler is registered for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OscId {
+    TitleAndIconName = 0,
+    IconName = 1,
+    Title = 2,
+    IndexedColor = 4,
+    Cwd = 7,
+    Hyperlink = 8,
+    Foreground = 10,
+    Background = 11,
+    Cursor = 12,
+    Clipboard = 52,
+    RestoreIndexed = 104,
+    RestoreForeground = 110,
+    RestoreBackground = 111,
+    RestoreCursor = 112,
+    Prompt = 133,
+}
 
-/// The DCS sequences whose data is collected: DECRQSS (`DCS $ q`), the one
-/// xterm registers. Any other DCS is read to its end and dropped.
-const COLLECTED_DCS: &[u32] = &[ident(b"$", b'q')];
+impl OscId {
+    fn from_number(id: u32) -> Option<Self> {
+        Some(match id {
+            0 => Self::TitleAndIconName,
+            1 => Self::IconName,
+            2 => Self::Title,
+            4 => Self::IndexedColor,
+            7 => Self::Cwd,
+            8 => Self::Hyperlink,
+            10 => Self::Foreground,
+            11 => Self::Background,
+            12 => Self::Cursor,
+            52 => Self::Clipboard,
+            104 => Self::RestoreIndexed,
+            110 => Self::RestoreForeground,
+            111 => Self::RestoreBackground,
+            112 => Self::RestoreCursor,
+            133 => Self::Prompt,
+            _ => return None,
+        })
+    }
+}
+
+/// The DCS sequences keepdeck-vt handles: DECRQSS (`DCS $ q`), the one xterm
+/// registers. Any other DCS is read to its end and dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DcsId {
+    Decrqss,
+}
+
+impl DcsId {
+    fn from_ident(sequence: u32) -> Option<Self> {
+        const DECRQSS: u32 = ident(b"$", b'q');
+        match sequence {
+            DECRQSS => Some(Self::Decrqss),
+            _ => None,
+        }
+    }
+}
 
 /// Whether the parser reads on after an action: the caller stops it right
 /// after the action's last byte.
@@ -71,14 +124,14 @@ pub(crate) enum Action<'a> {
 /// A complete OSC: `OSC id ; data`.
 #[derive(Debug)]
 pub(crate) struct Osc<'a> {
-    pub(crate) id: u32,
+    pub(crate) id: OscId,
     pub(crate) data: &'a str,
 }
 
-/// A complete DCS: its `ident` and its data.
+/// A complete DCS: which it is and its data.
 #[derive(Debug)]
 pub(crate) struct Dcs<'a> {
-    pub(crate) ident: u32,
+    pub(crate) id: DcsId,
     pub(crate) data: &'a str,
 }
 
@@ -288,7 +341,11 @@ impl OscCollector {
     }
 
     fn collects(&self) -> bool {
-        self.id.is_some_and(|id| COLLECTED_OSC.contains(&id))
+        self.handled().is_some()
+    }
+
+    fn handled(&self) -> Option<OscId> {
+        self.id.and_then(OscId::from_number)
     }
 
     /// The OSC, if it is to be applied. One that ends before its `;` is
@@ -299,7 +356,7 @@ impl OscCollector {
             OscPhase::Payload => self.collecting && !self.payload.over_limit,
             OscPhase::Start | OscPhase::Abort => false,
         };
-        let id = self.id?;
+        let id = self.handled()?;
         (complete && success).then_some(Osc {
             id,
             data: &self.payload.data,
@@ -310,8 +367,8 @@ impl OscCollector {
 /// xterm's `DcsParser` with a `DcsHandler` on each collected sequence.
 #[derive(Debug, Default)]
 struct DcsCollector {
-    /// The sequence's `ident` while it is a collected one.
-    ident: Option<u32>,
+    /// The sequence while it is a collected one.
+    id: Option<DcsId>,
     payload: Payload,
 }
 
@@ -320,21 +377,21 @@ impl DcsCollector {
     /// sequence is a collected one. A hook drops whatever an earlier DCS left
     /// unended (one a C1 control broke off).
     fn hook(&mut self, ident: u32) {
-        self.ident = COLLECTED_DCS.contains(&ident).then_some(ident);
+        self.id = DcsId::from_ident(ident);
         self.payload.clear();
     }
 
     fn put(&mut self, c: char) {
-        if self.ident.is_some() {
+        if self.id.is_some() {
             self.payload.push(c);
         }
     }
 
     /// The DCS, if it is to be applied.
     fn end(&mut self, success: bool) -> Option<Dcs<'_>> {
-        let ident = self.ident.take()?;
+        let id = self.id.take()?;
         (success && !self.payload.over_limit).then_some(Dcs {
-            ident,
+            id,
             data: &self.payload.data,
         })
     }

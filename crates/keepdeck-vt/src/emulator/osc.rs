@@ -6,24 +6,8 @@
 
 use super::State;
 use crate::color::{parse_color, rgb_string, Slot};
-use crate::parser::Osc;
+use crate::parser::{Osc, OscId};
 use crate::{Clipboard, Fact, LineNo, PromptMark};
-
-const TITLE_AND_ICON_NAME: u32 = 0;
-const ICON_NAME: u32 = 1;
-const TITLE: u32 = 2;
-const CWD: u32 = 7;
-const HYPERLINK: u32 = 8;
-const CLIPBOARD: u32 = 52;
-const PROMPT: u32 = 133;
-const INDEXED_COLOR: u32 = 4;
-const FOREGROUND: u32 = 10;
-const BACKGROUND: u32 = 11;
-const CURSOR: u32 = 12;
-const RESTORE_INDEXED: u32 = 104;
-const RESTORE_FOREGROUND: u32 = 110;
-const RESTORE_BACKGROUND: u32 = 111;
-const RESTORE_CURSOR: u32 = 112;
 
 /// OSC 10, 11 and 12 in order: a run of specs moves on to the next one.
 const SPECIAL: [Slot; 3] = [Slot::Foreground, Slot::Background, Slot::Cursor];
@@ -31,17 +15,17 @@ const SPECIAL: [Slot; 3] = [Slot::Foreground, Slot::Background, Slot::Cursor];
 impl State {
     pub(super) fn osc(&mut self, osc: Osc<'_>) {
         match osc.id {
-            TITLE_AND_ICON_NAME => {
+            OscId::TitleAndIconName => {
                 self.facts.push(Fact::Title(osc.data.to_string()));
                 self.facts.push(Fact::IconName(osc.data.to_string()));
             }
-            ICON_NAME => self.facts.push(Fact::IconName(osc.data.to_string())),
-            TITLE => self.facts.push(Fact::Title(osc.data.to_string())),
-            CWD => self.facts.push(Fact::Cwd(osc.data.to_string())),
-            CLIPBOARD => self
+            OscId::IconName => self.facts.push(Fact::IconName(osc.data.to_string())),
+            OscId::Title => self.facts.push(Fact::Title(osc.data.to_string())),
+            OscId::Cwd => self.facts.push(Fact::Cwd(osc.data.to_string())),
+            OscId::Clipboard => self
                 .facts
                 .extend(Clipboard::parse(osc.data).map(Fact::Clipboard)),
-            PROMPT => {
+            OscId::Prompt => {
                 if let Some(mark) = PromptMark::parse(osc.data) {
                     let screen = self.buffers.active();
                     let line =
@@ -50,16 +34,15 @@ impl State {
                     self.facts.push(Fact::Prompt { mark, line, col });
                 }
             }
-            HYPERLINK => self.pen.hyperlink(osc.data),
-            INDEXED_COLOR => self.indexed_colors(osc.data),
-            FOREGROUND => self.special_colors(osc.data, 0),
-            BACKGROUND => self.special_colors(osc.data, 1),
-            CURSOR => self.special_colors(osc.data, 2),
-            RESTORE_INDEXED => self.restore_indexed(osc.data),
-            RESTORE_FOREGROUND => self.restore(Slot::Foreground),
-            RESTORE_BACKGROUND => self.restore(Slot::Background),
-            RESTORE_CURSOR => self.restore(Slot::Cursor),
-            _ => {}
+            OscId::Hyperlink => self.pen.hyperlink(osc.data),
+            OscId::IndexedColor => self.indexed_colors(osc.data),
+            OscId::Foreground => self.special_colors(osc.data, 0),
+            OscId::Background => self.special_colors(osc.data, 1),
+            OscId::Cursor => self.special_colors(osc.data, 2),
+            OscId::RestoreIndexed => self.restore_indexed(osc.data),
+            OscId::RestoreForeground => self.restore(Slot::Foreground),
+            OscId::RestoreBackground => self.restore(Slot::Background),
+            OscId::RestoreCursor => self.restore(Slot::Cursor),
         }
     }
 

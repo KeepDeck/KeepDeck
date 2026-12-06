@@ -9,7 +9,7 @@ use super::State;
 use crate::charset::Charset;
 use crate::encode::MouseReports;
 use crate::modes::ScreenModes;
-use crate::parser::{ident, Action, Dcs, Flow, Params};
+use crate::parser::{ident, Action, Dcs, DcsId, Flow, Params};
 use crate::pen::{Pen, SavedCursor};
 use crate::screen::{Print, Screen};
 use crate::{CursorShape, MouseEncoding, MouseTracking};
@@ -98,9 +98,6 @@ const LS1R: u32 = ident(b"", b'~');
 const DEFAULT_CHARSET_AT: u32 = ident(b"%", b'@');
 const DEFAULT_CHARSET_G: u32 = ident(b"%", b'G');
 const DECALN: u32 = ident(b"#", b'8');
-
-// The DCS sequence xterm registers (`InputHandler.ts:382`).
-const DECRQSS: u32 = ident(b"$", b'q');
 
 /// The G set each designating intermediate selects (xterm's `GLEVEL`); `/`
 /// designates nothing.
@@ -543,12 +540,11 @@ impl State {
         }
     }
 
-    /// A DCS sequence's end: DECRQSS (`requestStatusString`) answers what a
-    /// setting is, framed `ESC P … ESC \`.
+    /// A DCS sequence's end: DECRQSS (`requestStatusString`, registered at
+    /// `InputHandler.ts:382`) answers what a setting is, framed `ESC P …
+    /// ESC \`.
     fn dcs(&mut self, dcs: Dcs<'_>) {
-        if dcs.ident != DECRQSS {
-            return;
-        }
+        let DcsId::Decrqss = dcs.id;
         let screen = self.buffers.active();
         let status = match dcs.data {
             "\"q" => format!("1$r{}\"q", u8::from(self.pen.words.flags.protected())),

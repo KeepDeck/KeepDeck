@@ -1,4 +1,4 @@
-use super::{ident, Action, Flow, Parser, KEPT_CAPACITY, PAYLOAD_LIMIT};
+use super::{ident, Action, DcsId, Flow, Parser, KEPT_CAPACITY, PAYLOAD_LIMIT};
 
 /// An action, owned, for comparing.
 #[derive(Debug, PartialEq)]
@@ -8,7 +8,7 @@ enum Seen {
     Execute(char),
     Csi(u32, Vec<i32>, Vec<Vec<i32>>),
     Esc(u32),
-    DcsEnd(Option<(u32, String)>),
+    DcsEnd(Option<(DcsId, String)>),
     Osc(Option<(u32, String)>),
 }
 
@@ -28,9 +28,11 @@ fn parse_chunks(chunks: &[&[u8]]) -> Vec<Seen> {
                 ),
                 Action::Esc { ident } => Seen::Esc(ident),
                 Action::DcsUnhook(dcs) => {
-                    Seen::DcsEnd(dcs.map(|dcs| (dcs.ident, dcs.data.to_string())))
+                    Seen::DcsEnd(dcs.map(|dcs| (dcs.id, dcs.data.to_string())))
                 }
-                Action::OscEnd(osc) => Seen::Osc(osc.map(|osc| (osc.id, osc.data.to_string()))),
+                Action::OscEnd(osc) => {
+                    Seen::Osc(osc.map(|osc| (osc.id as u32, osc.data.to_string())))
+                }
             });
             Flow::Continue
         });
@@ -286,7 +288,7 @@ fn raw_8bit_st_is_not_a_terminator() {
     assert_eq!(parse(b"\x1b_ab\x9cx\x1b\\y"), [Seen::Esc(ST), ascii("y")]);
 }
 
-const DECRQSS: u32 = ident(b"$", b'q');
+const DECRQSS: DcsId = DcsId::Decrqss;
 
 #[test]
 fn decrqss_data_is_collected_to_its_st() {
