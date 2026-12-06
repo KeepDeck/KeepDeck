@@ -1,6 +1,8 @@
 //! Where the page shows terminals: the layout it sends whenever a terminal's
 //! hole moves, resizes, shows or hides — one whole snapshot per epoch.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 /// A terminal view, as the page names it: one pane on screen.
@@ -37,6 +39,18 @@ pub struct Placed {
 pub struct Layout {
     pub epoch: Epoch,
     pub shown: Vec<Placed>,
+}
+
+impl Layout {
+    /// Each listed view's place: a view listed twice is placed where it is
+    /// listed first.
+    pub fn places(&self) -> BTreeMap<ViewId, &Placed> {
+        let mut places = BTreeMap::new();
+        for placed in &self.shown {
+            places.entry(placed.view).or_insert(placed);
+        }
+        places
+    }
 }
 
 #[cfg(test)]

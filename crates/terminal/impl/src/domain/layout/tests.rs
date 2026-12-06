@@ -33,3 +33,29 @@ fn a_layout_the_page_wrote_reads() {
         })
     );
 }
+
+#[test]
+fn a_view_listed_twice_is_placed_where_it_is_listed_first() {
+    let at = |x| Placed {
+        view: ViewId(3),
+        rect: CssRect {
+            x,
+            y: 0.0,
+            width: 100.0,
+            height: 50.0,
+        },
+        clip: None,
+    };
+    let other = Placed {
+        view: ViewId(4),
+        ..at(200.0)
+    };
+    let layout = Layout {
+        epoch: Epoch(1),
+        shown: vec![at(10.0), other.clone(), at(90.0)],
+    };
+    let places = layout.places();
+    assert_eq!(places.len(), 2, "one place per view");
+    assert_eq!(places[&ViewId(3)], &at(10.0));
+    assert_eq!(places[&ViewId(4)], &other);
+}

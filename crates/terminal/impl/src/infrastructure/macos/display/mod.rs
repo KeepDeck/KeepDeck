@@ -43,7 +43,7 @@ use self::place::{fallback_origin, rects, Placement, Point};
 use self::supervisor::{occluded, Flags, Supervisor};
 use self::ticker::{Beat, Ticker};
 use crate::domain::frame::Frame;
-use crate::domain::layout::{Layout, Placed, ViewId};
+use crate::domain::layout::{Layout, ViewId};
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{Acquired, PaintError, Painted, Painter, TextSize};
 pub use crate::infrastructure::render_loop::GpuFact;
@@ -396,10 +396,7 @@ impl Stage {
     /// and every listed pane takes its rects and shows. Panes made at
     /// another scale take this one.
     fn place(&mut self, layout: &Layout, placement: Placement) {
-        let mut listed: BTreeMap<ViewId, &Placed> = BTreeMap::new();
-        for placed in &layout.shown {
-            listed.entry(placed.view).or_insert(placed);
-        }
+        let listed = layout.places();
         let gone: Vec<ViewId> = self
             .panes
             .keys()
