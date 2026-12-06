@@ -130,3 +130,14 @@ reports, and the encoders of what the user does:
   sequence that closes an open update (`?2026l`, DECSTR or RIS) and returns
   the bytes it read, and `end_synchronized_update` closes an update from
   the caller.
+- The encoders of what the user does are new, each a port of xterm 5.5's
+  browser path on macOS with `macOptionIsMeta` off: `encode_key` (the
+  keydown's `evaluateKeyboardEvent` and the keypress that follows when the
+  keydown leaves it), `encode_paste` (`prepareTextForTerminal` and
+  `bracketTextForPaste`), `VtEmulator::report_mouse` (`CoreMouseService`,
+  the DEFAULT encoding as raw bytes), `VtEmulator::wheel` (xterm's two wheel
+  listeners: a report, arrow keys on a screen without scrollback, or a view
+  scroll) and `VtEmulator::move_to_cell` (`moveToCellSequence`, for
+  Option+click). Two fixes to `moveToCellSequence`: a walk that would never
+  end sends nothing instead of hanging, and a row above the screen reads as
+  no line.

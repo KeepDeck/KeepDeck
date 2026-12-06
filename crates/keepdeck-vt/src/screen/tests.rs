@@ -53,3 +53,10 @@ fn take_changes_starts_at_the_mark() {
         [0, 1, 2]
     );
 }
+
+#[test]
+fn has_scrollback_is_main_with_a_limit() {
+    assert!(Screen::main(4, 2, 1).has_scrollback());
+    assert!(!Screen::main(4, 2, 0).has_scrollback());
+    assert!(!Screen::alt(4, 2).has_scrollback());
+}

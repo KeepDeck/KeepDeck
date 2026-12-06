@@ -5,6 +5,7 @@
 
 use super::State;
 use crate::charset::Charset;
+use crate::encode::MouseReports;
 use crate::modes::ScreenModes;
 use crate::parser::{ident, Action, Dcs, Flow, Params};
 use crate::pen::{Pen, SavedCursor};
@@ -625,6 +626,7 @@ impl State {
         self.charsets = Default::default();
         self.reset_modes();
         self.modes.mouse = Default::default();
+        self.mouse_reports = MouseReports::default();
         self.all_changed = true;
     }
 }

@@ -94,6 +94,13 @@ impl Screen {
         self.ring.history()
     }
 
+    /// Whether lines that leave the top are kept (xterm's `hasScrollback`):
+    /// the main buffer with a history limit above 0. Without it the wheel is
+    /// the arrow keys and Option+click walks the rows.
+    pub(crate) fn has_scrollback(&self) -> bool {
+        self.ring.limit > 0
+    }
+
     /// The number of held line 0 in this buffer's own count.
     pub(crate) fn evicted(&self) -> u64 {
         self.ring.evicted

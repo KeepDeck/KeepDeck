@@ -7,6 +7,7 @@ mod changes;
 mod charset;
 mod color;
 mod emulator;
+mod encode;
 mod facts;
 mod lines;
 mod modes;
@@ -21,6 +22,10 @@ pub use cell::{Cell, Row};
 pub use changes::Changes;
 pub use color::{Colors, Palette, TermColor};
 pub use emulator::{Setup, VtEmulator};
+pub use encode::{
+    encode_key, encode_paste, CharKey, Key, KeyPress, Mods, MouseAction, MouseButton, MouseEvent,
+    Wheel,
+};
 pub use facts::{Clipboard, Fact, PromptMark};
 pub use lines::LineNo;
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};

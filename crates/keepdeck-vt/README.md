@@ -28,6 +28,14 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   the underline's style and colour (SGR 4:x and 58) and its hyperlink
   (OSC 8). `Colors` resolves a code to RGB: the base palette for 0–15, the
   xterm standard for 16–255, as the program last set them (OSC 4/10/11/12).
+- `encode_key`, `encode_paste`, `VtEmulator::report_mouse`,
+  `VtEmulator::wheel` and `VtEmulator::move_to_cell` — what the user does, as
+  the bytes xterm 5.5 sends for it in a macOS WebKit pane (Option is the
+  third level, not Meta): a key press (`KeyPress`), a paste (line breaks to
+  CR, bracketed when asked), a mouse event (`MouseEvent`, in the program's
+  protocol and encoding), a wheel turn (`Wheel`: a report, the arrow keys on
+  a screen with no scrollback, or a scroll of the view) and an Option+click
+  (the arrow keys that walk the shell's cursor to the cell).
 - `LineNo` — a line of output's number, the one type every layer above keys a
   line by. The view numbers its rows: whoever reads it never counts evicted
   lines itself.

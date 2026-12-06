@@ -10,10 +10,13 @@ mod tests;
 
 use crate::buffers::Buffers;
 use crate::charset::Charsets;
+use crate::encode::{self, MouseReports};
 use crate::modes::ScreenModes;
 use crate::parser::Parser;
 use crate::pen::Pen;
-use crate::{Changes, Colors, CursorShape, CursorState, Fact, Modes, Palette, RenderView};
+use crate::{
+    Changes, Colors, CursorShape, CursorState, Fact, Modes, MouseEvent, Palette, RenderView, Wheel,
+};
 
 /// What the emulator starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +59,9 @@ struct State {
     /// Whether the terminal has the focus, as the caller last said; RIS
     /// keeps it.
     focused: bool,
+    /// The last mouse event reported, which a move to the same place does
+    /// not repeat.
+    mouse_reports: MouseReports,
     /// The span of the last printed cluster, or 0 when nothing may join it
     /// (xterm's `precedingJoinState`).
     join: usize,
@@ -97,6 +103,7 @@ impl VtEmulator {
                     hidden: false,
                 },
                 focused: false,
+                mouse_reports: MouseReports::default(),
                 join: 0,
                 responses: Vec::new(),
                 facts: Vec::new(),
@@ -116,6 +123,39 @@ impl VtEmulator {
     pub fn process(&mut self, bytes: &[u8]) -> usize {
         let state = &mut self.state;
         self.parser.advance(bytes, |action| state.apply(action))
+    }
+
+    /// The report of a mouse event under the program's mouse protocol, or
+    /// `None` when it reports nothing. The bytes are the caller's to send;
+    /// they never join the replies.
+    pub fn report_mouse(&mut self, event: &MouseEvent) -> Option<Vec<u8>> {
+        let state = &mut self.state;
+        let protocol = state.modes.mouse;
+        state
+            .mouse_reports
+            .report(event, protocol, state.buffers.active())
+    }
+
+    /// What a wheel turn of `lines` whole lines over `event`'s cell does
+    /// (`event.button` is the wheel; `Up` turns toward older output).
+    pub fn wheel(&mut self, event: &MouseEvent, lines: u32) -> Wheel {
+        let state = &mut self.state;
+        let modes = state.modes;
+        state
+            .mouse_reports
+            .wheel(event, lines, modes, state.buffers.active())
+    }
+
+    /// The arrow keys that walk the shell's cursor to screen cell (`col`,
+    /// `row`) on an Option+click, as xterm sends them; `None` for none.
+    pub fn move_to_cell(&self, col: usize, row: usize) -> Option<Vec<u8>> {
+        let state = &self.state;
+        encode::move_to_cell(
+            state.buffers.active(),
+            col,
+            row,
+            state.modes.cursor_keys_app,
+        )
     }
 
     /// Closes an open synchronized update, as the caller does when the

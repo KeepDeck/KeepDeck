@@ -11,6 +11,8 @@ mod focus;
 mod history;
 mod lnm;
 mod modes;
+mod mouse;
+mod paste;
 mod pure;
 mod reflow;
 mod replies;
