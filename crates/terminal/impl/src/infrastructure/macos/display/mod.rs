@@ -258,7 +258,7 @@ impl Display {
         let mut stage = self.stage.borrow_mut();
         stage.follow_scale();
         let frame = Arc::new(frame);
-        for slot in [Slot::Hole(view), Slot::Ghost(view)] {
+        for slot in stage.slots_of(view) {
             if let Some(pane) = stage.panes.get_mut(&slot) {
                 pane.paint_background(frame.background);
             }
@@ -291,8 +291,9 @@ impl Display {
     pub fn close(&self, view: ViewId) {
         let mut stage = self.stage.borrow_mut();
         lock(&stage.shared.latest).remove(&view);
-        stage.release(Slot::Hole(view));
-        stage.release(Slot::Ghost(view));
+        for slot in stage.slots_of(view) {
+            stage.release(slot);
+        }
     }
 }
 
@@ -534,6 +535,15 @@ impl Stage {
             pane,
         })));
         layers
+    }
+
+    /// The slots `view` has a pane in.
+    fn slots_of(&self, view: ViewId) -> Vec<Slot> {
+        self.panes
+            .keys()
+            .filter(|slot| slot.view() == view)
+            .copied()
+            .collect()
     }
 
     /// Every pane goes.
