@@ -22,7 +22,6 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -317,26 +316,11 @@ impl Stage {
         }
     }
 
-    /// After the render thread rebuilt the painter for a lost device: every
-    /// pane, made with the lost one, goes, and the placed layout is placed
-    /// again — each view through the first-show path, with the new painter.
-    /// Reported when there is one; a failed rebuild the render thread has
-    /// reported, and the panes show their background.
+    /// After the render thread rebuilt the painter for a lost device, the
+    /// epochs say what becomes of the panes, all made with the lost one.
     fn follow_painter(&mut self) {
-        let generation = self.shared.generation.load(Ordering::Acquire);
-        if generation == self.generation {
-            return;
-        }
-        self.generation = generation;
-        let views: Vec<ViewId> = self.panes.keys().copied().collect();
-        for view in views {
-            self.release(view);
-        }
-        if let Some((layout, placement)) = self.epochs.placed().cloned() {
-            self.place(&layout, placement);
-        }
-        if lock(&self.shared.painting).painter.is_some() {
-            (self.facts)(Fact::Gpu(GpuFact::Rebuilt));
+        if self.shared.rebuilt_since(&mut self.generation) {
+            self.handle(Event::Rebuilt);
         }
     }
 
@@ -361,12 +345,7 @@ impl Stage {
     /// What the epochs ask of the stage, done.
     fn carry_out(&mut self, effect: Effect) {
         match effect {
-            Effect::HideAll => {
-                let views: Vec<ViewId> = self.panes.keys().copied().collect();
-                for view in views {
-                    self.release(view);
-                }
-            }
+            Effect::HideAll => self.release_all(),
             Effect::Place(layout, placement) => self.place(&layout, placement),
             Effect::Report(sync) => (self.facts)(Fact::Sync(sync)),
         }
@@ -479,6 +458,14 @@ impl Stage {
             shown,
         })));
         layers
+    }
+
+    /// Every pane goes.
+    fn release_all(&mut self) {
+        let views: Vec<ViewId> = self.panes.keys().copied().collect();
+        for view in views {
+            self.release(view);
+        }
     }
 
     /// `view`'s pane goes from the stage in this turn's transaction, and the

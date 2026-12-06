@@ -96,6 +96,9 @@ pub enum Event {
     },
     /// The wait for the marker is over.
     GiveUp(Wait),
+    /// The painter was rebuilt after a lost device: every pane was made with
+    /// the lost one.
+    Rebuilt,
 }
 
 /// A wait for the marker: the one the page life's oldest waiting layout
@@ -277,6 +280,15 @@ impl Epochs {
         vec![Effect::Report(CommitSync::OnArrival)]
     }
 
+    /// Every pane goes, made with a painter that is gone; the layout on the
+    /// stage is placed again, each of its views made anew.
+    fn rebuilt(&self) -> Vec<Effect> {
+        let again = self
+            .placed()
+            .map(|(layout, placement)| Effect::Place(layout.clone(), *placement));
+        std::iter::once(Effect::HideAll).chain(again).collect()
+    }
+
     /// The marker shows `k`: the newest waiting layout it reached is placed,
     /// and every older one dropped.
     fn reached(&mut self, k: u32, placement: Placement, report: Option<CommitSync>) -> Vec<Effect> {
@@ -343,6 +355,7 @@ pub fn update(state: &Epochs, event: Event) -> Next<Epochs, Effect> {
         Event::Arrive { layout, placement } => next.arrive(layout, placement),
         Event::Commit { marker, placement } => next.commit(marker, placement),
         Event::GiveUp(wait) => next.give_up(wait),
+        Event::Rebuilt => next.rebuilt(),
     };
     let moved = if next == *state { stay() } else { to(next) };
     effects.into_iter().fold(moved, Next::run)

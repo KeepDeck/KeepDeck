@@ -55,6 +55,13 @@ impl Shared {
             generation: AtomicU64::new(0),
         }
     }
+
+    /// Whether the painter was rebuilt since generation `seen`, which
+    /// becomes the current one: true once for each rebuild.
+    pub(crate) fn rebuilt_since(&self, seen: &mut u64) -> bool {
+        let now = self.generation.load(Ordering::Acquire);
+        std::mem::replace(seen, now) != now
+    }
 }
 
 /// `mutex` locked; a thread that panicked holding it left its value as it
@@ -102,9 +109,9 @@ pub(crate) struct Adopted {
 pub(crate) enum Output {
     /// Tick, or stop ticking.
     Ticks(bool),
-    /// A new painter (or none, if it failed): every placed pane is to be
-    /// prepared again.
-    Rebuilt,
+    /// A new painter (or none, if it failed): whoever prepares panes is to
+    /// make every placed one anew, and learns it from the generation.
+    NewPainter,
     /// A fact to report.
     Fact(GpuFact),
 }
@@ -114,7 +121,8 @@ pub(crate) enum Output {
 pub enum GpuFact {
     /// As wgpu reported it.
     Fault(GpuFault),
-    /// A new painter after a lost device; every placed pane is shown again.
+    /// A new painter after a lost device: every placed pane is made anew
+    /// with it.
     Rebuilt,
     /// No painter could be built after a lost device: final for this
     /// display, whose panes show their background only.
@@ -325,11 +333,14 @@ impl RenderLoop {
             .store(painting.generation, Ordering::Release);
         drop(painting);
         drop(old);
-        outputs.push(Output::Rebuilt);
-        if let Some(error) = failed {
-            self.painterless = true;
-            outputs.push(Output::Fact(GpuFact::RebuildFailed(error)));
-        }
+        outputs.push(Output::NewPainter);
+        outputs.push(Output::Fact(match failed {
+            None => GpuFact::Rebuilt,
+            Some(error) => {
+                self.painterless = true;
+                GpuFact::RebuildFailed(error)
+            }
+        }));
     }
 }
 

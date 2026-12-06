@@ -297,6 +297,28 @@ fn on_arrival_a_moved_viewport_places_the_applied_layout_again() {
 }
 
 #[test]
+fn a_rebuilt_painter_makes_every_pane_anew_where_the_stage_has_it() {
+    let mut epochs = exact_with(3);
+    assert_eq!(
+        on(&mut epochs, Event::Rebuilt),
+        [Effect::HideAll, Effect::Place(l(3), p1())],
+        "every pane goes, and the layout on the stage is placed again"
+    );
+    assert_eq!(
+        update(&epochs, Event::Rebuilt).state,
+        None,
+        "nothing the epochs know changes"
+    );
+
+    commit(&mut epochs, None, p1());
+    assert_eq!(
+        on(&mut epochs, Event::Rebuilt),
+        [Effect::HideAll],
+        "a lost layout waits for its marker"
+    );
+}
+
+#[test]
 fn the_listed_views_are_the_placed_and_the_waiting_layouts_views() {
     let mut epochs = exact_with(3);
     let mut other = l(4);

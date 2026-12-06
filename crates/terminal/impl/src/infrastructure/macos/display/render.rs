@@ -36,7 +36,7 @@ pub(super) fn spawn(
                 for output in committed(|| render.handle(input)) {
                     match output {
                         Output::Ticks(on) => ticks.want(on),
-                        Output::Rebuilt => {
+                        Output::NewPainter => {
                             if let Some(main) = CFRunLoop::main() {
                                 main.wake_up();
                             }

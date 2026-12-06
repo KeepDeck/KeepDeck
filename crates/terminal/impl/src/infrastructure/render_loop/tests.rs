@@ -322,7 +322,8 @@ fn a_lost_device_rebuilds_the_painter_and_drops_every_pane() {
             outputs[..],
             [
                 Output::Fact(GpuFact::Fault(GpuFault::Lost(LostReason::Unknown))),
-                Output::Rebuilt
+                Output::NewPainter,
+                Output::Fact(GpuFact::Rebuilt)
             ]
         ),
         "{outputs:?}"
@@ -332,6 +333,16 @@ fn a_lost_device_rebuilds_the_painter_and_drops_every_pane() {
     let painting = lock(&rig.shared.painting);
     assert_eq!(painting.generation, 1);
     assert!(painting.painter.is_some(), "a new painter");
+}
+
+#[test]
+fn whoever_prepares_panes_sees_each_rebuild_once() {
+    let rig = &mut Rig::new(sf_mono());
+    let mut seen = 0;
+    assert!(!rig.shared.rebuilt_since(&mut seen), "no rebuild yet");
+    rig.handle(lost());
+    assert!(rig.shared.rebuilt_since(&mut seen), "the rebuild is seen");
+    assert!(!rig.shared.rebuilt_since(&mut seen), "once");
 }
 
 #[test]
@@ -365,7 +376,7 @@ fn a_failed_rebuild_leaves_no_painter_and_draws_nothing() {
             outputs[..],
             [
                 Output::Fact(GpuFact::Fault(GpuFault::Lost(LostReason::Unknown))),
-                Output::Rebuilt,
+                Output::NewPainter,
                 Output::Fact(GpuFact::RebuildFailed(PaintError::FontMissing))
             ]
         ),
