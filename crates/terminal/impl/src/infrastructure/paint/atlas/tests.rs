@@ -7,6 +7,10 @@ use cosmic_text::{fontdb, CacheKey, CacheKeyFlags};
 use super::*;
 use crate::infrastructure::paint::Gpu;
 
+/// Drawing ticks after which the atlas has forgotten a glyph none of them
+/// drew: what the paint tests age it by.
+pub(in crate::infrastructure::paint) const TICKS_TO_FORGET: u32 = MAX_UNUSED_TICKS + 1;
+
 /// The key of glyph `glyph` of no font: no text draws it.
 pub(in crate::infrastructure::paint) fn filler(glyph: u16) -> CacheKey {
     CacheKey::new(

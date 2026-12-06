@@ -38,7 +38,7 @@ use super::aging::{forget_unused, Kept, Tick};
 const ATLAS_SIZE: u32 = 1024;
 const GLYPH_PAD: u32 = 1;
 /// Ticks that drew without a glyph before it is evicted.
-pub(super) const MAX_UNUSED_TICKS: u32 = 10;
+const MAX_UNUSED_TICKS: u32 = 10;
 /// Layers in the texture array. Four 1024² RGBA8 layers = 16 MiB; with
 /// whole-layer reclaim this is far more than a terminal needs at steady state,
 /// so the wholesale-compaction fallback effectively never fires.

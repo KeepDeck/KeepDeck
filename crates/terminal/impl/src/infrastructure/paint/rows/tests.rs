@@ -14,7 +14,7 @@ use crate::domain::frame::{
     FrameSpan, Underline, UnderlineStyle,
 };
 use crate::domain::theme::Rgba;
-use crate::infrastructure::paint::atlas::MAX_UNUSED_TICKS;
+use crate::infrastructure::paint::atlas::tests::TICKS_TO_FORGET;
 use crate::infrastructure::paint::tests::{
     drawing_tick, empty_atlas, fill_atlas, painter, Target, TEXT,
 };
@@ -269,7 +269,7 @@ fn a_new_cell_background_or_atlas_generation_makes_every_row() {
     painter.draw(&mut pane, &target.view, &a);
     mark(&mut pane);
     let generation = painter.atlas.generation();
-    for _ in 0..=MAX_UNUSED_TICKS {
+    for _ in 0..TICKS_TO_FORGET {
         drawing_tick(&mut painter);
     }
     assert_ne!(painter.atlas.generation(), generation, "a layer cleared");
@@ -296,7 +296,7 @@ fn the_glyphs_of_kept_rows_stay_in_the_atlas() {
     let generation = painter.atlas.generation();
 
     let last = ROWS as usize - 1;
-    for draw in 0..MAX_UNUSED_TICKS + 3 {
+    for draw in 0..TICKS_TO_FORGET + 2 {
         frame.rows[last] = row(ROWS - 1, &format!("{draw}"));
         painter.draw(&mut pane, &target.view, &Arc::new(frame.clone()));
         painter.end_tick();
@@ -324,7 +324,7 @@ fn a_row_whose_glyph_was_forgotten_is_made_anew() {
     // and its layer, holding the other pane's glyphs, is not cleared.
     let other = Arc::new(screen(500..500 + ROWS));
     let mut busy = painter.pane(SCALE, TEXT);
-    for _ in 0..MAX_UNUSED_TICKS + 2 {
+    for _ in 0..TICKS_TO_FORGET + 1 {
         painter.draw(&mut busy, &target.view, &other);
         painter.end_tick();
     }
