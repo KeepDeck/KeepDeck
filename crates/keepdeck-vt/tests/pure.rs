@@ -18,10 +18,10 @@ fn keepdeck_vt_names_nothing_that_does_io_keeps_time_or_starts_a_thread() {
         "unicode-width and unicode-segmentation are its dependencies"
     );
     // lib, attrs, buffers, cell, changes, charset, color, emulator,
-    // emulator/{apply, osc}, lines/mod, modes, parser/{mod, params, table,
-    // utf8}, pen, screen/{mod, print, reflow, resize, ring}, view,
-    // width/{mod, sets}
-    assert!(vt.files.len() >= 25, "its source was found: {:?}", vt.files);
+    // emulator/{apply, osc}, facts, facts/base64, lines/mod, modes,
+    // parser/{mod, params, table, utf8}, pen, screen/{mod, print, reflow,
+    // resize, ring}, view, width/{mod, sets}
+    assert!(vt.files.len() >= 27, "its source was found: {:?}", vt.files);
     assert!(
         vt.breaches.is_empty(),
         "keepdeck-vt is not pure:\n{}",

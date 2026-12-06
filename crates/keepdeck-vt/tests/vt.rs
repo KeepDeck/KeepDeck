@@ -6,6 +6,7 @@ mod changes;
 mod charsets;
 mod color;
 mod emulator_smoke;
+mod facts;
 mod history;
 mod lnm;
 mod mouse_protocol;

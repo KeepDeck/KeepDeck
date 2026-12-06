@@ -1,12 +1,21 @@
 //! The OSC sequences keepdeck-vt handles, each as xterm's handler for it
 //! (`common/InputHandler.ts:2900-3140`) and the browser terminal's answer to
-//! a colour query (`_handleColorEvent`, `browser/Terminal.ts:189-232`).
+//! a colour query (`_handleColorEvent`, `browser/Terminal.ts:189-232`). The
+//! title, the icon name, the working directory, the prompt marks and the
+//! clipboard become facts.
 
 use super::State;
 use crate::color::{parse_color, rgb_string, Slot};
 use crate::parser::Osc;
+use crate::{Clipboard, Fact, LineNo, PromptMark};
 
+const TITLE_AND_ICON_NAME: u32 = 0;
+const ICON_NAME: u32 = 1;
+const TITLE: u32 = 2;
+const CWD: u32 = 7;
 const HYPERLINK: u32 = 8;
+const CLIPBOARD: u32 = 52;
+const PROMPT: u32 = 133;
 const INDEXED_COLOR: u32 = 4;
 const FOREGROUND: u32 = 10;
 const BACKGROUND: u32 = 11;
@@ -22,6 +31,25 @@ const SPECIAL: [Slot; 3] = [Slot::Foreground, Slot::Background, Slot::Cursor];
 impl State {
     pub(super) fn osc(&mut self, osc: Osc<'_>) {
         match osc.id {
+            TITLE_AND_ICON_NAME => {
+                self.facts.push(Fact::Title(osc.data.to_string()));
+                self.facts.push(Fact::IconName(osc.data.to_string()));
+            }
+            ICON_NAME => self.facts.push(Fact::IconName(osc.data.to_string())),
+            TITLE => self.facts.push(Fact::Title(osc.data.to_string())),
+            CWD => self.facts.push(Fact::Cwd(osc.data.to_string())),
+            CLIPBOARD => self
+                .facts
+                .extend(Clipboard::parse(osc.data).map(Fact::Clipboard)),
+            PROMPT => {
+                if let Some(mark) = PromptMark::parse(osc.data) {
+                    let screen = self.buffers.active();
+                    let line =
+                        LineNo(self.buffers.first().0 + (screen.history() + screen.y) as u64);
+                    let col = screen.x;
+                    self.facts.push(Fact::Prompt { mark, line, col });
+                }
+            }
             HYPERLINK => self.pen.hyperlink(osc.data),
             INDEXED_COLOR => self.indexed_colors(osc.data),
             FOREGROUND => self.special_colors(osc.data, 0),

@@ -116,3 +116,8 @@ reports, and the encoders of what the user does:
   browser terminal does (`rgb:rrrr/gggg/bbbb`, ended by `ESC \`), and OSC
   104/110–112 restore them from the base palette; a set or a restore marks
   every line changed.
+- The title and the icon name (OSC 0/1/2), the working directory (OSC 7),
+  the prompt marks (OSC 133, with their line and column) and the clipboard
+  requests (OSC 52, decoded as forgiving base64, a query never answered)
+  are `Fact`s the caller takes with `take_facts`, replacing the old title
+  and working-directory getters and the per-cell prompt marker.

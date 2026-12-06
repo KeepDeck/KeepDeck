@@ -218,7 +218,11 @@ fn osc_104_restores_base() {
     feed(&mut em, b"\x1b]10;#fff\x1b\\\x1b]104\x1b\\");
     let colors = em.view().colors();
     assert_eq!(colors.indexed(2), PALETTE.ansi[2]);
-    assert_eq!(colors.foreground(), [0xf0; 3], "104 leaves the special ones");
+    assert_eq!(
+        colors.foreground(),
+        [0xf0; 3],
+        "104 leaves the special ones"
+    );
 }
 
 #[test]

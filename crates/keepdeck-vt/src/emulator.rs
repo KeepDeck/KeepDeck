@@ -13,7 +13,7 @@ use crate::charset::Charsets;
 use crate::modes::ScreenModes;
 use crate::parser::{Flow, Parser};
 use crate::pen::Pen;
-use crate::{Changes, Colors, CursorShape, CursorState, Modes, Palette, RenderView};
+use crate::{Changes, Colors, CursorShape, CursorState, Fact, Modes, Palette, RenderView};
 
 /// What the emulator starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,7 @@ struct State {
     /// (xterm's `precedingJoinState`).
     join: usize,
     responses: Vec<u8>,
+    facts: Vec<Fact>,
     /// Treat every held line as changed at the next take.
     all_changed: bool,
     /// The base colours, which a restore (OSC 104, 110–112) goes back to.
@@ -94,6 +95,7 @@ impl VtEmulator {
                 },
                 join: 0,
                 responses: Vec::new(),
+                facts: Vec::new(),
                 all_changed: false,
                 palette: setup.palette,
                 colors: Colors::new(&setup.palette),
@@ -148,6 +150,12 @@ impl VtEmulator {
     /// The replies to the program, in order, since the last take.
     pub fn take_responses(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.state.responses)
+    }
+
+    /// What the program reported about itself since the last take, in
+    /// order.
+    pub fn take_facts(&mut self) -> Vec<Fact> {
+        std::mem::take(&mut self.state.facts)
     }
 
     /// The lines that changed since the last take.

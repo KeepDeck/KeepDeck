@@ -15,8 +15,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   number, the cursor and the colours; `modes` to encode input and draw by
   (mouse protocol, bracketed paste, application cursor keys, focus reporting,
   synchronized output, the alternate screen); `take_responses` to write back
-  to the program; `take_changes` for the lines that changed since the last
-  take.
+  to the program; `take_facts` for what the program reported about itself
+  (title, icon name, working directory, prompt marks, clipboard requests);
+  `take_changes` for the lines that changed since the last take.
 - `Cell`, `Row`, `CellFlags`, `UnderlineStyle`, `TermColor` — what a cell
   holds: its grapheme cluster, its width (a wide cluster's head and spacer),
   colours as codes (`Default`, an index or a 24-bit value), its attributes,
