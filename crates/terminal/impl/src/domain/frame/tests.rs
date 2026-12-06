@@ -320,6 +320,11 @@ fn a_hidden_cursor_is_not_in_the_frame() {
 #[test]
 fn a_cursor_at_a_pending_wrap_stands_on_the_last_column() {
     let em = screen(4, 2, b"abcd");
+    assert_eq!(
+        em.view().cursor().col,
+        4,
+        "the fork reports the pending wrap"
+    );
     let f = frame(&em, Viewport::Bottom, &[]);
     assert_eq!(f.cursor.map(|c| c.col), Some(3));
 }

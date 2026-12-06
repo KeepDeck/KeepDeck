@@ -69,7 +69,7 @@ fn vs16_filling_the_last_two_columns_stays_on_the_line() {
     let em = screen(4, 3, 0, "ab❤\u{FE0F}".as_bytes());
     assert_eq!(row_text(&em, 0), "ab❤\u{FE0F}");
     assert!(cell(&em, 0, 2).flags().wide_char());
-    assert_eq!(cursor(&em), (0, 3), "a wrap pending on the last column");
+    assert_eq!(cursor(&em), (0, 4), "a wrap pending");
 }
 
 #[test]

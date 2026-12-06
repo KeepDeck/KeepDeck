@@ -124,7 +124,7 @@ impl VtEmulator {
         let screen = state.buffers.active();
         let cursor = CursorState {
             row: screen.y,
-            col: screen.x.min(screen.cols() - 1),
+            col: screen.x,
             visible: !state.cursor.hidden,
             shape: state.cursor.shape,
         };

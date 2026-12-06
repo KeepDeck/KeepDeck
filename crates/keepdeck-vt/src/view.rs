@@ -20,6 +20,8 @@ pub struct RenderView<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorState {
     pub row: usize,
+    /// `cols` while a wrap is pending, as xterm's `x`: where to draw it on
+    /// the row is the renderer's choice.
     pub col: usize,
     pub visible: bool,
     pub shape: CursorShape,
