@@ -3,7 +3,7 @@
 //! (`common/input/Keyboard.ts:38-397`), then the browser terminal's
 //! `_keyDown`, `_isThirdLevelShift` and `_keyPress`
 //! (`browser/Terminal.ts:1001-1150`), which leave some keys to the keypress
-//! that follows when the keydown was not cancelled.
+//! that follows.
 
 #[cfg(test)]
 mod tests;
@@ -14,72 +14,31 @@ const ESC: u8 = 0x1B;
 const DEL: u8 = 0x7F;
 
 /// The bytes a key press sends, or `None` for none.
+///
+/// Where `_keyDown` cancels the event or leaves it to the keypress changes
+/// no byte, so it is not modelled: Tab, Enter and Escape, which cancel,
+/// always send on the keydown; Shift+PageUp/PageDown (a view scroll) and
+/// Cmd+A (select all) send nothing, and no named key has a keypress; and the
+/// A–Z hack leaves a capital letter typed alone to the keypress, which types
+/// the same letter.
 pub fn encode_key(press: &KeyPress, cursor_keys_app: bool) -> Option<Vec<u8>> {
-    let mods = press.mods;
-    let keydown = evaluate(press, cursor_keys_app);
-    // Shift+PageUp/PageDown scroll the view and cancel the event.
-    if keydown.scroll {
-        return None;
-    }
-    // Option without Ctrl or Cmd is the third level: the keypress types it.
-    if third_level_shift(mods) && keydown_code_above_47(press.key) {
+    // Option without Ctrl or Cmd is the third level: on a character key or
+    // an F-key the keypress types it. (`_isThirdLevelShift` asks the keydown
+    // only of a `keyCode` above 47, which Space's is not, but Option+Space
+    // sends nothing on the keydown and reaches the keypress all the same.)
+    if third_level_shift(press.mods) && matches!(press.key, Key::F(_) | Key::Char { .. }) {
         return key_press(press);
     }
-    let Some(bytes) = keydown.key else {
-        return deferred(press, keydown.cancel);
-    };
-    // The A–Z hack: a capital letter typed alone is left to the keypress.
-    if let Key::Char { key: Some(key), .. } = press.key {
-        if !mods.ctrl && !mods.alt && !mods.meta && key.is_ascii_uppercase() {
-            return deferred(press, keydown.cancel);
-        }
-    }
-    Some(bytes)
+    // A keydown that sends nothing leaves the event to the keypress.
+    evaluate(press, cursor_keys_app).or_else(|| key_press(press))
 }
 
-/// What `evaluateKeyboardEvent` makes of a keydown.
-struct Keydown {
-    key: Option<Vec<u8>>,
-    /// The keydown cancels the event, so no keypress follows.
-    cancel: bool,
-    /// `PAGE_UP` or `PAGE_DOWN`: a scroll of the view.
-    scroll: bool,
-}
-
-impl Keydown {
-    fn send(bytes: &[u8]) -> Self {
-        Self {
-            key: Some(bytes.to_vec()),
-            cancel: false,
-            scroll: false,
-        }
-    }
-
-    fn cancelling(bytes: &[u8]) -> Self {
-        Self {
-            cancel: true,
-            ..Self::send(bytes)
-        }
-    }
-
-    fn nothing() -> Self {
-        Self {
-            key: None,
-            cancel: false,
-            scroll: false,
-        }
-    }
-
-    fn scroll() -> Self {
-        Self {
-            scroll: true,
-            ..Self::nothing()
-        }
-    }
+fn send(bytes: &[u8]) -> Option<Vec<u8>> {
+    Some(bytes.to_vec())
 }
 
 /// `evaluateKeyboardEvent` with `isMac` true and `macOptionIsMeta` false.
-fn evaluate(press: &KeyPress, cursor_keys_app: bool) -> Keydown {
+fn evaluate(press: &KeyPress, cursor_keys_app: bool) -> Option<Vec<u8>> {
     let mods = press.mods;
     // Shift 1, Alt 2, Ctrl 4, Meta 8; a sequence carries modifiers + 1.
     let modifiers = u8::from(mods.shift)
@@ -88,7 +47,7 @@ fn evaluate(press: &KeyPress, cursor_keys_app: bool) -> Keydown {
         | u8::from(mods.meta) << 3;
     let modified = |prefix: &str, end: u8| {
         let sequence = format!("\x1b[{prefix};{}{}", modifiers + 1, char::from(end));
-        Keydown::send(sequence.as_bytes())
+        Some(sequence.into_bytes())
     };
     // The arrows, Home and End: `CSI 1 ; m f` with modifiers, else as DECCKM
     // says.
@@ -96,69 +55,70 @@ fn evaluate(press: &KeyPress, cursor_keys_app: bool) -> Keydown {
         if modifiers != 0 {
             modified("1", end)
         } else {
-            Keydown::send(&cursor_keys(end, 1, cursor_keys_app))
+            send(&cursor_keys(end, 1, cursor_keys_app))
         }
     };
     let tilde = |code: &str| {
         if modifiers != 0 {
             modified(code, b'~')
         } else {
-            Keydown::send(format!("\x1b[{code}~").as_bytes())
+            send(format!("\x1b[{code}~").as_bytes())
         }
     };
     match press.key {
         Key::Backspace => {
             let key = if mods.ctrl { 0x08 } else { DEL };
             if mods.alt {
-                Keydown::send(&[ESC, key])
+                send(&[ESC, key])
             } else {
-                Keydown::send(&[key])
+                send(&[key])
             }
         }
-        Key::Tab if mods.shift => Keydown::send(b"\x1b[Z"),
-        Key::Tab => Keydown::cancelling(b"\t"),
-        Key::Enter if mods.alt => Keydown::cancelling(b"\x1b\r"),
-        Key::Enter => Keydown::cancelling(b"\r"),
-        Key::Escape if mods.alt => Keydown::cancelling(b"\x1b\x1b"),
-        Key::Escape => Keydown::cancelling(b"\x1b"),
-        Key::Left | Key::Right | Key::Up | Key::Down if mods.meta => Keydown::nothing(),
+        Key::Tab if mods.shift => send(b"\x1b[Z"),
+        Key::Tab => send(b"\t"),
+        Key::Enter if mods.alt => send(b"\x1b\r"),
+        Key::Enter => send(b"\r"),
+        Key::Escape if mods.alt => send(b"\x1b\x1b"),
+        Key::Escape => send(b"\x1b"),
+        Key::Left | Key::Right | Key::Up | Key::Down if mods.meta => None,
         // Option+Left and Option+Right move by word, as macOS does.
-        Key::Left if modifiers == 2 => Keydown::send(b"\x1bb"),
-        Key::Right if modifiers == 2 => Keydown::send(b"\x1bf"),
+        Key::Left if modifiers == 2 => send(b"\x1bb"),
+        Key::Right if modifiers == 2 => send(b"\x1bf"),
         Key::Left => cursor(Arrow::Left.final_byte()),
         Key::Right => cursor(Arrow::Right.final_byte()),
         Key::Up => cursor(Arrow::Up.final_byte()),
         Key::Down => cursor(Arrow::Down.final_byte()),
-        Key::Insert if mods.shift || mods.ctrl => Keydown::nothing(),
-        Key::Insert => Keydown::send(b"\x1b[2~"),
+        Key::Insert if mods.shift || mods.ctrl => None,
+        Key::Insert => send(b"\x1b[2~"),
         Key::Delete => tilde("3"),
         Key::Home => cursor(b'H'),
         Key::End => cursor(b'F'),
-        Key::PageUp | Key::PageDown if mods.shift => Keydown::scroll(),
+        // Shift+PageUp/PageDown scroll the view.
+        Key::PageUp | Key::PageDown if mods.shift => None,
         Key::PageUp if mods.ctrl => modified("5", b'~'),
         Key::PageDown if mods.ctrl => modified("6", b'~'),
-        Key::PageUp => Keydown::send(b"\x1b[5~"),
-        Key::PageDown => Keydown::send(b"\x1b[6~"),
+        Key::PageUp => send(b"\x1b[5~"),
+        Key::PageDown => send(b"\x1b[6~"),
         // F1–F4 are SS3 whatever DECCKM says.
         Key::F(n @ 1..=4) => {
             let end = b'P' + n - 1;
             if modifiers != 0 {
                 modified("1", end)
             } else {
-                Keydown::send(&[ESC, b'O', end])
+                send(&[ESC, b'O', end])
             }
         }
         Key::F(n @ 5..=12) => {
             const CODES: [&str; 8] = ["15", "17", "18", "19", "20", "21", "23", "24"];
             tilde(CODES[usize::from(n - 5)])
         }
-        Key::F(_) => Keydown::nothing(),
+        Key::F(_) => None,
         Key::Char { code, key, .. } => character(code, key, mods),
     }
 }
 
 /// The default branch of `evaluateKeyboardEvent`: a character key.
-fn character(code: CharKey, key: Option<char>, mods: Mods) -> Keydown {
+fn character(code: CharKey, key: Option<char>, mods: Mods) -> Option<Vec<u8>> {
     let Mods {
         shift,
         alt,
@@ -175,25 +135,22 @@ fn character(code: CharKey, key: Option<char>, mods: Mods) -> Keydown {
             CharKey::BracketLeft => ESC,
             CharKey::Backslash => 0x1C,
             CharKey::BracketRight => 0x1D,
-            _ => return Keydown::nothing(),
+            _ => return None,
         };
-        return Keydown::send(&[control]);
+        return send(&[control]);
     }
-    // The Alt branch is not taken on macOS: Option is the third level.
-    if meta && !alt && !ctrl && !shift {
-        // Cmd+A selects all; nothing is sent.
-        return Keydown::nothing();
-    }
+    // The Alt branch is not taken on macOS (Option is the third level), and
+    // the Cmd branch only selects all: neither sends.
     let single = key.filter(|key| key.len_utf16() == 1);
     if let Some(key) = single {
         if !ctrl && !alt && !meta && code != CharKey::Space {
-            return Keydown::send(key.encode_utf8(&mut [0; 4]).as_bytes());
+            return send(key.encode_utf8(&mut [0; 4]).as_bytes());
         }
     }
     match key {
-        Some('_') if ctrl => Keydown::send(&[0x1F]),
-        Some('@') if ctrl => Keydown::send(&[0]),
-        _ => Keydown::nothing(),
+        Some('_') if ctrl => send(&[0x1F]),
+        Some('@') if ctrl => send(&[0]),
+        _ => None,
     }
 }
 
@@ -201,26 +158,6 @@ fn character(code: CharKey, key: Option<char>, mods: Mods) -> Keydown {
 /// Ctrl or Cmd.
 fn third_level_shift(mods: Mods) -> bool {
     mods.alt && !mods.ctrl && !mods.meta
-}
-
-/// On the keydown, the third level is asked only of keys whose `keyCode` is
-/// above 47: the character keys but Space, and F1–F12.
-fn keydown_code_above_47(key: Key) -> bool {
-    match key {
-        Key::F(_) => true,
-        Key::Char { code, .. } => code != CharKey::Space,
-        _ => false,
-    }
-}
-
-/// The keydown sent nothing and left the event to the keypress, unless it
-/// cancelled it.
-fn deferred(press: &KeyPress, cancelled: bool) -> Option<Vec<u8>> {
-    if cancelled {
-        None
-    } else {
-        key_press(press)
-    }
 }
 
 /// `_keyPress`: the character the key types, unless Ctrl or Cmd is held.

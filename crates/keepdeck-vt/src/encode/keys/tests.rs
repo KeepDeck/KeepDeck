@@ -228,6 +228,9 @@ fn alt_f1_sends_nothing() {
     assert_eq!(press(Key::F(5), ALT), None);
     assert_eq!(press(Key::F(1), NONE), bytes("\x1bOP"));
     assert_eq!(press(Key::F(12), SHIFT), bytes("\x1b[24;2~"));
+    let f: Vec<_> = (5..=12).map(|n| press(Key::F(n), NONE)).collect();
+    let codes = ["15", "17", "18", "19", "20", "21", "23", "24"];
+    assert_eq!(f, codes.map(|code| bytes(&format!("\x1b[{code}~"))));
     let ctrl_alt = Mods { alt: true, ..CTRL };
     assert_eq!(press(Key::F(1), ctrl_alt), bytes("\x1b[1;7P"));
 }
@@ -238,6 +241,18 @@ fn insert_and_delete() {
     assert_eq!(press(Key::Insert, SHIFT), None);
     assert_eq!(press(Key::Delete, NONE), bytes("\x1b[3~"));
     assert_eq!(press(Key::Delete, META), bytes("\x1b[3;9~"));
+}
+
+#[test]
+fn space_is_typed_by_the_keypress() {
+    // Space's keyCode is below 48: the keydown leaves it to the keypress.
+    let space = |text| Key::Char {
+        code: CharKey::Space,
+        key: Some(' '),
+        text,
+    };
+    assert_eq!(press(space(Some(' ')), SHIFT), bytes(" "));
+    assert_eq!(press(space(None), NONE), None);
 }
 
 #[test]
