@@ -263,3 +263,34 @@ fn ctrl_alt_letter_sends_nothing() {
         None
     );
 }
+
+#[test]
+fn a_one_unit_key_is_sent_on_the_keydown() {
+    // `ev.key.length === 1` counts UTF-16 units: a Cyrillic letter is one,
+    // and the keydown sends it whatever the keypress would type.
+    let ef = Key::Char {
+        code: CharKey::Letter(b'A'),
+        key: Some('ф'),
+        text: None,
+    };
+    assert_eq!(press(ef, NONE), bytes("ф"));
+    // An astral character is two units: the keydown leaves it.
+    let astral = Key::Char {
+        code: CharKey::Other,
+        key: Some('𝐀'),
+        text: None,
+    };
+    assert_eq!(press(astral, NONE), None);
+}
+
+#[test]
+fn a_keypress_without_a_character_types_nothing() {
+    // `_keyPress` returns on a `charCode` of 0.
+    let nul = Key::Char {
+        code: CharKey::Space,
+        key: Some(' '),
+        text: Some('\0'),
+    };
+    assert_eq!(press(nul, NONE), None);
+    assert_eq!(press(nul, ALT), None);
+}
