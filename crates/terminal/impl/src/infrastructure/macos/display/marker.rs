@@ -11,7 +11,7 @@ use crate::domain::marker::{decode, MarkerFormat};
 use crate::domain::place::{marker_origin, Point};
 
 /// What the marker shows the coming commit: the epoch, modulo the period,
-/// and where CSS (0,0) is on the stage.
+/// and where CSS (0,0) is on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Seen {
     pub k: u32,
@@ -50,14 +50,14 @@ impl Marker {
     }
 
     /// The marker in `page`'s tree as the coming commit shows it, with the
-    /// origin on `stage`. The layer found last, while it is still in the
+    /// origin on `canvas`. The layer found last, while it is still in the
     /// tree and still reads; otherwise, if `walk`, the first one in the
     /// whole tree that reads, the page life before's left behind passed over.
     /// And whether the page life before's marker is still in the tree.
-    pub fn read(&mut self, page: &CALayer, stage: &CALayer, walk: bool) -> Reading {
+    pub fn read(&mut self, page: &CALayer, canvas: &CALayer, walk: bool) -> Reading {
         let found = self
-            .follow(page, stage)
-            .or_else(|| walk.then(|| self.walk(page, stage)).flatten());
+            .follow(page, canvas)
+            .or_else(|| walk.then(|| self.walk(page, canvas)).flatten());
         let seen = found.map(|(layer, seen)| {
             self.cached = Some((layer, seen.k));
             seen
@@ -82,12 +82,12 @@ impl Marker {
     }
 
     /// The layer found last, while it is still in `page`'s tree and reads.
-    fn follow(&mut self, page: &CALayer, stage: &CALayer) -> Option<(Retained<CALayer>, Seen)> {
+    fn follow(&mut self, page: &CALayer, canvas: &CALayer) -> Option<(Retained<CALayer>, Seen)> {
         let (layer, _) = self.cached.take()?;
         if !attached(&layer, page) {
             return None;
         }
-        let seen = self.seen(&layer, page, stage)?;
+        let seen = self.seen(&layer, page, canvas)?;
         Some((layer, seen))
     }
 
@@ -101,7 +101,7 @@ impl Marker {
 
     /// What `layer` shows, if it is the marker's size and its offset in the
     /// page reads as an epoch.
-    fn seen(&self, layer: &CALayer, page: &CALayer, stage: &CALayer) -> Option<Seen> {
+    fn seen(&self, layer: &CALayer, page: &CALayer, canvas: &CALayer) -> Option<Seen> {
         let bounds = layer.bounds();
         if !self.fits(bounds) {
             return None;
@@ -110,13 +110,13 @@ impl Marker {
             layer.convertRect_toLayer(bounds, Some(page)).origin.x,
             self.format,
         )?;
-        let on_stage = layer.convertRect_toLayer(bounds, Some(stage)).origin;
+        let on_canvas = layer.convertRect_toLayer(bounds, Some(canvas)).origin;
         Some(Seen {
             k,
             origin: marker_origin(
                 Point {
-                    x: on_stage.x,
-                    y: on_stage.y,
+                    x: on_canvas.x,
+                    y: on_canvas.y,
                 },
                 k,
                 self.format,
@@ -129,12 +129,12 @@ impl Marker {
     /// WebKit gives a composited element two layers of its size, and the
     /// deepest one's place includes every offset above it. A chain that does
     /// not read, or is the page life before's left behind, is passed over.
-    fn walk(&self, page: &CALayer, stage: &CALayer) -> Option<(Retained<CALayer>, Seen)> {
+    fn walk(&self, page: &CALayer, canvas: &CALayer) -> Option<(Retained<CALayer>, Seen)> {
         let mut stack = vec![page.retain()];
         while let Some(layer) = stack.pop() {
             if self.fits(layer.bounds()) {
                 let deepest = self.deepest(layer);
-                let seen = self.seen(&deepest, page, stage);
+                let seen = self.seen(&deepest, page, canvas);
                 if let Some(seen) = seen.filter(|seen| !self.left_behind(&deepest, seen.k)) {
                     return Some((deepest, seen));
                 }

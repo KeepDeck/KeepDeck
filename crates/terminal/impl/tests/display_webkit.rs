@@ -465,8 +465,8 @@ post({ kind: 'connect' });
         let [pane] = &shown[..] else {
             return;
         };
-        let stage = pane.superlayer().expect("the stage");
-        let corner = marker.convertRect_toLayer(bounds, Some(&stage)).origin;
+        let canvas = pane.superlayer().expect("the canvas");
+        let corner = marker.convertRect_toLayer(bounds, Some(&canvas)).origin;
         let (left, top) = (corner.x - k * width, corner.y);
         let snap = |edge: f64| (edge * scale).round() / scale;
         let (x0, y0) = (snap(left + hole_x), snap(top + 10.0));

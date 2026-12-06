@@ -1,6 +1,6 @@
 //! What the display's window tests share: an accessory app with a small
 //! floating window that never takes focus, a run loop pumped until something
-//! holds, and the stage read through the public view and layer tree.
+//! holds, and the canvas read through the public view and layer tree.
 
 #![allow(dead_code)] // each test binary uses its own part of it
 
@@ -80,10 +80,10 @@ pub fn host(webview: &NSView) -> Option<Retained<NSView>> {
     siblings.iter().nth(index.checked_sub(1)?)
 }
 
-/// The containers on the stage: the host's root layer's first sublayer's
+/// The containers on the canvas: the host's root layer's first sublayer's
 /// sublayers.
 pub fn containers(webview: &NSView) -> Vec<Retained<CALayer>> {
-    let Some(stage) = host(webview)
+    let Some(canvas) = host(webview)
         .and_then(|host| host.layer())
         // SAFETY: read on the main thread.
         .and_then(|root| unsafe { root.sublayers() })
@@ -92,7 +92,7 @@ pub fn containers(webview: &NSView) -> Vec<Retained<CALayer>> {
         return Vec::new();
     };
     // SAFETY: read on the main thread.
-    unsafe { stage.sublayers() }.map_or_else(Vec::new, |layers| layers.to_vec())
+    unsafe { canvas.sublayers() }.map_or_else(Vec::new, |layers| layers.to_vec())
 }
 
 /// The metal layer in a container.

@@ -19,7 +19,7 @@ use objc2::rc::autoreleasepool;
 use objc2_core_foundation::CFRunLoop;
 use objc2_quartz_core::CATransaction;
 
-use super::ticker::{Beat, Ticks};
+use super::display_link::{LinkSwitch, TickQueue};
 use super::{Fact, Facts};
 use crate::infrastructure::render_loop::{Input, Output, RenderLoop};
 
@@ -30,13 +30,13 @@ pub(super) struct Started {
     thread: JoinHandle<()>,
 }
 
-/// What the render thread runs: the loop on `inputs`, its ticks from `beat`
-/// and `ticks`, its facts to `facts`.
+/// What the render thread runs: the loop on `inputs`, its ticks from `queue`,
+/// started and stopped through `switch`, its facts to `facts`.
 pub(super) struct Running {
     pub render: RenderLoop,
     pub inputs: Receiver<Input>,
-    pub beat: Arc<Beat>,
-    pub ticks: Arc<Ticks>,
+    pub queue: Arc<TickQueue>,
+    pub switch: Arc<LinkSwitch>,
     pub facts: Facts,
 }
 
@@ -66,19 +66,19 @@ impl Running {
         let Running {
             mut render,
             inputs,
-            beat,
-            ticks,
+            queue,
+            switch,
             facts,
         } = self;
         reporting_a_panic(&facts, || {
             while let Ok(input) = inputs.recv() {
                 let stop = matches!(input, Input::Stop);
                 if matches!(input, Input::Tick) {
-                    beat.taken();
+                    queue.taken();
                 }
                 for output in committed(|| render.handle(input)) {
                     match output {
-                        Output::Ticks(on) => ticks.want(on),
+                        Output::Ticks(on) => switch.want(on),
                         Output::NewPainter => {
                             if let Some(main) = CFRunLoop::main() {
                                 main.wake_up();
@@ -92,7 +92,7 @@ impl Running {
                 }
             }
         });
-        ticks.want(false);
+        switch.want(false);
         committed(|| drop(render));
     }
 }

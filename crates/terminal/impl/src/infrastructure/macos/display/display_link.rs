@@ -29,14 +29,14 @@ use crate::infrastructure::render_loop::Input;
 /// What a display link shares with the render thread: where ticks go, and
 /// whether one is already queued — a tick the render thread has not taken
 /// yet is not queued again.
-pub(super) struct Beat {
+pub(super) struct TickQueue {
     input: Sender<Input>,
     queued: AtomicBool,
 }
 
-impl Beat {
-    pub fn new(input: Sender<Input>) -> Beat {
-        Beat {
+impl TickQueue {
+    pub fn new(input: Sender<Input>) -> TickQueue {
+        TickQueue {
             input,
             queued: AtomicBool::new(false),
         }
@@ -55,50 +55,50 @@ impl Beat {
 }
 
 /// The display link, owned by the main thread; dropping it stops it.
-pub(super) struct Ticker {
-    ticks: Arc<Ticks>,
+pub(super) struct DisplayLink {
+    switch: Arc<LinkSwitch>,
     /// The view link's own thread.
     thread: Option<JoinHandle<()>>,
 }
 
 /// How the render thread starts and stops the ticks.
-pub(super) enum Ticks {
+pub(super) enum LinkSwitch {
     View {
-        pace: Arc<Pace>,
+        pausing: Arc<Pausing>,
         link: OnTickThread,
         run_loop: TickRunLoop,
     },
     Cv {
-        /// Before the beat: the link is released before its callback's
+        /// Before the queue: the link is released before its callback's
         /// context.
         link: Cv,
         /// The callback's context, held for as long as the link.
-        _beat: Arc<Beat>,
+        _queue: Arc<TickQueue>,
     },
 }
 
-impl Ticker {
+impl DisplayLink {
     /// The ticks of `view`'s display, from the display link the system has:
     /// the view's own from macOS 14, CVDisplayLink before.
-    pub fn new(view: &NSView, beat: Arc<Beat>) -> Result<Ticker, AttachError> {
+    pub fn new(view: &NSView, queue: Arc<TickQueue>) -> Result<DisplayLink, AttachError> {
         if objc2::available!(macos = 14.0) {
-            Ticker::view(view, beat).ok_or(AttachError::NoThread)
+            DisplayLink::view(view, queue).ok_or(AttachError::NoThread)
         } else {
             let screen = view.window().and_then(|window| window.screen());
-            Ticker::cv(display_of(screen), beat).ok_or(AttachError::NoDisplayLink)
+            DisplayLink::cv(display_of(screen), queue).ok_or(AttachError::NoDisplayLink)
         }
     }
 
     /// `view`'s CADisplayLink, made here on the main thread and run on a
     /// thread of its own, in the common modes, so it ticks through a live
     /// resize too; None if that thread does not start.
-    fn view(view: &NSView, beat: Arc<Beat>) -> Option<Ticker> {
-        let pace = Arc::new(Pace {
-            beat,
+    fn view(view: &NSView, queue: Arc<TickQueue>) -> Option<DisplayLink> {
+        let pausing = Arc::new(Pausing {
+            queue,
             wanted: AtomicBool::new(false),
             paused: AtomicBool::new(false),
         });
-        let target = Target::new(Arc::clone(&pace));
+        let target = Target::new(Arc::clone(&pausing));
         // SAFETY: `target` answers `tick:` with a CADisplayLink argument.
         let link = unsafe { view.displayLinkWithTarget_selector(&target, sel!(tick:)) };
         let (started, run_loop) = mpsc::channel();
@@ -120,9 +120,9 @@ impl Ticker {
             })
             .ok()?;
         let run_loop = run_loop.recv().ok()?;
-        Some(Ticker {
-            ticks: Arc::new(Ticks::View {
-                pace,
+        Some(DisplayLink {
+            switch: Arc::new(LinkSwitch::View {
+                pausing,
                 link: OnTickThread(link),
                 run_loop,
             }),
@@ -133,7 +133,7 @@ impl Ticker {
     /// CVDisplayLink on `display`, ticking on CoreVideo's own thread; None if
     /// CoreVideo makes none.
     #[allow(deprecated)]
-    pub fn cv(display: CGDirectDisplayID, beat: Arc<Beat>) -> Option<Ticker> {
+    pub fn cv(display: CGDirectDisplayID, queue: Arc<TickQueue>) -> Option<DisplayLink> {
         let mut raw: *mut CVDisplayLink = std::ptr::null_mut();
         // SAFETY: `raw` is a valid out-pointer.
         let created =
@@ -143,29 +143,30 @@ impl Ticker {
         }
         // SAFETY: CoreVideo created it, +1, and it is handed to CFRetained.
         let link = unsafe { CFRetained::from_raw(NonNull::new(raw)?) };
-        // SAFETY: `cv_tick` reads its context as the Beat, which the Ticks
+        // SAFETY: `cv_tick` reads its context as the TickQueue, which the
+        // LinkSwitch
         // keep alive until after the link is stopped and released.
-        unsafe { link.set_output_callback(Some(cv_tick), Arc::as_ptr(&beat) as *mut c_void) };
-        Some(Ticker {
-            ticks: Arc::new(Ticks::Cv {
+        unsafe { link.set_output_callback(Some(cv_tick), Arc::as_ptr(&queue) as *mut c_void) };
+        Some(DisplayLink {
+            switch: Arc::new(LinkSwitch::Cv {
                 link: Cv(link),
-                _beat: beat,
+                _queue: queue,
             }),
             thread: None,
         })
     }
 
     /// The render thread's handle.
-    pub fn ticks(&self) -> Arc<Ticks> {
-        Arc::clone(&self.ticks)
+    pub fn switch(&self) -> Arc<LinkSwitch> {
+        Arc::clone(&self.switch)
     }
 }
 
-impl Drop for Ticker {
+impl Drop for DisplayLink {
     /// The view link is invalidated on its thread, which then ends.
     /// CVDisplayLink stops when the render thread lets its ticks go too.
     fn drop(&mut self) {
-        if let Ticks::View { link, run_loop, .. } = &*self.ticks {
+        if let LinkSwitch::View { link, run_loop, .. } = &*self.switch {
             let link = link.clone();
             run_loop.perform(move || {
                 link.on_tick_thread().invalidate();
@@ -180,21 +181,21 @@ impl Drop for Ticker {
     }
 }
 
-impl Drop for Ticks {
+impl Drop for LinkSwitch {
     #[allow(deprecated)]
     fn drop(&mut self) {
-        if let Ticks::Cv { link, .. } = self {
+        if let LinkSwitch::Cv { link, .. } = self {
             link.0.stop();
         }
     }
 }
 
-impl Ticks {
+impl LinkSwitch {
     /// The window moved to `screen`: CVDisplayLink ticks with its display.
     /// The view's link follows its view by itself.
     #[allow(deprecated)]
     pub fn follow(&self, screen: Option<Retained<NSScreen>>) {
-        if let Ticks::Cv { link, .. } = self {
+        if let LinkSwitch::Cv { link, .. } = self {
             link.0.set_current_cg_display(display_of(screen));
         }
     }
@@ -203,18 +204,18 @@ impl Ticks {
     #[allow(deprecated)]
     pub fn want(&self, on: bool) {
         match self {
-            Ticks::View {
-                pace,
+            LinkSwitch::View {
+                pausing,
                 link,
                 run_loop,
             } => {
-                pace.wanted.store(on, Ordering::SeqCst);
-                if on && pace.paused.swap(false, Ordering::SeqCst) {
+                pausing.wanted.store(on, Ordering::SeqCst);
+                if on && pausing.paused.swap(false, Ordering::SeqCst) {
                     let link = link.clone();
                     run_loop.perform(move || link.on_tick_thread().setPaused(false));
                 }
             }
-            Ticks::Cv { link, .. } => {
+            LinkSwitch::Cv { link, .. } => {
                 if on {
                     link.0.start();
                 } else {
@@ -226,21 +227,21 @@ impl Ticks {
 }
 
 /// The view link's pacing, shared by its target and the render thread.
-pub(super) struct Pace {
-    beat: Arc<Beat>,
+pub(super) struct Pausing {
+    queue: Arc<TickQueue>,
     /// The render loop has something to draw.
     wanted: AtomicBool,
     /// The link paused itself.
     paused: AtomicBool,
 }
 
-impl Pace {
+impl Pausing {
     /// On the tick thread: a tick if one is wanted, else the link pauses
     /// itself. Wanted again in the meantime, it resumes at once: either this
     /// thread or the render thread takes `paused` back, never both.
     fn on_tick(&self, link: &CADisplayLink) {
         if self.wanted.load(Ordering::SeqCst) {
-            self.beat.tick();
+            self.queue.tick();
             return;
         }
         self.paused.store(true, Ordering::SeqCst);
@@ -256,7 +257,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = AnyThread]
     #[name = "KeepDeckTerminalTickTarget"]
-    #[ivars = Arc<Pace>]
+    #[ivars = Arc<Pausing>]
     struct Target;
 
     unsafe impl NSObjectProtocol for Target {}
@@ -270,9 +271,9 @@ define_class!(
 );
 
 impl Target {
-    fn new(pace: Arc<Pace>) -> Retained<Target> {
+    fn new(pausing: Arc<Pausing>) -> Retained<Target> {
         let this: Allocated<Target> = Target::alloc();
-        let this = this.set_ivars(pace);
+        let this = this.set_ivars(pausing);
         // SAFETY: NSObject's init.
         unsafe { msg_send![super(this), init] }
     }
@@ -345,10 +346,10 @@ unsafe extern "C-unwind" fn cv_tick(
     _flags_out: NonNull<CVOptionFlags>,
     context: *mut c_void,
 ) -> CVReturn {
-    // SAFETY: the Beat `Ticker::cv` gave as the context; alive while the
+    // SAFETY: the TickQueue `DisplayLink::cv` gave as the context; alive while the
     // link runs.
-    let beat = unsafe { &*(context as *const Beat) };
-    beat.tick();
+    let queue = unsafe { &*(context as *const TickQueue) };
+    queue.tick();
     kCVReturnSuccess
 }
 

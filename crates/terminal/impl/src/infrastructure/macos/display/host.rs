@@ -25,7 +25,7 @@ use crate::infrastructure::paint::rgba;
 /// Where a drawable sits in a metal layer larger or smaller than it: at the
 /// visual top-left, cropped or left uncovered there, never scaled. CALayer.h:
 /// "'bottom' always means Minimum Y and 'top' always means Maximum Y"; the
-/// stage is geometry-flipped, so its descendants' minimum Y is the visual top,
+/// canvas is geometry-flipped, so its descendants' minimum Y is the visual top,
 /// and bottom-left is the visual top-left. (Top-left would pin the drawable to
 /// the visual bottom and shift every pane down by the part of a cell its hole
 /// has beyond the grid.)
@@ -34,12 +34,12 @@ fn gravity() -> &'static CALayerContentsGravity {
     unsafe { kCAGravityBottomLeft }
 }
 
-/// The view below the webview and the stage on it: a geometry-flipped layer
+/// The view below the webview and the canvas on it: a geometry-flipped layer
 /// as big as the view, so y runs down from the top as CSS's does and every
 /// pane stays put at the top while the window grows.
 pub(super) struct Host {
     view: Retained<NSView>,
-    stage: Retained<CALayer>,
+    canvas: Retained<CALayer>,
 }
 
 /// A pane's layers: the container clips; the metal layer is the hole and
@@ -65,16 +65,16 @@ impl Host {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        let stage = CALayer::new();
-        still(&stage);
-        stage.setGeometryFlipped(true);
-        stage.setFrame(view.bounds());
-        stage.setAutoresizingMask(
+        let canvas = CALayer::new();
+        still(&canvas);
+        canvas.setGeometryFlipped(true);
+        canvas.setFrame(view.bounds());
+        canvas.setAutoresizingMask(
             CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
         );
-        root.addSublayer(&stage);
+        root.addSublayer(&canvas);
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(webview));
-        Host { view, stage }
+        Host { view, canvas }
     }
 
     pub fn view(&self) -> &NSView {
@@ -82,11 +82,11 @@ impl Host {
     }
 
     /// The geometry-flipped layer the panes are on.
-    pub fn stage(&self) -> &CALayer {
-        &self.stage
+    pub fn canvas(&self) -> &CALayer {
+        &self.canvas
     }
 
-    /// The webview's top-left on the stage, and the webview's top in the
+    /// The webview's top-left on the canvas, and the webview's top in the
     /// window's coordinates.
     pub fn webview_top(&self, webview: &NSView) -> (Point, f64) {
         let in_window = webview.convertRect_toView(webview.bounds(), None);
@@ -99,7 +99,7 @@ impl Host {
         (top_left, in_window.origin.y + in_window.size.height)
     }
 
-    /// A pane's layers on the stage, hidden until placed: the metal layer at
+    /// A pane's layers on the canvas, hidden until placed: the metal layer at
     /// `scale`, showing `background` wherever no drawable covers it.
     pub fn new_pane(&self, background: Rgba, scale: f64) -> PaneLayers {
         let container = CALayer::new();
@@ -112,7 +112,7 @@ impl Host {
         metal.setContentsScale(scale);
         metal.setBackgroundColor(Some(&color(background)));
         container.addSublayer(&metal);
-        self.stage.addSublayer(&container);
+        self.canvas.addSublayer(&container);
         PaneLayers {
             container,
             metal,
@@ -156,7 +156,7 @@ impl PaneLayers {
 }
 
 impl Drop for PaneLayers {
-    /// Off the stage, in this turn's transaction.
+    /// Off the canvas, in this turn's transaction.
     fn drop(&mut self) {
         self.container.removeFromSuperlayer();
     }

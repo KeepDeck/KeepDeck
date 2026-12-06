@@ -23,17 +23,17 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSOperationQueue,
 };
 
-use super::ticker::Ticks;
+use super::display_link::LinkSwitch;
 use super::Stage;
 use crate::infrastructure::render_loop::Input;
 
 /// The notification observers; dropping it removes them.
 pub(super) struct Supervisor {
-    observers: Vec<Observer>,
+    observers: Vec<Registration>,
 }
 
 /// One observer, and the center it is registered with.
-struct Observer {
+struct Registration {
     center: Retained<NSNotificationCenter>,
     token: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
@@ -47,15 +47,15 @@ pub(super) fn occluded(window: &NSWindow) -> bool {
 
 impl Supervisor {
     /// Observe `window` and the machine for the stage `stage`, whose render
-    /// thread takes `input` and whose display link `ticks`. A new backing
-    /// scale raises `rescaled`, which the stage takes now, or at its next
-    /// turn while it is busy.
+    /// thread takes `input` and whose display link `switch` points at a
+    /// display. A new backing scale raises `rescaled`, which the stage takes
+    /// now, or at its next turn while it is busy.
     pub fn start(
         window: &NSWindow,
         stage: Weak<RefCell<Stage>>,
         rescaled: Rc<Cell<bool>>,
         input: Sender<Input>,
-        ticks: Arc<Ticks>,
+        switch: Arc<LinkSwitch>,
     ) -> Supervisor {
         let mut supervisor = Supervisor {
             observers: Vec::new(),
@@ -93,8 +93,8 @@ impl Supervisor {
         // The window's screen, or the screens, changed: the display link
         // ticks with the window's display.
         let follow = || {
-            let (window, ticks) = (window.retain(), Arc::clone(&ticks));
-            move || ticks.follow(window.screen())
+            let (window, switch) = (window.retain(), Arc::clone(&switch));
+            move || switch.follow(window.screen())
         };
         let moved = follow();
         supervisor.observe(&windows, screen, Some(window), None, move |_| moved());
@@ -142,7 +142,7 @@ impl Supervisor {
         let observer = unsafe {
             center.addObserverForName_object_queue_usingBlock(Some(name), object, queue, &block)
         };
-        self.observers.push(Observer {
+        self.observers.push(Registration {
             center: center.retain(),
             token: observer,
         });
@@ -151,7 +151,7 @@ impl Supervisor {
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
-        for Observer { center, token } in self.observers.drain(..) {
+        for Registration { center, token } in self.observers.drain(..) {
             // SAFETY: an observer this center returned.
             unsafe { center.removeObserver(token.as_ref()) };
         }

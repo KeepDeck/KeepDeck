@@ -11,12 +11,12 @@
 //! webview it gets from Tauri, and routes the page's doors to it. Everything
 //! it reports is a code ([`Fact`]).
 
+mod display_link;
 mod host;
 mod marker;
 mod observer;
 mod render;
 mod supervisor;
-mod ticker;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -32,12 +32,12 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{NSView, NSWindow};
 
+use self::display_link::{DisplayLink, TickQueue};
 use self::host::{make_transparent, Host, PaneLayers};
 use self::marker::{Marker, Reading};
 use self::observer::{Deadline, Observer};
 use self::render::Running;
 use self::supervisor::{occluded, Supervisor};
-use self::ticker::{Beat, Ticker};
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, ViewId};
@@ -133,7 +133,7 @@ struct Stage {
     input: Sender<Input>,
     facts: Facts,
     /// Held for its life: the display link stops when it goes.
-    _ticker: Ticker,
+    _display_link: DisplayLink,
     /// The window's backing scale changed, and the stage has not read it.
     rescaled: Rc<Cell<bool>>,
 }
@@ -168,13 +168,13 @@ impl Display {
         let render = render::start().map_err(|_| AttachError::NoThread)?;
 
         let host = Host::new(mtm, webview, &parent);
-        let beat = Arc::new(Beat::new(input.clone()));
-        let ticker = Ticker::new(host.view(), Arc::clone(&beat))?;
+        let queue = Arc::new(TickQueue::new(input.clone()));
+        let link = DisplayLink::new(host.view(), Arc::clone(&queue))?;
         let deadline = Deadline::new().ok_or(AttachError::NoRunLoopSource)?;
         let facts: Facts = Arc::new(facts);
         let shared = Arc::new(Shared::new(painter));
         let rescaled = Rc::new(Cell::new(false));
-        let ticks = ticker.ticks();
+        let switch = link.switch();
         let stage = Rc::new(RefCell::new(Stage {
             webview: webview.retain(),
             scale: window.backingScaleFactor(),
@@ -189,7 +189,7 @@ impl Display {
             generation: 0,
             input: input.clone(),
             facts: Arc::clone(&facts),
-            _ticker: ticker,
+            _display_link: link,
             rescaled: Rc::clone(&rescaled),
         }));
         let observer =
@@ -200,8 +200,8 @@ impl Display {
         let render = render.run(Running {
             render: RenderLoop::new(Arc::clone(&shared), face, input.clone()),
             inputs,
-            beat,
-            ticks: Arc::clone(&ticks),
+            queue,
+            switch: Arc::clone(&switch),
             facts,
         });
         let supervisor = Supervisor::start(
@@ -209,7 +209,7 @@ impl Display {
             Rc::downgrade(&stage),
             rescaled,
             input.clone(),
-            ticks,
+            switch,
         );
         Ok(Display {
             stage,
@@ -314,7 +314,7 @@ impl Stage {
         }
         let walk = self.epochs.wants_walk();
         let Reading { seen, page_before } = match self.webview.layer() {
-            Some(page) => self.marker.read(&page, self.host.stage(), walk),
+            Some(page) => self.marker.read(&page, self.host.canvas(), walk),
             None => Reading {
                 seen: None,
                 page_before: false,
