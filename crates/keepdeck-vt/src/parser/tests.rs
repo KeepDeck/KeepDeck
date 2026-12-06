@@ -231,6 +231,18 @@ fn osc_over_the_limit_is_dropped_whole() {
 }
 
 #[test]
+fn osc_limit_counts_utf16_units() {
+    // U+1F600 is two UTF-16 units (and four bytes): 4 999 999 of them and two
+    // ASCII bytes are exactly the limit.
+    let mut bytes = b"\x1b]0;ab".to_vec();
+    bytes.extend("\u{1f600}".repeat(PAYLOAD_LIMIT / 2 - 1).bytes());
+    bytes.push(0x07);
+    assert!(matches!(&parse(&bytes)[..], [Seen::Osc(Some((0, _)))]));
+    bytes.insert(4, b'x');
+    assert_eq!(parse(&bytes), [Seen::Osc(None)]);
+}
+
+#[test]
 fn a_large_payload_is_freed_when_its_sequence_ends() {
     // xterm drops its string at every end; a large one is not kept for the
     // parser's life.
