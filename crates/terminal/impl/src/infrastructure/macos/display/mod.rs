@@ -154,7 +154,8 @@ impl Display {
         let parent = unsafe { webview.superview() }.ok_or(AttachError::NoSuperview)?;
         let (input, inputs) = mpsc::channel();
         let faults = input.clone();
-        let painter = Painter::new(sf_mono(), move |fault| {
+        let face = sf_mono();
+        let painter = Painter::new(face.clone(), move |fault| {
             let _ = faults.send(Input::Fault(fault));
         })
         .map_err(AttachError::Paint)?;
@@ -191,7 +192,7 @@ impl Display {
         facts(Fact::Transparency(make_transparent(webview)));
         let _ = input.send(Input::Occluded(occluded(&window)));
         let render = render.run(Running {
-            render: RenderLoop::new(Arc::clone(&shared), sf_mono(), input.clone()),
+            render: RenderLoop::new(Arc::clone(&shared), face, input.clone()),
             inputs,
             beat,
             ticks: Arc::clone(&ticks),
