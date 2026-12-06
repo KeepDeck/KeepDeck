@@ -84,8 +84,14 @@ impl Screen {
                 let count = (src_len - src_col).min(cols - dest_col);
                 copy_cells(
                     &mut group,
-                    (src_line, src_col),
-                    (dest_line, dest_col),
+                    Place {
+                        row: src_line,
+                        col: src_col,
+                    },
+                    Place {
+                        row: dest_line,
+                        col: dest_col,
+                    },
                     count,
                 );
                 dest_col += count;
@@ -104,7 +110,15 @@ impl Screen {
                     && dest_line != 0
                     && group[dest_line - 1].cells()[cols - 1].width() == 2
                 {
-                    copy_cells(&mut group, (dest_line - 1, cols - 1), (dest_line, 0), 1);
+                    let last = Place {
+                        row: dest_line - 1,
+                        col: cols - 1,
+                    };
+                    let start = Place {
+                        row: dest_line,
+                        col: 0,
+                    };
+                    copy_cells(&mut group, last, start, 1);
                     dest_col += 1;
                     group[dest_line - 1].cells_mut()[cols - 1] = null.clone();
                 }
@@ -295,13 +309,20 @@ fn length_at(lengths: &[usize], index: isize) -> usize {
         .unwrap_or(0)
 }
 
-/// `copyCellsFrom`: `count` cells from `src` to `dest`, both `(row, col)`.
-fn copy_cells(group: &mut [Row], src: (usize, usize), dest: (usize, usize), count: usize) {
+/// A cell of a wrapped line: its row in the line's rows, and its column.
+#[derive(Clone, Copy)]
+struct Place {
+    row: usize,
+    col: usize,
+}
+
+/// `copyCellsFrom`: `count` cells from `src` to `dest`.
+fn copy_cells(group: &mut [Row], src: Place, dest: Place, count: usize) {
     if count == 0 {
         return;
     }
-    let cells = group[src.0].cells()[src.1..src.1 + count].to_vec();
-    group[dest.0].cells_mut()[dest.1..dest.1 + count].clone_from_slice(&cells);
+    let cells = group[src.row].cells()[src.col..src.col + count].to_vec();
+    group[dest.row].cells_mut()[dest.col..dest.col + count].clone_from_slice(&cells);
 }
 
 /// `getWrappedLineTrimmedLength`: how many cells row `i` of a wrapped line
