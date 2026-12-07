@@ -181,14 +181,6 @@ s.b(f"{CSI}?1003h{CSI}?1006l{CSI}?2004l{CSI}?1004l{CSI}?9h").q()
 s.b(f"{CSI}?1000l{CSI}?25l").q().b(f"{CSI}?25h{ESC}c")
 s.write()
 
-# --- DECSC/DECRC with a full history, ED3 ------------------------------------------
-s = Stream("save-full-history", 20, 6, "DECSC and DECRC across a history at its limit, and ED3")
-s.b(numbered(8)).b(f"{CSI}3;5H{ESC}7").q()
-s.b(numbered(1010, 8)).q()
-s.b(f"{ESC}8saved").q()
-s.b(f"{CSI}2;2H{ESC}7").b(f"{CSI}3J").b(f"{ESC}8back{CSI}s").b(numbered(3, 2000)).b(f"{CSI}uu")
-s.write()
-
 # --- Erases and edits ----------------------------------------------------------------
 s = Stream("edits", 20, 10, "ED/EL/ECH/ICH/DCH/IL/DL/SU/SD, REP after a print, a control, a CSI and itself, DECALN")
 s.b(f"{ESC}#8").q()

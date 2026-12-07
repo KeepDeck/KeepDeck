@@ -14,7 +14,7 @@ impl Screen {
     ///    arrived and the open line's within the limit, the open line under
     ///    `PIECE` rows, and the store's sums and numbers in order;
     /// 3. the cursor is on the screen, `x` at most `cols` (a pending wrap),
-    ///    and so is the saved cursor's column;
+    ///    and so is the saved cursor;
     /// 4. the scroll region lies on the screen, at least two rows tall when
     ///    the screen has two;
     /// 5. a wide head is followed by its spacer in the same row, a spacer
@@ -28,10 +28,16 @@ impl Screen {
         if self.held() < rows {
             return Err(format!("{} lines held for {rows} rows", self.held()));
         }
-        if self.ybase() > self.limit() {
+        // The rows of history the limit counts: the stored lines' rows as
+        // they arrived, and the open line's.
+        let counted = self
+            .store
+            .as_ref()
+            .map_or(0, |store| store.arrival() as usize)
+            + self.history();
+        if counted > self.limit() {
             return Err(format!(
-                "{} rows of history over a limit of {}",
-                self.ybase(),
+                "{counted} rows of history over a limit of {}",
                 self.limit()
             ));
         }
@@ -49,8 +55,11 @@ impl Screen {
                 self.x, self.y
             ));
         }
-        if self.saved.x > cols {
-            return Err(format!("the saved column {} past {cols}", self.saved.x));
+        if self.saved.row >= rows || self.saved.x > cols {
+            return Err(format!(
+                "the saved cursor at ({}, {}) on {cols}×{rows}",
+                self.saved.x, self.saved.row
+            ));
         }
         if self.top > self.bottom || self.bottom >= rows || (rows >= 2 && self.top == self.bottom) {
             return Err(format!(

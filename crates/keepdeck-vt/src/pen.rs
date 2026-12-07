@@ -37,12 +37,13 @@ pub(crate) struct Pen {
     pub(crate) ext: Extended,
 }
 
-/// The cursor DECSC saves: the column, the line as an index into the held
-/// lines (xterm's `ybase + y`), the pen's words and the active GL table.
+/// The cursor DECSC saves: the column, the screen row, the pen's words and
+/// the active GL table. The row is a place on the screen, as DEC defines
+/// it: scrolling does not move it; a resize moves it with its line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct SavedCursor {
     pub(crate) x: usize,
-    pub(crate) line: usize,
+    pub(crate) row: usize,
     pub(crate) words: Words,
     pub(crate) charset: Charset,
 }

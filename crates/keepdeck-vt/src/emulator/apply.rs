@@ -592,27 +592,27 @@ impl State {
         screen.repeat(&self.repeat, times, &print, &mut self.join);
     }
 
-    /// DECSC (`saveCursor`): the column, the held line, the pen's words and
-    /// the GL set, on the shown buffer.
+    /// DECSC: the column, the screen row, the pen's words and the GL set, on
+    /// the shown buffer.
     fn save_cursor(&mut self) {
         let words = self.pen.words;
         let charset = self.charsets.active();
         let screen = self.buffers.active_mut();
         screen.saved = SavedCursor {
             x: screen.x,
-            line: screen.ybase() + screen.y,
+            row: screen.y,
             words,
             charset,
         };
     }
 
-    /// DECRC (`restoreCursor`).
+    /// DECRC: back to the saved place on the screen.
     fn restore_cursor(&mut self) {
         let origin = self.origin();
         let screen = self.buffers.active_mut();
         let saved = screen.saved;
         screen.x = saved.x;
-        screen.y = saved.line.saturating_sub(screen.ybase());
+        screen.y = saved.row;
         screen.restrict(origin);
         self.pen.words = saved.words;
         self.charsets.restore(saved.charset);
@@ -636,10 +636,7 @@ impl State {
         let screen = self.buffers.active_mut();
         screen.top = 0;
         screen.bottom = screen.rows() - 1;
-        screen.saved = SavedCursor {
-            line: screen.ybase(),
-            ..SavedCursor::default()
-        };
+        screen.saved = SavedCursor::default();
     }
 
     /// RIS (`fullReset`): the pen, both buffers, the charsets, the modes and

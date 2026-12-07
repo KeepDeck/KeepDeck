@@ -140,8 +140,7 @@ one stream that fills 10 000. The committed streams are:
 
 - scenarios (the SGR matrix, charsets, tabs, regions, the alternate
   screen, height and width changes, wide characters and clusters, a UTF-8
-  sequence split after `E2 80`, modes, a full history with DECSC/DECRC and
-  ED3, erases and edits, ED1 in the last column, start-up probes, Ink-like
+  sequence split after `E2 80`, modes, erases and edits, ED1 in the last column, start-up probes, Ink-like
   frames, OSC titles and colours), each written as text and control
   sequences in `conformance/record/scenarios.py` and turned into streams by
   `python3 -I conformance/record/scenarios.py tests/conformance/streams`;
@@ -198,6 +197,12 @@ Every divergence falls in one class:
   alternate buffer, made shorter while hidden, keeps lines above its
   screen and brings them back when it grows: only where its rows and its
   cursor stand that many rows lower).
+
+One difference has no class and no committed stream: DECRC goes back to
+the place on the screen DECSC saved, as DEC defines them, where xterm goes
+back to a line of its history and so lands higher after a scroll. Named
+tests in `tests/emulator_smoke.rs` hold it; a campaign stream that scrolls
+between the two shows it as unclassified.
 
 ### The campaigns
 

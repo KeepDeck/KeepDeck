@@ -19,16 +19,6 @@ pub(super) struct Arrival {
 }
 
 impl Screen {
-    /// The rows of history the limit counts: the stored lines' rows as they
-    /// arrived, and the open line's. The saved cursor's line counts from
-    /// here (xterm's `ybase`).
-    pub(crate) fn ybase(&self) -> usize {
-        self.store
-            .as_ref()
-            .map_or(0, |store| store.arrival() as usize)
-            + self.history()
-    }
-
     /// Whether ED3 or RIS set lines aside that the frame's close has not
     /// matched yet.
     pub(crate) fn has_pending(&self) -> bool {
@@ -193,20 +183,15 @@ impl Screen {
         self.fit();
     }
 
-    /// Before a resize: the frame closes, and the newest stored lines, as
-    /// many as the screen has rows, come back to the ring at the width they
-    /// are laid out at, to be reflowed with it. Returns the rows each
-    /// pulled line counts against the limit, by number.
-    pub(super) fn pull_back(&mut self, rows: usize) -> Vec<Arrival> {
-        if self.store.is_none() {
-            return Vec::new();
-        }
-        self.close_frame();
+    /// Before a resize: the newest stored lines, as many as the screen has
+    /// rows, come back to the ring at the width they are laid out at, to be
+    /// reflowed with it; `saved`, a ring index, moves down with the ring.
+    /// Returns the rows each pulled line counts against the limit, by
+    /// number.
+    pub(super) fn pull_back(&mut self, rows: usize, saved: &mut usize) -> Vec<Arrival> {
         let Some(store) = &mut self.store else {
             return Vec::new();
         };
-        // The saved line as an index into the ring.
-        self.saved.line = self.saved.line.saturating_sub(store.arrival() as usize);
         let mut pulled = Vec::new();
         for _ in 0..store.lines().min(rows) {
             pulled.extend(store.pull());
@@ -248,14 +233,14 @@ impl Screen {
                 self.ring.lines.push_front(row);
             }
         }
-        self.saved.line += count;
+        *saved += count;
         arrivals
     }
 
-    /// After a resize: the store lays its lines out at the new width, the
-    /// lines above the screen go back to it, and the saved line counts from
-    /// the history again.
-    pub(super) fn push_back(&mut self, arrivals: &[Arrival]) {
+    /// After a resize: the store lays its lines out at the new width and the
+    /// lines above the screen go back to it; `saved`, a ring index, moves up
+    /// with the ring.
+    pub(super) fn push_back(&mut self, arrivals: &[Arrival], saved: &mut usize) {
         let Some(store) = &mut self.store else {
             return;
         };
@@ -263,7 +248,7 @@ impl Screen {
         let before = self.ring.history();
         self.settle(arrivals);
         let gone = before - self.ring.history();
-        self.saved.line = self.saved.line.saturating_sub(gone) + self.ybase() - self.history();
+        *saved = saved.saturating_sub(gone);
     }
 
     // --- Numbers --------------------------------------------------------------

@@ -186,7 +186,29 @@ fn csi_s_and_u_are_decsc_and_decrc() {
 fn decrc_after_full_history_scroll_keeps_screen_row() {
     let mut em = screen(4, 3, 2, b"1\r\n2\r\n3\r\n4\r\n5\x1b[2;2H\x1b7");
     feed(&mut em, b"\x1b[3;1H\n\n\n\n\x1b8");
-    assert_eq!(cursor(&em), (1, 1), "the saved line is a held index");
+    assert_eq!(
+        cursor(&em),
+        (1, 1),
+        "the saved row is a place on the screen"
+    );
+}
+
+#[test]
+fn decrc_after_a_scroll_keeps_the_screen_row() {
+    // DEC's DECRC goes back to the saved place on the screen, whatever
+    // scrolled; the history here is not full.
+    let mut em = screen(4, 3, 10, b"1\r\n2\r\n3\x1b[3;2H\x1b7");
+    feed(&mut em, b"\n\n\x1b[H\x1b8");
+    assert_eq!(cursor(&em), (2, 1));
+}
+
+#[test]
+fn decrc_keeps_the_screen_row_when_eviction_drops_a_long_line() {
+    // The full history drops a two-row line for one row scrolled up: the
+    // saved row stays where it was.
+    let mut em = screen(4, 3, 4, b"abcdefgh\r\nc\r\nd\r\ne\r\nf\r\ng");
+    feed(&mut em, b"\x1b[1;1H\x1b7\x1b[3;1H\n\x1b[3;1H\x1b8");
+    assert_eq!(cursor(&em), (0, 0));
 }
 
 #[test]

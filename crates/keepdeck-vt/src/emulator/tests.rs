@@ -31,7 +31,7 @@ fn join_state_survives_process_calls_and_resets_after_a_csi() {
 fn decstr_resets_the_saved_cursor_to_the_screen_top() {
     let em = emulator(b"1\r\n2\r\n3\r\n4\x1b[2;3H\x1b7\x1b[!p");
     let saved = em.state.buffers.active().saved;
-    assert_eq!((saved.x, saved.line), (0, 1));
+    assert_eq!((saved.x, saved.row), (0, 0));
 }
 
 #[test]

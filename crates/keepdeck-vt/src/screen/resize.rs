@@ -13,7 +13,11 @@ impl Screen {
     pub(crate) fn resize(&mut self, cols: usize, rows: usize) {
         let null = Cell::default();
         let (old_cols, old_rows) = (self.cols, self.rows());
-        let arrivals = self.pull_back(rows);
+        // A reprint settles before the lines move.
+        self.close_frame();
+        // The saved row as an index into the ring, so it moves with its line.
+        let mut saved = self.history() + self.saved.row;
+        let arrivals = self.pull_back(rows, &mut saved);
         if cols > old_cols {
             for row in &mut self.ring.lines {
                 row.resize(cols, &null);
@@ -57,7 +61,7 @@ impl Screen {
             .saturating_sub(self.ring_limit() + rows);
         if excess > 0 {
             self.ring.lines.drain(..excess);
-            self.saved.line = self.saved.line.saturating_sub(excess);
+            saved = saved.saturating_sub(excess);
         }
         self.x = self.x.min(cols - 1);
         self.y = self.y.min(rows - 1) + pulled;
@@ -65,7 +69,7 @@ impl Screen {
         self.top = 0;
         self.bottom = rows - 1;
         if self.store.is_some() {
-            self.reflow(old_cols, cols, rows);
+            self.reflow(old_cols, cols, rows, &mut saved);
         }
         if cols < old_cols {
             for row in &mut self.ring.lines {
@@ -73,7 +77,8 @@ impl Screen {
             }
         }
         self.cols = cols;
-        self.push_back(&arrivals);
+        self.push_back(&arrivals, &mut saved);
+        self.saved.row = saved.saturating_sub(self.history()).min(rows - 1);
     }
 
     /// How many rows the ring may hold above the screen while it resizes:

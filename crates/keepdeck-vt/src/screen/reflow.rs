@@ -13,17 +13,18 @@ use crate::{Cell, Row};
 impl Screen {
     /// Rewraps the held lines from `old_cols` to `cols` columns; the height
     /// is already `rows`, the lines still `old_cols` wide when narrowing.
-    pub(super) fn reflow(&mut self, old_cols: usize, cols: usize, rows: usize) {
+    /// `saved`, the saved cursor's ring index, moves with its line.
+    pub(super) fn reflow(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
         if cols > old_cols {
-            self.reflow_larger(old_cols, cols, rows);
+            self.reflow_larger(old_cols, cols, rows, saved);
         } else if cols < old_cols {
-            self.reflow_smaller(old_cols, cols, rows);
+            self.reflow_smaller(old_cols, cols, rows, saved);
         }
     }
 
     /// `_reflowLarger`: wrapped lines rejoin and the rows they no longer need
     /// go.
-    fn reflow_larger(&mut self, old_cols: usize, cols: usize, rows: usize) {
+    fn reflow_larger(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
         let cursor = self.history() + self.y;
         let mut ybase = self.history();
         let to_remove = self.lines_to_remove(old_cols, cols, cursor);
@@ -47,7 +48,7 @@ impl Screen {
                 ybase -= 1;
             }
         }
-        self.saved.line = self.saved.line.saturating_sub(removed);
+        *saved = saved.saturating_sub(removed);
     }
 
     /// `reflowLargerGetLinesToRemove`: rejoins every wrapped line but the
@@ -144,7 +145,7 @@ impl Screen {
     /// `_reflowSmaller`: long lines rewrap into more rows, the new ones
     /// inserted after their line; the history absorbs them while the cursor
     /// keeps its row.
-    fn reflow_smaller(&mut self, old_cols: usize, cols: usize, rows: usize) {
+    fn reflow_smaller(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
         let null = Cell::default();
         let max = self.ring_limit() + rows;
         let mut ybase = self.history();
@@ -249,8 +250,8 @@ impl Screen {
                     ybase += 1;
                 }
             }
-            let saved = (self.saved.line as isize + lines_to_add).max(0) as usize;
-            self.saved.line = saved.min(ybase + rows - 1);
+            let moved = (*saved as isize + lines_to_add).max(0) as usize;
+            *saved = moved.min(ybase + rows - 1);
             y -= 1;
         }
         self.ring.lines.truncate(kept);
