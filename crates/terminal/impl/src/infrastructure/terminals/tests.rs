@@ -4,19 +4,20 @@
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::Fact;
 
-use super::{OpenError, Out, Terminals};
+use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
 use crate::domain::frame::{CellText, Frame};
 use crate::domain::keys::Input;
 use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
+use crate::infrastructure::render_loop::lock;
 
 pub(super) const A: SessionId = SessionId(1);
 const B: SessionId = SessionId(2);
@@ -547,4 +548,91 @@ fn a_release_answers_whether_a_terminal_was_open() {
     assert!(terminals.release(A), "A was open");
     assert!(!terminals.release(A), "A is released already");
     assert!(!terminals.release(B), "B never opened");
+}
+
+/// Terminals whose outlet holds A's first Frame until the gate opens (or
+/// [`WAIT`] passes): A's feeder reads nothing meanwhile. The gate, the
+/// terminals, and what they hand out.
+fn terminals_with_a_gate() -> (Sender<()>, Terminals, Ears) {
+    let (open, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(Some(gate));
+    let (terminals, ears) = terminals_with(move |session, out| {
+        if session == A && matches!(out, Out::Frame(_)) {
+            let first = lock(&gate).take();
+            if let Some(gate) = first {
+                let _ = gate.recv_timeout(WAIT);
+            }
+        }
+    });
+    (open, terminals, ears)
+}
+
+/// A's output in flight brought to the bound while its feeder is held at
+/// the gate: a piece it is reading, and the bound's worth after it.
+fn a_held_at_the_bound() -> (Sender<()>, Arc<Terminals>, Ears) {
+    let (open, terminals, ears) = terminals_with_a_gate();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, bytes("x"));
+    terminals.output(A, vec![b'y'; OUTPUT_IN_FLIGHT]);
+    (open, Arc::new(terminals), ears)
+}
+
+/// `output` on a thread of its own — left behind if it never returns, so a
+/// broken bound fails the test rather than hangs it: the word it sends
+/// when it returns.
+fn output_aside(terminals: &Arc<Terminals>, text: &'static str) -> Receiver<()> {
+    let terminals = Arc::clone(terminals);
+    let (done, returned) = mpsc::channel();
+    thread::spawn(move || {
+        terminals.output(A, bytes(text));
+        let _ = done.send(());
+    });
+    returned
+}
+
+#[test]
+fn output_waits_while_the_bound_is_unread_and_goes_on_as_the_feeder_reads() {
+    let (open, terminals, mut ears) = a_held_at_the_bound();
+    let returned = output_aside(&terminals, "z");
+    assert_eq!(
+        returned.recv_timeout(QUIET),
+        Err(RecvTimeoutError::Timeout),
+        "it waits while the bound is unread"
+    );
+    open.send(()).expect("the gate");
+    assert_eq!(
+        returned.recv_timeout(WAIT),
+        Ok(()),
+        "it goes on once the feeder reads"
+    );
+    assert_eq!(text(&ears.frame(A).0), "x");
+    let _ = ears.frame(A);
+    let shown = text(&ears.frame(A).0);
+    assert!(shown.ends_with("yyyyz"), "nothing lost: {shown:?}");
+    ears.silent(A);
+}
+
+#[test]
+fn a_release_lets_a_waiting_output_go_without_its_feeder() {
+    let (open, terminals, mut ears) = a_held_at_the_bound();
+    let returned = output_aside(&terminals, "z");
+    assert_eq!(
+        returned.recv_timeout(QUIET),
+        Err(RecvTimeoutError::Timeout),
+        "it waits while the bound is unread"
+    );
+    assert!(terminals.release(A));
+    assert_eq!(
+        returned.recv_timeout(QUIET),
+        Ok(()),
+        "the release lets it go, the feeder still held"
+    );
+    let start = Instant::now();
+    terminals.output(A, vec![b'w'; 2 * OUTPUT_IN_FLIGHT]);
+    assert!(start.elapsed() < QUIET, "a released session never waits");
+    open.send(()).expect("the gate");
+    // What came before the release is still read; nothing after it.
+    assert_eq!(text(&ears.frame(A).0), "x");
+    assert!(text(&ears.frame(A).0).ends_with("yyyy"));
+    ears.silent(A);
 }

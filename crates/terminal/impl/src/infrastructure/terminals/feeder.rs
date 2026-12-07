@@ -3,7 +3,8 @@
 //! machine's that has come due, so a backlog of output holds no timer back;
 //! with nothing waiting, it waits for the next message or the next timer.
 //! Each message and each timer is handled inside a guard, so a panic takes
-//! down this screen alone. It hands the emulator's facts to the machine as
+//! down this screen alone; each piece of output is out of flight once
+//! handled, read or not. It hands the emulator's facts to the machine as
 //! read and carries out what the machine asks, in order. After each piece
 //! of output it writes the screen's answers to the PTY and hands out what
 //! the program reported about itself; input is written by the screen's
@@ -22,7 +23,7 @@ use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Packed, Setup, VtEmulator};
 
-use super::{Common, Out, Outs};
+use super::{Common, Credit, Out, Outs};
 use crate::domain::frame::{self, Viewport};
 use crate::domain::keys::{self, Input};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
@@ -62,6 +63,9 @@ pub(super) struct Feeder {
     timers: Timers<Event>,
     /// Its PTY: the answers and the input, in order, and its size.
     pty: Box<dyn PtyWriter>,
+    /// Its output in flight: each piece leaves it once handled, and the
+    /// feeder's end closes it.
+    credit: Arc<Credit>,
     theme: TerminalTheme,
     packer: Arc<Packer>,
     /// Its own inbox, where the packer's replies come back. It keeps the
@@ -82,6 +86,7 @@ impl Feeder {
         grid: Grid,
         pty: Box<dyn PtyWriter>,
         inbox: Sender<Inbound>,
+        credit: Arc<Credit>,
         common: Common,
     ) -> Feeder {
         let Common {
@@ -96,6 +101,7 @@ impl Feeder {
             machine: Terminal::new(grid),
             timers: Timers::default(),
             pty,
+            credit,
             theme,
             packer,
             inbox,
@@ -130,7 +136,15 @@ impl Feeder {
             if self.closing.load(Ordering::Relaxed) {
                 return;
             }
-            if self.guarded(|feeder| feeder.handle(message)) == Flow::End {
+            let output = match &message {
+                Inbound::Output(bytes) => Some(bytes.len()),
+                _ => None,
+            };
+            let flow = self.guarded(|feeder| feeder.handle(message));
+            if let Some(len) = output {
+                self.credit.read(len);
+            }
+            if flow == Flow::End {
                 return;
             }
         }
@@ -307,6 +321,14 @@ impl Feeder {
                 let _ = inbox.send(Inbound::Packed(packed));
             });
         }
+    }
+}
+
+impl Drop for Feeder {
+    /// However the feeder ends — freed, the app closing, a panic — nothing
+    /// reads its terminal's output any more: an output waiting returns.
+    fn drop(&mut self) {
+        self.credit.close();
     }
 }
 

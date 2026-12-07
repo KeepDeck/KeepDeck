@@ -11,6 +11,12 @@
 //! A panic on a feeder's thread takes down that terminal's screen alone
 //! ([`Out::Fell`]).
 //!
+//! At most [`OUTPUT_IN_FLIGHT`] bytes of a terminal's output are handed to
+//! its feeder and not read yet; past that the program's side waits, so a
+//! program that writes faster than its screen reads fills the PTY side's
+//! queue — where the PTY feature decides what happens — and not this
+//! terminal's inbox.
+//!
 //! It decides nothing: what a piece of output, a size or a release means is
 //! the machine's; what input sends is the keys'; the history limit is the
 //! setting's; who hears a Frame, a fact or a fall is whoever gave the
@@ -23,7 +29,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use keepdeck_lifecycle_api::SessionId;
@@ -37,6 +43,10 @@ use crate::domain::frame::Frame;
 use crate::domain::keys::Input;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
+
+/// How many bytes of a terminal's output may be in flight — handed to its
+/// feeder and not read yet — before [`Terminals::output`] waits.
+pub const OUTPUT_IN_FLIGHT: usize = 256 * 1024;
 
 /// What a terminal hands out, on its feeder's thread.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,10 +104,61 @@ struct Table {
     history: usize,
 }
 
-/// One terminal's feeder: its inbox, and its thread.
+/// One terminal's feeder: its inbox, its output in flight, and its thread.
 struct Entry {
     inbox: Sender<Inbound>,
+    credit: Arc<Credit>,
     thread: JoinHandle<()>,
+}
+
+/// One terminal's output in flight: counted in by [`Terminals::output`],
+/// out by its feeder as each piece is read (or dropped by a fallen screen),
+/// and closed once nothing will read it — at its release, and when its
+/// feeder ends, however that comes.
+#[derive(Default)]
+struct Credit {
+    flight: Mutex<Flight>,
+    /// Told whenever the count goes down or the credit closes.
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct Flight {
+    unread: usize,
+    closed: bool,
+}
+
+impl Credit {
+    /// Waits while [`OUTPUT_IN_FLIGHT`] or more bytes are unread, then counts
+    /// `len` more in. False, with nothing counted, once it is closed.
+    fn take(&self, len: usize) -> bool {
+        let mut flight = lock(&self.flight);
+        while flight.unread >= OUTPUT_IN_FLIGHT && !flight.closed {
+            flight = self
+                .moved
+                .wait(flight)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        if flight.closed {
+            return false;
+        }
+        flight.unread += len;
+        true
+    }
+
+    /// `len` bytes no longer in flight.
+    fn read(&self, len: usize) {
+        let mut flight = lock(&self.flight);
+        flight.unread = flight.unread.saturating_sub(len);
+        self.moved.notify_all();
+    }
+
+    /// Nothing reads any more: whoever waits returns, and nobody waits
+    /// again.
+    fn close(&self) {
+        lock(&self.flight).closed = true;
+        self.moved.notify_all();
+    }
 }
 
 impl Terminals {
@@ -139,19 +200,46 @@ impl Terminals {
             return Err(OpenError::Open);
         }
         let (inbox, inbound) = mpsc::channel();
+        let credit = Arc::new(Credit::default());
         let setup = terminal::setup(grid, table.history, &self.common.theme);
-        let feeder = Feeder::new(session, grid, pty, inbox.clone(), self.common.clone());
+        let feeder = Feeder::new(
+            session,
+            grid,
+            pty,
+            inbox.clone(),
+            Arc::clone(&credit),
+            self.common.clone(),
+        );
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-feeder".into())
             .spawn(move || feeder.run(setup, inbound))
             .map_err(|_| OpenError::NoThread)?;
-        table.feeders.insert(session, Entry { inbox, thread });
+        table.feeders.insert(
+            session,
+            Entry {
+                inbox,
+                credit,
+                thread,
+            },
+        );
         Ok(())
     }
 
-    /// The program's bytes, read in order on `session`'s feeder.
+    /// The program's bytes, read in order on `session`'s feeder. Waits
+    /// while [`OUTPUT_IN_FLIGHT`] or more of its bytes are unread, and
+    /// returns at the terminal's release, its bytes dropped: nothing will
+    /// show them. Nothing — and no wait — for a session not open.
     pub fn output(&self, session: SessionId, bytes: Vec<u8>) {
-        self.send(session, Inbound::Output(bytes));
+        let Some(credit) = lock(&self.table)
+            .feeders
+            .get(&session)
+            .map(|entry| Arc::clone(&entry.credit))
+        else {
+            return;
+        };
+        if credit.take(bytes.len()) {
+            self.send(session, Inbound::Output(bytes));
+        }
     }
 
     /// `input` for `session`'s program, written by its screen's modes in
@@ -171,15 +259,16 @@ impl Terminals {
     }
 
     /// The lifecycle's command for `session` is done: its terminal leaves
-    /// the table at once, and its feeder reads what came before — handing
-    /// out what that shows, so the outlet may still hear of `session` —
-    /// then frees the screen and ends. Whether `session` had a terminal
-    /// open.
+    /// the table at once, an output waiting to be let in returns, and its
+    /// feeder reads what came before — handing out what that shows, so the
+    /// outlet may still hear of `session` — then frees the screen and ends.
+    /// Whether `session` had a terminal open.
     pub fn release(&self, session: SessionId) -> bool {
         let mut table = lock(&self.table);
         let Some(entry) = table.feeders.remove(&session) else {
             return false;
         };
+        entry.credit.close();
         let _ = entry.inbox.send(Inbound::Event(Event::Release));
         table.released.retain(|entry| !entry.thread.is_finished());
         table.released.push(entry);

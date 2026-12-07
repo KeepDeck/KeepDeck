@@ -13,7 +13,7 @@ use super::{Feeder, Inbound};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::infrastructure::packer::Packer;
 use crate::infrastructure::terminals::tests::{lines, theme, A, GRID, OPEN, WAIT};
-use crate::infrastructure::terminals::{Common, Out};
+use crate::infrastructure::terminals::{Common, Credit, Out};
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
 /// answer.
@@ -34,6 +34,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Out>) {
         GRID,
         Box::new(NoPty),
         inbox,
+        Arc::new(Credit::default()),
         Common {
             theme: theme(),
             packer: Arc::new(Packer::start().expect("the packer's thread")),
@@ -101,5 +102,16 @@ fn an_update_ends_once_the_bytes_read_inside_it_reach_the_limit() {
     assert!(
         matches!(heard.try_iter().collect::<Vec<_>>()[..], [Out::Frame(_)]),
         "the limit ends it"
+    );
+}
+
+#[test]
+fn a_feeders_end_closes_its_output_in_flight() {
+    let (feeder, _inbound, _heard) = feeder();
+    let credit = Arc::clone(&feeder.credit);
+    drop(feeder);
+    assert!(
+        !credit.take(1),
+        "no output waits on a feeder gone, or is let in"
     );
 }
