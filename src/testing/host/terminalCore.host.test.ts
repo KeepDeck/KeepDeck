@@ -104,6 +104,23 @@ while :; do sleep 0.05; done`);
     expect(p.titles()).toEqual(["size 24 80", "size 30 100"]);
   });
 
+  it("sizes a terminal shown in two views as the view listed first", async () => {
+    const p = await program(String.raw`title "size $(stty size)"
+trap 'title "size $(stty size)"' WINCH
+while :; do sleep 0.05; done`);
+    await until("it said its first size", () => p.titled("size "));
+    const hole = (view: number) => ({ view, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null });
+    const wide: ViewTerminal = { view: 1, session: p.session, cols: 100, rows: 30 };
+    const narrow: ViewTerminal = { view: 2, session: p.session, cols: 60, rows: 20 };
+    const first: Layout = { epoch: 1, shown: [hole(1), hole(2)], ghost: null, blur: 0 };
+    await invoke("term_layout", { layout: first, terminals: [wide, narrow] });
+    await until("the wide view's size reached it", () => p.titles().includes("size 30 100"));
+    const swapped: Layout = { epoch: 2, shown: [hole(2), hole(1)], ghost: null, blur: 0 };
+    await invoke("term_layout", { layout: swapped, terminals: [narrow, wide] });
+    await until("the narrow view's size reached it", () => p.titles().includes("size 20 60"));
+    expect(p.titles()).toEqual(["size 24 80", "size 30 100", "size 20 60"]);
+  });
+
   it("copies a terminal's 200 000 lines from the core to the clipboard port, and says how many and how big", async () => {
     // The history keeps 200 000 rows, set before the program opens; it
     // prints its numbered lines and then names itself. The harness has no
