@@ -169,3 +169,26 @@ fn a_layout_s_slots_are_its_holes_and_its_ghost_s() {
         BTreeSet::from([Slot::Hole(ViewId(1)), Slot::Hole(ViewId(2))])
     );
 }
+
+#[test]
+fn a_view_s_terminal_reads_as_the_page_writes_it() {
+    let read: ViewTerminal =
+        serde_json::from_str(r#"{"view":4,"session":17,"cols":120,"rows":40}"#)
+            .expect("the page's row");
+    assert_eq!(
+        read,
+        ViewTerminal {
+            view: ViewId(4),
+            session: SessionId(17),
+            cols: 120,
+            rows: 40,
+        }
+    );
+    assert_eq!(
+        read.grid(),
+        Grid {
+            cols: 120,
+            rows: 40
+        }
+    );
+}

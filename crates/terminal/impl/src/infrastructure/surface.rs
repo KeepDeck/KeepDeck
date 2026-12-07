@@ -11,36 +11,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use keepdeck_lifecycle_api::SessionId;
-use serde::Deserialize;
-use ts_rs::TS;
 
 use super::render_loop::lock;
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::Frame;
-use crate::domain::layout::{Layout, ViewId};
+use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::marker::{MarkerFormat, MARKER};
-use crate::domain::terminal::Grid;
-
-/// One shown view, as the page's layout sends it: the terminal it shows,
-/// and its size in cells, which the page measures from its hole.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
-#[ts(export, export_to = "terminal/")]
-pub struct ViewTerminal {
-    pub view: ViewId,
-    pub session: SessionId,
-    pub cols: u16,
-    pub rows: u16,
-}
-
-impl ViewTerminal {
-    /// The size the view's terminal is to have.
-    pub fn grid(&self) -> Grid {
-        Grid {
-            cols: self.cols,
-            rows: self.rows,
-        }
-    }
-}
 
 /// One window's terminals on its display. Any thread may call it; the
 /// display hears what it is told in the order the calls took the surface.

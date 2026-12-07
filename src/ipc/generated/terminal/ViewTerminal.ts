@@ -4,6 +4,7 @@ import type { ViewId } from "./ViewId";
 
 /**
  * One shown view, as the page's layout sends it: the terminal it shows,
- * and its size in cells, which the page measures from its hole.
+ * and its size in cells, which the page measures from its hole — the
+ * geometry facts a view's terminal is sized by.
  */
 export type ViewTerminal = { view: ViewId, session: SessionId, cols: number, rows: number, };

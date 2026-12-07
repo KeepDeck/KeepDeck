@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use keepdeck_lifecycle_api::SessionId;
 
-use super::{Surface, ViewTerminal};
+use super::Surface;
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::Frame;
+use crate::domain::layout::ViewTerminal;
 use crate::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId};
 use crate::domain::marker::MARKER;
 use crate::domain::theme::Rgba;
@@ -216,20 +217,4 @@ fn the_surface_places_the_layout_and_connects_a_page_life() {
     assert_eq!(surface.connect(), MARKER);
     layout(&surface, 7, &[]);
     assert_eq!(display.take(), [Heard::Connect, Heard::Place(Epoch(7))]);
-}
-
-#[test]
-fn a_view_s_terminal_reads_as_the_page_writes_it() {
-    let read: ViewTerminal =
-        serde_json::from_str(r#"{"view":4,"session":17,"cols":120,"rows":40}"#)
-            .expect("the page's row");
-    assert_eq!(
-        read,
-        ViewTerminal {
-            view: ViewId(4),
-            session: SessionId(17),
-            cols: 120,
-            rows: 40,
-        }
-    );
 }

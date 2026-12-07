@@ -19,11 +19,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::keys::Input;
-use keepdeck_terminal::domain::layout::Layout;
+use keepdeck_terminal::domain::layout::{Layout, ViewTerminal};
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
 use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
 use keepdeck_terminal::domain::theme::TerminalTheme;
-use keepdeck_terminal::infrastructure::surface::ViewTerminal;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
 use keepdeck_vt::Fact;
 use serde::Serialize;

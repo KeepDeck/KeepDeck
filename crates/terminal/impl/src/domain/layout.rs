@@ -4,8 +4,11 @@
 
 use std::collections::BTreeSet;
 
+use keepdeck_lifecycle_api::SessionId;
 use serde::Deserialize;
 use ts_rs::TS;
+
+use super::terminal::Grid;
 
 /// A terminal view, as the page names it: one pane on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, TS)]
@@ -69,6 +72,28 @@ pub struct Layout {
     /// covers all of it. A layout written without it reads 0.
     #[serde(default)]
     pub blur: f64,
+}
+
+/// One shown view, as the page's layout sends it: the terminal it shows,
+/// and its size in cells, which the page measures from its hole — the
+/// geometry facts a view's terminal is sized by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
+pub struct ViewTerminal {
+    pub view: ViewId,
+    pub session: SessionId,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl ViewTerminal {
+    /// The size the view's terminal is to have.
+    pub fn grid(&self) -> Grid {
+        Grid {
+            cols: self.cols,
+            rows: self.rows,
+        }
+    }
 }
 
 /// Where a view shows: in its hole below the page, or as the ghost above it.
