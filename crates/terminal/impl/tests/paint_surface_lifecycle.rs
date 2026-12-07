@@ -5,13 +5,18 @@
 
 #![cfg(target_os = "macos")]
 
-mod support;
+#[path = "support/footprint.rs"]
+mod footprint;
+#[path = "support/frames.rs"]
+mod frames;
 
 use std::ffi::c_void;
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
+use footprint::phys_footprint;
+use frames::{screen, TEXT};
 use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
 use keepdeck_terminal::infrastructure::paint::{Acquired, Painter, PixelSize};
@@ -20,7 +25,6 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
-use support::{phys_footprint, screen, TEXT};
 
 const CYCLES: u32 = 150;
 const WARM_UP: u32 = 10;

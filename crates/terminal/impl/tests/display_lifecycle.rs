@@ -7,7 +7,28 @@
 //! display is attached, as in the app; it is never activated.
 
 #[cfg(target_os = "macos")]
-mod support;
+#[path = "support/footprint.rs"]
+mod footprint;
+
+#[cfg(target_os = "macos")]
+#[path = "support/frames.rs"]
+mod frames;
+
+#[cfg(target_os = "macos")]
+#[path = "support/layers.rs"]
+mod layers;
+
+#[cfg(target_os = "macos")]
+#[path = "support/window.rs"]
+mod window;
+
+#[cfg(target_os = "macos")]
+#[path = "display_lifecycle/shot.rs"]
+mod shot;
+
+#[cfg(target_os = "macos")]
+#[path = "display_lifecycle/waits.rs"]
+mod waits;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -29,16 +50,17 @@ mod checks {
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Opaque, Transparency};
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
     use keepdeck_terminal::infrastructure::paint::Painter;
-    use objc2::rc::Weak;
+    use objc2::rc::{Retained, Weak};
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSView, NSWindow};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-    use objc2_quartz_core::CAMetalLayer;
+    use objc2_quartz_core::{CALayer, CAMetalLayer};
 
-    use super::support::{
-        above, app, blurs, containers, ghosts, host, metal, pump, pump_until, pump_until_drawn,
-        pump_until_shown, screen, settled_footprint, visible, window, Shot, BACKGROUND, TEXT,
-    };
+    use super::frames::{screen, BACKGROUND, TEXT};
+    use super::layers::{above, blurs, containers, ghosts, host, visible};
+    use super::shot::{pump_until_shown, Shot};
+    use super::waits::{pump_until_drawn, settled_footprint};
+    use super::window::{app, pump, pump_until, window};
 
     const V: ViewId = ViewId(1);
     const W: ViewId = ViewId(2);
@@ -690,6 +712,16 @@ mod checks {
             ghost: None,
             blur: 0.0,
         }
+    }
+
+    /// The metal layer in a container.
+    fn metal(container: &CALayer) -> Retained<CAMetalLayer> {
+        // SAFETY: read on the main thread.
+        let layers = unsafe { container.sublayers() }.expect("a container holds its metal layer");
+        layers
+            .firstObject()
+            .and_then(|layer| layer.downcast::<CAMetalLayer>().ok())
+            .expect("a CAMetalLayer")
     }
 
     fn grid(cell: CellMetrics, columns: usize, rows: u32) -> CGSize {

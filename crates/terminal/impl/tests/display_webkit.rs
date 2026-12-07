@@ -19,7 +19,16 @@
 //! removing the marker element.
 
 #[cfg(target_os = "macos")]
-mod support;
+#[path = "support/frames.rs"]
+mod frames;
+
+#[cfg(target_os = "macos")]
+#[path = "support/layers.rs"]
+mod layers;
+
+#[cfg(target_os = "macos")]
+#[path = "support/window.rs"]
+mod window;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -58,9 +67,9 @@ mod checks {
     };
     use serde::Deserialize;
 
-    use super::support::{
-        above, app, blurs, canvas, containers, ghosts, pump_until, screen, visible, window, TEXT,
-    };
+    use super::frames::{screen, TEXT};
+    use super::layers::{above, blurs, canvas, containers, ghosts, visible};
+    use super::window::{app, pump_until, window};
 
     const V: ViewId = ViewId(1);
     /// Epochs each page runs, below the marker's period: an epoch is what
