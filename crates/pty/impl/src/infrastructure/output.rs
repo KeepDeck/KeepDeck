@@ -1,24 +1,30 @@
 //! The transport between a session's reader thread and whoever delivers its
 //! output onward.
 //!
-//! The reader thread must NEVER wait here. A PTY master that stops being read
-//! fills its kernel buffer within a kilobyte or so, and the child then blocks
-//! mid-write — alive, silent, and indistinguishable from a hang. Backpressure
-//! applied to the reader therefore reaches all the way into the child process,
-//! which is why this queue bounds memory by dropping instead of by blocking.
+//! A PTY master that stops being read fills its kernel buffer within a
+//! kilobyte or so, and the child then blocks mid-write — alive and silent. So
+//! a reader that waits here makes its program wait, and the session's mode
+//! decides whether it may ([`crate::domain::mode::when_full`]):
 //!
-//! Three properties have to hold at once, and no channel in the standard
-//! library (or already in this workspace) offers all three: the producer never
-//! waits, memory is bounded, and content stays intact up to the cap. A bounded
-//! `sync_channel` buys the second at the cost of the first; an unbounded one
-//! the reverse; a bounded try-send drops silently. So: pending chunks coalesce,
-//! the oldest go first once the cap is reached, and the gap they leave is
-//! announced in the stream itself.
+//! - **Drop** (a Bytes session): the reader NEVER waits — a page that is not
+//!   reading must not look like a hung program. Three properties hold at
+//!   once, and no channel in the standard library (or already in this
+//!   workspace) offers all three: the producer never waits, memory is
+//!   bounded, and content stays intact up to the cap. A bounded
+//!   `sync_channel` buys the second at the cost of the first; an unbounded
+//!   one the reverse; a bounded try-send drops silently. So: pending chunks
+//!   coalesce, the oldest go first once the cap is reached, and the gap they
+//!   leave is announced in the stream itself.
+//! - **Wait** (a Pane session): its screen must see every byte, so at the cap
+//!   the reader waits for room, and its program with it — as a program does
+//!   in any terminal that is behind. Nothing is dropped and no gap is
+//!   announced; a consumer gone meanwhile frees the reader at once.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::domain::mode::WhenFull;
 use keepdeck_pty::ExitInfo;
 
 /// What a session's reader hands on, in order: its output, then its exit.
@@ -31,7 +37,7 @@ pub enum PtyEvent {
 }
 
 /// How much undelivered output one session may hold before its oldest bytes
-/// are dropped.
+/// are dropped, or its reader waits.
 ///
 /// Sized from measurement, not caution: an agent's terminal UI repaints rather
 /// than streams, and its busiest observed second moved 3.8 KiB. Four mebibytes
@@ -98,9 +104,9 @@ pub fn parse_drop_marker(chunk: &[u8]) -> Option<usize> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
-#[derive(Default)]
 struct State {
     cap: usize,
+    when_full: WhenFull,
     chunks: VecDeque<Vec<u8>>,
     queued: usize,
     /// Bytes dropped since the consumer last took a marker. One marker per
@@ -113,7 +119,10 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
+    /// Something to take, or the producer gone.
     ready: Condvar,
+    /// Room under the cap, or the consumer gone — what a waiting push needs.
+    room: Condvar,
 }
 
 /// A session's output queue, before it is split into its two ends.
@@ -122,15 +131,23 @@ pub struct OutputQueue {
 }
 
 impl OutputQueue {
-    /// A queue holding at most `cap_bytes` of undelivered output.
-    pub fn new(cap_bytes: usize) -> Self {
+    /// A queue holding about `cap_bytes` of undelivered output, doing
+    /// `when_full` at the cap.
+    pub fn new(cap_bytes: usize, when_full: WhenFull) -> Self {
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
                     cap: cap_bytes,
-                    ..State::default()
+                    when_full,
+                    chunks: VecDeque::new(),
+                    queued: 0,
+                    dropped: 0,
+                    exited: None,
+                    producer_gone: false,
+                    consumer_gone: false,
                 }),
                 ready: Condvar::new(),
+                room: Condvar::new(),
             }),
         }
     }
@@ -154,16 +171,25 @@ pub struct Producer {
 }
 
 impl Producer {
-    /// Queue `event`. Never waits.
+    /// Queue `event`. A queue that drops never waits; one that waits holds
+    /// output back while it is at its cap, until the consumer takes some or
+    /// goes.
     pub fn push(&self, event: PtyEvent) -> PushOutcome {
         let mut state = self.shared.state.lock().expect("output queue poisoned");
+        if matches!(event, PtyEvent::Output(_)) && state.when_full == WhenFull::Wait {
+            while state.queued >= state.cap && !state.consumer_gone {
+                state = self.shared.room.wait(state).expect("output queue poisoned");
+            }
+        }
         if state.consumer_gone {
             return PushOutcome::ConsumerGone;
         }
         let outcome = match event {
             PtyEvent::Output(bytes) => {
                 state.append(bytes);
-                state.evict_to_cap();
+                if state.when_full == WhenFull::Drop {
+                    state.evict_to_cap();
+                }
                 PushOutcome::Enqueued
             }
             PtyEvent::Exited(info) => {
@@ -201,6 +227,7 @@ impl Consumer {
         let mut state = self.shared.state.lock().expect("output queue poisoned");
         loop {
             if let Some(event) = state.take() {
+                self.shared.room.notify_all();
                 return Some(event);
             }
             if state.producer_gone {
@@ -223,6 +250,7 @@ impl Consumer {
         let mut state = self.shared.state.lock().expect("output queue poisoned");
         loop {
             if let Some(event) = state.take() {
+                self.shared.room.notify_all();
                 return Some(event);
             }
             if state.producer_gone {
@@ -247,6 +275,10 @@ impl Drop for Consumer {
         // closed session from holding megabytes until the producer notices.
         state.chunks.clear();
         state.queued = 0;
+        drop(state);
+        // A push waiting for room has none coming: it learns the consumer is
+        // gone.
+        self.shared.room.notify_all();
     }
 }
 
@@ -301,7 +333,7 @@ mod tests {
     use super::*;
 
     fn queue(cap: usize) -> (Producer, Consumer) {
-        OutputQueue::new(cap).split()
+        OutputQueue::new(cap, WhenFull::Drop).split()
     }
 
     fn drain_output(consumer: &Consumer) -> Vec<Vec<u8>> {
@@ -403,6 +435,55 @@ mod tests {
         );
         assert!(matches!(consumer.recv(), Some(PtyEvent::Exited(_))));
         assert_eq!(consumer.recv(), None, "nothing follows the exit");
+    }
+
+    /// A Pane session's queue: at the cap the push waits until the consumer
+    /// takes something, then goes on — no marker, nothing lost, in order.
+    #[test]
+    fn a_waiting_queue_holds_the_push_at_the_cap_and_loses_nothing() {
+        let (producer, consumer) = OutputQueue::new(COALESCE_MAX_BYTES, WhenFull::Wait).split();
+        let full = vec![b'a'; COALESCE_MAX_BYTES];
+        assert_eq!(
+            producer.push(PtyEvent::Output(full.clone())),
+            PushOutcome::Enqueued
+        );
+        let (pushed, waited) = std::sync::mpsc::channel();
+        let pushing = std::thread::spawn(move || {
+            let outcome = producer.push(PtyEvent::Output(b"b".to_vec()));
+            pushed.send(outcome).unwrap();
+        });
+        assert!(
+            waited.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a push at the cap waits"
+        );
+        assert_eq!(consumer.recv(), Some(PtyEvent::Output(full)));
+        assert_eq!(
+            waited.recv_timeout(Duration::from_secs(5)),
+            Ok(PushOutcome::Enqueued),
+            "a take makes room"
+        );
+        pushing.join().unwrap();
+        assert_eq!(consumer.recv(), Some(PtyEvent::Output(b"b".to_vec())));
+        assert_eq!(consumer.recv(), None, "no marker, nothing more");
+    }
+
+    /// A push waiting for room is freed when the consumer goes, and told so.
+    #[test]
+    fn a_consumer_gone_frees_a_waiting_push() {
+        let (producer, consumer) = OutputQueue::new(COALESCE_MAX_BYTES, WhenFull::Wait).split();
+        producer.push(PtyEvent::Output(vec![b'a'; COALESCE_MAX_BYTES]));
+        let (pushed, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            pushed
+                .send(producer.push(PtyEvent::Output(b"b".to_vec())))
+                .unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        drop(consumer);
+        assert_eq!(
+            waited.recv_timeout(Duration::from_secs(5)),
+            Ok(PushOutcome::ConsumerGone)
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::terminal_core::TerminalCore;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{AttemptId, PermitId};
@@ -15,9 +16,12 @@ use keepdeck_lifecycle::domain::machine::{Event as LifecycleEvent, LaunchOwner};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequester;
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_pty_sessions::domain::mode::Writer;
+use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec, Stopped};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Whose session a row is, as the lifecycle machine needs to hear it.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,7 +113,8 @@ pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester) {
 
 /// The spawn door: the lifecycle's admission first, then the PTY feature's
 /// door with the attempt it admitted. A launch that did not start is told to
-/// the lifecycle. Output goes to `on_event` until the session ends.
+/// the lifecycle. Until the session ends, a Bytes session's output goes to
+/// `on_event`, a Pane session's to its screen in `screens`.
 pub async fn open(
     sessions: &SessionMachine,
     lifecycle: &LifecycleRequester,
@@ -117,6 +122,7 @@ pub async fn open(
     owner: LaunchOwner,
     spec: SpawnSpec,
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
+    screens: Arc<dyn Screens>,
 ) -> Result<SessionId, OpenError> {
     let dir = match owner {
         LaunchOwner::Remote { .. } => None,
@@ -149,6 +155,7 @@ pub async fn open(
             pane,
             spec,
             on_event,
+            screens,
         )
         .await
     {
@@ -160,10 +167,13 @@ pub async fn open(
     }
 }
 
+/// The spawn door for the page. A Pane session's screen is the app's
+/// terminal engine's.
 #[tauri::command]
 pub async fn pty_open(
     sessions: tauri::State<'_, SessionMachine>,
     lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
+    core: tauri::State<'_, TerminalCore>,
     spec: SpawnSpec,
     permit: PermitId,
     owner: LaunchOwner,
@@ -176,6 +186,7 @@ pub async fn pty_open(
         owner,
         spec,
         move |event| on_event.send(event).is_ok(),
+        Arc::new(core.inner().clone()),
     )
     .await
     .map_err(|e| e.to_string())
@@ -187,7 +198,9 @@ pub fn pty_write(
     id: SessionId,
     data: Vec<u8>,
 ) -> Result<(), String> {
-    sessions.write(id, &data).map_err(|e| e.to_string())
+    sessions
+        .write(id, &data, Writer::Page)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -197,7 +210,9 @@ pub fn pty_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    sessions.resize(id, cols, rows).map_err(|e| e.to_string())
+    sessions
+        .resize(id, cols, rows, Writer::Page)
+        .map_err(|e| e.to_string())
 }
 
 /// Stop this exact session; answers once it is over.

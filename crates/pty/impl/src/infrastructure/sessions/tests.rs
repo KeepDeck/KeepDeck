@@ -1,16 +1,227 @@
 //! The sessions machine's doors with real processes: the spawn door's
-//! sessions and the secrets they hold, who a caller speaks for and the waits
-//! for an early one, and the spawn line.
+//! sessions, where each mode's output goes and the secrets they hold, who a
+//! caller speaks for and the waits for an early one, and the spawn line.
 
 use super::*;
+use crate::domain::screens::NoScreen;
 use crate::domain::sessions::Event as SessionsEvent;
 use crate::domain::wire::SpawnSecrets;
 use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
 use base64::Engine as _;
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Whose session a row is, in these tests: the pane it was opened for.
 type Tag = &'static str;
+
+/// What reached a screen, in order.
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    Opened(SessionId, u16, u16),
+    Output(Vec<u8>),
+    Exited(SessionId),
+}
+
+/// A screen for every Pane session, keeping what reaches it.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Seen>>);
+
+impl Screens for Recorder {
+    fn open(&self, session: SessionId, cols: u16, rows: u16) -> Result<(), NoScreen> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(Seen::Opened(session, cols, rows));
+        Ok(())
+    }
+    fn output(&self, _session: SessionId, bytes: Vec<u8>) {
+        self.0.lock().unwrap().push(Seen::Output(bytes));
+    }
+    fn exited(&self, session: SessionId) {
+        self.0.lock().unwrap().push(Seen::Exited(session));
+    }
+}
+
+/// No screen for anyone; it notes the pid of the process it was asked for.
+struct Refusing {
+    sessions: SessionMachine<Tag>,
+    pid: Mutex<Option<u32>>,
+}
+
+impl Screens for Refusing {
+    fn open(&self, session: SessionId, _cols: u16, _rows: u16) -> Result<(), NoScreen> {
+        *self.pid.lock().unwrap() = self.sessions.table.get(session).and_then(|s| s.pid());
+        Err(NoScreen)
+    }
+    fn output(&self, _session: SessionId, _bytes: Vec<u8>) {
+        unreachable!("a refused session has no output to give")
+    }
+    fn exited(&self, _session: SessionId) {
+        unreachable!("a refused session has no end to tell")
+    }
+}
+
+/// `/bin/sh -c script` at 100×30 in `mode`.
+fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
+    SpawnSpec {
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), script.into()],
+        env: Vec::new(),
+        env_defaults: Vec::new(),
+        cwd: None,
+        cols: 100,
+        rows: 30,
+        secrets: SpawnSecrets::default(),
+        mode,
+    }
+}
+
+/// A page that hears every event, decoded.
+fn page() -> (
+    impl FnMut(SessionEvent) -> bool + Send + 'static,
+    Receiver<SessionEvent>,
+) {
+    let (tell, heard) = channel();
+    (move |event| tell.send(event).is_ok(), heard)
+}
+
+/// What the page heard until the session's exit, the exit last.
+fn until_exit(heard: &Receiver<SessionEvent>) -> Vec<SessionEvent> {
+    let mut events = Vec::new();
+    loop {
+        let event = heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the exit");
+        let exit = matches!(event, SessionEvent::Exit { .. });
+        events.push(event);
+        if exit {
+            return events;
+        }
+    }
+}
+
+/// A Pane session's screen opens at the spec's size before any output, sees
+/// all of it in order and then the end; the page hears only the exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_sessions_output_goes_to_its_screen_and_the_page_hears_only_the_exit() {
+    let sessions = SessionMachine::<Tag>::start();
+    let screen = Arc::new(Recorder::default());
+    let (page, heard) = page();
+    let pane = spec("echo one; echo two; exit 3", SessionMode::Pane);
+    let opened = sessions
+        .open(AttemptId(1), "pane", None, pane, page, screen.clone())
+        .await;
+    let id = opened.expect("started");
+
+    let events = until_exit(&heard);
+    assert_eq!(
+        events,
+        [SessionEvent::Exit {
+            success: false,
+            code: Some(3)
+        }]
+    );
+    let seen = std::mem::take(&mut *screen.0.lock().unwrap());
+    assert_eq!(
+        seen.first(),
+        Some(&Seen::Opened(id, 100, 30)),
+        "opened first: {seen:?}"
+    );
+    assert_eq!(
+        seen.last(),
+        Some(&Seen::Exited(id)),
+        "the end last: {seen:?}"
+    );
+    let output: Vec<u8> = seen[1..seen.len() - 1]
+        .iter()
+        .flat_map(|seen| match seen {
+            Seen::Output(bytes) => bytes.clone(),
+            other => panic!("only output between: {other:?}"),
+        })
+        .collect();
+    assert_eq!(output, b"one\r\ntwo\r\n");
+}
+
+/// A Pane session with no screen to open is not started: its process is
+/// stopped and reaped, and the machine never hears of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_session_with_no_screen_is_not_started_and_its_process_is_gone() {
+    let sessions = SessionMachine::<Tag>::start();
+    let refusing = Arc::new(Refusing {
+        sessions: sessions.clone(),
+        pid: Mutex::new(None),
+    });
+    let (page, heard) = page();
+    let pane = spec("echo never; sleep 30", SessionMode::Pane);
+    let opened = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            Some(PaneId(1)),
+            pane,
+            page,
+            refusing.clone(),
+        )
+        .await;
+
+    assert_eq!(opened, Err(NotStarted::NoScreen));
+    let pid = refusing
+        .pid
+        .lock()
+        .unwrap()
+        .expect("the process the screen was asked for");
+    // SAFETY: signal 0 only asks whether the process this test started exists.
+    let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+    assert!(!alive, "the process is gone");
+    assert!(
+        sessions.machine.state().borrow().value.rows.is_empty(),
+        "nothing registered"
+    );
+    assert!(
+        sessions.table.locate(pid) == CallerPlace::Outside,
+        "nothing in the table"
+    );
+    assert!(
+        heard.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the page hears nothing"
+    );
+}
+
+/// A Bytes session's output goes to the page, then its exit; no screen is
+/// asked for anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bytes_sessions_output_goes_to_the_page_then_its_exit() {
+    let sessions = SessionMachine::<Tag>::start();
+    let screen = Arc::new(Recorder::default());
+    let (page, heard) = page();
+    let bytes = spec("echo one; exit 0", SessionMode::Bytes);
+    sessions
+        .open(AttemptId(1), "pane", None, bytes, page, screen.clone())
+        .await
+        .expect("started");
+
+    let events = until_exit(&heard);
+    let (exit, output) = events.split_last().expect("events");
+    assert_eq!(
+        exit,
+        &SessionEvent::Exit {
+            success: true,
+            code: Some(0)
+        }
+    );
+    let output: Vec<u8> = output
+        .iter()
+        .flat_map(|event| match event {
+            SessionEvent::Output { data } => base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap(),
+            SessionEvent::Exit { .. } => unreachable!("the exit is last"),
+        })
+        .collect();
+    assert_eq!(output, b"one\r\n");
+    assert!(screen.0.lock().unwrap().is_empty(), "no screen is asked");
+}
 
 /// Pane `pane`'s process running `script`, opened through the spawn door as
 /// an attempt of its own with `secrets`; and the pid of each `NAME=<pid>` in
@@ -41,9 +252,17 @@ async fn open_printing(
         cols: 80,
         rows: 24,
         secrets,
+        mode: SessionMode::Bytes,
     };
     let session = sessions
-        .open(AttemptId(pane), "pane", Some(PaneId(pane)), spec, on_event)
+        .open(
+            AttemptId(pane),
+            "pane",
+            Some(PaneId(pane)),
+            spec,
+            on_event,
+            Arc::new(Recorder::default()),
+        )
         .await
         .expect("started");
     let mut seen = String::new();
@@ -271,6 +490,7 @@ async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_register
             id: id.0,
             tag: "pane-1",
             secrets: mcp_only(),
+            mode: SessionMode::Bytes,
         });
     });
 
@@ -331,6 +551,7 @@ async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is(
             id: id.0,
             tag: "pane-1",
             secrets: mcp_only(),
+            mode: SessionMode::Bytes,
         });
     });
     spawning.await.unwrap();
@@ -363,6 +584,7 @@ async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
             id: id.0,
             tag: "pane-1",
             secrets: mcp_only(),
+            mode: SessionMode::Bytes,
         });
     });
 

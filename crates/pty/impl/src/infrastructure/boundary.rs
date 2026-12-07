@@ -27,6 +27,8 @@ pub enum NotStarted {
     AlreadyStarted,
     /// The start itself failed.
     Failed(String),
+    /// A Pane session had no screen to open: its process was stopped.
+    NoScreen,
 }
 
 #[derive(Default)]

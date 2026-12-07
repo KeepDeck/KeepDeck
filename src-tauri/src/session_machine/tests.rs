@@ -7,6 +7,8 @@ use super::{link, OpenError, SessionMachine, Stopped};
 use crate::lifecycle::{AppDoors, Lifecycle};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
+use crate::terminal_core::TerminalCore;
+use keepdeck_pty_sessions::domain::mode::{SessionMode, Writer};
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_lifecycle::domain::dir::Dir;
@@ -73,6 +75,11 @@ struct Rig {
     _work: tempfile::TempDir,
 }
 
+/// The app's terminal engine, as the spawn door is handed it.
+fn core() -> Arc<TerminalCore> {
+    Arc::new(TerminalCore::default())
+}
+
 async fn rig() -> Rig {
     let journal = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
@@ -109,12 +116,13 @@ impl Rig {
             cols: 80,
             rows: 24,
             secrets: SpawnSecrets::default(),
+            mode: SessionMode::Bytes,
         }
     }
 
     async fn open(&self, permit: PermitId, pane: u64, script: &str) -> Result<SessionId, OpenError> {
         let (owner, spec) = (LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script));
-        super::open(&self.sessions, &self.lifecycle(), permit, owner, spec, |_| true).await
+        super::open(&self.sessions, &self.lifecycle(), permit, owner, spec, |_| true, core()).await
     }
 
     /// Open a session and wait until it has printed `READY` — the point past
@@ -131,8 +139,8 @@ impl Rig {
         };
         let owner = LaunchOwner::Pane { pane: PaneId(pane) };
         let (lifecycle, spec) = (self.lifecycle(), self.spec(script));
-        let opened = super::open(&self.sessions, &lifecycle, permit, owner, spec, on_event).await;
-        let session = opened.expect("started");
+        let opened = super::open(&self.sessions, &lifecycle, permit, owner, spec, on_event, core());
+        let session = opened.await.expect("started");
         let mut seen = String::new();
         while !seen.contains("READY") {
             seen.push_str(&heard.recv_timeout(Duration::from_secs(5)).expect("READY"));
@@ -184,7 +192,7 @@ async fn a_launch_with_its_permit_runs_and_its_stop_answers_once_it_is_over() {
     rig.seen(session, false).await;
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
     rig.seen(session, true).await;
-    assert!(rig.sessions.write(session, b"x").is_err(), "no input after the end");
+    assert!(rig.sessions.write(session, b"x", Writer::Page).is_err(), "no input after the end");
 }
 
 #[cfg(unix)]

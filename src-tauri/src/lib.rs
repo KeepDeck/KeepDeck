@@ -55,6 +55,7 @@ mod lifecycle;
 mod session_machine;
 mod single;
 mod state;
+mod terminal_core;
 mod jsonl_log;
 mod price_catalogue;
 mod usage_ledger;
@@ -251,6 +252,7 @@ fn compose<R: tauri::Runtime>(
         .manage(mcp::server::McpServer::default())
         .manage(mcp::bridge::McpBridge::default())
         .manage(mcp::library::McpLibraryLock::default())
+        .manage(terminal_core::TerminalCore::default())
         .setup(move |app| {
             shell(app)?;
             let gate_app = app.handle().clone();

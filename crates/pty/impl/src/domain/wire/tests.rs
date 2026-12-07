@@ -44,6 +44,7 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         cols: 1,
         rows: 1,
         secrets: SpawnSecrets::default(),
+        mode: SessionMode::default(),
     });
     assert!(wrong.env_defaults.is_empty());
 }
@@ -64,6 +65,19 @@ fn a_spawn_spec_without_secrets_or_with_one_still_reads() {
     .expect("a spec with one secret reads");
     assert!(one.secrets.mcp.is_none());
     assert_eq!(one.secrets.bridge.as_deref(), Some("s-bridge"));
+}
+
+/// The exact spec the page sent before the mode existed reads as Bytes, as
+/// every session was; one naming the Pane mode reads as it.
+#[test]
+fn a_spawn_spec_without_a_mode_reads_as_bytes_and_a_pane_one_as_pane() {
+    let before = r#"{"command": null, "args": [], "env": [], "envDefaults": [],
+        "cwd": null, "cols": 80, "rows": 24, "secrets": {}}"#;
+    let spec: SpawnSpec = serde_json::from_str(before).expect("the page's spec reads");
+    assert_eq!(spec.mode, SessionMode::Bytes);
+    let pane = r#"{"command": null, "cwd": null, "cols": 80, "rows": 24, "mode": "pane"}"#;
+    let spec: SpawnSpec = serde_json::from_str(pane).expect("a Pane spec reads");
+    assert_eq!(spec.mode, SessionMode::Pane);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! `judge_caller`.
 
 use super::*;
+use crate::domain::mode::{SessionMode, Writer};
 use keepdeck_fsm::Work;
 
 fn step(
@@ -19,6 +20,7 @@ fn registered() -> Sessions<&'static str> {
             id: 1,
             tag: "pane-1",
             secrets: pair("p-mcp", "p-bridge"),
+            mode: SessionMode::Bytes,
         },
     )
     .0
@@ -115,6 +117,7 @@ fn over_never_comes_back_and_a_stop_again_is_safe() {
             id: 1,
             tag: "pane-1",
             secrets: PaneSecrets::default(),
+            mode: SessionMode::Bytes,
         },
     ] {
         assert_eq!(step(&over, event).0, over);
@@ -140,6 +143,7 @@ fn a_stop_by_id_never_touches_another_session() {
             id: 2,
             tag: "pane-1",
             secrets: PaneSecrets::default(),
+            mode: SessionMode::Bytes,
         },
     )
     .0;
@@ -166,6 +170,7 @@ fn two_panes() -> Sessions<&'static str> {
             id: 2,
             tag: "pane-2",
             secrets: pair("q-mcp", "q-bridge"),
+            mode: SessionMode::Bytes,
         },
     )
     .0
@@ -474,4 +479,34 @@ fn a_secret_never_shows_in_a_debug_print() {
         assert!(!printed.contains(value), "{printed}");
     }
     assert_eq!(secret("p-mcp").expose(), "p-mcp");
+}
+
+/// A session is driven by its one writer only, and by none once it is not
+/// live: the page for Bytes, the terminal engine for Pane.
+#[test]
+fn a_live_session_takes_its_one_writer_only() {
+    let opened = |id, mode| Event::Registered {
+        id,
+        tag: "pane-1",
+        secrets: PaneSecrets::default(),
+        mode,
+    };
+    let (bytes, _) = step(&Sessions::default(), opened(1, SessionMode::Bytes));
+    let (both, _) = step(&bytes, opened(2, SessionMode::Pane));
+    let accepts =
+        |sessions: &Sessions<&'static str>, id, writer| sessions.rows[&id].accepts(writer);
+    assert!(accepts(&both, 1, Writer::Page));
+    assert!(!accepts(&both, 1, Writer::Core));
+    assert!(accepts(&both, 2, Writer::Core));
+    assert!(!accepts(&both, 2, Writer::Page));
+    let (stopping, _) = step(&both, Event::Stop { id: 1 });
+    let (stopping, _) = step(&stopping, Event::Stop { id: 2 });
+    assert!(
+        !accepts(&stopping, 1, Writer::Page),
+        "a Bytes session not live"
+    );
+    assert!(
+        !accepts(&stopping, 2, Writer::Core),
+        "a Pane session not live"
+    );
 }

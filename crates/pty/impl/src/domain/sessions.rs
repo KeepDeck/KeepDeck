@@ -11,6 +11,7 @@
 //! `tag` is whatever the app needs to say whose session it is — this feature
 //! never reads it.
 
+use super::mode::{SessionMode, Writer};
 use keepdeck_fsm::{stay, to, Next, Owed};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -58,6 +59,8 @@ pub struct Row<T> {
     /// The secrets its process tree was given: whoever names one a door
     /// counts, from this terminal, speaks for its pane ([`judge_caller`]).
     pub secrets: PaneSecrets,
+    /// Chosen at its start, for its life.
+    pub mode: SessionMode,
 }
 
 /// A pane's two secrets, one per door it was handed out for. The MCP door
@@ -100,6 +103,19 @@ impl<T> Row<T> {
     pub fn live(&self) -> bool {
         self.phase == Phase::Live
     }
+
+    /// Whether `writer` may write to this session or resize it: only while it
+    /// is live, and only its one writer — the page's doors for a Bytes
+    /// session, the terminal engine's ordered write for a Pane one. A second
+    /// writer would interleave a Pane session's answers to its program with
+    /// input written around them.
+    pub fn accepts(&self, writer: Writer) -> bool {
+        let one = match self.mode {
+            SessionMode::Pane => Writer::Core,
+            SessionMode::Bytes => Writer::Page,
+        };
+        self.live() && writer == one
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +138,7 @@ pub enum Event<T> {
         id: Id,
         tag: T,
         secrets: PaneSecrets,
+        mode: SessionMode,
     },
     /// Its process exited.
     Exited {
@@ -163,7 +180,12 @@ fn with<T: Clone>(sessions: &Sessions<T>, id: Id, phase: Phase) -> Next<Sessions
 
 pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Sessions<T>, Effect> {
     match event {
-        Event::Registered { id, tag, secrets } => {
+        Event::Registered {
+            id,
+            tag,
+            secrets,
+            mode,
+        } => {
             if sessions.rows.contains_key(&id) {
                 return stay();
             }
@@ -174,6 +196,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                     tag,
                     phase: Phase::Live,
                     secrets,
+                    mode,
                 },
             );
             to(next)

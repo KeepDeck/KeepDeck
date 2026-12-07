@@ -3,6 +3,7 @@
 
 use super::output::{Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
 use super::reader;
+use crate::domain::mode::WhenFull;
 use crate::domain::sessions::STOP_GRACE;
 use keepdeck_pty::{PtySession, PtySpec, TermSize};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ pub(super) fn sleeper(script: &str) -> (PtySession, Consumer) {
         size: TermSize::default(),
     })
     .expect("spawn sh");
-    let (producer, consumer) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
+    let (producer, consumer) = OutputQueue::new(OUTPUT_CAP_BYTES, WhenFull::Drop).split();
     reader::start(output, producer, STOP_GRACE);
     (session, consumer)
 }

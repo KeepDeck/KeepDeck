@@ -5,9 +5,19 @@ its output read and handed on, its input written, its stop. The
 pseudo-terminal itself and the process in it are the `keepdeck-pty` utility's;
 what is done with them is this crate's.
 
+A session has a mode, chosen at its start. A **Pane** session's output goes to
+a screen of the app's terminal engine, every byte: when the screen is behind,
+the program waits. A **Bytes** session's output goes to the page as raw bytes,
+and its program never waits on the page: past the cap, the oldest output goes
+and the gap is announced in the stream.
+
 - `domain::sessions` — the sessions machine: every session of a launch is a
   row, and stopping one is its stop rule (TERM, the grace, KILL, the bound).
   Beside it, the rule of who speaks for a pane (`judge_caller`).
+- `domain::mode` — the mode, what a full queue does in it, and who drives a
+  session's PTY (`Row::accepts` in the machine holds it).
+- `domain::screens` — the port to the screens a Pane session's output goes
+  to; the app implements it.
 - `domain::wire` — what the doors take from the page and give it back: the
   spawn request, a session's events, the end of a stop; which program a
   request runs, and which of its secrets a session holds.
@@ -18,8 +28,9 @@ what is done with them is this crate's.
 - `infrastructure::boundary` — the start boundary every launch crosses.
 - `infrastructure::reader` — one thread per session reads its PTY to the end
   and pushes what it reads onto the session's queue, the exit last.
-- `infrastructure::output` — that queue.
-- `infrastructure::delivery` — a session's output to the page.
+- `infrastructure::output` — that queue, dropping or waiting at its cap.
+- `infrastructure::delivery` — a session's output onward: a Bytes session's
+  to the page, a Pane session's to its screen.
 - `infrastructure::standing` — where a process stands to a terminal, as the
   kernel tells it.
 

@@ -1,14 +1,17 @@
 //! The sessions machine, running: its handler, the session table that owns
-//! the processes, the spawn door with the start boundary, and the doors that
-//! stop a session, write to it, resize it and ask who a caller speaks for.
+//! the processes, the spawn door with the start boundary and the route of a
+//! session's output for its mode, and the doors that stop a session, write to
+//! it, resize it and ask who a caller speaks for.
 //! Its rules are [`crate::domain::sessions`]; a row's tag is the word of
 //! whoever builds the machine for whose session it is.
 
 use super::boundary::{Boundary, NotStarted};
-use super::delivery::{deliver, DeliveryEnd};
+use super::delivery::{deliver, forward, DeliveryEnd};
 use super::output::{OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
 use super::reader;
 use super::table::Table;
+use crate::domain::mode::{when_full, SessionMode, Writer};
+use crate::domain::screens::Screens;
 use crate::domain::sessions::{
     self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets,
     Secret, Sessions, CALLER_WAIT, STOP_GRACE,
@@ -17,6 +20,7 @@ use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
 use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -113,23 +117,39 @@ where
         }
     }
 
-    /// Input goes only to a live session.
-    pub fn write(&self, session: SessionId, bytes: &[u8]) -> std::io::Result<()> {
-        let live = self
+    /// Input from `writer`, for a session it may drive.
+    pub fn write(&self, session: SessionId, bytes: &[u8], writer: Writer) -> io::Result<()> {
+        self.driven(session, writer)?.write(bytes)
+    }
+
+    /// A new size from `writer`, for a session it may drive.
+    pub fn resize(
+        &self,
+        session: SessionId,
+        cols: u16,
+        rows: u16,
+        writer: Writer,
+    ) -> io::Result<()> {
+        self.driven(session, writer)?.resize(cols, rows)
+    }
+
+    /// The process `writer` may drive in `session`: a live one, and only by
+    /// its one writer ([`sessions::Row::accepts`]).
+    fn driven(&self, session: SessionId, writer: Writer) -> io::Result<Arc<PtySession>> {
+        let accepts = self
             .machine
             .state()
             .borrow()
             .value
             .rows
             .get(&session.0)
-            .is_some_and(|row| row.live());
-        match self.table.get(session).filter(|_| live) {
-            Some(handle) => handle.write(bytes),
-            None => Err(std::io::Error::other(format!(
-                "session {} is not live",
+            .is_some_and(|row| row.accepts(writer));
+        self.table.get(session).filter(|_| accepts).ok_or_else(|| {
+            io::Error::other(format!(
+                "session {} takes nothing from {writer:?}",
                 session.0
-            ))),
-        }
+            ))
+        })
     }
 
     /// The pane a caller at `door` speaks for: the one whose live terminal
@@ -179,17 +199,13 @@ where
         sessions::after_caller_wait(verdict)
     }
 
-    pub fn resize(&self, session: SessionId, cols: u16, rows: u16) -> std::io::Result<()> {
-        match self.table.get(session) {
-            Some(handle) => handle.resize(cols, rows),
-            None => Err(std::io::Error::other(format!("no session {}", session.0))),
-        }
-    }
-
     /// The spawn door, for an attempt already admitted: the start boundary,
-    /// held across the OS spawn and the handle's transfer to the table, then
-    /// the report to this machine, under `tag`, as the terminal of `pane`
-    /// when it is one. Output goes to `page` until the session ends.
+    /// held across the OS spawn and the handle's transfer to the table; for a
+    /// Pane session its screen, opened at the spec's size before any output;
+    /// then the report to this machine, under `tag`, as the terminal of
+    /// `pane` when it is one. Until the session ends, a Bytes session's
+    /// output goes to `page`; a Pane session's to its screen, and the page
+    /// hears only its exit.
     pub async fn open(
         &self,
         attempt: AttemptId,
@@ -197,6 +213,7 @@ where
         pane: Option<PaneId>,
         spec: SpawnSpec,
         mut page: impl FnMut(SessionEvent) -> bool + Send + 'static,
+        screens: Arc<dyn Screens>,
     ) -> Result<SessionId, NotStarted> {
         let command = resolve_command(spec.command, std::env::var("SHELL").ok());
         let secrets = spec.secrets.held();
@@ -210,6 +227,7 @@ where
                 &secrets
             )
         );
+        let (mode, cols, rows) = (spec.mode, spec.cols, spec.rows);
         let pty = PtySpec {
             command,
             args: spec.args,
@@ -222,6 +240,7 @@ where
             },
         };
         let this = self.clone();
+        let screen = screens.clone();
         let crossed = supervised(move || {
             let mut read: Option<PtyOutput> = None;
             let crossed = this.boundary.cross(attempt, || {
@@ -248,36 +267,68 @@ where
                 read = Some(output);
                 Ok(id)
             });
-            Ok((crossed, read))
+            Ok(match (crossed, read) {
+                (Ok(id), Some(output)) => this.screen(mode, id, cols, rows, output, &*screen),
+                (Err(why), _) => Err(why),
+                (Ok(_), None) => Err(NotStarted::Failed("the spawn did not finish".into())),
+            })
         })
         .await;
         let (id, output) = match crossed {
-            Ok((Ok(id), Some(output))) => (id, output),
-            Ok((Err(why), _)) => return Err(why),
-            Ok((Ok(_), None)) | Err(_) => {
-                return Err(NotStarted::Failed("the spawn did not finish".into()))
-            }
+            Ok(opened) => opened?,
+            Err(_) => return Err(NotStarted::Failed("the spawn did not finish".into())),
         };
         self.machine.send(Event::Registered {
             id: id.0,
             tag,
             secrets,
+            mode,
         });
-        let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
+        let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES, when_full(mode)).split();
         reader::start(output, producer, STOP_GRACE);
         let this = self.clone();
         std::thread::spawn(move || {
-            let name = format!("session {}", id.0);
-            if deliver(&events, &name, &mut page) == DeliveryEnd::ChannelGone {
-                // Nobody listens: the session is stopped by its one rule,
-                // and its exit is still awaited here.
-                this.stop(id);
-                while !matches!(events.recv(), Some(PtyEvent::Exited(_)) | None) {}
+            match mode {
+                SessionMode::Bytes => {
+                    let name = format!("session {}", id.0);
+                    if deliver(&events, &name, &mut page) == DeliveryEnd::ChannelGone {
+                        // Nobody listens: the session is stopped by its one
+                        // rule, and its exit is still awaited here.
+                        this.stop(id);
+                        while !matches!(events.recv(), Some(PtyEvent::Exited(_)) | None) {}
+                    }
+                }
+                SessionMode::Pane => forward(&events, id, &*screens, page),
             }
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0 });
         });
         Ok(id)
+    }
+}
+
+impl<T> SessionMachine<T> {
+    /// A Pane session's screen, opened at its first size before any of its
+    /// output. Refused, the door stops what it started, reaps it and lets it
+    /// go: nothing is registered. A Bytes session has none.
+    fn screen(
+        &self,
+        mode: SessionMode,
+        id: SessionId,
+        cols: u16,
+        rows: u16,
+        output: PtyOutput,
+        screens: &dyn Screens,
+    ) -> Result<(SessionId, PtyOutput), NotStarted> {
+        if mode == SessionMode::Pane && screens.open(id, cols, rows).is_err() {
+            if let Some(session) = self.table.get(id) {
+                session.force_stop();
+            }
+            self.table.remove(id);
+            output.abandon(STOP_GRACE);
+            return Err(NotStarted::NoScreen);
+        }
+        Ok((id, output))
     }
 }
 

@@ -1,7 +1,9 @@
-//! A Bytes session's delivery to the page: one thread per session forwards
-//! what its queue hands over to the session's channel, as base64 messages
-//! small enough to go straight to the page, held a moment so a burst of reads
-//! crosses as one message, and the exit after everything before it.
+//! A session's delivery, one thread per session. A Bytes session's goes to
+//! the page: what its queue hands over crosses to the session's channel as
+//! base64 messages small enough to go straight to the page, held a moment so
+//! a burst of reads crosses as one message, and the exit after everything
+//! before it. A Pane session's goes to its screen, and the page hears only
+//! its exit.
 
 use std::time::{Duration, Instant};
 
@@ -10,7 +12,9 @@ use base64::Engine as _;
 use keepdeck_pty::ExitInfo;
 
 use super::output::{parse_drop_marker, Consumer, PtyEvent};
+use crate::domain::screens::Screens;
 use crate::domain::wire::SessionEvent;
+use keepdeck_lifecycle_api::SessionId;
 
 /// Largest slice of terminal output one channel message carries.
 ///
@@ -106,6 +110,33 @@ pub fn deliver(
                 if !send_held(&mut held, &mut send) {
                     return DeliveryEnd::ChannelGone;
                 }
+            }
+        }
+    }
+}
+
+/// Forward a Pane session's events until it ends: its output to its screen,
+/// in order — the screen may make this wait, and the program with it — then
+/// the end to the screen, after all of it, and the exit to the page.
+pub fn forward(
+    events: &Consumer,
+    session: SessionId,
+    screens: &dyn Screens,
+    mut page: impl FnMut(SessionEvent) -> bool,
+) {
+    loop {
+        match events.recv() {
+            Some(PtyEvent::Output(bytes)) => screens.output(session, bytes),
+            Some(PtyEvent::Exited(info)) => {
+                screens.exited(session);
+                page(exit(info));
+                return;
+            }
+            // The reader went without an exit: the screen still hears the
+            // end, and the page has no exit to hear.
+            None => {
+                screens.exited(session);
+                return;
             }
         }
     }

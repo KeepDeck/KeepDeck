@@ -1,6 +1,7 @@
 //! The delivery on real queues: what crosses, in what pieces, in what order.
 
 use super::*;
+use crate::domain::mode::WhenFull;
 use crate::infrastructure::output::OutputQueue;
 
 fn decoded(events: &[SessionEvent]) -> Vec<u8> {
@@ -41,7 +42,7 @@ fn output_crosses_as_base64() {
 }
 
 fn queue_of(events: Vec<PtyEvent>) -> Consumer {
-    let (producer, consumer) = OutputQueue::new(1 << 20).split();
+    let (producer, consumer) = OutputQueue::new(1 << 20, WhenFull::Drop).split();
     for event in events {
         producer.push(event);
     }
@@ -106,7 +107,7 @@ fn a_gone_channel_ends_delivery() {
 
 #[test]
 fn output_apart_by_more_than_the_window_goes_as_separate_messages() {
-    let (producer, consumer) = OutputQueue::new(1 << 20).split();
+    let (producer, consumer) = OutputQueue::new(1 << 20, WhenFull::Drop).split();
     let writer = std::thread::spawn(move || {
         producer.push(PtyEvent::Output(b"first".to_vec()));
         std::thread::sleep(OUTPUT_COALESCE * 12);
