@@ -62,11 +62,12 @@ mod checks {
     use keepdeck_terminal::infrastructure::paint::Painter;
     use objc2::rc::{Retained, Weak};
     use objc2::{MainThreadMarker, Message};
-    use objc2_app_kit::{NSView, NSWindow};
+    use objc2_app_kit::{NSView, NSWindow, NSWindowDidChangeBackingPropertiesNotification};
     use objc2_core_foundation::{
         kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
         CGPoint, CGRect, CGSize,
     };
+    use objc2_foundation::NSNotificationCenter;
     use objc2_quartz_core::{CALayer, CAMetalLayer};
 
     use super::frames::{screen, BACKGROUND, TEXT};
@@ -106,14 +107,26 @@ mod checks {
             .expect("a content view")
             .addSubview(&webview);
         let (sink, facts) = mpsc::channel();
-        let display = Display::attach(mtm, &webview, TEXT, move |fact| {
-            let _ = sink.send((Instant::now(), fact));
+        // What the display says of its window, apart from how it places and
+        // draws.
+        let (window_sink, window_facts) = mpsc::channel();
+        let display = Display::attach(mtm, &webview, TEXT, move |fact| match fact {
+            Fact::Scale(_) | Fact::CellMetrics(_) => {
+                let _ = window_sink.send(fact);
+            }
+            fact => {
+                let _ = sink.send((Instant::now(), fact));
+            }
         })
         .expect("a display");
         let port = display.port();
         window.orderFrontRegardless();
 
         the_page_without_the_key_stays_opaque_and_nothing_aborts(&facts);
+        the_display_reports_its_scale_and_cell_at_attach_and_again_only_on_a_new_scale(
+            &window_facts,
+            &window,
+        );
         the_host_is_directly_below_the_webview(&webview);
         a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&*port, &webview, &facts);
         a_pane_appears_when_it_has_both_a_place_and_a_frame(&*port, &webview);
@@ -156,6 +169,43 @@ mod checks {
             "{first:?}"
         );
         println!("the page without the key stays opaque and nothing aborts: ok");
+    }
+
+    /// The window's scale and the cell a pane measures at it, at attach; a
+    /// change of the window's backing that leaves its scale (a new colour
+    /// space) reports nothing.
+    fn the_display_reports_its_scale_and_cell_at_attach_and_again_only_on_a_new_scale(
+        window_facts: &Receiver<Fact>,
+        window: &NSWindow,
+    ) {
+        let scale = window.backingScaleFactor();
+        let cell = Painter::new(sf_mono(), |_| {})
+            .expect("a painter of SF Mono")
+            .cell_metrics(TEXT, scale as f32);
+        let reported: Vec<Fact> = window_facts.try_iter().collect();
+        assert!(
+            matches!(
+                reported[..],
+                [Fact::Scale(at), Fact::CellMetrics(measured)] if at == scale && measured == cell
+            ),
+            "{reported:?}"
+        );
+
+        // SAFETY: AppKit's constant, set before any code runs; posted in this
+        // process only, with the window it names as its object, as AppKit
+        // posts it.
+        unsafe {
+            NSNotificationCenter::defaultCenter().postNotificationName_object(
+                NSWindowDidChangeBackingPropertiesNotification,
+                Some(window),
+            );
+        }
+        turn();
+        let again: Vec<Fact> = window_facts.try_iter().collect();
+        assert!(again.is_empty(), "the same scale again: {again:?}");
+        println!(
+            "the display reports its scale and cell at attach, and again only on a new scale: ok"
+        );
     }
 
     fn the_host_is_directly_below_the_webview(webview: &NSView) {

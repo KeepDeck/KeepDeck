@@ -48,6 +48,7 @@ use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Shown, Slot, ViewId};
 use crate::domain::marker::MARKER;
+use crate::domain::metrics::CellMetrics;
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{Acquired, PaintError, Painter, TextSize};
@@ -62,6 +63,11 @@ pub enum Fact {
     Transparency(Transparency),
     /// How layouts are placed, on each change.
     Sync(CommitSync),
+    /// The window's backing scale: at attach, and on each change.
+    Scale(f64),
+    /// A pane's cell at the window's scale, in physical pixels: at attach,
+    /// and after each [`Fact::Scale`] — none once no painter is left.
+    CellMetrics(CellMetrics),
     Gpu(GpuFact),
     /// The render thread panicked: final for this display, whose panes keep
     /// the last frame they showed.
@@ -156,10 +162,11 @@ impl Display {
     /// painter (SF Mono) and starts the render thread, the display link, the
     /// supervisor and the observer of the main run loop's commits. The window
     /// is the webview's, and the hosts' parent is the webview's superview,
-    /// found by position, never by class. `facts` gets every code, `Fact::Transparency` first, on the
-    /// main thread or the render thread, inside the display's own work: what
-    /// it tells the port waits for a later pass. Everything that can fail is done
-    /// before the page is made transparent: a display that cannot attach
+    /// found by position, never by class. `facts` gets every code —
+    /// `Fact::Transparency` first, then what the window is at — on the main
+    /// thread or the render thread, inside the display's own work: what it
+    /// tells the port waits for a later pass. Everything that can fail is
+    /// done before the page is made transparent: a display that cannot attach
     /// leaves the window as it was.
     pub fn attach(
         mtm: MainThreadMarker,
@@ -217,6 +224,7 @@ impl Display {
             Observer::start(Rc::downgrade(&stage)).ok_or(AttachError::NoRunLoopSource)?;
 
         facts(Fact::Transparency(make_transparent(webview)));
+        stage.borrow().report_scale();
         let _ = input.send(Input::Occluded(occluded(&window)));
         let render = render.run(Running {
             render: RenderLoop::new(Arc::clone(&shared), face, input.clone()),
@@ -403,10 +411,29 @@ impl Stage {
     }
 
     /// A new backing scale the window reported, which the next pass places
-    /// the layout on the stage at.
+    /// the layout on the stage at, reported with the cell it measures. The
+    /// window says so of any change of its backing, its scale's or not.
     fn follow_scale(&mut self) {
-        if self.rescaled.take() {
-            self.scale = self.window.backingScaleFactor();
+        if !self.rescaled.take() {
+            return;
+        }
+        let scale = self.window.backingScaleFactor();
+        if scale != self.scale {
+            self.scale = scale;
+            self.report_scale();
+        }
+    }
+
+    /// The window's scale, and a pane's cell measured at it while there is
+    /// a painter.
+    fn report_scale(&self) {
+        (self.facts)(Fact::Scale(self.scale));
+        let cell = lock(&self.shared.painting)
+            .painter
+            .as_ref()
+            .map(|painter| painter.cell_metrics(self.text, self.scale as f32));
+        if let Some(cell) = cell {
+            (self.facts)(Fact::CellMetrics(cell));
         }
     }
 

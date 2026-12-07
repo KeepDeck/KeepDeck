@@ -290,9 +290,14 @@ post({ kind: 'connect' });
 
     fn the_page_is_transparent(facts: &Receiver<Fact>, reported: &mut Vec<Fact>) {
         reported.extend(facts.try_iter());
+        let transparency: Vec<&Fact> = reported
+            .iter()
+            .filter(|fact| matches!(fact, Fact::Transparency(_)))
+            .collect();
         assert!(
-            matches!(reported[..], [Fact::Transparency(Transparency::On)]),
-            "{reported:?}"
+            matches!(reported.first(), Some(Fact::Transparency(Transparency::On)))
+                && transparency.len() == 1,
+            "said first, and once: {reported:?}"
         );
         println!("the page is transparent: ok");
     }
