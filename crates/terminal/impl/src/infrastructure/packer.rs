@@ -11,8 +11,8 @@ use std::thread::{self, JoinHandle};
 
 use keepdeck_vt::{pack, PackJob, Packed};
 
-/// A job, and where its result goes.
-type Job = (PackJob, Sender<Packed>);
+/// A job, and what takes its result.
+type Job = (PackJob, Box<dyn FnOnce(Packed) + Send>);
 
 /// The packer's thread; dropping it ends the thread once the jobs sent
 /// before are packed.
@@ -29,8 +29,7 @@ impl Packer {
             .name("keepdeck-terminal-history-packer".into())
             .spawn(move || {
                 for (job, reply) in taken {
-                    // A reply nobody waits for any more is dropped.
-                    let _ = reply.send(pack(&job));
+                    reply(pack(&job));
                 }
             })?;
         Ok(Packer {
@@ -39,12 +38,14 @@ impl Packer {
         })
     }
 
-    /// Packs `job` on the thread and sends the result on `reply`. Once the
-    /// thread is gone (a packing panicked) the job is dropped with no reply,
-    /// and its block stays unpacked (`VtEmulator::take_pack_job`).
-    pub fn pack(&self, job: PackJob, reply: Sender<Packed>) {
+    /// Packs `job` on the thread and hands the result to `reply`, there —
+    /// it wakes whoever owns the emulator and must not block. Once the
+    /// thread is gone (a packing or a reply panicked) the job is dropped
+    /// with no reply, and its block stays unpacked
+    /// (`VtEmulator::take_pack_job`).
+    pub fn pack(&self, job: PackJob, reply: impl FnOnce(Packed) + Send + 'static) {
         if let Some(jobs) = &self.jobs {
-            let _ = jobs.send((job, reply));
+            let _ = jobs.send((job, Box::new(reply)));
         }
     }
 }

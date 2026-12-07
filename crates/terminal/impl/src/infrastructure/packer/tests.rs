@@ -68,7 +68,10 @@ fn packer_packs_a_real_history_and_the_rows_stay() {
     let (reply, replies) = mpsc::channel();
     let mut sent = 0;
     while let Some(job) = em.take_pack_job() {
-        packer.pack(job, reply.clone());
+        let reply = reply.clone();
+        packer.pack(job, move |packed| {
+            reply.send(packed).expect("the test waits")
+        });
         sent += 1;
     }
     assert_eq!(sent, 7, "every closed block, once");
@@ -82,10 +85,14 @@ fn packer_packs_a_real_history_and_the_rows_stay() {
     feed(&mut em, 2000..2256);
     let job = em.take_pack_job().expect("a block closed since");
     let (gone, _) = mpsc::channel();
-    packer.pack(job, gone);
+    packer.pack(job, move |packed| {
+        let _ = gone.send(packed);
+    });
     feed(&mut em, 2256..2512);
     let job = em.take_pack_job().expect("the next block closed");
-    packer.pack(job, reply);
+    packer.pack(job, move |packed| {
+        reply.send(packed).expect("the test waits")
+    });
     em.install_packed(replies.recv_timeout(REPLY).expect("a reply after it"));
     drop(packer);
 }
