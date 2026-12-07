@@ -1,7 +1,7 @@
 //! What happens to the window and the machine, forwarded to whoever it
 //! concerns: occlusion and sleep to the render thread, a new backing scale to
-//! the stage. Nothing is decided here: the render loop decides what to draw,
-//! the stage where panes go.
+//! the stage, the window's occlusion reported too. Nothing is decided here:
+//! the render loop decides what to draw, the stage where panes go.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
@@ -21,7 +21,7 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSOperationQueue,
 };
 
-use super::Stage;
+use super::{Fact, Facts, Stage};
 use crate::infrastructure::render_loop::Input;
 
 /// The notification observers; dropping it removes them.
@@ -36,25 +36,35 @@ struct Registration {
 }
 
 /// Whether `window` is hidden: no part of it shows on any screen.
-pub(super) fn occluded(window: &NSWindow) -> bool {
+fn occluded(window: &NSWindow) -> bool {
     !window
         .occlusionState()
         .contains(NSWindowOcclusionState::Visible)
 }
 
+/// Whether `window` is hidden now, told to the render thread and reported.
+fn follow_occlusion(window: &NSWindow, input: &Sender<Input>, facts: &Facts) {
+    let occluded = occluded(window);
+    let _ = input.send(Input::Occluded(occluded));
+    facts(Fact::Occlusion(occluded));
+}
+
 impl Supervisor {
     /// Observe `window` and the machine for the stage `stage`, whose render
-    /// thread takes `input`. A new backing scale raises `rescaled`, which the
-    /// stage takes now, or at its next turn while it is busy.
+    /// thread takes `input`, from the window's occlusion now on; what it
+    /// reports goes to `facts`. A new backing scale raises `rescaled`, which
+    /// the stage takes now, or at its next turn while it is busy.
     pub fn start(
         window: &NSWindow,
         stage: Weak<RefCell<Stage>>,
         rescaled: Rc<Cell<bool>>,
         input: Sender<Input>,
+        facts: Facts,
     ) -> Supervisor {
         let mut supervisor = Supervisor {
             observers: Vec::new(),
         };
+        follow_occlusion(window, &input, &facts);
         let windows = NSNotificationCenter::defaultCenter();
         // SAFETY: AppKit's constants, set before any code runs.
         let (occlusion, backing) = unsafe {
@@ -71,7 +81,7 @@ impl Supervisor {
             None,
             move |notification| {
                 if let Some(window) = window_of(notification) {
-                    let _ = occluding.send(Input::Occluded(occluded(&window)));
+                    follow_occlusion(&window, &occluding, &facts);
                 }
             },
         );

@@ -111,7 +111,7 @@ mod checks {
         // draws.
         let (window_sink, window_facts) = mpsc::channel();
         let display = Display::attach(mtm, &webview, TEXT, move |fact| match fact {
-            Fact::Scale(_) | Fact::CellMetrics(_) => {
+            Fact::Scale(_) | Fact::CellMetrics(_) | Fact::Occlusion(_) => {
                 let _ = window_sink.send(fact);
             }
             fact => {
@@ -123,10 +123,11 @@ mod checks {
         window.orderFrontRegardless();
 
         the_page_without_the_key_stays_opaque_and_nothing_aborts(&facts);
-        the_display_reports_its_scale_and_cell_at_attach_and_again_only_on_a_new_scale(
+        the_display_reports_what_its_window_is_at_and_that_it_shows_once_it_does(
             &window_facts,
             &window,
         );
+        a_new_backing_at_the_same_scale_reports_nothing(&window_facts, &window);
         the_host_is_directly_below_the_webview(&webview);
         a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&*port, &webview, &facts);
         a_pane_appears_when_it_has_both_a_place_and_a_frame(&*port, &webview);
@@ -171,10 +172,10 @@ mod checks {
         println!("the page without the key stays opaque and nothing aborts: ok");
     }
 
-    /// The window's scale and the cell a pane measures at it, at attach; a
-    /// change of the window's backing that leaves its scale (a new colour
-    /// space) reports nothing.
-    fn the_display_reports_its_scale_and_cell_at_attach_and_again_only_on_a_new_scale(
+    /// At attach, the window's scale, the cell a pane measures at it, and
+    /// the window hidden — it shows only after the attach; then, once it
+    /// shows, that it does.
+    fn the_display_reports_what_its_window_is_at_and_that_it_shows_once_it_does(
         window_facts: &Receiver<Fact>,
         window: &NSWindow,
     ) {
@@ -182,15 +183,34 @@ mod checks {
         let cell = Painter::new(sf_mono(), |_| {})
             .expect("a painter of SF Mono")
             .cell_metrics(TEXT, scale as f32);
-        let reported: Vec<Fact> = window_facts.try_iter().collect();
+        let mut reported: Vec<Fact> = window_facts.try_iter().collect();
         assert!(
             matches!(
-                reported[..],
-                [Fact::Scale(at), Fact::CellMetrics(measured)] if at == scale && measured == cell
+                reported.get(..3),
+                Some([Fact::Scale(at), Fact::CellMetrics(measured), Fact::Occlusion(true)])
+                    if *at == scale && *measured == cell
             ),
             "{reported:?}"
         );
+        pump_until("the window shows", Duration::from_secs(2), || {
+            reported.extend(window_facts.try_iter());
+            matches!(reported.last(), Some(Fact::Occlusion(false)))
+        });
+        assert!(
+            reported[3..]
+                .iter()
+                .all(|fact| matches!(fact, Fact::Occlusion(_))),
+            "{reported:?}"
+        );
+        println!("the display reports what its window is at, and that it shows once it does: ok");
+    }
 
+    /// The window says its backing changed for a new colour space too: the
+    /// same scale is not reported again.
+    fn a_new_backing_at_the_same_scale_reports_nothing(
+        window_facts: &Receiver<Fact>,
+        window: &NSWindow,
+    ) {
         // SAFETY: AppKit's constant, set before any code runs; posted in this
         // process only, with the window it names as its object, as AppKit
         // posts it.
@@ -201,11 +221,12 @@ mod checks {
             );
         }
         turn();
-        let again: Vec<Fact> = window_facts.try_iter().collect();
+        let again: Vec<Fact> = window_facts
+            .try_iter()
+            .filter(|fact| matches!(fact, Fact::Scale(_) | Fact::CellMetrics(_)))
+            .collect();
         assert!(again.is_empty(), "the same scale again: {again:?}");
-        println!(
-            "the display reports its scale and cell at attach, and again only on a new scale: ok"
-        );
+        println!("a new backing at the same scale reports nothing: ok");
     }
 
     fn the_host_is_directly_below_the_webview(webview: &NSView) {

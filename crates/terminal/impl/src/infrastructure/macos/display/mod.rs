@@ -42,7 +42,7 @@ use self::marker::{Marker, Reading};
 use self::observer::{Deadline, Observer};
 use self::port::{Call, Mail, Mailbox, Port};
 use self::render::Running;
-use self::supervisor::{occluded, Supervisor};
+use self::supervisor::Supervisor;
 use crate::domain::display::TerminalDisplay;
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
@@ -68,6 +68,9 @@ pub enum Fact {
     /// A pane's cell at the window's scale, in physical pixels: at attach,
     /// and after each [`Fact::Scale`] — none once no painter is left.
     CellMetrics(CellMetrics),
+    /// Whether no part of the window shows on any screen: at attach, and
+    /// on each change. Nothing is drawn while it is hidden.
+    Occlusion(bool),
     Gpu(GpuFact),
     /// The render thread panicked: final for this display, whose panes keep
     /// the last frame they showed.
@@ -225,15 +228,20 @@ impl Display {
 
         facts(Fact::Transparency(make_transparent(webview)));
         stage.borrow().report_scale();
-        let _ = input.send(Input::Occluded(occluded(&window)));
         let render = render.run(Running {
             render: RenderLoop::new(Arc::clone(&shared), face, input.clone()),
             inputs,
             queue,
             switch,
-            facts,
+            facts: Arc::clone(&facts),
         });
-        let supervisor = Supervisor::start(&window, Rc::downgrade(&stage), rescaled, input.clone());
+        let supervisor = Supervisor::start(
+            &window,
+            Rc::downgrade(&stage),
+            rescaled,
+            input.clone(),
+            facts,
+        );
         Ok(Display {
             _stage: stage,
             port,
