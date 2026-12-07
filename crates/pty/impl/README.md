@@ -37,3 +37,14 @@ and the gap is announced in the stream.
 The domain is pure, and `tests/domain_is_pure.rs` holds it to that. The crate
 knows no Tauri: the app (`src-tauri`) builds it, admits each launch through
 the lifecycle before its spawn door, and wires it to the rest.
+
+## A flood in a Pane session
+
+`cat` of 100 MB of numbered lines in a Pane session, through the spawn door
+into the app's terminal core (`cargo test -p keepdeck --release cat_100_mb
+-- --ignored --nocapture`, run by hand, not in CI): every line reached the
+screen in order — each line's title was heard, in turn — and the screen's
+last Frame showed the file's tail byte for byte, 0.98 s after the spawn,
+about 100 MB/s (December 2026, an M2 Pro). Nothing was dropped: `cat`
+writes faster than the screen reads, and it waited for the screen. The same
+test with 8 MiB runs with the app's tests.

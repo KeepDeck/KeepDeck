@@ -1,7 +1,7 @@
 //! The core with the PTY feature's real doors and real programs in Pane
 //! sessions: a screen needs the page's claim, a program's title reaches the
 //! page that claimed last, the layout's sizes reach the program, a release
-//! answers what it did.
+//! answers what it did — and a flood reaches the screen whole and in order.
 
 use super::*;
 use crate::session_machine::Tag;
@@ -10,10 +10,12 @@ use keepdeck_lifecycle::domain::machine::LaunchOwner;
 use keepdeck_pty_sessions::domain::mode::SessionMode;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
+use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::domain::layout::{Epoch, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_vt::Clipboard;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Condvar;
 use std::time::{Duration, Instant};
 
 /// How long something a program is to do may take.
@@ -249,4 +251,183 @@ async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
     exit(&page, WAIT);
     assert_eq!(core.release(id), Released::Freed, "its exit freed nothing");
     assert_eq!(core.release(id), Released::Nothing);
+}
+
+/// What a flooded terminal handed out: its latest Frame, and its titles —
+/// one a line, each the line's number — counted in order.
+#[derive(Default)]
+struct Seen {
+    heard: Mutex<Heard>,
+    came: Condvar,
+}
+
+#[derive(Default)]
+struct Heard {
+    frame: Option<Arc<Frame>>,
+    /// The number the next title is to be.
+    next: usize,
+    /// The first title out of order, and the number it should have been.
+    wrong: Option<(String, usize)>,
+}
+
+impl Seen {
+    fn hand_out(&self, out: Out) {
+        let mut heard = lock(&self.heard);
+        match out {
+            Out::Frame(frame) => heard.frame = Some(frame),
+            Out::Fact(Fact::Title(title)) if heard.wrong.is_none() => {
+                if title == format!("{:010}", heard.next) {
+                    heard.next += 1;
+                } else {
+                    heard.wrong = Some((title, heard.next));
+                }
+            }
+            _ => return,
+        }
+        self.came.notify_all();
+    }
+
+    /// Waits, up to `within`, until every one of `lines` titles came in
+    /// order and the latest Frame's text is `tail`; what came by then — the
+    /// Frame's text, the titles counted, the first one out of order.
+    fn until(
+        &self,
+        lines: usize,
+        tail: &str,
+        within: Duration,
+    ) -> (String, usize, Option<(String, usize)>) {
+        let deadline = Instant::now() + within;
+        let mut heard = lock(&self.heard);
+        loop {
+            let shown = heard.frame.as_deref().map(text).unwrap_or_default();
+            let left = deadline.saturating_duration_since(Instant::now());
+            let whole = heard.next == lines && shown == tail;
+            if whole || heard.wrong.is_some() || left.is_zero() {
+                return (shown, heard.next, heard.wrong.clone());
+            }
+            heard = self
+                .came
+                .wait_timeout(heard, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// A Frame's rows as text, each without its trailing blanks.
+fn text(frame: &Frame) -> String {
+    let rows: Vec<String> = frame
+        .rows
+        .iter()
+        .map(|row| {
+            let cells: String = row
+                .cells
+                .iter()
+                .map(|cell| match &cell.text {
+                    CellText::Blank => " ".to_string(),
+                    CellText::Char(c) => c.to_string(),
+                    CellText::Cluster(cluster) => cluster.to_string(),
+                })
+                .collect();
+            cells.trim_end().to_string()
+        })
+        .collect();
+    rows.join("\n").trim_end().to_string()
+}
+
+/// The core with the window's terminals handing what they hand out to
+/// `seen`: the page's claim would send the Frames to a display, and the
+/// window has none.
+fn seen_by(sessions: &SessionMachine, seen: &Arc<Seen>) -> TerminalCore {
+    let seen = Arc::clone(seen);
+    let terminals = Terminals::new(theme(), HISTORY_ROWS, move |_session, out| {
+        seen.hand_out(out)
+    })
+    .expect("the terminals start");
+    let core = TerminalCore::new(sessions.clone());
+    let facts: FactSink = Box::new(|_| {});
+    *lock(&core.window) = Some(Window {
+        terminals: Arc::new(terminals),
+        facts: Arc::new(Mutex::new(facts)),
+    });
+    core
+}
+
+/// Line `n` of the flood's file as the screen shows it: its number, then
+/// letters that start where the number says.
+fn shown(n: usize) -> String {
+    let letters: String = (0..52)
+        .map(|i| char::from(b'a' + ((n + i) % 26) as u8))
+        .collect();
+    format!("{n:010} {letters}")
+}
+
+/// How long a line of the flood's file is.
+const LINE: usize = 79;
+
+/// Line `n` of the flood's file: the number as its title (OSC 2), which
+/// no screen shows but the terminal reports — so a line lost or out of
+/// order anywhere in the flood is heard, not only one at its end — then
+/// the line shown.
+fn line(n: usize) -> String {
+    format!("\x1b]2;{n:010}\x07{}\n", shown(n))
+}
+
+/// `cat` of a file of numbered lines of about `bytes` bytes, in a Pane
+/// session whose screen is the core's: once the page hears the exit, every
+/// line's title came, in order, and the screen's last Frame shows the
+/// file's last 23 lines, byte for byte, the cursor's row below them.
+/// Returns how long the whole file took to reach the screen.
+async fn cat_flood(bytes: usize) -> Duration {
+    let lines = bytes / LINE;
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let path = dir.path().join("numbered.txt");
+    let mut file = String::with_capacity(lines * LINE);
+    for n in 0..lines {
+        file.push_str(&line(n));
+    }
+    assert_eq!(file.len(), lines * LINE);
+    std::fs::write(&path, &file).expect("the file is written");
+    let tail: Vec<String> = (lines - 23..lines).map(shown).collect();
+    let tail = tail.join("\n");
+
+    let sessions = SessionMachine::start();
+    let seen = Arc::new(Seen::default());
+    let core = seen_by(&sessions, &seen);
+    let started = Instant::now();
+    let (opened, page) = open(&sessions, &core, 1, "/bin/cat", &[&path.to_string_lossy()]).await;
+    let id = opened.expect("cat starts");
+    let within = Duration::from_secs(300);
+    assert_eq!(
+        exit(&page, within),
+        SessionEvent::Exit {
+            success: true,
+            code: Some(0)
+        }
+    );
+    let (frame, titles, wrong) = seen.until(lines, &tail, within);
+    let took = started.elapsed();
+    assert_eq!(
+        wrong, None,
+        "a line lost or out of order: (its title, the one due)"
+    );
+    assert_eq!(titles, lines, "every line read");
+    assert_eq!(frame, tail, "the screen shows the file's tail");
+    assert_eq!(core.release(id), Released::Freed);
+    took
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cat_flood_reaches_the_screen_whole_and_in_order() {
+    cat_flood(8 * 1024 * 1024).await;
+}
+
+/// The same with 100 MB: run once, in release, its time recorded in the
+/// PTY feature's README (`cargo test -p keepdeck --release cat_100_mb --
+/// --ignored --nocapture`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "100 MB: run by hand, in release"]
+async fn cat_100_mb_reaches_the_screen_whole_and_in_order() {
+    let took = cat_flood(100 * 1000 * 1000).await;
+    eprintln!("cat 100 MB: on the screen, whole, in {took:?}");
 }
