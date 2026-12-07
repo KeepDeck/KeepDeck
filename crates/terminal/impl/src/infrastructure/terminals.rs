@@ -17,7 +17,9 @@
 //! The page's layout routes each view to a terminal (the domain's
 //! `Routes`), and the views are shown on the display the app attaches: a
 //! feeder shows a Frame in a view, or lets a view go, only while the view
-//! is routed to its terminal.
+//! is routed to its terminal. The window's scroll gesture runs on a thread
+//! of its own ([`crate::domain::gesture`]), and what it asks of a view goes
+//! to the feeder of the terminal the view is routed to.
 //!
 //! At most [`OUTPUT_IN_FLIGHT`] bytes of a terminal's output are handed to
 //! its feeder and not read yet; past that the program's side waits, so a
@@ -28,13 +30,15 @@
 //! It decides nothing: what a piece of output, a size or a release means is
 //! the terminal's machine's; which view is drawn, where it stands and at
 //! what size is its views'; which terminal a view shows is the routes';
-//! what input sends is the keys'; the history limit is the setting's; who
+//! which view a gesture scrolls, and how, is the gesture's; what input
+//! sends is the keys'; the history limit is the setting's; who
 //! hears a fact or a fall is whoever gave the outlet, how bytes reach the
 //! PTY is whoever gave the writer, how a text reaches the clipboard is
 //! whoever gave the clipboard, and where a Frame is drawn is whoever
 //! attached the display.
 
 mod feeder;
+mod gesture;
 mod ordered_write;
 mod shown;
 
@@ -50,13 +54,15 @@ use keepdeck_lifecycle_api::SessionId;
 pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Feeder, Inbound};
+use self::gesture::Runner;
 use self::shown::Shown;
 use super::packer::Packer;
 use super::render_loop::lock;
 use crate::domain::clipboard::Clipboard;
 use crate::domain::display::TerminalDisplay;
+use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::Input;
-use crate::domain::layout::ViewTerminal;
+use crate::domain::layout::{ViewId, ViewTerminal};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
@@ -98,8 +104,11 @@ type Outs = Arc<dyn Fn(SessionId, Out) + Send + Sync>;
 /// before its next message, nothing released, and the drop waits for each,
 /// so the outlet is called no more once it returns.
 pub struct Terminals {
-    table: Mutex<Table>,
+    table: Arc<Mutex<Table>>,
     common: Common,
+    /// The window's scroll gesture, on a thread of its own: stopped and
+    /// waited for after the feeders.
+    gesture: Runner,
 }
 
 /// What every feeder is given alike: the theme its screen is shown in, the
@@ -198,21 +207,35 @@ impl Terminals {
         clipboard: Arc<dyn Clipboard>,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
+        let table = Arc::new(Mutex::new(Table {
+            feeders: BTreeMap::new(),
+            released: Vec::new(),
+            history,
+            metrics: None,
+        }));
+        let shown: Arc<Shown> = Arc::default();
+        let gesture = Runner::start({
+            let (table, shown) = (Arc::clone(&table), Arc::clone(&shown));
+            move |view, event| {
+                let Some(session) = shown.route(view) else {
+                    return;
+                };
+                if let Some(entry) = lock(&table).feeders.get(&session) {
+                    let _ = entry.inbox.send(Inbound::View(event));
+                }
+            }
+        })?;
         Ok(Terminals {
-            table: Mutex::new(Table {
-                feeders: BTreeMap::new(),
-                released: Vec::new(),
-                history,
-                metrics: None,
-            }),
+            table,
             common: Common {
                 theme,
                 packer: Arc::new(Packer::start()?),
                 out: Arc::new(out),
                 clipboard,
-                shown: Arc::default(),
+                shown,
                 closing: Arc::new(AtomicBool::new(false)),
             },
+            gesture,
         })
     }
 
@@ -310,6 +333,21 @@ impl Terminals {
                 let _ = entry.inbox.send(Inbound::View(views::Event::Laid(views)));
             }
         });
+    }
+
+    /// A scroll event of the window, for the scroll gesture: what it asks
+    /// of a view reaches the terminal the view is routed to, and a view
+    /// routed to none hears nothing.
+    pub fn scroll(&self, input: ScrollInput) {
+        self.gesture
+            .send(crate::domain::gesture::Event::Input(input));
+    }
+
+    /// The page claims the window's scroll gesture for `view`, the pointer
+    /// at `point` over it.
+    pub fn claim(&self, view: ViewId, point: CssPoint) {
+        self.gesture
+            .send(crate::domain::gesture::Event::Claim { view, point });
     }
 
     /// The display's cell is `cell` at `scale`: every terminal's views

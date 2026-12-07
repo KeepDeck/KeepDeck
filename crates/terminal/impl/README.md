@@ -94,7 +94,11 @@ view only when the views ask: its place seated against the history, its
 Frame built at its height and shown on the display while the view shows
 that terminal. `Terminals` take the page's layout (`layout`), a new page
 life (`connect`), the display's cell (`metrics`) and the display itself
-(`attach`); before a display is attached a Frame goes nowhere.
+(`attach`); before a display is attached a Frame goes nowhere. The
+window's scroll gesture runs on a thread of its own: it takes the scroll
+source's events (`scroll`) and the page's claim of a gesture for a view
+(`claim`), and what it asks of a view — a scroll, a glide, a halt — goes
+to the terminal the view is routed to.
 
 ## The terminals in the app
 

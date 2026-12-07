@@ -13,14 +13,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::Fact;
+use keepdeck_vt::{Fact, Mods};
 
 use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::Clipboard;
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::{CellText, Frame};
+use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
+use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::infrastructure::render_loop::lock;
@@ -338,6 +340,36 @@ fn paste(text: &str, submit: bool) -> Input {
     }
 }
 
+/// The display's cell: 8×10 px at 2×, so a row of 5 points.
+const CELL: CellMetrics = CellMetrics {
+    width: 8,
+    height: 10,
+};
+const SCALE: f64 = 2.0;
+
+/// A trackpad's scroll event of `delta` points toward older output, in
+/// `phase`, `ms` ms after the machine started.
+fn touch(delta: f64, phase: Phase, ms: u64) -> ScrollInput {
+    ScrollInput {
+        delta_px: delta,
+        precise: true,
+        phase,
+        momentum_phase: Phase::None,
+        at: Duration::from_millis(ms),
+        mods: Mods::default(),
+    }
+}
+
+/// A gesture over A's view that moves 10 points — two rows — toward older
+/// output, `after` ms after it began: held until the page claims it for
+/// that view, then scrolled.
+fn two_rows_up(terminals: &Terminals, ears: &mut Ears, after: u64) {
+    terminals.scroll(touch(0.0, Phase::Began, 1000));
+    terminals.scroll(touch(10.0, Phase::Changed, 1000 + after));
+    ears.silent(A);
+    terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
+}
+
 fn wrote(bytes: &[u8]) -> Said {
     Said::Wrote(bytes.to_vec())
 }
@@ -458,6 +490,120 @@ fn a_new_page_life_forgets_every_view_and_draws_it_anew_once_laid_out() {
     // Frame, so it is drawn whole.
     terminals.layout(&[view(A, GRID)]);
     assert_eq!(text(&ears.frame(A).0), "unseen");
+    ears.silent(A);
+}
+
+#[test]
+fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
+    let (terminals, mut ears) = terminals();
+    // The cell is known before A opens: A's views measure by it too.
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    // 100 points a second when it ends: fast enough to glide.
+    two_rows_up(&terminals, &mut ears, 100);
+    let (scrolled, _) = ears.frame(A);
+    assert_eq!(
+        text(&scrolled).lines().next(),
+        Some("line 24"),
+        "two rows above the screen"
+    );
+    assert_eq!(scrolled.glide, None);
+    terminals.scroll(touch(0.0, Phase::Ended, 1110));
+    let (gliding, _) = ears.frame(A);
+    assert!(gliding.glide.is_some(), "the glide rides in the Frame");
+    // It stops 1.13 s on, 24.35 points — four rows and 0.65 point — on.
+    let (stopped, _) = ears.frame(A);
+    assert_eq!(stopped.glide, None);
+    assert_eq!(text(&stopped).lines().next(), Some("line 19"));
+    assert!(
+        (stopped.offset_px - 1.3).abs() < 0.01,
+        "0.65 point into its row, in px: {}",
+        stopped.offset_px
+    );
+    ears.silent(A);
+}
+
+#[test]
+fn a_wheels_gesture_ends_after_a_silence_and_glides_its_view() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    // Two turns of a wheel 50 ms apart: no phases, 200 points a second.
+    let wheel = |ms| ScrollInput {
+        precise: false,
+        phase: Phase::None,
+        ..touch(10.0, Phase::None, ms)
+    };
+    terminals.scroll(wheel(1000));
+    terminals.scroll(wheel(1050));
+    terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
+    assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
+    assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 22"));
+    let (gliding, _) = ears.frame(A);
+    assert!(
+        gliding.glide.is_some(),
+        "the silence ended it, and it glides"
+    );
+}
+
+#[test]
+fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.metrics(CELL, SCALE);
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    // 33 points a second: no glide.
+    two_rows_up(&terminals, &mut ears, 300);
+    assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
+    let deck = Input::Paste {
+        text: "x".into(),
+        submit: false,
+        by: Writer::Deck,
+    };
+    terminals.input(A, deck);
+    assert_eq!(ears.expect(A).said, wrote(b"x"));
+    ears.silent(A);
+    terminals.input(A, paste("y", false));
+    assert_eq!(ears.expect(A).said, wrote(b"y"));
+    assert_eq!(
+        text(&ears.frame(A).0),
+        "line 26\nline 27\nline 28\nline 29",
+        "at the bottom"
+    );
+    ears.silent(A);
+}
+
+#[test]
+fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("\x1b[?1049h"));
+    let _ = ears.frame(A);
+    two_rows_up(&terminals, &mut ears, 300);
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(b"\x1b[A\x1b[A"),
+        "no history: two lines of arrows"
+    );
+    ears.silent(A);
+    terminals.scroll(touch(0.0, Phase::Ended, 1310));
+    // Back on the main screen, the program asks for the wheel (SGR).
+    terminals.output(A, bytes("\x1b[?1049l\x1b[?1000h\x1b[?1006h"));
+    let _ = ears.frame(A);
+    two_rows_up(&terminals, &mut ears, 300);
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(b"\x1b[<64;1;1M"),
+        "one report, at the pointer's cell"
+    );
     ears.silent(A);
 }
 

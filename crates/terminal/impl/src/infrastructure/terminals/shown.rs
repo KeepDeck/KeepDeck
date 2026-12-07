@@ -57,6 +57,11 @@ impl Shown {
         then(laid);
     }
 
+    /// The terminal `view` shows, if it is routed.
+    pub fn route(&self, view: ViewId) -> Option<SessionId> {
+        lock(&self.0).routes.route(view)
+    }
+
     /// `frame` is `view`'s latest, if `view` shows `session`'s terminal and
     /// a display is attached.
     pub fn show(&self, session: SessionId, view: ViewId, frame: Arc<Frame>) {
