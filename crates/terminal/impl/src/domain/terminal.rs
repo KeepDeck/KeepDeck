@@ -9,7 +9,9 @@
 //!   update open. Output that came before the update's `?2026h` is shown at
 //!   once; the update is shown whole when it closes. One the program leaves
 //!   open ends [`HOLD`] after its last `?2026h`, or once [`HOLD_BYTES`] have
-//!   been read inside it, as if it had closed.
+//!   been read inside it, as if it had closed. Whether an update is held is
+//!   a fact of the terminal's ([`Terminal::holds`]): its views draw nothing
+//!   meanwhile.
 //! - **The resize-end wait.** The screen takes a new size at once; the
 //!   program hears it after [`SETTLE`] with no other resize, so a drag costs
 //!   it one redraw.
@@ -146,6 +148,12 @@ impl Terminal {
             pty,
             last: Attempt::default(),
         }
+    }
+
+    /// Whether the program holds an update open: meanwhile nothing of the
+    /// screen is shown.
+    pub fn holds(&self) -> bool {
+        matches!(self, Terminal::Running { hold: Some(_), .. })
     }
 }
 

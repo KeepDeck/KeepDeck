@@ -250,6 +250,52 @@ fn a_scroll_is_owed_down_and_drawn() {
 }
 
 #[test]
+fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand() {
+    let (mut views, attempt) = gliding_v();
+    on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(on(&mut views, Event::Held(true)), []);
+    let held = [
+        Event::Scrolled {
+            view: V,
+            by: 2.0,
+            at: ms(20),
+        },
+        Event::Stopped { view: V, attempt },
+        Event::Wrote(Writer::Person),
+        Event::Laid(vec![(V, SIZE), (W, TALL)]),
+        Event::Metrics(Metrics {
+            scale: 1.0,
+            ..METRICS
+        }),
+    ];
+    for event in held {
+        let effects = on(&mut views, event.clone());
+        assert_eq!(drawn(&effects), [], "{event:?} draws nothing while held");
+    }
+    assert_eq!(on(&mut views, Event::Held(false)), [], "its show draws");
+    let effects = on(&mut views, Event::Changed);
+    assert_eq!(drawn(&effects), [V, W], "every shown view, as it stands");
+    assert_eq!(draw_of(&effects, V).position, Position::Follow);
+    assert_eq!(draw_of(&effects, W).rows, TALL.rows);
+}
+
+#[test]
+fn the_screen_s_change_draws_while_an_update_is_held() {
+    // What came before an update's opening, or what the limit cut it at.
+    let mut views = pinned_v();
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, Event::Changed);
+    assert_eq!(drawn(&effects), [V]);
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let scrolled = Event::Scrolled {
+        view: V,
+        by: 1.0,
+        at: ms(5),
+    };
+    assert_eq!(drawn(&on(&mut views, scrolled)), [], "and still held");
+}
+
+#[test]
 fn output_draws_a_pinned_view_where_it_stands() {
     let mut views = pinned_v();
     let effects = on(&mut views, Event::Changed);

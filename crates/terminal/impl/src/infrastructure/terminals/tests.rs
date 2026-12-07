@@ -694,6 +694,35 @@ fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
 }
 
 #[test]
+fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    two_rows_up(&terminals, &mut ears, 100);
+    let (scrolled, _) = ears.frame(A);
+    assert_eq!(text(&scrolled).lines().next(), Some("line 24"));
+    terminals.output(A, bytes(OPEN));
+    let _ = ears.frame(A);
+    // ED3 and every line printed again, the update left open: the history
+    // is set aside until it closes.
+    let mut reprint = bytes("\x1b[2J\x1b[H\x1b[3J");
+    reprint.extend(lines(0..30));
+    terminals.output(A, reprint);
+    // Meanwhile a draw is asked: the display's scale changed.
+    terminals.metrics(CELL, 1.0);
+    terminals.output(A, bytes(CLOSE));
+    let (shown, _) = ears.frame(A);
+    assert_eq!(
+        text(&shown).lines().next(),
+        Some("line 24"),
+        "the update shown whole, the line read kept"
+    );
+    ears.silent(A);
+}
+
+#[test]
 fn the_timeout_counts_from_the_last_opening() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");

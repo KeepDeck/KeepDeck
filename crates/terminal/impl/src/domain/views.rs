@@ -6,6 +6,11 @@
 //!   keeps its place until a new page life forgets it or the terminal is
 //!   freed. A view is drawn only while it is shown, so a terminal no view
 //!   shows hands out no Frame — its program is still read and answered.
+//! - **An open update.** While the terminal holds an update open
+//!   ([`Event::Held`]) its screen is half built and its history may be set
+//!   aside: no view is drawn, nor seated against it. What moves a view
+//!   meanwhile is kept in its row, and the screen's change that shows the
+//!   update ([`Event::Changed`]) draws every shown view as it stands then.
 //! - **The size.** The terminal takes the size of the view listed first: a
 //!   hidden view never sizes it. Every view is drawn at its own height, at
 //!   the terminal's width.
@@ -97,6 +102,9 @@ pub struct Views {
     /// The terminal's size.
     size: Grid,
     metrics: Option<Metrics>,
+    /// The terminal holds an update open: nothing is drawn but by its
+    /// screen's change.
+    held: bool,
     /// The last attempt given.
     last: Attempt,
 }
@@ -134,8 +142,12 @@ pub enum Event {
     Laid(Vec<(ViewId, Grid)>),
     /// The display's cell and scale.
     Metrics(Metrics),
-    /// The terminal's screen changed: what its views show is drawn anew.
+    /// The terminal's screen changed — shown whole, an update held open
+    /// included: what its views show is drawn anew.
     Changed,
+    /// The terminal holds an update open, or holds none any more — the
+    /// [`Event::Changed`] that shows it comes next.
+    Held(bool),
     /// The gesture scrolls `view` by `by` points (positive toward older
     /// output), the pointer at `point` with `mods` held, at `at`: a turn
     /// for the screen to place.
@@ -228,6 +240,7 @@ impl Views {
             listed: Vec::new(),
             size,
             metrics: None,
+            held: false,
             last: Attempt::default(),
         }
     }
@@ -249,8 +262,17 @@ impl Views {
         self.listed.contains(&view)
     }
 
-    /// `views` drawn, the shown ones of them, in order.
+    /// `views` drawn, the shown ones of them, in order — none while the
+    /// terminal holds an update open: its screen's change draws them.
     fn drawn(self, views: impl IntoIterator<Item = ViewId>) -> Next<Views, Effect> {
+        if self.held {
+            return to(self);
+        }
+        self.drawn_now(views)
+    }
+
+    /// `views` drawn, the shown ones of them, in order, whatever is held.
+    fn drawn_now(self, views: impl IntoIterator<Item = ViewId>) -> Next<Views, Effect> {
         let draws: Vec<Effect> = views
             .into_iter()
             .filter(|&view| self.shown(view))
@@ -310,8 +332,13 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::Changed => {
             let next = state.clone();
             let shown = next.listed.clone();
-            next.drawn(shown)
+            next.drawn_now(shown)
         }
+        Event::Held(held) if held == state.held => stay(),
+        Event::Held(held) => to(Views {
+            held,
+            ..state.clone()
+        }),
         Event::Wheel {
             view,
             by,

@@ -18,11 +18,14 @@
 //! hands out what the program reported about itself and puts what it wrote
 //! for the clipboard there; input is written by the screen's modes as it
 //! comes, in the inbox's order, so an answer and the input around it reach
-//! the program in the order they arose. A view is drawn only when the views
-//! machine asks: where it stands is seated against the history in that
-//! step, its Frame built at its height and shown on the display while the
-//! view shows this terminal. A copy reads the shown buffer, in the inbox's
-//! order, to the clipboard. It decides nothing.
+//! the program in the order they arose. Whether the terminal holds an
+//! update open is its machine's fact, handed to the views as their own
+//! event as it changes, before the effects of the step that changed it. A
+//! view is drawn only when the views machine asks: where it stands is
+//! seated against the history in that step, its Frame built at its height
+//! and shown on the display while the view shows this terminal. A copy
+//! reads the shown buffer, in the inbox's order, to the clipboard. It
+//! decides nothing.
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -383,8 +386,12 @@ impl Feeder {
     /// none of them unarmed.
     fn step(&mut self, event: Event, queue: &mut VecDeque<Step>) {
         let Next { state, effects } = terminal::update(&self.machine, event);
+        let held = self.machine.holds();
         if let Some(state) = state {
             self.machine = state;
+        }
+        if self.machine.holds() != held {
+            queue.push_back(Step::Views(views::Event::Held(!held)));
         }
         self.timers
             .owe(terminal::work(&self.machine), Instant::now());

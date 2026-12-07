@@ -392,6 +392,16 @@ fn a_released_terminal_takes_no_event() {
 }
 
 #[test]
+fn whether_an_update_is_held_is_the_terminal_s_fact() {
+    let mut terminal = Terminal::new(START);
+    assert!(!terminal.holds());
+    on(&mut terminal, opening(10));
+    assert!(terminal.holds());
+    on(&mut terminal, closing(10));
+    assert!(!terminal.holds());
+}
+
+#[test]
 fn work_owes_the_hold_and_the_wait_and_nothing_once_released() {
     let mut terminal = Terminal::new(START);
     assert_eq!(
