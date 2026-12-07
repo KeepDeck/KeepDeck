@@ -187,6 +187,26 @@ fn the_end_glides_only_when_fast() {
 }
 
 #[test]
+fn a_pause_before_the_fingers_lift_ends_with_no_glide() {
+    let mut paused = bound();
+    input(&mut paused, touch(100.0, Phase::Changed, 8));
+    assert_eq!(
+        input(&mut paused, touch(0.0, Phase::Ended, 80)),
+        [],
+        "still for 72 ms before the end: nothing to glide on"
+    );
+    assert_eq!(paused.stage, Stage::Idle);
+
+    let mut lifted = bound();
+    input(&mut lifted, touch(100.0, Phase::Changed, 8));
+    let effects = input(&mut lifted, touch(0.0, Phase::Ended, 20));
+    assert!(
+        matches!(effects[..], [Effect::Glide { view: PANE, .. }]),
+        "lifted 12 ms after the flick: {effects:?}"
+    );
+}
+
+#[test]
 fn a_wheel_ends_after_its_silence_and_glides_from_then() {
     let mut gesture = Gesture::default();
     input(&mut gesture, wheel(40.0, 100));

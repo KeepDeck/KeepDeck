@@ -13,8 +13,9 @@
 //! - **The end.** A gesture with phases (a trackpad) ends with its `Ended`;
 //!   one without (a wheel) after [`GESTURE_END_TIMEOUT`] of silence. Its
 //!   speed is its last movement's ([`scroll::record`]); an `Ended`'s own
-//!   delta, nothing as a rule, does not replace it. Fast enough, the view
-//!   glides on ([`scroll::momentum`]).
+//!   delta, nothing as a rule, does not replace it — but a gesture that
+//!   stood still longer than that silence before it ended has no speed
+//!   left. Fast enough, the view glides on ([`scroll::momentum`]).
 //! - **Our own inertia.** The system's momentum events are ignored: the
 //!   glide is ours, and any new gesture halts it.
 //!
@@ -279,9 +280,10 @@ fn scroll(bound: Bound, input: ScrollInput, effects: &mut Vec<Effect>) -> Stage 
 }
 
 /// A bound gesture ends at `at`: its view glides on if its last movement
-/// was fast enough, and stays bound until the glide is over.
+/// was fast enough and recent enough, and stays bound until the glide is
+/// over.
 fn end(view: ViewId, sample: Option<Sample>, at: Duration, effects: &mut Vec<Effect>) -> Stage {
-    match scroll::momentum(sample) {
+    match scroll::momentum(sample, at) {
         Some(v) => {
             effects.push(Effect::Glide { view, v, at });
             Stage::Gliding {

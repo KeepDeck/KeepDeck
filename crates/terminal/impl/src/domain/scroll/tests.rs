@@ -55,16 +55,29 @@ fn the_speed_decays_by_its_factor_every_8_ms() {
 
 #[test]
 fn a_gesture_glides_on_only_from_the_threshold_and_at_most_at_the_cap() {
-    assert_eq!(momentum(None), None, "no movement");
-    assert_eq!(momentum(sample(49.9)), None);
-    assert_eq!(momentum(sample(-49.9)), None);
+    assert_eq!(momentum(None, ms(100)), None, "no movement");
+    assert_eq!(momentum(sample(49.9), ms(100)), None);
+    assert_eq!(momentum(sample(-49.9), ms(100)), None);
     assert_eq!(
-        momentum(sample(MOMENTUM_THRESHOLD)),
+        momentum(sample(MOMENTUM_THRESHOLD), ms(100)),
         Some(MOMENTUM_THRESHOLD)
     );
-    assert_eq!(momentum(sample(-120.0)), Some(-120.0));
-    assert_eq!(momentum(sample(1e6)), Some(MOMENTUM_MAX_VELOCITY));
-    assert_eq!(momentum(sample(-1e6)), Some(-MOMENTUM_MAX_VELOCITY));
+    assert_eq!(momentum(sample(-120.0), ms(100)), Some(-120.0));
+    assert_eq!(momentum(sample(1e6), ms(100)), Some(MOMENTUM_MAX_VELOCITY));
+    assert_eq!(
+        momentum(sample(-1e6), ms(100)),
+        Some(-MOMENTUM_MAX_VELOCITY)
+    );
+}
+
+#[test]
+fn a_speed_measured_longer_ago_than_a_gesture_s_end_is_no_speed() {
+    assert_eq!(momentum(sample(500.0), ms(150)), Some(500.0), "50 ms ago");
+    assert_eq!(
+        momentum(sample(500.0), ms(151)),
+        None,
+        "still for longer: the gesture was over"
+    );
 }
 
 #[test]

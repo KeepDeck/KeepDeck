@@ -99,11 +99,14 @@ pub fn decay(velocity: f64, elapsed: Duration) -> f64 {
     velocity * MOMENTUM_DECAY.powf(intervals)
 }
 
-/// The speed a gesture glides on at when it ends with `sample` as its last
-/// movement's: none for no movement or one slower than
-/// [`MOMENTUM_THRESHOLD`], else the sample's, clamped.
-pub fn momentum(sample: Option<Sample>) -> Option<f64> {
-    let velocity = sample?.velocity;
+/// The speed a gesture ending at `at` glides on at, `sample` its last
+/// movement's: none for no movement, one measured more than
+/// [`GESTURE_END_TIMEOUT`] before the end — the gesture stood still that
+/// long, and a still gesture is over — or one slower than
+/// [`MOMENTUM_THRESHOLD`]; else the sample's, clamped.
+pub fn momentum(sample: Option<Sample>, at: Duration) -> Option<f64> {
+    let sample = sample.filter(|sample| at.saturating_sub(sample.at) <= GESTURE_END_TIMEOUT)?;
+    let velocity = sample.velocity;
     (velocity.abs() >= MOMENTUM_THRESHOLD).then(|| clamped_for_momentum(velocity))
 }
 
