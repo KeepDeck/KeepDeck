@@ -83,6 +83,7 @@ fn screen(lines: Range<u64>) -> Frame {
         cursor: None,
         highlights: Vec::new(),
         background: BACKGROUND,
+        glide: None,
     }
 }
 

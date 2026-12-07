@@ -1,12 +1,18 @@
 //! The Frame: what one pane shows at one moment, the inputs [`build()`]
-//! makes one from, and the rows a viewport shows ([`window()`]).
+//! makes one from, the rows a viewport shows ([`window()`]), and what a
+//! gliding Frame shows at a moment of its glide ([`glide_at()`]).
 
 mod build;
+mod glide;
 
 pub use build::{build, window};
+pub use glide::glide_at;
+
+use std::time::Duration;
 
 use keepdeck_vt::{LineNo, RowId};
 
+use crate::domain::scroll::{stops_after, Segment};
 use crate::domain::theme::Rgba;
 
 /// What one pane shows at one moment: everything the painter draws, nothing it
@@ -30,6 +36,28 @@ pub struct Frame {
     pub highlights: Vec<FrameSpan>,
     /// What no cell paints: the pane's clear colour (the theme's background).
     pub background: Rgba,
+    /// The glide the view is in, if it glides: then the Frame holds every
+    /// row the glide passes over, and what it shows at a moment is its cut
+    /// then ([`glide_at()`]) — it is never drawn whole.
+    pub glide: Option<FrameGlide>,
+}
+
+/// A Frame's glide: where the view stands at any time, `segment` — physical
+/// px from the Frame's first row's top to the view's top edge — and the
+/// view's height, `rows` rows of `row_px` each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameGlide {
+    pub segment: Segment,
+    pub rows: usize,
+    pub row_px: f64,
+}
+
+impl FrameGlide {
+    /// Whether the glide still moves at `at`: until its speed has decayed
+    /// to a stop.
+    pub fn moving(&self, at: Duration) -> bool {
+        at < self.segment.t0.saturating_add(stops_after(self.segment.v0))
+    }
 }
 
 /// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`
@@ -126,10 +154,12 @@ pub struct FrameSpan {
 
 // ---- the builder's inputs ----
 
-/// Which part of the screen a Frame shows.
+/// Which of the held rows a Frame shows, as many as its view is tall.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Viewport {
-    /// The live screen, as the program drew it.
+    /// The newest rows: the live screen, as the program drew it — with the
+    /// history above it in a view taller than the screen, cut at its top in
+    /// a shorter one.
     Bottom,
     /// History: row `top` in the first row, drawn `offset_px` physical px
     /// above the pane's top edge. Whoever makes one splits a pixel scroll
@@ -137,6 +167,16 @@ pub enum Viewport {
     /// `offset_px` is below one cell's height: the builder, which knows no
     /// cell size, takes it as it is.
     At { top: RowId, offset_px: f32 },
+    /// A glide from where `At { top, offset_px }` stands, along `segment`
+    /// (physical px, its offset counted from that place, positive toward
+    /// newer rows) over rows of `row_px`: every row it passes over, to where
+    /// it stops, is held in the Frame.
+    Glide {
+        top: RowId,
+        offset_px: f32,
+        segment: Segment,
+        row_px: f64,
+    },
 }
 
 /// A highlighted run of text, linear in reading order, `start` included, `end`

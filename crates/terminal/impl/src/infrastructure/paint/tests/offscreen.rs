@@ -75,6 +75,7 @@ fn frame() -> Frame {
         cursor: None,
         highlights: Vec::new(),
         background: BACKGROUND,
+        glide: None,
     }
 }
 

@@ -1,8 +1,11 @@
 //! The builder's rules, each on a screen keepdeck-vt drew from real bytes.
 
+use std::time::Duration;
+
 use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
 
 use super::*;
+use crate::domain::scroll::{stops_after, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
@@ -54,8 +57,15 @@ fn history() -> VtEmulator {
     screen(4, 2, b"1\r\n2\r\n3\r\n4")
 }
 
+/// The Frame of a view as tall as the screen.
 fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame {
-    build(em.view(), viewport, &theme(), highlights)
+    let rows = em.view().visible_rows();
+    build(em.view(), viewport, rows, &theme(), highlights)
+}
+
+/// The Frame of a view `rows` rows tall.
+fn tall(em: &VtEmulator, viewport: Viewport, rows: usize, highlights: &[Highlight]) -> Frame {
+    build(em.view(), viewport, rows, &theme(), highlights)
 }
 
 fn at(top: u64, offset_px: f32) -> Viewport {
@@ -406,9 +416,24 @@ fn the_window_is_the_rows_the_frame_shows() {
     ] {
         let f = frame(&em, viewport, &[]);
         assert_eq!(
-            window(&em.view(), viewport),
+            window(&em.view(), viewport, 2),
             (f.rows[0].id, f.rows.len()),
             "{viewport:?}"
+        );
+    }
+    // A taller view's, and a glide's every row.
+    let em = numbered(200);
+    for (viewport, rows) in [
+        (Viewport::Bottom, 5),
+        (at(3, 7.5), 4),
+        (gliding(10, 0.0, 2000.0), 2),
+        (gliding(100, 3.0, -2000.0), 3),
+    ] {
+        let f = tall(&em, viewport, rows, &[]);
+        assert_eq!(
+            window(&em.view(), viewport, rows),
+            (f.rows[0].id, f.rows.len()),
+            "{viewport:?} in {rows} rows"
         );
     }
 }
@@ -686,4 +711,193 @@ fn a_kimi_cycle_leaves_the_frame_equal() {
     }
     let after: Vec<Frame> = views.iter().map(|&view| frame(&em, view, &[])).collect();
     assert_eq!(after, before);
+}
+
+/// 4 × 2 with lines 0 to `n − 1` written, each its own number: the last two
+/// on the screen, the rest in a history that keeps them all.
+fn numbered(n: u64) -> VtEmulator {
+    let mut em = emulator(4, 2, 1000);
+    let lines: Vec<String> = (0..n).map(|line| line.to_string()).collect();
+    feed(&mut em, lines.join("\r\n").as_bytes());
+    em
+}
+
+const ROW_PX: f64 = 10.0;
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// A glide starting at 100 ms at `v0` px a second.
+fn segment(v0: f64) -> Segment {
+    Segment {
+        o0: 0.0,
+        v0,
+        t0: ms(100),
+    }
+}
+
+/// A glide at `v0` from line `top`, `offset_px` down it, over rows of
+/// [`ROW_PX`].
+fn gliding(top: u64, offset_px: f32, v0: f64) -> Viewport {
+    Viewport::Glide {
+        top: RowId {
+            line: LineNo(top),
+            sub: 0,
+        },
+        offset_px,
+        segment: segment(v0),
+        row_px: ROW_PX,
+    }
+}
+
+/// Where the glide of `segment(v0)` stops.
+fn stop(v0: f64) -> Duration {
+    ms(100) + stops_after(v0)
+}
+
+#[test]
+fn a_view_shows_as_many_rows_as_it_is_tall() {
+    let em = numbered(10);
+    // Taller than the screen: the history above it; the cursor on the
+    // screen's last row is the view's last.
+    let taller = tall(&em, Viewport::Bottom, 5, &[]);
+    assert_eq!(lines(&taller), [5, 6, 7, 8, 9]);
+    assert_eq!(taller.cursor.map(|cursor| cursor.row), Some(4));
+    // Shorter: the screen cut at its top.
+    assert_eq!(lines(&tall(&em, Viewport::Bottom, 1, &[])), [9]);
+    // From a top, as many rows; a top too near the newest rows shows them.
+    assert_eq!(lines(&tall(&em, at(2, 0.0), 3, &[])), [2, 3, 4]);
+    assert_eq!(lines(&tall(&em, at(2, 5.0), 3, &[])), [2, 3, 4, 5]);
+    assert_eq!(lines(&tall(&em, at(9, 0.0), 3, &[])), [7, 8, 9]);
+    // Taller than everything held: all of it.
+    assert_eq!(
+        lines(&tall(&em, Viewport::Bottom, 40, &[])),
+        (0..10).collect::<Vec<_>>()
+    );
+    // A view of no rows shows one.
+    assert_eq!(lines(&tall(&em, Viewport::Bottom, 0, &[])), [9]);
+}
+
+#[test]
+fn a_gliding_frame_holds_every_row_its_glide_passes_over() {
+    let em = numbered(200);
+    // From 2000 px/s the glide goes ≈ 491.7 px: 50 rows down from line 10,
+    // and the view's two below them.
+    let down = tall(&em, gliding(10, 0.0, 2000.0), 2, &[]);
+    assert_eq!(lines(&down), (10..62).collect::<Vec<_>>());
+    let glide = down.glide.expect("a gliding Frame");
+    assert_eq!(glide.segment.o0, 0.0, "the view stands at the Frame's top");
+    assert_eq!((glide.rows, glide.row_px), (2, ROW_PX));
+    assert_eq!(down.offset_px, 0.0);
+    // Up from line 100, 3 px down it: from line 51, ≈ 491.7 px above, the
+    // view's place counted from there, to the row below the view's last.
+    let up = tall(&em, gliding(100, 3.0, -2000.0), 2, &[]);
+    assert_eq!(lines(&up), (51..103).collect::<Vec<_>>());
+    assert_eq!(up.glide.map(|glide| glide.segment.o0), Some(493.0));
+    // Clamped to the rows held, both ways.
+    let top = tall(&em, gliding(10, 0.0, -2000.0), 2, &[]);
+    assert_eq!(lines(&top), (0..12).collect::<Vec<_>>());
+    assert_eq!(top.glide.map(|glide| glide.segment.o0), Some(100.0));
+    let bottom = tall(&em, gliding(190, 0.0, 2000.0), 2, &[]);
+    assert_eq!(lines(&bottom), (190..200).collect::<Vec<_>>());
+    // No row height: no glide, the place it stands at.
+    let flat = Viewport::Glide {
+        top: RowId {
+            line: LineNo(10),
+            sub: 0,
+        },
+        offset_px: 0.0,
+        segment: segment(2000.0),
+        row_px: 0.0,
+    };
+    assert_eq!(tall(&em, flat, 2, &[]), tall(&em, at(10, 0.0), 2, &[]));
+}
+
+#[test]
+fn a_glide_cut_where_it_starts_is_the_frame_of_its_place() {
+    let em = numbered(200);
+    for v0 in [2000.0, -2000.0] {
+        let gliding = tall(&em, gliding(100, 4.0, v0), 2, &[]);
+        assert_eq!(
+            glide_at(&gliding, ms(100)),
+            tall(&em, at(100, 4.0), 2, &[]),
+            "v0 {v0}"
+        );
+        assert_eq!(glide_at(&gliding, ms(0)), glide_at(&gliding, ms(100)));
+    }
+    let still = tall(&em, at(100, 4.0), 2, &[]);
+    assert_eq!(
+        glide_at(&still, ms(500)),
+        still,
+        "a Frame that does not glide"
+    );
+}
+
+#[test]
+fn a_glide_cut_follows_the_glide_to_its_stop_and_stays() {
+    let em = numbered(200);
+    let down = tall(&em, gliding(10, 0.0, 2000.0), 2, &[]);
+    // 491.7 px down when it stops: line 59, 1.7 px into it.
+    let end = glide_at(&down, stop(2000.0));
+    assert_eq!(lines(&end), [59, 60, 61]);
+    assert!((end.offset_px - 1.7).abs() < 0.05, "{}", end.offset_px);
+    assert_eq!(glide_at(&down, stop(2000.0) + ms(10_000)), end);
+    assert!(end.glide.is_none(), "a cut glides no more");
+    // On the way: farther with time.
+    let early = glide_at(&down, ms(150));
+    let later = glide_at(&down, ms(300));
+    assert!(early.rows[0].id < later.rows[0].id && later.rows[0].id < end.rows[0].id);
+}
+
+#[test]
+fn a_glide_cut_is_clamped_at_both_ends() {
+    let em = numbered(200);
+    let top = tall(&em, gliding(10, 0.0, -2000.0), 2, &[]);
+    let cut = glide_at(&top, stop(-2000.0));
+    assert_eq!((lines(&cut), cut.offset_px), (vec![0, 1], 0.0));
+    let bottom = tall(&em, gliding(190, 0.0, 2000.0), 2, &[]);
+    let cut = glide_at(&bottom, stop(2000.0));
+    assert_eq!((lines(&cut), cut.offset_px), (vec![198, 199], 0.0));
+    assert_eq!(cut, tall(&em, Viewport::Bottom, 2, &[]));
+}
+
+#[test]
+fn a_glide_cut_moves_the_cursor_and_the_highlights_along() {
+    let em = numbered(30);
+    let marked = [selection((28, 0), (28, 1))];
+    let gliding = tall(&em, gliding(20, 0.0, 2000.0), 2, &marked);
+    assert_eq!(lines(&gliding), (20..30).collect::<Vec<_>>());
+    assert_eq!(gliding.cursor.map(|cursor| cursor.row), Some(9));
+    assert_eq!(gliding.highlights.len(), 1);
+
+    let start = glide_at(&gliding, ms(100));
+    assert_eq!(lines(&start), [20, 21]);
+    assert_eq!(start.cursor, None, "the cursor's row is cut off");
+    assert!(start.highlights.is_empty(), "so is the highlight's");
+
+    let end = glide_at(&gliding, stop(2000.0));
+    assert_eq!(end, tall(&em, Viewport::Bottom, 2, &marked));
+    assert_eq!(end.cursor.map(|cursor| cursor.row), Some(1));
+    assert_eq!(
+        end.highlights
+            .iter()
+            .map(|span| span.row)
+            .collect::<Vec<_>>(),
+        [0]
+    );
+}
+
+#[test]
+fn a_glide_moves_until_its_speed_has_decayed_to_a_stop() {
+    let glide = |v0| FrameGlide {
+        segment: segment(v0),
+        rows: 2,
+        row_px: ROW_PX,
+    };
+    let fast = glide(2000.0);
+    assert!(fast.moving(ms(0)) && fast.moving(ms(100)));
+    assert!(fast.moving(stop(2000.0) - ms(1)));
+    assert!(!fast.moving(stop(2000.0)));
+    assert!(!glide(0.5).moving(ms(100)), "too slow to move at all");
 }

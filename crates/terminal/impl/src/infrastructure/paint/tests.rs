@@ -74,6 +74,7 @@ mod support {
             cursor: None,
             highlights: Vec::new(),
             background,
+            glide: None,
         }
     }
 
@@ -120,6 +121,7 @@ mod support {
                 b: 0,
                 a: 255,
             },
+            glide: None,
         });
         painter.draw(&mut pane, &target.view, &nothing);
         assert!(pane.shows().is_some(), "an empty Frame is drawn whole");

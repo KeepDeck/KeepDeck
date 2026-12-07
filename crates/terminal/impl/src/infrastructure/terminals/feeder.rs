@@ -322,9 +322,10 @@ impl Feeder {
             return;
         };
         screen.close_frame();
-        let (top, rows) = frame::window(&screen.view(), Viewport::Bottom);
+        let height = screen.view().visible_rows();
+        let (top, rows) = frame::window(&screen.view(), Viewport::Bottom, height);
         screen.show(top, rows);
-        let shown = frame::build(screen.view(), Viewport::Bottom, &self.theme, &[]);
+        let shown = frame::build(screen.view(), Viewport::Bottom, height, &self.theme, &[]);
         (self.out)(self.session, Out::Frame(Arc::new(shown)));
         while let Some(job) = screen.take_pack_job() {
             let inbox = self.inbox.clone();

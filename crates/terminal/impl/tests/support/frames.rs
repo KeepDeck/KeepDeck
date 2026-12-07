@@ -50,5 +50,6 @@ pub fn screen(columns: usize, rows: u64, ch: char) -> Frame {
         cursor: None,
         highlights: Vec::new(),
         background,
+        glide: None,
     }
 }
