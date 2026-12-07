@@ -539,3 +539,12 @@ fn what_the_program_reports_is_handed_out_as_read() {
     assert_eq!(text(&ears.frame(A).0), "x");
     ears.silent(A);
 }
+
+#[test]
+fn a_release_answers_whether_a_terminal_was_open() {
+    let (terminals, ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    assert!(terminals.release(A), "A was open");
+    assert!(!terminals.release(A), "A is released already");
+    assert!(!terminals.release(B), "B never opened");
+}

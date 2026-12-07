@@ -173,14 +173,17 @@ impl Terminals {
     /// The lifecycle's command for `session` is done: its terminal leaves
     /// the table at once, and its feeder reads what came before — handing
     /// out what that shows, so the outlet may still hear of `session` —
-    /// then frees the screen and ends.
-    pub fn release(&self, session: SessionId) {
+    /// then frees the screen and ends. Whether `session` had a terminal
+    /// open.
+    pub fn release(&self, session: SessionId) -> bool {
         let mut table = lock(&self.table);
-        if let Some(entry) = table.feeders.remove(&session) {
-            let _ = entry.inbox.send(Inbound::Event(Event::Release));
-            table.released.retain(|entry| !entry.thread.is_finished());
-            table.released.push(entry);
-        }
+        let Some(entry) = table.feeders.remove(&session) else {
+            return false;
+        };
+        let _ = entry.inbox.send(Inbound::Event(Event::Release));
+        table.released.retain(|entry| !entry.thread.is_finished());
+        table.released.push(entry);
+        true
     }
 
     /// Every screen keeps `rows` rows of history from now on, and so does
