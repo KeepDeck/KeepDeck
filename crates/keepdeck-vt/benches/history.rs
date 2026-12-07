@@ -410,7 +410,7 @@ fn fill(em: &mut VtEmulator, lines: usize, line: fn(&mut Lcg, usize) -> String) 
         if chunk.len() >= 1 << 16 || at + 1 == lines {
             let mut rest = chunk.as_bytes();
             while !rest.is_empty() {
-                let taken = em.process(rest);
+                let taken = em.process(rest).unwrap_or(rest.len());
                 rest = &rest[taken..];
             }
             fed += chunk.len();

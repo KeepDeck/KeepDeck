@@ -100,7 +100,7 @@ fn printed(bytes: &[u8], width: usize, bound: usize) -> Vec<Row> {
     });
     let mut rest = bytes;
     while !rest.is_empty() {
-        let taken = em.process(rest);
+        let taken = em.process(rest).unwrap_or(rest.len());
         rest = &rest[taken..];
     }
     let view = em.view();
@@ -595,7 +595,7 @@ fn emulator(cols: usize, rows: usize, limit: usize, bytes: &[u8]) -> VtEmulator 
 
 fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
     while !bytes.is_empty() {
-        let taken = em.process(bytes);
+        let taken = em.process(bytes).unwrap_or(bytes.len());
         bytes = &bytes[taken..];
     }
 }

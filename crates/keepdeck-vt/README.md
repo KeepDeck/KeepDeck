@@ -10,10 +10,16 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
 ## What it offers
 
 - `VtEmulator` — made from a `Setup` (size, scrollback, base palette, LNM,
-  cursor blink). `process` the program's bytes (it stops right after a
-  sequence that closes a synchronized update, DEC 2026, and is called again
-  with the rest; `end_synchronized_update` closes one the program left
-  open), `resize` the screen, `view`
+  cursor blink). `process` the program's bytes: the read stops right after
+  a sequence that opens a synchronized update, DEC 2026 (also one already
+  open), or closes an open one, so the caller can show what stands before
+  an update and an update whole; it is called again with the rest. It
+  returns where it stopped (`Some(n)`, also when the sequence ends the
+  bytes) or `None` when it read them all, and after a stop
+  `modes().synchronized_output` tells an opening from a closing. The
+  emulator holds no timer and no rule about showing — it only reports
+  where it stopped; `end_synchronized_update` closes an update the program
+  left open. `resize` the screen, `view`
   the rows (scrollback first, then the screen), each with its `RowId`, the
   cursor and the colours; `set_history_limit` to change how many rows the
   history keeps, at once; `close_frame` when a frame of output ends (the

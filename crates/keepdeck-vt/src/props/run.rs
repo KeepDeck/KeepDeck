@@ -86,7 +86,7 @@ impl Run {
 /// left reads at least one byte and no more than are left.
 pub(crate) fn feed(em: &mut VtEmulator, mut bytes: &[u8]) -> Result<(), String> {
     while !bytes.is_empty() {
-        let taken = em.process(bytes);
+        let taken = em.process(bytes).unwrap_or(bytes.len());
         if taken == 0 || taken > bytes.len() {
             return Err(format!("process read {taken} of {} bytes", bytes.len()));
         }

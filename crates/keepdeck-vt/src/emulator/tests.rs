@@ -15,7 +15,7 @@ fn emulator(bytes: &[u8]) -> VtEmulator {
         new_line_mode: false,
         cursor_blink: true,
     });
-    assert_eq!(em.process(bytes), bytes.len());
+    assert_eq!(em.process(bytes), None, "every byte read");
     em
 }
 

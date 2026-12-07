@@ -34,7 +34,7 @@ fn feed(em: &mut VtEmulator, lines: std::ops::Range<usize>) {
         .collect();
     let mut rest = bytes.as_bytes();
     while !rest.is_empty() {
-        let taken = em.process(rest);
+        let taken = em.process(rest).unwrap_or(rest.len());
         rest = &rest[taken..];
     }
 }

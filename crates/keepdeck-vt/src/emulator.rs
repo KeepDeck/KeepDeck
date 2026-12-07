@@ -14,7 +14,7 @@ use crate::buffers::Buffers;
 use crate::charset::Charsets;
 use crate::encode::{self, MouseReports};
 use crate::modes::ScreenModes;
-use crate::parser::Parser;
+use crate::parser::{Flow, Parser};
 use crate::pen::Pen;
 use std::ops::ControlFlow;
 
@@ -84,6 +84,10 @@ struct State {
     colors: Colors,
     /// The cluster REP repeats, copied out of its cell.
     repeat: Vec<char>,
+    /// The action being applied set mode 2026 (`?2026h`), opening a
+    /// synchronized update or one already open: the read stops right after
+    /// it.
+    opened: bool,
 }
 
 /// How the cursor is drawn.
@@ -122,18 +126,32 @@ impl VtEmulator {
                 palette: setup.palette,
                 colors: Colors::new(&setup.palette),
                 repeat: Vec::new(),
+                opened: false,
             },
         }
     }
 
-    /// Reads the program's bytes and returns how many it consumed: all of
-    /// them, unless a sequence closes an open synchronized update (`?2026l`,
-    /// DECSTR or RIS). The read stops right after that sequence, so the
-    /// caller can show the update whole; it calls again with the rest.
+    /// Reads the program's bytes. The read stops right after a sequence that
+    /// opens a synchronized update (`?2026h`, also while one is open) or
+    /// closes an open one (`?2026l`, DECSTR or RIS), so the caller can show
+    /// what stands before an update, and an update whole; it calls again
+    /// with the rest. After a stop, `modes().synchronized_output` tells an
+    /// opening (set) from a closing (clear).
+    ///
+    /// `Some(n)`: the read stopped after the first `n` bytes —
+    /// `Some(bytes.len())` when the sequence ends them. `None`: every byte
+    /// was read and nothing stopped it. The emulator holds no timer and no
+    /// rule about showing: it only reports where it stopped.
     #[must_use]
-    pub fn process(&mut self, bytes: &[u8]) -> usize {
+    pub fn process(&mut self, bytes: &[u8]) -> Option<usize> {
         let state = &mut self.state;
-        self.parser.advance(bytes, |action| state.apply(action))
+        let mut stopped = false;
+        let read = self.parser.advance(bytes, |action| {
+            let flow = state.apply(action);
+            stopped |= flow == Flow::Stop;
+            flow
+        });
+        stopped.then_some(read)
     }
 
     /// The report of a mouse event under the program's mouse protocol, or

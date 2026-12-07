@@ -38,7 +38,7 @@ fn emulator(cols: usize, rows: usize, scrollback: usize) -> VtEmulator {
 /// Gives the emulator every byte, however many it takes a call.
 fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
     while !bytes.is_empty() {
-        let taken = em.process(bytes);
+        let taken = em.process(bytes).unwrap_or(bytes.len());
         bytes = &bytes[taken..];
     }
 }

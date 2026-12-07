@@ -16,7 +16,7 @@ fn emulator(cols: usize, rows: usize, scrollback: usize, bytes: &str) -> VtEmula
         new_line_mode: false,
         cursor_blink: true,
     });
-    assert_eq!(em.process(bytes.as_bytes()), bytes.len());
+    assert_eq!(em.process(bytes.as_bytes()), None, "every byte read");
     em
 }
 

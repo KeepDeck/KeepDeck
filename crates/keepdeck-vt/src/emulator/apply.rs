@@ -131,8 +131,10 @@ const PERMANENTLY_RESET: u8 = 4;
 
 impl State {
     /// Applies one parser action. Stops the read right after an action that
-    /// closes an open synchronized update (`?2026l`, DECSTR or RIS), so the
-    /// caller sees the update whole before the bytes after it.
+    /// opens a synchronized update (`?2026h`, also while one is open) or
+    /// closes an open one (`?2026l`, DECSTR or RIS), so the caller sees what
+    /// stands before an update, and the update whole, before the bytes
+    /// after it.
     pub(super) fn apply(&mut self, action: Action<'_>) -> Flow {
         let open = self.modes.synchronized_output;
         let prints = matches!(action, Action::Print(_) | Action::PrintAscii(_));
@@ -171,7 +173,8 @@ impl State {
                 self.join = 0;
             }
         }
-        if open && !self.modes.synchronized_output {
+        let opened = mem::take(&mut self.opened);
+        if opened || (open && !self.modes.synchronized_output) {
             Flow::Stop
         } else {
             Flow::Continue
@@ -480,7 +483,10 @@ impl State {
                 }
             }
             2004 => self.modes.bracketed_paste = on,
-            2026 => self.modes.synchronized_output = on,
+            2026 => {
+                self.modes.synchronized_output = on;
+                self.opened |= on;
+            }
             _ => {}
         }
     }

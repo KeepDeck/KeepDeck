@@ -27,10 +27,10 @@ fn emulator(cols: usize, rows: usize, scrollback: usize) -> VtEmulator {
 }
 
 /// Feeds all of `bytes`: `process` stops where a synchronized update
-/// closes.
+/// opens or closes.
 fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
     while !bytes.is_empty() {
-        let read = em.process(bytes);
+        let read = em.process(bytes).unwrap_or(bytes.len());
         bytes = &bytes[read..];
     }
     black_box(em.take_changes());

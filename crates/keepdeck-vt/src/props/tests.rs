@@ -340,10 +340,12 @@ proptest! {
         prop_assert!(held_lines(&em) == main.0, "the main buffer changed");
     }
 
-    /// `process` stops exactly where an open synchronized update
-    /// closes, and reads everything else.
+    /// `process` stops exactly where a synchronized update opens or an
+    /// open one closes, and reads everything else: the stops of a whole
+    /// read are those found a byte at a time, and every change of the
+    /// mode is among them.
     #[test]
-    fn process_stops_only_where_an_update_closes(
+    fn process_stops_only_where_an_update_opens_or_closes(
         setup in streams::setup(),
         pieces in vec(prop_oneof![
             6 => streams::piece(SHORT),
@@ -354,14 +356,19 @@ proptest! {
         ], 1..16),
     ) {
         let stream = pieces.concat();
-        // Where an update closes, read a byte at a time.
+        // Where the read stops, and where the mode changes, a byte at a
+        // time.
         let mut by_byte = VtEmulator::new(setup);
-        let mut closes = Vec::new();
+        let (mut stops_by_byte, mut changes) = (Vec::new(), Vec::new());
         for (at, &byte) in stream.iter().enumerate() {
             let open = by_byte.modes().synchronized_output;
-            prop_assert_eq!(by_byte.process(&[byte]), 1);
-            if open && !by_byte.modes().synchronized_output {
-                closes.push(at + 1);
+            match by_byte.process(&[byte]) {
+                Some(1) => stops_by_byte.push(at + 1),
+                None => {}
+                other => prop_assert!(false, "a byte read as {:?}", other),
+            }
+            if open != by_byte.modes().synchronized_output {
+                changes.push(at + 1);
             }
         }
         // Where `process` stops when given the whole stream.
@@ -369,15 +376,22 @@ proptest! {
         let mut stops = Vec::new();
         let mut from = 0;
         while from < stream.len() {
-            let taken = whole.process(&stream[from..]);
-            prop_assert!(taken >= 1 && taken <= stream.len() - from);
-            from += taken;
-            stops.push(from);
+            match whole.process(&stream[from..]) {
+                Some(taken) => {
+                    prop_assert!(taken >= 1 && taken <= stream.len() - from);
+                    from += taken;
+                    stops.push(from);
+                }
+                None => from = stream.len(),
+            }
         }
-        if closes.last() != Some(&stream.len()) {
-            closes.push(stream.len());
-        }
-        prop_assert_eq!(stops, closes);
+        prop_assert!(
+            changes.iter().all(|at| stops_by_byte.contains(at)),
+            "every change of the mode stops the read: {:?} among {:?}",
+            changes,
+            stops_by_byte
+        );
+        prop_assert_eq!(stops, stops_by_byte);
     }
 
     /// A width change keeps the content of every logical line wholly
