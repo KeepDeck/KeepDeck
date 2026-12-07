@@ -372,6 +372,25 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
     sessions.stop_and_wait(id).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_limit_the_page_sets_is_what_its_terminals_keep() {
+    let sessions = SessionMachine::start();
+    let pasteboard = Arc::new(Pasteboard::default());
+    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _);
+    let (facts, heard) = sink();
+    core.claim(theme(), facts).expect("the terminals start");
+    core.set_history_limit(5);
+    // 40 lines on a screen of 24 rows, the cursor's below them: 17 went
+    // into the history, which keeps the last 5.
+    let script = r"seq 1 40; printf '\033]2;printed\007'; sleep 30";
+    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    hear(&heard, &title(id, "printed"));
+    let copied = core.copy(id).await;
+    assert_eq!(pasteboard.texts(), [numbers(13, 40)]);
+    assert!(matches!(copied, Copied::Text { lines: 28, .. }));
+    sessions.stop_and_wait(id).await;
+}
+
 /// What a flooded terminal handed out: its latest Frame, and the titles it
 /// told the page — each a line's number, the last of the lines its piece
 /// of output held — which must only grow.

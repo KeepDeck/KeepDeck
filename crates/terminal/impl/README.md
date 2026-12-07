@@ -124,9 +124,11 @@ the page's first claim, in the page's theme, each screen keeping
   and draws; `term_input` — «paste and send»; `term_copy` — the
   terminal's whole shown buffer copied from the core straight to the
   clipboard, answered with its lines and bytes once it is (`Copied`);
-  `pty_release` — the terminal and its history freed, answered
-  `Freed` or `Nothing`. A release is the only way a history goes: a
-  program's exit frees nothing.
+  `term_history_limit` — the rows of history every terminal keeps, from
+  then on and in each one opened after (the page sets it once it has
+  claimed the terminals); `pty_release` — the terminal and its history
+  freed, answered `Freed` or `Nothing`. A release is the only way a
+  history goes: a program's exit frees nothing.
 - **The clipboard** is written through the app's clipboard plugin, by one
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.

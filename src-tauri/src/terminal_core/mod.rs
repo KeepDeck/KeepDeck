@@ -1,9 +1,9 @@
 //! The app's terminal core: the window's terminals, which a Pane session's
 //! output is read into, and its doors for the page — the claim of a page
-//! life, the layout's sizes, the input, the copy, the release. One for the
-//! app, managed; the spawn door hands it to the PTY feature as its
-//! `Screens` (`screens.rs`), and the terminals write the clipboard through
-//! the clipboard plugin (`clipboard.rs`).
+//! life, the layout's sizes, the input, the copy, the history's limit, the
+//! release. One for the app, managed; the spawn door hands it to the PTY
+//! feature as its `Screens` (`screens.rs`), and the terminals write the
+//! clipboard through the clipboard plugin (`clipboard.rs`).
 //!
 //! It decides nothing. What a piece of output, a size, an input or a
 //! release means is the terminal feature's; which session the PTY feature
@@ -173,6 +173,15 @@ impl TerminalCore {
         answered.await.unwrap_or(Copied::Nothing)
     }
 
+    /// Every terminal of the window keeps `rows` rows of history from now
+    /// on, and so does each one opened after. Before the page's claim there
+    /// are no terminals to tell: the page sets it once it has claimed them.
+    pub fn set_history_limit(&self, rows: usize) {
+        if let Some(terminals) = self.terminals() {
+            terminals.set_history_limit(rows);
+        }
+    }
+
     /// The window's terminals, taken out of the lock: a terminal's output
     /// may wait for its feeder, and a wait under the lock would hold every
     /// door — the release that ends such a wait too.
@@ -247,6 +256,12 @@ pub async fn term_copy(
     session: SessionId,
 ) -> Result<Copied, String> {
     Ok(core.copy(session).await)
+}
+
+/// How many rows of history each terminal keeps: the page's setting.
+#[tauri::command]
+pub fn term_history_limit(core: tauri::State<'_, TerminalCore>, rows: usize) {
+    core.set_history_limit(rows);
 }
 
 /// The lifecycle's command for a session is done: its terminal is freed.

@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { Copied } from "../../ipc/generated/terminal/Copied";
 import type { Input } from "../../ipc/generated/terminal/Input";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
@@ -29,13 +30,14 @@ describe("the window's terminal core, through its doors", () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  /** A page that claimed the window's terminals, and `script` running in a
-   * Pane session it opened: the titles its program set, and what its
-   * session's channel told the page. */
-  async function program(script: string) {
+  /** A page that claimed the window's terminals — and did `claimed` then —
+   * and `script` running in a Pane session it opened: the titles its
+   * program set, and what its session's channel told the page. */
+  async function program(script: string, claimed: () => Promise<unknown> = async () => {}) {
     const d = (deck = await startDeck(host()));
     await d.workspaceUp();
     const facts = await claimTerminals();
+    await claimed();
     const launch = await d.leaseLaunch();
     const events: SessionEvent[] = [];
     const session = await openSession(paneShell(script), launch.permit, launch.owner, (event) => events.push(event));
@@ -100,5 +102,17 @@ while :; do sleep 0.05; done`);
     await invoke("term_layout", { layout, terminals });
     await until("the new size reached it", () => p.titles().includes("size 30 100"));
     expect(p.titles()).toEqual(["size 24 80", "size 30 100"]);
+  });
+
+  it("copies a terminal's 200 000 lines from the core to the clipboard port, and says how many and how big", async () => {
+    // The history keeps 200 000 rows, set before the program opens; it
+    // prints its numbered lines and then names itself. The harness has no
+    // clipboard plugin: the text goes to the port, and this machine's
+    // pasteboard is left alone.
+    const p = await program(String.raw`awk 'BEGIN { for (i = 1; i <= 200000; i++) printf "%d\r\n", i }'; title printed`, () => invoke("term_history_limit", { rows: 200_000 }));
+    await until("it printed every line", () => p.titled("printed"));
+    const copied = await invoke<Copied>("term_copy", { session: p.session });
+    const text = Array.from({ length: 200_000 }, (_, i) => String(i + 1)).join("\n");
+    expect(copied).toEqual({ kind: "text", lines: 200_000, bytes: new TextEncoder().encode(text).length } satisfies Copied);
   });
 });
