@@ -13,7 +13,10 @@ use super::layout::{Layout, ViewId};
 /// in the order they were made.
 ///
 /// A display's refreshes, each a [`FrameTick`], drive the drawing of its
-/// views.
+/// views. What else comes back from it goes out as its implementation's own
+/// facts, each when it is first known and on each change: the cell of its
+/// face and its scale, whether its window is hidden, the system's
+/// [`ScrollerStyle`], a lost device, and how layouts are placed.
 pub trait TerminalDisplay: Send + Sync {
     /// A new page life: its layouts' epochs start anew, wherever its page
     /// starts them.
