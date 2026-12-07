@@ -4,7 +4,6 @@
 
 use std::collections::VecDeque;
 
-use super::wrapped_len;
 use crate::{Cell, CellFlags, Row};
 
 /// A held line: its number, the rows it arrived in and the rows the limit
@@ -24,6 +23,27 @@ struct Item {
     gap: Vec<Cell>,
 }
 
+/// How many cells row `i`, which has a row after it, gives its line: a wide
+/// cluster that starts the next row wrapped early and left up to its span
+/// less one empty cells after the last cluster of row `i`, its padding
+/// included; those are no cells of the line.
+fn given(rows: &[Row], i: usize, cols: usize) -> usize {
+    let head = &rows[i + 1].cells()[0];
+    if !head.is_wide() {
+        return cols;
+    }
+    let mut covered = 0;
+    for (x, cell) in rows[i].cells().iter().enumerate() {
+        if cell.has_content() {
+            covered = match cell.is_wide() {
+                true => (x + cell.span(cols)).min(cols),
+                false => x + 1,
+            };
+        }
+    }
+    cols - (head.span(cols) - 1).min(cols - covered)
+}
+
 /// A line's items, read from the rows it arrived in.
 fn items(rows: &[Row]) -> Vec<Item> {
     let cols = rows[0].cells().len();
@@ -33,7 +53,7 @@ fn items(rows: &[Row]) -> Vec<Item> {
     for (i, row) in rows.iter().enumerate() {
         let cells = row.cells();
         let end = if i < last {
-            wrapped_len(rows, i, cols)
+            given(rows, i, cols)
         } else {
             cells.len()
         };
