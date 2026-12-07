@@ -1,6 +1,6 @@
 use keepdeck_vt::{Key, KeyPress, Modes, Mods};
 
-use super::key_bytes;
+use super::{key_bytes, writes, Input};
 
 #[path = "../../../../../keepdeck-vt/tests/conformance/keys_rows.rs"]
 mod keys_rows;
@@ -97,4 +97,60 @@ fn shift_alt_enter_is_xterm() {
             "{held:?}"
         );
     }
+}
+
+fn paste(text: &str, submit: bool) -> Input {
+    Input::Paste {
+        text: text.to_string(),
+        submit,
+    }
+}
+
+/// The modes with bracketed paste (`?2004`) set or not.
+fn bracketed(on: bool) -> Modes {
+    Modes {
+        bracketed_paste: on,
+        ..Modes::default()
+    }
+}
+
+#[test]
+fn a_paste_is_bracketed_only_when_the_program_asked() {
+    assert_eq!(
+        writes(&paste("ls", false), bracketed(true)),
+        [b"\x1b[200~ls\x1b[201~".to_vec()]
+    );
+    assert_eq!(
+        writes(&paste("ls", false), bracketed(false)),
+        [b"ls".to_vec()]
+    );
+}
+
+#[test]
+fn a_paste_is_one_write_its_line_breaks_cr_and_nothing_else_filtered() {
+    assert_eq!(
+        writes(&paste("a\nb\r\nc\x1b[2J", false), bracketed(false)),
+        [b"a\rb\rc\x1b[2J".to_vec()]
+    );
+}
+
+#[test]
+fn submit_is_enter_as_a_write_of_its_own_after_the_paste() {
+    assert_eq!(
+        writes(&paste("a\nb", true), bracketed(true)),
+        [b"\x1b[200~a\rb\x1b[201~".to_vec(), b"\r".to_vec()]
+    );
+}
+
+#[test]
+fn an_empty_paste_writes_nothing_and_submit_still_sends_enter() {
+    assert!(writes(&paste("", false), bracketed(true)).is_empty());
+    assert_eq!(writes(&paste("", true), bracketed(true)), [b"\r".to_vec()]);
+}
+
+#[test]
+fn a_paste_reads_as_the_page_writes_it() {
+    let input: Input =
+        serde_json::from_str(r#"{"kind":"paste","text":"ls","submit":true}"#).expect("a paste");
+    assert_eq!(input, paste("ls", true));
 }
