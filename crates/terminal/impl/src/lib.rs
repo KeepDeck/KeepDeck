@@ -6,7 +6,10 @@
 //! and the rules that build one from keepdeck-vt's screen, in a
 //! [`domain::theme::TerminalTheme`]'s colours. Whatever draws a pane draws
 //! only what its Frame says, so a pane whose Frame equals the last one shown
-//! is not drawn again.
+//! is not drawn again. Each terminal's own machine,
+//! [`domain::terminal`], decides when its screen is shown — never while the
+//! program holds a synchronized update open — when its program hears a
+//! resize, and that only a release frees its screen and history.
 //!
 //! [`infrastructure`] draws it: [`infrastructure::paint`] puts a Frame into a
 //! texture on the GPU, and on macOS [`infrastructure::macos`] says where its

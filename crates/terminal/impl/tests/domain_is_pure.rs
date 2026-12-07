@@ -23,9 +23,9 @@ fn the_domain_names_nothing_that_does_io_and_nothing_of_the_infrastructure() {
         domain.dependencies
     );
     // mod, frame/mod, frame/build, layout, theme, metrics, marker, place,
-    // epochs, keys
+    // epochs, keys, terminal
     assert!(
-        domain.files.len() >= 10,
+        domain.files.len() >= 11,
         "the domain's files were found: {:?}",
         domain.files
     );
