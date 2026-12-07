@@ -137,6 +137,19 @@ fn terminals_with_a_slow() -> (Terminals, Ears) {
     })
 }
 
+/// Whether the feeders still running — each holds the outlet beside the
+/// table — come down to `count` within [`WAIT`].
+fn running_comes_to(terminals: &Terminals, count: usize) -> bool {
+    let end = Instant::now() + WAIT;
+    while Arc::strong_count(&terminals.out) - 1 != count {
+        if Instant::now() > end {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
 /// The text a Frame shows, its rows' trailing blanks dropped.
 fn text(frame: &Frame) -> String {
     let rows: Vec<String> = frame
@@ -322,7 +335,13 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     let grid = Grid { cols: 30, rows: 6 };
     terminals.resize(A, grid);
     assert_eq!(ears.expect(A).out, Out::PtySize(grid));
+    assert!(running_comes_to(&terminals, 2), "both feeders run");
+    // A release still frees it: its feeder ends, and B's goes on.
     terminals.release(A);
+    assert!(
+        running_comes_to(&terminals, 1),
+        "the fallen one's feeder ends"
+    );
     terminals.output(B, bytes(" gamma"));
     assert_eq!(text(&ears.frame(B).0), "beta gamma");
     ears.silent(A);
