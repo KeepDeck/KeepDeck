@@ -10,7 +10,7 @@ use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
 use base64::Engine as _;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Whose session a row is, in these tests: the pane it was opened for.
 type Tag = &'static str;
@@ -249,6 +249,63 @@ async fn a_bytes_session_whose_page_is_gone_is_stopped() {
         .await
         .expect("started");
     over(&sessions, id).await;
+}
+
+/// A Bytes session's program never waits on its page: with the page stuck on
+/// its first message, a program writing twice the queue's cap still
+/// finishes, and the page, once it moves again, is told what was dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bytes_sessions_program_finishes_while_its_page_is_stuck() {
+    let sessions = SessionMachine::<Tag>::start();
+    let (open_gate, gate) = channel::<()>();
+    let (tell, heard) = channel();
+    let mut gate = Some(gate);
+    let stuck = move |event| {
+        if let Some(gate) = gate.take() {
+            let _ = gate.recv();
+        }
+        tell.send(event).is_ok()
+    };
+    let flood = format!("head -c {} /dev/zero | tr '\\0' 'x'", 2 * OUTPUT_CAP_BYTES);
+    let bytes = spec(&flood, SessionMode::Bytes);
+    let id = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            None,
+            bytes,
+            stuck,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let finished = || {
+        sessions
+            .table
+            .get(id)
+            .is_some_and(|session| session.has_exited())
+    };
+    while !finished() {
+        assert!(Instant::now() < deadline, "the program waits on its page");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    open_gate.send(()).unwrap();
+    let output: Vec<u8> = until_exit(&heard)
+        .iter()
+        .flat_map(|event| match event {
+            SessionEvent::Output { data } => base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap(),
+            SessionEvent::Exit { .. } => Vec::new(),
+        })
+        .collect();
+    let marker = b"[keepdeck] dropped ";
+    assert!(
+        output.windows(marker.len()).any(|at| at == marker),
+        "the page is told of the gap"
+    );
 }
 
 /// A screen that answers its program's first bytes at once through the
