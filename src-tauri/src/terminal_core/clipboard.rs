@@ -50,11 +50,13 @@ impl PluginClipboard {
                     // The plugin panics once the app's exit has let its
                     // pasteboard go: that text is lost, not the thread.
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-                        if let Some(plugin) =
-                            app.try_state::<tauri_plugin_clipboard_manager::Clipboard<R>>()
-                        {
-                            let _ = plugin.write_text(text);
-                        }
+                        in_pool(|| {
+                            if let Some(plugin) =
+                                app.try_state::<tauri_plugin_clipboard_manager::Clipboard<R>>()
+                            {
+                                let _ = plugin.write_text(text);
+                            }
+                        });
                     }));
                 }
             })?;
@@ -104,6 +106,20 @@ impl Waiting {
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
+}
+
+/// `write` inside an autorelease pool of its own: the writer thread lives
+/// as long as the app, and what AppKit autoreleases for a pasteboard write
+/// — a large copy's representations — would otherwise wait in the thread's
+/// own pool until it ends.
+#[cfg(target_os = "macos")]
+fn in_pool(write: impl FnOnce()) {
+    objc2::rc::autoreleasepool(|_| write());
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_pool(write: impl FnOnce()) {
+    write();
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
