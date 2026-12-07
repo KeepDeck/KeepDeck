@@ -10,7 +10,7 @@ use std::rc::Weak;
 use std::time::Instant;
 
 use block2::RcBlock;
-use keepdeck_fsm::{Owed, Work};
+use keepdeck_fsm::Owed;
 use objc2::rc::autoreleasepool;
 use objc2_core_foundation::{
     kCFRunLoopCommonModes, CFAbsoluteTimeGetCurrent, CFRetained, CFRunLoop, CFRunLoopActivity,
@@ -19,6 +19,7 @@ use objc2_core_foundation::{
 
 use super::Stage;
 use crate::domain::epochs::{Effect, Event};
+use crate::infrastructure::timers::Timers;
 
 /// Just before Core Animation's commit, after everything else.
 const ORDER: isize = 1_999_000;
@@ -64,11 +65,12 @@ impl Drop for Observer {
 
 /// The epochs' one timer: the end of a wait for the marker. Its run loop
 /// timer only wakes the main run loop when the wait ends, so a pass runs even
-/// when nothing else would; the pass then takes the timer's event.
+/// when nothing else would; the pass then takes the timer's event. Which
+/// wait is owed and when it ends is kept by the runtime's rules
+/// ([`Timers`]).
 pub(super) struct Deadline {
     timer: CFRetained<CFRunLoopTimer>,
-    /// When the wait the epochs owe ends, and the event that says so.
-    armed: Option<(Instant, Event)>,
+    timers: Timers<Event>,
 }
 
 /// A date that never comes.
@@ -85,42 +87,32 @@ impl Deadline {
         // SAFETY: the default allocator; the block does nothing.
         let timer = unsafe { CFRunLoopTimer::with_handler(None, NEVER, ONCE, 0, 0, Some(&wake)) }?;
         CFRunLoop::main()?.add_timer(Some(&timer), common());
-        Some(Deadline { timer, armed: None })
+        Some(Deadline {
+            timer,
+            timers: Timers::new(),
+        })
     }
 
-    /// The timer the epochs owe now, as the framework runs a machine's work:
-    /// a wait already armed for the same event goes on, a new one starts now,
-    /// and one no longer owed is dropped. The epochs owe nothing but timers.
+    /// The timer the epochs owe now: a wait already owed goes on, a new one
+    /// starts now, and one no longer owed is dropped.
     pub fn owe(&mut self, owed: Owed<Effect, Event>) {
-        let wanted = owed.into_iter().find_map(|work| match work {
-            Work::After(delay, event) => Some((delay, event)),
-            Work::Run(_) => None,
-        });
-        match wanted {
-            Some((_, event))
-                if self
-                    .armed
-                    .as_ref()
-                    .is_some_and(|(_, armed)| *armed == event) => {}
-            Some((delay, event)) => {
-                self.timer
-                    .set_next_fire_date(CFAbsoluteTimeGetCurrent() + delay.as_secs_f64());
-                self.armed = Some((Instant::now() + delay, event));
-            }
-            None => {
-                self.timer.set_next_fire_date(NEVER);
-                self.armed = None;
-            }
-        }
+        self.timers.owe(owed, Instant::now());
+        self.wake_at_next();
     }
 
     /// The event of a wait that has ended by `now`.
     pub fn due(&mut self, now: Instant) -> Option<Event> {
-        if !self.armed.as_ref().is_some_and(|(at, _)| now >= *at) {
-            return None;
-        }
-        self.timer.set_next_fire_date(NEVER);
-        self.armed.take().map(|(_, event)| event)
+        let ended = self.timers.due(now);
+        self.wake_at_next();
+        ended
+    }
+
+    /// The run loop woken when the next wait ends, or never.
+    fn wake_at_next(&self) {
+        let date = self.timers.next().map_or(NEVER, |at| {
+            CFAbsoluteTimeGetCurrent() + at.saturating_duration_since(Instant::now()).as_secs_f64()
+        });
+        self.timer.set_next_fire_date(date);
     }
 }
 

@@ -318,7 +318,7 @@ impl Stage {
     fn pass(&mut self, now: Instant) {
         self.follow_scale();
         self.follow_painter();
-        if let Some(ended) = self.deadline.due(now) {
+        while let Some(ended) = self.deadline.due(now) {
             self.handle(ended);
         }
         if self.epochs.idle() {
