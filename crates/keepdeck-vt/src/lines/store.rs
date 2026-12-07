@@ -1,14 +1,17 @@
 //! The history: lines that left the main screen, in blocks, numbered for
 //! good, counted against the history limit by the rows they arrived in, and
-//! laid out at the store's width when read.
+//! laid out at the store's width when read. Its closed blocks outside the
+//! view are handed out to be packed, and read through a cache once packed.
 
 use std::collections::VecDeque;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
+use std::sync::Arc;
 
 #[cfg(test)]
 use super::block::BLOCK_LINES;
 use super::block::{Block, Body};
-use super::line::{layout, rows_at, LineText};
+use super::line::{layout, rows_at, LineHeader, LineText};
+use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile, Fate};
 use super::{LineNo, Toward};
 use crate::Row;
@@ -32,6 +35,13 @@ pub(crate) struct LineStore {
     cut: bool,
     /// The lines ED3 or RIS set aside until the frame closes.
     pending: Option<Pending>,
+    /// The next block's serial.
+    made: u64,
+    /// The first and the last line the view shows: their blocks are not
+    /// packed.
+    window: Option<(u64, u64)>,
+    /// The packed blocks' bodies read last, unpacked.
+    cache: Cache,
 }
 
 /// The history ED3 or RIS set aside: matched to the reprint when the frame
@@ -77,6 +87,9 @@ impl LineStore {
             high: 0,
             cut: false,
             pending: None,
+            made: 0,
+            window: None,
+            cache: Cache::default(),
         }
     }
 
@@ -129,7 +142,8 @@ impl LineStore {
             if let Some(last) = self.blocks.back_mut() {
                 last.close();
             }
-            self.blocks.push_back(Block::new(number));
+            self.blocks.push_back(Block::new(number, self.made));
+            self.made += 1;
         }
         let width = self.width;
         let block = self.blocks.back_mut().expect("a block takes the line");
@@ -197,7 +211,9 @@ impl LineStore {
         self.lines -= 1;
         self.cut = true;
         if block.front == block.end {
+            let made = block.made;
             self.blocks.pop_front();
+            self.cache.forget(made);
         }
     }
 
@@ -206,7 +222,9 @@ impl LineStore {
         if self.lines > 0 {
             self.cut = true;
         }
-        self.blocks.clear();
+        for block in self.blocks.drain(..) {
+            self.cache.forget(block.made);
+        }
         (self.rows, self.arrival, self.lines) = (0, 0, 0);
     }
 
@@ -217,7 +235,8 @@ impl LineStore {
         let index = block.end - 1;
         let header = block.headers[index];
         let mut rows = Vec::new();
-        let view = block.view();
+        let bytes = self.cache.take(block.made, &block.body);
+        let view = bytes.view();
         layout(
             view.line(index),
             &header,
@@ -231,7 +250,9 @@ impl LineStore {
         block.rows -= u64::from(header.rows);
         block.trim_open();
         if block.front == block.end {
+            let made = block.made;
             self.blocks.pop_back();
+            self.cache.forget(made);
         }
         self.rows -= u64::from(header.rows);
         self.arrival -= u64::from(header.arrival);
@@ -252,11 +273,16 @@ impl LineStore {
         self.width = width;
         self.rows = 0;
         for block in &mut self.blocks {
-            let view = block.body.view();
+            let held = block.front..block.end;
+            // Only a line with a wide unit is counted from its body.
+            let wide = block.headers[held.clone()].iter().any(LineHeader::has_unit);
+            let bytes = wide.then(|| self.cache.take(block.made, &block.body));
+            let view = bytes.as_ref().map(Unpacked::view);
             let mut rows = 0;
-            for index in block.front..block.end {
+            for index in held {
                 let header = &mut block.headers[index];
-                header.rows = rows_at(header, view.line(index).layout, width);
+                let layout = view.map_or(&[][..], |view| view.line(index).layout);
+                header.rows = rows_at(header, layout, width);
                 rows += u64::from(header.rows);
             }
             block.rows = rows;
@@ -286,20 +312,6 @@ impl LineStore {
         panic!("held row past the store's rows")
     }
 
-    /// Line `index` of block `at` laid out at the store's width.
-    fn layout(&self, at: usize, index: usize, rows: &mut Vec<Row>, starts: &mut Vec<u32>) {
-        let block = &self.blocks[at];
-        let view = block.view();
-        layout(
-            view.line(index),
-            &block.headers[index],
-            view.palette(),
-            self.width,
-            rows,
-            starts,
-        );
-    }
-
     /// The held rows from `start` on, a line at a time: each line's number,
     /// its rows from the first asked and their first cells' offsets.
     pub(crate) fn rows_from(&self, start: u64) -> StoredRows<'_> {
@@ -313,6 +325,7 @@ impl LineStore {
             at,
             index,
             skip,
+            bytes: None,
         }
     }
 
@@ -342,37 +355,111 @@ impl LineStore {
     }
 
     /// Visits the held lines from `from` (or the next held one that way)
-    /// toward `toward`, until `visit` breaks; returns whether it did.
+    /// toward `toward`, until `visit` breaks; returns whether it did. A
+    /// packed block is read through the cache.
     pub(crate) fn scan(
-        &self,
+        &mut self,
         from: u64,
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        let mut each = |block: &Block, index: usize| {
-            let view = block.view();
-            let text = LineText::new(view.line(index), &block.headers[index]);
-            visit(LineNo(block.number(index)), &text)
+        let Self { blocks, cache, .. } = self;
+        let mut each = |block: &Block, indices: &mut dyn Iterator<Item = usize>| {
+            let mut indices = indices.peekable();
+            if indices.peek().is_none() {
+                // A block none of whose lines is visited is not unpacked.
+                return ControlFlow::Continue(());
+            }
+            let bytes = cache.take(block.made, &block.body);
+            let view = bytes.view();
+            for index in indices {
+                let text = LineText::new(view.line(index), &block.headers[index]);
+                visit(LineNo(block.number(index)), &text)?;
+            }
+            ControlFlow::Continue(())
         };
         match toward {
             Toward::Newer => {
-                for block in &self.blocks {
+                for block in blocks.iter() {
                     let start = from.saturating_sub(block.base).max(block.front as u64);
-                    for index in start as usize..block.end {
-                        each(block, index)?;
-                    }
+                    each(block, &mut (start as usize..block.end))?;
                 }
             }
             Toward::Older => {
-                for block in self.blocks.iter().rev() {
+                for block in blocks.iter().rev() {
                     let end = (from + 1).saturating_sub(block.base).min(block.end as u64);
-                    for index in (block.front..end as usize).rev() {
-                        each(block, index)?;
-                    }
+                    each(block, &mut (block.front..end as usize).rev())?;
                 }
             }
         }
         ControlFlow::Continue(())
+    }
+
+    // --- Packing --------------------------------------------------------------
+
+    /// The view shows held rows `rows`: the blocks holding their lines are
+    /// unpacked into the cache, and not handed out to be packed until the
+    /// view shows other rows.
+    pub(crate) fn show(&mut self, rows: Range<u64>) {
+        let end = rows.end.min(self.rows);
+        if rows.start >= end {
+            self.window = None;
+            return;
+        }
+        let (first, first_index, _) = self.locate(rows.start);
+        let (last, last_index, _) = self.locate(end - 1);
+        self.window = Some((
+            self.blocks[first].number(first_index),
+            self.blocks[last].number(last_index),
+        ));
+        let Self { blocks, cache, .. } = self;
+        for block in blocks.range(first..=last) {
+            cache.take(block.made, &block.body);
+        }
+    }
+
+    /// The newest closed block that is not packed, not out to be packed and
+    /// not shown, handed out to be packed.
+    pub(crate) fn take_pack_job(&mut self) -> Option<PackJob> {
+        let window = self.window;
+        let block = self.blocks.iter_mut().rev().find(|block| {
+            matches!(block.body, Body::Closed(_)) && !block.out && !shown(block, window)
+        })?;
+        let Body::Closed(body) = &block.body else {
+            unreachable!("a closed block was found")
+        };
+        block.out = true;
+        Some(PackJob {
+            made: block.made,
+            body: Arc::clone(body),
+        })
+    }
+
+    /// A packing comes back: the block it was made from keeps the packed
+    /// body, if the store still has it — held or set aside — unpacked and
+    /// not shown. A block the view shows now is handed out again once it is
+    /// not; a result for a block that is gone is dropped.
+    pub(crate) fn install(&mut self, packed: Packed) {
+        let window = self.window;
+        let pending = self
+            .pending
+            .iter_mut()
+            .flat_map(|pending| &mut pending.blocks);
+        let Some(block) = self
+            .blocks
+            .iter_mut()
+            .chain(pending)
+            .find(|block| block.made == packed.made)
+        else {
+            return;
+        };
+        if !matches!(block.body, Body::Closed(_)) {
+            return;
+        }
+        block.out = false;
+        if !shown(block, window) {
+            block.body = Body::Packed(packed.bytes);
+        }
     }
 
     // --- ED3, RIS and the frame's close ----------------------------------
@@ -419,6 +506,9 @@ impl LineStore {
             .iter()
             .any(|fate| matches!(fate, Fate::Same(_) | Fate::Changed(_)))
         {
+            for block in &pending.blocks {
+                self.cache.forget(block.made);
+            }
             return Closed::Unmatched;
         }
         // What each pending line becomes: kept, or given an incoming line's
@@ -441,6 +531,7 @@ impl LineStore {
             first = lines.end;
             let kept: Vec<usize> = lines.clone().filter(|&p| named[p].is_some()).collect();
             let (Some(&low), Some(&top)) = (kept.first(), kept.last()) else {
+                self.cache.forget(block.made);
                 continue;
             };
             if top - low + 1 == kept.len() && kept.iter().all(|&p| named[p] == Some(None)) {
@@ -458,20 +549,24 @@ impl LineStore {
                 let (rows, arrival) = match named[p] {
                     Some(Some(i)) => {
                         changed.push(LineNo(number));
-                        own_rows(&cycle[new[i].0], new[i].1)
+                        own_rows(&mut self.cache, &cycle[new[i].0], new[i].1)
                     }
-                    _ => own_rows(&block, index),
+                    _ => own_rows(&mut self.cache, &block, index),
                 };
                 self.push(&rows, number, Some(arrival));
             }
+            self.cache.forget(block.made);
         }
         let mut next = pending.end;
         for (i, fate) in fates.iter().enumerate() {
             if *fate == Fate::New {
-                let (rows, arrival) = own_rows(&cycle[new[i].0], new[i].1);
+                let (rows, arrival) = own_rows(&mut self.cache, &cycle[new[i].0], new[i].1);
                 self.push(&rows, next, Some(arrival));
                 next += 1;
             }
+        }
+        for block in &cycle {
+            self.cache.forget(block.made);
         }
         self.cut = cut;
         Closed::Matched { next, changed }
@@ -550,11 +645,19 @@ impl LineStore {
     }
 }
 
+/// Whether the view shows a line of `block`.
+fn shown(block: &Block, window: Option<(u64, u64)>) -> bool {
+    window.is_some_and(|(first, last)| {
+        block.number(block.front) <= last && block.end_number() > first
+    })
+}
+
 /// Line `index` of `block` laid out at the width it was read at — the rows
 /// it was stored from — and the rows it arrived in.
-fn own_rows(block: &Block, index: usize) -> (Vec<Row>, u32) {
+fn own_rows(cache: &mut Cache, block: &Block, index: usize) -> (Vec<Row>, u32) {
     let header = block.headers[index];
-    let view = block.view();
+    let bytes = cache.take(block.made, &block.body);
+    let view = bytes.view();
     let mut rows = Vec::new();
     layout(
         view.line(index),
@@ -574,6 +677,9 @@ pub(crate) struct StoredRows<'a> {
     index: usize,
     /// The rows of the next line to leave out.
     skip: u32,
+    /// Block `at`'s bytes, once its first line is read: a packed body the
+    /// cache does not hold is unpacked once for the walk.
+    bytes: Option<Unpacked<'a>>,
 }
 
 impl StoredRows<'_> {
@@ -585,14 +691,27 @@ impl StoredRows<'_> {
         rows: &mut Vec<Row>,
         starts: &mut Vec<u32>,
     ) -> Option<(u64, u32)> {
-        let block = self.store.blocks.get(self.at)?;
+        let store = self.store;
+        let block = store.blocks.get(self.at)?;
         let (index, skip) = (self.index, std::mem::take(&mut self.skip));
         let (from_rows, from_starts) = (rows.len(), starts.len());
-        self.store.layout(self.at, index, rows, starts);
+        let view = self
+            .bytes
+            .get_or_insert_with(|| store.cache.peek(block.made, &block.body))
+            .view();
+        layout(
+            view.line(index),
+            &block.headers[index],
+            view.palette(),
+            store.width,
+            rows,
+            starts,
+        );
         rows.drain(from_rows..from_rows + skip as usize);
         starts.drain(from_starts..from_starts + skip as usize);
         self.index += 1;
         if self.index >= block.end {
+            self.bytes = None;
             self.at += 1;
             self.index = self
                 .store

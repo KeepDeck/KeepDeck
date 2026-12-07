@@ -1,14 +1,16 @@
-//! The store against a plainly right history (`reference`), and the layout
-//! of the lines a terminal makes hardest to lay out.
+//! The store against a plainly right history (`reference`), the layout of
+//! the lines a terminal makes hardest to lay out, and packing.
 
 use std::ops::ControlFlow;
 
 use proptest::collection::vec;
 use proptest::prelude::*;
 
+use super::block::{BlockView, Body, Builder, BLOCK_LINES};
+use super::pack::{unpack, Cache, Unpacked};
 use super::reference::{self, RefLine, Reference};
-use super::{Closed, LineNo, LineStore, RowId, Toward, PIECE};
-use crate::{Palette, Row, Setup, TermColor, VtEmulator};
+use super::{pack, Closed, LineNo, LineStore, PackJob, RowId, Toward, PIECE};
+use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
 
 /// The clusters a line is printed from: narrow, wide, a VS16 emoji, a ZWJ
 /// family, a combining mark and a written space.
@@ -146,6 +148,9 @@ enum Op {
     /// ED3, the reprint and the frame's close, with new lines from the
     /// specs, on a screen of so many rows.
     Cycle(Shape, Vec<Spec>, usize),
+    /// Every block the store hands out packed: what it reads must not
+    /// change, then or after.
+    Pack,
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -161,6 +166,7 @@ fn op() -> impl Strategy<Value = Op> {
         2 => prop_oneof![0usize..=40, 40usize..=2000].prop_map(Op::Limit),
         1 => (1usize..4).prop_map(Op::Pull),
         2 => (shape, vec(spec(), 1..4), 1usize..4).prop_map(|(s, specs, rows)| Op::Cycle(s, specs, rows)),
+        2 => Just(Op::Pack),
     ]
 }
 
@@ -237,6 +243,7 @@ impl Pair {
                 }
             }
             Op::Cycle(shape, specs, screen_rows) => self.cycle(shape, specs, *screen_rows),
+            Op::Pack => pack_all(&mut self.store),
         }
     }
 
@@ -376,8 +383,8 @@ impl Pair {
     }
 
     /// Everything the store holds against the reference.
-    fn check(&self) {
-        let (store, reference) = (&self.store, &self.reference);
+    fn check(&mut self) {
+        let (store, reference) = (&mut self.store, &self.reference);
         store.check().unwrap();
         let numbers: Vec<u64> = reference.lines.iter().map(|line| line.number).collect();
         let expected = reference.rows();
@@ -435,6 +442,13 @@ impl Pair {
                 assert_eq!(seen, want, "scan {toward:?} from {middle}");
             }
         }
+    }
+}
+
+/// Packs every block the store hands out, on this thread.
+fn pack_all(store: &mut LineStore) {
+    while let Some(job) = store.take_pack_job() {
+        store.install(pack(&job));
     }
 }
 
@@ -570,7 +584,7 @@ fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
 }
 
 /// Every held line's number and text.
-fn lines(em: &VtEmulator) -> Vec<(u64, String)> {
+fn lines(em: &mut VtEmulator) -> Vec<(u64, String)> {
     let mut lines = Vec::new();
     em.scan(LineNo(0), Toward::Newer, |line, text| {
         lines.push((line.0, text.text().trim_end().to_string()));
@@ -590,9 +604,9 @@ fn numbered(lines: &[(u64, &str)]) -> Vec<(u64, String)> {
 fn eviction_drops_whole_lines_and_counts_arrival_rows() {
     // `abcdefgh` arrived in two rows: with `x` and `y` in, the history's
     // four rows pass the limit of three, and the line leaves whole.
-    let em = emulator(4, 2, 3, b"abcdefgh\r\nx\r\ny\r\nz\r\nw");
+    let mut em = emulator(4, 2, 3, b"abcdefgh\r\nx\r\ny\r\nz\r\nw");
     assert_eq!(
-        lines(&em),
+        lines(&mut em),
         numbered(&[(1, "x"), (2, "y"), (3, "z"), (4, "w")])
     );
     // Narrowed, two lines take four rows of history and still count the two
@@ -601,7 +615,7 @@ fn eviction_drops_whole_lines_and_counts_arrival_rows() {
     em.resize(2, 2);
     assert_eq!(em.view().visible_start(), 4);
     assert_eq!(
-        lines(&em),
+        lines(&mut em),
         numbered(&[(0, "abcd"), (1, "efgh"), (2, "i"), (3, "j")])
     );
 }
@@ -610,9 +624,9 @@ fn eviction_drops_whole_lines_and_counts_arrival_rows() {
 fn lowering_the_limit_evicts_at_once() {
     let mut em = emulator(4, 2, 10, b"a\r\nb\r\nc\r\nd\r\ne");
     em.set_history_limit(1);
-    assert_eq!(lines(&em), numbered(&[(2, "c"), (3, "d"), (4, "e")]));
+    assert_eq!(lines(&mut em), numbered(&[(2, "c"), (3, "d"), (4, "e")]));
     em.set_history_limit(0);
-    assert_eq!(lines(&em), numbered(&[(3, "d"), (4, "e")]));
+    assert_eq!(lines(&mut em), numbered(&[(3, "d"), (4, "e")]));
 }
 
 #[test]
@@ -622,7 +636,7 @@ fn raising_it_keeps_everything() {
     em.set_history_limit(100);
     assert_eq!(em.view().first(), LineNo(1), "nothing comes back");
     feed(&mut em, b"\r\nf\r\ng");
-    let numbers: Vec<u64> = lines(&em).iter().map(|line| line.0).collect();
+    let numbers: Vec<u64> = lines(&mut em).iter().map(|line| line.0).collect();
     assert_eq!(numbers, [1, 2, 3, 4, 5, 6]);
 }
 
@@ -631,7 +645,7 @@ fn the_open_line_is_split_at_256_rows() {
     // A line of 300 rows: its first 256 go to the store as one line while
     // its rest is still on the screen, and the rest is the next number,
     // continuing it.
-    let em = emulator(4, 2, 1000, "x".repeat(4 * 300).as_bytes());
+    let mut em = emulator(4, 2, 1000, "x".repeat(4 * 300).as_bytes());
     let view = em.view();
     assert_eq!(view.held(), 300);
     let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
@@ -662,4 +676,220 @@ fn the_open_line_is_split_at_256_rows() {
         ControlFlow::Continue(())
     });
     assert_eq!(texts, [(0, 4 * PIECE, false), (1, 4 * 44, true)]);
+}
+
+// --- Packing ------------------------------------------------------------------
+
+/// Line `number`, as the packing tests print it: its number first, then
+/// clusters wide and narrow in turning styles, at 20 columns.
+fn styled_line(number: u64) -> Vec<Row> {
+    let n = number as usize;
+    let pieces = (0..12)
+        .map(|k| {
+            if k % 3 == 0 {
+                Piece::Style((n + k) % STYLES.len())
+            } else {
+                Piece::Cluster((n * 7 + k) % CLUSTERS.len())
+            }
+        })
+        .collect();
+    let spec = Spec {
+        pieces,
+        width: 20,
+        continues: false,
+    };
+    arrive(&spec, number)
+}
+
+/// A store at 20 columns holding `count` styled lines: closed blocks of 256
+/// lines, then the open one.
+fn styled_store(count: u64) -> LineStore {
+    let mut store = LineStore::new(usize::MAX, 20);
+    for number in 0..count {
+        store.push(&styled_line(number), number, None);
+    }
+    store
+}
+
+/// What a history gives back: every held row's cells and whether it
+/// continues a line, and every line's number and text.
+type ReadBack = (Vec<(Vec<Cell>, bool)>, Vec<(LineNo, String)>);
+
+/// What the store gives back.
+fn read_back(store: &mut LineStore) -> ReadBack {
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut walk = store.rows_from(0);
+    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    let rows = rows
+        .iter()
+        .map(|row| (row.cells().to_vec(), row.wrapped()))
+        .collect();
+    let mut texts = Vec::new();
+    let _ = store.scan(0, Toward::Newer, &mut |line, text| {
+        texts.push((line, text.text().to_string()));
+        ControlFlow::Continue(())
+    });
+    (rows, texts)
+}
+
+/// The number the first line of a job's block was printed with.
+fn first_line(job: &PackJob) -> u64 {
+    let text = BlockView::of(&job.body).line(0).text;
+    text[1..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|digits| digits.parse().ok())
+        .expect("a line's number leads its text")
+}
+
+/// The held rows of line `number`, as `show` takes them.
+fn rows_of(store: &LineStore, number: u64) -> std::ops::Range<u64> {
+    let top = store.index_of(number, 0);
+    top..top + 3
+}
+
+#[test]
+fn pack_then_unpack_gives_the_body_back() {
+    let mut store = styled_store(BLOCK_LINES as u64 + 10);
+    let before = read_back(&mut store);
+    let job = store
+        .take_pack_job()
+        .expect("the closed block is handed out");
+    assert!(
+        store.take_pack_job().is_none(),
+        "the open block is not, nor a block already out"
+    );
+    let packed = pack(&job);
+    assert!(
+        packed.bytes.len() < job.body.len(),
+        "packed into {} bytes of {}",
+        packed.bytes.len(),
+        job.body.len()
+    );
+    assert_eq!(*unpack(&packed.bytes), *job.body, "byte for byte");
+    store.install(packed);
+    assert!(store.take_pack_job().is_none(), "a packed block is done");
+    assert_eq!(
+        read_back(&mut store),
+        before,
+        "the same rows, styles and text"
+    );
+}
+
+#[test]
+fn the_shown_window_is_not_offered() {
+    let lines = BLOCK_LINES as u64;
+    let mut store = styled_store(3 * lines + 10);
+    let before = read_back(&mut store);
+    // The view shows rows of the second block.
+    store.show(rows_of(&store, lines + 5));
+    let mut jobs = Vec::new();
+    while let Some(job) = store.take_pack_job() {
+        jobs.push(job);
+    }
+    let firsts: Vec<u64> = jobs.iter().map(first_line).collect();
+    assert_eq!(
+        firsts,
+        [2 * lines, 0],
+        "the newest first; never the open block"
+    );
+    for job in &jobs {
+        store.install(pack(job));
+    }
+    // The view moves off it: it is handed out.
+    store.show(rows_of(&store, 5));
+    let job = store.take_pack_job().expect("the block no longer shown");
+    assert_eq!(first_line(&job), lines);
+    // Its packing comes back while the view shows it again: it stays
+    // unpacked, and is handed out once the view leaves it.
+    store.show(rows_of(&store, lines + 200));
+    store.install(pack(&job));
+    assert!(store.take_pack_job().is_none(), "shown");
+    store.show(0..0);
+    let again = store.take_pack_job().expect("not shown");
+    assert_eq!(first_line(&again), lines);
+    store.install(pack(&again));
+    assert!(store.take_pack_job().is_none());
+    assert_eq!(read_back(&mut store), before);
+}
+
+#[test]
+fn the_cache_keeps_four_bodies() {
+    let closed: Vec<_> = (0..6)
+        .map(|number| {
+            let mut builder = Builder::default();
+            builder.push(&styled_line(number));
+            builder.close()
+        })
+        .collect();
+    let bodies: Vec<Body> = (0u64..)
+        .zip(&closed)
+        .map(|(made, body)| {
+            let job = PackJob {
+                made,
+                body: body.clone(),
+            };
+            Body::Packed(pack(&job).bytes)
+        })
+        .collect();
+    let cached = |cache: &Cache, made: u64| {
+        matches!(cache.peek(made, &bodies[made as usize]), Unpacked::Bytes(_))
+    };
+    let mut cache = Cache::default();
+    for made in 0..5 {
+        cache.take(made, &bodies[made as usize]);
+    }
+    assert!(
+        !cached(&cache, 0),
+        "past four the least recently used leaves"
+    );
+    assert!((1..5).all(|made| cached(&cache, made)));
+    // A read keeps its body: the one read longest ago leaves next.
+    cache.take(1, &bodies[1]);
+    cache.take(5, &bodies[5]);
+    assert!(cached(&cache, 1) && !cached(&cache, 2));
+    let Unpacked::Bytes(body) = cache.peek(3, &bodies[3]) else {
+        panic!("cached")
+    };
+    assert_eq!(body, &*closed[3], "the body unpacked");
+    // A block that leaves the store leaves the cache.
+    cache.forget(3);
+    assert!(!cached(&cache, 3));
+}
+
+#[test]
+fn a_late_result_for_a_gone_block_is_dropped() {
+    let lines = BLOCK_LINES as u64;
+    // Evicted while its packing was out.
+    let mut store = styled_store(lines + 10);
+    let job = store.take_pack_job().expect("the closed block");
+    store.set_limit(4);
+    store.fit(0);
+    let kept = read_back(&mut store);
+    store.install(pack(&job));
+    store.check().unwrap();
+    assert_eq!(read_back(&mut store), kept);
+    // Written again by the frame's close, line 3 changed, while its packing
+    // was out: the old body would give line 3 back as it was.
+    let mut store = styled_store(lines + 10);
+    let job = store.take_pack_job().expect("the closed block");
+    let end = lines + 10;
+    store.set_aside(end);
+    for (at, number) in (end..).zip(0..end) {
+        let rows = styled_line(if number == 3 { 9999 } else { number });
+        store.push(&rows, at, None);
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: end,
+            changed: vec![LineNo(3)]
+        }
+    );
+    let written = read_back(&mut store);
+    assert!(written.1[3].1.starts_with("#9999"), "{:?}", written.1[3]);
+    store.install(pack(&job));
+    assert_eq!(read_back(&mut store), written, "line 3 keeps its new text");
+    let again = store.take_pack_job().expect("the block written again");
+    assert_ne!(again.made, job.made, "a body written again is a new block");
 }

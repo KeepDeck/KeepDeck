@@ -19,8 +19,8 @@ use crate::pen::Pen;
 use std::ops::ControlFlow;
 
 use crate::{
-    Changes, Colors, CursorShape, CursorState, Fact, LineNo, LineText, Modes, MouseEvent, Palette,
-    RenderView, Toward, Wheel,
+    Changes, Colors, CursorShape, CursorState, Fact, LineNo, LineText, Modes, MouseEvent, PackJob,
+    Packed, Palette, RenderView, RowId, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -225,14 +225,44 @@ impl VtEmulator {
 
     /// Visits the shown buffer's held lines with their texts, from line
     /// `from` (or the next held one that way) toward `toward`, until `visit`
-    /// breaks.
+    /// breaks. A packed block of the history is unpacked into the history's
+    /// cache, which keeps the four read last.
     pub fn scan(
-        &self,
+        &mut self,
         from: LineNo,
         toward: Toward,
         mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) {
-        self.state.buffers.active().scan(from, toward, &mut visit);
+        self.state
+            .buffers
+            .active_mut()
+            .scan(from, toward, &mut visit);
+    }
+
+    /// The view shows `rows` held rows from `top` — for the bottom of the
+    /// output, the screen's first row. The history's blocks holding them are
+    /// unpacked into its cache (it keeps four), so a view read after it
+    /// finds them unpacked, and none of them is packed until a `show` moves
+    /// the view off it. Call it before reading the view each time the view
+    /// moves. The alternate screen's rows are numbered from the main
+    /// screen's, so its view holds none of the history.
+    pub fn show(&mut self, top: RowId, rows: usize) {
+        self.state.buffers.main_mut().show(top, rows);
+    }
+
+    /// A closed block of the history to pack: the newest one that is not
+    /// packed, not shown and not already out. `pack` it on any thread and
+    /// hand the result to `install_packed` of this emulator.
+    pub fn take_pack_job(&mut self) -> Option<PackJob> {
+        self.state.buffers.main_mut().take_pack_job()
+    }
+
+    /// A packing comes back: the block it was made from keeps the packed
+    /// body from now on, if the history still has it unpacked and the view
+    /// does not show it; a block the view shows is offered again once it
+    /// does not, and a result for a block that is gone is dropped.
+    pub fn install_packed(&mut self, packed: Packed) {
+        self.state.buffers.main_mut().install_packed(packed);
     }
 
     /// The modes the caller encodes input and draws by.

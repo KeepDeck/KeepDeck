@@ -96,7 +96,7 @@ pub fn held_texts(em: &VtEmulator) -> Vec<String> {
 }
 
 /// Every held line's number and text, oldest first, trailing spaces cut.
-pub fn held_lines(em: &VtEmulator) -> Vec<(u64, String)> {
+pub fn held_lines(em: &mut VtEmulator) -> Vec<(u64, String)> {
     let mut lines = Vec::new();
     em.scan(LineNo(0), Toward::Newer, |line, text| {
         lines.push((line.0, text.text().trim_end().to_string()));

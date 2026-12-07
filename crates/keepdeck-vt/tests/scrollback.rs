@@ -81,9 +81,9 @@ fn sd_blank_row_ignores_bce() {
 
 #[test]
 fn a_wrapped_line_enters_history_as_one_number() {
-    let em = screen(4, 2, 10, b"abcdefghij\r\nx\r\ny");
+    let mut em = screen(4, 2, 10, b"abcdefghij\r\nx\r\ny");
     assert_eq!(
-        held_lines(&em),
+        held_lines(&mut em),
         [
             (0, "abcdefghij".to_string()),
             (1, "x".to_string()),

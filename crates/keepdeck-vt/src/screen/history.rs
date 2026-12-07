@@ -9,7 +9,7 @@ use std::ops::{ControlFlow, Range};
 
 use super::Screen;
 use crate::lines::{given_len, Closed, LineStore, LineText, Scratch, PIECE};
-use crate::{LineNo, Row, RowId, ShownRow, Toward};
+use crate::{LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
 impl Screen {
     /// The rows of history the limit counts: the stored lines' rows as they
@@ -409,12 +409,36 @@ impl Screen {
         found.map_or(self.held(), |at| stored + at)
     }
 
+    // --- Packing --------------------------------------------------------------
+
+    /// The view shows `rows` held rows from `top`: the stored lines among
+    /// them stay unpacked.
+    pub(crate) fn show(&mut self, top: RowId, rows: usize) {
+        let start = self.index_of(top) as u64;
+        if let Some(store) = &mut self.store {
+            store.show(start..start + rows as u64);
+        }
+    }
+
+    /// A closed block of the history to pack (`LineStore::take_pack_job`).
+    pub(crate) fn take_pack_job(&mut self) -> Option<PackJob> {
+        self.store.as_mut()?.take_pack_job()
+    }
+
+    /// A packing comes back (`LineStore::install`).
+    pub(crate) fn install_packed(&mut self, packed: Packed) {
+        if let Some(store) = &mut self.store {
+            store.install(packed);
+        }
+    }
+
     // --- Text -----------------------------------------------------------------
 
     /// Visits the held lines from `from` (or the next held one that way)
-    /// toward `toward`, each with its text, until `visit` breaks.
+    /// toward `toward`, each with its text, until `visit` breaks. Packed
+    /// lines are read through the store's cache.
     pub(crate) fn scan(
-        &self,
+        &mut self,
         from: LineNo,
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
@@ -427,24 +451,23 @@ impl Screen {
             }
         }
         let mut scratch = Scratch::default();
-        let stored = |visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>| {
-            self.store
-                .as_ref()
-                .map_or(ControlFlow::Continue(()), |store| {
-                    store.scan(from.0, toward, visit)
-                })
-        };
         match toward {
             Toward::Newer => {
-                if stored(visit).is_continue() {
-                    let newer = lines.iter().filter(|(line, _)| *line >= from);
-                    let _ = self.visit_ring(newer, &mut scratch, visit);
+                if let Some(store) = &mut self.store {
+                    if store.scan(from.0, toward, visit).is_break() {
+                        return;
+                    }
                 }
+                let newer = lines.iter().filter(|(line, _)| *line >= from);
+                let _ = self.visit_ring(newer, &mut scratch, visit);
             }
             Toward::Older => {
                 let older = lines.iter().rev().filter(|(line, _)| *line <= from);
-                if self.visit_ring(older, &mut scratch, visit).is_continue() {
-                    let _ = stored(visit);
+                if self.visit_ring(older, &mut scratch, visit).is_break() {
+                    return;
+                }
+                if let Some(store) = &mut self.store {
+                    let _ = store.scan(from.0, toward, visit);
                 }
             }
         }

@@ -192,3 +192,9 @@ Then the history became a line store, in place of the ring's scrollback:
   what was not printed again goes. `VtEmulator::set_history_limit` changes
   the limit at once, and `VtEmulator::scan` reads the history's lines as
   text, for search and selection.
+- A closed block of the history can be packed with LZ4 (`lz4_flex`):
+  `VtEmulator::take_pack_job` hands out the newest closed block the view
+  does not show (`VtEmulator::show`), `pack` runs on the caller's thread,
+  and `VtEmulator::install_packed` keeps the result if the block is still
+  there, unpacked and not shown. Packed blocks are read through a cache of
+  four unpacked bodies, which is why `scan` takes the emulator mutably.

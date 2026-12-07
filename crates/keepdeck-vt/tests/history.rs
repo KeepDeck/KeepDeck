@@ -115,7 +115,7 @@ fn anchored(em: &VtEmulator, anchor: RowId) -> (usize, String) {
 
 /// The text from `start` to `end` (each a line and a cell of it), `end` not
 /// included, lines joined by a line break: a selection's.
-fn selected(em: &VtEmulator, start: (u64, u32), end: (u64, u32)) -> String {
+fn selected(em: &mut VtEmulator, start: (u64, u32), end: (u64, u32)) -> String {
     let mut out = String::new();
     em.scan(LineNo(start.0), Toward::Newer, |line, text| {
         if line.0 > end.0 {
@@ -141,7 +141,7 @@ fn selected(em: &VtEmulator, start: (u64, u32), end: (u64, u32)) -> String {
 }
 
 /// Where `word` is found: each hit's line and cell.
-fn hits(em: &VtEmulator, word: &str) -> Vec<(u64, u32)> {
+fn hits(em: &mut VtEmulator, word: &str) -> Vec<(u64, u32)> {
     let mut found = Vec::new();
     em.scan(LineNo(0), Toward::Newer, |line, text| {
         for (byte, _) in text.text().match_indices(word) {
@@ -164,7 +164,7 @@ fn line_of(em: &VtEmulator, index: usize) -> u64 {
 }
 
 /// The held lines wholly above the screen: the history's.
-fn history_lines(em: &VtEmulator) -> Vec<(u64, String)> {
+fn history_lines(em: &mut VtEmulator) -> Vec<(u64, String)> {
     let screen = line_of(em, em.view().visible_start());
     held_lines(em)
         .into_iter()
@@ -198,8 +198,8 @@ fn fifty_kimi_cycles_keep_anchor_selection_and_search() {
     let selection = ((anchor.line.0, 2), (anchor.line.0 + 3, 5));
     let before = (
         anchored(&em, anchor),
-        selected(&em, selection.0, selection.1),
-        hits(&em, "alpha"),
+        selected(&mut em, selection.0, selection.1),
+        hits(&mut em, "alpha"),
     );
     assert!(
         before.0 .0 < em.view().visible_start(),
@@ -210,8 +210,8 @@ fn fifty_kimi_cycles_keep_anchor_selection_and_search() {
         cycle(&mut em, &bytes);
         let after = (
             anchored(&em, anchor),
-            selected(&em, selection.0, selection.1),
-            hits(&em, "alpha"),
+            selected(&mut em, selection.0, selection.1),
+            hits(&mut em, "alpha"),
         );
         assert_eq!(after, before, "cycle {at}");
     }
@@ -234,7 +234,7 @@ fn a_spinner_card_in_history_keeps_the_lines_below_it() {
     let mut em = emulator(24, 5, 1000);
     feed(&mut em, &joined(&card_dialog(FRAMES[0])));
     em.close_frame();
-    let before = held_lines(&em);
+    let before = held_lines(&mut em);
     let spinner = before
         .iter()
         .find(|line| line.1.contains(FRAMES[0]))
@@ -243,21 +243,21 @@ fn a_spinner_card_in_history_keeps_the_lines_below_it() {
     let anchor = em.view().rows(11..12).next().expect("a history row").id;
     assert!(anchor.line.0 > spinner, "the anchor is below the card");
     let selection = ((anchor.line.0, 3), (anchor.line.0 + 2, 4));
-    let marks = |em: &VtEmulator| {
+    let marks = |em: &mut VtEmulator| {
         (
             anchored(em, anchor),
             selected(em, selection.0, selection.1),
             hits(em, "alpha"),
         )
     };
-    let kept = marks(&em);
+    let kept = marks(&mut em);
     assert!(
         kept.0 .0 < em.view().visible_start(),
         "the anchor is in history"
     );
     for frame in FRAMES.iter().cycle().skip(1).take(10) {
         cycle(&mut em, &joined(&card_dialog(*frame)));
-        let after = held_lines(&em);
+        let after = held_lines(&mut em);
         let expected: Vec<(u64, String)> = before
             .iter()
             .map(|(line, text)| match *line == spinner {
@@ -266,7 +266,7 @@ fn a_spinner_card_in_history_keeps_the_lines_below_it() {
             })
             .collect();
         assert_eq!(after, expected, "frame {frame}");
-        assert_eq!(marks(&em), kept, "frame {frame}");
+        assert_eq!(marks(&mut em), kept, "frame {frame}");
     }
 }
 
@@ -291,14 +291,14 @@ fn a_dialog_longer_than_the_limit_keeps_its_history() {
     feed(&mut em, &joined(&dialog));
     em.close_frame();
     let first = em.view().first();
-    let before = held_lines(&em);
+    let before = held_lines(&mut em);
     let anchor = em.view().rows(5..6).next().expect("a history row").id;
     let at = anchored(&em, anchor);
     assert!(em.view().visible_start() <= 40);
     for _ in 0..3 {
         cycle(&mut em, &joined(&dialog));
         assert_eq!(em.view().first(), first);
-        assert_eq!(held_lines(&em), before);
+        assert_eq!(held_lines(&mut em), before);
         assert_eq!(anchored(&em, anchor), at);
         assert!(
             em.view().visible_start() <= 40,
@@ -307,12 +307,16 @@ fn a_dialog_longer_than_the_limit_keeps_its_history() {
     }
     // A two-line card on the screen collapses into one line: everything
     // above it comes a row down.
-    let history = history_lines(&em);
+    let history = history_lines(&mut em);
     let mut collapsed = dialog.clone();
     collapsed.splice(145..147, ["card, collapsed".to_string()]);
     cycle(&mut em, &joined(&collapsed));
     let (back, kept) = history.split_last().expect("a history");
-    assert_eq!(history_lines(&em), kept, "the history keeps its numbers");
+    assert_eq!(
+        history_lines(&mut em),
+        kept,
+        "the history keeps its numbers"
+    );
     assert_eq!(
         screen_text(&em)[0],
         back.1,
@@ -332,7 +336,7 @@ fn close_frame_drops_what_did_not_come_back() {
     feed(&mut em, &joined(&lines));
     cycle(&mut em, &joined(&lines[4..]));
     let expected: Vec<(u64, String)> = (4..10).map(|i| (i, format!("l{i}"))).collect();
-    assert_eq!(held_lines(&em), expected);
+    assert_eq!(held_lines(&mut em), expected);
 }
 
 #[test]
@@ -341,11 +345,11 @@ fn ris_reconciles_like_ed3() {
     let mut em = emulator(20, 6, 1000);
     feed(&mut em, &bytes);
     em.close_frame();
-    let before = held_lines(&em);
+    let before = held_lines(&mut em);
     feed(&mut em, b"\x1bc");
     feed(&mut em, &bytes);
     em.close_frame();
-    assert_eq!(held_lines(&em), before);
+    assert_eq!(held_lines(&mut em), before);
 }
 
 #[test]
@@ -354,12 +358,12 @@ fn clear_then_new_output_keeps_the_screen_numbers() {
     feed(&mut em, b"\x1b[3J");
     em.close_frame();
     assert_eq!(
-        held_lines(&em),
+        held_lines(&mut em),
         [(2, "3".to_string()), (3, "4".to_string())]
     );
     feed(&mut em, b"\r\n5");
     assert_eq!(
-        held_lines(&em),
+        held_lines(&mut em),
         [
             (2, "3".to_string()),
             (3, "4".to_string()),

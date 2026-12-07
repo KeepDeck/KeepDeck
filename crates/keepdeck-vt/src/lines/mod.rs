@@ -2,10 +2,12 @@
 //! the cells of a wrap chain kept once (`line`), packed with its neighbours
 //! into blocks (`block`), held by the `LineStore` (`store`) and laid out at
 //! any width when read. After ED3 or RIS a program's reprint is matched to
-//! the lines it erased (`reconcile`).
+//! the lines it erased (`reconcile`). A closed block is compressed on the
+//! caller's thread and read back through a small cache (`pack`).
 
 mod block;
 mod line;
+mod pack;
 mod reconcile;
 mod store;
 
@@ -16,6 +18,7 @@ mod tests;
 
 pub use line::LineText;
 pub(crate) use line::{given_len, wrapped_len, Scratch};
+pub use pack::{pack, PackJob, Packed};
 pub(crate) use store::{Closed, LineStore};
 
 /// A logical line's number: a line of output from one line break to the

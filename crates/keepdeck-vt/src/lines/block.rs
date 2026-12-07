@@ -1,7 +1,7 @@
 //! A block: consecutive lines and the palette their styles share. The open
 //! block — the history's hot tail — is a builder; it closes at 256 lines or
 //! 64 KiB of text into one immutable body, which a `BlockView` reads in
-//! place.
+//! place, and which may be packed after (`pack`).
 //!
 //! A body is little-endian: six `u32`s (lines, styles, and the lengths of
 //! the palette, the text, the runs and the layout), each style's start in
@@ -195,25 +195,24 @@ impl<'a> BlockView<'a> {
     }
 }
 
-/// A block's body: growing while it is the hot tail, then closed.
+/// A block's body: growing while it is the hot tail, then closed, then
+/// packed once a packing of it comes back. It is read through the store's
+/// cache (`pack::Cache`).
 pub(super) enum Body {
     Open(Builder),
     Closed(Arc<[u8]>),
-}
-
-impl Body {
-    pub(super) fn view(&self) -> BlockView<'_> {
-        match self {
-            Body::Open(builder) => builder.view(),
-            Body::Closed(body) => BlockView::of(body),
-        }
-    }
+    Packed(Box<[u8]>),
 }
 
 /// Consecutive lines, numbered from `base`: those in `front..end` are held.
 pub(super) struct Block {
     /// The number of line 0.
     pub(super) base: u64,
+    /// Its serial: the store gives it to no other block, and a packing of
+    /// its body and the cache know the body by it.
+    pub(super) made: u64,
+    /// Its body went out to be packed and has not come back.
+    pub(super) out: bool,
     pub(super) front: usize,
     pub(super) end: usize,
     pub(super) headers: Vec<LineHeader>,
@@ -223,19 +222,17 @@ pub(super) struct Block {
 }
 
 impl Block {
-    pub(super) fn new(base: u64) -> Self {
+    pub(super) fn new(base: u64, made: u64) -> Self {
         Self {
             base,
+            made,
+            out: false,
             front: 0,
             end: 0,
             headers: Vec::new(),
             rows: 0,
             body: Body::Open(Builder::default()),
         }
-    }
-
-    pub(super) fn view(&self) -> BlockView<'_> {
-        self.body.view()
     }
 
     /// The number of the line after the last held one.
@@ -263,7 +260,7 @@ impl Block {
             Body::Open(builder) => {
                 !builder.is_full() && self.end == self.headers.len() && self.end_number() == number
             }
-            Body::Closed(_) => false,
+            Body::Closed(_) | Body::Packed(_) => false,
         }
     }
 

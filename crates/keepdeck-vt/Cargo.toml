@@ -21,6 +21,9 @@ harness = false
 unicode-width = "0.2"
 # Where one grapheme cluster ends.
 unicode-segmentation = "1.13"
+# The history's closed blocks packed (LZ4's block format): pure Rust with no
+# `unsafe` in its safe modes, no frame format and no std.
+lz4_flex = { version = "0.14", default-features = false, features = ["alloc", "safe-encode", "safe-decode", "checked-decode"] }
 
 [dev-dependencies]
 # Its source read for IO, a clock, randomness and threads.

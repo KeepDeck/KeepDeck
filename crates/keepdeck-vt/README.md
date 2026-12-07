@@ -19,7 +19,10 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   history keeps, at once; `close_frame` when a frame of output ends (the
   lines a program printed again after ED3 or RIS take back their numbers);
   `scan` the history's lines as text, from a line toward older or newer
-  ones; `modes` to encode input and draw by
+  ones; `show` the rows the view shows, so the history keeps them
+  unpacked; `take_pack_job` for a closed block of the history to `pack` on
+  any thread, and `install_packed` for the result; `modes` to encode input
+  and draw by
   (mouse protocol, bracketed paste, application cursor keys, focus reporting,
   synchronized output, the alternate screen); `set_focused` when the
   terminal gains or loses the focus; `take_responses` to write back to the
@@ -73,6 +76,14 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   the history aside: when the frame closes, the lines printed again match
   it by their hashes and keep their numbers (a changed line keeps its
   number too); the rest of it goes.
+- A closed block the view does not show can be packed with LZ4: the
+  emulator hands it out as a `PackJob`, the caller runs `pack` on a thread
+  of its own and installs the `Packed` result, which the block keeps if it
+  is still there, unpacked and not shown. Bodies never change once closed
+  and a block's serial is never reused, so a late result is right or
+  dropped. A packed block is read through a cache of the four bodies read
+  last, which `show`, `scan`, a resize and the frame's close fill; a view's
+  read of a packed block the cache does not hold unpacks it for that read.
 - Text is printed by grapheme cluster as Ink counts it: UAX #29 says where a
   cluster ends (`unicode-segmentation`), string-width's rules say how many
   columns it takes (`unicode-width` for East Asian Width, and the emoji,
@@ -81,7 +92,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   blanks; a cluster that widens or narrows as code points join it moves the
   cursor with it.
 
-Its two dependencies are `unicode-segmentation` and `unicode-width`.
+Its three dependencies are `unicode-segmentation`, `unicode-width` and
+`lz4_flex` (LZ4's block format, in its safe modes, without std).
 
 ## Conformance
 
