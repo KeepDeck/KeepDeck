@@ -6,6 +6,7 @@
 //! is a screen row, and a held line is an index into the ring (history
 //! first).
 
+mod history;
 mod print;
 mod reflow;
 mod resize;
@@ -18,6 +19,7 @@ mod tests;
 
 use std::ops::Range;
 
+use crate::lines::LineStore;
 use crate::pen::SavedCursor;
 use crate::{Cell, LineNo, Row};
 pub(crate) use print::Print;
@@ -28,6 +30,14 @@ const TAB_WIDTH: usize = 8;
 
 pub(crate) struct Screen {
     ring: Ring,
+    /// The main buffer's history: the lines that left its screen. The
+    /// alternate buffer keeps none.
+    store: Option<LineStore>,
+    /// The number of the ring's first line. The main buffer's rows join
+    /// into lines where they wrap; each of the alternate buffer's rows is a
+    /// line of its own, numbered from the line holding the main screen's
+    /// first row.
+    base: u64,
     cols: usize,
     pub(crate) x: usize,
     pub(crate) y: usize,
@@ -38,41 +48,50 @@ pub(crate) struct Screen {
     /// sees them again. The vector only grows.
     tabs: Vec<bool>,
     pub(crate) saved: SavedCursor,
-    /// Whether a width change rewraps the lines (the main buffer) or cuts
-    /// them (the alternate one).
-    reflows: bool,
-    /// Lines below this number may hold changed rows; the ones above it left
-    /// the screen with their changes taken.
-    mark: u64,
+    /// Lines stored with changed rows since the last take.
+    stored_changes: Vec<LineNo>,
+    /// Every ring line counts as changed at the next take: the lines above
+    /// them split or lost rows.
+    restructured: bool,
+    /// Every held line counts as changed at the next take: the ring took
+    /// other numbers.
+    renumbered: bool,
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
     /// nothing.
     scratch: String,
 }
 
 impl Screen {
-    /// The main buffer: `limit` lines of history, numbered for good, rewrapped
-    /// on a width change.
+    /// The main buffer: `limit` rows of history, its lines numbered for good,
+    /// rewrapped on a width change.
     pub(crate) fn main(cols: usize, rows: usize, limit: usize) -> Self {
-        Self::new(Ring::new(cols, rows, limit, true), cols, true)
+        Self::new(
+            Ring::new(cols, rows),
+            Some(LineStore::new(limit, cols)),
+            cols,
+        )
     }
 
     /// The alternate buffer: no history, cut on a width change.
     pub(crate) fn alt(cols: usize, rows: usize) -> Self {
-        Self::new(Ring::new(cols, rows, 0, false), cols, false)
+        Self::new(Ring::new(cols, rows), None, cols)
     }
 
-    fn new(ring: Ring, cols: usize, reflows: bool) -> Self {
+    fn new(ring: Ring, store: Option<LineStore>, cols: usize) -> Self {
         let mut screen = Self {
             bottom: ring.rows - 1,
             ring,
+            store,
+            base: 0,
             cols,
             x: 0,
             y: 0,
             top: 0,
             tabs: Vec::new(),
             saved: SavedCursor::default(),
-            reflows,
-            mark: 0,
+            stored_changes: Vec::new(),
+            restructured: false,
+            renumbered: false,
             scratch: String::new(),
         };
         screen.reset_tabs();
@@ -87,11 +106,7 @@ impl Screen {
         self.ring.rows
     }
 
-    /// How many lines are held: the history, then the screen.
-    pub(crate) fn held(&self) -> usize {
-        self.ring.lines.len()
-    }
-
+    /// The rows above the screen: the open line's.
     pub(crate) fn history(&self) -> usize {
         self.ring.history()
     }
@@ -100,20 +115,7 @@ impl Screen {
     /// the main buffer with a history limit above 0. Without it the wheel is
     /// the arrow keys and Option+click walks the rows.
     pub(crate) fn has_scrollback(&self) -> bool {
-        self.ring.limit > 0
-    }
-
-    /// The number of held line 0 in this buffer's own count.
-    pub(crate) fn evicted(&self) -> u64 {
-        self.ring.evicted
-    }
-
-    pub(crate) fn held_row(&self, index: usize) -> &Row {
-        &self.ring.lines[index]
-    }
-
-    pub(crate) fn held_rows(&self, range: Range<usize>) -> impl Iterator<Item = &Row> {
-        self.ring.lines.range(range)
+        self.store.as_ref().is_some_and(|store| store.limit() > 0)
     }
 
     /// Screen row `y`.
@@ -425,13 +427,6 @@ impl Screen {
         }
     }
 
-    /// ED3 (`CSI 3 J`) and RIS: the history leaves; its lines count as evicted, so
-    /// no number is used again. The saved cursor's line stays.
-    pub(crate) fn clear_history(&mut self) {
-        let history = self.history();
-        self.ring.trim_front(history);
-    }
-
     /// DECALN: from the cursor row (home, under DECOM the region's top) to
     /// the bottom, every cell holds `fill` and no row continues another.
     pub(crate) fn align(&mut self, fill: &Cell, origin: bool) {
@@ -583,21 +578,5 @@ impl Screen {
         for x in (from..self.cols).step_by(TAB_WIDTH) {
             self.tabs[x] = true;
         }
-    }
-
-    // --- Changed rows -------------------------------------------------------
-
-    /// The changed held rows from the mark down, their bits cleared, as
-    /// numbers from `first` (the number of held row 0); the mark moves to the
-    /// screen's first row.
-    pub(crate) fn take_changes(&mut self, first: LineNo, lines: &mut Vec<LineNo>) {
-        let evicted = self.ring.evicted;
-        let start = self.mark.saturating_sub(evicted) as usize;
-        for (index, row) in self.ring.lines.iter_mut().enumerate().skip(start) {
-            if row.take_changed() {
-                lines.push(LineNo(first.0 + index as u64));
-            }
-        }
-        self.mark = evicted + self.history() as u64;
     }
 }

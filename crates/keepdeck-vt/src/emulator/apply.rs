@@ -600,7 +600,7 @@ impl State {
         let screen = self.buffers.active_mut();
         screen.saved = SavedCursor {
             x: screen.x,
-            line: screen.history() + screen.y,
+            line: screen.ybase() + screen.y,
             words,
             charset,
         };
@@ -612,7 +612,7 @@ impl State {
         let screen = self.buffers.active_mut();
         let saved = screen.saved;
         screen.x = saved.x;
-        screen.y = saved.line.saturating_sub(screen.history());
+        screen.y = saved.line.saturating_sub(screen.ybase());
         screen.restrict(origin);
         self.pen.words = saved.words;
         self.charsets.restore(saved.charset);
@@ -637,7 +637,7 @@ impl State {
         screen.top = 0;
         screen.bottom = screen.rows() - 1;
         screen.saved = SavedCursor {
-            line: screen.history(),
+            line: screen.ybase(),
             ..SavedCursor::default()
         };
     }

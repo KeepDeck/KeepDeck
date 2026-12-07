@@ -9,8 +9,8 @@ use crate::support::{cell, cursor, emulator, feed, row_text, screen};
 /// Every screen cell's text and width flags, for pair checks.
 fn pairs_hold(em: &VtEmulator) -> bool {
     let view = em.view();
-    view.rows(0..view.held()).all(|row| {
-        let cells = row.cells();
+    view.rows(0..view.held()).all(|shown| {
+        let cells = shown.row.cells();
         cells.iter().enumerate().all(|(i, cell)| {
             let head_ok = !cell.flags().wide_char()
                 || cells

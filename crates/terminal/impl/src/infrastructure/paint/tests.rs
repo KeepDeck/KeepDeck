@@ -25,7 +25,7 @@ mod support {
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-    use keepdeck_vt::LineNo;
+    use keepdeck_vt::{LineNo, RowId};
 
     use super::*;
     use crate::domain::frame::{CellStyle, CellText, CellWidth, FrameCell, FrameRow};
@@ -63,7 +63,10 @@ mod support {
         Frame {
             rows: (0..rows)
                 .map(|line| FrameRow {
-                    line: LineNo(line),
+                    id: RowId {
+                        line: LineNo(line),
+                        sub: 0,
+                    },
                     cells: vec![cell.clone(); columns],
                 })
                 .collect(),

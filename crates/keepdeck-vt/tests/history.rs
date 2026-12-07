@@ -1,9 +1,14 @@
-//! ED3 and RIS (`eraseInDisplay` 3, `fullReset`): the history leaves and the
-//! line numbers stay unique.
+//! ED3 and RIS (`eraseInDisplay` 3, `fullReset`): the history is set aside
+//! and the line numbers stay unique; the frame's close matches a program's
+//! reprint to it, so the lines printed again keep their numbers.
 
-use keepdeck_vt::{CursorShape, LineNo, MouseTracking};
+use std::ops::ControlFlow;
 
-use crate::support::{cell, cursor, feed, held_texts, screen, screen_text};
+use keepdeck_vt::{CursorShape, LineNo, MouseTracking, RowId, Toward, VtEmulator};
+
+use crate::support::{
+    cell, cursor, emulator, feed, held_lines, held_text, held_texts, screen, screen_text,
+};
 
 #[test]
 fn ed3_clear_scrollback_advances_evicted_anchor() {
@@ -83,5 +88,282 @@ fn ris_leaves_alt_screen() {
         screen_text(&em),
         ["", ""],
         "the alternate screen was cleared too"
+    );
+}
+
+/// What a program that redraws its whole output writes first: clear, home,
+/// and ED3.
+const REDRAW: &[u8] = b"\x1b[2J\x1b[H\x1b[3J";
+
+/// `lines` joined by line breaks.
+fn joined(lines: &[String]) -> Vec<u8> {
+    lines.join("\r\n").into_bytes()
+}
+
+/// One redraw of `bytes`, and the frame's close.
+fn cycle(em: &mut VtEmulator, bytes: &[u8]) {
+    feed(em, REDRAW);
+    feed(em, bytes);
+    em.close_frame();
+}
+
+/// Held row `anchor`'s index and text.
+fn anchored(em: &VtEmulator, anchor: RowId) -> (usize, String) {
+    let index = em.view().index_of(anchor);
+    (index, held_text(em, index))
+}
+
+/// The text from `start` to `end` (each a line and a cell of it), `end` not
+/// included, lines joined by a line break: a selection's.
+fn selected(em: &VtEmulator, start: (u64, u32), end: (u64, u32)) -> String {
+    let mut out = String::new();
+    em.scan(LineNo(start.0), Toward::Newer, |line, text| {
+        if line.0 > end.0 {
+            return ControlFlow::Break(());
+        }
+        let from = if line.0 == start.0 {
+            text.byte_at(start.1)
+        } else {
+            0
+        };
+        let to = if line.0 == end.0 {
+            text.byte_at(end.1)
+        } else {
+            text.text().len()
+        };
+        out.push_str(&text.text()[from..to]);
+        if line.0 < end.0 {
+            out.push('\n');
+        }
+        ControlFlow::Continue(())
+    });
+    out
+}
+
+/// Where `word` is found: each hit's line and cell.
+fn hits(em: &VtEmulator, word: &str) -> Vec<(u64, u32)> {
+    let mut found = Vec::new();
+    em.scan(LineNo(0), Toward::Newer, |line, text| {
+        for (byte, _) in text.text().match_indices(word) {
+            found.push((line.0, text.cell_at(byte)));
+        }
+        ControlFlow::Continue(())
+    });
+    found
+}
+
+/// The line holding held row `index`.
+fn line_of(em: &VtEmulator, index: usize) -> u64 {
+    em.view()
+        .rows(index..index + 1)
+        .next()
+        .expect("a held row")
+        .id
+        .line
+        .0
+}
+
+/// The held lines wholly above the screen: the history's.
+fn history_lines(em: &VtEmulator) -> Vec<(u64, String)> {
+    let screen = line_of(em, em.view().visible_start());
+    held_lines(em)
+        .into_iter()
+        .filter(|line| line.0 < screen)
+        .collect()
+}
+
+/// A styled dialog wider and longer than a 20 × 6 screen: a border, items,
+/// wide text, empty lines.
+fn dialog() -> Vec<String> {
+    let mut lines = vec!["\x1b[36m╭────────────────────────╮\x1b[0m".to_string()];
+    for i in 0..26 {
+        lines.push(match i % 4 {
+            0 => format!("\x1b[1mitem {i}\x1b[0m alpha {}", "x".repeat(i)),
+            1 => String::new(),
+            2 => format!("\x1b[38;2;10;20;30mline {i} beta alpha\x1b[0m"),
+            _ => format!("中文 wide {i} gamma"),
+        });
+    }
+    lines.push("\x1b[36m╰────────────────────────╯\x1b[0m".to_string());
+    lines
+}
+
+#[test]
+fn fifty_kimi_cycles_keep_anchor_selection_and_search() {
+    let bytes = joined(&dialog());
+    let mut em = emulator(20, 6, 1000);
+    feed(&mut em, &bytes);
+    em.close_frame();
+    let anchor = em.view().rows(3..4).next().expect("a history row").id;
+    let selection = ((anchor.line.0, 2), (anchor.line.0 + 3, 5));
+    let before = (
+        anchored(&em, anchor),
+        selected(&em, selection.0, selection.1),
+        hits(&em, "alpha"),
+    );
+    assert!(
+        before.0 .0 < em.view().visible_start(),
+        "the anchor is in history"
+    );
+    assert!(before.1.contains('\n') && before.2.len() > 5, "{before:?}");
+    for at in 0..50 {
+        cycle(&mut em, &bytes);
+        let after = (
+            anchored(&em, anchor),
+            selected(&em, selection.0, selection.1),
+            hits(&em, "alpha"),
+        );
+        assert_eq!(after, before, "cycle {at}");
+    }
+}
+
+/// A dialog whose subagent card — a border, a spinner line, a border — is
+/// above a 24 × 5 screen, with lines below it in history and on the screen.
+fn card_dialog(spinner: char) -> Vec<String> {
+    let mut lines: Vec<String> = (0..6).map(|i| format!("before {i} alpha")).collect();
+    lines.push("╭─ agent ─────╮".to_string());
+    lines.push(format!("│ {spinner} working    │"));
+    lines.push("╰─────────────╯".to_string());
+    lines.extend((0..12).map(|i| format!("below {i} alpha")));
+    lines
+}
+
+#[test]
+fn a_spinner_card_in_history_keeps_the_lines_below_it() {
+    const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let mut em = emulator(24, 5, 1000);
+    feed(&mut em, &joined(&card_dialog(FRAMES[0])));
+    em.close_frame();
+    let before = held_lines(&em);
+    let spinner = before
+        .iter()
+        .find(|line| line.1.contains(FRAMES[0]))
+        .expect("the spinner line")
+        .0;
+    let anchor = em.view().rows(11..12).next().expect("a history row").id;
+    assert!(anchor.line.0 > spinner, "the anchor is below the card");
+    let selection = ((anchor.line.0, 3), (anchor.line.0 + 2, 4));
+    let marks = |em: &VtEmulator| {
+        (
+            anchored(em, anchor),
+            selected(em, selection.0, selection.1),
+            hits(em, "alpha"),
+        )
+    };
+    let kept = marks(&em);
+    assert!(
+        kept.0 .0 < em.view().visible_start(),
+        "the anchor is in history"
+    );
+    for frame in FRAMES.iter().cycle().skip(1).take(10) {
+        cycle(&mut em, &joined(&card_dialog(*frame)));
+        let after = held_lines(&em);
+        let expected: Vec<(u64, String)> = before
+            .iter()
+            .map(|(line, text)| match *line == spinner {
+                true => (*line, text.replace(FRAMES[0], &frame.to_string())),
+                false => (*line, text.clone()),
+            })
+            .collect();
+        assert_eq!(after, expected, "frame {frame}");
+        assert_eq!(marks(&em), kept, "frame {frame}");
+    }
+}
+
+/// A dialog of 150 lines for a 20 × 10 screen: borders, wrapped lines and
+/// empty lines among them, and a tail of short lines.
+fn long_dialog() -> Vec<String> {
+    (0..150)
+        .map(|i| match i {
+            135.. => format!("tail {i}"),
+            _ if i % 10 == 0 => "+------------------+".to_string(),
+            _ if i % 10 == 3 => format!("wrapped {i} {}", "w".repeat(20)),
+            _ if i % 10 == 5 => String::new(),
+            _ => format!("line {i} alpha"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_dialog_longer_than_the_limit_keeps_its_history() {
+    let dialog = long_dialog();
+    let mut em = emulator(20, 10, 40);
+    feed(&mut em, &joined(&dialog));
+    em.close_frame();
+    let first = em.view().first();
+    let before = held_lines(&em);
+    let anchor = em.view().rows(5..6).next().expect("a history row").id;
+    let at = anchored(&em, anchor);
+    assert!(em.view().visible_start() <= 40);
+    for _ in 0..3 {
+        cycle(&mut em, &joined(&dialog));
+        assert_eq!(em.view().first(), first);
+        assert_eq!(held_lines(&em), before);
+        assert_eq!(anchored(&em, anchor), at);
+        assert!(
+            em.view().visible_start() <= 40,
+            "history rows within the limit"
+        );
+    }
+    // A two-line card on the screen collapses into one line: everything
+    // above it comes a row down.
+    let history = history_lines(&em);
+    let mut collapsed = dialog.clone();
+    collapsed.splice(145..147, ["card, collapsed".to_string()]);
+    cycle(&mut em, &joined(&collapsed));
+    let (back, kept) = history.split_last().expect("a history");
+    assert_eq!(history_lines(&em), kept, "the history keeps its numbers");
+    assert_eq!(
+        screen_text(&em)[0],
+        back.1,
+        "the newest went back onto the screen"
+    );
+    assert_eq!(
+        em.view().first(),
+        first,
+        "the line freed at the top is skipped"
+    );
+}
+
+#[test]
+fn close_frame_drops_what_did_not_come_back() {
+    let lines: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(4, 3, 100);
+    feed(&mut em, &joined(&lines));
+    cycle(&mut em, &joined(&lines[4..]));
+    let expected: Vec<(u64, String)> = (4..10).map(|i| (i, format!("l{i}"))).collect();
+    assert_eq!(held_lines(&em), expected);
+}
+
+#[test]
+fn ris_reconciles_like_ed3() {
+    let bytes = joined(&dialog());
+    let mut em = emulator(20, 6, 1000);
+    feed(&mut em, &bytes);
+    em.close_frame();
+    let before = held_lines(&em);
+    feed(&mut em, b"\x1bc");
+    feed(&mut em, &bytes);
+    em.close_frame();
+    assert_eq!(held_lines(&em), before);
+}
+
+#[test]
+fn clear_then_new_output_keeps_the_screen_numbers() {
+    let mut em = screen(4, 2, 10, b"1\r\n2\r\n3\r\n4");
+    feed(&mut em, b"\x1b[3J");
+    em.close_frame();
+    assert_eq!(
+        held_lines(&em),
+        [(2, "3".to_string()), (3, "4".to_string())]
+    );
+    feed(&mut em, b"\r\n5");
+    assert_eq!(
+        held_lines(&em),
+        [
+            (2, "3".to_string()),
+            (3, "4".to_string()),
+            (4, "5".to_string())
+        ]
     );
 }

@@ -13,7 +13,7 @@ use super::{
     run, xterm_color, xterm_underline_color, Class, CursorShown, Improvement, Item, Line, Marks,
     ModesShown, Outcome, Reference, Shot, Shown, Step, Stream, Style,
 };
-use crate::{props, width, Palette};
+use crate::{props, width, LineNo, Palette, RowId};
 
 #[path = "../../tests/conformance/hex.rs"]
 mod hex;
@@ -431,6 +431,14 @@ fn widths(text: &str, apart: &[(char, u8)]) -> BTreeMap<char, u8> {
     widths
 }
 
+/// Our row `n`, one row per line as the tests' shots are numbered.
+fn id(n: u64) -> RowId {
+    RowId {
+        line: LineNo(n),
+        sub: 0,
+    }
+}
+
 /// The classes `classify` gives, by item.
 fn classes(
     ours: &Shot,
@@ -438,10 +446,11 @@ fn classes(
     widths: &BTreeMap<char, u8>,
     marks: &mut Marks,
 ) -> Vec<(Item, Class)> {
+    let ids: Vec<RowId> = (0..ours.lines.len() as u64).map(id).collect();
     let frame = Frame {
         cols: ours.lines[0].cells.len(),
         scrollback: 10,
-        first: 0,
+        ids: &ids,
         ours,
         theirs,
         widths,
@@ -838,7 +847,7 @@ fn sgr59_improvement_needs_only_the_underline_colour_to_differ() {
     let ours = shot(false, vec![row(false, vec![underlined(None, "f")])], 1);
     let theirs = shot(false, vec![row(false, vec![underlined(white, "f")])], 1);
     let printed = || Marks {
-        sgr59: [(false, 0)].into(),
+        sgr59: [(false, id(0))].into(),
         ..Marks::default()
     };
     assert_eq!(
@@ -853,7 +862,7 @@ fn sgr59_improvement_needs_only_the_underline_colour_to_differ() {
     for mut marks in [
         Marks::default(),
         Marks {
-            sgr59: [(true, 0)].into(),
+            sgr59: [(true, id(0))].into(),
             ..Marks::default()
         },
     ] {
@@ -1029,7 +1038,7 @@ fn ed1_class_needs_the_marked_line_and_equal_cells() {
     ] {
         let mut marks = Marks::default();
         if marked {
-            marks.ed1.insert(1);
+            marks.ed1.insert(id(1));
         }
         assert_eq!(
             classes(&ours, theirs, &BTreeMap::new(), &mut marks),
@@ -1117,7 +1126,7 @@ fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
     theirs.cursor = at(1, 0);
     let moved = || Marks {
         cursor_moved: true,
-        written_moved: [((false, 0), 1)].into(),
+        written_moved: [((false, id(0)), 1)].into(),
         drift: 1,
         ..Marks::default()
     };
@@ -1133,7 +1142,7 @@ fn a_moved_cursor_and_what_it_wrote_are_displaced_until_a_point_matches() {
         // Moved further than what was printed can move it.
         (
             Marks {
-                written_moved: [((false, 0), 0)].into(),
+                written_moved: [((false, id(0)), 0)].into(),
                 drift: 0,
                 ..moved()
             },
@@ -1196,7 +1205,7 @@ fn a_moved_line_is_displaced_only_as_far_as_the_drift_reaches() {
     ] {
         let theirs = shot(false, vec![row(false, narrow(theirs))], 1);
         let mut marks = Marks {
-            written_moved: [((false, 0), drift)].into(),
+            written_moved: [((false, id(0)), drift)].into(),
             drift,
             ..Marks::default()
         };
@@ -1227,7 +1236,7 @@ fn a_moved_cursor_alone_does_not_excuse_a_line_one_side_holds() {
             ..Marks::default()
         },
         Marks {
-            written_moved: [((false, 0), 4), ((false, 1), 4)].into(),
+            written_moved: [((false, id(0)), 4), ((false, id(1)), 4)].into(),
             displaced: true,
             drift: 4,
             ..Marks::default()
@@ -1666,20 +1675,20 @@ fn alternate_marks_follow_their_lines_through_a_resize() {
     // drops the ones it takes above the screen, and leaves the main
     // buffer's alone.
     let mut marks = Marks {
-        written_moved: [((true, 5), 1), ((true, 1), 1), ((false, 5), 1)].into(),
-        sgr59: [(true, 6), (false, 6)].into(),
-        tainted: [((true, 4), 0)].into(),
-        alt_shifts: [(5, 2), (0, 1)].into(),
+        written_moved: [((true, id(5)), 1), ((true, id(1)), 1), ((false, id(5)), 1)].into(),
+        sgr59: [(true, id(6)), (false, id(6))].into(),
+        tainted: [((true, id(4)), 0)].into(),
+        alt_shifts: [(id(5), 2), (id(0), 1)].into(),
         ..Marks::default()
     };
-    marks.follow_alt_lines(2, -2);
+    marks.follow_alt_lines(LineNo(2), -2);
     assert_eq!(
         marks.written_moved,
-        [((false, 5), 1), ((true, 3), 1)].into()
+        [((false, id(5)), 1), ((true, id(3)), 1)].into()
     );
-    assert_eq!(marks.sgr59, [(false, 6), (true, 4)].into());
-    assert_eq!(marks.tainted, [((true, 2), 0)].into());
-    assert_eq!(marks.alt_shifts, [(3, 2)].into());
+    assert_eq!(marks.sgr59, [(false, id(6)), (true, id(4))].into());
+    assert_eq!(marks.tainted, [((true, id(2)), 0)].into());
+    assert_eq!(marks.alt_shifts, [(id(3), 2)].into());
 }
 
 #[test]
@@ -1795,7 +1804,7 @@ fn reflow_counts_the_cells_a_left_shift_brought_back_into_view() {
     for (shift, expected) in [(2, Class::Reflow), (0, Class::Unclassified)] {
         let mut marks = Marks {
             narrowest: Some(4),
-            alt_shifts: [(0, shift)].into(),
+            alt_shifts: [(id(0), shift)].into(),
             ..Marks::default()
         };
         let found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);

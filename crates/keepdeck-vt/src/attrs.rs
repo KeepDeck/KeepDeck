@@ -61,6 +61,15 @@ impl CellFlags {
     /// Written under DECSCA: DECSED and DECSEL leave it.
     pub(crate) const PROTECTED: u16 = 1 << 13;
 
+    /// The flags as one word, as a stored line keeps them.
+    pub(crate) fn bits(self) -> u16 {
+        self.0
+    }
+
+    pub(crate) fn from_bits(bits: u16) -> Self {
+        Self(bits)
+    }
+
     pub(crate) fn contains(self, flag: u16) -> bool {
         self.0 & flag != 0
     }

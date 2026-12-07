@@ -1,6 +1,9 @@
 //! A size change (xterm's `Buffer.resize`, `common/buffer/Buffer.ts:150-265`):
 //! the height goes through the history, the width through the reflow (the
-//! main buffer) or a cut (the alternate one).
+//! main buffer) or a cut (the alternate one). The main buffer's newest
+//! stored lines come back to the ring first, as many as the screen has
+//! rows, so the screen can grow into them; the lines above the screen go
+//! back to the store after.
 
 use super::Screen;
 use crate::{Cell, Row};
@@ -10,6 +13,7 @@ impl Screen {
     pub(crate) fn resize(&mut self, cols: usize, rows: usize) {
         let null = Cell::default();
         let (old_cols, old_rows) = (self.cols, self.rows());
+        let arrivals = self.pull_back(rows);
         if cols > old_cols {
             for row in &mut self.ring.lines {
                 row.resize(cols, &null);
@@ -46,9 +50,13 @@ impl Screen {
             }
         }
         self.ring.rows = rows;
-        let excess = self.ring.lines.len().saturating_sub(self.ring.limit + rows);
+        let excess = self
+            .ring
+            .lines
+            .len()
+            .saturating_sub(self.ring_limit() + rows);
         if excess > 0 {
-            self.ring.trim_front(excess);
+            self.ring.lines.drain(..excess);
             self.saved.line = self.saved.line.saturating_sub(excess);
         }
         self.x = self.x.min(cols - 1);
@@ -56,7 +64,7 @@ impl Screen {
         self.saved.x = self.saved.x.min(cols - 1);
         self.top = 0;
         self.bottom = rows - 1;
-        if self.reflows {
+        if self.store.is_some() {
             self.reflow(old_cols, cols, rows);
         }
         if cols < old_cols {
@@ -65,8 +73,16 @@ impl Screen {
             }
         }
         self.cols = cols;
-        // Any held line may have changed — the history's rows came back to
-        // the screen or were rewrapped — so the next take reads them all.
-        self.mark = self.ring.evicted;
+        self.push_back(&arrivals);
+    }
+
+    /// How many rows the ring may hold above the screen while it resizes:
+    /// the main buffer's history limit applies after, to whole lines.
+    pub(super) fn ring_limit(&self) -> usize {
+        if self.store.is_some() {
+            usize::MAX / 4
+        } else {
+            0
+        }
     }
 }

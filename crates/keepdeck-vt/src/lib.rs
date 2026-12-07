@@ -31,6 +31,6 @@ pub use encode::{
     Wheel,
 };
 pub use facts::{Clipboard, Fact, PromptMark};
-pub use lines::LineNo;
+pub use lines::{LineNo, LineText, RowId, Toward};
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
-pub use view::{CursorShape, CursorState, RenderView};
+pub use view::{CursorShape, CursorState, RenderView, ShownRow};

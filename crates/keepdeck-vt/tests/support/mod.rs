@@ -1,7 +1,9 @@
 //! What the screen tests share: an emulator to feed and readers of its
 //! screen.
 
-use keepdeck_vt::{Cell, Palette, Setup, VtEmulator};
+use std::ops::ControlFlow;
+
+use keepdeck_vt::{Cell, LineNo, Palette, Setup, Toward, VtEmulator};
 
 /// The palette the tests give: computed sentinels, each colour its own, so a
 /// colour read back names the slot it came from.
@@ -91,6 +93,16 @@ pub fn screen_text(em: &VtEmulator) -> Vec<String> {
 /// Every held row as text, history first.
 pub fn held_texts(em: &VtEmulator) -> Vec<String> {
     (0..em.view().held()).map(|i| held_text(em, i)).collect()
+}
+
+/// Every held line's number and text, oldest first, trailing spaces cut.
+pub fn held_lines(em: &VtEmulator) -> Vec<(u64, String)> {
+    let mut lines = Vec::new();
+    em.scan(LineNo(0), Toward::Newer, |line, text| {
+        lines.push((line.0, text.text().trim_end().to_string()));
+        ControlFlow::Continue(())
+    });
+    lines
 }
 
 /// Screen cell `(row, col)`.

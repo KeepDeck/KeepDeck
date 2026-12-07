@@ -312,7 +312,7 @@ impl Screen {
         self.scratch.extend(cluster);
         let span = width::span(&self.scratch, self.cols);
         let per_row = self.cols / span;
-        let enough = (self.ring.limit + self.rows() + 2).saturating_mul(per_row);
+        let enough = (self.limit().saturating_add(self.rows() + 2)).saturating_mul(per_row);
         let merges = width::joins(&mut self.scratch, cluster.iter().copied(), first);
         // Repeats that join each other fill one cluster up to its cap; past it
         // every code point is dropped.
@@ -347,8 +347,9 @@ impl Screen {
         }
         if (self.top..=self.bottom).contains(&self.y) {
             if self.top == 0 {
-                // The history is full by now: each scroll evicts a line.
-                self.ring.count_evicted(rows);
+                // The history is full by now: each scroll sends a row like
+                // the screen's first into it.
+                self.grow_open(rows);
             }
             self.mark_scrolled();
         } else {

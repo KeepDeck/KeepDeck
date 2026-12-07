@@ -3,7 +3,7 @@
 //! streams. Run long in release: `PROPTEST_CASES=200000 cargo test -p
 //! keepdeck-vt --release props::tests::fuzz`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use proptest::collection::vec;
@@ -20,7 +20,8 @@ use crate::parser::Params;
 use crate::pen::Pen;
 use crate::screen::{Print, Screen};
 use crate::{
-    encode_paste, width, Cell, Changes, Colors, CursorState, Fact, Modes, Setup, VtEmulator,
+    encode_paste, width, Cell, Changes, Colors, CursorState, Fact, LineNo, Modes, RowId, Setup,
+    VtEmulator,
 };
 
 /// The grammar without payloads past the limit, for properties that feed a
@@ -47,14 +48,14 @@ fn fed(setup: Setup, bytes: &[u8]) -> Result<VtEmulator, TestCaseError> {
     Ok(em)
 }
 
-/// Each held row of the shown buffer: its cells and whether it continues
-/// the row above.
-type Lines = Vec<(Vec<Cell>, bool)>;
+/// Each held row of the shown buffer: its id, its cells and whether it
+/// continues the row above.
+type Lines = Vec<(RowId, Vec<Cell>, bool)>;
 
 fn held_lines(em: &VtEmulator) -> Lines {
     let view = em.view();
     view.rows(0..view.held())
-        .map(|row| (row.cells().to_vec(), row.wrapped()))
+        .map(|shown| (shown.id, shown.row.cells().to_vec(), shown.row.wrapped()))
         .collect()
 }
 
@@ -97,9 +98,11 @@ fn difference(a: &Seen, b: &Seen) -> Option<String> {
     }
     if let Some(at) = (0..a.lines.len()).find(|&at| a.lines[at] != b.lines[at]) {
         return Some(format!(
-            "held line {at}: {:?} and {:?}",
-            text(&a.lines[at].0),
-            text(&b.lines[at].0)
+            "held row {at}: {:?} {:?} and {:?} {:?}",
+            a.lines[at].0,
+            text(&a.lines[at].1),
+            b.lines[at].0,
+            text(&b.lines[at].1)
         ));
     }
     let parts = [
@@ -187,7 +190,7 @@ proptest! {
             prop_assert_eq!(by_run.held_row(at), by_char.held_row(at), "held row {}", at);
         }
         prop_assert_eq!((by_run.x, by_run.y, run_join), (by_char.x, by_char.y, char_join));
-        prop_assert_eq!(by_run.evicted(), by_char.evicted());
+        prop_assert_eq!(by_run.first_line(), by_char.first_line());
     }
 
     /// After each step every held line whose cells or `wrapped` changed,
@@ -199,25 +202,25 @@ proptest! {
     ) {
         let mut run = Run::new(setup);
         run.em.take_changes();
-        let mut before = (run.em.view().first().0, held_lines(&run.em));
+        let by_id = |lines: Lines| -> BTreeMap<RowId, (Vec<Cell>, bool)> {
+            lines.into_iter().map(|(id, cells, wrapped)| (id, (cells, wrapped))).collect()
+        };
+        let mut before = by_id(held_lines(&run.em));
         for (at, step) in steps.iter().enumerate() {
             run.step(step).map_err(TestCaseError::fail)?;
             let changes = run.em.take_changes();
-            let after = (run.em.view().first().0, held_lines(&run.em));
+            let after = held_lines(&run.em);
             if !changes.all {
                 let changed: BTreeSet<u64> = changes.lines.iter().map(|line| line.0).collect();
-                for (index, line) in after.1.iter().enumerate() {
-                    let number = after.0 + index as u64;
-                    let old = number
-                        .checked_sub(before.0)
-                        .and_then(|old| before.1.get(old as usize));
+                for (id, cells, wrapped) in &after {
+                    let kept = before.get(id).is_some_and(|old| old.0 == *cells && old.1 == *wrapped);
                     prop_assert!(
-                        old == Some(line) || changed.contains(&number),
-                        "step {}: line {} ({:?}) changed unmarked", at, number, text(&line.0)
+                        kept || changed.contains(&id.line.0),
+                        "step {}: row {:?} ({:?}) changed unmarked", at, id, text(cells)
                     );
                 }
             }
-            before = after;
+            before = by_id(after);
         }
     }
 
@@ -261,7 +264,9 @@ proptest! {
     }
 
     /// On the main buffer with the cursor on the last row, shrinking by
-    /// `k` rows and growing back restores the screen and the cursor.
+    /// `k` rows and growing back restores the screen and the cursor — when
+    /// the lines the `k` rows belong to fit the history limit whole, as the
+    /// history keeps whole lines.
     #[test]
     fn height_round_trip_restores_the_screen(
         size in (2..=40usize, 2..=20usize, 1..=64usize),
@@ -275,9 +280,22 @@ proptest! {
         feed(&mut em, suffix.as_bytes()).map_err(TestCaseError::fail)?;
         prop_assume!(!em.modes().alt_screen && em.view().cursor().row == rows - 1);
         let k = 1 + k.index((rows - 1).min(limit));
-        let screen = |em: &VtEmulator| -> Lines {
+        let view = em.view();
+        let leaving: BTreeSet<LineNo> = view
+            .rows(view.visible_start()..view.visible_start() + k)
+            .map(|row| row.id.line)
+            .collect();
+        let above = view
+            .rows(0..view.visible_start())
+            .filter(|row| leaving.contains(&row.id.line))
+            .count();
+        prop_assume!(above + k <= limit);
+        let screen = |em: &VtEmulator| -> Vec<(Vec<Cell>, bool)> {
             let lines = held_lines(em);
-            lines[lines.len() - rows..].to_vec()
+            lines[lines.len() - rows..]
+                .iter()
+                .map(|(_, cells, wrapped)| (cells.clone(), *wrapped))
+                .collect()
         };
         let before = (screen(&em), em.view().cursor());
         em.resize(cols, rows - k);
@@ -387,29 +405,38 @@ proptest! {
         stream.extend_from_slice(b"\x1b[?47l");
         let mut em = fed(setup_of(cols, rows, limit), &stream)?;
         prop_assert!(!em.modes().alt_screen);
-        let before = logical_lines(&em, true);
+        // The batch is read: history an ED3 or RIS set aside is settled.
+        em.close_frame();
+        // The resize takes the newest held lines back into the ring, from
+        // a row this side does not see.
+        let held = em.view().held();
+        let befores: Vec<Vec<Vec<Cell>>> =
+            (0..=held).map(|pulled| logical_lines(&em, true, pulled)).collect();
+        let before = &befores[held];
         let first = em.view().first();
         em.resize(width, rows);
         // xterm moves the cursor up for every row a widening removes, below
         // it too: the lines after the reflow are read whole.
-        let after = logical_lines(&em, false);
+        let after = logical_lines(&em, false, usize::MAX);
         // Only rows the history limit drops lose lines, or the top line's
         // start: each line takes a row at least, so no more lines than
         // rows evicted. A cut start may fall inside a cluster's padding,
         // which is left empty with its head gone.
-        let evicted = (em.view().first().0 - first.0) as usize;
+        // A line the limit cut leaves its rest first, continuing.
+        let evicted =
+            (em.view().first().0 - first.0) as usize + usize::from(em.view().row(0).wrapped());
         let cut_start = after[0]
             .iter()
             .position(|cell| cell.has_content() || cell.is_spacer())
             .unwrap_or(after[0].len());
-        let kept = (0..=before.len().min(evicted)).find(|&dropped| {
+        let kept = befores.iter().any(|before| (0..=before.len().min(evicted)).any(|dropped| {
             let old = &before[dropped..];
             let top = |line: &Vec<Cell>| if evicted > 0 { line.ends_with(&after[0][cut_start..]) } else { *line == after[0] };
             old.is_empty()
                 || (after.len() >= old.len() && top(&old[0]) && old[1..] == after[1..old.len()])
-        });
+        }));
         prop_assert!(
-            kept.is_some(),
+            kept,
             "the lines above the cursor {:?} became {:?}",
             before.iter().map(|line| text(line)).collect::<Vec<_>>(),
             after.iter().map(|line| text(line)).collect::<Vec<_>>()
@@ -441,27 +468,37 @@ const TOKENS: &[&str] = &[
 /// the empty cells a wide cluster left when it wrapped (one for two columns,
 /// up to its span less one for a wider one), as `compared`, and without
 /// trailing empty cells. With `above_cursor`, only the lines wholly above
-/// the cursor's.
-fn logical_lines(em: &VtEmulator, above_cursor: bool) -> Vec<Vec<Cell>> {
+/// the cursor's. A line is a held line: one that continues another (its
+/// start cut, or a piece of a longer one) is laid out apart from it — but
+/// past held row `pulled`, where a resize takes the lines back into the
+/// screen's ring, it joins the line above as xterm's reflow joins a wrapped
+/// row.
+fn logical_lines(em: &VtEmulator, above_cursor: bool, pulled: usize) -> Vec<Vec<Cell>> {
     let view = em.view();
+    let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
+    let joins = |index: usize| {
+        index > 0
+            && (ids[index - 1].line == ids[index].line
+                || (index > pulled && view.row(index).wrapped()))
+    };
     let mut start = view.held();
     if above_cursor {
         start = view.visible_start() + view.cursor().row;
-        while start > 0 && view.row(start).wrapped() {
+        while joins(start) {
             start -= 1;
         }
     }
     let mut lines: Vec<Vec<Cell>> = Vec::new();
     for index in 0..start {
         let row = view.row(index);
-        if index == 0 || !row.wrapped() {
+        if !joins(index) {
             lines.push(Vec::new());
         }
         let mut cells = row.cells();
         // A wide cluster that wrapped left up to its span less one empty
         // cells at the end of the row before it, past the padding of the
         // row's own last cluster.
-        let next = (index + 1 < start).then(|| view.row(index + 1));
+        let next = (index + 1 < start && joins(index + 1)).then(|| view.row(index + 1));
         let gap = next
             .filter(|next| next.wrapped() && next.cells()[0].is_wide())
             .map_or(0, |next| written_span(&next.cells()[0]) - 1);
@@ -792,9 +829,9 @@ fn a_cluster_a_narrowing_cuts_compares_with_the_padding_it_was_written_with() {
     // space. Read with the cluster's span on the row it stands on, the
     // padding would count as content after the narrowing, and not before.
     let mut em = fed(setup_of(3, 1, 33), "कोः \r\n".as_bytes()).expect("fed");
-    let before = logical_lines(&em, true);
+    let before = logical_lines(&em, true, usize::MAX);
     em.resize(2, 1);
-    let after = logical_lines(&em, false);
+    let after = logical_lines(&em, false, usize::MAX);
     // The head, its spacer and the space: no padding left as content.
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].len(), 3);

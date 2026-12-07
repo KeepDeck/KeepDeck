@@ -92,12 +92,13 @@ fn wide_char_at_new_edge_moves_to_next_row() {
 }
 
 #[test]
-fn reflow_trims_to_limit_and_counts_evicted() {
-    // The insertion past `maxLength` trims the oldest lines (Buffer.ts:480-511).
+fn reflow_counts_the_limit_at_the_arrival_width() {
+    // `abcdefgh` arrived in two rows, which is the limit: narrowed to four
+    // rows it still counts two, and the history keeps it whole.
     let mut em = screen(4, 2, 2, b"abcdefgh\r\nij\r\nk");
     em.resize(2, 2);
-    assert_eq!(held_texts(&em), ["ef", "gh", "ij", "k"]);
-    assert_eq!(em.view().first(), LineNo(2));
+    assert_eq!(held_texts(&em), ["ab", "cd", "ef", "gh", "ij", "k"]);
+    assert_eq!(em.view().first(), LineNo(0));
 }
 
 #[test]
@@ -167,7 +168,8 @@ fn regression_narrowing_steps_over_the_short_rows_wide_clusters_left() {
     em.resize(3, 1);
     let view = em.view();
     for index in 0..view.held() {
-        let cells = view.row(index).cells();
+        let row = view.row(index);
+        let cells = row.cells();
         for (col, cell) in cells.iter().enumerate() {
             if cell.flags().wide_char_spacer() {
                 assert!(
@@ -194,7 +196,8 @@ fn regression_narrowing_reads_cells_a_row_moved_left_before_they_move() {
     em.resize(9, 1);
     let view = em.view();
     for index in 0..view.held() {
-        let cells = view.row(index).cells();
+        let row = view.row(index);
+        let cells = row.cells();
         for (col, cell) in cells.iter().enumerate() {
             if cell.flags().wide_char_spacer() {
                 assert!(

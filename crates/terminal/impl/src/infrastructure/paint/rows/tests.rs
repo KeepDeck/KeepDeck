@@ -7,7 +7,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use keepdeck_vt::LineNo;
+use keepdeck_vt::{LineNo, RowId};
 
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
@@ -49,7 +49,10 @@ fn row(line: u64, text: &str) -> FrameRow {
         }
     }
     FrameRow {
-        line: LineNo(line),
+        id: RowId {
+            line: LineNo(line),
+            sub: 0,
+        },
         cells,
     }
 }

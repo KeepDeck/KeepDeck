@@ -44,15 +44,16 @@ impl Buffers {
         self.alt_active
     }
 
-    /// The number of the shown buffer's held line 0. The alternate buffer's
-    /// rows sit on the main screen's lines: its numbers are screen positions.
-    pub(crate) fn first(&self) -> LineNo {
-        let main = LineNo(self.main.evicted());
-        if self.alt_active {
-            LineNo(main.0 + self.main.history() as u64)
-        } else {
-            main
-        }
+    /// The main buffer, whichever is shown: its history.
+    pub(crate) fn main_mut(&mut self) -> &mut Screen {
+        &mut self.main
+    }
+
+    /// The alternate buffer's rows sit on the main screen's lines: they are
+    /// numbered from the line holding the main screen's first row.
+    fn follow_main(&mut self) {
+        let line = self.main.screen_line();
+        self.alt.set_base(line);
     }
 
     /// Shows the alternate buffer (`activateAltBuffer`): its rows blank in
@@ -63,6 +64,7 @@ impl Buffers {
             return;
         }
         self.alt.fill_screen(fill);
+        self.follow_main();
         self.alt.x = self.main.x;
         self.alt.y = self.main.y;
         self.alt_active = true;
@@ -88,11 +90,18 @@ impl Buffers {
         self.alt.resize(cols, rows);
         self.main.extend_tabs();
         self.alt.extend_tabs();
+        self.follow_main();
+    }
+
+    /// Ends a frame on the main buffer (`Screen::close_frame`).
+    pub(crate) fn close_frame(&mut self) {
+        self.main.close_frame();
+        self.follow_main();
     }
 
     /// RIS (`BufferSet.reset`): both buffers as new and the main one shown.
-    /// The main history leaves as ED3 drains it, so no line number is used
-    /// again.
+    /// The main history is set aside as ED3 sets it, so no line number is
+    /// used again and the program's reprint keeps the numbers it had.
     pub(crate) fn reset(&mut self) {
         for screen in [&mut self.main, &mut self.alt] {
             screen.clear_history();
@@ -102,9 +111,9 @@ impl Buffers {
         self.alt_active = false;
     }
 
-    /// The shown buffer's changed lines since the last take.
-    pub(crate) fn take_changes(&mut self, lines: &mut Vec<LineNo>) {
-        let first = self.first();
-        self.active_mut().take_changes(first, lines);
+    /// The shown buffer's changed lines since the last take; returns whether
+    /// every held line counts as changed.
+    pub(crate) fn take_changes(&mut self, lines: &mut Vec<LineNo>) -> bool {
+        self.active_mut().take_changes(lines)
     }
 }

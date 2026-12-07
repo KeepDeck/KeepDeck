@@ -13,7 +13,7 @@ use crate::domain::metrics::CellMetrics;
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
 use crate::infrastructure::paint::{Face, PaintError, Painter, PixelSize, TextSize};
-use keepdeck_vt::LineNo;
+use keepdeck_vt::{LineNo, RowId};
 
 const SCALE: f32 = 2.0;
 const COLS: usize = 10;
@@ -64,7 +64,10 @@ fn frame() -> Frame {
     Frame {
         rows: (0..ROWS)
             .map(|row| FrameRow {
-                line: LineNo(row as u64),
+                id: RowId {
+                    line: LineNo(row as u64),
+                    sub: 0,
+                },
                 cells: vec![blank(); COLS],
             })
             .collect(),
@@ -425,7 +428,10 @@ fn rows_move_up_by_the_sub_row_offset() {
     let marked = rgb(40, 200, 90);
     let mut frame = frame();
     frame.rows.push(FrameRow {
-        line: LineNo(ROWS as u64),
+        id: RowId {
+            line: LineNo(ROWS as u64),
+            sub: 0,
+        },
         cells: vec![blank(); COLS],
     });
     for cell in &mut frame.rows[1].cells {
@@ -447,7 +453,10 @@ fn rows_move_up_by_the_sub_row_offset() {
 fn a_sub_pixel_offset_is_drawn_on_whole_pixels() {
     let mut frame = frame();
     frame.rows.push(FrameRow {
-        line: LineNo(ROWS as u64),
+        id: RowId {
+            line: LineNo(ROWS as u64),
+            sub: 0,
+        },
         cells: vec![blank(); COLS],
     });
     frame.rows[1].cells[0] = text('M', FOREGROUND);

@@ -7,6 +7,7 @@
 use std::mem;
 
 use super::Screen;
+use crate::lines::wrapped_len;
 use crate::{Cell, Row};
 
 impl Screen {
@@ -76,11 +77,11 @@ impl Screen {
             }
             let mut group: Vec<Row> = (y..end).map(|i| mem::take(&mut lines[i])).collect();
             let mut dest_line = 0;
-            let mut dest_col = wrapped_trimmed_len(&group, 0, old_cols);
+            let mut dest_col = wrapped_len(&group, 0, old_cols);
             let mut src_line = 1;
             let mut src_col = 0;
             while src_line < group.len() {
-                let src_len = wrapped_trimmed_len(&group, src_line, old_cols);
+                let src_len = wrapped_len(&group, src_line, old_cols);
                 let count = (src_len - src_col).min(cols - dest_col);
                 copy_cells(
                     &mut group,
@@ -145,7 +146,7 @@ impl Screen {
     /// keeps its row.
     fn reflow_smaller(&mut self, old_cols: usize, cols: usize, rows: usize) {
         let null = Cell::default();
-        let max = self.ring.limit + rows;
+        let max = self.ring_limit() + rows;
         let mut ybase = self.history();
         let mut to_insert: Vec<(usize, Vec<Row>)> = Vec::new();
         let mut count_to_insert = 0;
@@ -217,7 +218,7 @@ impl Screen {
                 src_col -= count;
                 if src_col == 0 {
                     src_line -= 1;
-                    src_col = wrapped_trimmed_len(&source, src_line.max(0) as usize, old_cols);
+                    src_col = wrapped_len(&source, src_line.max(0) as usize, old_cols);
                 }
             }
             // A wide character that wrapped leaves the end of its row empty;
@@ -259,7 +260,7 @@ impl Screen {
     }
 
     /// Puts the reflow's new rows in place in one pass, from the bottom; the
-    /// oldest lines past `max` leave and count as evicted.
+    /// oldest lines past `max` leave.
     fn insert_rows(&mut self, mut to_insert: Vec<(usize, Vec<Row>)>, count: usize, max: usize) {
         let mut originals: Vec<Option<Row>> = self.ring.lines.drain(..).map(Some).collect();
         let original_len = originals.len();
@@ -295,8 +296,6 @@ impl Screen {
             .into_iter()
             .map(|row| row.unwrap_or_else(|| Row::new(cols, &Cell::default(), false)))
             .collect();
-        self.ring
-            .count_evicted((original_len + count).saturating_sub(max));
     }
 }
 
@@ -325,41 +324,12 @@ fn copy_cells(group: &mut [Row], src: Place, dest: Place, count: usize) {
     group[dest.row].cells_mut()[dest.col..dest.col + count].clone_from_slice(&cells);
 }
 
-/// `getWrappedLineTrimmedLength`: how many cells row `i` of a wrapped line
-/// gives it. A row that wrapped early before a wide cluster gives all but
-/// the empty cells the cluster left at its end: one for a cluster of two
-/// columns, as in xterm, and up to one less than its span for a wider one.
-/// The padding of a cluster wider than two is its own, never such a cell.
-fn wrapped_trimmed_len(group: &[Row], i: usize, cols: usize) -> usize {
-    if i + 1 == group.len() {
-        return group[i].trimmed_len();
-    }
-    let gap = group[i + 1]
-        .cells()
-        .first()
-        .filter(|cell| cell.width() == 2)
-        .map_or(0, |head| head.span(cols) - 1);
-    cols - gap.min(cols - covered_len(&group[i], cols))
-}
-
-/// The column after the row's last cluster, its padding included.
-fn covered_len(row: &Row, cols: usize) -> usize {
-    let cells = &row.cells()[..cols];
-    cells
-        .iter()
-        .rposition(Cell::has_content)
-        .map_or(0, |at| match &cells[at] {
-            head if head.width() == 2 => (at + head.span(cols)).min(cols),
-            _ => at + 1,
-        })
-}
-
 /// `reflowSmallerGetNewLineLengths`: the length of each row a wrapped line
 /// takes at `cols` columns; a row whose last cell would hold half a wide
 /// character ends one cell early.
 fn new_line_lengths(group: &[Row], old_cols: usize, cols: usize) -> Vec<usize> {
     let needed: usize = (0..group.len())
-        .map(|i| wrapped_trimmed_len(group, i, old_cols))
+        .map(|i| wrapped_len(group, i, old_cols))
         .sum();
     let mut lengths = Vec::new();
     let (mut src_col, mut src_line, mut available) = (0, 0, 0);
@@ -373,7 +343,7 @@ fn new_line_lengths(group: &[Row], old_cols: usize, cols: usize) -> Vec<usize> {
         // most, never fewer than `cols`. A row a wider cluster wrapped from
         // gives fewer, so the step goes on.
         loop {
-            let old_len = wrapped_trimmed_len(group, src_line.min(group.len() - 1), old_cols);
+            let old_len = wrapped_len(group, src_line.min(group.len() - 1), old_cols);
             if src_col <= old_len || src_line + 1 >= group.len() {
                 break;
             }

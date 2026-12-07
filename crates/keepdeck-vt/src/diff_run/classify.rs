@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::{Item, Line, Marks, Shot, Shown, Style};
 use crate::width::{self, CLUSTER_CAP};
-use crate::TermColor;
+use crate::{RowId, TermColor};
 
 /// Why an item differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,8 +89,8 @@ impl Class {
 pub(crate) struct Frame<'a> {
     pub(crate) cols: usize,
     pub(crate) scrollback: usize,
-    /// Our first held line's number.
-    pub(crate) first: u64,
+    /// Our held rows' ids.
+    pub(crate) ids: &'a [RowId],
     pub(crate) ours: &'a Shot,
     pub(crate) theirs: &'a Shot,
     /// xterm's width of every non-ASCII code point.
@@ -316,7 +316,7 @@ fn rows(frame: &Frame<'_>, rules: &Rules<'_>, marks: &mut Marks) -> Rows {
     let pair = |from_end: usize| {
         let at = |lines: &[Line]| (from_end < lines.len()).then(|| lines.len() - 1 - from_end);
         (
-            at(ours).map(|index| (&ours[index], frame.first + index as u64)),
+            at(ours).map(|index| (&ours[index], frame.ids[index])),
             at(theirs).map(|index| &theirs[index]),
         )
     };
@@ -503,7 +503,7 @@ fn row_class(
     alt: bool,
     ours: &Line,
     theirs: &Line,
-    number: u64,
+    number: RowId,
     taint: Option<usize>,
     utf8: Option<usize>,
 ) -> Class {
@@ -551,7 +551,7 @@ fn row_class(
 /// `reflow`: a cell at or past the alternate buffer's narrowest width since
 /// it was entered (there is none on the main buffer), less the cells its
 /// line moved left since, a blank in default attributes on our side.
-fn is_reflow_cell(marks: &Marks, number: u64, ours: &Line, col: usize) -> bool {
+fn is_reflow_cell(marks: &Marks, number: RowId, ours: &Line, col: usize) -> bool {
     let shift = marks.alt_shift_all + marks.alt_shifts.get(&number).copied().unwrap_or(0);
     marks
         .narrowest
@@ -664,7 +664,7 @@ fn without_cprs(bytes: &[u8]) -> Vec<u8> {
 /// more scrolls a row more, and a cursor moved by rows (CPL, CUU) then
 /// lands beside other lines.
 pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
-    let ours = logical(&frame.ours.lines, Some(frame.first));
+    let ours = logical(&frame.ours.lines, Some(frame.ids));
     let theirs = logical(&frame.theirs.lines, None);
     let at_limit = |shot: &Shot| at_limit(shot, frame.scrollback);
     // A side whose first held row continues a line lost that line's start
@@ -760,18 +760,18 @@ fn leading_blanks_cut(cells: &[Shown]) -> &[Shown] {
     &cells[start..]
 }
 
-/// A logical line: its rows' cells joined, and our rows' numbers.
+/// A logical line: its rows' cells joined, and our rows' ids.
 struct Logical {
     cells: Vec<Shown>,
-    numbers: Vec<u64>,
+    numbers: Vec<RowId>,
 }
 
 /// The logical lines of `lines`: rows joined while they continue, without
 /// the empty cells a wide character left when it wrapped (one for xterm's;
 /// up to the cluster's span less one for ours), without trailing blanks in
-/// default attributes; empty lines at the end dropped. `first` numbers our
+/// default attributes; empty lines at the end dropped. `ids` names our
 /// rows.
-fn logical(lines: &[Line], first: Option<u64>) -> Vec<Logical> {
+fn logical(lines: &[Line], ids: Option<&[RowId]>) -> Vec<Logical> {
     let mut out: Vec<Logical> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if index == 0 || !line.wrapped {
@@ -786,7 +786,7 @@ fn logical(lines: &[Line], first: Option<u64>) -> Vec<Logical> {
             .filter(|next| next.wrapped)
             .and_then(|next| next.cells.first())
             .filter(|head| head.width == 2)
-            .map_or(0, |head| match first {
+            .map_or(0, |head| match ids {
                 Some(_) => span(head, cells.len()) - 1,
                 None => 1,
             });
@@ -799,8 +799,8 @@ fn logical(lines: &[Line], first: Option<u64>) -> Vec<Logical> {
         cells = &cells[..cells.len() - left];
         if let Some(last) = out.last_mut() {
             last.cells.extend_from_slice(cells);
-            if let Some(first) = first {
-                last.numbers.push(first + index as u64);
+            if let Some(ids) = ids {
+                last.numbers.push(ids[index]);
             }
         }
     }

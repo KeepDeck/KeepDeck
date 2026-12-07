@@ -31,16 +31,19 @@ fn alt_first_line_follows_the_main_history() {
     buffers.active_mut().y = 1;
     buffers.active_mut().scroll(&fill, false);
     buffers.enter_alt(&fill);
-    assert_eq!(buffers.first(), LineNo(1));
+    assert_eq!(buffers.active().first_line(), LineNo(1));
 }
 
 #[test]
-fn reset_drains_the_history_and_shows_main() {
+fn reset_sets_the_history_aside_and_shows_main() {
     let mut buffers = Buffers::new(4, 2, 10);
     let fill = Cell::default();
     buffers.active_mut().scroll(&fill, false);
     buffers.enter_alt(&fill);
     buffers.reset();
     assert!(!buffers.alt_active());
-    assert_eq!((buffers.first(), buffers.active().held()), (LineNo(1), 2));
+    assert_eq!(
+        (buffers.active().first_line(), buffers.active().held()),
+        (LineNo(1), 2)
+    );
 }

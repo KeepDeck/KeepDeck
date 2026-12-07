@@ -5,7 +5,7 @@
 use std::iter;
 
 use keepdeck_vt::{
-    Cell, CellFlags, Colors, CursorShape as VtCursorShape, LineNo, RenderView, TermColor,
+    Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, TermColor,
     UnderlineStyle as VtUnderline,
 };
 
@@ -16,8 +16,8 @@ use super::{
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 /// The Frame `screen` shows through `viewport`, in the screen's colours, with
-/// `highlights` laid over in `theme`'s. Its rows are numbered as keepdeck-vt
-/// numbers the screen's (`screen.first()` the first's).
+/// `highlights` laid over in `theme`'s. Its rows are known by the ids
+/// keepdeck-vt gives the screen's.
 pub fn build(
     screen: RenderView<'_>,
     viewport: Viewport,
@@ -28,23 +28,28 @@ pub fn build(
     let colors = screen.colors();
     let cursor = cursor(&screen, &shown);
     let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
+    let mut starts = Vec::with_capacity(shown.end - shown.start);
     let rows: Vec<FrameRow> = screen
         .rows(shown.start..shown.end)
         .enumerate()
-        .map(|(index, row)| FrameRow {
-            line: LineNo(screen.first().0 + (shown.start + index) as u64),
-            cells: row
-                .cells()
-                .iter()
-                .enumerate()
-                .map(|(col, cell)| {
-                    let under_block = block.is_some_and(|cursor| covers(&cursor, index, col));
-                    frame_cell(cell, colors, theme, under_block)
-                })
-                .collect(),
+        .map(|(index, shown)| {
+            starts.push(shown.start);
+            FrameRow {
+                id: shown.id,
+                cells: shown
+                    .row
+                    .cells()
+                    .iter()
+                    .enumerate()
+                    .map(|(col, cell)| {
+                        let under_block = block.is_some_and(|cursor| covers(&cursor, index, col));
+                        frame_cell(cell, colors, theme, under_block)
+                    })
+                    .collect(),
+            }
         })
         .collect();
-    let highlights = spans(highlights, &rows, theme);
+    let highlights = spans(highlights, &rows, &starts, theme);
     Frame {
         rows,
         offset_px: shown.offset_px,
@@ -64,8 +69,9 @@ struct Shown {
 
 impl Shown {
     /// `Bottom` shows the screen. `At` shows as many rows from `top`, clamped
-    /// to the lines held, and one more when it is drawn a part of a row up and
-    /// a row is held below; with none below there is nothing to offset by.
+    /// to the rows held (a row no longer held gives way to the next held
+    /// one), and one more when it is drawn a part of a row up and a row is
+    /// held below; with none below there is nothing to offset by.
     fn of(screen: &RenderView<'_>, viewport: Viewport) -> Shown {
         let held = screen.held();
         let bottom = screen.visible_start();
@@ -76,8 +82,7 @@ impl Shown {
                 offset_px: 0.0,
             },
             Viewport::At { top, offset_px } => {
-                let start = usize::try_from(top.0.saturating_sub(screen.first().0))
-                    .map_or(bottom, |from_first| from_first.min(bottom));
+                let start = screen.index_of(top).min(bottom);
                 let end = start + (held - bottom);
                 if offset_px > 0.0 && offset_px.is_finite() && end < held {
                     Shown {
@@ -106,7 +111,8 @@ fn cursor(screen: &RenderView<'_>, shown: &Shown) -> Option<FrameCursor> {
     if !state.visible || at < shown.start || at >= shown.end {
         return None;
     }
-    let cells = screen.row(at).cells();
+    let row = screen.row(at);
+    let cells = row.cells();
     let last = cells.len().checked_sub(1)?;
     let col = state.col.min(last);
     let columns = if cells[col].flags().wide_char() && col < last {
@@ -281,8 +287,15 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
 
 /// Each highlight, start and end put in reading order, as one span per frame
 /// row it covers, clipped to the row's columns, in the theme's colour for its
-/// kind and in the order given; an empty one draws nothing.
-fn spans(highlights: &[Highlight], rows: &[FrameRow], theme: &TerminalTheme) -> Vec<FrameSpan> {
+/// kind and in the order given; an empty one draws nothing. A point's column
+/// counts along its whole line: a row of the line shows the cells from its
+/// own start (`starts`, by row).
+fn spans(
+    highlights: &[Highlight],
+    rows: &[FrameRow],
+    starts: &[u32],
+    theme: &TerminalTheme,
+) -> Vec<FrameSpan> {
     highlights
         .iter()
         .flat_map(|highlight| {
@@ -291,28 +304,26 @@ fn spans(highlights: &[Highlight], rows: &[FrameRow], theme: &TerminalTheme) -> 
             let color = match highlight.kind {
                 HighlightKind::Selection => theme.selection,
             };
-            rows.iter().enumerate().filter_map(move |(index, row)| {
-                if row.line < start.line || row.line > end.line {
-                    return None;
-                }
-                let cols = to_u16(row.cells.len());
-                let start_col = if row.line == start.line {
-                    start.col.min(cols)
-                } else {
-                    0
-                };
-                let end_col = if row.line == end.line {
-                    end.col.min(cols)
-                } else {
-                    cols
-                };
-                (start_col < end_col).then_some(FrameSpan {
-                    row: to_u16(index),
-                    start_col,
-                    end_col,
-                    color,
+            rows.iter()
+                .zip(starts)
+                .enumerate()
+                .filter_map(move |(index, (row, &row_start))| {
+                    let line = row.id.line;
+                    if line < start.line || line > end.line {
+                        return None;
+                    }
+                    let cols = row.cells.len() as u32;
+                    let from = if line == start.line { start.col } else { 0 };
+                    let to = if line == end.line { end.col } else { u32::MAX };
+                    let clip = |col: u32| col.saturating_sub(row_start).min(cols);
+                    let (start_col, end_col) = (clip(from), clip(to));
+                    (start_col < end_col).then(|| FrameSpan {
+                        row: to_u16(index),
+                        start_col: to_u16(start_col as usize),
+                        end_col: to_u16(end_col as usize),
+                        color,
+                    })
                 })
-            })
         })
         .collect()
 }

@@ -161,6 +161,12 @@ impl Cell {
         width::span(&self.cluster().collect::<String>(), cols)
     }
 
+    /// The cell's one byte when it holds one ASCII code point and carries
+    /// no underline colour or link: most text.
+    pub(crate) fn ascii(&self) -> Option<u8> {
+        (self.extra.is_none() && self.ch != EMPTY && self.ch.is_ascii()).then_some(self.ch as u8)
+    }
+
     /// How many code points the cluster holds.
     pub(crate) fn cluster_len(&self) -> usize {
         usize::from(self.has_content()) + self.joined().len()
@@ -169,6 +175,19 @@ impl Cell {
     /// Adds `c` to the cell's cluster.
     pub(crate) fn join(&mut self, c: char) {
         self.extra.get_or_insert_with(Box::default).joined.push(c);
+    }
+
+    /// A cell in this one's attributes holding `cluster`: its first code
+    /// point, the rest joined. No code point leaves it empty.
+    pub(crate) fn holding(&self, mut cluster: impl Iterator<Item = char>) -> Self {
+        let mut cell = Self {
+            ch: cluster.next().unwrap_or(EMPTY),
+            ..self.clone()
+        };
+        for c in cluster {
+            cell.join(c);
+        }
+        cell
     }
 }
 
@@ -181,6 +200,9 @@ pub struct Row {
     /// Its cells, its `wrapped` flag or its place changed since the last
     /// take of changes.
     changed: bool,
+    /// Its `wrapped` flag changed since the last take: the lines below it
+    /// may have other numbers.
+    rewrapped: bool,
 }
 
 impl Row {
@@ -190,6 +212,17 @@ impl Row {
             cells: vec![fill.clone(); cols],
             wrapped,
             changed: true,
+            rewrapped: false,
+        }
+    }
+
+    /// A row of `cells`, changed.
+    pub(crate) fn of(cells: Vec<Cell>, wrapped: bool) -> Self {
+        Self {
+            cells,
+            wrapped,
+            changed: true,
+            rewrapped: false,
         }
     }
 
@@ -211,6 +244,7 @@ impl Row {
     pub(crate) fn set_wrapped(&mut self, wrapped: bool) {
         if self.wrapped != wrapped {
             self.changed = true;
+            self.rewrapped = true;
             self.wrapped = wrapped;
         }
     }
@@ -223,11 +257,16 @@ impl Row {
         std::mem::take(&mut self.changed)
     }
 
+    pub(crate) fn take_rewrapped(&mut self) -> bool {
+        std::mem::take(&mut self.rewrapped)
+    }
+
     /// Every cell becomes `fill` and the row no longer wraps; it keeps its
     /// allocation.
     pub(crate) fn reset(&mut self, cols: usize, fill: &Cell, wrapped: bool) {
         self.cells.clear();
         self.cells.resize(cols, fill.clone());
+        self.rewrapped |= self.wrapped != wrapped;
         self.wrapped = wrapped;
         self.changed = true;
     }

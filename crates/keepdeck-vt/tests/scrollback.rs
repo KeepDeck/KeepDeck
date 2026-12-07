@@ -1,9 +1,9 @@
 //! The history: what a scroll sends into it, its limit, and the line numbers
 //! that run on past evicted lines (`BufferService.scroll`).
 
-use keepdeck_vt::{LineNo, TermColor};
+use keepdeck_vt::{LineNo, RowId, TermColor};
 
-use crate::support::{cell, emulator, feed, held_texts, screen, screen_text};
+use crate::support::{cell, emulator, feed, held_lines, held_texts, screen, screen_text};
 
 /// `count` numbered lines, one per row.
 fn lines(count: usize) -> Vec<u8> {
@@ -77,4 +77,32 @@ fn sd_blank_row_ignores_bce() {
     feed(&mut em, b"a\x1b[44m\x1b[T");
     assert_eq!(screen_text(&em), ["", "a"]);
     assert_eq!(cell(&em, 0, 0).bg(), TermColor::Default);
+}
+
+#[test]
+fn a_wrapped_line_enters_history_as_one_number() {
+    let em = screen(4, 2, 10, b"abcdefghij\r\nx\r\ny");
+    assert_eq!(
+        held_lines(&em),
+        [
+            (0, "abcdefghij".to_string()),
+            (1, "x".to_string()),
+            (2, "y".to_string())
+        ]
+    );
+    let view = em.view();
+    let ids: Vec<(u64, u32)> = view
+        .rows(0..view.held())
+        .map(|row| (row.id.line.0, row.id.sub))
+        .collect();
+    assert_eq!(ids, [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0)]);
+    let starts: Vec<u32> = view.rows(0..3).map(|row| row.start).collect();
+    assert_eq!(starts, [0, 4, 8], "each row's first cell in the line");
+    assert_eq!(
+        view.index_of(RowId {
+            line: LineNo(0),
+            sub: 2
+        }),
+        2
+    );
 }

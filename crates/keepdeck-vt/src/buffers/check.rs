@@ -6,11 +6,11 @@ use super::Buffers;
 impl Buffers {
     /// The first invariant the buffers break, or `Ok`: each keeps its own
     /// (`Screen::check`); both have one size; the alternate buffer holds its
-    /// screen only; the main buffer's first line number is at least
-    /// `evicted`, the one it had before; and the alternate screen's lines sit
-    /// right after the main buffer's history. Returns the main buffer's first
-    /// line number.
-    pub(crate) fn check(&self, evicted: u64) -> Result<u64, String> {
+    /// screen only, numbered from the line holding the main screen's first
+    /// row; and, when no lines are set aside, the main buffer's first line
+    /// is at least `first`, the one it had at the last such check. Returns
+    /// the main buffer's first line then, `first` while lines are set aside.
+    pub(crate) fn check(&self, first: u64) -> Result<u64, String> {
         self.main
             .check()
             .map_err(|broken| format!("main: {broken}"))?;
@@ -34,21 +34,20 @@ impl Buffers {
                 alt.rows()
             ));
         }
-        if main.evicted() < evicted {
+        if self.alt_active && alt.first_line() != main.screen_line() {
             return Err(format!(
-                "main's first line went back from {evicted} to {}",
-                main.evicted()
+                "alt starts at line {:?}, main's screen at {:?}",
+                alt.first_line(),
+                main.screen_line()
             ));
         }
-        let first = self.first().0;
-        let expected = if self.alt_active {
-            main.evicted() + main.history() as u64
-        } else {
-            main.evicted()
-        };
-        if first != expected {
-            return Err(format!("the shown first line is {first}, not {expected}"));
+        if main.has_pending() {
+            return Ok(first);
         }
-        Ok(main.evicted())
+        let now = main.first_line().0;
+        if now < first {
+            return Err(format!("main's first line went back from {first} to {now}"));
+        }
+        Ok(now)
     }
 }

@@ -5,7 +5,7 @@ use keepdeck_terminal::domain::frame::{
 };
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_terminal::infrastructure::paint::TextSize;
-use keepdeck_vt::LineNo;
+use keepdeck_vt::{LineNo, RowId};
 
 /// The text size the tests draw at.
 pub const TEXT: TextSize = TextSize {
@@ -39,7 +39,10 @@ pub fn screen(columns: usize, rows: u64, ch: char) -> Frame {
     Frame {
         rows: (0..rows)
             .map(|line| FrameRow {
-                line: LineNo(line),
+                id: RowId {
+                    line: LineNo(line),
+                    sub: 0,
+                },
                 cells: vec![cell.clone(); columns],
             })
             .collect(),

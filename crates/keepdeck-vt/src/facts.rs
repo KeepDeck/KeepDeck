@@ -13,8 +13,8 @@ pub enum Fact {
     Title(String),
     /// OSC 7: the working directory, as sent (a `file://` URI).
     Cwd(String),
-    /// OSC 133: a mark of the shell's prompt, at the cursor's line and
-    /// column.
+    /// OSC 133: a mark of the shell's prompt, at the cursor's line and its
+    /// cell offset in that line.
     Prompt {
         mark: PromptMark,
         line: LineNo,

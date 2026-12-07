@@ -73,6 +73,16 @@ fn osc_133_marks_give_prompt_facts_with_line_and_col() {
 }
 
 #[test]
+fn a_prompt_mark_on_a_wrapped_row_names_its_line_and_cell() {
+    // `abcdefghijkl` takes two rows of ten: the mark on the second row is
+    // in line 0, at cell 12.
+    assert_eq!(
+        facts_of(b"abcdefghijkl\x1b]133;B\x07"),
+        [prompt(PromptMark::InputStart, 0, 12)]
+    );
+}
+
+#[test]
 fn osc_133_d_with_exit_code() {
     assert_eq!(
         facts_of(b"\x1b]133;D;2\x07\x1b]133;D\x07\x1b]133;D;x\x07"),

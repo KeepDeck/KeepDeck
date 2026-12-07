@@ -16,8 +16,11 @@ use crate::encode::{self, MouseReports};
 use crate::modes::ScreenModes;
 use crate::parser::Parser;
 use crate::pen::Pen;
+use std::ops::ControlFlow;
+
 use crate::{
-    Changes, Colors, CursorShape, CursorState, Fact, Modes, MouseEvent, Palette, RenderView, Wheel,
+    Changes, Colors, CursorShape, CursorState, Fact, LineNo, LineText, Modes, MouseEvent, Palette,
+    RenderView, Toward, Wheel,
 };
 
 /// What the emulator starts with.
@@ -27,7 +30,8 @@ pub struct Setup {
     pub cols: usize,
     /// Clamped to at least 1.
     pub rows: usize,
-    /// How many lines of history the main screen keeps.
+    /// How many rows of history the main screen keeps at first, counted at
+    /// the width each line arrived at (`set_history_limit` changes it).
     pub scrollback: usize,
     /// The base colours.
     pub palette: Palette,
@@ -199,7 +203,36 @@ impl VtEmulator {
             visible: !state.cursor.hidden,
             shape: state.cursor.shape,
         };
-        RenderView::new(screen, state.buffers.first(), cursor, &state.colors)
+        RenderView::new(screen, cursor, &state.colors)
+    }
+
+    /// Ends a frame: the caller calls it when a batch of the program's
+    /// output is read. History that ED3 or RIS set aside is matched to the
+    /// lines printed since: lines printed again keep their numbers, a line
+    /// that changed keeps the number of the one it replaces, and what did
+    /// not come back goes. The emulator closes a frame itself before a
+    /// resize and before the next ED3 or RIS.
+    pub fn close_frame(&mut self) {
+        self.state.buffers.close_frame();
+    }
+
+    /// How many rows of history the main screen keeps, counted at the width
+    /// each line arrived at. A lower limit evicts the oldest lines at once;
+    /// a higher one keeps everything.
+    pub fn set_history_limit(&mut self, rows: usize) {
+        self.state.buffers.main_mut().set_history_limit(rows);
+    }
+
+    /// Visits the shown buffer's held lines with their texts, from line
+    /// `from` (or the next held one that way) toward `toward`, until `visit`
+    /// breaks.
+    pub fn scan(
+        &self,
+        from: LineNo,
+        toward: Toward,
+        mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) {
+        self.state.buffers.active().scan(from, toward, &mut visit);
     }
 
     /// The modes the caller encodes input and draws by.
@@ -224,9 +257,9 @@ impl VtEmulator {
     /// The lines that changed since the last take.
     pub fn take_changes(&mut self) -> Changes {
         let mut lines = Vec::new();
-        self.state.buffers.take_changes(&mut lines);
+        let renumbered = self.state.buffers.take_changes(&mut lines);
         Changes {
-            all: std::mem::take(&mut self.state.all_changed),
+            all: std::mem::take(&mut self.state.all_changed) | renumbered,
             lines,
         }
     }

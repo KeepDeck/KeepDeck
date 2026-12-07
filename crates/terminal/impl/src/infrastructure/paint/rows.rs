@@ -4,12 +4,12 @@
 //! the pane's are assembled, so a row draws the same at any index — a row
 //! that scrolled up is kept too.
 //!
-//! A row is drawn again from the cache when the Frame drawn last has its line
+//! A row is drawn again from the cache when the Frame drawn last has its id
 //! with equal cells, that row left no glyph out, and every glyph it draws is
 //! still in the atlas — each then used on this tick, so the atlas keeps the
-//! glyphs a kept row draws as it keeps those drawn anew. The line only says
-//! which old row to compare: equal cells are what make a row the same, so a
-//! line number used again never draws wrong pixels. What else a row's
+//! glyphs a kept row draws as it keeps those drawn anew. The id only says
+//! which old row to compare: equal cells are what make a row the same, so an
+//! id that names other content draws no wrong pixels. What else a row's
 //! instances depend on is the stamp they were made at — the cell, the Frame's
 //! background (a cell of it draws no rect) and the atlas's generation (a
 //! layer's pixels cleared moves it) — and a different stamp clears the cache.
@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use cosmic_text::CacheKey;
-use keepdeck_vt::LineNo;
+use keepdeck_vt::RowId;
 
 use super::atlas::GlyphAtlas;
 use super::instances::{GlyphInstance, RectInstance};
@@ -124,19 +124,16 @@ impl RowCache {
 
 impl Last {
     /// `row`'s instances drawn last — its glyphs used on this tick in
-    /// `atlas` — when the Frame drawn last has its line with equal cells, that
+    /// `atlas` — when the Frame drawn last has its row with equal cells, that
     /// row left no glyph out and each of its glyphs is still in `atlas`.
-    /// Otherwise empty lists to make it anew into: the old row's of its line,
+    /// Otherwise empty lists to make it anew into: the old row's of its id,
     /// when there is one, for their room.
     pub(super) fn reuse(
         &mut self,
         row: &FrameRow,
         atlas: &mut GlyphAtlas,
     ) -> Result<RowInstances, RowInstances> {
-        let at = self
-            .frame
-            .as_deref()
-            .and_then(|old| index_of(old, row.line));
+        let at = self.frame.as_deref().and_then(|old| index_of(old, row.id));
         let mut instances = at
             .and_then(|at| self.rows.get_mut(at))
             .map(std::mem::take)
@@ -153,14 +150,11 @@ impl Last {
     }
 }
 
-/// Where `line` is among `old`'s rows, which are consecutive lines.
-fn index_of(old: &Frame, line: LineNo) -> Option<usize> {
-    let first = old.rows.first()?.line;
-    let at = usize::try_from(line.0.checked_sub(first.0)?).ok()?;
+/// Where row `id` is among `old`'s rows, which rise by id.
+fn index_of(old: &Frame, id: RowId) -> Option<usize> {
     old.rows
-        .get(at)
-        .filter(|old_row| old_row.line == line)
-        .map(|_| at)
+        .binary_search_by_key(&id, |old_row| old_row.id)
+        .ok()
 }
 
 #[cfg(all(test, target_os = "macos"))]

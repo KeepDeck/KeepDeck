@@ -5,7 +5,7 @@ mod build;
 
 pub use build::build;
 
-use keepdeck_vt::LineNo;
+use keepdeck_vt::{LineNo, RowId};
 
 use crate::domain::theme::Rgba;
 
@@ -32,11 +32,12 @@ pub struct Frame {
     pub background: Rgba,
 }
 
-/// One row. A row cache keys by `line` and keeps a row's instances only while
-/// its `cells` are equal: the same line may have changed.
+/// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`
+/// and keeps a row's instances only while its `cells` are equal: the same row
+/// may have changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameRow {
-    pub line: LineNo,
+    pub id: RowId,
     pub cells: Vec<FrameCell>,
 }
 
@@ -130,12 +131,12 @@ pub struct FrameSpan {
 pub enum Viewport {
     /// The live screen, as the program drew it.
     Bottom,
-    /// History: line `top` in the first row, drawn `offset_px` physical px
+    /// History: row `top` in the first row, drawn `offset_px` physical px
     /// above the pane's top edge. Whoever makes one splits a pixel scroll
-    /// position into whole lines (`top`) and the rest (`offset_px`), so
+    /// position into whole rows (`top`) and the rest (`offset_px`), so
     /// `offset_px` is below one cell's height: the builder, which knows no
     /// cell size, takes it as it is.
-    At { top: LineNo, offset_px: f32 },
+    At { top: RowId, offset_px: f32 },
 }
 
 /// A highlighted run of text, linear in reading order, `start` included, `end`
@@ -154,11 +155,12 @@ pub enum HighlightKind {
     Selection,
 }
 
-/// A place in the text: a line and a column of it.
+/// A place in the text: a logical line and a cell of it, counted along the
+/// whole line, which means the same text at every width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextPoint {
     pub line: LineNo,
-    pub col: u16,
+    pub col: u32,
 }
 
 #[cfg(test)]

@@ -17,8 +17,8 @@ pub(crate) use classify::{Class, Improvement};
 use reader::{Marked, Printed, Reader};
 
 use crate::{
-    props, CellFlags, MouseEncoding, MouseTracking, Palette, Row, Setup, TermColor, UnderlineStyle,
-    VtEmulator,
+    props, CellFlags, LineNo, MouseEncoding, MouseTracking, Palette, Row, RowId, Setup, TermColor,
+    UnderlineStyle, VtEmulator,
 };
 
 /// A stream: the screen it starts with, then its steps.
@@ -171,40 +171,40 @@ pub(crate) struct Marks {
     /// The narrowest width the alternate buffer has had since it was last
     /// entered, while it is shown.
     pub(crate) narrowest: Option<usize>,
-    /// How many cells each alternate line (by our number) moved left by DCH
-    /// since the buffer was entered, and every line by SL and DECDC: cells
-    /// xterm kept past a narrower width come into view as far.
-    pub(crate) alt_shifts: BTreeMap<u64, usize>,
+    /// How many cells each alternate line (by our row's id) moved left by
+    /// DCH since the buffer was entered, and every line by SL and DECDC:
+    /// cells xterm kept past a narrower width come into view as far.
+    pub(crate) alt_shifts: BTreeMap<RowId, usize>,
     pub(crate) alt_shift_all: usize,
-    /// Lines (by our number) whose `wrapped` an ED1 in the last column sets
+    /// Rows (by our id) whose `wrapped` an ED1 in the last column sets
     /// apart from xterm's.
-    pub(crate) ed1: BTreeSet<u64>,
+    pub(crate) ed1: BTreeSet<RowId>,
     /// The last point differed by `ed1-wrap-below-cursor` and nothing else
     /// left unclassified.
     pub(crate) ed1_shown: bool,
     /// Since that point only resizes ran, one of them changing the width:
     /// each side rewrapped the lines its own wrapped flags join.
     pub(crate) ed1_reflowed: bool,
-    /// Lines (by buffer and our number) printed while xterm's pen held SGR
-    /// 59's colour.
-    pub(crate) sgr59: BTreeSet<(bool, u64)>,
-    /// Where a character xterm loses after a split `E2 80` landed: our line
-    /// number and column.
-    pub(crate) utf8: Vec<(u64, usize)>,
-    /// Rows (by buffer and our number) a `widths` taint reached at a point,
+    /// Rows (by buffer and our id) printed while xterm's pen held SGR 59's
+    /// colour.
+    pub(crate) sgr59: BTreeSet<(bool, RowId)>,
+    /// Where a character xterm loses after a split `E2 80` landed: our
+    /// row's id and column.
+    pub(crate) utf8: Vec<(RowId, usize)>,
+    /// Rows (by buffer and our id) a `widths` taint reached at a point,
     /// and from which column, until the row matches xterm's again: what
     /// the widths laid out stays where it was when the cells that show the
     /// cause are written over.
-    pub(crate) tainted: BTreeMap<(bool, u64), usize>,
+    pub(crate) tainted: BTreeMap<(bool, RowId), usize>,
     /// The cursor may stand where a width the two sides count apart moved
     /// it: such a code point was written, or a point found the cursors apart
     /// in a widths class, and no point has found them together since.
     pub(crate) cursor_moved: bool,
-    /// Lines (by buffer and our number) written while `cursor_moved`, each
+    /// Rows (by buffer and our id) written while `cursor_moved`, each
     /// with the `drift` when it was last written, until a point matches
     /// fully: what a moved cursor writes lands at most that many columns
     /// elsewhere, and the rows it pairs with move as the sides scroll apart.
-    pub(crate) written_moved: BTreeMap<(bool, u64), usize>,
+    pub(crate) written_moved: BTreeMap<(bool, RowId), usize>,
     /// How many columns what was printed since a point last matched fully
     /// can have moved things apart: the printed clusters' drift (see
     /// `Rules::drift`), and a column for each character xterm's decoder
@@ -279,14 +279,13 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                 let changes = em.take_changes();
                 let alt = em.modes().alt_screen;
                 let view = em.view();
-                let first = view.first().0;
-                let changed: Vec<(bool, u64)> = if changes.all {
-                    (first..first + view.held() as u64)
-                        .map(|line| (alt, line))
-                        .collect()
-                } else {
-                    changes.lines.iter().map(|line| (alt, line.0)).collect()
-                };
+                // The changed lines' rows.
+                let changed: Vec<(bool, RowId)> = view
+                    .rows(0..view.held())
+                    .map(|row| row.id)
+                    .filter(|id| changes.all || changes.lines.binary_search(&id.line).is_ok())
+                    .map(|id| (alt, id))
+                    .collect();
                 if marks.cursor_moved {
                     let drift = marks.drift;
                     marks
@@ -306,8 +305,8 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                 em.resize(*cols, *rows);
                 width_changed |= em.view().cols() != before;
                 if alt_before && em.modes().alt_screen {
-                    let moved = cursor_line(&em) as i64 - line as i64;
-                    marks.follow_alt_lines(em.view().first().0, moved);
+                    let moved = cursor_line(&em).line.0 as i64 - line.line.0 as i64;
+                    marks.follow_alt_lines(em.view().first(), moved);
                 }
             }
             Step::Quiet => {
@@ -330,6 +329,8 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                 }
                 outcome.compared += 1;
                 let ours = shot(&mut em);
+                let view = em.view();
+                let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
                 let theirs = Shot {
                     replies: std::mem::take(&mut their_replies),
                     ..theirs.clone()
@@ -338,7 +339,7 @@ pub(crate) fn run(stream: &Stream, reference: &Reference, palette: Palette) -> O
                     &classify::Frame {
                         cols: em.view().cols(),
                         scrollback: stream.scrollback,
-                        first: em.view().first().0,
+                        ids: &ids,
                         ours: &ours,
                         theirs: &theirs,
                         widths: &reference.widths,
@@ -366,9 +367,18 @@ impl Marks {
     /// The alternate buffer's lines are numbered by where they stand: a
     /// resize that moves the cursor's line `moved` numbers moves every
     /// line's marks with it, and drops those of lines above `first`.
-    fn follow_alt_lines(&mut self, first: u64, moved: i64) {
-        let to = |number: u64| number.checked_add_signed(moved).filter(|&to| to >= first);
-        let follow = |set: &mut BTreeSet<(bool, u64)>| {
+    fn follow_alt_lines(&mut self, first: LineNo, moved: i64) {
+        let to = |id: RowId| {
+            id.line
+                .0
+                .checked_add_signed(moved)
+                .filter(|&to| to >= first.0)
+                .map(|to| RowId {
+                    line: LineNo(to),
+                    sub: id.sub,
+                })
+        };
+        let follow = |set: &mut BTreeSet<(bool, RowId)>| {
             *set = mem::take(set)
                 .into_iter()
                 .filter_map(|(alt, number)| match alt {
@@ -399,10 +409,21 @@ impl Marks {
     }
 }
 
-/// The number of the line the cursor stands on.
-fn cursor_line(em: &VtEmulator) -> u64 {
-    let view = em.view();
-    view.first().0 + (view.visible_start() + view.cursor().row) as u64
+/// The id of the row the cursor stands on.
+fn cursor_line(em: &VtEmulator) -> RowId {
+    held_id(em, {
+        let view = em.view();
+        view.visible_start() + view.cursor().row
+    })
+}
+
+/// The id of held row `index`.
+fn held_id(em: &VtEmulator, index: usize) -> RowId {
+    em.view()
+        .rows(index..index + 1)
+        .next()
+        .expect("a held row")
+        .id
 }
 
 /// An emulator with the pane's options, `stream`'s size and `palette`.
@@ -501,24 +522,23 @@ fn feed(
 /// screen row below the cursor, the line at ring index `y + 1`, and on the
 /// last row of a ring that wraps (the alternate buffer, or no scrollback)
 /// with no history, the top line.
-fn mark_ed1(em: &VtEmulator, scrollback: usize, ed1: &mut BTreeSet<u64>) {
+fn mark_ed1(em: &VtEmulator, scrollback: usize, ed1: &mut BTreeSet<RowId>) {
     let view = em.view();
     let cursor = view.cursor();
     let (cols, rows) = (view.cols(), view.visible_rows());
     if cursor.col + 1 < cols {
         return;
     }
-    let first = view.first().0;
     let start = view.visible_start();
     if cursor.row + 1 < rows {
-        ed1.insert(first + (start + cursor.row + 1) as u64);
+        ed1.insert(held_id(em, start + cursor.row + 1));
     }
     if cursor.row + 1 < view.held() {
-        ed1.insert(first + (cursor.row + 1) as u64);
+        ed1.insert(held_id(em, cursor.row + 1));
     }
     let wraps = em.modes().alt_screen || scrollback == 0;
     if cursor.row + 1 == rows && start == 0 && wraps {
-        ed1.insert(first);
+        ed1.insert(held_id(em, 0));
     }
 }
 
@@ -565,7 +585,10 @@ fn shot(em: &mut VtEmulator) -> Shot {
     Shot {
         alt: modes.alt_screen,
         history: view.visible_start(),
-        lines: view.rows(0..view.held()).map(line).collect(),
+        lines: view
+            .rows(0..view.held())
+            .map(|row| line(&row.row))
+            .collect(),
         cursor: CursorShown {
             x: cursor.col,
             y: cursor.row,

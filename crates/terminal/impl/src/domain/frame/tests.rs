@@ -1,6 +1,6 @@
 //! The builder's rules, each on a screen keepdeck-vt drew from real bytes.
 
-use keepdeck_vt::{LineNo, Setup, VtEmulator};
+use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
 
 use super::*;
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -60,13 +60,16 @@ fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame
 
 fn at(top: u64, offset_px: f32) -> Viewport {
     Viewport::At {
-        top: LineNo(top),
+        top: RowId {
+            line: LineNo(top),
+            sub: 0,
+        },
         offset_px,
     }
 }
 
 fn lines(frame: &Frame) -> Vec<u64> {
-    frame.rows.iter().map(|row| row.line.0).collect()
+    frame.rows.iter().map(|row| row.id.line.0).collect()
 }
 
 /// The first cell's text of every row.
@@ -82,8 +85,8 @@ fn cell(frame: &Frame, row: usize, col: usize) -> &FrameCell {
     &frame.rows[row].cells[col]
 }
 
-fn selection(start: (u64, u16), end: (u64, u16)) -> Highlight {
-    let point = |(line, col): (u64, u16)| TextPoint {
+fn selection(start: (u64, u32), end: (u64, u32)) -> Highlight {
+    let point = |(line, col): (u64, u32)| TextPoint {
         line: LineNo(line),
         col,
     };
@@ -601,4 +604,59 @@ fn a_redraw_of_the_same_screen_builds_an_equal_frame() {
     assert_ne!(changed, again);
     assert_eq!(changed.rows[0], again.rows[0]);
     assert_ne!(changed.rows[1], again.rows[1]);
+}
+
+#[test]
+fn a_wrapped_history_line_draws_one_row_per_sub() {
+    // `abcdef` wraps at 4 and leaves the screen whole: one line, two rows.
+    let em = screen(4, 2, b"abcdef\r\nx\r\ny");
+    let f = frame(&em, at(0, 0.0), &[selection((0, 2), (0, 5))]);
+    let ids: Vec<(u64, u32)> = f
+        .rows
+        .iter()
+        .map(|row| (row.id.line.0, row.id.sub))
+        .collect();
+    assert_eq!(ids, [(0, 0), (0, 1)]);
+    assert_eq!(texts(&f), [CellText::Char('a'), CellText::Char('e')]);
+    // Cells 2..5 of the line: `cd` on its first row, `e` on its second.
+    let spans: Vec<(u16, u16, u16)> = f
+        .highlights
+        .iter()
+        .map(|span| (span.row, span.start_col, span.end_col))
+        .collect();
+    assert_eq!(spans, [(0, 2, 4), (1, 0, 1)]);
+    // A row of the line is a viewport's top.
+    let second = Viewport::At {
+        top: RowId {
+            line: LineNo(0),
+            sub: 1,
+        },
+        offset_px: 0.0,
+    };
+    assert_eq!(
+        texts(&frame(&em, second, &[])),
+        [CellText::Char('e'), CellText::Char('x')]
+    );
+}
+
+#[test]
+fn a_kimi_cycle_leaves_the_frame_equal() {
+    // A program that redraws its whole output: clear, home, ED3, print it
+    // all again. The frame's close matches the reprint to the history it
+    // set aside, so every row keeps its id.
+    let output: Vec<u8> = (0..12)
+        .flat_map(|n| format!("line {n}\r\n").into_bytes())
+        .collect();
+    let mut em = emulator(8, 4, 100);
+    feed(&mut em, &output);
+    em.close_frame();
+    let views = [at(2, 0.0), Viewport::Bottom];
+    let before: Vec<Frame> = views.iter().map(|&view| frame(&em, view, &[])).collect();
+    for _ in 0..3 {
+        feed(&mut em, b"\x1b[2J\x1b[H\x1b[3J");
+        feed(&mut em, &output);
+        em.close_frame();
+    }
+    let after: Vec<Frame> = views.iter().map(|&view| frame(&em, view, &[])).collect();
+    assert_eq!(after, before);
 }

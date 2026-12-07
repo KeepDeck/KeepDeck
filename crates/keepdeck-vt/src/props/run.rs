@@ -1,20 +1,23 @@
 //! The step runner: an emulator driven by a case's steps, with the grid
 //! invariants checked after every one.
 
+use std::collections::BTreeSet;
+
 use super::streams::Step;
-use crate::{MouseEvent, Setup, VtEmulator};
+use crate::{LineNo, MouseEvent, Setup, VtEmulator};
 
 pub(crate) struct Run {
     pub(crate) em: VtEmulator,
-    /// The main buffer's first line number after the last step.
-    evicted: u64,
+    /// The main buffer's first line number after the last step with no
+    /// lines set aside.
+    first: u64,
 }
 
 impl Run {
     pub(crate) fn new(setup: Setup) -> Self {
         let em = VtEmulator::new(setup);
-        let evicted = em.check(0).unwrap_or(0);
-        Self { em, evicted }
+        let first = em.check(0).unwrap_or(0);
+        Self { em, first }
     }
 
     /// Applies `step`, then checks every invariant: the first broken one is
@@ -39,7 +42,7 @@ impl Run {
             }
             Step::Take => self.take()?,
         }
-        self.evicted = self.em.check(self.evicted)?;
+        self.first = self.em.check(self.first)?;
         Ok(())
     }
 
@@ -60,20 +63,12 @@ impl Run {
         self.em.take_facts();
         let changes = self.em.take_changes();
         let view = self.em.view();
-        let (first, held) = (view.first().0, view.held() as u64);
+        let held: BTreeSet<LineNo> = view.rows(0..view.held()).map(|row| row.id.line).collect();
         if changes.lines.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(format!("changed lines not sorted: {:?}", changes.lines));
         }
-        if let Some(line) = changes
-            .lines
-            .iter()
-            .find(|line| line.0 < first || line.0 >= first + held)
-        {
-            return Err(format!(
-                "changed line {} outside the held {first}..{}",
-                line.0,
-                first + held
-            ));
+        if let Some(line) = changes.lines.iter().find(|line| !held.contains(line)) {
+            return Err(format!("changed line {} is not held", line.0));
         }
         let again = self.em.take_changes();
         if !self.em.take_responses().is_empty()

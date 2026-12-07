@@ -7,7 +7,7 @@
 use super::State;
 use crate::color::{parse_color, rgb_string, Slot};
 use crate::parser::{Osc, OscId};
-use crate::{Clipboard, Fact, LineNo, PromptMark};
+use crate::{Clipboard, Fact, PromptMark};
 
 /// OSC 10, 11 and 12 in order: a run of specs moves on to the next one.
 const SPECIAL: [Slot; 3] = [Slot::Foreground, Slot::Background, Slot::Cursor];
@@ -27,10 +27,7 @@ impl State {
                 .extend(Clipboard::parse(osc.data).map(Fact::Clipboard)),
             OscId::Prompt => {
                 if let Some(mark) = PromptMark::parse(osc.data) {
-                    let screen = self.buffers.active();
-                    let line =
-                        LineNo(self.buffers.first().0 + (screen.history() + screen.y) as u64);
-                    let col = screen.x;
+                    let (line, col) = self.buffers.active().cursor_point();
                     self.facts.push(Fact::Prompt { mark, line, col });
                 }
             }

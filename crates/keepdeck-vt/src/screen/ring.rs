@@ -1,6 +1,6 @@
-//! The held lines of one buffer — its history, then its screen — in one
-//! ring, and the scroll that moves them (`BufferService.scroll`,
-//! `common/services/BufferService.ts`).
+//! The rows of one buffer — the open line above the screen, then the
+//! screen — in one ring, and the scroll that moves them
+//! (`BufferService.scroll`, `common/services/BufferService.ts`).
 
 use std::collections::VecDeque;
 
@@ -8,27 +8,22 @@ use super::Screen;
 use crate::{Cell, Row};
 
 pub(crate) struct Ring {
-    /// The history, oldest first, then the `rows` lines of the screen.
+    /// The rows above the screen — the main buffer's open line, whose rest
+    /// is on the screen, before it goes to the store — then the `rows` rows
+    /// of the screen.
     pub(super) lines: VecDeque<Row>,
     pub(super) rows: usize,
-    /// How many lines the history may hold.
-    pub(super) limit: usize,
-    /// The lines dropped off the top: the number of `lines[0]`.
-    pub(super) evicted: u64,
-    /// Whether lines that leave count in `evicted`: the main buffer's lines
-    /// are numbered for good, the alternate buffer's are screen positions.
-    pub(super) numbered: bool,
+    /// A row that went to the store, kept for the next scroll's new row.
+    pub(super) spare: Option<Row>,
 }
 
 impl Ring {
-    pub(super) fn new(cols: usize, rows: usize, limit: usize, numbered: bool) -> Self {
+    pub(super) fn new(cols: usize, rows: usize) -> Self {
         let blank = Cell::default();
         Self {
             lines: (0..rows).map(|_| Row::new(cols, &blank, false)).collect(),
             rows,
-            limit,
-            evicted: 0,
-            numbered,
+            spare: None,
         }
     }
 
@@ -36,21 +31,16 @@ impl Ring {
         self.lines.len() - self.rows
     }
 
-    /// Whether the history is at its limit, so the next line in drops the
-    /// oldest.
-    pub(super) fn is_full(&self) -> bool {
-        self.lines.len() >= self.limit + self.rows
-    }
-
-    /// The oldest `count` lines leave.
-    pub(super) fn trim_front(&mut self, count: usize) {
-        self.lines.drain(..count);
-        self.count_evicted(count);
-    }
-
-    pub(super) fn count_evicted(&mut self, count: usize) {
-        if self.numbered {
-            self.evicted += count as u64;
+    /// A new row of `cols` cells in `fill`: the spare one when there is one.
+    fn blank(&mut self, cols: usize, fill: &Cell, wrapped: bool) -> Row {
+        match self.spare.take() {
+            Some(mut row) => {
+                row.reset(cols, fill, wrapped);
+                // A new row: no wrap of its own flipped.
+                row.take_rewrapped();
+                row
+            }
+            None => Row::new(cols, fill, wrapped),
         }
     }
 }
@@ -58,28 +48,23 @@ impl Ring {
 impl Screen {
     /// One row up within the scroll region: the line feed, the index and the
     /// wrap at the region's bottom. A region at the top sends its first row
-    /// into the history (or drops the oldest line when the history is full)
-    /// and opens a blank row in `fill` after its bottom; any other region
-    /// turns in place.
+    /// above the screen — into the history on the main buffer, out on the
+    /// alternate one — and opens a blank row in `fill` after its bottom; any
+    /// other region turns in place.
     pub(crate) fn scroll(&mut self, fill: &Cell, wrapped: bool) {
         let history = self.ring.history();
         let cols = self.cols;
         if self.top == 0 {
             let bottom = history + self.bottom;
-            let full = self.ring.is_full();
-            if bottom == self.ring.lines.len() - 1 && full {
-                // The oldest line leaves and its row comes back as the blank.
+            if self.store.is_none() && bottom == self.ring.lines.len() - 1 {
+                // The top row leaves and comes back as the blank.
                 let mut row = self.ring.lines.pop_front().unwrap_or_default();
                 row.reset(cols, fill, wrapped);
                 self.ring.lines.push_back(row);
-                self.ring.count_evicted(1);
             } else {
-                self.ring
-                    .lines
-                    .insert(bottom + 1, Row::new(cols, fill, wrapped));
-                if full {
-                    self.ring.trim_front(1);
-                }
+                let row = self.ring.blank(cols, fill, wrapped);
+                self.ring.lines.insert(bottom + 1, row);
+                self.settle(&[]);
             }
         } else {
             let mut row = self
@@ -95,10 +80,10 @@ impl Screen {
 
     /// Marks the rows a scroll gave other content under their numbers. The
     /// main buffer's region at the top keeps the numbers of the rows it moves
-    /// into the history and up; its new row and every row below the region
-    /// take new numbers. Anywhere else the region's rows change in place.
+    /// up; its new row and every row below the region take new places.
+    /// Anywhere else the region's rows change in place.
     pub(super) fn mark_scrolled(&mut self) {
-        if self.ring.numbered && self.top == 0 {
+        if self.store.is_some() && self.top == 0 {
             self.mark_rows(self.bottom, self.rows() - 1);
         } else {
             self.mark_rows(self.top, self.bottom);

@@ -1,19 +1,29 @@
-//! The screen as a renderer reads it: borrowed, not copied.
+//! The screen as a renderer reads it: borrowed where it can be, the
+//! history's rows laid out as they are read.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::screen::Screen;
-use crate::{Colors, LineNo, Row};
+use crate::{Colors, LineNo, Row, RowId};
 
-/// A borrowed view of the shown screen: the held rows (history first, then the
-/// screen), their line numbers, the cursor and the colours. Cheap to make; use
-/// it within the frame.
+/// A view of the shown screen: the held rows (history first, then the
+/// screen), each known by its `RowId`, the cursor and the colours. Cheap to
+/// make; use it within the frame.
 #[derive(Clone, Copy)]
 pub struct RenderView<'a> {
     screen: &'a Screen,
-    first: LineNo,
     cursor: CursorState,
     colors: &'a Colors,
+}
+
+/// A held row: its id, the offset of its first cell in its line, and its
+/// cells — the screen's borrowed, the history's laid out at the width.
+#[derive(Debug, Clone)]
+pub struct ShownRow<'a> {
+    pub id: RowId,
+    pub start: u32,
+    pub row: Cow<'a, Row>,
 }
 
 /// The cursor as a renderer draws it.
@@ -37,15 +47,9 @@ pub enum CursorShape {
 }
 
 impl<'a> RenderView<'a> {
-    pub(crate) fn new(
-        screen: &'a Screen,
-        first: LineNo,
-        cursor: CursorState,
-        colors: &'a Colors,
-    ) -> Self {
+    pub(crate) fn new(screen: &'a Screen, cursor: CursorState, colors: &'a Colors) -> Self {
         Self {
             screen,
-            first,
             cursor,
             colors,
         }
@@ -69,18 +73,26 @@ impl<'a> RenderView<'a> {
         self.screen.cols()
     }
 
-    /// The number of held row 0; row `i` is line `first + i`.
+    /// The first held line.
     pub fn first(&self) -> LineNo {
-        self.first
+        self.screen.first_line()
     }
 
     /// Held row `index`; it panics past `held()`.
-    pub fn row(&self, index: usize) -> &'a Row {
+    pub fn row(&self, index: usize) -> Cow<'a, Row> {
         self.screen.held_row(index)
     }
 
-    pub fn rows(&self, range: Range<usize>) -> impl Iterator<Item = &'a Row> {
+    /// Held rows `range`, with their ids.
+    pub fn rows(&self, range: Range<usize>) -> impl Iterator<Item = ShownRow<'a>> {
         self.screen.held_rows(range)
+    }
+
+    /// The index of held row `id`: its line's last row past its rows, the
+    /// next held line's first row for a line not held (0 below the first),
+    /// and `held()` past the last.
+    pub fn index_of(&self, id: RowId) -> usize {
+        self.screen.index_of(id)
     }
 
     pub fn cursor(&self) -> CursorState {

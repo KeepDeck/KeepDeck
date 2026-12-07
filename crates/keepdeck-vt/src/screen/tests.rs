@@ -2,6 +2,7 @@ use super::{Print, Screen};
 use crate::charset::Charset;
 use crate::parser::Params;
 use crate::pen::Pen;
+use crate::{LineNo, RowId};
 
 fn printed(screen: &mut Screen, text: &str) {
     let pen = Pen::default();
@@ -31,29 +32,35 @@ fn printed_space_is_content_erased_cell_is_not() {
 }
 
 #[test]
-fn a_scroll_at_the_end_of_a_full_ring_reuses_the_evicted_row() {
-    let mut screen = Screen::main(4, 2, 1);
-    printed(&mut screen, "abcdefghijkl");
-    assert_eq!(screen.held(), 3);
-    assert_eq!(screen.evicted(), 0);
+fn a_line_that_leaves_the_screen_whole_goes_to_the_store() {
+    let mut screen = Screen::main(4, 2, 10);
+    printed(&mut screen, "abcdefgh");
     let blank = Pen::default().erased();
     screen.scroll(&blank, false);
-    assert_eq!((screen.held(), screen.evicted()), (3, 1));
+    assert_eq!((screen.history(), screen.held()), (1, 3), "the open line");
+    screen.scroll(&blank, false);
+    assert_eq!((screen.history(), screen.held()), (0, 4));
+    assert_eq!(screen.first_line(), LineNo(0));
+    assert_eq!(screen.screen_line(), LineNo(1));
+    assert_eq!(
+        screen.index_of(RowId {
+            line: LineNo(0),
+            sub: 1
+        }),
+        1
+    );
 }
 
 #[test]
-fn take_changes_starts_at_the_mark() {
+fn take_changes_names_logical_lines() {
     let mut screen = Screen::main(4, 2, 10);
     let mut lines = Vec::new();
-    screen.take_changes(crate::LineNo(0), &mut lines);
-    assert_eq!(lines.len(), 2, "a new screen's rows are new");
+    screen.take_changes(&mut lines);
+    assert_eq!(lines, [LineNo(0), LineNo(1)], "a new screen's rows are new");
     lines.clear();
     printed(&mut screen, "abcdefghijkl");
-    screen.take_changes(crate::LineNo(0), &mut lines);
-    assert_eq!(
-        lines.iter().map(|line| line.0).collect::<Vec<_>>(),
-        [0, 1, 2]
-    );
+    screen.take_changes(&mut lines);
+    assert_eq!(lines, [LineNo(0)], "one line of three rows");
 }
 
 #[test]
@@ -155,6 +162,6 @@ fn print_ascii_equals_print_by_char() {
         assert_eq!(by_run.ring.lines, by_char.ring.lines, "{what}");
         assert_eq!((by_run.x, by_run.y), (by_char.x, by_char.y), "{what}");
         assert_eq!(run_join, char_join, "{what}");
-        assert_eq!(by_run.evicted(), by_char.evicted(), "{what}");
+        assert_eq!(by_run.first_line(), by_char.first_line(), "{what}");
     }
 }

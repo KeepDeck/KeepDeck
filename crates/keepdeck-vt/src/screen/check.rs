@@ -2,6 +2,7 @@
 //! step: what no sequence, resize or reset may break.
 
 use super::Screen;
+use crate::lines::PIECE;
 use crate::width::CLUSTER_CAP;
 use crate::Row;
 
@@ -9,7 +10,9 @@ impl Screen {
     /// The first invariant this buffer breaks, or `Ok` when it keeps them
     /// all:
     /// 1. every held row has `cols` cells; `cols ≥ 2`, `rows ≥ 1`;
-    /// 2. it holds its history and its screen, the history within its limit;
+    /// 2. it holds its history and its screen, the history's rows as they
+    ///    arrived and the open line's within the limit, the open line under
+    ///    `PIECE` rows, and the store's sums and numbers in order;
     /// 3. the cursor is on the screen, `x` at most `cols` (a pending wrap),
     ///    and so is the saved cursor's column;
     /// 4. the scroll region lies on the screen, at least two rows tall when
@@ -25,12 +28,20 @@ impl Screen {
         if self.held() < rows {
             return Err(format!("{} lines held for {rows} rows", self.held()));
         }
-        if self.history() > self.ring.limit {
+        if self.ybase() > self.limit() {
             return Err(format!(
-                "{} lines of history over a limit of {}",
-                self.history(),
-                self.ring.limit
+                "{} rows of history over a limit of {}",
+                self.ybase(),
+                self.limit()
             ));
+        }
+        if self.history() >= PIECE {
+            return Err(format!("an open line of {} rows", self.history()));
+        }
+        if let Some(store) = &self.store {
+            store
+                .check()
+                .map_err(|broken| format!("the store: {broken}"))?;
         }
         if self.y >= rows || self.x > cols {
             return Err(format!(

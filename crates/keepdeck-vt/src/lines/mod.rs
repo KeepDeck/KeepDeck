@@ -1,7 +1,50 @@
-//! Lines of output and their numbers.
+//! Lines of output, their numbers and the history that keeps them: a line is
+//! the cells of a wrap chain kept once (`line`), packed with its neighbours
+//! into blocks (`block`), held by the `LineStore` (`store`) and laid out at
+//! any width when read. After ED3 or RIS a program's reprint is matched to
+//! the lines it erased (`reconcile`).
 
-/// A line of output's number: the lines evicted before it count, so it is
-/// never reused while the main screen only scrolls. A view carries the number
-/// of the first line it holds as [`RenderView::first`](crate::RenderView::first).
+mod block;
+mod line;
+mod reconcile;
+mod store;
+
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+mod tests;
+
+pub use line::LineText;
+pub(crate) use line::{given_len, wrapped_len, Scratch};
+pub(crate) use store::{Closed, LineStore};
+
+/// A logical line's number: a line of output from one line break to the
+/// next, however many rows it wraps into. The main screen's lines are
+/// numbered for good: a stored line keeps its number, and no number a line
+/// was stored under is given to another (the alternate screen's are screen
+/// positions). A view carries the number of the first line it holds as
+/// [`RenderView::first`](crate::RenderView::first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LineNo(pub u64);
+
+/// A row: row `sub` of line `line` at the width it is laid out at. Rows go
+/// in order of their line, then of `sub`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RowId {
+    pub line: LineNo,
+    pub sub: u32,
+}
+
+/// Which way a scan of the held lines goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toward {
+    /// To lower numbers: the history's start.
+    Older,
+    /// To higher numbers: the screen.
+    Newer,
+}
+
+/// How many rows a stored line may take at the width it arrives at: a
+/// longer line is stored in pieces of this many rows, each continuing the
+/// one before (a block holds at most 256 lines).
+pub(crate) const PIECE: usize = 256;

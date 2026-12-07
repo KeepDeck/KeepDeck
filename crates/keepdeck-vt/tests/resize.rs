@@ -1,7 +1,9 @@
 //! Resizing (`Buffer.resize`, `BufferSet.resize`): the clamp, both buffers,
 //! the scroll region, and the height through the history.
 
-use crate::support::{cursor, emulator, feed, held_texts, screen, screen_text};
+use keepdeck_vt::LineNo;
+
+use crate::support::{cursor, emulator, feed, held_lines, held_texts, screen, screen_text};
 
 #[test]
 fn resize_to_zero_clamps_to_two_by_one() {
@@ -153,4 +155,28 @@ fn resize_follows_xterm_into_and_out_of_history() {
     );
     em.resize(4, 3);
     assert_eq!(screen_text(&em), ["a", "b", "c"]);
+}
+
+#[test]
+fn resize_keeps_stored_numbers() {
+    let mut em = screen(6, 2, 10, b"abcdefgh\r\nij\r\nk\r\nl");
+    let before = held_lines(&em);
+    assert_eq!(before[0], (0, "abcdefgh".to_string()));
+    for (cols, rows) in [(3, 2), (11, 3), (2, 2), (6, 2)] {
+        em.resize(cols, rows);
+        assert_eq!(held_lines(&em), before, "{cols}×{rows}");
+    }
+    assert_eq!(held_texts(&em), ["abcdef", "gh", "ij", "k", "l"]);
+}
+
+#[test]
+fn grow_pulls_lines_back_with_their_numbers() {
+    let mut em = screen(4, 2, 10, b"a\r\nb\r\nc\r\nd");
+    assert_eq!(em.view().visible_start(), 2);
+    em.resize(4, 4);
+    assert_eq!(screen_text(&em), ["a", "b", "c", "d"]);
+    assert_eq!(em.view().visible_start(), 0);
+    assert_eq!(em.view().first(), LineNo(0));
+    let numbers: Vec<u64> = held_lines(&em).iter().map(|line| line.0).collect();
+    assert_eq!(numbers, [0, 1, 2, 3]);
 }
