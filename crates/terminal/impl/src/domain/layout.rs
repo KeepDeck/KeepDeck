@@ -1,8 +1,8 @@
 //! Where the page shows terminals: the layout it sends whenever a terminal's
 //! hole moves, resizes, shows or hides, or the dragged pane moves — one whole
-//! snapshot per epoch.
+//! snapshot per epoch — and which terminal each view shows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepdeck_lifecycle_api::SessionId;
 use serde::Deserialize;
@@ -93,6 +93,55 @@ impl ViewTerminal {
             cols: self.cols,
             rows: self.rows,
         }
+    }
+}
+
+/// Which terminal each view shows: the one the page's layout of its
+/// terminals listed it with — where a view listed twice is listed first —
+/// until a later layout lists it with another, its terminal is forgotten,
+/// or a new page life starts. A view no layout lists any more keeps its
+/// terminal: hidden, it is still that terminal's. Only the terminal a view
+/// is routed to shows anything in it, or lets it go.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Routes {
+    by_view: BTreeMap<ViewId, SessionId>,
+}
+
+impl Routes {
+    /// The views `listed` routed to their terminals, each to the one it is
+    /// listed with first; the views not listed keep theirs. Returns each
+    /// terminal's listed views in order, with the size each is to show,
+    /// none listed twice: what each terminal's views are laid out as.
+    pub fn lay(&mut self, listed: &[ViewTerminal]) -> BTreeMap<SessionId, Vec<(ViewId, Grid)>> {
+        let mut laid: BTreeMap<SessionId, Vec<(ViewId, Grid)>> = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for view in listed.iter().filter(|view| seen.insert(view.view)) {
+            self.by_view.insert(view.view, view.session);
+            laid.entry(view.session)
+                .or_default()
+                .push((view.view, view.grid()));
+        }
+        laid
+    }
+
+    /// `session`'s terminal is gone: no view is routed to it any more.
+    pub fn forget(&mut self, session: SessionId) {
+        self.by_view.retain(|_, routed| *routed != session);
+    }
+
+    /// A new page life: its views are its own, and none is routed yet.
+    pub fn clear(&mut self) {
+        self.by_view.clear();
+    }
+
+    /// The terminal `view` shows, if it is routed.
+    pub fn route(&self, view: ViewId) -> Option<SessionId> {
+        self.by_view.get(&view).copied()
+    }
+
+    /// Whether `view` shows `session`'s terminal.
+    pub fn routes(&self, view: ViewId, session: SessionId) -> bool {
+        self.route(view) == Some(session)
     }
 }
 
