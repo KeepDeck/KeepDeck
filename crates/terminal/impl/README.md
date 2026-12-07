@@ -55,11 +55,10 @@ a view's first Frame, which its panes are made from, or a new background.
 A layout, a new page life and a view gone wait for the stage's next pass,
 in order, before Core Animation's commit.
 
-The `Surface` routes the terminals' Frames to the views, and knows no
-platform. The page's layout says which view shows which terminal at what
-size in cells (`ViewTerminal`); a terminal's Frame goes to each view the
-last layout shows it in, a view newly shown gets its terminal's latest
-Frame at once, and a released terminal's views go, hidden ones too.
+The page's layout says which view shows which terminal at what size in
+cells (`ViewTerminal`, in the domain's layout). Which Frame each view is
+shown, and when, is the views machine's to decide; until it exists, no
+terminal's Frame is shown anywhere.
 
 ## The terminals in the app
 

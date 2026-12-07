@@ -1,8 +1,7 @@
 //! What the terminal needs from a display: somewhere the page's layout of the
 //! terminal views goes on screen and each view shows its latest Frame. The
 //! feature depends on this port, not on a platform: on macOS the display
-//! below the page implements it, and the terminals' surface
-//! ([`crate::infrastructure::surface`]) calls it.
+//! below the page implements it.
 
 use std::sync::Arc;
 
