@@ -8,7 +8,7 @@ use crate::domain::sessions::Event as SessionsEvent;
 use crate::domain::wire::SpawnSecrets;
 use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
 use base64::Engine as _;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -249,6 +249,75 @@ async fn a_bytes_session_whose_page_is_gone_is_stopped() {
         .await
         .expect("started");
     over(&sessions, id).await;
+}
+
+/// A screen that answers its program's first bytes at once through the
+/// door, as the terminal core does, and tells whether the door took it.
+struct Answering {
+    sessions: SessionMachine<Tag>,
+    told: Mutex<Option<Sender<Result<(), NotDriven>>>>,
+}
+
+impl Screens for Answering {
+    fn open(&self, _session: SessionId, _cols: u16, _rows: u16) -> Result<(), NoScreen> {
+        Ok(())
+    }
+    fn output(&self, session: SessionId, _bytes: Vec<u8>) {
+        if let Some(tell) = self.told.lock().unwrap().take() {
+            let _ = tell.send(self.sessions.write(session, b"\x1b[?1;2c", Writer::Core));
+        }
+    }
+    fn exited(&self, _session: SessionId) {}
+}
+
+/// A program asks at once, and its screen answers the first bytes it reads:
+/// the door takes the answer. On one thread that never yields while the
+/// answer is awaited, so a session whose row the machine has not published
+/// yet would be refused.
+#[tokio::test]
+async fn a_pane_sessions_screen_answers_its_programs_first_bytes() {
+    let sessions = SessionMachine::<Tag>::start();
+    let (tell, told) = channel();
+    let screen = Arc::new(Answering {
+        sessions: sessions.clone(),
+        told: Mutex::new(Some(tell)),
+    });
+    let (page, _heard) = page();
+    let pane = spec(r"printf '\033[c'; sleep 30", SessionMode::Pane);
+    let id = sessions
+        .open(AttemptId(1), "pane", None, pane, page, screen)
+        .await
+        .expect("started");
+
+    let answered = told
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the screen read the program's first bytes");
+    assert_eq!(answered, Ok(()));
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Exited);
+}
+
+/// A session takes its writer's input and size as soon as its id is out:
+/// the page's first resize comes right after the spawn's answer.
+#[tokio::test]
+async fn a_session_takes_its_writer_as_soon_as_its_id_is_out() {
+    let sessions = SessionMachine::<Tag>::start();
+    let (page, _heard) = page();
+    let bytes = spec("sleep 30", SessionMode::Bytes);
+    let id = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            None,
+            bytes,
+            page,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+
+    assert_eq!(sessions.resize(id, 120, 40, Writer::Page), Ok(()));
+    assert_eq!(sessions.write(id, b"x", Writer::Page), Ok(()));
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Exited);
 }
 
 /// A screen whose output panics; it keeps the rest of what reaches it.

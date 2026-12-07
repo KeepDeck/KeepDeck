@@ -302,12 +302,27 @@ where
             Ok(opened) => opened?,
             Err(_) => return Err(NotStarted::Failed("the spawn did not finish".into())),
         };
-        self.machine.send(Event::Registered {
+        let sent = self.machine.send(Event::Registered {
             id: id.0,
             tag,
             secrets,
             mode,
         });
+        // The doors drive a session only once the machine has published its
+        // row: until then the screen's answer to the program's first bytes,
+        // or the page's first size, would be refused. So its output is read,
+        // and its id handed out, only once the row is there.
+        let mut states = self.machine.state();
+        let published = sent
+            && states
+                .wait_for(|at| at.value.rows.contains_key(&id.0))
+                .await
+                .is_ok();
+        if !published {
+            // No machine to own the session: the app is going.
+            self.unstart(mode, id, output, &*screens).await;
+            return Err(NotStarted::Failed("the sessions machine is gone".into()));
+        }
         let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES, when_full(mode)).split();
         reader::start(output, producer, STOP_GRACE);
         let this = self.clone();
@@ -336,6 +351,26 @@ where
         });
         Ok(id)
     }
+
+    /// A session started and never handed out: its process
+    /// let go, and a Pane session's screen — open already — told it ended.
+    async fn unstart(
+        &self,
+        mode: SessionMode,
+        id: SessionId,
+        output: PtyOutput,
+        screens: &dyn Screens,
+    ) {
+        let this = self.clone();
+        let _ = supervised(move || {
+            this.let_go(id, output);
+            Ok(())
+        })
+        .await;
+        if mode == SessionMode::Pane {
+            screens.exited(id);
+        }
+    }
 }
 
 impl<T> SessionMachine<T> {
@@ -352,14 +387,20 @@ impl<T> SessionMachine<T> {
         screens: &dyn Screens,
     ) -> Result<(SessionId, PtyOutput), NotStarted> {
         if mode == SessionMode::Pane && screens.open(id, cols, rows).is_err() {
-            if let Some(session) = self.table.get(id) {
-                session.force_stop();
-            }
-            self.table.remove(id);
-            output.abandon(STOP_GRACE);
+            self.let_go(id, output);
             return Err(NotStarted::NoScreen);
         }
         Ok((id, output))
+    }
+
+    /// A process the spawn door started and hands to nobody: stopped, out
+    /// of the table, reaped and let go. Blocks until it is.
+    fn let_go(&self, id: SessionId, output: PtyOutput) {
+        if let Some(session) = self.table.get(id) {
+            session.force_stop();
+        }
+        self.table.remove(id);
+        output.abandon(STOP_GRACE);
     }
 }
 
