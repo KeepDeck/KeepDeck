@@ -25,7 +25,7 @@ use self::feeder::{Feeder, Inbound};
 use super::packer::Packer;
 use super::render_loop::lock;
 use crate::domain::frame::Frame;
-use crate::domain::terminal::{Event, Grid};
+use crate::domain::terminal::{self, Event, Grid};
 use crate::domain::theme::TerminalTheme;
 
 /// What a terminal hands out, on its feeder's thread.
@@ -98,17 +98,17 @@ impl Terminals {
     }
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY at
-    /// that size, and its feeder started.
+    /// that size, and its feeder started — the screen is built there.
     pub fn open(&self, session: SessionId, grid: Grid) -> Result<(), OpenError> {
         let mut table = lock(&self.table);
         if table.feeders.contains_key(&session) {
             return Err(OpenError::Open);
         }
         let (inbox, inbound) = mpsc::channel();
+        let setup = terminal::setup(grid, table.history, &self.theme);
         let feeder = Feeder::new(
             session,
             grid,
-            table.history,
             self.theme.clone(),
             Arc::clone(&self.packer),
             inbox.clone(),
@@ -116,7 +116,7 @@ impl Terminals {
         );
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-feeder".into())
-            .spawn(move || feeder.run(inbound))
+            .spawn(move || feeder.run(setup, inbound))
             .map_err(|_| OpenError::NoThread)?;
         table.feeders.insert(session, Entry { inbox, thread });
         Ok(())

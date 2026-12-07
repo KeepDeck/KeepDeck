@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use keepdeck_fsm::Next;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{Packed, VtEmulator};
+use keepdeck_vt::{Packed, Setup, VtEmulator};
 
 use super::{Out, Outs};
 use crate::domain::frame::{self, Viewport};
@@ -47,7 +47,7 @@ enum Flow {
 
 pub(super) struct Feeder {
     session: SessionId,
-    /// None once a panic took it down.
+    /// None until it is built, and once a panic took it down.
     screen: Option<VtEmulator>,
     machine: Terminal,
     timers: Timers<Event>,
@@ -59,11 +59,11 @@ pub(super) struct Feeder {
 }
 
 impl Feeder {
-    /// A terminal of `grid` with `history` rows of history.
+    /// A terminal of `grid`, its PTY at that size; its screen is built on
+    /// the feeder's own thread ([`Feeder::build`]).
     pub fn new(
         session: SessionId,
         grid: Grid,
-        history: usize,
         theme: TerminalTheme,
         packer: Arc<Packer>,
         inbox: Sender<Inbound>,
@@ -71,7 +71,7 @@ impl Feeder {
     ) -> Feeder {
         Feeder {
             session,
-            screen: Some(VtEmulator::new(terminal::setup(grid, history, &theme))),
+            screen: None,
             machine: Terminal::new(grid),
             timers: Timers::new(),
             theme,
@@ -81,10 +81,12 @@ impl Feeder {
         }
     }
 
-    /// Until the machine frees the screen or the app stops it: the timers
-    /// due by now stepped, soonest first, then the next message handled —
-    /// waiting for it, or for the next timer, when none waits.
-    pub fn run(mut self, inbound: Receiver<Inbound>) {
+    /// The screen `setup` makes built, then until the machine frees it or
+    /// the app stops it: the timers due by now stepped, soonest first, then
+    /// the next message handled — waiting for it, or for the next timer,
+    /// when none waits.
+    pub fn run(mut self, setup: Setup, inbound: Receiver<Inbound>) {
+        self.build(setup);
         loop {
             if self.timers_due() == Flow::End {
                 return;
@@ -108,6 +110,16 @@ impl Feeder {
         }
     }
 
+    /// The screen `setup` makes, built under a guard as everything else the
+    /// emulator does is: one that panics while it is built leaves the
+    /// terminal fallen from the start.
+    fn build(&mut self, setup: Setup) {
+        match panic::catch_unwind(AssertUnwindSafe(|| VtEmulator::new(setup))) {
+            Ok(screen) => self.screen = Some(screen),
+            Err(_) => self.fell(),
+        }
+    }
+
     /// Every timer due by now, each stepped in its own guard.
     fn timers_due(&mut self) -> Flow {
         while let Some(event) = self.timers.due(Instant::now()) {
@@ -127,13 +139,18 @@ impl Feeder {
             Ok(flow) => flow,
             Err(_) => {
                 if self.screen.take().is_some() {
-                    let (out, session) = (&self.out, self.session);
-                    // An outlet that panics again loses only the word.
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| out(session, Out::Fell)));
+                    self.fell();
                 }
                 Flow::On
             }
         }
+    }
+
+    /// [`Out::Fell`]: the screen is gone. An outlet that panics again loses
+    /// only the word.
+    fn fell(&self) {
+        let (out, session) = (&self.out, self.session);
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| out(session, Out::Fell)));
     }
 
     fn handle(&mut self, message: Inbound) -> Flow {
