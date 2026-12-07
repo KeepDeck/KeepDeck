@@ -252,6 +252,29 @@ output pay against the ring of rows the history was before (292 and 140
 MiB/s on the same machine), and why a reflow no longer touches the history
 (9.7 ms before).
 
+`cargo bench -p keepdeck-vt --bench history`, run by hand and not in CI,
+measures what packing the history saves and what it costs: a history of
+agent-like output (the shape of the plan's prototype stream, re-typed) and
+of a truecolor gradient (a colour a cell, the palettes' worst case), 10 000
+and 200 000 lines at 120 columns. The last run (December 2026, this
+machine), the bytes counted by the allocator:
+
+| | agent, 10k | agent, 200k | gradient, 10k | gradient, 200k |
+|---|---|---|---|---|
+| history, unpacked → packed | 1.25 → 0.90 MiB | 24.3 → 16.6 MiB | 24.3 → 15.5 MiB | 475 → 297 MiB |
+| bytes a line | 131 → 95 | 127 → 87 | 2550 → 1624 | 2493 → 1556 |
+| 60-row window, p50 / p99: unpacked | 56 / 72 µs | 57 / 69 µs | 154 / 173 µs | 162 / 186 µs |
+| packed, cold | 64 / 80 µs | 68 / 88 µs | 256 / 400 µs | 274 / 417 µs |
+| packed, from the cache | 54 / 67 µs | 56 / 69 µs | 150 / 170 µs | 153 / 178 µs |
+| a word through every line, unpacked / packed | 1.15 / 1.48 ms | 23.0 / 29.8 ms | 2.8 / 8.2 ms | 53 / 166 ms |
+| the whole text, unpacked / packed | 0.49 / 0.80 ms | 10.3 / 17.1 ms | 2.4 / 7.9 ms | 48 / 159 ms |
+
+Packing keeps 62–72% of the history. A window at a new place pays for
+unpacking the one or two blocks it holds; once they are cached it costs
+what an unpacked one does. A search or a copy of everything unpacks every
+block once. In the gradient every cell has a style of its own, so a
+block's palette outweighs its text: about 2.5 KB a line.
+
 ## What it does not know
 
 Pixels, fonts, colours as a theme paints them, scrolling a view, selection, or

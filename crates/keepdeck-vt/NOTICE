@@ -198,3 +198,5 @@ Then the history became a line store, in place of the ring's scrollback:
   and `VtEmulator::install_packed` keeps the result if the block is still
   there, unpacked and not shown. Packed blocks are read through a cache of
   four unpacked bodies, which is why `scan` takes the emulator mutably.
+  `benches/history.rs` measures what packing saves and what it costs a
+  scroll, a search and a copy; it is run by hand.

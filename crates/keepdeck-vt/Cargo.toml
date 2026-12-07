@@ -16,6 +16,12 @@ path = "tests/vt.rs"
 name = "vt"
 harness = false
 
+# What packing the history saves and what it costs a scroll and a search
+# (`cargo bench -p keepdeck-vt --bench history`), run by hand.
+[[bench]]
+name = "history"
+harness = false
+
 [dependencies]
 # How many cells a character takes (wide CJK and emoji take two).
 unicode-width = "0.2"
