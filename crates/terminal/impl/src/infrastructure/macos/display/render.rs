@@ -16,11 +16,10 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use objc2::rc::autoreleasepool;
-use objc2_core_foundation::CFRunLoop;
 use objc2_quartz_core::CATransaction;
 
 use super::display_link::{LinkSwitch, TickQueue};
-use super::{Fact, Facts};
+use super::{wake_main, Fact, Facts};
 use crate::infrastructure::render_loop::{Input, Output, RenderLoop};
 
 /// The render thread, started and waiting for what it runs; dropped before
@@ -79,11 +78,7 @@ impl Running {
                 for output in committed(|| render.handle(input)) {
                     match output {
                         Output::Ticks(on) => switch.want(on),
-                        Output::NewPainter => {
-                            if let Some(main) = CFRunLoop::main() {
-                                main.wake_up();
-                            }
-                        }
+                        Output::NewPainter => wake_main(),
                         Output::Fact(fact) => facts(Fact::Gpu(fact)),
                     }
                 }

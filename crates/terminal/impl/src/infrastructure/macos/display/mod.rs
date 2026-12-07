@@ -9,13 +9,15 @@
 //! ticks, whenever its view's Frame changes.
 //!
 //! The glue builds a [`Display`] per window on the main thread from the
-//! webview it gets from Tauri, and routes the page's doors to it. Everything
+//! webview it gets from Tauri, and shows terminals there through its port
+//! ([`Display::port`]), the one way in, which any thread may call. Everything
 //! it reports is a code ([`Fact`]).
 
 mod display_link;
 mod host;
 mod marker;
 mod observer;
+mod port;
 mod render;
 mod supervisor;
 
@@ -32,17 +34,20 @@ use keepdeck_fsm::Next;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{NSView, NSWindow};
+use objc2_core_foundation::CFRunLoop;
 
 use self::display_link::{DisplayLink, TickQueue};
 use self::host::{make_transparent, Fit, Host, PaneLayers};
 use self::marker::{Marker, Reading};
 use self::observer::{Deadline, Observer};
+use self::port::{Call, Mail, Mailbox, Port};
 use self::render::Running;
 use self::supervisor::{occluded, Supervisor};
+use crate::domain::display::TerminalDisplay;
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Shown, Slot, ViewId};
-use crate::domain::marker::{MarkerFormat, MARKER};
+use crate::domain::marker::MARKER;
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{Acquired, PaintError, Painter, TextSize};
@@ -95,14 +100,17 @@ pub enum AttachError {
 }
 
 /// Where facts go: any thread may report one. It is called inside the
-/// display's own calls and passes, so it must not call the [`Display`] back;
-/// a glue that answers a fact with a call hops to the main queue first.
+/// display's attach and its passes, and on the render thread; what it tells
+/// the port in answer is carried out in a later pass.
 type Facts = Arc<dyn Fn(Fact) + Send + Sync>;
 
 /// One window's terminal display. It lives on the main thread, where it was
 /// attached; dropping it stops it and takes its view away.
 pub struct Display {
-    stage: Rc<RefCell<Stage>>,
+    /// Held for the display's life: the observer and the supervisor reach
+    /// it only weakly, and the port through its mailbox.
+    _stage: Rc<RefCell<Stage>>,
+    port: Arc<Port>,
     observer: Option<Observer>,
     supervisor: Option<Supervisor>,
     input: Sender<Input>,
@@ -134,6 +142,8 @@ struct Stage {
     generation: u64,
     input: Sender<Input>,
     facts: Facts,
+    /// What the port left for the next pass.
+    mailbox: Arc<Mailbox>,
     /// Held for its life: the display link stops when it goes.
     _display_link: DisplayLink,
     /// The window's backing scale changed, and the stage has not read it.
@@ -147,8 +157,8 @@ impl Display {
     /// supervisor and the observer of the main run loop's commits. The window
     /// is the webview's, and the hosts' parent is the webview's superview,
     /// found by position, never by class. `facts` gets every code, `Fact::Transparency` first, on the
-    /// main thread or the render thread, inside the display's own calls: it
-    /// must not call the display back. Everything that can fail is done
+    /// main thread or the render thread, inside the display's own work: what
+    /// it tells the port waits for a later pass. Everything that can fail is done
     /// before the page is made transparent: a display that cannot attach
     /// leaves the window as it was.
     pub fn attach(
@@ -177,6 +187,12 @@ impl Display {
         let facts: Facts = Arc::new(facts);
         let shared = Arc::new(Shared::new(painter));
         let rescaled = Rc::new(Cell::new(false));
+        let mailbox = Arc::new(Mailbox::default());
+        let port = Arc::new(Port::new(
+            Arc::clone(&shared),
+            input.clone(),
+            Arc::clone(&mailbox),
+        ));
         let switch = link.switch();
         let stage = Rc::new(RefCell::new(Stage {
             webview: webview.retain(),
@@ -193,6 +209,7 @@ impl Display {
             generation: 0,
             input: input.clone(),
             facts: Arc::clone(&facts),
+            mailbox,
             _display_link: link,
             rescaled: Rc::clone(&rescaled),
         }));
@@ -210,7 +227,8 @@ impl Display {
         });
         let supervisor = Supervisor::start(&window, Rc::downgrade(&stage), rescaled, input.clone());
         Ok(Display {
-            stage,
+            _stage: stage,
+            port,
             observer: Some(observer),
             supervisor: Some(supervisor),
             input,
@@ -218,74 +236,20 @@ impl Display {
         })
     }
 
-    /// A new page life, on every page load: the epochs are forgotten, and
-    /// the old page's marker is not read for the new page's. The old page's
-    /// panes stay under its holes while WebKit still shows it, and go in the
-    /// commit that takes it away. Returns the marker the page renders.
-    pub fn connect(&self) -> MarkerFormat {
-        let mut stage = self.stage.borrow_mut();
-        stage.marker.retire();
-        stage.handle(Event::Connect);
-        MARKER
+    /// The display's one way in, for any thread: a new page life, the
+    /// page's layouts and each view's Frames, in the order they are given.
+    /// What the stage does with them is done on the main thread, in its pass
+    /// before the next commit; a Frame is drawn by the render thread.
+    pub fn port(&self) -> Arc<dyn TerminalDisplay> {
+        Arc::clone(&self.port) as Arc<dyn TerminalDisplay>
     }
+}
 
-    /// The page's layout: every listed view shown at its hole, the holes
-    /// blurred as it says, and its ghost's view above the page, every other
-    /// pane hidden — in the commit that shows its epoch, which it waits for
-    /// with every newly shown pane's first frame drawn into its hidden
-    /// layers; or now, on arrival, or when that commit already happened.
-    pub fn layout(&self, layout: Layout) {
-        let mut stage = self.stage.borrow_mut();
-        stage.follow_scale();
-        let placement = stage.placement_now();
-        stage.handle(Event::Arrive { layout, placement });
-    }
-
-    /// Show `frame` in `view`: it becomes the view's latest, and the render
-    /// thread draws it into each of the view's panes on its next tick. A slot
-    /// of the view a layout shows and that has no pane yet gets one now —
-    /// shown now if the layout on the stage shows it, drawn hidden for one
-    /// that waits for its commit.
-    pub fn submit(&self, view: ViewId, frame: Frame) {
-        let mut stage = self.stage.borrow_mut();
-        stage.follow_scale();
-        let frame = Arc::new(frame);
-        for slot in stage.slots_of(view) {
-            if let Some(pane) = stage.panes.get_mut(&slot) {
-                pane.paint_background(frame.background);
-            }
-        }
-        lock(&stage.shared.latest).insert(view, frame);
-        let lacking: Vec<Slot> = stage
-            .epochs
-            .listed()
-            .into_iter()
-            .filter(|slot| slot.view() == view && !stage.panes.contains_key(slot))
-            .collect();
-        if !lacking.is_empty() {
-            match stage.epochs.placed().cloned() {
-                Some((layout, placement))
-                    if lacking.iter().any(|slot| layout.slots().contains(slot)) =>
-                {
-                    stage.place(&layout, placement);
-                }
-                _ => {
-                    let scale = stage.scale;
-                    stage.ensure_panes(scale);
-                }
-            }
-        }
-        let _ = stage.input.send(Input::Submitted);
-    }
-
-    /// `view` is gone: its Frame is forgotten and its panes, in its hole and
-    /// as the ghost, go now.
-    pub fn close(&self, view: ViewId) {
-        let mut stage = self.stage.borrow_mut();
-        lock(&stage.shared.latest).remove(&view);
-        for slot in stage.slots_of(view) {
-            stage.release(slot);
-        }
+/// The main run loop turns once more, whatever thread asks, and the stage's
+/// pass runs before it waits again.
+fn wake_main() {
+    if let Some(main) = CFRunLoop::main() {
+        main.wake_up();
     }
 }
 
@@ -311,12 +275,13 @@ impl Drop for Display {
 }
 
 impl Stage {
-    /// Before the commit: the marker read from the tree WebKit is about to
-    /// commit, and what the epochs make of it carried out in the same
-    /// transaction. A stage with nothing waiting and nothing placed does
-    /// nothing.
+    /// Before the commit: what the port left carried out, then the marker
+    /// read from the tree WebKit is about to commit, and what the epochs make
+    /// of it carried out in the same transaction. A stage with nothing
+    /// waiting and nothing placed does nothing more.
     fn pass(&mut self, now: Instant) {
         self.follow_scale();
+        self.take_mail();
         self.follow_painter();
         while let Some(ended) = self.deadline.due(now) {
             self.handle(ended);
@@ -339,6 +304,87 @@ impl Stage {
             placement,
             page_before,
         });
+    }
+
+    /// What the port left since the last pass, carried out: its calls in the
+    /// order they were made, then what each noted view's latest Frame asks
+    /// of the main thread.
+    fn take_mail(&mut self) {
+        let Mail { calls, noted } = self.mailbox.take();
+        for call in calls {
+            match call {
+                Call::Connect => self.connect(),
+                Call::Place(layout) => self.arrive(layout),
+                Call::Release(view) => self.close(view),
+            }
+        }
+        for view in noted {
+            self.follow_frame(view);
+        }
+    }
+
+    /// A new page life, on every page load: the epochs are forgotten, and
+    /// the old page's marker is not read for the new page's. The old page's
+    /// panes stay under its holes while WebKit still shows it, and go in the
+    /// commit that takes it away.
+    fn connect(&mut self) {
+        self.marker.retire();
+        self.handle(Event::Connect);
+    }
+
+    /// The page's layout: every listed view shown at its hole, the holes
+    /// blurred as it says, and its ghost's view above the page, every other
+    /// pane hidden — in the commit that shows its epoch, which it waits for
+    /// with every newly shown pane's first frame drawn into its hidden
+    /// layers; or now, on arrival, or when that commit already happened.
+    fn arrive(&mut self, layout: Layout) {
+        let placement = self.placement_now();
+        self.handle(Event::Arrive { layout, placement });
+    }
+
+    /// `view`'s latest Frame came with something for the main thread: each
+    /// of the view's panes shows its background, and a slot of the view a
+    /// layout lists that has no pane yet gets one — shown now if the layout
+    /// on the stage shows it, drawn hidden for one that waits for its
+    /// commit. The render thread draws the Frame into each pane on its next
+    /// tick.
+    fn follow_frame(&mut self, view: ViewId) {
+        let Some(frame) = lock(&self.shared.latest).get(&view).cloned() else {
+            return;
+        };
+        for slot in self.slots_of(view) {
+            if let Some(pane) = self.panes.get_mut(&slot) {
+                pane.paint_background(frame.background);
+            }
+        }
+        let lacking: Vec<Slot> = self
+            .epochs
+            .listed()
+            .into_iter()
+            .filter(|slot| slot.view() == view && !self.panes.contains_key(slot))
+            .collect();
+        if lacking.is_empty() {
+            return;
+        }
+        match self.epochs.placed().cloned() {
+            Some((layout, placement))
+                if lacking.iter().any(|slot| layout.slots().contains(slot)) =>
+            {
+                self.place(&layout, placement);
+            }
+            _ => {
+                let scale = self.scale;
+                self.ensure_panes(scale);
+            }
+        }
+    }
+
+    /// `view` is gone: its panes, in its hole and as the ghost, go now. Its
+    /// Frame went when the port was told.
+    fn close(&mut self, view: ViewId) {
+        for slot in self.slots_of(view) {
+            self.release(slot);
+        }
     }
 
     /// `event` told to the epochs: what it asks of the stage done, in order,

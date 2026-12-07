@@ -5,6 +5,10 @@
 //! (`harness = false`): the display lives there, and the run loop is pumped
 //! until what each check waits for holds. The window shows only after the
 //! display is attached, as in the app; it is never activated.
+//!
+//! Every check goes through the display's port, as the glue does: what the
+//! port leaves the stage is carried out in the stage's next pass, so a check
+//! turns the run loop once before it looks at the stage.
 
 #[cfg(target_os = "macos")]
 #[path = "support/footprint.rs"]
@@ -40,9 +44,15 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod checks {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::Arc;
+    use std::thread;
     use std::time::{Duration, Instant};
 
+    use block2::RcBlock;
+    use keepdeck_terminal::domain::display::TerminalDisplay;
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
@@ -51,9 +61,12 @@ mod checks {
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
     use keepdeck_terminal::infrastructure::paint::Painter;
     use objc2::rc::{Retained, Weak};
-    use objc2::MainThreadMarker;
+    use objc2::{MainThreadMarker, Message};
     use objc2_app_kit::{NSView, NSWindow};
-    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_foundation::{
+        kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
+        CGPoint, CGRect, CGSize,
+    };
     use objc2_quartz_core::{CALayer, CAMetalLayer};
 
     use super::frames::{screen, BACKGROUND, TEXT};
@@ -97,31 +110,35 @@ mod checks {
             let _ = sink.send((Instant::now(), fact));
         })
         .expect("a display");
+        let port = display.port();
         window.orderFrontRegardless();
 
         the_page_without_the_key_stays_opaque_and_nothing_aborts(&facts);
         the_host_is_directly_below_the_webview(&webview);
-        a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&display, &webview, &facts);
-        a_pane_appears_when_it_has_both_a_place_and_a_frame(&display, &webview);
+        a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&*port, &webview, &facts);
+        a_pane_appears_when_it_has_both_a_place_and_a_frame(&*port, &webview);
         a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
-            &display, &webview, &facts,
+            &*port, &webview, &facts,
         );
         a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
-            &display, &webview, &facts,
+            &*port, &webview, &facts,
         );
         the_screen_shows_a_pane_from_its_hole_s_top_its_background_below_and_moved_at_once(
-            &display, &webview, &window,
+            &*port, &webview, &window,
         );
         a_blurred_pane_is_soft_on_screen_in_points_and_sharp_again_when_its_blur_goes(
-            &display, &webview, &window,
+            &*port, &webview, &window,
         );
         the_ghost_host_is_directly_above_the_webview_hidden_without_a_ghost_and_no_point_stops_at_it(
-            &display, &webview,
+            &*port, &webview,
         );
         a_ghost_shows_its_view_live_above_the_page_and_goes_with_its_layout(
-            &display, &webview, &window,
+            &*port, &webview, &window,
         );
-        let last = a_hundred_and_fifty_shows_free_every_layer(&display, &webview, &window);
+        a_frame_from_another_thread_makes_its_pane_at_once_and_the_next_is_drawn(
+            &port, &webview, &window,
+        );
+        let last = a_hundred_and_fifty_shows_free_every_layer(&*port, &webview, &window);
         assert!(
             facts
                 .try_iter()
@@ -152,12 +169,13 @@ mod checks {
     }
 
     fn a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         facts: &Receiver<(Instant, Fact)>,
     ) {
-        display.submit(V, screen(80, 24, 'a'));
-        display.layout(layout(1, &[V]));
+        port.show(V, Arc::new(screen(80, 24, 'a')));
+        port.place(layout(1, &[V]));
+        turn();
         assert_eq!(containers(webview).len(), 1, "drawn into a hidden pane");
         assert!(visible(webview).is_empty(), "waiting for its marker");
         let mut reported = Vec::new();
@@ -183,26 +201,33 @@ mod checks {
         println!("a layout without a marker is placed on arrival after a wait: ok");
     }
 
-    fn a_pane_appears_when_it_has_both_a_place_and_a_frame(display: &Display, webview: &NSView) {
-        display.layout(layout(2, &[V, W]));
+    fn a_pane_appears_when_it_has_both_a_place_and_a_frame(
+        port: &dyn TerminalDisplay,
+        webview: &NSView,
+    ) {
+        port.place(layout(2, &[V, W]));
+        turn();
         assert_eq!(containers(webview).len(), 1, "no Frame for W: no pane");
-        display.submit(W, screen(80, 24, 'b'));
+        port.show(W, Arc::new(screen(80, 24, 'b')));
+        turn();
         assert_eq!(visible(webview).len(), 2, "W shows with its first Frame");
-        display.close(W);
-        assert_eq!(containers(webview).len(), 1, "a closed view goes");
+        port.release(W);
+        turn();
+        assert_eq!(containers(webview).len(), 1, "a released view goes");
         println!("a pane appears when it has both a place and a frame: ok");
     }
 
     /// Once the window is quiet, nothing but the deadline's timer wakes the
-    /// main run loop: the layout of a new page life is placed when its wait
-    /// ends, not whenever the next turn happens to run. It lists a view with
-    /// no Frame, so nothing is drawn that could wake the loop.
+    /// main run loop after the port's own wake for the layout: the layout of
+    /// a new page life is placed when its wait ends, not whenever the next
+    /// turn happens to run. It lists a view with no Frame, so nothing is
+    /// drawn that could wake the loop.
     fn a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         facts: &Receiver<(Instant, Fact)>,
     ) {
-        let _ = display.connect();
+        port.connect();
         // No page before shows its marker here: its panes go at the first
         // commit.
         pump_until(
@@ -210,14 +235,9 @@ mod checks {
             Duration::from_millis(100),
             || visible(webview).is_empty(),
         );
-        // Quiet: a turn that sleeps 300 ms through.
-        pump_until("a quiet window", Duration::from_secs(3), || {
-            let turn = Instant::now();
-            pump(Duration::from_millis(300));
-            turn.elapsed() >= Duration::from_millis(300)
-        });
+        quiet();
         let laid = Instant::now();
-        display.layout(layout(1, &[ViewId(9)]));
+        port.place(layout(1, &[ViewId(9)]));
         let mut reported = Vec::new();
         while reported.is_empty() && laid.elapsed() < Duration::from_secs(1) {
             pump(Duration::from_secs(1).saturating_sub(laid.elapsed()));
@@ -240,20 +260,22 @@ mod checks {
     /// Frame comes before that commit, has its pane drawn then, hidden — not
     /// in the commit that shows it.
     fn a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         facts: &Receiver<(Instant, Fact)>,
     ) {
         const X: ViewId = ViewId(5);
-        let _ = display.connect();
+        port.connect();
         pump_until(
             "the page before's panes go",
             Duration::from_millis(100),
             || visible(webview).is_empty(),
         );
-        display.layout(layout(1, &[X]));
+        port.place(layout(1, &[X]));
+        turn();
         assert!(containers(webview).is_empty(), "no Frame for X: no pane");
-        display.submit(X, screen(80, 24, 'x'));
+        port.show(X, Arc::new(screen(80, 24, 'x')));
+        turn();
         assert_eq!(
             containers(webview).len(),
             1,
@@ -266,7 +288,7 @@ mod checks {
                 .any(|(_, fact)| matches!(fact, Fact::Sync(CommitSync::OnArrival)))
         });
         assert_eq!(visible(webview).len(), 1, "X shows");
-        display.close(X);
+        port.release(X);
         println!("a frame that comes while its layout waits is drawn before the layout shows: ok");
     }
 
@@ -276,7 +298,7 @@ mod checks {
     /// that has it comes; and a moved hole shows its pane there within a few
     /// frames, not on its way through an animation.
     fn the_screen_shows_a_pane_from_its_hole_s_top_its_background_below_and_moved_at_once(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         window: &NSWindow,
     ) {
@@ -311,8 +333,8 @@ mod checks {
             shot.rgb(CGPoint::new(x, y)).map(colour)
         };
         let dark = |rgb: [u8; 3]| rgb.iter().all(|&channel| channel < 60);
-        display.submit(G, first_row_red(BACKGROUND));
-        display.layout(layout(2, &[G]));
+        port.show(G, Arc::new(first_row_red(BACKGROUND)));
+        port.place(layout(2, &[G]));
         pump_until("G shows", Duration::from_secs(1), || {
             visible(webview).len() == 1
         });
@@ -324,14 +346,14 @@ mod checks {
             is(33.0, 120.0, shot, &dark)
         });
 
-        display.submit(G, first_row_red(GREEN));
+        port.show(G, Arc::new(first_row_red(GREEN)));
         pump_until_shown(window, "the new background below the grid", |shot| {
             is(33.0, 120.0, shot, &green)
         });
 
         let mut moved = layout(3, &[G]);
         moved.shown[0].rect.y = 50.0;
-        display.layout(moved);
+        port.place(moved);
         pump_until("the hole moves", Duration::from_secs(1), || {
             visible(webview).first().map(|pane| pane.frame().origin.y) == Some(70.0)
         });
@@ -340,7 +362,7 @@ mod checks {
         pump_until_shown(window, "the pane at its new place at once", |shot| {
             Some(is(33.0, 71.0, shot, &red)? && !is(33.0, 68.0, shot, &red)?)
         });
-        display.close(G);
+        port.release(G);
         println!(
             "the screen shows a pane from its hole's top, its background below, and moved at once: ok"
         );
@@ -351,7 +373,7 @@ mod checks {
     /// CSS's `blur()` of that radius does the page, from the frame its layout
     /// is placed in; and it goes with the first layout that does not blur.
     fn a_blurred_pane_is_soft_on_screen_in_points_and_sharp_again_when_its_blur_goes(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         window: &NSWindow,
     ) {
@@ -379,8 +401,9 @@ mod checks {
         let red_at = |shot: &Shot| shot.rgb(past_the_edge).map(|rgb| i32::from(rgb[0]));
         let background = i32::from(BACKGROUND.r);
 
-        display.submit(B, frame);
-        display.layout(blurred(4, 4.0));
+        port.show(B, Arc::new(frame));
+        port.place(blurred(4, 4.0));
+        turn();
         let shown = visible(webview);
         let [pane] = &shown[..] else {
             panic!("B shows: {} panes", shown.len());
@@ -392,12 +415,13 @@ mod checks {
             Some(red_at(shot)? > background + 25)
         });
 
-        display.layout(blurred(5, 0.0));
+        port.place(blurred(5, 0.0));
+        turn();
         assert!(blurs(&canvas).is_empty(), "no filter left");
         pump_until_shown(window, "the pane sharp again", |shot| {
             Some((red_at(shot)? - background).abs() <= 6)
         });
-        display.close(B);
+        port.release(B);
         println!(
             "a blurred pane is soft on screen in points and sharp again when its blur goes: ok"
         );
@@ -409,7 +433,7 @@ mod checks {
     /// in it. A ghost needs no hole of its view, and its pane is made — shown
     /// at once — when its view's first Frame comes.
     fn the_ghost_host_is_directly_above_the_webview_hidden_without_a_ghost_and_no_point_stops_at_it(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
     ) {
         const D: ViewId = ViewId(11);
@@ -442,9 +466,11 @@ mod checks {
             },
             opacity: 1.0,
         });
-        display.layout(dragging);
+        port.place(dragging);
+        turn();
         assert!(over.isHidden(), "no Frame for D: no ghost pane");
-        display.submit(D, screen(10, 2, ' '));
+        port.show(D, Arc::new(screen(10, 2, ' ')));
+        turn();
         assert!(!over.isHidden(), "a ghost pane: shown");
         assert_eq!(
             ghosts(webview).iter().filter(|g| !g.isHidden()).count(),
@@ -471,10 +497,11 @@ mod checks {
             "points that missed the webview: {stopped:?}"
         );
 
-        display.layout(layout(7, &[]));
+        port.place(layout(7, &[]));
+        turn();
         assert!(over.isHidden(), "the ghost gone: hidden again");
         assert!(ghosts(webview).is_empty());
-        display.close(D);
+        port.release(D);
         println!(
             "the ghost host is directly above the webview, hidden without a ghost, and no point stops at it: ok"
         );
@@ -487,7 +514,7 @@ mod checks {
     /// goes, layers and drawables, with the first layout without it, or with
     /// its view.
     fn a_ghost_shows_its_view_live_above_the_page_and_goes_with_its_layout(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         window: &NSWindow,
     ) {
@@ -540,8 +567,9 @@ mod checks {
         let below_the_ghost = CGPoint::new(middle.x, at.origin.y + height + 3.0);
         let pane_red = CGPoint::new(33.0, 31.0);
 
-        display.submit(D, coloured(red, BACKGROUND));
-        display.layout(dragging(8, 1.0));
+        port.show(D, Arc::new(coloured(red, BACKGROUND)));
+        port.place(dragging(8, 1.0));
+        turn();
         let shown: Vec<_> = ghosts(webview)
             .into_iter()
             .filter(|g| !g.isHidden())
@@ -563,7 +591,8 @@ mod checks {
             )
         });
 
-        display.layout(dragging(9, 0.5));
+        port.place(dragging(9, 0.5));
+        turn();
         assert_eq!(ghost.opacity(), 0.5, "as opaque as the layout says");
         pump_until_shown(window, "the ghost half opaque, at once", |shot| {
             // Half the pane's red over the hole's background, just below the
@@ -574,7 +603,7 @@ mod checks {
             Some((ghost * 2 - (pane + beneath)).abs() <= 20)
         });
 
-        display.submit(D, coloured(green, teal));
+        port.show(D, Arc::new(coloured(green, teal)));
         pump_until_drawn(
             window,
             "the ghost follows its Frame",
@@ -595,7 +624,8 @@ mod checks {
 
         let weak = Weak::from_retained(&metal(ghost));
         drop(shown);
-        display.layout(layout(10, &[D]));
+        port.place(layout(10, &[D]));
+        turn();
         assert!(ghosts(webview).is_empty(), "the ghost's layers go");
         assert!(above(webview).expect("a ghost host view").isHidden());
         pump_until(
@@ -604,12 +634,73 @@ mod checks {
             || weak.load().is_none(),
         );
 
-        display.layout(dragging(11, 1.0));
+        port.place(dragging(11, 1.0));
+        turn();
         assert_eq!(ghosts(webview).len(), 1, "dragged again");
-        display.close(D);
+        port.release(D);
+        turn();
         assert!(ghosts(webview).is_empty(), "the ghost goes with its view");
         assert!(above(webview).expect("a ghost host view").isHidden());
         println!("a ghost shows its view live above the page and goes with its layout: ok");
+    }
+
+    /// A Frame shown from another thread, as a terminal's feeder shows one:
+    /// a listed view's first Frame wakes the quiet main run loop, whose pass
+    /// makes the view's pane and shows it at once — not whenever the next
+    /// turn happens to run — and the view's next Frame is drawn by the
+    /// render thread.
+    fn a_frame_from_another_thread_makes_its_pane_at_once_and_the_next_is_drawn(
+        port: &Arc<dyn TerminalDisplay>,
+        webview: &NSView,
+        window: &NSWindow,
+    ) {
+        const Y: ViewId = ViewId(13);
+        port.place(layout(12, &[Y]));
+        turn();
+        assert!(containers(webview).is_empty(), "no Frame for Y: no pane");
+        quiet();
+        let watched = webview.retain();
+        let (shown, watch) = when(move || visible(&watched).len() == 1);
+        let feeder = Arc::clone(port);
+        let sending = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let sent = Instant::now();
+            feeder.show(Y, Arc::new(screen(80, 24, 'y')));
+            sent
+        });
+        let started = Instant::now();
+        while shown.get().is_none() && started.elapsed() < Duration::from_secs(1) {
+            pump(Duration::from_secs(1).saturating_sub(started.elapsed()));
+        }
+        watch.invalidate();
+        let sent = sending.join().expect("the feeder's Frame");
+        let made = shown.get().expect("Y's pane shows");
+        // A loop nothing woke would sleep the pump's whole second.
+        let waited = made - sent;
+        assert!(
+            waited < Duration::from_millis(500),
+            "Y's pane shown {waited:?} after its first Frame"
+        );
+
+        let layer = metal(&visible(webview)[0]);
+        let cell = Painter::new(sf_mono(), |_| {})
+            .expect("a painter of SF Mono")
+            .cell_metrics(TEXT, window.backingScaleFactor() as f32);
+        let grid = grid(cell, 81, 24);
+        let feeder = Arc::clone(port);
+        thread::spawn(move || feeder.show(Y, Arc::new(screen(81, 24, 'y'))))
+            .join()
+            .expect("the feeder's next Frame");
+        pump_until_drawn(
+            window,
+            "the render thread draws Y's next Frame",
+            Duration::from_secs(5),
+            || layer.drawableSize() == grid,
+        );
+        port.release(Y);
+        turn();
+        assert!(containers(webview).is_empty(), "Y goes");
+        println!("a frame from another thread makes its pane at once and the next is drawn: ok");
     }
 
     /// Each cycle shows V (its first frame drawn on the main thread), has the
@@ -617,7 +708,7 @@ mod checks {
     /// freed, and the footprint stays at its warm baseline. Returns the last
     /// shown layer, still shown.
     fn a_hundred_and_fifty_shows_free_every_layer(
-        display: &Display,
+        port: &dyn TerminalDisplay,
         webview: &NSView,
         window: &NSWindow,
     ) -> Weak<CAMetalLayer> {
@@ -626,11 +717,12 @@ mod checks {
             .cell_metrics(TEXT, window.backingScaleFactor() as f32);
         let mut warm = 0;
         for cycle in 1..=CYCLES {
-            display.layout(layout(10 + 2 * u64::from(cycle), &[V]));
-            let columns = 80 + (cycle % 2) as usize;
-            display.submit(V, screen(columns, 24, 'c'));
+            port.place(layout(20 + 2 * u64::from(cycle), &[V]));
+            turn();
             let shown = visible(webview);
             assert_eq!(shown.len(), 1, "cycle {cycle}: V shows");
+            let columns = 80 + (cycle % 2) as usize;
+            port.show(V, Arc::new(screen(columns, 24, 'c')));
             let layer = metal(&shown[0]);
             let grid = grid(cell, columns, 24);
             pump_until_drawn(
@@ -641,7 +733,7 @@ mod checks {
             );
             let weak = Weak::from_retained(&layer);
             drop((shown, layer));
-            display.layout(layout(11 + 2 * u64::from(cycle), &[]));
+            port.place(layout(21 + 2 * u64::from(cycle), &[]));
             pump_until(
                 &format!("cycle {cycle}: the hidden pane's layer is freed"),
                 Duration::from_secs(2),
@@ -663,7 +755,8 @@ mod checks {
         );
         println!("a hundred and fifty shows free every layer: ok");
 
-        display.layout(layout(1000, &[V]));
+        port.place(layout(1000, &[V]));
+        turn();
         let shown = visible(webview);
         Weak::from_retained(&metal(&shown[0]))
     }
@@ -690,6 +783,52 @@ mod checks {
         });
         pump(Duration::from_millis(10));
         println!("dropping the display takes everything away: ok");
+    }
+
+    /// One turn of the main run loop that waits for nothing: the stage's
+    /// pass carries out what the port left it.
+    fn turn() {
+        pump(Duration::ZERO);
+    }
+
+    /// The main run loop turned until a turn sleeps 300 ms through: nothing
+    /// wakes it now but what a check does.
+    fn quiet() {
+        pump_until("a quiet window", Duration::from_secs(3), || {
+            let slept = Instant::now();
+            pump(Duration::from_millis(300));
+            slept.elapsed() >= Duration::from_millis(300)
+        });
+    }
+
+    /// When `holds` first holds as a turn of the main run loop leaves it:
+    /// an observer after the display's pass, before Core Animation's commit,
+    /// notes the instant until it is invalidated.
+    fn when(
+        holds: impl Fn() -> bool + 'static,
+    ) -> (Rc<Cell<Option<Instant>>>, CFRetained<CFRunLoopObserver>) {
+        /// After the display's pass (1 999 000), before Core Animation's
+        /// commit.
+        const ORDER: isize = 1_999_500;
+        let seen = Rc::new(Cell::new(None));
+        let noted = Rc::clone(&seen);
+        let look = RcBlock::new(move |_: *mut CFRunLoopObserver, _: CFRunLoopActivity| {
+            if noted.get().is_none() && holds() {
+                noted.set(Some(Instant::now()));
+            }
+        });
+        let activities = CFRunLoopActivity::BeforeWaiting | CFRunLoopActivity::Exit;
+        // SAFETY: the default allocator; the block owns what it reads.
+        let observer = unsafe {
+            CFRunLoopObserver::with_handler(None, activities.0, true, ORDER, Some(&look))
+        }
+        .expect("an observer");
+        // SAFETY: a Core Foundation constant.
+        let common = unsafe { kCFRunLoopCommonModes };
+        CFRunLoop::main()
+            .expect("the main run loop")
+            .add_observer(Some(&observer), common);
+        (seen, observer)
     }
 
     fn layout(epoch: u64, views: &[ViewId]) -> Layout {

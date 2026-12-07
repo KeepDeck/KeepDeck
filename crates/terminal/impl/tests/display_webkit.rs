@@ -1,8 +1,8 @@
 //! The display under a real WKWebView, without Tauri: a page that plays the
 //! terminal surface — it asks the attach door for the marker, renders it, and
 //! moves one hole a point per animation frame, sending each layout through a
-//! script message handler as the glue routes the doors. Run as its own
-//! binary on the main thread (`harness = false`).
+//! script message handler as the glue routes the doors, to the display's
+//! port. Run as its own binary on the main thread (`harness = false`).
 //!
 //! The oracle is an observer of its own, after the display's and before Core
 //! Animation's commit: it reads the marker from WebKit's tree with its own
@@ -44,12 +44,14 @@ mod checks {
     use std::collections::{BTreeMap, BTreeSet};
     use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use block2::RcBlock;
+    use keepdeck_terminal::domain::display::TerminalDisplay;
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
-    use keepdeck_terminal::domain::marker::MarkerFormat;
+    use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Transparency};
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
@@ -125,9 +127,9 @@ post({ kind: 'connect' });
         Done,
     }
 
-    /// The doors, as the glue routes them to the display.
+    /// The doors, as the glue routes them to the display's port.
     struct Doors {
-        display: RefCell<Option<Display>>,
+        port: RefCell<Option<Arc<dyn TerminalDisplay>>>,
         webview: RefCell<Option<Retained<WKWebView>>>,
         /// The marker, as the attach door said.
         format: Cell<Option<MarkerFormat>>,
@@ -139,11 +141,12 @@ post({ kind: 'connect' });
 
     impl Doors {
         fn hear(&self, said: &str) {
-            let display = self.display.borrow();
-            let display = display.as_ref().expect("a display");
+            let port = self.port.borrow();
+            let port = port.as_ref().expect("a display's port");
             match serde_json::from_str(said).expect("what the page says") {
                 Said::Connect => {
-                    let format = display.connect();
+                    port.connect();
+                    let format = MARKER;
                     self.format.set(Some(format));
                     let format = serde_json::to_string(&format).expect("the format as JSON");
                     let webview = self.webview.borrow();
@@ -156,7 +159,7 @@ post({ kind: 'connect' });
                     self.sent
                         .borrow_mut()
                         .insert(layout.epoch.0, layout.clone());
-                    display.layout(layout);
+                    port.place(layout);
                 }
                 Said::Done => self.done.set(self.done.get() + 1),
             }
@@ -219,7 +222,7 @@ post({ kind: 'connect' });
             return;
         };
         let doors = Rc::new(Doors {
-            display: RefCell::new(None),
+            port: RefCell::new(None),
             webview: RefCell::new(None),
             format: Cell::new(None),
             sent: RefCell::new(BTreeMap::new()),
@@ -250,8 +253,9 @@ post({ kind: 'connect' });
             let _ = sink.send(fact);
         })
         .expect("a display");
-        display.submit(V, screen(80, 24, 'w'));
-        *doors.display.borrow_mut() = Some(display);
+        let port = display.port();
+        port.show(V, Arc::new(screen(80, 24, 'w')));
+        *doors.port.borrow_mut() = Some(port);
         let seen = Rc::new(RefCell::new(Seen::default()));
         let oracle = oracle(&webview, window.backingScaleFactor(), &doors, &seen);
         window.orderFrontRegardless();
@@ -276,7 +280,8 @@ post({ kind: 'connect' });
         a_pane_a_waiting_layout_lists_outlives_an_older_layout_s_placing(&webview, &doors);
 
         oracle.invalidate();
-        doors.display.borrow_mut().take();
+        doors.port.borrow_mut().take();
+        drop(display);
         // SAFETY: the handler registered above.
         unsafe { controller.removeScriptMessageHandlerForName(ns_string!("term")) };
         doors.webview.borrow_mut().take();
@@ -519,17 +524,22 @@ post({ kind: 'connect' });
             ghost: None,
             blur: 0.0,
         };
-        let display = doors.display.borrow();
-        let display = display.as_ref().expect("a display");
-        display.submit(W, screen(80, 24, 'v'));
+        let port = doors.port.borrow();
+        let port = port.as_ref().expect("a display's port");
+        port.show(W, Arc::new(screen(80, 24, 'v')));
         let before = containers(webview);
         let top = |pane: &CALayer| pane.frame().origin.y;
         let page_top = visible(webview).first().map(|pane| top(pane));
         let at = |y: f64| page_top.map(|page_top| page_top + y - 10.0);
         assert!(page_top.is_some(), "the page's pane shows");
         let older = EPOCHS + 1;
-        display.layout(layout(older, &[V], 150.0));
-        display.layout(layout(older + 1, &[V, W], 150.0));
+        port.place(layout(older, &[V], 150.0));
+        port.place(layout(older + 1, &[V, W], 150.0));
+        pump_until(
+            "the stage takes both layouts",
+            Duration::from_secs(1),
+            || containers(webview).len() > before.len(),
+        );
         let made: Vec<_> = containers(webview)
             .into_iter()
             .filter(|layer| before.iter().all(|old| !std::ptr::eq(&**old, &**layer)))
@@ -565,8 +575,8 @@ post({ kind: 'connect' });
         assert_eq!(visible(webview).len(), 2);
 
         // Shown, then not listed by the next layout but by the one after.
-        display.layout(layout(older + 2, &[V], 160.0));
-        display.layout(layout(older + 3, &[V, W], 160.0));
+        port.place(layout(older + 2, &[V], 160.0));
+        port.place(layout(older + 3, &[V, W], 160.0));
         show(older + 2);
         pump_until("the next layout is placed", Duration::from_secs(1), || {
             visible(webview)
@@ -594,7 +604,7 @@ post({ kind: 'connect' });
             }),
             ..layout(epoch, &[V, W], 160.0)
         };
-        display.layout(dragged(older + 4, true));
+        port.place(dragged(older + 4, true));
         show(older + 4);
         pump_until("the ghost shows", Duration::from_secs(1), || {
             ghosts(webview).iter().any(|ghost| !ghost.isHidden())
@@ -609,8 +619,8 @@ post({ kind: 'connect' });
                 "{what}: the ghost's pane is the one shown before"
             );
         };
-        display.layout(dragged(older + 5, false));
-        display.layout(dragged(older + 6, true));
+        port.place(dragged(older + 5, false));
+        port.place(dragged(older + 6, true));
         show(older + 5);
         pump_until(
             "the layout without the ghost is placed",

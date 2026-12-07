@@ -2,12 +2,13 @@
 //! build it from the VT screen), the theme it is shown in, the size of a
 //! cell, what a key press sends, where and when the page's layout of its
 //! views goes on screen (the layout, the epoch marker, the placement
-//! arithmetic and the epochs' machine), and each terminal's own machine (its
+//! arithmetic and the epochs' machine), each terminal's own machine (its
 //! life, its synchronized output and the wait before its program hears a
-//! resize). Pure — no IO, no clock, no threads, no GPU, nothing of the
-//! infrastructure; `tests/domain_is_pure.rs` reads the source and holds it
-//! to that.
+//! resize), and the port of the display its views are shown in. Pure — no
+//! IO, no clock, no threads, no GPU, nothing of the infrastructure;
+//! `tests/domain_is_pure.rs` reads the source and holds it to that.
 
+pub mod display;
 pub mod epochs;
 pub mod frame;
 pub mod keys;
