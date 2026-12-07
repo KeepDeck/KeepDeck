@@ -243,9 +243,11 @@ impl VtEmulator {
     /// output, the screen's first row. The history's blocks holding them are
     /// unpacked into its cache (it keeps four), so a view read after it
     /// finds them unpacked, and none of them is packed until a `show` moves
-    /// the view off it. Call it before reading the view each time the view
-    /// moves. The alternate screen's rows are numbered from the main
-    /// screen's, so its view holds none of the history.
+    /// the view off it. Call it before every frame built from the view, even
+    /// when the view stands still: `scan`, a resize and the frame's close
+    /// read packed blocks through the same cache and may push the shown ones
+    /// out. The alternate screen's rows are numbered from the main screen's,
+    /// so its view holds none of the history.
     pub fn show(&mut self, top: RowId, rows: usize) {
         self.state.buffers.main_mut().show(top, rows);
     }
