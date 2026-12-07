@@ -917,7 +917,9 @@ fn a_late_result_for_a_gone_block_is_dropped() {
         }
     );
     let written = read_back(&mut store);
-    assert!(written.1[3].1.starts_with("#9999"), "{:?}", written.1[3]);
+    let (_, texts) = &written;
+    let (_, third) = &texts[3];
+    assert!(third.starts_with("#9999"), "{third:?}");
     store.install(pack(&job));
     assert_eq!(read_back(&mut store), written, "line 3 keeps its new text");
     let again = store.take_pack_job().expect("the block written again");

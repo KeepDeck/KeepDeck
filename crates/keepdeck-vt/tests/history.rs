@@ -348,10 +348,14 @@ fn a_reprint_that_only_recolours_a_line_gives_it_the_new_style() {
     feed(&mut em, &joined(&coloured(3, 31)));
     em.close_frame();
     let before = held_lines(&mut em);
-    let line = RowId {
-        line: LineNo(before[3].0),
-        sub: 0,
+    let row = |at: usize| {
+        let (line, _) = &before[at];
+        RowId {
+            line: LineNo(*line),
+            sub: 0,
+        }
     };
+    let (line, above) = (row(3), row(2));
     let colour = |em: &VtEmulator, line: RowId| {
         let index = em.view().index_of(line);
         assert!(index < em.view().visible_start(), "the line is in history");
@@ -365,10 +369,6 @@ fn a_reprint_that_only_recolours_a_line_gives_it_the_new_style() {
         TermColor::Indexed(4),
         "the recoloured line takes its new style"
     );
-    let above = RowId {
-        line: LineNo(before[2].0),
-        sub: 0,
-    };
     assert_eq!(
         colour(&em, above),
         TermColor::Default,
@@ -410,8 +410,10 @@ fn a_reprint_where_a_line_no_longer_continues_the_one_before_says_so() {
         &mut em,
         format!("P\r\n{x}\r\ntail\r\nQ\r\nR\r\nS\r\nT").as_bytes(),
     );
-    let mut after = before.clone();
-    after[2].2 = false;
+    let after: Vec<(u64, usize, bool)> = before
+        .iter()
+        .map(|&(line, len, continues)| (line, len, continues && line != 2))
+        .collect();
     assert_eq!(continues(&mut em), after, "the same numbers, line 2 apart");
     let tail = em.view().index_of(RowId {
         line: LineNo(2),

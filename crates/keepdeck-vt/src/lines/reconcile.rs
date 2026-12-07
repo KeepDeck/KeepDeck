@@ -48,9 +48,10 @@ pub(crate) fn reconcile(
 ) -> Vec<Fate> {
     let anchors = anchors(pending, incoming);
     let all_new = vec![Fate::New; incoming.len()];
-    let Some(&(first_p, first_i)) = anchors.first() else {
+    let Some(first) = anchors.first() else {
         return all_new;
     };
+    let (first_p, first_i) = (first.pending, first.incoming);
     let pair = |p: usize, i: usize| {
         if pending[p] == incoming[i] {
             Fate::Same(p)
@@ -60,11 +61,14 @@ pub(crate) fn reconcile(
     };
     let mut fates = all_new.clone();
     let mut last_match = first_p;
-    for (k, &(p, i)) in anchors.iter().enumerate() {
+    for (k, anchor) in anchors.iter().enumerate() {
+        let (p, i) = (anchor.pending, anchor.incoming);
         fates[i] = Fate::Same(p);
         last_match = p;
         let next = anchors.get(k + 1);
-        let (next_p, next_i) = next.copied().unwrap_or((pending.len(), incoming.len()));
+        let (next_p, next_i) = next.map_or((pending.len(), incoming.len()), |next| {
+            (next.pending, next.incoming)
+        });
         let (numbers, lines) = (next_p - p - 1, next_i - i - 1);
         for j in 1..=lines.min(numbers) {
             fates[i + j] = pair(p + j, i + j);
@@ -89,39 +93,58 @@ pub(crate) fn reconcile(
     fates
 }
 
-/// The anchors, `(pending, incoming)` index pairs rising on both sides:
-/// the longest such chain of the hashes found once on each side (patience
-/// sorting).
-fn anchors(pending: &[u64], incoming: &[u64]) -> Vec<(usize, usize)> {
-    // Per hash: its count and last index among the pending lines, then
-    // among the incoming ones.
-    let mut seen: BTreeMap<u64, (usize, usize, usize, usize)> = BTreeMap::new();
+/// A pending line and an incoming one with the same hash, found once on
+/// each side.
+#[derive(Clone, Copy)]
+struct Anchor {
+    pending: usize,
+    incoming: usize,
+}
+
+/// Where a hash was seen: how many times and last at which index, among
+/// the pending lines and among the incoming ones.
+#[derive(Default)]
+struct Seen {
+    pending: usize,
+    pending_at: usize,
+    incoming: usize,
+    incoming_at: usize,
+}
+
+/// The anchors, rising on both sides: the longest such chain of the hashes
+/// found once on each side (patience sorting).
+fn anchors(pending: &[u64], incoming: &[u64]) -> Vec<Anchor> {
+    let mut seen: BTreeMap<u64, Seen> = BTreeMap::new();
     for (p, &hash) in pending.iter().enumerate() {
         let entry = seen.entry(hash).or_default();
-        entry.0 += 1;
-        entry.1 = p;
+        entry.pending += 1;
+        entry.pending_at = p;
     }
     for (i, &hash) in incoming.iter().enumerate() {
         if let Some(entry) = seen.get_mut(&hash) {
-            entry.2 += 1;
-            entry.3 = i;
+            entry.incoming += 1;
+            entry.incoming_at = i;
         }
     }
-    let pairs: Vec<(usize, usize)> = incoming
+    let pairs: Vec<Anchor> = incoming
         .iter()
         .enumerate()
         .filter_map(|(i, hash)| {
             seen.get(hash)
-                .filter(|entry| entry.0 == 1 && entry.2 == 1 && entry.3 == i)
-                .map(|entry| (entry.1, i))
+                .filter(|seen| seen.pending == 1 && seen.incoming == 1 && seen.incoming_at == i)
+                .map(|seen| Anchor {
+                    pending: seen.pending_at,
+                    incoming: i,
+                })
         })
         .collect();
     // `tails[k]`: the pair ending the best chain of length k + 1 found so
     // far, the one with the lowest pending index.
     let mut tails: Vec<usize> = Vec::new();
     let mut before: Vec<Option<usize>> = vec![None; pairs.len()];
-    for (at, &(p, _)) in pairs.iter().enumerate() {
-        let k = tails.partition_point(|&tail| pairs[tail].0 < p);
+    for (at, pair) in pairs.iter().enumerate() {
+        let p = pair.pending;
+        let k = tails.partition_point(|&tail| pairs[tail].pending < p);
         before[at] = k.checked_sub(1).map(|k| tails[k]);
         if k == tails.len() {
             tails.push(at);

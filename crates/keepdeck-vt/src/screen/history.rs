@@ -11,6 +11,13 @@ use super::Screen;
 use crate::lines::{given_len, Closed, LineStore, LineText, Scratch, PIECE};
 use crate::{LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
+/// The rows a line pulled back for a resize counts against the limit, by
+/// its number: it keeps them when it goes back to the history.
+pub(super) struct Arrival {
+    line: u64,
+    rows: u32,
+}
+
 impl Screen {
     /// The rows of history the limit counts: the stored lines' rows as they
     /// arrived, and the open line's. The saved cursor's line counts from
@@ -38,7 +45,7 @@ impl Screen {
     /// longer one still on it. Then the limit. The alternate buffer keeps no
     /// row above its screen. A line in `arrivals` counts the rows given there
     /// against the limit.
-    pub(super) fn settle(&mut self, arrivals: &[(u64, u32)]) {
+    pub(super) fn settle(&mut self, arrivals: &[Arrival]) {
         let Some(store) = &mut self.store else {
             let history = self.ring.history();
             self.ring.lines.drain(..history);
@@ -67,9 +74,9 @@ impl Screen {
                 self.stored_changes.push(LineNo(self.base));
             }
             let arrival = arrivals
-                .binary_search_by_key(&self.base, |&(line, _)| line)
+                .binary_search_by_key(&self.base, |arrival| arrival.line)
                 .ok()
-                .map(|at| arrivals[at].1);
+                .map(|at| arrivals[at].rows);
             if arrival.unwrap_or(n as u32) as usize > store.limit() {
                 store.pass(self.base);
             } else {
@@ -190,7 +197,7 @@ impl Screen {
     /// many as the screen has rows, come back to the ring at the width they
     /// are laid out at, to be reflowed with it. Returns the rows each
     /// pulled line counts against the limit, by number.
-    pub(super) fn pull_back(&mut self, rows: usize) -> Vec<(u64, u32)> {
+    pub(super) fn pull_back(&mut self, rows: usize) -> Vec<Arrival> {
         if self.store.is_none() {
             return Vec::new();
         }
@@ -221,7 +228,10 @@ impl Screen {
         let arrivals = if keeps {
             pulled
                 .iter()
-                .map(|line| (line.number, line.arrival))
+                .map(|line| Arrival {
+                    line: line.number,
+                    rows: line.arrival,
+                })
                 .collect()
         } else {
             Vec::new()
@@ -245,7 +255,7 @@ impl Screen {
     /// After a resize: the store lays its lines out at the new width, the
     /// lines above the screen go back to it, and the saved line counts from
     /// the history again.
-    pub(super) fn push_back(&mut self, arrivals: &[(u64, u32)]) {
+    pub(super) fn push_back(&mut self, arrivals: &[Arrival]) {
         let Some(store) = &mut self.store else {
             return;
         };
