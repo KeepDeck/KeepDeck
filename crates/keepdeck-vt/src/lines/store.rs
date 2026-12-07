@@ -412,7 +412,8 @@ impl LineStore {
     }
 
     /// The newest closed block that is not packed, not out to be packed and
-    /// not shown, handed out to be packed.
+    /// not shown, handed out to be packed. It is out until its result is
+    /// installed: one that never is leaves the block unpacked for good.
     pub(crate) fn take_pack_job(&mut self) -> Option<PackJob> {
         let window = self.window;
         let block = self.blocks.iter_mut().rev().find(|block| {

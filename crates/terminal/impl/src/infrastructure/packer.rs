@@ -39,7 +39,9 @@ impl Packer {
         })
     }
 
-    /// Packs `job` on the thread and sends the result on `reply`.
+    /// Packs `job` on the thread and sends the result on `reply`. Once the
+    /// thread is gone (a packing panicked) the job is dropped with no reply,
+    /// and its block stays unpacked (`VtEmulator::take_pack_job`).
     pub fn pack(&self, job: PackJob, reply: Sender<Packed>) {
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send((job, reply));

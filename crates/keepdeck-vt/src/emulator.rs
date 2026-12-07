@@ -254,7 +254,10 @@ impl VtEmulator {
 
     /// A closed block of the history to pack: the newest one that is not
     /// packed, not shown and not already out. `pack` it on any thread and
-    /// hand the result to `install_packed` of this emulator.
+    /// hand the result to `install_packed` of this emulator. The caller
+    /// installs the result of every job it takes: a block whose job never
+    /// comes back stays out, and is never offered or packed again — it is
+    /// read unpacked for as long as it is held.
     pub fn take_pack_job(&mut self) -> Option<PackJob> {
         self.state.buffers.main_mut().take_pack_job()
     }
