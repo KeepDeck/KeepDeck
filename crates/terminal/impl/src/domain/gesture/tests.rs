@@ -70,10 +70,11 @@ fn scrolled(by: f64, at: u64) -> Effect {
     }
 }
 
-/// A trackpad gesture begun at 0 ms and claimed for `PANE`.
+/// A trackpad gesture begun at 0 ms with a point's movement and claimed
+/// for `PANE`.
 fn bound() -> Gesture {
     let mut gesture = Gesture::default();
-    input(&mut gesture, touch(0.0, Phase::Began, 0));
+    input(&mut gesture, touch(1.0, Phase::Began, 0));
     claim(&mut gesture, PANE);
     assert!(matches!(gesture.stage, Stage::Bound(_)), "{gesture:?}");
     gesture
@@ -339,6 +340,7 @@ fn a_new_gesture_halts_the_glide() {
         }]
     );
     assert!(matches!(gesture.stage, Stage::Waiting { .. }));
+    input(&mut gesture, touch(3.0, Phase::Began, 510));
     claim(&mut gesture, OTHER);
     assert!(
         matches!(gesture.stage, Stage::Bound(Bound { view: OTHER, .. })),
@@ -353,6 +355,30 @@ fn a_new_gesture_halts_the_glide() {
             view: PANE,
             at: ms(700)
         }]
+    );
+}
+
+#[test]
+fn a_claim_before_the_gesture_has_moved_binds_nothing() {
+    // The glide's momentum keeps the page claiming PANE; its last claim
+    // reaches the machine after a new touch.
+    let mut gesture = gliding();
+    input(&mut gesture, touch(0.0, Phase::MayBegin, 500));
+    assert_eq!(claim(&mut gesture, PANE), [], "a claim of the glide's");
+    input(&mut gesture, touch(0.0, Phase::Began, 520));
+    assert_eq!(claim(&mut gesture, PANE), [], "nor before any movement");
+    assert!(matches!(gesture.stage, Stage::Waiting { .. }));
+    input(&mut gesture, touch(6.0, Phase::Changed, 540));
+    assert_eq!(
+        claim(&mut gesture, OTHER),
+        [Effect::Scroll {
+            view: OTHER,
+            by: 6.0,
+            point: POINT,
+            mods: Mods::default(),
+            at: ms(540)
+        }],
+        "the new gesture's own claim binds it"
     );
 }
 

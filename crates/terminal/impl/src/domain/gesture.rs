@@ -5,8 +5,11 @@
 //!   window and decides nothing; only the page knows what lies under the
 //!   pointer, and it claims a gesture for a view when its wheel event lands
 //!   on that view's hole. Until the claim the gesture's inputs are held, and
-//!   with it they are replayed in order. A gesture that ends unclaimed was
-//!   the page's own: its inputs go.
+//!   with it they are replayed in order. The page hears a wheel event only
+//!   for a movement, so a claim that comes before the gesture has moved
+//!   answers an earlier gesture — the system's momentum after a glide keeps
+//!   the page claiming — and binds nothing. A gesture that ends unclaimed
+//!   was the page's own: its inputs go.
 //! - **The binding.** A claimed gesture scrolls its view until it ends, and
 //!   the glide after it until the glide is over: a claim for another view
 //!   meanwhile changes nothing.
@@ -182,6 +185,11 @@ pub fn update(state: &Gesture, event: Event) -> Next<Gesture, Effect> {
             let Some(first) = held.first() else {
                 return to(Gesture::new(Stage::Idle, attempt));
             };
+            if !held.iter().any(|input| input.delta_px != 0.0) {
+                // A claim of an earlier gesture's, late: this one has not
+                // moved, and the page has heard nothing of it yet.
+                return stay();
+            }
             // The held inputs are replayed as if claimed at once; the
             // silence they owe runs on from the last of them.
             let mut effects = Vec::new();
