@@ -47,13 +47,16 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   a screen with no scrollback, or a scroll of the view) and an Option+click
   (the arrow keys that walk the shell's cursor to the cell).
 - `LineNo` — a logical line's number (the rows a line took when it wrapped
-  are one line), the one type every layer above keys a line by; numbers
-  rise and are never used again. `RowId` is a shown row: its line and its
-  place in it. The view numbers its rows (`ShownRow`: the id, the row's first
-  cell in its line, the row): whoever reads it never counts evicted lines
-  itself. `LineText` is a line's text with its cells (a selection's and a
-  search's points are a line and a cell of it), `Toward` the way `scan`
-  goes.
+  are one line), the one type every layer above keys a line by. Settled
+  numbers rise and are never given to another line. After ED3 or RIS the
+  numbers given are provisional until the frame closes: the lines printed
+  again take back theirs, a changed line keeps its number with its new
+  content, and the provisional ones are given out again. `RowId` is a
+  shown row: its line and its place in it. The view numbers its rows
+  (`ShownRow`: the id, the row's first cell in its line, the row): whoever
+  reads it never counts evicted lines itself. `LineText` is a line's text
+  with its cells (a selection's and a search's points are a line and a cell
+  of it), `Toward` the way `scan` goes.
 
 ## How it reads the bytes
 

@@ -22,10 +22,15 @@ pub use pack::{pack, PackJob, Packed};
 pub(crate) use store::{Closed, LineStore};
 
 /// A logical line's number: a line of output from one line break to the
-/// next, however many rows it wraps into. The main screen's lines are
-/// numbered for good: a stored line keeps its number, and no number a line
-/// was stored under is given to another (the alternate screen's are screen
-/// positions). A view carries the number of the first line it holds as
+/// next, however many rows it wraps into. The main screen's settled numbers
+/// are for good: a stored line keeps its number, and no settled number is
+/// given to another line. Numbers given while ED3 or RIS has set the
+/// history aside are provisional until the frame closes
+/// ([`close_frame`](crate::VtEmulator::close_frame)): the lines printed
+/// again then take back the numbers they had, a line that changed keeps
+/// its number with the new content, and the provisional numbers are given
+/// out again. The alternate screen's are screen positions. A view carries
+/// the number of the first line it holds as
 /// [`RenderView::first`](crate::RenderView::first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LineNo(pub u64);
