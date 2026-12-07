@@ -73,9 +73,8 @@ pub struct CssPoint {
     pub y: f64,
 }
 
-/// A timer's attempt: what its event names. Never given twice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Attempt(u64);
+/// A timer's attempt: what its event names.
+pub use super::attempt::Attempt;
 
 /// The window's scroll gesture.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -139,12 +138,6 @@ pub enum Effect {
     Glide { view: ViewId, v: f64, at: Duration },
     /// `view`'s glide stops at `at`.
     Halt { view: ViewId, at: Duration },
-}
-
-impl Attempt {
-    fn next(self) -> Attempt {
-        Attempt(self.0 + 1)
-    }
 }
 
 impl Gesture {

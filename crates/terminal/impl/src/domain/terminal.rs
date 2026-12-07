@@ -60,9 +60,8 @@ pub trait PtyWriter: Send {
     fn resize(&self, grid: Grid);
 }
 
-/// A hold's or a wait's attempt: what its timer names. Never given twice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Attempt(u64);
+/// A hold's or a wait's attempt: what its timer names.
+pub use super::attempt::Attempt;
 
 /// An open update: its timer's attempt, and the bytes read inside it since
 /// it opened.
@@ -145,7 +144,7 @@ impl Terminal {
             hold: None,
             settle: None,
             pty,
-            last: Attempt(0),
+            last: Attempt::default(),
         }
     }
 }
@@ -178,7 +177,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         // Released: nothing is held, waited for or shown any more.
         return stay();
     };
-    let next = Attempt(last.0 + 1);
+    let next = last.next();
     let running = |hold, settle, pty, last| Terminal::Running {
         exited,
         hold,

@@ -7,11 +7,13 @@
 //! resize), what a terminal hands out of its program's reports, the
 //! scroll's arithmetic and the window's scroll gesture, each terminal's
 //! views (which show it, where each stands in its history, when each is
-//! drawn), what goes on the clipboard and its port, and the port of the
-//! display its views are shown in. Pure — no IO, no clock, no threads, no
+//! drawn), what goes on the clipboard and its port, the port of the
+//! display its views are shown in, and the attempts its machines' timers
+//! name. Pure — no IO, no clock, no threads, no
 //! GPU, nothing of the infrastructure; `tests/domain_is_pure.rs` reads the
 //! source and holds it to that.
 
+pub mod attempt;
 pub mod clipboard;
 pub mod display;
 pub mod epochs;

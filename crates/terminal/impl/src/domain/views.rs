@@ -82,9 +82,8 @@ pub enum Position {
     Pinned { top: RowId, into: f64, wipes: u64 },
 }
 
-/// A glide's attempt: what its timer names. Never given twice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Attempt(u64);
+/// A glide's attempt: what its timer names.
+pub use super::attempt::Attempt;
 
 /// One terminal's views.
 #[derive(Clone, Debug, PartialEq)]
@@ -283,12 +282,6 @@ impl Row {
         if let Some(glide) = self.glide.take() {
             self.owed += offset_at(&glide.segment, at) - glide.segment.o0;
         }
-    }
-}
-
-impl Attempt {
-    fn next(self) -> Attempt {
-        Attempt(self.0 + 1)
     }
 }
 
