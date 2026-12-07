@@ -282,7 +282,12 @@ where
 /// a timer is not restarted and one that fired does not fire again; work no
 /// longer owed leaves, what ran it handed to `stop`; new work is started by
 /// `start`, in the order it is owed.
-fn keep_owed<W: PartialEq, L>(running: &mut Vec<(W, L)>, owed: Vec<W>, mut stop: impl FnMut(&L), mut start: impl FnMut(&W) -> L) {
+fn keep_owed<W: PartialEq, L>(
+    running: &mut Vec<(W, L)>,
+    owed: Vec<W>,
+    mut stop: impl FnMut(&L),
+    mut start: impl FnMut(&W) -> L,
+) {
     running.retain(|(work, live)| {
         let kept = owed.contains(work);
         if !kept {
