@@ -21,7 +21,9 @@ use ts_rs::TS;
 
 /// The system clipboard, as the terminal writes it. Texts land in the order
 /// given, the caller never waits for them, and a write that fails is
-/// dropped.
+/// dropped. Each text replaces the clipboard, so one given while an older
+/// one has not landed yet may take its place: the clipboard ends with the
+/// last text given.
 pub trait Clipboard: Send + Sync {
     /// `text` goes on the clipboard, after every text given before.
     fn write(&self, text: String);
