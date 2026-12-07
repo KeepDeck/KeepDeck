@@ -102,6 +102,34 @@ fn pinned_v() -> Views {
     views
 }
 
+/// A wheel turn of `by` points over `V` with `mods` held, at `at` ms.
+fn wheel(by: f64, mods: Mods, at: u64) -> Event {
+    Event::Wheel {
+        view: V,
+        by,
+        point: POINT,
+        mods,
+        at: ms(at),
+    }
+}
+
+/// `V` pinned at line 10, its last turn one the screen scrolled it by: a
+/// point, at 5 ms.
+fn scrolled_v() -> Views {
+    let mut views = pinned_v();
+    on(&mut views, wheel(1.0, Mods::default(), 5));
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 1.0,
+            at: ms(5),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    views
+}
+
 #[test]
 fn a_new_view_follows_the_newest_output() {
     let mut views = Views::new(SIZE);
@@ -267,8 +295,23 @@ fn a_view_at_the_bottom_does_not_glide() {
 }
 
 #[test]
+fn a_pinned_view_whose_turn_went_to_the_program_does_not_glide() {
+    let mut views = scrolled_v();
+    // The program takes the next turn: the screen says nothing back.
+    let effects = on(&mut views, wheel(3.0, Mods::default(), 8));
+    assert!(matches!(effects[..], [Effect::Turn { .. }]), "{effects:?}");
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    assert!(on(&mut views, glided).is_empty());
+    assert_eq!(work(&views), Owed::nothing());
+}
+
+#[test]
 fn a_pinned_view_glides_down_the_scroll_s_sign_turned_until_its_stop() {
-    let mut views = pinned_v();
+    let mut views = scrolled_v();
     let effects = on(
         &mut views,
         Event::Glided {
@@ -303,7 +346,7 @@ fn a_pinned_view_glides_down_the_scroll_s_sign_turned_until_its_stop() {
 /// `V` pinned at line 10 and gliding up at 1000 points a second from 10 ms;
 /// its timer's attempt.
 fn gliding_v() -> (Views, Attempt) {
-    let mut views = pinned_v();
+    let mut views = scrolled_v();
     on(
         &mut views,
         Event::Glided {
@@ -484,6 +527,33 @@ fn a_wheel_turn_counts_whole_lines_and_carries_the_rest() {
         panic!("{effects:?}");
     };
     assert_eq!(event.action, MouseAction::Down);
+}
+
+#[test]
+fn a_turn_with_shift_carries_no_part_of_a_line() {
+    let mut views = showing(&[V]);
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    let lines = |effects: Vec<Effect>| match effects[..] {
+        [Effect::Turn { lines, .. }] => lines,
+        _ => panic!("{effects:?}"),
+    };
+    assert_eq!(
+        lines(on(&mut views, wheel(0.5 * ROW_PT, Mods::default(), 1))),
+        0
+    );
+    assert_eq!(
+        lines(on(&mut views, wheel(0.75 * ROW_PT, shift, 2))),
+        0,
+        "the screen reads none of it"
+    );
+    assert_eq!(
+        lines(on(&mut views, wheel(0.5 * ROW_PT, Mods::default(), 3))),
+        1,
+        "the half line before it is still carried, and nothing of it"
+    );
 }
 
 #[test]

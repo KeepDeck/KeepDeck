@@ -81,10 +81,8 @@ impl MouseReports {
     /// (neither for a turn of no whole line), else a scroll of the view,
     /// whatever its lines: xterm's viewport scrolls by the turn's pixels,
     /// a part of a line too (`Viewport.handleWheel`,
-    /// `browser/Viewport.ts:256-262`). With Shift held, nothing: xterm reads
-    /// no vertical scroll then (`Viewport.getLinesScrolled` and
-    /// `_getPixelsScrolled`, `browser/Viewport.ts:301-304, 349-352`), so it
-    /// neither reports, nor sends arrows, nor scrolls.
+    /// `browser/Viewport.ts:256-262`). Nothing for a turn its modifiers do
+    /// not let be read ([`crate::Mods::reads_wheel`]).
     pub(crate) fn wheel(
         &mut self,
         event: &MouseEvent,
@@ -92,7 +90,7 @@ impl MouseReports {
         modes: Modes,
         screen: &Screen,
     ) -> Wheel {
-        if event.mods.shift {
+        if !event.mods.reads_wheel() {
             return Wheel::Nothing;
         }
         // xterm's VT200, DRAG and ANY take wheel events (690-704).

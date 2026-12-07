@@ -360,14 +360,23 @@ fn touch(delta: f64, phase: Phase, ms: u64) -> ScrollInput {
     }
 }
 
-/// A gesture over A's view that moves 10 points — two rows — toward older
-/// output, `after` ms after it began: held until the page claims it for
-/// that view, then scrolled.
-fn two_rows_up(terminals: &Terminals, ears: &mut Ears, after: u64) {
-    terminals.scroll(touch(0.0, Phase::Began, 1000));
-    terminals.scroll(touch(10.0, Phase::Changed, 1000 + after));
+/// A gesture over A's view begun at `from` ms that moves `points` toward
+/// older output with `mods` held, `after` ms after it began: held until the
+/// page claims it for that view, then scrolled.
+fn up(terminals: &Terminals, ears: &mut Ears, points: f64, mods: Mods, from: u64, after: u64) {
+    terminals.scroll(touch(0.0, Phase::Began, from));
+    terminals.scroll(ScrollInput {
+        mods,
+        ..touch(points, Phase::Changed, from + after)
+    });
     ears.silent(A);
     terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
+}
+
+/// A gesture over A's view that moves 10 points — two rows — toward older
+/// output, `after` ms after it began at 1 s.
+fn two_rows_up(terminals: &Terminals, ears: &mut Ears, after: u64) {
+    up(terminals, ears, 10.0, Mods::default(), 1000, after);
 }
 
 fn wrote(bytes: &[u8]) -> Said {
@@ -604,6 +613,36 @@ fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() 
         wrote(b"\x1b[<64;1;1M"),
         "one report, at the pointer's cell"
     );
+    ears.silent(A);
+}
+
+#[test]
+fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    two_rows_up(&terminals, &mut ears, 300);
+    assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
+    terminals.scroll(touch(0.0, Phase::Ended, 1310));
+    ears.silent(A);
+    // A flick fast enough to glide (100 points a second), with Shift held:
+    // the screen reads none of it, so nothing scrolls and nothing glides.
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    up(&terminals, &mut ears, 10.0, shift, 2000, 100);
+    terminals.scroll(touch(0.0, Phase::Ended, 2110));
+    ears.silent(A);
+    // The program asks for the wheel; its output moves no pinned view.
+    terminals.output(A, bytes("\x1b[?1000h\x1b[?1006h"));
+    assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
+    // The same flick goes to the program alone.
+    up(&terminals, &mut ears, 10.0, Mods::default(), 3000, 100);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<64;1;1M"));
+    terminals.scroll(touch(0.0, Phase::Ended, 3110));
     ears.silent(A);
 }
 

@@ -21,6 +21,17 @@ pub struct Mods {
     pub meta: bool,
 }
 
+impl Mods {
+    /// Whether a wheel turn with these held is read at all: not with Shift,
+    /// as xterm reads no vertical scroll then (`Viewport.getLinesScrolled`
+    /// and `_getPixelsScrolled`, `browser/Viewport.ts:301-304, 349-352`) —
+    /// it neither reports, nor sends arrows, nor scrolls, nor carries a part
+    /// of a line to the next turn.
+    pub fn reads_wheel(self) -> bool {
+        !self.shift
+    }
+}
+
 /// One key pressed, with the modifiers held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyPress {

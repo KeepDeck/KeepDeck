@@ -19,13 +19,16 @@
 //!   ED3 or RIS wiped goes back to the bottom — unless the program printed
 //!   the row again, and then it stays on it.
 //! - **The wheel.** A turn is counted in whole lines, the rest carried per
-//!   view (xterm's `getLinesScrolled`), for the program's report or arrow
-//!   keys; whether it goes to the program or scrolls the view — by the
-//!   turn's points — is the terminal's screen's to say.
-//! - **The glide.** After a gesture a pinned view glides on: its segment
-//!   rides in the view's Frame, which whoever draws cuts on every display
-//!   refresh; the machine hears only its start, its halt and its stop, and
-//!   then adds the distance it went to the view's place.
+//!   view (xterm's `getLinesScrolled`) — a turn the screen does not read
+//!   carries nothing — for the program's report or arrow keys; whether it
+//!   goes to the program or scrolls the view — by the turn's points — is
+//!   the terminal's screen's to say.
+//! - **The glide.** After a gesture a pinned view whose last turn the
+//!   screen scrolled glides on — one whose turn went to the program does
+//!   not: its segment rides in the view's Frame, which whoever draws cuts
+//!   on every display refresh; the machine hears only its start, its halt
+//!   and its stop, and then adds the distance it went to the view's
+//!   place.
 //!
 //! Distances are points (the page's CSS px), and a view's place counts
 //! down: positive toward newer output. A scroll or a glide speed arrives
@@ -109,6 +112,9 @@ struct Row {
     owed: f64,
     /// The part of a line its wheel turns carry, with the turns' sign.
     partial: f64,
+    /// The screen said its last wheel turn scrolls it: a turn that went to
+    /// the program, or did nothing, leaves no glide to follow it.
+    scrolled: bool,
     glide: Option<Glide>,
 }
 
@@ -131,7 +137,8 @@ pub enum Event {
     /// The terminal's screen changed: what its views show is drawn anew.
     Changed,
     /// The gesture scrolls `view` by `by` points (positive toward older
-    /// output), the pointer at `point` with `mods` held, at `at`.
+    /// output), the pointer at `point` with `mods` held, at `at`: a turn
+    /// for the screen to place.
     Wheel {
         view: ViewId,
         by: f64,
@@ -143,7 +150,7 @@ pub enum Event {
     /// toward older output, at `at`.
     Scrolled { view: ViewId, by: f64, at: Duration },
     /// `view` glides on from `at` at `v` points a second, positive toward
-    /// older output.
+    /// older output — if the screen scrolled it with its last turn.
     Glided { view: ViewId, v: f64, at: Duration },
     /// `view`'s glide stops at `at`.
     Halted { view: ViewId, at: Duration },
@@ -272,6 +279,7 @@ impl Row {
             position: Position::Follow,
             owed: 0.0,
             partial: 0.0,
+            scrolled: false,
             glide: None,
         }
     }
@@ -317,10 +325,17 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             let Some(row_pt) = metrics.row_pt().filter(|_| state.shown(view)) else {
                 return stay();
             };
-            let (lines, partial) = scroll::lines(row.partial, by, row_pt);
+            // A turn the screen does not read carries no part of a line.
+            let (lines, partial) = if mods.reads_wheel() {
+                scroll::lines(row.partial, by, row_pt)
+            } else {
+                (0, row.partial)
+            };
             let mut next = state.clone();
             if let Some(row) = next.rows.get_mut(&view) {
                 row.partial = partial;
+                // Until the screen says this turn scrolls it.
+                row.scrolled = false;
             }
             let cell = cell_at(point, metrics, state.size);
             let event = MouseEvent {
@@ -347,13 +362,14 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::Scrolled { view, by, at } => state.changed(view, |row| {
             row.fold(at);
             row.owed -= by;
+            row.scrolled = true;
         }),
         Event::Glided { view, v, at } => {
-            let pinned = state
+            let glides = state
                 .rows
                 .get(&view)
-                .is_some_and(|row| matches!(row.position, Position::Pinned { .. }));
-            if !pinned {
+                .is_some_and(|row| row.scrolled && matches!(row.position, Position::Pinned { .. }));
+            if !glides {
                 // The wheel went to the program, or the view is at the
                 // bottom: nothing glides.
                 return stay();

@@ -132,13 +132,12 @@ pub fn offset_at(segment: &Segment, t: Duration) -> f64 {
     segment.o0 + tau() * (segment.v0 - decay(segment.v0, elapsed))
 }
 
-/// How far a scroll of `delta` goes with `mods` held: nothing with Shift
-/// (xterm reads no vertical scroll then), [`FAST_SCROLL_SENSITIVITY`] times
-/// farther with Option, else as given.
+/// How far a scroll of `delta` goes with `mods` held:
+/// [`FAST_SCROLL_SENSITIVITY`] times farther with Option, else as given.
+/// Whether a turn is read at all is the screen's to say
+/// ([`Mods::reads_wheel`]).
 pub fn amount(delta: f64, mods: Mods) -> f64 {
-    if mods.shift {
-        0.0
-    } else if mods.alt {
+    if mods.alt {
         delta * FAST_SCROLL_SENSITIVITY
     } else {
         delta

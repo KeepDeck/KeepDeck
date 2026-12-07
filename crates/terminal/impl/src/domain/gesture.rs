@@ -19,10 +19,11 @@
 //!   glide is ours, and any new gesture halts it.
 //!
 //! A scroll goes as far as [`scroll::amount`] says for the modifiers held,
-//! and its speed is measured on that amount. Deltas keep the scroll event's
-//! sign: positive toward older output. Time is the inputs' own, the
-//! system's uptime; the machine's two timers — the silence and the glide's
-//! end — are fired back to it as events.
+//! and its speed is measured on that amount; whether the view scrolls, and
+//! so glides, is the screen's to say, not the gesture's. Deltas keep the
+//! scroll event's sign: positive toward older output. Time is the inputs'
+//! own, the system's uptime; the machine's two timers — the silence and the
+//! glide's end — are fired back to it as events.
 
 #[cfg(test)]
 mod tests;

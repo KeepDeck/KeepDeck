@@ -361,7 +361,7 @@ fn a_zero_delta_ended_keeps_the_last_movements_speed() {
 }
 
 #[test]
-fn option_scrolls_and_glides_five_times_as_far_and_shift_not_at_all() {
+fn option_scrolls_and_glides_five_times_as_far() {
     let option = Mods {
         alt: true,
         ..Mods::default()
@@ -386,22 +386,6 @@ fn option_scrolls_and_glides_five_times_as_far_and_shift_not_at_all() {
             v: 625.0,
             at: ms(16)
         }]
-    );
-
-    let shift = Mods {
-        shift: true,
-        ..Mods::default()
-    };
-    let mut still = bound();
-    assert_eq!(
-        input(&mut still, with(touch(100.0, Phase::Changed, 8), shift)),
-        [],
-        "Shift scrolls nothing"
-    );
-    assert_eq!(
-        input(&mut still, touch(0.0, Phase::Ended, 16)),
-        [],
-        "nor glides"
     );
 }
 

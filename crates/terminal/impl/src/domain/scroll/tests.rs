@@ -145,7 +145,7 @@ fn the_closed_form_follows_claude_wrappers_8_ms_tick() {
 }
 
 #[test]
-fn shift_scrolls_nothing_and_option_five_times_as_far() {
+fn option_scrolls_five_times_as_far_and_shift_is_the_screen_s() {
     let shift = Mods {
         shift: true,
         ..Mods::default()
@@ -165,8 +165,8 @@ fn shift_scrolls_nothing_and_option_five_times_as_far() {
         ..Mods::default()
     };
     assert_eq!(amount(12.0, Mods::default()), 12.0);
-    assert_eq!(amount(12.0, shift), 0.0);
-    assert_eq!(amount(12.0, both), 0.0, "Shift reads no vertical scroll");
+    assert_eq!(amount(12.0, shift), 12.0, "the screen reads none of it");
+    assert_eq!(amount(12.0, both), 60.0);
     assert_eq!(amount(-12.0, option), -60.0);
     assert_eq!(amount(12.0, others), 12.0);
 }
