@@ -23,6 +23,11 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
+/// The screen changed, before any glide of a test's began.
+fn changed() -> Event {
+    Event::Changed { at: Duration::ZERO }
+}
+
 fn pinned(line: u64, into: f64) -> Position {
     Position::Pinned {
         top: RowId {
@@ -97,7 +102,7 @@ fn showing(views: &[ViewId]) -> Views {
 /// `V` shown, pinned at line 10.
 fn pinned_v() -> Views {
     let mut views = showing(&[V]);
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     seated(&mut views, &effects, pinned(10, 0.0));
     views
 }
@@ -150,13 +155,10 @@ fn a_new_view_follows_the_newest_output() {
 #[test]
 fn a_terminal_no_view_shows_draws_nothing() {
     let mut views = Views::new(SIZE);
-    assert!(on(&mut views, Event::Changed).is_empty(), "no view yet");
+    assert!(on(&mut views, changed()).is_empty(), "no view yet");
     let mut views = showing(&[V]);
     assert!(on(&mut views, Event::Laid(Vec::new())).is_empty());
-    assert!(
-        on(&mut views, Event::Changed).is_empty(),
-        "V hidden: no Frame"
-    );
+    assert!(on(&mut views, changed()).is_empty(), "V hidden: no Frame");
     assert!(on(
         &mut views,
         Event::Metrics(Metrics {
@@ -175,9 +177,9 @@ fn a_terminal_no_view_shows_draws_nothing() {
 #[test]
 fn every_shown_view_is_drawn_when_the_screen_changes_in_the_layout_s_order() {
     let mut views = showing(&[W, V]);
-    assert_eq!(drawn(&on(&mut views, Event::Changed)), [W, V]);
+    assert_eq!(drawn(&on(&mut views, changed())), [W, V]);
     on(&mut views, Event::Laid(vec![(V, SIZE)]));
-    assert_eq!(drawn(&on(&mut views, Event::Changed)), [V], "W hidden");
+    assert_eq!(drawn(&on(&mut views, changed())), [V], "W hidden");
 }
 
 #[test]
@@ -244,7 +246,7 @@ fn a_scroll_is_owed_down_and_drawn() {
     );
     assert_eq!(draw_of(&effects, V).by, -12.0);
     seated(&mut views, &effects, pinned(10, 0.0));
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     let draw = draw_of(&effects, V);
     assert_eq!((draw.position, draw.by), (pinned(10, 0.0), 0.0), "seated");
 }
@@ -273,7 +275,7 @@ fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand
         assert_eq!(drawn(&effects), [], "{event:?} draws nothing while held");
     }
     assert_eq!(on(&mut views, Event::Held(false)), [], "its show draws");
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     assert_eq!(drawn(&effects), [V, W], "every shown view, as it stands");
     assert_eq!(draw_of(&effects, V).position, Position::Follow);
     assert_eq!(draw_of(&effects, W).rows, TALL.rows);
@@ -284,7 +286,7 @@ fn the_screen_s_change_draws_while_an_update_is_held() {
     // What came before an update's opening, or what the limit cut it at.
     let mut views = pinned_v();
     on(&mut views, Event::Held(true));
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     assert_eq!(drawn(&effects), [V]);
     seated(&mut views, &effects, pinned(10, 0.0));
     let scrolled = Event::Scrolled {
@@ -298,7 +300,7 @@ fn the_screen_s_change_draws_while_an_update_is_held() {
 #[test]
 fn output_draws_a_pinned_view_where_it_stands() {
     let mut views = pinned_v();
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     let draw = draw_of(&effects, V);
     assert_eq!((draw.position, draw.by), (pinned(10, 0.0), 0.0));
 }
@@ -306,11 +308,11 @@ fn output_draws_a_pinned_view_where_it_stands() {
 #[test]
 fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
     let mut views = showing(&[V, W]);
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     seated(&mut views, &effects, pinned(10, 0.0));
     on(&mut views, Event::Laid(vec![(V, SIZE)]));
     assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
-    let effects = on(&mut views, Event::Changed);
+    let effects = on(&mut views, changed());
     assert_eq!(
         draw_of(&effects, V).position,
         pinned(10, 0.0),
@@ -553,7 +555,7 @@ fn a_view_seated_at_the_bottom_glides_no_more() {
         },
     );
     assert_eq!(work(&views), Owed::nothing());
-    assert_eq!(draw_of(&on(&mut views, Event::Changed), V).glide, None);
+    assert_eq!(draw_of(&on(&mut views, changed()), V).glide, None);
 }
 
 #[test]
@@ -653,7 +655,7 @@ fn a_wheel_over_a_hidden_view_or_with_no_metrics_turns_nothing() {
 fn a_new_page_life_forgets_the_views_and_releases_none() {
     let mut views = showing(&[V, W]);
     assert!(on(&mut views, Event::Forget).is_empty());
-    assert!(on(&mut views, Event::Changed).is_empty());
+    assert!(on(&mut views, changed()).is_empty());
     let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
     assert_eq!(draw_of(&effects, V).position, Position::Follow);
 }
@@ -664,7 +666,7 @@ fn a_freed_terminal_releases_every_view_shown_or_hidden() {
     on(&mut views, Event::Laid(vec![(W, SIZE)]));
     let effects = on(&mut views, Event::Free);
     assert_eq!(effects, [Effect::Release(V), Effect::Release(W)]);
-    assert!(on(&mut views, Event::Changed).is_empty());
+    assert!(on(&mut views, changed()).is_empty());
 }
 
 #[test]
@@ -826,6 +828,84 @@ fn eviction_keeps_the_line_read_until_it_goes_then_the_oldest_held() {
         Some((em.view().first().0, 0.0)),
         "the oldest line held"
     );
+}
+
+#[test]
+fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
+    const SMALL: Grid = Grid { cols: 4, rows: 2 };
+    let mut em = twenty(30);
+    let mut views = Views::new(SMALL);
+    on(&mut views, Event::Metrics(METRICS));
+    let effects = on(&mut views, Event::Laid(vec![(V, SMALL)]));
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 0.0,
+            at: ms(5),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    // Toward newer output, from line 10.
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: -400.0,
+            at: ms(10),
+        },
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let glide = Segment {
+        o0: 0.0,
+        v0: 400.0,
+        t0: ms(10),
+    };
+    // The screen's change at 110 ms, V's draw answered as seated on `em`.
+    let changed_on = |views: &mut Views, em: &VtEmulator| {
+        let effects = on(views, Event::Changed { at: ms(110) });
+        let draw = draw_of(&effects, V);
+        let position = seat_on(em, &draw);
+        on(
+            views,
+            Event::Seated {
+                view: V,
+                position,
+                used: draw.by,
+            },
+        );
+        (draw, position)
+    };
+
+    let (draw, shown) = changed_on(&mut views, &em);
+    assert_eq!(draw.by, offset_at(&glide, ms(110)), "the distance gone");
+    let again = draw.glide.expect("it glides on");
+    assert_eq!(again.t0, ms(110));
+    for at in [ms(300), ms(1000)] {
+        let along = draw.by + offset_at(&again, at);
+        assert!(
+            (along - offset_at(&glide, at)).abs() < 1e-9,
+            "the same glide at {at:?}"
+        );
+    }
+    assert!(again.stops_at().abs_diff(glide.stops_at()) < Duration::from_micros(1));
+    let Some((line, _)) = line_of(shown) else {
+        panic!("pinned: {shown:?}")
+    };
+    assert!(line > 12, "glided on to line {line}");
+
+    // Printed until the history evicts the line it began on, not the one
+    // it shows.
+    let mut next = 20;
+    while em.view().first() <= LineNo(10) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    assert!(em.view().first() < LineNo(line));
+    let (_, kept) = changed_on(&mut views, &em);
+    assert_eq!(kept, shown, "the line it shows");
 }
 
 #[test]

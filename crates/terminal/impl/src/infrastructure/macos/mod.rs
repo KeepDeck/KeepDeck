@@ -15,3 +15,8 @@ pub mod scroll_source;
 pub(crate) fn uptime(seconds: f64) -> Duration {
     Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO)
 }
+
+/// Now, on the system's uptime clock.
+pub(crate) fn now() -> Duration {
+    uptime(objc2_quartz_core::CACurrentMediaTime())
+}

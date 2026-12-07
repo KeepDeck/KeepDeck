@@ -33,7 +33,11 @@
 //!   not: its segment rides in the view's Frame, which whoever draws cuts
 //!   on every display refresh; the machine hears only its start, its halt
 //!   and its stop, and then adds the distance it went to the view's
-//!   place.
+//!   place. Each change of the screen also adds the distance gone by then
+//!   and starts the glide anew from there at the speed it has then — the
+//!   same glide, as its decay keeps no memory — so the view is seated
+//!   against the history where it stands, the line it shows, not where it
+//!   started gliding.
 //!
 //! Distances are points (the page's CSS px), and a view's place counts
 //! down: positive toward newer output. A scroll or a glide speed arrives
@@ -142,9 +146,10 @@ pub enum Event {
     Laid(Vec<(ViewId, Grid)>),
     /// The display's cell and scale.
     Metrics(Metrics),
-    /// The terminal's screen changed — shown whole, an update held open
-    /// included: what its views show is drawn anew.
-    Changed,
+    /// The terminal's screen changed at `at` — shown whole, an update held
+    /// open included: what its views show is drawn anew, a gliding one
+    /// from where its glide stands then.
+    Changed { at: Duration },
     /// The terminal holds an update open, or holds none any more — the
     /// [`Event::Changed`] that shows it comes next.
     Held(bool),
@@ -313,6 +318,22 @@ impl Row {
             self.owed += offset_at(&glide.segment, at) - glide.segment.o0;
         }
     }
+
+    /// The glide, if any, started anew at `at` (not before its start) from
+    /// where it stands then, at the speed it has then: the distance it went
+    /// is owed, and it goes on along the same curve to the same stop.
+    fn rebase(&mut self, at: Duration) {
+        if let Some(glide) = &mut self.glide {
+            let segment = glide.segment;
+            let at = at.max(segment.t0);
+            self.owed += offset_at(&segment, at) - segment.o0;
+            glide.segment = Segment {
+                o0: 0.0,
+                v0: scroll::decay(segment.v0, at - segment.t0),
+                t0: at,
+            };
+        }
+    }
 }
 
 /// What `event` does to a terminal's views, and the effects it asks for, in
@@ -329,8 +350,11 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             let shown = next.listed.clone();
             next.drawn(shown)
         }
-        Event::Changed => {
-            let next = state.clone();
+        Event::Changed { at } => {
+            let mut next = state.clone();
+            for row in next.rows.values_mut() {
+                row.rebase(at);
+            }
             let shown = next.listed.clone();
             next.drawn_now(shown)
         }

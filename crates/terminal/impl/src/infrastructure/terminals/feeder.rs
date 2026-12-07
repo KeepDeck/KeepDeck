@@ -442,14 +442,17 @@ impl Feeder {
         }
     }
 
-    /// The frame of output closed, the views told the screen changed, and
-    /// the history packed once they drew.
+    /// The frame of output closed, the views told the screen changed now,
+    /// and the history packed once they drew.
     fn show(&mut self, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
         };
         screen.close_frame();
-        queue.extend([Step::Views(views::Event::Changed), Step::Pack]);
+        let changed = views::Event::Changed {
+            at: crate::infrastructure::now(),
+        };
+        queue.extend([Step::Views(changed), Step::Pack]);
     }
 
     /// Every block of the history the emulator has to pack sent to the

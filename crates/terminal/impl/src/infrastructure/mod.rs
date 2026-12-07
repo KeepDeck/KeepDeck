@@ -14,8 +14,25 @@
 //! packs what a history hands out, and the display places what the epochs'
 //! machine of the domain ([`crate::domain::epochs`]) decides.
 
+use std::time::Duration;
+
 pub mod macos;
 pub mod packer;
 pub mod paint;
 pub(crate) mod render_loop;
 pub mod terminals;
+
+/// Now, on the clock the window's events are timed by: the system's uptime
+/// on macOS; elsewhere, until a platform brings its own events, the time
+/// since this was first read.
+pub(crate) fn now() -> Duration {
+    #[cfg(target_os = "macos")]
+    {
+        macos::now()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed()
+    }
+}
