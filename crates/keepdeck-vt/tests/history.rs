@@ -4,7 +4,7 @@
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{CursorShape, LineNo, MouseTracking, RowId, Toward, VtEmulator};
+use keepdeck_vt::{CursorShape, LineNo, MouseTracking, RowId, TermColor, Toward, VtEmulator};
 
 use crate::support::{
     cell, cursor, emulator, feed, held_lines, held_text, held_texts, screen, screen_text,
@@ -327,6 +327,96 @@ fn a_dialog_longer_than_the_limit_keeps_its_history() {
         first,
         "the line freed at the top is skipped"
     );
+}
+
+/// Twelve numbered lines for a 20 × 4 screen, line `at` in the foreground
+/// colour SGR `colour` sets.
+fn coloured(at: usize, colour: u8) -> Vec<String> {
+    (0..12)
+        .map(|i| match i == at {
+            true => format!("\x1b[{colour}mline {i}\x1b[0m"),
+            false => format!("line {i}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_reprint_that_only_recolours_a_line_gives_it_the_new_style() {
+    let mut em = emulator(20, 4, 1000);
+    feed(&mut em, &joined(&coloured(3, 31)));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    let line = RowId {
+        line: LineNo(before[3].0),
+        sub: 0,
+    };
+    let colour = |em: &VtEmulator, line: RowId| {
+        let index = em.view().index_of(line);
+        assert!(index < em.view().visible_start(), "the line is in history");
+        em.view().row(index).cells()[0].fg()
+    };
+    assert_eq!(colour(&em, line), TermColor::Indexed(1));
+    cycle(&mut em, &joined(&coloured(3, 34)));
+    assert_eq!(held_lines(&mut em), before, "every line keeps its number");
+    assert_eq!(
+        colour(&em, line),
+        TermColor::Indexed(4),
+        "the recoloured line takes its new style"
+    );
+    let above = RowId {
+        line: LineNo(before[2].0),
+        sub: 0,
+    };
+    assert_eq!(
+        colour(&em, above),
+        TermColor::Default,
+        "the others keep theirs"
+    );
+}
+
+#[test]
+fn a_reprint_where_a_line_no_longer_continues_the_one_before_says_so() {
+    // A line of 256 rows and one more: the history keeps its first 256 rows
+    // as one line, and its last row as the next, continuing it. The reprint
+    // ends the long line after 256 rows: the same text, a line of its own.
+    let x = "x".repeat(4 * 256);
+    let mut em = emulator(4, 3, 1000);
+    feed(
+        &mut em,
+        format!("P\r\n{x}tail\r\nQ\r\nR\r\nS\r\nT").as_bytes(),
+    );
+    em.close_frame();
+    let continues = |em: &mut VtEmulator| {
+        let mut lines = Vec::new();
+        em.scan(LineNo(0), Toward::Newer, |line, text| {
+            lines.push((line.0, text.text().len(), text.continues()));
+            ControlFlow::Continue(())
+        });
+        lines
+    };
+    let before = continues(&mut em);
+    assert_eq!(
+        before[..4],
+        [
+            (0, 1, false),
+            (1, 4 * 256, false),
+            (2, 4, true),
+            (3, 1, false)
+        ]
+    );
+    cycle(
+        &mut em,
+        format!("P\r\n{x}\r\ntail\r\nQ\r\nR\r\nS\r\nT").as_bytes(),
+    );
+    let mut after = before.clone();
+    after[2].2 = false;
+    assert_eq!(continues(&mut em), after, "the same numbers, line 2 apart");
+    let tail = em.view().index_of(RowId {
+        line: LineNo(2),
+        sub: 0,
+    });
+    assert_eq!(held_text(&em, tail), "tail");
+    assert!(!em.view().row(tail).wrapped(), "its row starts a line");
 }
 
 #[test]
