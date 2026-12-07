@@ -42,6 +42,50 @@ session's mode, whether the program waits — and not the feeder's inbox. A
 release lets an output waiting there go, its bytes dropped; a release
 answers whether a terminal was open.
 
+## Where its Frames are shown
+
+The display is a port of the domain too, `TerminalDisplay`: a new page
+life (`connect`), the page's layout of one epoch (`place`), a view's latest
+Frame (`show`), a view gone (`release`). Any thread may call it, and the
+calls take effect in the order they were made. On macOS `Display::port()`
+implements it: a Frame shown goes to the render thread at once and is
+drawn on the display's next tick if it differs from the one the view
+shows; the main thread is woken for a Frame only when it has work there —
+a view's first Frame, which its panes are made from, or a new background.
+A layout, a new page life and a view gone wait for the stage's next pass,
+in order, before Core Animation's commit.
+
+The `Surface` routes the terminals' Frames to the views, and knows no
+platform. The page's layout says which view shows which terminal at what
+size in cells (`ViewTerminal`); a terminal's Frame goes to each view the
+last layout shows it in, a view newly shown gets its terminal's latest
+Frame at once, and a released terminal's views go, hidden ones too.
+
+## The terminals in the app
+
+The app (`src-tauri/src/terminal_core`) builds the window's terminals at
+the page's first claim, in the page's theme, each screen keeping
+`HISTORY_ROWS` (10 000) rows of history, and links them to the rest:
+
+- **A Pane session's output** is read into its terminal: the app's
+  terminals are the PTY feature's screens. The terminal writes its program
+  through the PTY feature's door as the session's one writer, by an
+  ordered write — so nothing else writes between an answer and the input
+  around it.
+- **The page's doors**: `term_claim` — a page life's theme and the window's
+  one facts channel, answered with the epoch marker's format; `term_layout`
+  — each shown view's terminal takes its size; `term_input` — «paste and
+  send»; `pty_release` — the terminal and its history freed, answered
+  `Freed` or `Nothing`. A release is the only way a history goes: a
+  program's exit frees nothing.
+- **Facts for the page**: a title and a fall go out on the facts channel.
+  The other facts and the Frames have no reader in the app yet: the
+  window's display is not attached.
+
+What crosses to the page — the theme, the layout, the input, the marker's
+format, the facts, a release's answer — is typed for it by ts-rs, in
+`src/ipc/generated/terminal`, written by `cargo test`.
+
 ## What a feeder costs
 
 A terminal's feeder reads every piece of its program's output as it comes,
