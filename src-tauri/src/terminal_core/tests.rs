@@ -275,7 +275,7 @@ struct Seen {
     came: Condvar,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Heard {
     frame: Option<Arc<Frame>>,
     /// The last title heard, as its line's number.
@@ -306,18 +306,8 @@ impl Seen {
     }
 
     /// Waits, up to `within`, until the title of line `last` came and the
-    /// latest Frame's text is `tail`; what came by then — the Frame, the
-    /// last title, the first one out of order.
-    fn until(
-        &self,
-        last: usize,
-        tail: &str,
-        within: Duration,
-    ) -> (
-        Option<Arc<Frame>>,
-        Option<usize>,
-        Option<(String, Option<usize>)>,
-    ) {
+    /// latest Frame's text is `tail`; what came by then.
+    fn until(&self, last: usize, tail: &str, within: Duration) -> Heard {
         let deadline = Instant::now() + within;
         let mut heard = lock(&self.heard);
         loop {
@@ -325,7 +315,7 @@ impl Seen {
             let left = deadline.saturating_duration_since(Instant::now());
             let whole = heard.last == Some(last) && shown == tail;
             if whole || heard.wrong.is_some() || left.is_zero() {
-                return (heard.frame.clone(), heard.last, heard.wrong.clone());
+                return heard.clone();
             }
             heard = self
                 .came
@@ -432,7 +422,7 @@ async fn cat_flood(bytes: usize) -> Duration {
             code: Some(0)
         }
     );
-    let (frame, last, wrong) = seen.until(lines - 1, &tail, within);
+    let Heard { frame, last, wrong } = seen.until(lines - 1, &tail, within);
     let took = started.elapsed();
     assert_eq!(
         wrong, None,
