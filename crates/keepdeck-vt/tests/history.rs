@@ -1,10 +1,12 @@
 //! ED3 and RIS (`eraseInDisplay` 3, `fullReset`): the history is set aside
 //! and the line numbers stay unique; the frame's close matches a program's
-//! reprint to it, so the lines printed again keep their numbers.
+//! reprint to it, so the lines printed again keep their numbers. And the
+//! history as the screen reads it: a scan through the screen and the
+//! history, and the rows a view shows kept from packing.
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{CursorShape, LineNo, MouseTracking, RowId, TermColor, Toward, VtEmulator};
+use keepdeck_vt::{pack, CursorShape, LineNo, MouseTracking, RowId, TermColor, Toward, VtEmulator};
 
 use crate::support::{
     cell, cursor, emulator, feed, held_lines, held_text, held_texts, screen, screen_text,
@@ -460,4 +462,48 @@ fn clear_then_new_output_keeps_the_screen_numbers() {
             (4, "5".to_string())
         ]
     );
+}
+
+#[test]
+fn a_scan_toward_older_reads_the_screen_then_the_history() {
+    let lines: Vec<String> = (0..8).map(|i| format!("l{i}")).collect();
+    let mut em = screen(4, 3, 100, &joined(&lines));
+    let older = |em: &mut VtEmulator, from: u64| {
+        let mut seen = Vec::new();
+        em.scan(LineNo(from), Toward::Older, |line, text| {
+            seen.push((line.0, text.text().trim_end().to_string()));
+            ControlFlow::Continue(())
+        });
+        seen
+    };
+    let every: Vec<(u64, String)> = (0..8).rev().map(|i| (i, format!("l{i}"))).collect();
+    // From screen line `l6`, then from past the newest line.
+    assert_eq!(older(&mut em, 6), every[1..]);
+    assert_eq!(older(&mut em, u64::MAX), every);
+}
+
+#[test]
+fn show_keeps_the_history_block_it_shows_from_packing() {
+    // Three closed blocks of 256 one-row lines, then the open one, above a
+    // screen of three rows.
+    let lines: Vec<String> = (0..3 * 256 + 20).map(|i| format!("l{i}")).collect();
+    let mut em = screen(8, 3, 10_000, &joined(&lines));
+    let row = |em: &VtEmulator, index: usize| em.view().rows(index..index + 1).next().unwrap().id;
+    // The view shows the first block's last three rows.
+    em.show(row(&em, 253), 3);
+    let mut jobs = Vec::new();
+    while let Some(job) = em.take_pack_job() {
+        jobs.push(job);
+    }
+    assert_eq!(jobs.len(), 2, "every closed block but the shown one");
+    for job in &jobs {
+        em.install_packed(pack(job));
+    }
+    // The first block leaves; with the view back at the bottom no block is
+    // left to pack: the one held back was the first.
+    em.set_history_limit(3 * 256 + 20 - 3 - 256);
+    assert_eq!(em.view().first(), LineNo(256));
+    let bottom = row(&em, em.view().visible_start());
+    em.show(bottom, 3);
+    assert!(em.take_pack_job().is_none());
 }
