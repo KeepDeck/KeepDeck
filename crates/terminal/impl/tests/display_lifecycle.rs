@@ -52,7 +52,7 @@ mod checks {
     use std::time::{Duration, Instant};
 
     use block2::RcBlock;
-    use keepdeck_terminal::domain::display::{ScrollerStyle, TerminalDisplay};
+    use keepdeck_terminal::domain::display::{DisplayFact, ScrollerStyle, TerminalDisplay};
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
@@ -114,7 +114,10 @@ mod checks {
         // draws.
         let (window_sink, window_facts) = mpsc::channel();
         let display = Display::attach(mtm, &webview, TEXT, move |fact| match fact {
-            Fact::Scale(_) | Fact::CellMetrics(_) | Fact::Occlusion(_) | Fact::ScrollerStyle(_) => {
+            Fact::Display(DisplayFact::Scale(_))
+            | Fact::Display(DisplayFact::CellMetrics(_))
+            | Fact::Display(DisplayFact::Occlusion(_))
+            | Fact::Display(DisplayFact::ScrollerStyle(_)) => {
                 let _ = window_sink.send(fact);
             }
             fact => {
@@ -159,9 +162,10 @@ mod checks {
         );
         let last = a_hundred_and_fifty_shows_free_every_layer(&*port, &webview, &window);
         assert!(
-            facts
-                .try_iter()
-                .all(|(_, fact)| !matches!(fact, Fact::Gpu(_))),
+            facts.try_iter().all(|(_, fact)| !matches!(
+                fact,
+                Fact::Gpu(_) | Fact::Display(DisplayFact::DeviceLost)
+            )),
             "no GPU fault on the way"
         );
         dropping_the_display_takes_everything_away(display, &webview, last);
@@ -195,22 +199,25 @@ mod checks {
             matches!(
                 reported.get(..4),
                 Some([
-                    Fact::Scale(at),
-                    Fact::CellMetrics(measured),
-                    Fact::ScrollerStyle(preferred),
-                    Fact::Occlusion(true),
+                    Fact::Display(DisplayFact::Scale(at)),
+                    Fact::Display(DisplayFact::CellMetrics(measured)),
+                    Fact::Display(DisplayFact::ScrollerStyle(preferred)),
+                    Fact::Display(DisplayFact::Occlusion(true)),
                 ]) if *at == scale && *measured == cell && *preferred == style
             ),
             "{reported:?}"
         );
         pump_until("the window shows", Duration::from_secs(2), || {
             reported.extend(window_facts.try_iter());
-            matches!(reported.last(), Some(Fact::Occlusion(false)))
+            matches!(
+                reported.last(),
+                Some(Fact::Display(DisplayFact::Occlusion(false)))
+            )
         });
         assert!(
             reported[4..]
                 .iter()
-                .all(|fact| matches!(fact, Fact::Occlusion(_))),
+                .all(|fact| matches!(fact, Fact::Display(DisplayFact::Occlusion(_)))),
             "{reported:?}"
         );
         println!("the display reports what its window is at, and that it shows once it does: ok");
@@ -244,7 +251,7 @@ mod checks {
             !reported.is_empty()
         });
         assert!(
-            matches!(reported[..], [Fact::ScrollerStyle(read)] if read == style),
+            matches!(reported[..], [Fact::Display(DisplayFact::ScrollerStyle(read))] if read == style),
             "{reported:?}"
         );
         println!("the scroller style is read again when the system says it changed: ok");
@@ -268,7 +275,13 @@ mod checks {
         turn();
         let again: Vec<Fact> = window_facts
             .try_iter()
-            .filter(|fact| matches!(fact, Fact::Scale(_) | Fact::CellMetrics(_)))
+            .filter(|fact| {
+                matches!(
+                    fact,
+                    Fact::Display(DisplayFact::Scale(_))
+                        | Fact::Display(DisplayFact::CellMetrics(_))
+                )
+            })
             .collect();
         assert!(again.is_empty(), "the same scale again: {again:?}");
         println!("a new backing at the same scale reports nothing: ok");
@@ -300,7 +313,13 @@ mod checks {
             !reported.is_empty()
         });
         assert!(
-            matches!(reported[..], [(_, Fact::Sync(CommitSync::OnArrival))]),
+            matches!(
+                reported[..],
+                [(
+                    _,
+                    Fact::Display(DisplayFact::CommitSync(CommitSync::OnArrival))
+                )]
+            ),
             "{reported:?}"
         );
         let shown = visible(webview);
@@ -359,7 +378,8 @@ mod checks {
             pump(Duration::from_secs(1).saturating_sub(laid.elapsed()));
             reported.extend(facts.try_iter());
         }
-        let [(at, Fact::Sync(CommitSync::OnArrival))] = reported[..] else {
+        let [(at, Fact::Display(DisplayFact::CommitSync(CommitSync::OnArrival)))] = reported[..]
+        else {
             panic!("{reported:?}");
         };
         // The wait is 100 ms; a loop nothing woke would sleep the pump's
@@ -399,9 +419,12 @@ mod checks {
         );
         assert!(visible(webview).is_empty(), "hidden until its commit");
         pump_until("the wait ends", Duration::from_secs(1), || {
-            facts
-                .try_iter()
-                .any(|(_, fact)| matches!(fact, Fact::Sync(CommitSync::OnArrival)))
+            facts.try_iter().any(|(_, fact)| {
+                matches!(
+                    fact,
+                    Fact::Display(DisplayFact::CommitSync(CommitSync::OnArrival))
+                )
+            })
         });
         assert_eq!(visible(webview).len(), 1, "X shows");
         port.release(X);

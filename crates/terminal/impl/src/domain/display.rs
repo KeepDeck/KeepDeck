@@ -6,17 +6,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::epochs::CommitSync;
 use super::frame::Frame;
 use super::layout::{Layout, ViewId};
+use super::metrics::CellMetrics;
 
 /// A display of terminal views. Any thread may call it; the calls take effect
 /// in the order they were made.
 ///
 /// A display's refreshes, each a [`FrameTick`], drive the drawing of its
-/// views. What else comes back from it goes out as its implementation's own
-/// facts, each when it is first known and on each change: the cell of its
-/// face and its scale, whether its window is hidden, the system's
-/// [`ScrollerStyle`], a lost device, and how layouts are placed.
+/// views. What else comes back from it is a [`DisplayFact`]; a platform's
+/// display may tell more of its own beside them.
 pub trait TerminalDisplay: Send + Sync {
     /// A new page life: its layouts' epochs start anew, wherever its page
     /// starts them, and every view's Frame is forgotten — a Frame shown
@@ -42,6 +42,28 @@ pub trait TerminalDisplay: Send + Sync {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameTick {
     pub at: Duration,
+}
+
+/// What a display tells of itself, as codes: whichever platform it is on,
+/// the same ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DisplayFact {
+    /// The cell of its face at its scale, in physical px: when first known,
+    /// and after each [`DisplayFact::Scale`] while it can still draw.
+    CellMetrics(CellMetrics),
+    /// Its window's scale: when first known, and on each change.
+    Scale(f64),
+    /// Whether no part of its window shows on any screen: when first known,
+    /// and on each change. Nothing is drawn while it is hidden.
+    Occlusion(bool),
+    /// How the system shows scrollbars: when first known, and whenever the
+    /// user's setting changes.
+    ScrollerStyle(ScrollerStyle),
+    /// How the page's layouts are placed, on each change.
+    CommitSync(CommitSync),
+    /// The device it draws with was lost: it draws again once it has built
+    /// what draws anew, or no more.
+    DeviceLost,
 }
 
 /// How the system shows scrollbars, as the user set it: what a view's

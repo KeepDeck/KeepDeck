@@ -1,6 +1,7 @@
 //! The render thread: one per display. It runs the render loop on what it
 //! is sent and carries out what the loop asks — ticks started or stopped, the
-//! main thread woken after a rebuild, facts reported. It has no run loop, so
+//! main thread woken after a rebuild, facts reported (a lost device as the
+//! port's own code). It has no run loop, so
 //! each input is handled inside an autorelease pool and an explicit Core
 //! Animation transaction: without them its layers and drawables would never
 //! be let go.
@@ -20,7 +21,9 @@ use objc2_quartz_core::CATransaction;
 
 use super::display_link::{LinkSwitch, TickQueue};
 use super::{wake_main, Fact, Facts};
-use crate::infrastructure::render_loop::{Input, Output, RenderLoop};
+use crate::domain::display::DisplayFact;
+use crate::infrastructure::paint::GpuFault;
+use crate::infrastructure::render_loop::{GpuFact, Input, Output, RenderLoop};
 
 /// The render thread, started and waiting for what it runs; dropped before
 /// [`Started::run`], it ends.
@@ -80,7 +83,7 @@ impl Running {
                     match output {
                         Output::Ticks(on) => switch.want(on),
                         Output::NewPainter => wake_main(),
-                        Output::Fact(fact) => facts(Fact::Gpu(fact)),
+                        Output::Fact(fact) => facts(reported(fact)),
                     }
                 }
                 if stop {
@@ -90,6 +93,15 @@ impl Running {
         });
         switch.want(false);
         committed(|| drop(render));
+    }
+}
+
+/// What the loop tells of the GPU, as the display reports it: a lost device
+/// as the port's own code, the rest in wgpu's detail.
+fn reported(fact: GpuFact) -> Fact {
+    match fact {
+        GpuFact::Fault(GpuFault::Lost(_)) => Fact::Display(DisplayFact::DeviceLost),
+        fact => Fact::Gpu(fact),
     }
 }
 

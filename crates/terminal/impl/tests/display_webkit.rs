@@ -48,7 +48,7 @@ mod checks {
     use std::time::{Duration, Instant};
 
     use block2::RcBlock;
-    use keepdeck_terminal::domain::display::TerminalDisplay;
+    use keepdeck_terminal::domain::display::{DisplayFact, TerminalDisplay};
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
@@ -421,7 +421,9 @@ post({ kind: 'connect' });
             seen.bare_under_page_before, seen.under_page_before
         );
         assert!(
-            !reported.iter().any(|fact| matches!(fact, Fact::Gpu(_))),
+            !reported
+                .iter()
+                .any(|fact| matches!(fact, Fact::Gpu(_) | Fact::Display(DisplayFact::DeviceLost))),
             "{reported:?}"
         );
         println!("a new page starts a new page life: ok");
@@ -661,7 +663,7 @@ post({ kind: 'connect' });
         reported
             .iter()
             .filter_map(|fact| match fact {
-                Fact::Sync(sync) => Some(*sync),
+                Fact::Display(DisplayFact::CommitSync(sync)) => Some(*sync),
                 _ => None,
             })
             .collect()

@@ -11,7 +11,8 @@
 //! The glue builds a [`Display`] per window on the main thread from the
 //! webview it gets from Tauri, and shows terminals there through its port
 //! ([`Display::port`]), the one way in, which any thread may call. Everything
-//! it reports is a code ([`Fact`]).
+//! it reports is a code ([`Fact`]): the port's own ([`DisplayFact`]), and
+//! what only this display has to tell.
 
 mod display_link;
 mod host;
@@ -43,12 +44,11 @@ use self::observer::{Deadline, Observer};
 use self::port::{Call, Mail, Mailbox, Port};
 use self::render::Running;
 use self::supervisor::Supervisor;
-use crate::domain::display::{ScrollerStyle, TerminalDisplay};
-use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
+use crate::domain::display::{DisplayFact, TerminalDisplay};
+use crate::domain::epochs::{self, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Shown, Slot, ViewId};
 use crate::domain::marker::MARKER;
-use crate::domain::metrics::CellMetrics;
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{Acquired, PaintError, Painter, TextSize};
@@ -63,19 +63,13 @@ pub enum Fact {
     /// Whether the page lets the terminals show through: once, at attach,
     /// before anything else.
     Transparency(Transparency),
-    /// How layouts are placed, on each change.
-    Sync(CommitSync),
-    /// The window's backing scale: at attach, and on each change.
-    Scale(f64),
-    /// A pane's cell at the window's scale, in physical pixels: at attach,
-    /// and after each [`Fact::Scale`] — none once no painter is left.
-    CellMetrics(CellMetrics),
-    /// Whether no part of the window shows on any screen: at attach, and
-    /// on each change. Nothing is drawn while it is hidden.
-    Occlusion(bool),
-    /// How the system shows scrollbars: at attach, and whenever the system
-    /// says the user's setting changed.
-    ScrollerStyle(ScrollerStyle),
+    /// What the port says of every display: what the window is at — the
+    /// cell measured at its backing scale (none once no painter is left),
+    /// whether it shows, the scroller style — from attach on, how layouts
+    /// are placed, and a lost device.
+    Display(DisplayFact),
+    /// What the GPU did, in wgpu's detail; a lost device is told as
+    /// [`DisplayFact::DeviceLost`].
     Gpu(GpuFact),
     /// The render thread panicked: final for this display, whose panes keep
     /// the last frame they showed.
@@ -444,13 +438,13 @@ impl Stage {
     /// The window's scale, and a pane's cell measured at it while there is
     /// a painter.
     fn report_scale(&self) {
-        (self.facts)(Fact::Scale(self.scale));
+        (self.facts)(Fact::Display(DisplayFact::Scale(self.scale)));
         let cell = lock(&self.shared.painting)
             .painter
             .as_ref()
             .map(|painter| painter.cell_metrics(self.text, self.scale as f32));
         if let Some(cell) = cell {
-            (self.facts)(Fact::CellMetrics(cell));
+            (self.facts)(Fact::Display(DisplayFact::CellMetrics(cell)));
         }
     }
 
@@ -485,7 +479,7 @@ impl Stage {
         match effect {
             Effect::HideAll => self.release_all(),
             Effect::Place(layout, placement) => self.place(&layout, placement),
-            Effect::Report(sync) => (self.facts)(Fact::Sync(sync)),
+            Effect::Report(sync) => (self.facts)(Fact::Display(DisplayFact::CommitSync(sync))),
         }
     }
 

@@ -25,7 +25,7 @@ use objc2_foundation::{
 };
 
 use super::{Fact, Facts, Stage};
-use crate::domain::display::ScrollerStyle;
+use crate::domain::display::{DisplayFact, ScrollerStyle};
 use crate::infrastructure::render_loop::Input;
 
 /// The notification observers; dropping it removes them.
@@ -50,7 +50,7 @@ fn occluded(window: &NSWindow) -> bool {
 fn follow_occlusion(window: &NSWindow, input: &Sender<Input>, facts: &Facts) {
     let occluded = occluded(window);
     let _ = input.send(Input::Occluded(occluded));
-    facts(Fact::Occlusion(occluded));
+    facts(Fact::Display(DisplayFact::Occlusion(occluded)));
 }
 
 /// AppKit's scroller style, as the domain says it.
@@ -65,7 +65,9 @@ fn scroller_style(style: NSScrollerStyle) -> ScrollerStyle {
 /// How the system shows scrollbars now, reported.
 fn report_scroller_style(mtm: MainThreadMarker, facts: &Facts) {
     let style = NSScroller::preferredScrollerStyle(mtm);
-    facts(Fact::ScrollerStyle(scroller_style(style)));
+    facts(Fact::Display(DisplayFact::ScrollerStyle(scroller_style(
+        style,
+    ))));
 }
 
 impl Supervisor {

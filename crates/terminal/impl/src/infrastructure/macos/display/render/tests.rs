@@ -23,6 +23,19 @@ fn a_render_thread_that_panics_says_it_stopped() {
 }
 
 #[test]
+fn a_lost_device_is_told_as_the_port_s_own_code() {
+    use crate::infrastructure::paint::LostReason;
+    assert!(matches!(
+        reported(GpuFact::Fault(GpuFault::Lost(LostReason::Unknown))),
+        Fact::Display(DisplayFact::DeviceLost)
+    ));
+    assert!(matches!(
+        reported(GpuFact::Rebuilt),
+        Fact::Gpu(GpuFact::Rebuilt)
+    ));
+}
+
+#[test]
 fn a_render_thread_that_ends_says_nothing() {
     let (facts, kept) = kept();
     reporting_a_panic(&facts, || {});
