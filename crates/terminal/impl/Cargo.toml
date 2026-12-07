@@ -52,8 +52,9 @@ serde_json = "1"
 
 # The format a pane's layer is configured with, and the process's physical
 # footprint, for the surface's and the display's life-cycle tests (which use
-# the display's own objc2 dependencies too). libc as src-tauri declares it; a
-# real WKWebView, at the line already in the lock through wry, for the epochs.
+# the display's own objc2 dependencies too), and the process's CPU time for
+# the feeder's bench. libc as src-tauri declares it; a real WKWebView, at the
+# line already in the lock through wry, for the epochs.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLPixelFormat"] }
 libc = "0.2"
@@ -67,4 +68,10 @@ harness = false
 
 [[test]]
 name = "display_webkit"
+harness = false
+
+# What a terminal's feeder costs a heavy pane and a flood, against a bare
+# emulator (`cargo bench -p keepdeck-terminal --bench feeder`), run by hand.
+[[bench]]
+name = "feeder"
 harness = false
