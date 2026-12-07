@@ -39,6 +39,14 @@ export function isCopyChord(e: CopyKeyEvent): boolean {
 /**
  * Shape an xterm selection for the clipboard: strip per-line trailing whitespace
  * (cell padding xterm can include) without touching newlines or inner spacing.
+ *
+ * Legacy: a copy's text is the terminal domain's rule
+ * (crates/terminal/impl `domain::clipboard::Text`: each line's trailing
+ * spaces and tabs trimmed, wrapped lines joined), and the core copies
+ * straight to the clipboard (`term_copy`). This copy lives only while xterm
+ * draws the page's panes and its selection is copied here; once the panes
+ * are the core's, the selection's copy is the core's too and this goes.
+ * Nothing new is built on it.
  */
 export function normalizeSelection(text: string): string {
   return text.replace(/[ \t]+$/gm, "");
@@ -52,6 +60,12 @@ export function normalizeSelection(text: string): string {
  * has one system clipboard. Returns null for query requests (`?`) — answering
  * one would let any program running in a pane read the user's clipboard — and
  * for empty or undecodable payloads.
+ *
+ * Legacy: OSC 52's rules are the terminal domain's (crates/terminal/impl
+ * `domain::clipboard::osc52`: a read refused, a text that is not UTF-8 or is
+ * empty written nowhere), on the request keepdeck-vt parses, and the core
+ * writes the clipboard port itself. This copy lives only while xterm draws
+ * the page's panes, and goes with it. Nothing new is built on it.
  */
 export function osc52Text(data: string): string | null {
   const sep = data.indexOf(";");
