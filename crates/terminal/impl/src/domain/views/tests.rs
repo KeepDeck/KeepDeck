@@ -629,6 +629,15 @@ fn a_scroll_up_pins_and_one_down_to_the_bottom_follows_again() {
 }
 
 #[test]
+fn a_view_less_than_half_a_point_short_of_the_bottom_follows() {
+    let em = twenty(100);
+    // The bottom window's top is row 19: line 19, 0 points into it.
+    let short = |points: f64| seat_on(&em, &draw(pinned(18, ROW_PT - points), 0.0));
+    assert_eq!(short(0.3), Position::Follow);
+    assert_eq!(line_of(short(1.0)), Some((18, ROW_PT - 1.0)));
+}
+
+#[test]
 fn a_view_is_clamped_at_the_first_row_held() {
     let em = twenty(100);
     let top = seat_on(&em, &draw(pinned(3, 2.0), -1000.0));

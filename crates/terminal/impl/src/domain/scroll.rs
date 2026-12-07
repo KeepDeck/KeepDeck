@@ -49,6 +49,12 @@ pub const MOMENTUM_MAX_VELOCITY: f64 = 2000.0;
 /// ended.
 pub const GESTURE_END_TIMEOUT: Duration = Duration::from_millis(50);
 
+/// How near the bottom, in points, a view stands and still counts as at
+/// the bottom, following the output: a place built from scroll deltas and
+/// glides rarely lands on it exactly (ClaudeWrapper's
+/// `SCROLL_BOTTOM_EPSILON`).
+pub const SCROLL_BOTTOM_EPSILON: f64 = 0.5;
+
 /// How many times farther a turn goes with Option held (xterm's
 /// `fastScrollSensitivity` under its `fastScrollModifier`, `alt`).
 pub const FAST_SCROLL_SENSITIVITY: f64 = 5.0;

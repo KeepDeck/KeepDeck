@@ -51,7 +51,7 @@ use super::gesture::CssPoint;
 use super::keys::Writer;
 use super::layout::ViewId;
 use super::metrics::CellMetrics;
-use super::scroll::{self, offset_at, stops_after, Segment};
+use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::terminal::Grid;
 
 /// The cell of the display the views are shown on, and its scale: what
@@ -498,8 +498,8 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
 /// shows. A pinned view whose row is no longer held lost it to a wipe — and
 /// starts there too — or to eviction — and starts at the oldest row held,
 /// at its top. Then it moves by what it owes, row by row, no higher than
-/// the first row held; at or past the top of the newest rows, it follows
-/// them. A resize keeps its row: a row of a line that has fewer rows now is
+/// the first row held; at or past the top of the newest rows — or less
+/// than [`SCROLL_BOTTOM_EPSILON`] short of it — it follows them. A resize keeps its row: a row of a line that has fewer rows now is
 /// that line's last. Only a pinned view glides.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let held = screen.held();
@@ -529,7 +529,13 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
         Some(row_pt) if draw.by.is_finite() => moved(from.0, from.1, draw.by, row_pt),
         _ => from,
     };
-    let position = (index < bottom)
+    let at_bottom = match row_pt {
+        Some(row_pt) => {
+            index as f64 * row_pt + into >= bottom as f64 * row_pt - SCROLL_BOTTOM_EPSILON
+        }
+        None => index >= bottom,
+    };
+    let position = (!at_bottom)
         .then(|| row_id(screen, index))
         .flatten()
         .map_or(Position::Follow, |top| Position::Pinned {
