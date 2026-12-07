@@ -298,8 +298,13 @@ fn compose<R: tauri::Runtime>(
             app.manage(gate);
             app.manage(tasks);
             // The terminal core writes a Pane session's PTY through the
-            // sessions machine's doors.
-            app.manage(terminal_core::TerminalCore::new(sessions.clone()));
+            // sessions machine's doors, and the clipboard through its
+            // plugin.
+            let clipboard = terminal_core::PluginClipboard::start(app.handle().clone())?;
+            app.manage(terminal_core::TerminalCore::new(
+                sessions.clone(),
+                std::sync::Arc::new(clipboard),
+            ));
             app.manage(sessions);
             app.manage(roles);
             // The CLI bridge: agents report their session ids through this
@@ -629,7 +634,7 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
-        // `app.manage(terminal_core::TerminalCore::new(sessions.clone()));`
+        // `app.manage(terminal_core::TerminalCore::new(sessions.clone(), …));`
         "TerminalCore",
         // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",

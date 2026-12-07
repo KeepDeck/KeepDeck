@@ -8,7 +8,8 @@
 //! screen answers its program's queries whether or not any view shows it:
 //! the answers and the input go to the terminal's [`PtyWriter`] in the
 //! order they arose, and the size its program is to hear goes there too.
-//! A panic on a feeder's thread takes down that terminal's screen alone
+//! What its program writes for the clipboard goes to the [`Clipboard`]
+//! port. A panic on a feeder's thread takes down that terminal's screen alone
 //! ([`Out::Fell`]).
 //!
 //! At most [`OUTPUT_IN_FLIGHT`] bytes of a terminal's output are handed to
@@ -20,7 +21,8 @@
 //! It decides nothing: what a piece of output, a size or a release means is
 //! the machine's; what input sends is the keys'; the history limit is the
 //! setting's; who hears a Frame, a fact or a fall is whoever gave the
-//! outlet, and how bytes reach the PTY is whoever gave the writer.
+//! outlet, how bytes reach the PTY is whoever gave the writer, and how a
+//! text reaches the clipboard is whoever gave the clipboard.
 
 mod feeder;
 mod ordered_write;
@@ -39,6 +41,7 @@ pub use self::ordered_write::OrderedWrite;
 use self::feeder::{Feeder, Inbound};
 use super::packer::Packer;
 use super::render_loop::lock;
+use crate::domain::clipboard::Clipboard;
 use crate::domain::frame::Frame;
 use crate::domain::keys::Input;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
@@ -54,8 +57,8 @@ pub enum Out {
     /// The Frame its live screen shows now.
     Frame(Arc<Frame>),
     /// What its program reported about itself — its title, its directory,
-    /// a prompt's mark, the clipboard — as read, in order; of the titles,
-    /// only a new one, the last of its piece ([`crate::domain::reports`]).
+    /// a prompt's mark — as read, in order; of the titles, only a new one,
+    /// the last of its piece ([`crate::domain::reports`]).
     Fact(keepdeck_vt::Fact),
     /// A panic took its screen down: no Frame and no fact comes any more,
     /// and the last Frame stays shown. Its program's output is read and
@@ -90,12 +93,14 @@ pub struct Terminals {
 }
 
 /// What every feeder is given alike: the theme its screen is shown in, the
-/// histories' packer, the outlet, and the flag the app's closing sets.
+/// histories' packer, the outlet, the clipboard, and the flag the app's
+/// closing sets.
 #[derive(Clone)]
 struct Common {
     theme: TerminalTheme,
     packer: Arc<Packer>,
     out: Outs,
+    clipboard: Arc<dyn Clipboard>,
     /// Set once the app closes; each feeder reads it before each message.
     closing: Arc<AtomicBool>,
 }
@@ -168,13 +173,15 @@ impl Credit {
 
 impl Terminals {
     /// No terminal yet; each screen opened in `theme`'s colours with
-    /// `history` rows of history. `out` is called on a feeder's thread, for
+    /// `history` rows of history, its program's texts for the clipboard
+    /// written to `clipboard`. `out` is called on a feeder's thread, for
     /// that terminal — a released one's too, until its feeder has read what
     /// came before the release and said [`Out::Freed`]: it must not block.
     /// Starts the history's packer; an error if its thread does not start.
     pub fn new(
         theme: TerminalTheme,
         history: usize,
+        clipboard: Arc<dyn Clipboard>,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
         Ok(Terminals {
@@ -187,6 +194,7 @@ impl Terminals {
                 theme,
                 packer: Arc::new(Packer::start()?),
                 out: Arc::new(out),
+                clipboard,
                 closing: Arc::new(AtomicBool::new(false)),
             },
         })

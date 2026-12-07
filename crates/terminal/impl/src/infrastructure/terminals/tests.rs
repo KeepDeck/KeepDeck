@@ -13,6 +13,7 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::Fact;
 
 use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
+use crate::domain::clipboard::Clipboard;
 use crate::domain::frame::{CellText, Frame};
 use crate::domain::keys::{Input, Writer};
 use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
@@ -96,6 +97,23 @@ impl PtyWriter for Pty {
     }
 }
 
+/// The clipboard the terminals write: every text, in order.
+#[derive(Default)]
+pub(super) struct Pasteboard(Mutex<Vec<String>>);
+
+impl Clipboard for Pasteboard {
+    fn write(&self, text: String) {
+        lock(&self.0).push(text);
+    }
+}
+
+impl Pasteboard {
+    /// The texts written so far.
+    fn texts(&self) -> Vec<String> {
+        lock(&self.0).clone()
+    }
+}
+
 /// Everything the terminals hand out and write, kept by session until a
 /// test asks.
 struct Ears {
@@ -103,6 +121,8 @@ struct Ears {
     kept: Vec<Heard>,
     /// What each PTY made here tells.
     tell: Sender<Heard>,
+    /// What went on the clipboard.
+    pasteboard: Arc<Pasteboard>,
 }
 
 impl Ears {
@@ -157,7 +177,9 @@ impl Ears {
 fn terminals_with(first: impl Fn(SessionId, &Out) + Send + Sync + 'static) -> (Terminals, Ears) {
     let (tell, heard) = mpsc::channel();
     let outlet = tell.clone();
-    let terminals = Terminals::new(theme(), 1000, move |session, out| {
+    let pasteboard = Arc::new(Pasteboard::default());
+    let clipboard = Arc::clone(&pasteboard);
+    let terminals = Terminals::new(theme(), 1000, clipboard, move |session, out| {
         first(session, &out);
         let _ = outlet.send(Heard {
             session,
@@ -172,6 +194,7 @@ fn terminals_with(first: impl Fn(SessionId, &Out) + Send + Sync + 'static) -> (T
             heard,
             kept: Vec::new(),
             tell,
+            pasteboard,
         },
     )
 }
@@ -547,6 +570,23 @@ fn what_the_program_reports_is_handed_out_as_read_and_a_title_only_when_new() {
     assert_eq!(text(&ears.frame(A).0), "x");
     terminals.output(A, bytes("\x1b]2;999\x07y"));
     assert_eq!(text(&ears.frame(A).0), "xy", "the same title: nothing");
+    ears.silent(A);
+}
+
+#[test]
+fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // "copied", a read, bytes not UTF-8 and no bytes, then "again" — in
+    // base64.
+    let requests = "\x1b]52;c;Y29waWVk\x07\x1b]52;c;?\x07\x1b]52;c;//4=\x07\x1b]52;c;\x07\x1b]52;c;YWdhaW4=\x07";
+    terminals.output(A, bytes(&format!("{requests}x")));
+    assert_eq!(text(&ears.frame(A).0), "x", "nothing else handed out");
+    assert_eq!(
+        ears.pasteboard.texts(),
+        ["copied", "again"],
+        "only the writes of some UTF-8, in order"
+    );
     ears.silent(A);
 }
 

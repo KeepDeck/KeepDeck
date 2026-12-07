@@ -24,11 +24,16 @@ Through that port the feeder carries out:
   are written at once — whether or not any view shows the terminal, and
   inside an open synchronized update too, which holds only the Frames.
 - **Facts.** What the program reported about itself — its title, its
-  directory, a prompt's marks, the clipboard — is handed out as
-  `Out::Fact`, in order, as read; but a title only when it is new, and of
-  the titles one piece of output sets only the last (`domain::reports`):
-  a program may name its terminal on every line, and only the name it
-  has now is worth telling.
+  directory, a prompt's marks — is handed out as `Out::Fact`, in order,
+  as read; but a title only when it is new, and of the titles one piece
+  of output sets only the last (`domain::reports`): a program may name
+  its terminal on every line, and only the name it has now is worth
+  telling.
+- **The clipboard.** What the program writes for the clipboard (OSC 52)
+  goes to the clipboard, a port of the domain (`Clipboard`), in its place
+  among the facts: texts land in order and the feeder never waits for
+  them. A program may write the clipboard, never read it, and a write of
+  no UTF-8 text writes nothing (`domain::clipboard`).
 - **Input.** «Paste and send» is one command of the domain,
   `Input::Paste { text, submit, by }`: the paste is one write — line breaks as
   CR, bracketed only when the program set `?2004` by the time the feeder
@@ -102,6 +107,9 @@ the page's first claim, in the page's theme, each screen keeping
   send»; `pty_release` — the terminal and its history freed, answered
   `Freed` or `Nothing`. A release is the only way a history goes: a
   program's exit frees nothing.
+- **The clipboard** is written through the app's clipboard plugin, by one
+  thread, in order; an app built without the plugin — the host harness —
+  writes nothing.
 - **Facts for the page**: a title and a fall go out on the facts channel.
   The other facts and the Frames have no reader in the app yet: the
   window's display is not attached.

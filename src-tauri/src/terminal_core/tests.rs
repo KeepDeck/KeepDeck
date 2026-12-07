@@ -14,7 +14,6 @@ use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::domain::keys::Writer;
 use keepdeck_terminal::domain::layout::{Epoch, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
-use keepdeck_vt::Clipboard;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Condvar;
 use std::time::{Duration, Instant};
@@ -37,6 +36,14 @@ fn theme() -> TerminalTheme {
         selection: gray(100),
         ansi: std::array::from_fn(|i| gray(10 * i as u8)),
     }
+}
+
+/// A clipboard that keeps nothing: a test of the core's that writes none,
+/// and the spawn door's, whose core no page claims.
+pub(crate) struct NoClipboard;
+
+impl Clipboard for NoClipboard {
+    fn write(&self, _: String) {}
 }
 
 /// A facts channel, and what it hears.
@@ -152,7 +159,7 @@ fn exit(page: &Receiver<SessionEvent>, within: Duration) -> SessionEvent {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_session_before_any_claim_is_not_started() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone());
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
     let (opened, _page) = open(&sessions, &core, 1, "/bin/sh", &["-c", "sleep 30"]).await;
     assert_eq!(opened, Err(NotStarted::NoScreen));
     assert!(
@@ -164,7 +171,7 @@ async fn a_pane_session_before_any_claim_is_not_started() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_programs_title_reaches_the_page_that_claimed_last() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone());
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
     let (first, first_heard) = sink();
     assert_eq!(
         core.claim(theme(), first).expect("the terminals start"),
@@ -193,7 +200,7 @@ fn a_title_and_a_fall_go_to_the_page_and_no_other_fact() {
     let out = outlet(Arc::new(Mutex::new(facts)));
     out(S, Out::Fact(Fact::Cwd("file:///tmp".into())));
     out(S, Out::Fact(Fact::IconName("icon".into())));
-    out(S, Out::Fact(Fact::Clipboard(Clipboard::Query)));
+    out(S, Out::Fact(Fact::Clipboard(keepdeck_vt::Clipboard::Query)));
     out(S, Out::Fact(Fact::Title("named".into())));
     out(S, Out::Fell);
     out(S, Out::Freed);
@@ -207,7 +214,7 @@ fn a_title_and_a_fall_go_to_the_page_and_no_other_fact() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_layouts_size_reaches_the_terminals_program() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone());
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
     let (facts, heard) = sink();
     core.claim(theme(), facts).expect("the terminals start");
     // Each answer numbered: a terminal hands out a title only when it is
@@ -254,7 +261,7 @@ async fn the_layouts_size_reaches_the_terminals_program() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone());
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
     assert_eq!(
         core.release(SessionId(1)),
         Released::Nothing,
@@ -358,12 +365,18 @@ fn seen_by(sessions: &SessionMachine, seen: &Arc<Seen>) -> TerminalCore {
     let facts = Arc::new(Mutex::new(facts));
     let told = outlet(Arc::clone(&facts));
     let frames = Arc::clone(seen);
-    let terminals = Terminals::new(theme(), HISTORY_ROWS, move |session, out| match out {
-        Out::Frame(frame) => frames.frame(frame),
-        other => told(session, other),
-    })
+    let clipboard = Arc::new(NoClipboard);
+    let terminals = Terminals::new(
+        theme(),
+        HISTORY_ROWS,
+        clipboard,
+        move |session, out| match out {
+            Out::Frame(frame) => frames.frame(frame),
+            other => told(session, other),
+        },
+    )
     .expect("the terminals start");
-    let core = TerminalCore::new(sessions.clone());
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
     *lock(&core.window) = Some(Window {
         terminals: Arc::new(terminals),
         facts,

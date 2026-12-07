@@ -6,8 +6,9 @@
 //! down this screen alone; each piece of output is out of flight once
 //! handled, read or not. It hands the emulator's facts to the machine as
 //! read and carries out what the machine asks, in order. After each piece
-//! of output it writes the screen's answers to the PTY and hands out what
-//! the program reported about itself; input is written by the screen's
+//! of output it writes the screen's answers to the PTY, hands out what
+//! the program reported about itself and puts what it wrote for the
+//! clipboard there; input is written by the screen's
 //! modes as it comes, in the inbox's order, so an answer and the input
 //! around it reach the program in the order they arose. It decides
 //! nothing.
@@ -24,9 +25,10 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Packed, Setup, VtEmulator};
 
 use super::{Common, Credit, Out, Outs};
+use crate::domain::clipboard::Clipboard;
 use crate::domain::frame::{self, Viewport};
 use crate::domain::keys::{self, Input};
-use crate::domain::reports;
+use crate::domain::reports::{self, Report};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::infrastructure::packer::Packer;
@@ -76,6 +78,7 @@ pub(super) struct Feeder {
     /// a closed inbox.
     inbox: Sender<Inbound>,
     out: Outs,
+    clipboard: Arc<dyn Clipboard>,
     /// Set once the app closes: read before each message, so the end
     /// overtakes a backlog.
     closing: Arc<AtomicBool>,
@@ -96,6 +99,7 @@ impl Feeder {
             theme,
             packer,
             out,
+            clipboard,
             closing,
         } = common;
         Feeder {
@@ -110,6 +114,7 @@ impl Feeder {
             packer,
             inbox,
             out,
+            clipboard,
             closing,
         }
     }
@@ -235,8 +240,9 @@ impl Feeder {
     /// The program's bytes, read piece by piece: the emulator stops right
     /// after a sequence that opens or closes a synchronized update. After
     /// each piece its answers go to the PTY at once — an open update holds
-    /// only the Frames — and what the program reported is handed out as
-    /// the domain's reports say (a title only when it changed); then
+    /// only the Frames — and what the program reported is handed out, or
+    /// put on the clipboard, as the domain's reports say (a title only
+    /// when it changed); then
     /// the piece goes to the machine with its length and the emulator's two
     /// facts as they are. A fallen screen drops the bytes, so the program
     /// never waits on it.
@@ -253,8 +259,11 @@ impl Feeder {
             if !answers.is_empty() {
                 self.pty.write(answers);
             }
-            for fact in reports::told(&mut self.title, screen.take_facts()) {
-                (self.out)(self.session, Out::Fact(fact));
+            for report in reports::told(&mut self.title, screen.take_facts()) {
+                match report {
+                    Report::Out(fact) => (self.out)(self.session, Out::Fact(fact)),
+                    Report::Clipboard(text) => self.clipboard.write(text),
+                }
             }
             let fed = Event::Fed {
                 read,

@@ -2,7 +2,8 @@
 //! output is read into, and its doors for the page — the claim of a page
 //! life, the layout's sizes, the input, the release. One for the app,
 //! managed; the spawn door hands it to the PTY feature as its `Screens`
-//! (`screens.rs`).
+//! (`screens.rs`), and the terminals write the clipboard through the
+//! clipboard plugin (`clipboard.rs`).
 //!
 //! It decides nothing. What a piece of output, a size, an input or a
 //! release means is the terminal feature's; which session the PTY feature
@@ -11,13 +12,17 @@
 //! written through the PTY feature's door, and what a terminal reports for
 //! the page goes out on the window's one facts channel.
 
+mod clipboard;
 mod screens;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+
+pub use clipboard::PluginClipboard;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_terminal::domain::clipboard::Clipboard;
 use keepdeck_terminal::domain::keys::Input;
 use keepdeck_terminal::domain::layout::{Layout, ViewTerminal};
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
@@ -72,6 +77,8 @@ type FactSink = Box<dyn Fn(TerminalFact) + Send + Sync>;
 pub struct TerminalCore {
     /// The PTY feature's doors, which a terminal writes its program through.
     sessions: SessionMachine,
+    /// The clipboard the window's terminals write.
+    clipboard: Arc<dyn Clipboard>,
     /// The window's terminals, once a page has claimed them.
     window: Arc<Mutex<Option<Window>>>,
 }
@@ -84,10 +91,11 @@ struct Window {
 
 impl TerminalCore {
     /// No window's terminals yet: a Pane session opened before the page's
-    /// claim is refused.
-    pub fn new(sessions: SessionMachine) -> TerminalCore {
+    /// claim is refused. Once built, they write `clipboard`.
+    pub fn new(sessions: SessionMachine, clipboard: Arc<dyn Clipboard>) -> TerminalCore {
         TerminalCore {
             sessions,
+            clipboard,
             window: Arc::default(),
         }
     }
@@ -102,8 +110,13 @@ impl TerminalCore {
             Some(window) => *lock(&window.facts) = facts,
             None => {
                 let facts = Arc::new(Mutex::new(facts));
-                let terminals = Terminals::new(theme, HISTORY_ROWS, outlet(Arc::clone(&facts)))
-                    .map_err(|_| Unclaimed::NoThread)?;
+                let terminals = Terminals::new(
+                    theme,
+                    HISTORY_ROWS,
+                    Arc::clone(&self.clipboard),
+                    outlet(Arc::clone(&facts)),
+                )
+                .map_err(|_| Unclaimed::NoThread)?;
                 *window = Some(Window {
                     terminals: Arc::new(terminals),
                     facts,
@@ -156,8 +169,9 @@ impl TerminalCore {
 /// What the window's terminals hand out, routed: a title and a fall go to
 /// the page. Frames reach no display until the window has one attached, and
 /// a released terminal's last word has no reader before the views have
-/// their owner; the clipboard is the Clipboard port's; the directory, a
-/// prompt's marks and the icon name have no reader yet.
+/// their owner; the clipboard is the Clipboard port's, and no request for it
+/// comes out; the directory, a prompt's marks and the icon name have no
+/// reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
     move |session, out| {
         let fact = match out {

@@ -12,7 +12,7 @@ use keepdeck_vt::{LineNo, RowId, Toward};
 use super::{Feeder, Inbound};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::infrastructure::packer::Packer;
-use crate::infrastructure::terminals::tests::{lines, theme, A, GRID, OPEN, WAIT};
+use crate::infrastructure::terminals::tests::{lines, theme, Pasteboard, A, GRID, OPEN, WAIT};
 use crate::infrastructure::terminals::{Common, Credit, Out};
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
@@ -41,6 +41,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Out>) {
             out: Arc::new(move |_, out| {
                 let _ = tell.send(out);
             }),
+            clipboard: Arc::new(Pasteboard::default()),
             closing: Arc::new(AtomicBool::new(false)),
         },
     );

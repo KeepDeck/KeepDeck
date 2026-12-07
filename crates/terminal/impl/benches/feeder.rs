@@ -33,10 +33,12 @@ mod measure {
     use std::hint::black_box;
     use std::mem::MaybeUninit;
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::Arc;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
+    use keepdeck_terminal::domain::clipboard::Clipboard;
     use keepdeck_terminal::domain::terminal::{setup, Grid, PtyWriter};
     use keepdeck_terminal::domain::theme::{Rgba, TerminalTheme};
     use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
@@ -199,7 +201,8 @@ mod measure {
         }
     }
 
-    /// The PTY each terminal writes to: it drops everything.
+    /// The PTY each terminal writes to, and the clipboard: they drop
+    /// everything.
     struct Discard;
 
     impl PtyWriter for Discard {
@@ -208,10 +211,14 @@ mod measure {
         fn resize(&self, _: Grid) {}
     }
 
+    impl Clipboard for Discard {
+        fn write(&self, _: String) {}
+    }
+
     /// The terminals, and a word for every Frame they hand out.
     fn terminals() -> (Terminals, Receiver<()>) {
         let (tell, frames) = mpsc::channel();
-        let terminals = Terminals::new(theme(), HISTORY, move |_, out| {
+        let terminals = Terminals::new(theme(), HISTORY, Arc::new(Discard), move |_, out| {
             if let Out::Frame(_) = out {
                 let _ = tell.send(());
             }
