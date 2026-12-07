@@ -39,3 +39,13 @@ pub trait TerminalDisplay: Send + Sync {
 pub struct FrameTick {
     pub at: Duration,
 }
+
+/// How the system shows scrollbars, as the user set it: what a view's
+/// scrollbar follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollerStyle {
+    /// Over the content, and only while it scrolls.
+    Overlay,
+    /// Beside the content, always.
+    Legacy,
+}

@@ -43,7 +43,7 @@ use self::observer::{Deadline, Observer};
 use self::port::{Call, Mail, Mailbox, Port};
 use self::render::Running;
 use self::supervisor::Supervisor;
-use crate::domain::display::TerminalDisplay;
+use crate::domain::display::{ScrollerStyle, TerminalDisplay};
 use crate::domain::epochs::{self, CommitSync, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Shown, Slot, ViewId};
@@ -71,6 +71,9 @@ pub enum Fact {
     /// Whether no part of the window shows on any screen: at attach, and
     /// on each change. Nothing is drawn while it is hidden.
     Occlusion(bool),
+    /// How the system shows scrollbars: at attach, and whenever the system
+    /// says the user's setting changed.
+    ScrollerStyle(ScrollerStyle),
     Gpu(GpuFact),
     /// The render thread panicked: final for this display, whose panes keep
     /// the last frame they showed.

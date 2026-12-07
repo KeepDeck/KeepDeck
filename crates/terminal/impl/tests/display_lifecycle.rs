@@ -52,7 +52,7 @@ mod checks {
     use std::time::{Duration, Instant};
 
     use block2::RcBlock;
-    use keepdeck_terminal::domain::display::TerminalDisplay;
+    use keepdeck_terminal::domain::display::{ScrollerStyle, TerminalDisplay};
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::metrics::CellMetrics;
@@ -62,7 +62,10 @@ mod checks {
     use keepdeck_terminal::infrastructure::paint::Painter;
     use objc2::rc::{Retained, Weak};
     use objc2::{MainThreadMarker, Message};
-    use objc2_app_kit::{NSView, NSWindow, NSWindowDidChangeBackingPropertiesNotification};
+    use objc2_app_kit::{
+        NSPreferredScrollerStyleDidChangeNotification, NSScroller, NSScrollerStyle, NSView,
+        NSWindow, NSWindowDidChangeBackingPropertiesNotification,
+    };
     use objc2_core_foundation::{
         kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
         CGPoint, CGRect, CGSize,
@@ -111,7 +114,7 @@ mod checks {
         // draws.
         let (window_sink, window_facts) = mpsc::channel();
         let display = Display::attach(mtm, &webview, TEXT, move |fact| match fact {
-            Fact::Scale(_) | Fact::CellMetrics(_) | Fact::Occlusion(_) => {
+            Fact::Scale(_) | Fact::CellMetrics(_) | Fact::Occlusion(_) | Fact::ScrollerStyle(_) => {
                 let _ = window_sink.send(fact);
             }
             fact => {
@@ -126,8 +129,10 @@ mod checks {
         the_display_reports_what_its_window_is_at_and_that_it_shows_once_it_does(
             &window_facts,
             &window,
+            mtm,
         );
         a_new_backing_at_the_same_scale_reports_nothing(&window_facts, &window);
+        the_scroller_style_is_read_again_when_the_system_says_it_changed(&window_facts, mtm);
         the_host_is_directly_below_the_webview(&webview);
         a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&*port, &webview, &facts);
         a_pane_appears_when_it_has_both_a_place_and_a_frame(&*port, &webview);
@@ -172,23 +177,29 @@ mod checks {
         println!("the page without the key stays opaque and nothing aborts: ok");
     }
 
-    /// At attach, the window's scale, the cell a pane measures at it, and
-    /// the window hidden — it shows only after the attach; then, once it
-    /// shows, that it does.
+    /// At attach, the window's scale, the cell a pane measures at it, the
+    /// system's scroller style, and the window hidden — it shows only after
+    /// the attach; then, once it shows, that it does.
     fn the_display_reports_what_its_window_is_at_and_that_it_shows_once_it_does(
         window_facts: &Receiver<Fact>,
         window: &NSWindow,
+        mtm: MainThreadMarker,
     ) {
         let scale = window.backingScaleFactor();
         let cell = Painter::new(sf_mono(), |_| {})
             .expect("a painter of SF Mono")
             .cell_metrics(TEXT, scale as f32);
+        let style = scroller_style(mtm);
         let mut reported: Vec<Fact> = window_facts.try_iter().collect();
         assert!(
             matches!(
-                reported.get(..3),
-                Some([Fact::Scale(at), Fact::CellMetrics(measured), Fact::Occlusion(true)])
-                    if *at == scale && *measured == cell
+                reported.get(..4),
+                Some([
+                    Fact::Scale(at),
+                    Fact::CellMetrics(measured),
+                    Fact::ScrollerStyle(preferred),
+                    Fact::Occlusion(true),
+                ]) if *at == scale && *measured == cell && *preferred == style
             ),
             "{reported:?}"
         );
@@ -197,12 +208,46 @@ mod checks {
             matches!(reported.last(), Some(Fact::Occlusion(false)))
         });
         assert!(
-            reported[3..]
+            reported[4..]
                 .iter()
                 .all(|fact| matches!(fact, Fact::Occlusion(_))),
             "{reported:?}"
         );
         println!("the display reports what its window is at, and that it shows once it does: ok");
+    }
+
+    /// The system's scroller style, as the display says it.
+    fn scroller_style(mtm: MainThreadMarker) -> ScrollerStyle {
+        match NSScroller::preferredScrollerStyle(mtm) {
+            NSScrollerStyle::Overlay => ScrollerStyle::Overlay,
+            _ => ScrollerStyle::Legacy,
+        }
+    }
+
+    /// The user's setting is not changed here: the system's word that it
+    /// changed is posted in this process only, and the display reads the
+    /// style again.
+    fn the_scroller_style_is_read_again_when_the_system_says_it_changed(
+        window_facts: &Receiver<Fact>,
+        mtm: MainThreadMarker,
+    ) {
+        let style = scroller_style(mtm);
+        // SAFETY: AppKit's constant, set before any code runs; posted with no
+        // object, as NSScroller posts it.
+        unsafe {
+            NSNotificationCenter::defaultCenter()
+                .postNotificationName_object(NSPreferredScrollerStyleDidChangeNotification, None);
+        }
+        let mut reported = Vec::new();
+        pump_until("the style read again", Duration::from_secs(1), || {
+            reported.extend(window_facts.try_iter());
+            !reported.is_empty()
+        });
+        assert!(
+            matches!(reported[..], [Fact::ScrollerStyle(read)] if read == style),
+            "{reported:?}"
+        );
+        println!("the scroller style is read again when the system says it changed: ok");
     }
 
     /// The window says its backing changed for a new colour space too: the

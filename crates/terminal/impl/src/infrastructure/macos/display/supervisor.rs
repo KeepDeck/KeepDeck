@@ -1,27 +1,31 @@
-//! What happens to the window and the machine, forwarded to whoever it
-//! concerns: occlusion and sleep to the render thread, a new backing scale to
-//! the stage, the window's occlusion reported too. Nothing is decided here:
-//! the render loop decides what to draw, the stage where panes go.
+//! What happens to the window, the machine and the user's settings,
+//! forwarded to whoever it concerns: occlusion and sleep to the render
+//! thread, a new backing scale to the stage; the window's occlusion and the
+//! system's scroller style reported. Nothing is decided here: the render
+//! loop decides what to draw, the stage where panes go.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::Message;
+use objc2::{MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSWindow, NSWindowDidChangeBackingPropertiesNotification,
-    NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
-    NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+    NSPreferredScrollerStyleDidChangeNotification, NSScroller, NSScrollerStyle, NSWindow,
+    NSWindowDidChangeBackingPropertiesNotification, NSWindowDidChangeOcclusionStateNotification,
+    NSWindowOcclusionState, NSWorkspace, NSWorkspaceDidWakeNotification,
+    NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSOperationQueue,
 };
 
 use super::{Fact, Facts, Stage};
+use crate::domain::display::ScrollerStyle;
 use crate::infrastructure::render_loop::Input;
 
 /// The notification observers; dropping it removes them.
@@ -49,11 +53,27 @@ fn follow_occlusion(window: &NSWindow, input: &Sender<Input>, facts: &Facts) {
     facts(Fact::Occlusion(occluded));
 }
 
+/// AppKit's scroller style, as the domain says it.
+fn scroller_style(style: NSScrollerStyle) -> ScrollerStyle {
+    if style == NSScrollerStyle::Overlay {
+        ScrollerStyle::Overlay
+    } else {
+        ScrollerStyle::Legacy
+    }
+}
+
+/// How the system shows scrollbars now, reported.
+fn report_scroller_style(mtm: MainThreadMarker, facts: &Facts) {
+    let style = NSScroller::preferredScrollerStyle(mtm);
+    facts(Fact::ScrollerStyle(scroller_style(style)));
+}
+
 impl Supervisor {
-    /// Observe `window` and the machine for the stage `stage`, whose render
-    /// thread takes `input`, from the window's occlusion now on; what it
-    /// reports goes to `facts`. A new backing scale raises `rescaled`, which
-    /// the stage takes now, or at its next turn while it is busy.
+    /// Observe `window`, the machine and the user's scroller style for the
+    /// stage `stage`, whose render thread takes `input`, from the system's
+    /// scroller style and the window's occlusion now on; what it reports goes
+    /// to `facts`. A new backing scale raises `rescaled`, which the stage
+    /// takes now, or at its next turn while it is busy.
     pub fn start(
         window: &NSWindow,
         stage: Weak<RefCell<Stage>>,
@@ -64,15 +84,24 @@ impl Supervisor {
         let mut supervisor = Supervisor {
             observers: Vec::new(),
         };
+        report_scroller_style(window.mtm(), &facts);
         follow_occlusion(window, &input, &facts);
         let windows = NSNotificationCenter::defaultCenter();
+        let main = NSOperationQueue::mainQueue();
         // SAFETY: AppKit's constants, set before any code runs.
-        let (occlusion, backing) = unsafe {
+        let (occlusion, backing, scroller) = unsafe {
             (
                 NSWindowDidChangeOcclusionStateNotification,
                 NSWindowDidChangeBackingPropertiesNotification,
+                NSPreferredScrollerStyleDidChangeNotification,
             )
         };
+        let styling = Arc::clone(&facts);
+        supervisor.observe(&windows, scroller, None, Some(&main), move |_| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                report_scroller_style(mtm, &styling);
+            }
+        });
         let occluding = input.clone();
         supervisor.observe(
             &windows,
@@ -95,7 +124,6 @@ impl Supervisor {
         });
 
         let machine = NSWorkspace::sharedWorkspace().notificationCenter();
-        let main = NSOperationQueue::mainQueue();
         // SAFETY: AppKit's constants, set before any code runs.
         let (sleep, wake) = unsafe {
             (
@@ -153,3 +181,6 @@ impl Drop for Supervisor {
 fn window_of(notification: &NSNotification) -> Option<Retained<NSWindow>> {
     notification.object()?.downcast::<NSWindow>().ok()
 }
+
+#[cfg(test)]
+mod tests;
