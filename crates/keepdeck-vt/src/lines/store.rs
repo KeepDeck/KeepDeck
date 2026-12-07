@@ -725,3 +725,6 @@ impl StoredRows<'_> {
         Some((block.number(index), skip))
     }
 }
+
+#[cfg(test)]
+mod tests;
