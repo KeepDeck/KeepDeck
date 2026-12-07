@@ -53,7 +53,9 @@ use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point}
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{Acquired, PaintError, Painter, TextSize};
 pub use crate::infrastructure::render_loop::GpuFact;
-use crate::infrastructure::render_loop::{lock, Adopted, Input, Painting, RenderLoop, Shared};
+use crate::infrastructure::render_loop::{
+    lock, shown_at, Adopted, Input, Painting, RenderLoop, Shared,
+};
 
 /// What the display reports, as codes.
 #[derive(Debug)]
@@ -158,6 +160,9 @@ struct Stage {
     mailbox: Arc<Mailbox>,
     /// Held for its life: the display link stops when it goes.
     _display_link: DisplayLink,
+    /// The display link's refreshes: a pane's first frame is drawn for the
+    /// latest.
+    ticks: Arc<TickQueue>,
     /// The window's backing scale changed, and the stage has not read it.
     rescaled: Rc<Cell<bool>>,
 }
@@ -224,6 +229,7 @@ impl Display {
             facts: Arc::clone(&facts),
             mailbox,
             _display_link: link,
+            ticks: Arc::clone(&queue),
             rescaled: Rc::clone(&rescaled),
         }));
         let observer =
@@ -546,9 +552,11 @@ impl Stage {
 
     /// A pane for `slot` showing `frame`: its layers, hidden, on the slot's
     /// host, and — while there is a painter — its surface and its first
-    /// frame, drawn and presented here, before the commit that shows it; then
-    /// the render thread takes it over.
+    /// frame, drawn and presented here, before the commit that shows it, as
+    /// the frame shows at the latest refresh (a gliding one, its cut then);
+    /// then the render thread takes it over.
     fn prepare(&self, slot: Slot, frame: Arc<Frame>, scale: f64) -> PaneLayers {
+        let frame = shown_at(&frame, self.ticks.latest());
         let (host, fit) = match slot {
             Slot::Hole(_) => (&self.below, Fit::Grid),
             Slot::Ghost(_) => (&self.above, Fit::Scaled),

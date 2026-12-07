@@ -55,7 +55,11 @@ Frame (`show`), a view gone (`release`). Any thread may call it, and the
 calls take effect in the order they were made. On macOS `Display::port()`
 implements it: a Frame shown goes to the render thread at once and is
 drawn on the display's next tick if it differs from the one the view
-shows; the main thread is woken for a Frame only when it has work there —
+shows. A gliding Frame holds every row its glide passes over and is never
+drawn whole: each tick draws its cut at the tick's time — the time the
+refresh shows — and the ticks go on until the glide stops, so a glide
+costs the terminal one Frame, not one a refresh. The main thread is woken
+for a Frame only when it has work there —
 a view's first Frame, which its panes are made from, or a new background.
 A layout, a new page life and a view gone wait for the stage's next pass,
 in order, before Core Animation's commit.

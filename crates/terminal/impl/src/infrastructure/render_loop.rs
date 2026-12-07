@@ -1,6 +1,7 @@
 //! The render loop: on each tick of the display, it draws every shown pane
-//! whose view's latest Frame differs from the one it shows, and it sleeps
-//! when none does. A view shown in two slots — its hole and the ghost — has
+//! whose view's latest Frame differs from the one it shows — for a gliding
+//! Frame, its cut at the tick's time — and it sleeps when none does and no
+//! glide moves. A view shown in two slots — its hole and the ghost — has
 //! two panes, each drawn from the view's one Frame. It is the only taker of
 //! the drawables of the panes it was handed.
 //! It knows wgpu and Frames, no platform: whatever runs it gives it its
@@ -9,7 +10,8 @@
 //!
 //! Its rules are mechanism, decided between a tick and its present on the
 //! thread that runs it: what is dirty (a Frame unequal to the one shown, or
-//! none shown yet), when to sleep (after a tick that found nothing to draw),
+//! none shown yet), when to sleep (after a tick that found nothing to draw,
+//! once no glide moves),
 //! that nothing is drawn while the window is hidden or the machine asleep,
 //! and that a lost device means a new painter and every pane dropped.
 
@@ -19,7 +21,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::domain::display::FrameTick;
-use crate::domain::frame::Frame;
+use crate::domain::frame::{self, Frame};
 use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::paint::{
     Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
@@ -76,16 +78,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What the render loop is told, in order.
 pub(crate) enum Input {
     /// The display refreshes: what is drawn now shows at the tick's time.
-    Tick(
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "the time a gliding Frame is cut at, and no Frame glides yet"
-            )
-        )]
-        FrameTick,
-    ),
+    Tick(FrameTick),
     /// A view's entry in [`Shared::latest`] changed.
     Submitted,
     /// A shown pane, from now on drawn here.
@@ -161,6 +154,19 @@ pub(crate) struct RenderLoop {
     painterless: bool,
     /// What was last asked of the ticks.
     ticking: bool,
+    /// The latest tick's refresh: what is drawn now shows at its time.
+    refresh: FrameTick,
+}
+
+/// What `latest` shows at `tick`'s refresh: itself, or — when it glides —
+/// its cut at the refresh's time. A pane is only ever drawn what this
+/// gives.
+pub(crate) fn shown_at(latest: &Arc<Frame>, tick: FrameTick) -> Arc<Frame> {
+    if latest.glide.is_some() {
+        Arc::new(frame::glide_at(latest, tick.at))
+    } else {
+        Arc::clone(latest)
+    }
 }
 
 impl RenderLoop {
@@ -176,6 +182,7 @@ impl RenderLoop {
             asleep: false,
             painterless: false,
             ticking: false,
+            refresh: FrameTick::default(),
         }
     }
 
@@ -185,13 +192,18 @@ impl RenderLoop {
     /// that found nothing to draw — not after the tick that drew the last
     /// change: Frames that come once per refresh, in whatever phase against
     /// the ticks, are then drawn on every refresh instead of every other one
-    /// (a paused display link resumes only at its next refresh). They stop at
-    /// once when nothing may be drawn.
+    /// (a paused display link resumes only at its next refresh). While a
+    /// shown view's Frame glides and its glide still moves at the latest
+    /// tick's time, they go on whatever a tick found. They stop at once when
+    /// nothing may be drawn.
     pub(crate) fn handle(&mut self, input: Input) -> Vec<Output> {
         let mut outputs = Vec::new();
         let mut idle_tick = false;
         match input {
-            Input::Tick(_) => idle_tick = !self.tick(&mut outputs),
+            Input::Tick(refresh) => {
+                self.refresh = refresh;
+                idle_tick = !self.tick(&mut outputs);
+            }
             Input::Submitted | Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
             Input::Release(slot) => {
@@ -203,7 +215,8 @@ impl RenderLoop {
             Input::Fault(fault) => self.fault(fault, &mut outputs),
         }
         let dirty = self.panes.keys().any(|&slot| self.dirty(slot));
-        let wanted = self.drawing() && (dirty || (self.ticking && !idle_tick));
+        let gliding = self.panes.keys().any(|&slot| self.gliding(slot));
+        let wanted = self.drawing() && (dirty || gliding || (self.ticking && !idle_tick));
         if wanted != self.ticking {
             self.ticking = wanted;
             outputs.push(Output::Ticks(wanted));
@@ -217,22 +230,42 @@ impl RenderLoop {
         !self.occluded && !self.asleep && !self.painterless
     }
 
-    /// Whether the latest Frame of `slot`'s view is not what its pane shows
-    /// (none, after a draw that left glyphs out, a new scale, or before its
-    /// first draw). Frames are compared by value: a Frame equal to the one
-    /// shown is not drawn again, however it was made. The Frame the last draw
-    /// showed is the same one until another is submitted, and is known equal
-    /// without reading a cell.
+    /// The latest Frame of `view`, as it shows at the latest tick's time.
+    fn wanted(&self, view: ViewId) -> Option<Arc<Frame>> {
+        let latest = lock(&self.shared.latest).get(&view).cloned()?;
+        Some(shown_at(&latest, self.refresh))
+    }
+
+    /// Whether the latest Frame of `slot`'s view, as it shows at the latest
+    /// tick's time, is not what its pane shows (none, after a draw that left
+    /// glyphs out, a new scale, or before its first draw). Frames are
+    /// compared by value: a Frame equal to the one shown is not drawn
+    /// again, however it was made. The Frame the last draw showed is the
+    /// same one until another is submitted, and is known equal without
+    /// reading a cell.
     fn dirty(&self, slot: Slot) -> bool {
+        self.wanted(slot.view())
+            .is_some_and(|wanted| self.differs(slot, &wanted))
+    }
+
+    /// Whether `slot` has a pane that does not show `wanted`.
+    fn differs(&self, slot: Slot, wanted: &Arc<Frame>) -> bool {
         let Some(driven) = self.panes.get(&slot) else {
             return false;
         };
-        let latest = lock(&self.shared.latest).get(&slot.view()).cloned();
-        match (latest, driven.pane.shows()) {
-            (Some(latest), Some(shown)) => !Arc::ptr_eq(&latest, shown) && *latest != **shown,
-            (Some(_), None) => true,
-            (None, _) => false,
+        match driven.pane.shows() {
+            Some(shown) => !Arc::ptr_eq(wanted, shown) && **wanted != **shown,
+            None => true,
         }
+    }
+
+    /// Whether `slot`'s view's latest Frame glides, and its glide still
+    /// moves at the latest tick's time.
+    fn gliding(&self, slot: Slot) -> bool {
+        lock(&self.shared.latest)
+            .get(&slot.view())
+            .and_then(|latest| latest.glide)
+            .is_some_and(|glide| glide.moving(self.refresh.at))
     }
 
     fn adopt(&mut self, adopted: Box<Adopted>) {
@@ -255,17 +288,16 @@ impl RenderLoop {
         if !self.drawing() {
             return false;
         }
-        let slots: Vec<Slot> = self
+        let dirty: Vec<(Slot, Arc<Frame>)> = self
             .panes
             .keys()
-            .copied()
-            .filter(|&slot| self.dirty(slot))
+            .filter_map(|&slot| {
+                let wanted = self.wanted(slot.view())?;
+                self.differs(slot, &wanted).then_some((slot, wanted))
+            })
             .collect();
-        let found = !slots.is_empty();
-        for slot in slots {
-            let Some(frame) = lock(&self.shared.latest).get(&slot.view()).cloned() else {
-                continue;
-            };
+        let found = !dirty.is_empty();
+        for (slot, frame) in dirty {
             if let Err(error) = self.draw(slot, frame) {
                 self.panes.remove(&slot);
                 outputs.push(Output::Fact(GpuFact::Surface(slot, error)));

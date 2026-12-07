@@ -57,14 +57,20 @@ impl TickQueue {
         }
     }
 
+    /// The latest refresh: what is drawn now shows at its time, as near as
+    /// the display knows it.
+    pub fn latest(&self) -> FrameTick {
+        FrameTick {
+            at: Duration::from_nanos(self.latest.load(Ordering::SeqCst)),
+        }
+    }
+
     /// The render thread took the queued tick: the next one is queued, and
     /// the tick it draws is the latest refresh's.
     #[must_use = "the tick to draw is the latest refresh's, not the queued one"]
     pub fn taken(&self) -> FrameTick {
         self.queued.store(false, Ordering::SeqCst);
-        FrameTick {
-            at: Duration::from_nanos(self.latest.load(Ordering::SeqCst)),
-        }
+        self.latest()
     }
 }
 

@@ -37,8 +37,8 @@ pub trait TerminalDisplay: Send + Sync {
 /// One refresh of the display: `at` is when the frame drawn for it shows,
 /// on the clock the system's input events are stamped with — the time since
 /// the machine started, not counting sleep. What a view shows at a time is
-/// drawn for the refresh of that time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// drawn for the refresh of that time. None yet is the machine's start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameTick {
     pub at: Duration,
 }
