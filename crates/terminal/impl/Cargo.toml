@@ -7,9 +7,12 @@ description = "The terminal: what a pane shows, as a pure domain (the Frame and 
 [dependencies]
 # The VT screen the domain builds a Frame from.
 keepdeck-vt = { path = "../../keepdeck-vt" }
-# What the domain's machines are written against (the display runs its
-# epochs' machine itself, on the main thread, so it needs no runtime).
+# What the domain's machines are written against.
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The infrastructure only: the runtime's timers for the machines it runs
+# itself, off the runtime — the epochs' on the main thread, each terminal's
+# on its feeder's thread (`Timers`).
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 # The page's layout of the terminal views, read as the domain's own data.
 serde = { version = "1", features = ["derive"] }
 # The lifecycle's session id, which the terminals are kept by (the

@@ -11,7 +11,7 @@ const HALF: Duration = Duration::from_millis(500);
 
 /// Timers owing `u8` events; the machines run this way owe no effect.
 fn timers() -> Timers<u8> {
-    Timers::new()
+    Timers::default()
 }
 
 fn after(delay: Duration, event: u8) -> Owed<(), u8> {

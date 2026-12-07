@@ -248,6 +248,27 @@ async fn main() {
 }
 ```
 
+## A machine run off the runtime
+
+A machine whose effects must run on one thread — they touch what lives
+there — is stepped by that thread itself: `update`, the effects carried out
+in order, then `work` owed again. Its
+timers are kept by `Timers`, by the rule this task keeps its own work by: a
+timer owed again goes on and is not restarted, a new one counts from when it
+is first owed, one no longer owed is dropped, and one that fired does not
+fire again while it stays owed. It is plain bookkeeping on instants handed
+in — no task, no thread, no clock — and it takes only timers.
+
+```text
+Timers::default()               none owed
+timers.owe(work(&state), now)   after each step
+timers.next() -> Option<Instant>   when to wake
+timers.due(now) -> Option<Event>   one fired event at a time, soonest first;
+                                   work owed again after each
+```
+
+Its tests are beside it, in `src/timers/tests.rs`, on explicit instants.
+
 ## Rules
 
 Each rule has a test named after it, in `tests/rules.rs` — or in

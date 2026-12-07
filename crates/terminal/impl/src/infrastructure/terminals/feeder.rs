@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use keepdeck_fsm::Next;
+use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Packed, Setup, VtEmulator};
 
@@ -22,7 +23,6 @@ use crate::domain::frame::{self, Viewport};
 use crate::domain::terminal::{self, Effect, Event, Grid, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::infrastructure::packer::Packer;
-use crate::infrastructure::timers::Timers;
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
@@ -81,7 +81,7 @@ impl Feeder {
             session,
             screen: None,
             machine: Terminal::new(grid),
-            timers: Timers::new(),
+            timers: Timers::default(),
             theme,
             packer,
             inbox,

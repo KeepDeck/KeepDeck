@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use block2::RcBlock;
 use keepdeck_fsm::Owed;
+use keepdeck_fsm_runtime::Timers;
 use objc2::rc::autoreleasepool;
 use objc2_core_foundation::{
     kCFRunLoopCommonModes, CFAbsoluteTimeGetCurrent, CFRetained, CFRunLoop, CFRunLoopActivity,
@@ -19,7 +20,6 @@ use objc2_core_foundation::{
 
 use super::Stage;
 use crate::domain::epochs::{Effect, Event};
-use crate::infrastructure::timers::Timers;
 
 /// Just before Core Animation's commit, after everything else.
 const ORDER: isize = 1_999_000;
@@ -89,7 +89,7 @@ impl Deadline {
         CFRunLoop::main()?.add_timer(Some(&timer), common());
         Some(Deadline {
             timer,
-            timers: Timers::new(),
+            timers: Timers::default(),
         })
     }
 

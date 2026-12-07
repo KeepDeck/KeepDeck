@@ -4,6 +4,8 @@ use keepdeck_fsm::{Next, Owed, Work};
 use std::future::Future;
 
 pub mod request;
+mod timers;
+pub use timers::Timers;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -239,46 +241,61 @@ where
         }
     }
 
-    /// Keep what runs equal to what is owed. An effect no longer owed is left
-    /// to finish, and its result still comes back. A timer no longer owed is
-    /// stopped; a firing already on its way is dropped by its arming (see
-    /// `event_of`). New work starts in the order it is listed, and a timer counts
-    /// from here, not from when its task first runs.
+    /// Keep what runs equal to what is owed (`keep_owed`). An effect no longer
+    /// owed is left to finish, and its result still comes back. A timer no
+    /// longer owed is stopped; a firing already on its way is dropped by its
+    /// arming (see `event_of`). A timer counts from here, not from when its task
+    /// first runs.
     fn reconcile<X: Effects<F, E>>(&mut self, owed: Owed<F, E>, effects: &mut X, events: &Events<E>) {
-        let owed: Vec<_> = owed.into_iter().collect();
-        self.work.retain(|(work, live)| {
-            let kept = owed.contains(work);
-            if let (false, Live::Timer(_, timer)) = (kept, live) {
+        let armings = &mut self.armings;
+        let stop = |live: &Live| {
+            if let Live::Timer(_, timer) = live {
                 timer.abort();
             }
-            kept
-        });
-        for work in owed {
-            if self.work.iter().any(|(already, _)| *already == work) {
-                continue;
+        };
+        let start = |work: &Work<F, E>| match work {
+            Work::Run(effect) => {
+                effects.run(effect.clone(), events);
+                Live::Effect
             }
-            let live = match &work {
-                Work::Run(effect) => {
-                    effects.run(effect.clone(), events);
-                    Live::Effect
-                }
-                Work::After(delay, _) => {
-                    self.armings += 1;
-                    let (arming, machine) = (self.armings, events.0.clone());
-                    let due = tokio::time::sleep(*delay);
-                    Live::Timer(
-                        arming,
-                        tokio::spawn(async move {
-                            due.await;
-                            if let Some(machine) = machine.upgrade() {
-                                let _ = machine.send(Mail::Timer(arming));
-                            }
-                        }),
-                    )
-                }
-            };
-            self.work.push((work, live));
+            Work::After(delay, _) => {
+                *armings += 1;
+                let (arming, machine) = (*armings, events.0.clone());
+                let due = tokio::time::sleep(*delay);
+                Live::Timer(
+                    arming,
+                    tokio::spawn(async move {
+                        due.await;
+                        if let Some(machine) = machine.upgrade() {
+                            let _ = machine.send(Mail::Timer(arming));
+                        }
+                    }),
+                )
+            }
+        };
+        keep_owed(&mut self.work, owed.into_iter().collect(), stop, start);
+    }
+}
+
+/// The runtime's rule for owed work, for every runner — this task's, and
+/// [`Timers`] for a machine run off it: work still owed goes on untouched, so
+/// a timer is not restarted and one that fired does not fire again; work no
+/// longer owed leaves, what ran it handed to `stop`; new work is started by
+/// `start`, in the order it is owed.
+fn keep_owed<W: PartialEq, L>(running: &mut Vec<(W, L)>, owed: Vec<W>, mut stop: impl FnMut(&L), mut start: impl FnMut(&W) -> L) {
+    running.retain(|(work, live)| {
+        let kept = owed.contains(work);
+        if !kept {
+            stop(live);
         }
+        kept
+    });
+    for work in owed {
+        if running.iter().any(|(already, _)| *already == work) {
+            continue;
+        }
+        let live = start(&work);
+        running.push((work, live));
     }
 }
 
