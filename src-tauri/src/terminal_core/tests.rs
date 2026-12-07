@@ -10,6 +10,7 @@ use keepdeck_lifecycle::domain::machine::LaunchOwner;
 use keepdeck_pty_sessions::domain::mode::SessionMode;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
+use keepdeck_terminal::domain::display::TerminalDisplay;
 use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::domain::keys::Writer;
 use keepdeck_terminal::domain::layout::{Epoch, ViewId};
@@ -92,6 +93,17 @@ fn next_size(facts: &Receiver<TerminalFact>, session: SessionId) -> String {
     match title.split_once(' ') {
         Some((_, size)) => size.to_string(),
         None => panic!("not a numbered size: {title:?}"),
+    }
+}
+
+/// A layout of the first epoch that places no hole: the display's, which
+/// the core passes over.
+fn no_holes() -> Layout {
+    Layout {
+        epoch: Epoch(1),
+        shown: Vec::new(),
+        ghost: None,
+        blur: 0.0,
     }
 }
 
@@ -203,7 +215,6 @@ fn a_title_and_a_fall_go_to_the_page_and_no_other_fact() {
     out(S, Out::Fact(Fact::Clipboard(keepdeck_vt::Clipboard::Query)));
     out(S, Out::Fact(Fact::Title("named".into())));
     out(S, Out::Fell);
-    out(S, Out::Freed);
     let heard: Vec<TerminalFact> = heard.try_iter().collect();
     assert_eq!(
         heard,
@@ -225,14 +236,8 @@ async fn the_layouts_size_reaches_the_terminals_program() {
     core.input(id, enter());
     assert_eq!(next_size(&heard, id), "24 80", "the spec's size first");
 
-    let layout = Layout {
-        epoch: Epoch(1),
-        shown: Vec::new(),
-        ghost: None,
-        blur: 0.0,
-    };
     core.layout(
-        layout,
+        no_holes(),
         &[ViewTerminal {
             view: ViewId(1),
             session: id,
@@ -356,32 +361,45 @@ fn text(frame: &Frame) -> String {
     rows.join("\n").trim_end().to_string()
 }
 
-/// The core as the page's claim builds it, its facts to `seen` — but for
-/// its Frames, which the claim hands to no display while the window has
-/// none: here they go to `seen` too.
+/// A display that keeps the latest Frame it is shown, in `seen`.
+struct Recorder(Arc<Seen>);
+
+impl TerminalDisplay for Recorder {
+    fn connect(&self) {}
+
+    fn place(&self, _: Layout) {}
+
+    fn show(&self, _: ViewId, frame: Arc<Frame>) {
+        self.0.frame(frame);
+    }
+
+    fn release(&self, _: ViewId) {}
+}
+
+/// The core as the page's claim builds it, its facts to `seen` — and its
+/// terminals shown on a display that keeps their latest Frame there, which
+/// the claim attaches none to while the window has none.
 fn seen_by(sessions: &SessionMachine, seen: &Arc<Seen>) -> TerminalCore {
-    let sink = Arc::clone(seen);
-    let facts: FactSink = Box::new(move |fact| sink.fact(fact));
-    let facts = Arc::new(Mutex::new(facts));
-    let told = outlet(Arc::clone(&facts));
-    let frames = Arc::clone(seen);
-    let clipboard = Arc::new(NoClipboard);
-    let terminals = Terminals::new(
-        theme(),
-        HISTORY_ROWS,
-        clipboard,
-        move |session, out| match out {
-            Out::Frame(frame) => frames.frame(frame),
-            other => told(session, other),
-        },
-    )
-    .expect("the terminals start");
     let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
-    *lock(&core.window) = Some(Window {
-        terminals: Arc::new(terminals),
-        facts,
-    });
+    let sink = Arc::clone(seen);
+    core.claim(theme(), Box::new(move |fact| sink.fact(fact)))
+        .expect("the terminals start");
+    core.terminals()
+        .expect("claimed")
+        .attach(Arc::new(Recorder(Arc::clone(seen))));
     core
+}
+
+/// `session`'s terminal shown in the page's one view, at the size it
+/// opened with.
+fn one_view(core: &TerminalCore, session: SessionId) {
+    let view = ViewTerminal {
+        view: ViewId(1),
+        session,
+        cols: 80,
+        rows: 24,
+    };
+    core.layout(no_holes(), &[view]);
 }
 
 /// Line `n` of the flood's file as the screen shows it: its number, then
@@ -429,6 +447,7 @@ async fn cat_flood(bytes: usize) -> Duration {
     let started = Instant::now();
     let (opened, page) = open(&sessions, &core, 1, "/bin/cat", &[&path.to_string_lossy()]).await;
     let id = opened.expect("cat starts");
+    one_view(&core, id);
     let within = Duration::from_secs(300);
     assert_eq!(
         exit(&page, within),

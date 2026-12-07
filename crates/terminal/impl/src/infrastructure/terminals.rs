@@ -1,16 +1,23 @@
 //! The terminals: one entry per terminal, keyed by the lifecycle's session
 //! id. Each entry is a feeder — a thread that owns the terminal's screen
-//! (keepdeck-vt) and runs its machine ([`crate::domain::terminal`])
-//! directly, fed through one ordered inbox: the program's output, its exit,
-//! the terminal's size, the input for its program and its release, in the
-//! order they came. Every piece of output is read and decided as it comes,
-//! with no wait for more, and each Frame is built on that thread. The
-//! screen answers its program's queries whether or not any view shows it:
-//! the answers and the input go to the terminal's [`PtyWriter`] in the
-//! order they arose, and the size its program is to hear goes there too.
-//! What its program writes for the clipboard goes to the [`Clipboard`]
-//! port. A panic on a feeder's thread takes down that terminal's screen alone
-//! ([`Out::Fell`]).
+//! (keepdeck-vt) and runs its two machines ([`crate::domain::terminal`],
+//! [`crate::domain::views`]) directly, fed through one ordered inbox: the
+//! program's output, its exit, the input for its program, its views' layout
+//! and the display's cell, and its release, in the order they came. Every
+//! piece of output is read and decided as it comes, with no wait for more,
+//! and each Frame is built on that thread — for a view that shows the
+//! terminal, when its views ask: a terminal no view shows hands out no
+//! Frame. The screen answers its program's queries whether or not any view
+//! shows it: the answers and the input go to the terminal's [`PtyWriter`]
+//! in the order they arose, and the size its program is to hear goes there
+//! too. What its program writes for the clipboard goes to the
+//! [`Clipboard`] port. A panic on a feeder's thread takes down that
+//! terminal's screen alone ([`Out::Fell`]).
+//!
+//! The page's layout routes each view to a terminal (the domain's
+//! `Routes`), and the views are shown on the display the app attaches: a
+//! feeder shows a Frame in a view, or lets a view go, only while the view
+//! is routed to its terminal.
 //!
 //! At most [`OUTPUT_IN_FLIGHT`] bytes of a terminal's output are handed to
 //! its feeder and not read yet; past that the program's side waits, so a
@@ -19,13 +26,17 @@
 //! terminal's inbox.
 //!
 //! It decides nothing: what a piece of output, a size or a release means is
-//! the machine's; what input sends is the keys'; the history limit is the
-//! setting's; who hears a Frame, a fact or a fall is whoever gave the
-//! outlet, how bytes reach the PTY is whoever gave the writer, and how a
-//! text reaches the clipboard is whoever gave the clipboard.
+//! the terminal's machine's; which view is drawn, where it stands and at
+//! what size is its views'; which terminal a view shows is the routes';
+//! what input sends is the keys'; the history limit is the setting's; who
+//! hears a fact or a fall is whoever gave the outlet, how bytes reach the
+//! PTY is whoever gave the writer, how a text reaches the clipboard is
+//! whoever gave the clipboard, and where a Frame is drawn is whoever
+//! attached the display.
 
 mod feeder;
 mod ordered_write;
+mod shown;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -39,13 +50,17 @@ use keepdeck_lifecycle_api::SessionId;
 pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Feeder, Inbound};
+use self::shown::Shown;
 use super::packer::Packer;
 use super::render_loop::lock;
 use crate::domain::clipboard::Clipboard;
-use crate::domain::frame::Frame;
+use crate::domain::display::TerminalDisplay;
 use crate::domain::keys::Input;
+use crate::domain::layout::ViewTerminal;
+use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
+use crate::domain::views::{self, Metrics};
 
 /// How many bytes of a terminal's output may be in flight — handed to its
 /// feeder and not read yet — before [`Terminals::output`] waits.
@@ -54,21 +69,16 @@ pub const OUTPUT_IN_FLIGHT: usize = 256 * 1024;
 /// What a terminal hands out, on its feeder's thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
-    /// The Frame its live screen shows now.
-    Frame(Arc<Frame>),
     /// What its program reported about itself — its title, its directory,
     /// a prompt's mark — as read, in order; of the titles, only a new one,
     /// the last of its piece ([`crate::domain::reports`]).
     Fact(keepdeck_vt::Fact),
     /// A panic took its screen down: no Frame and no fact comes any more,
-    /// and the last Frame stays shown. Its program's output is read and
+    /// and the last Frames stay shown. Its program's output is read and
     /// dropped, its queries go unanswered and its input unwritten, a size
-    /// still reaches its PTY, and a release still frees it.
+    /// still reaches its PTY, and a release still frees it and lets its
+    /// views go.
     Fell,
-    /// Its release is done: what came before the release has been read and
-    /// handed out, and its screen and history are gone. Its last word:
-    /// nothing of it comes after.
-    Freed,
 }
 
 /// Why a terminal was not opened.
@@ -93,25 +103,28 @@ pub struct Terminals {
 }
 
 /// What every feeder is given alike: the theme its screen is shown in, the
-/// histories' packer, the outlet, the clipboard, and the flag the app's
-/// closing sets.
+/// histories' packer, the outlet, the clipboard, where the views are shown,
+/// and the flag the app's closing sets.
 #[derive(Clone)]
 struct Common {
     theme: TerminalTheme,
     packer: Arc<Packer>,
     out: Outs,
     clipboard: Arc<dyn Clipboard>,
+    shown: Arc<Shown>,
     /// Set once the app closes; each feeder reads it before each message.
     closing: Arc<AtomicBool>,
 }
 
 /// The feeders by session, those released and still reading what came
-/// before, and the history limit a new screen starts with — under one lock,
-/// so a feeder opened while the limit changes misses neither.
+/// before, the history limit a new screen starts with and the display's
+/// cell a new terminal's views start with — under one lock, so a feeder
+/// opened while either changes misses neither.
 struct Table {
     feeders: BTreeMap<SessionId, Entry>,
     released: Vec<Entry>,
     history: usize,
+    metrics: Option<Metrics>,
 }
 
 /// One terminal's feeder: its inbox, its output in flight, and its thread.
@@ -172,12 +185,13 @@ impl Credit {
 }
 
 impl Terminals {
-    /// No terminal yet; each screen opened in `theme`'s colours with
-    /// `history` rows of history, its program's texts for the clipboard
-    /// written to `clipboard`. `out` is called on a feeder's thread, for
-    /// that terminal — a released one's too, until its feeder has read what
-    /// came before the release and said [`Out::Freed`]: it must not block.
-    /// Starts the history's packer; an error if its thread does not start.
+    /// No terminal yet, and no display: a Frame goes nowhere until one is
+    /// attached. Each screen opened in `theme`'s colours with `history`
+    /// rows of history, its program's texts for the clipboard written to
+    /// `clipboard`. `out` is called on a feeder's thread, for that terminal
+    /// — a released one's too, until its feeder has read what came before
+    /// the release: it must not block. Starts the history's packer; an
+    /// error if its thread does not start.
     pub fn new(
         theme: TerminalTheme,
         history: usize,
@@ -189,19 +203,22 @@ impl Terminals {
                 feeders: BTreeMap::new(),
                 released: Vec::new(),
                 history,
+                metrics: None,
             }),
             common: Common {
                 theme,
                 packer: Arc::new(Packer::start()?),
                 out: Arc::new(out),
                 clipboard,
+                shown: Arc::default(),
                 closing: Arc::new(AtomicBool::new(false)),
             },
         })
     }
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`
-    /// at that size, and its feeder started — the screen is built there.
+    /// at that size, no view showing it, and its feeder started — the
+    /// screen is built there.
     pub fn open(
         &self,
         session: SessionId,
@@ -227,6 +244,9 @@ impl Terminals {
             .name("keepdeck-terminal-feeder".into())
             .spawn(move || feeder.run(setup, inbound))
             .map_err(|_| OpenError::NoThread)?;
+        if let Some(metrics) = table.metrics {
+            let _ = inbox.send(Inbound::View(views::Event::Metrics(metrics)));
+        }
         table.feeders.insert(
             session,
             Entry {
@@ -261,9 +281,48 @@ impl Terminals {
         self.send(session, Inbound::Input(input));
     }
 
-    /// `session`'s terminal takes `grid`.
-    pub fn resize(&self, session: SessionId, grid: Grid) {
-        self.send(session, Inbound::Event(Event::Resized(grid)));
+    /// The views are shown on `display` from now on: Frames before it went
+    /// nowhere.
+    pub fn attach(&self, display: Arc<dyn TerminalDisplay>) {
+        self.common.shown.attach(display);
+    }
+
+    /// A new page life: its views are its own. No view is routed any more,
+    /// the display forgets its own, and every terminal forgets its views
+    /// and lets none go.
+    pub fn connect(&self) {
+        self.common.shown.connect(|| {
+            for entry in lock(&self.table).feeders.values() {
+                let _ = entry.inbox.send(Inbound::View(views::Event::Forget));
+            }
+        });
+    }
+
+    /// The page's layout of its views: each routed to the terminal it is
+    /// listed with first, and every terminal told which of its views are
+    /// shown now, in order, at what size — none for a terminal no view
+    /// shows. What size a terminal takes, and which views are drawn, is
+    /// its views'.
+    pub fn layout(&self, listed: &[ViewTerminal]) {
+        self.common.shown.lay(listed, |mut laid| {
+            for (session, entry) in &lock(&self.table).feeders {
+                let views = laid.remove(session).unwrap_or_default();
+                let _ = entry.inbox.send(Inbound::View(views::Event::Laid(views)));
+            }
+        });
+    }
+
+    /// The display's cell is `cell` at `scale`: every terminal's views
+    /// measure by it, and so do those of each one opened after.
+    pub fn metrics(&self, cell: CellMetrics, scale: f64) {
+        let metrics = Metrics { cell, scale };
+        let mut table = lock(&self.table);
+        table.metrics = Some(metrics);
+        for entry in table.feeders.values() {
+            let _ = entry
+                .inbox
+                .send(Inbound::View(views::Event::Metrics(metrics)));
+        }
     }
 
     /// `session`'s program ended; its screen and history stay.
@@ -273,9 +332,10 @@ impl Terminals {
 
     /// The lifecycle's command for `session` is done: its terminal leaves
     /// the table at once, an output waiting to be let in returns, and its
-    /// feeder reads what came before — handing out what that shows, so the
-    /// outlet may still hear of `session` — then frees the screen, hands out
-    /// [`Out::Freed`] last, and ends. Whether `session` had a terminal open.
+    /// feeder reads what came before — showing and handing out what that
+    /// shows, so the outlet may still hear of `session` — then lets go of
+    /// every view that shows it, frees the screen, and ends. Whether
+    /// `session` had a terminal open.
     pub fn release(&self, session: SessionId) -> bool {
         let mut table = lock(&self.table);
         let Some(entry) = table.feeders.remove(&session) else {

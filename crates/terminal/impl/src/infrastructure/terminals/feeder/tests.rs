@@ -7,13 +7,19 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{LineNo, RowId, Toward};
 
 use super::{Feeder, Inbound};
+use crate::domain::layout::{ViewId, ViewTerminal};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
+use crate::domain::views;
 use crate::infrastructure::packer::Packer;
-use crate::infrastructure::terminals::tests::{lines, theme, Pasteboard, A, GRID, OPEN, WAIT};
-use crate::infrastructure::terminals::{Common, Credit, Out};
+use crate::infrastructure::terminals::shown::Shown;
+use crate::infrastructure::terminals::tests::{
+    lines, theme, Heard, Line, Pasteboard, Recorder, Said, A, GRID, OPEN, WAIT,
+};
+use crate::infrastructure::terminals::{Common, Credit};
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
 /// answer.
@@ -25,10 +31,27 @@ impl PtyWriter for NoPty {
     fn resize(&self, _: Grid) {}
 }
 
-/// A's feeder with its screen built, its inbox, and what it hands out.
-fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Out>) {
+/// The view of A these tests show it in.
+const VIEW: ViewId = ViewId(1);
+
+/// [`VIEW`] showing `session`, at [`GRID`].
+fn listed(session: SessionId) -> [ViewTerminal; 1] {
+    [ViewTerminal {
+        view: VIEW,
+        session,
+        cols: GRID.cols,
+        rows: GRID.rows,
+    }]
+}
+
+/// A's feeder with its screen built and shown in [`VIEW`], its inbox, and
+/// what its display is told after that view's first Frame.
+fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (inbox, inbound) = mpsc::channel();
     let (tell, heard) = mpsc::channel();
+    let shown = Arc::new(Shown::default());
+    shown.attach(Arc::new(Recorder(Line::to(tell))));
+    shown.lay(&listed(A), |_| ());
     let mut feeder = Feeder::new(
         A,
         GRID,
@@ -38,15 +61,24 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Out>) {
         Common {
             theme: theme(),
             packer: Arc::new(Packer::start().expect("the packer's thread")),
-            out: Arc::new(move |_, out| {
-                let _ = tell.send(out);
-            }),
+            out: Arc::new(|_, _| ()),
             clipboard: Arc::new(Pasteboard::default()),
+            shown,
             closing: Arc::new(AtomicBool::new(false)),
         },
     );
     feeder.build(terminal::setup(GRID, 10_000, &theme()));
+    feeder.handle(Inbound::View(views::Event::Laid(vec![(VIEW, GRID)])));
+    assert!(
+        matches!(said(&heard)[..], [Said::Shown(_)]),
+        "the view's first Frame"
+    );
     (feeder, inbound, heard)
+}
+
+/// What the display was told since it was last asked.
+fn said(heard: &Receiver<Heard>) -> Vec<Said> {
+    heard.try_iter().map(|heard| heard.said).collect()
 }
 
 /// The next reply of the packer, handed to the feeder.
@@ -93,15 +125,15 @@ fn an_update_ends_once_the_bytes_read_inside_it_reach_the_limit() {
     let (mut feeder, _inbound, heard) = feeder();
     feeder.handle(Inbound::Output(OPEN.as_bytes().to_vec()));
     assert!(
-        matches!(heard.try_iter().collect::<Vec<_>>()[..], [Out::Frame(_)]),
+        matches!(said(&heard)[..], [Said::Shown(_)]),
         "what stood before the opening"
     );
     // No timer runs here: only the count can end the update.
     feeder.handle(Inbound::Output(vec![0; HOLD_BYTES - 1]));
-    assert_eq!(heard.try_iter().count(), 0, "one byte short: still held");
+    assert!(said(&heard).is_empty(), "one byte short: still held");
     feeder.handle(Inbound::Output(vec![0]));
     assert!(
-        matches!(heard.try_iter().collect::<Vec<_>>()[..], [Out::Frame(_)]),
+        matches!(said(&heard)[..], [Said::Shown(_)]),
         "the limit ends it"
     );
 }
@@ -115,4 +147,15 @@ fn a_feeders_end_closes_its_output_in_flight() {
         !credit.take(1),
         "no output waits on a feeder gone, or is let in"
     );
+}
+
+#[test]
+fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
+    let (mut feeder, _inbound, heard) = feeder();
+    // The layout moves the view to another terminal before A's views hear
+    // of it.
+    feeder.shown.lay(&listed(SessionId(2)), |_| ());
+    feeder.handle(Inbound::Output(b"late".to_vec()));
+    feeder.handle(Inbound::Event(terminal::Event::Release));
+    assert!(said(&heard).is_empty(), "the view is the other's");
 }

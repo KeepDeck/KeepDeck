@@ -1,6 +1,9 @@
-//! The terminals on real threads, in real time: what each hands out and
-//! writes to its PTY, and when. Each test waits for what it expects and
-//! listens a little past the machine's timers for what must not come.
+//! The terminals on real threads, in real time: what each hands out,
+//! writes to its PTY and shows on a display that records what it is told,
+//! and when. A view of the display's is known by the number of the session
+//! it is laid out with in these tests — view 1 shows A, view 2 B — unless a
+//! test moves it. Each test waits for what it expects and listens a little
+//! past the machines' timers for what must not come.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,8 +17,10 @@ use keepdeck_vt::Fact;
 
 use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::Clipboard;
+use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::{CellText, Frame};
 use crate::domain::keys::{Input, Writer};
+use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::infrastructure::render_loop::lock;
@@ -53,47 +58,96 @@ pub(super) fn theme() -> TerminalTheme {
 /// The answer to a primary device attributes query (`ESC [ c`).
 const DA1: &[u8] = b"\x1b[?1;2c";
 
-/// What a terminal said: through the outlet, or to its PTY.
+/// What a terminal said: through the outlet, to its PTY, or to the display.
 #[derive(Debug, PartialEq)]
-enum Said {
+pub(super) enum Said {
     Out(Out),
     /// Bytes written to its program.
     Wrote(Vec<u8>),
     /// The size its program is to hear.
     Sized(Grid),
+    /// A view's latest Frame.
+    Shown(Arc<Frame>),
+    /// A view let go.
+    Released,
+    /// A new page life.
+    Connected,
 }
 
-/// What was heard: from whom, what, and when.
-struct Heard {
+/// What was heard: from whom — a session, or the view of its number — what,
+/// and when.
+pub(super) struct Heard {
     session: SessionId,
-    said: Said,
+    pub(super) said: Said,
     at: Instant,
 }
 
-/// A terminal's PTY, heard with what the terminals hand out, in the order
-/// the feeder says it.
-struct Pty {
-    session: SessionId,
+/// What runs first on each thing said: to make it fail, or slow.
+type First = Arc<dyn Fn(SessionId, &Said) + Send + Sync>;
+
+/// Where what is said is heard: first `first` runs on it, then it is told.
+#[derive(Clone)]
+pub(super) struct Line {
     tell: Sender<Heard>,
+    first: First,
 }
 
-impl Pty {
-    fn say(&self, said: Said) {
+impl Line {
+    /// What is said, told to `tell` as it is.
+    pub(super) fn to(tell: Sender<Heard>) -> Line {
+        Line {
+            tell,
+            first: Arc::new(|_, _| ()),
+        }
+    }
+
+    fn say(&self, session: SessionId, said: Said) {
+        (self.first)(session, &said);
         let _ = self.tell.send(Heard {
-            session: self.session,
+            session,
             said,
             at: Instant::now(),
         });
     }
 }
 
+/// A terminal's PTY, heard with what the terminals hand out, in the order
+/// the feeder says it.
+struct Pty {
+    session: SessionId,
+    line: Line,
+}
+
 impl PtyWriter for Pty {
     fn write(&self, bytes: Vec<u8>) {
-        self.say(Said::Wrote(bytes));
+        self.line.say(self.session, Said::Wrote(bytes));
     }
 
     fn resize(&self, grid: Grid) {
-        self.say(Said::Sized(grid));
+        self.line.say(self.session, Said::Sized(grid));
+    }
+}
+
+/// A display that records what it is told of each view, as said by the
+/// session of the view's number.
+pub(super) struct Recorder(pub(super) Line);
+
+/// Who a new page life is heard from.
+const PAGE: SessionId = SessionId(0);
+
+impl TerminalDisplay for Recorder {
+    fn connect(&self) {
+        self.0.say(PAGE, Said::Connected);
+    }
+
+    fn place(&self, _: Layout) {}
+
+    fn show(&self, view: ViewId, frame: Arc<Frame>) {
+        self.0.say(SessionId(view.0), Said::Shown(frame));
+    }
+
+    fn release(&self, view: ViewId) {
+        self.0.say(SessionId(view.0), Said::Released);
     }
 }
 
@@ -114,13 +168,13 @@ impl Pasteboard {
     }
 }
 
-/// Everything the terminals hand out and write, kept by session until a
-/// test asks.
+/// Everything the terminals hand out, write and show, kept by session until
+/// a test asks.
 struct Ears {
     heard: Receiver<Heard>,
     kept: Vec<Heard>,
-    /// What each PTY made here tells.
-    tell: Sender<Heard>,
+    /// What each PTY made here says through.
+    line: Line,
     /// What went on the clipboard.
     pasteboard: Arc<Pasteboard>,
 }
@@ -130,7 +184,7 @@ impl Ears {
     fn pty(&self, session: SessionId) -> Box<dyn PtyWriter> {
         Box::new(Pty {
             session,
-            tell: self.tell.clone(),
+            line: self.line.clone(),
         })
     }
 
@@ -155,11 +209,12 @@ impl Ears {
         self.next(session, WAIT).expect("it comes")
     }
 
-    /// The next Frame `session` hands out, which must come next, and when.
+    /// The next Frame `session`'s view is shown, which must come next, and
+    /// when.
     fn frame(&mut self, session: SessionId) -> (Arc<Frame>, Instant) {
         let heard = self.expect(session);
         match heard.said {
-            Said::Out(Out::Frame(frame)) => (frame, heard.at),
+            Said::Shown(frame) => (frame, heard.at),
             other => panic!("a Frame, not {other:?}"),
         }
     }
@@ -172,28 +227,29 @@ impl Ears {
     }
 }
 
-/// Terminals whose outlet first runs `first` on each thing handed out — to
-/// make it fail, or slow — and what they hand out.
-fn terminals_with(first: impl Fn(SessionId, &Out) + Send + Sync + 'static) -> (Terminals, Ears) {
+/// Terminals on a display that records, where `first` runs on each thing
+/// handed out, written or shown — to make it fail, or slow — and what they
+/// hand out.
+fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (Terminals, Ears) {
     let (tell, heard) = mpsc::channel();
-    let outlet = tell.clone();
+    let line = Line {
+        tell,
+        first: Arc::new(first),
+    };
+    let outlet = line.clone();
     let pasteboard = Arc::new(Pasteboard::default());
     let clipboard = Arc::clone(&pasteboard);
     let terminals = Terminals::new(theme(), 1000, clipboard, move |session, out| {
-        first(session, &out);
-        let _ = outlet.send(Heard {
-            session,
-            said: Said::Out(out),
-            at: Instant::now(),
-        });
+        outlet.say(session, Said::Out(out));
     })
     .expect("the packer's thread");
+    terminals.attach(Arc::new(Recorder(line.clone())));
     (
         terminals,
         Ears {
             heard,
             kept: Vec::new(),
-            tell,
+            line,
             pasteboard,
         },
     )
@@ -203,17 +259,37 @@ fn terminals() -> (Terminals, Ears) {
     terminals_with(|_, _| ())
 }
 
-/// How long the outlet takes over each of a slow terminal's Frames: a
+/// How long the display takes over each of a slow terminal's Frames: a
 /// feeder that lags behind its program, made exact.
 const SLOW: Duration = Duration::from_millis(10);
 
-/// Terminals whose outlet takes [`SLOW`] over each of A's Frames.
+/// Terminals whose display takes [`SLOW`] over each of A's Frames.
 fn terminals_with_a_slow() -> (Terminals, Ears) {
-    terminals_with(|session, out| {
-        if session == A && matches!(out, Out::Frame(_)) {
+    terminals_with(|session, said| {
+        if session == A && matches!(said, Said::Shown(_)) {
             thread::sleep(SLOW);
         }
     })
+}
+
+/// The view of `session`'s number, at `grid`, showing it.
+fn view(session: SessionId, grid: Grid) -> ViewTerminal {
+    ViewTerminal {
+        view: ViewId(session.0),
+        session,
+        cols: grid.cols,
+        rows: grid.rows,
+    }
+}
+
+/// `sessions` laid out, each in the view of its number at [`GRID`], and the
+/// Frame each view is first shown taken.
+fn laid_out(terminals: &Terminals, ears: &mut Ears, sessions: &[SessionId]) {
+    let views: Vec<ViewTerminal> = sessions.iter().map(|&s| view(s, GRID)).collect();
+    terminals.layout(&views);
+    for &session in sessions {
+        let _ = ears.frame(session);
+    }
 }
 
 /// Whether the feeders still running — each holds the outlet beside the
@@ -278,6 +354,7 @@ fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.open(B, GRID, ears.pty(B)).expect("B opens");
     assert_eq!(terminals.open(A, GRID, ears.pty(A)), Err(OpenError::Open));
+    laid_out(&terminals, &mut ears, &[A, B]);
     terminals.output(A, bytes("one"));
     terminals.output(B, bytes("bee"));
     terminals.output(A, bytes(" two"));
@@ -289,9 +366,106 @@ fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
 }
 
 #[test]
+fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, bytes("hidden\x1b[c\x1b]2;named\x07"));
+    assert_eq!(ears.expect(A).said, wrote(DA1), "its query answered");
+    assert_eq!(
+        ears.expect(A).said,
+        Said::Out(Out::Fact(Fact::Title("named".into()))),
+        "its report handed out"
+    );
+    ears.silent(A);
+    // Laid out, it is drawn as its screen stands; hidden again, no more.
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.layout(&[]);
+    terminals.output(A, bytes(" more"));
+    ears.silent(A);
+}
+
+#[test]
+fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    terminals.output(B, bytes("bee"));
+    laid_out(&terminals, &mut ears, &[A]);
+    // View 1 moves to B, listed again with A after it: the first listing wins.
+    let moved = ViewTerminal {
+        view: ViewId(A.0),
+        ..view(B, GRID)
+    };
+    terminals.layout(&[moved, view(A, GRID)]);
+    assert_eq!(text(&ears.frame(A).0), "bee", "B's screen in view 1");
+    terminals.output(A, bytes("aye"));
+    ears.silent(A);
+    terminals.output(B, bytes(" two"));
+    assert_eq!(text(&ears.frame(A).0), "bee two");
+    // A lets go of no view B shows; B lets go of its own.
+    terminals.release(A);
+    ears.silent(A);
+    terminals.release(B);
+    assert_eq!(ears.expect(A).said, Said::Released);
+    ears.silent(A);
+}
+
+#[test]
+fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..9));
+    let tall = Grid { rows: 8, ..GRID };
+    let short = Grid { rows: 3, ..GRID };
+    // View 1 sizes A; view 2, listed after it, shows A at its own height.
+    let second = ViewTerminal {
+        view: ViewId(B.0),
+        ..view(A, short)
+    };
+    terminals.layout(&[view(A, tall), second]);
+    let (first, _) = ears.frame(A);
+    assert_eq!(first.rows.len(), 8, "A's 8 rows");
+    assert_eq!(
+        text(&first).lines().next(),
+        Some("line 2"),
+        "grown, the screen took back lines of its history"
+    );
+    let cut = text(&ears.frame(B).0);
+    assert_eq!(
+        cut, "line 7\nline 8",
+        "the screen's last 3 rows, the cursor's empty"
+    );
+    let heard = ears.expect(A);
+    assert_eq!(
+        heard.said,
+        Said::Sized(tall),
+        "the program hears the first's size"
+    );
+    ears.silent(A);
+    ears.silent(B);
+}
+
+#[test]
+fn a_new_page_life_forgets_every_view_and_draws_it_anew_once_laid_out() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.connect();
+    assert_eq!(ears.expect(PAGE).said, Said::Connected, "the display's too");
+    terminals.output(A, bytes("unseen"));
+    ears.silent(A);
+    // The new page's layout names the same view: the display forgot its
+    // Frame, so it is drawn whole.
+    terminals.layout(&[view(A, GRID)]);
+    assert_eq!(text(&ears.frame(A).0), "unseen");
+    ears.silent(A);
+}
+
+#[test]
 fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     let sent = Instant::now();
     terminals.output(A, bytes(&format!("XY{OPEN}AB")));
     let (before, at) = ears.frame(A);
@@ -306,6 +480,7 @@ fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
 fn the_timeout_counts_from_the_last_opening() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes(&format!("{OPEN}A")));
     assert_eq!(text(&ears.frame(A).0), "", "what stood before the opening");
     thread::sleep(Duration::from_millis(100));
@@ -332,10 +507,10 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
         Grid { cols: 25, rows: 8 },
         Grid { cols: 40, rows: 10 },
     ];
-    terminals.resize(A, sizes[0]);
-    terminals.resize(A, sizes[1]);
+    terminals.layout(&[view(A, sizes[0])]);
+    terminals.layout(&[view(A, sizes[1])]);
     let last = Instant::now();
-    terminals.resize(A, sizes[2]);
+    terminals.layout(&[view(A, sizes[2])]);
     for grid in sizes {
         let (frame, at) = ears.frame(A);
         assert_eq!(frame.rows.len(), usize::from(grid.rows));
@@ -358,6 +533,7 @@ fn the_history_limit_reaches_every_screen_open_and_opened_after() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.set_history_limit(2);
     terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    laid_out(&terminals, &mut ears, &[A, B]);
     let tall = Grid {
         cols: GRID.cols,
         rows: 3 * GRID.rows,
@@ -365,8 +541,10 @@ fn the_history_limit_reaches_every_screen_open_and_opened_after() {
     for session in [A, B] {
         terminals.output(session, lines(0..20));
         let _ = ears.frame(session);
-        // Grown, the screen takes back the lines its history kept.
-        terminals.resize(session, tall);
+    }
+    // Grown, the screen takes back the lines its history kept.
+    terminals.layout(&[view(A, tall), view(B, tall)]);
+    for session in [A, B] {
         let shown = text(&ears.frame(session).0);
         assert_eq!(
             shown.lines().next(),
@@ -380,9 +558,10 @@ fn the_history_limit_reaches_every_screen_open_and_opened_after() {
 fn a_backlog_of_output_holds_no_timer_back() {
     let (terminals, mut ears) = terminals_with_a_slow();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     let grid = Grid { cols: 30, rows: 6 };
     let resized = Instant::now();
-    terminals.resize(A, grid);
+    terminals.layout(&[view(A, grid)]);
     // Output that takes the feeder four waits to read.
     let pieces = 4 * SETTLE.as_millis() / SLOW.as_millis();
     for _ in 0..pieces {
@@ -392,7 +571,7 @@ fn a_backlog_of_output_holds_no_timer_back() {
     let heard = loop {
         let heard = ears.expect(A);
         match heard.said {
-            Said::Out(Out::Frame(_)) => frames += 1,
+            Said::Shown(_) => frames += 1,
             _ => break heard,
         }
     };
@@ -408,14 +587,17 @@ fn a_backlog_of_output_holds_no_timer_back() {
 
 #[test]
 fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
-    let first = AtomicBool::new(true);
-    let (terminals, mut ears) = terminals_with(move |session, out| {
-        if session == A && matches!(out, Out::Frame(_)) && first.swap(false, Ordering::SeqCst) {
-            panic!("the outlet fails");
+    let armed = Arc::new(AtomicBool::new(false));
+    let fails = Arc::clone(&armed);
+    let (terminals, mut ears) = terminals_with(move |session, said| {
+        if session == A && matches!(said, Said::Shown(_)) && fails.swap(false, Ordering::SeqCst) {
+            panic!("the display fails");
         }
     });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    laid_out(&terminals, &mut ears, &[A, B]);
+    armed.store(true, Ordering::SeqCst);
     terminals.output(A, bytes("alpha"));
     assert_eq!(ears.expect(A).said, Said::Out(Out::Fell));
     terminals.output(A, bytes("more\x1b[c"));
@@ -425,12 +607,13 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     // comes from it: no Frame, no answer, no input written, no second fall.
     terminals.input(A, paste("ls", true));
     let grid = Grid { cols: 30, rows: 6 };
-    terminals.resize(A, grid);
+    terminals.layout(&[view(A, grid), view(B, GRID)]);
     assert_eq!(ears.expect(A).said, Said::Sized(grid));
     assert!(running_comes_to(&terminals, 2), "both feeders run");
-    // A release still frees it: its feeder ends, and B's goes on.
+    // A release still frees it and lets its view go: its feeder ends, and
+    // B's goes on.
     terminals.release(A);
-    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
+    assert_eq!(ears.expect(A).said, Said::Released);
     assert!(
         running_comes_to(&terminals, 1),
         "the fallen one's feeder ends"
@@ -441,29 +624,31 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
 }
 
 #[test]
-fn an_exited_terminal_still_shows_and_a_released_one_hands_out_nothing() {
+fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("done"));
     assert_eq!(text(&ears.frame(A).0), "done");
     terminals.exited(A);
     let grid = Grid { cols: 30, rows: 6 };
-    terminals.resize(A, grid);
+    terminals.layout(&[view(A, grid)]);
     let (frame, _) = ears.frame(A);
     assert_eq!(frame.rows.len(), usize::from(grid.rows), "it still shows");
     assert_eq!(text(&frame), "done");
     ears.silent(A);
     terminals.release(A);
-    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
+    assert_eq!(ears.expect(A).said, Said::Released, "its view let go");
     terminals.output(A, bytes("late"));
-    terminals.resize(A, GRID);
+    terminals.layout(&[view(A, GRID)]);
     ears.silent(A);
 }
 
 #[test]
 fn closing_ends_a_feeder_before_its_backlog() {
-    let (terminals, ears) = terminals_with_a_slow();
+    let (terminals, mut ears) = terminals_with_a_slow();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     // A backlog that takes the feeder a second to read.
     for _ in 0..Duration::from_secs(1).as_millis() / SLOW.as_millis() {
         terminals.output(A, bytes("x"));
@@ -479,17 +664,18 @@ fn closing_ends_a_feeder_before_its_backlog() {
 
 #[test]
 fn closing_waits_for_a_feeder_released_before() {
-    let (terminals, ears) = terminals_with_a_slow();
+    let (terminals, mut ears) = terminals_with_a_slow();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     for _ in 0..Duration::from_secs(1).as_millis() / SLOW.as_millis() {
         terminals.output(A, bytes("x"));
     }
     terminals.release(A);
     drop(terminals);
-    // What came before the close; then no feeder holds the outlet or its
-    // PTY, and the test lets go of its own.
-    let Ears { heard, tell, .. } = ears;
-    drop(tell);
+    // What came before the close; then no feeder holds the outlet, its PTY
+    // or the display, and the test lets go of its own.
+    let Ears { heard, line, .. } = ears;
+    drop(line);
     while heard.try_recv().is_ok() {}
     assert_eq!(
         heard.try_recv().err(),
@@ -502,6 +688,7 @@ fn closing_waits_for_a_feeder_released_before() {
 fn a_query_is_answered_right_after_its_piece_and_inside_an_update_at_once() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("ab\x1b[cd"));
     assert_eq!(
         ears.expect(A).said,
@@ -528,6 +715,7 @@ fn a_query_is_answered_right_after_its_piece_and_inside_an_update_at_once() {
 fn answers_and_input_reach_the_pty_in_the_order_they_arose() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("\x1b[c"));
     terminals.input(A, paste("ls", true));
     terminals.input(A, paste("pwd", false));
@@ -546,7 +734,6 @@ fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
     terminals.input(A, paste("a\nb", false));
     assert_eq!(ears.expect(A).said, wrote(b"a\rb"));
     terminals.output(A, bytes("\x1b[?2004h"));
-    let _ = ears.frame(A);
     terminals.input(A, paste("a\nb", false));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[200~a\rb\x1b[201~"));
     ears.silent(A);
@@ -556,6 +743,7 @@ fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
 fn what_the_program_reports_is_handed_out_as_read_and_a_title_only_when_new() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     let titles: String = (0..1000).map(|n| format!("\x1b]2;{n}\x07")).collect();
     terminals.output(A, bytes(&format!("\x1b]7;file:///tmp\x07{titles}x")));
     assert_eq!(
@@ -577,6 +765,7 @@ fn what_the_program_reports_is_handed_out_as_read_and_a_title_only_when_new() {
 fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
     // "copied", a read, bytes not UTF-8 and no bytes, then "again" — in
     // base64.
     let requests = "\x1b]52;c;Y29waWVk\x07\x1b]52;c;?\x07\x1b]52;c;//4=\x07\x1b]52;c;\x07\x1b]52;c;YWdhaW4=\x07";
@@ -599,14 +788,14 @@ fn a_release_answers_whether_a_terminal_was_open() {
     assert!(!terminals.release(B), "B never opened");
 }
 
-/// Terminals whose outlet holds A's first Frame until the gate opens (or
+/// Terminals whose display holds A's first Frame until the gate opens (or
 /// [`WAIT`] passes): A's feeder reads nothing meanwhile. The gate, the
 /// terminals, and what they hand out.
 fn terminals_with_a_gate() -> (Sender<()>, Terminals, Ears) {
     let (open, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(Some(gate));
-    let (terminals, ears) = terminals_with(move |session, out| {
-        if session == A && matches!(out, Out::Frame(_)) {
+    let (terminals, ears) = terminals_with(move |session, said| {
+        if session == A && matches!(said, Said::Shown(_)) {
             let first = lock(&gate).take();
             if let Some(gate) = first {
                 let _ = gate.recv_timeout(WAIT);
@@ -617,10 +806,12 @@ fn terminals_with_a_gate() -> (Sender<()>, Terminals, Ears) {
 }
 
 /// A's output in flight brought to the bound while its feeder is held at
-/// the gate: a piece it is reading, and the bound's worth after it.
+/// the gate, drawing its view as first laid out: a piece, and the bound's
+/// worth after it.
 fn a_held_at_the_bound() -> (Sender<()>, Arc<Terminals>, Ears) {
     let (open, terminals, ears) = terminals_with_a_gate();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.layout(&[view(A, GRID)]);
     terminals.output(A, bytes("x"));
     terminals.output(A, vec![b'y'; OUTPUT_IN_FLIGHT]);
     (open, Arc::new(terminals), ears)
@@ -654,6 +845,7 @@ fn output_waits_while_the_bound_is_unread_and_goes_on_as_the_feeder_reads() {
         Ok(()),
         "it goes on once the feeder reads"
     );
+    assert_eq!(text(&ears.frame(A).0), "", "as first laid out");
     assert_eq!(text(&ears.frame(A).0), "x");
     let _ = ears.frame(A);
     let shown = text(&ears.frame(A).0);
@@ -680,10 +872,11 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     terminals.output(A, vec![b'w'; 2 * OUTPUT_IN_FLIGHT]);
     assert!(start.elapsed() < QUIET, "a released session never waits");
     open.send(()).expect("the gate");
-    // What came before the release is still read, then the word that it is
-    // freed; nothing after it.
+    // What came before the release is still read and shown, then its view
+    // is let go; nothing after it.
+    assert_eq!(text(&ears.frame(A).0), "", "as first laid out");
     assert_eq!(text(&ears.frame(A).0), "x");
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
-    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
+    assert_eq!(ears.expect(A).said, Said::Released);
     ears.silent(A);
 }

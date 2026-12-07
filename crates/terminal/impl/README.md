@@ -50,8 +50,9 @@ flood fills the PTY side's queue — where the PTY feature decides, by the
 session's mode, whether the program waits — and not the feeder's inbox. A
 release lets an output waiting there go, its bytes dropped; a release
 answers whether a terminal was open. The released terminal's feeder still
-reads what came before the release and hands out what it shows, then says
-`Out::Freed` — its last word, after which nothing of it comes.
+reads what came before the release and shows and hands out what it shows,
+then lets go of every view that shows it — its last word, after which
+nothing of it comes.
 
 ## Where its Frames are shown
 
@@ -88,7 +89,12 @@ is hidden. Which Frame each view is shown, and when, is the views machine's
 - A wheel turn goes to the program or scrolls the view, as the screen
   says; after a gesture a pinned view glides on, its glide in its Frame.
 
-Until the feeder runs it, no terminal's Frame is shown anywhere.
+Each terminal's feeder runs its views next to its own machine, and draws a
+view only when the views ask: its place seated against the history, its
+Frame built at its height and shown on the display while the view shows
+that terminal. `Terminals` take the page's layout (`layout`), a new page
+life (`connect`), the display's cell (`metrics`) and the display itself
+(`attach`); before a display is attached a Frame goes nowhere.
 
 ## The terminals in the app
 
@@ -103,7 +109,8 @@ the page's first claim, in the page's theme, each screen keeping
   around it.
 - **The page's doors**: `term_claim` — a page life's theme and the window's
   one facts channel, answered with the epoch marker's format; `term_layout`
-  — each shown view's terminal takes its size; `term_input` — «paste and
+  — which terminal each shown view shows, at what size, for the views to
+  decide what each terminal takes and draws; `term_input` — «paste and
   send»; `pty_release` — the terminal and its history freed, answered
   `Freed` or `Nothing`. A release is the only way a history goes: a
   program's exit frees nothing.
@@ -111,8 +118,8 @@ the page's first claim, in the page's theme, each screen keeping
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.
 - **Facts for the page**: a title and a fall go out on the facts channel.
-  The other facts and the Frames have no reader in the app yet: the
-  window's display is not attached.
+  The other facts have no reader in the app yet, and no display is
+  attached to the window's terminals: their Frames go nowhere.
 
 What crosses to the page — the theme, the layout, the input, the marker's
 format, the facts, a release's answer — is typed for it by ts-rs, in

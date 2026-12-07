@@ -1,0 +1,90 @@
+//! Where the terminals' views are shown: the display, once one is attached,
+//! and which terminal each view shows ([`Routes`]). A feeder shows a Frame
+//! in a view, or lets a view go, only while the view is routed to its
+//! terminal — the route read and the display called under one lock, so no
+//! layout that moves the view and no new page life comes between the two.
+//! It decides nothing: which view shows which terminal is the routes'.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use keepdeck_lifecycle_api::SessionId;
+
+use crate::domain::display::TerminalDisplay;
+use crate::domain::frame::Frame;
+use crate::domain::layout::{Routes, ViewId, ViewTerminal};
+use crate::domain::terminal::Grid;
+use crate::infrastructure::render_loop::lock;
+
+/// The routes and the display, under one lock.
+#[derive(Default)]
+pub(super) struct Shown(Mutex<Gate>);
+
+#[derive(Default)]
+struct Gate {
+    routes: Routes,
+    /// None until the app attaches one: a Frame before it goes nowhere.
+    display: Option<Arc<dyn TerminalDisplay>>,
+}
+
+/// Each terminal's listed views, in the layout's order, at their sizes.
+pub(super) type Laid = BTreeMap<SessionId, Vec<(ViewId, Grid)>>;
+
+impl Shown {
+    /// The views are shown on `display` from now on.
+    pub fn attach(&self, display: Arc<dyn TerminalDisplay>) {
+        lock(&self.0).display = Some(display);
+    }
+
+    /// A new page life: no view is routed any more, the display — if one
+    /// is attached — forgets its own, and `then` runs before any feeder
+    /// can show a Frame again.
+    pub fn connect(&self, then: impl FnOnce()) {
+        let mut gate = lock(&self.0);
+        gate.routes.clear();
+        if let Some(display) = &gate.display {
+            display.connect();
+        }
+        then();
+    }
+
+    /// The page's views routed as `listed` lists them; `then` hands each
+    /// terminal its listed views before any feeder can show a Frame by the
+    /// new routes.
+    pub fn lay(&self, listed: &[ViewTerminal], then: impl FnOnce(Laid)) {
+        let mut gate = lock(&self.0);
+        let laid = gate.routes.lay(listed);
+        then(laid);
+    }
+
+    /// `frame` is `view`'s latest, if `view` shows `session`'s terminal and
+    /// a display is attached.
+    pub fn show(&self, session: SessionId, view: ViewId, frame: Arc<Frame>) {
+        let gate = lock(&self.0);
+        if let Some(display) = gate
+            .display
+            .as_ref()
+            .filter(|_| gate.routes.routes(view, session))
+        {
+            display.show(view, frame);
+        }
+    }
+
+    /// `view` is gone with `session`'s terminal, if it shows that terminal
+    /// and a display is attached.
+    pub fn release(&self, session: SessionId, view: ViewId) {
+        let gate = lock(&self.0);
+        if let Some(display) = gate
+            .display
+            .as_ref()
+            .filter(|_| gate.routes.routes(view, session))
+        {
+            display.release(view);
+        }
+    }
+
+    /// `session`'s terminal is gone: no view is routed to it any more.
+    pub fn forget(&self, session: SessionId) {
+        lock(&self.0).routes.forget(session);
+    }
+}

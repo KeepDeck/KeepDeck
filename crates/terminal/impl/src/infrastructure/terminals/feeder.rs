@@ -1,18 +1,29 @@
-//! One terminal's feeder: the thread that owns its screen and runs its
-//! machine. Before each message of its inbox it steps every timer of the
-//! machine's that has come due, so a backlog of output holds no timer back;
-//! with nothing waiting, it waits for the next message or the next timer.
-//! Each message and each timer is handled inside a guard, so a panic takes
-//! down this screen alone; each piece of output is out of flight once
-//! handled, read or not. It hands the emulator's facts to the machine as
-//! read and carries out what the machine asks, in order. After each piece
-//! of output it writes the screen's answers to the PTY, hands out what
-//! the program reported about itself and puts what it wrote for the
-//! clipboard there; input is written by the screen's
-//! modes as it comes, in the inbox's order, so an answer and the input
-//! around it reach the program in the order they arose. It decides
-//! nothing.
+//! One terminal's feeder: the thread that owns its screen and runs its two
+//! machines — the terminal's ([`crate::domain::terminal`]) and its views'
+//! ([`crate::domain::views`]). Before each message of its inbox it steps
+//! every timer of theirs that has come due, so a backlog of output holds no
+//! timer back; with nothing waiting, it waits for the next message or the
+//! sooner of their next timers. Each message and each timer is handled
+//! inside a guard, so a panic takes down this screen alone; each piece of
+//! output is out of flight once handled, read or not.
+//!
+//! It hands the emulator's facts to the terminal's machine as read and
+//! carries out what each machine asks, in order. What one machine asks
+//! that is the other's to hear — the screen shown, a size the views chose,
+//! a wheel turn the screen says scrolls a view, a view drawn — goes to the
+//! other as its own event, on a queue stepped once the current effects are
+//! carried out: one machine is never stepped inside the other's step.
+//!
+//! After each piece of output it writes the screen's answers to the PTY,
+//! hands out what the program reported about itself and puts what it wrote
+//! for the clipboard there; input is written by the screen's modes as it
+//! comes, in the inbox's order, so an answer and the input around it reach
+//! the program in the order they arose. A view is drawn only when the views
+//! machine asks: where it stands is seated against the history in that
+//! step, its Frame built at its height and shown on the display while the
+//! view shows this terminal. It decides nothing.
 
+use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -22,24 +33,29 @@ use std::time::Instant;
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{Packed, Setup, VtEmulator};
+use keepdeck_vt::{Packed, Setup, VtEmulator, Wheel};
 
+use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::Clipboard;
-use crate::domain::frame::{self, Viewport};
+use crate::domain::frame;
 use crate::domain::keys::{self, Input};
 use crate::domain::reports::{self, Report};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
+use crate::domain::views::{self, Draw, Views};
 use crate::infrastructure::packer::Packer;
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
     /// The program's bytes.
     Output(Vec<u8>),
-    /// An event for the machine from the world: a size, the exit, the
-    /// release.
+    /// An event for the terminal's machine from the world: a size, the
+    /// exit, the release.
     Event(Event),
+    /// An event for its views from the world: the layout, the display's
+    /// cell, a new page life, the gesture.
+    View(views::Event),
     /// Input for the program.
     Input(Input),
     /// A block of the history, packed.
@@ -58,12 +74,28 @@ enum Flow {
     End,
 }
 
+/// One step of the feeder's: an event for one of its machines, the
+/// history's packing, or its end.
+enum Step {
+    Terminal(Event),
+    Views(views::Event),
+    /// Every block of the history the emulator has to pack sent to the
+    /// packer, once the views drew what they show now: a block a view
+    /// shows is not one to pack.
+    Pack,
+    /// The terminal is freed and its views let go: the screen goes, and
+    /// the feeder ends.
+    Gone,
+}
+
 pub(super) struct Feeder {
     session: SessionId,
     /// None until it is built, and once a panic took it down.
     screen: Option<VtEmulator>,
     machine: Terminal,
     timers: Timers<Event>,
+    views: Views,
+    view_timers: Timers<views::Event>,
     /// Its PTY: the answers and the input, in order, and its size.
     pty: Box<dyn PtyWriter>,
     /// The title it handed out last.
@@ -79,14 +111,16 @@ pub(super) struct Feeder {
     inbox: Sender<Inbound>,
     out: Outs,
     clipboard: Arc<dyn Clipboard>,
+    /// Where its views are shown.
+    shown: Arc<Shown>,
     /// Set once the app closes: read before each message, so the end
     /// overtakes a backlog.
     closing: Arc<AtomicBool>,
 }
 
 impl Feeder {
-    /// A terminal of `grid`, its PTY `pty` at that size; its screen is
-    /// built on the feeder's own thread ([`Feeder::build`]).
+    /// A terminal of `grid`, its PTY `pty` at that size, and no view yet;
+    /// its screen is built on the feeder's own thread ([`Feeder::build`]).
     pub fn new(
         session: SessionId,
         grid: Grid,
@@ -100,6 +134,7 @@ impl Feeder {
             packer,
             out,
             clipboard,
+            shown,
             closing,
         } = common;
         Feeder {
@@ -107,6 +142,8 @@ impl Feeder {
             screen: None,
             machine: Terminal::new(grid),
             timers: Timers::default(),
+            views: Views::new(grid),
+            view_timers: Timers::default(),
             pty,
             title: None,
             credit,
@@ -115,6 +152,7 @@ impl Feeder {
             inbox,
             out,
             clipboard,
+            shown,
             closing,
         }
     }
@@ -129,7 +167,11 @@ impl Feeder {
             if self.timers_due() == Flow::End {
                 return;
             }
-            let message = match self.timers.next() {
+            let next = [self.timers.next(), self.view_timers.next()]
+                .into_iter()
+                .flatten()
+                .min();
+            let message = match next {
                 Some(at) => {
                     match inbound.recv_timeout(at.saturating_duration_since(Instant::now())) {
                         Ok(message) => message,
@@ -169,20 +211,28 @@ impl Feeder {
         }
     }
 
-    /// Every timer due by now, each stepped in its own guard.
+    /// Every timer due by now, of either machine, each stepped in its own
+    /// guard.
     fn timers_due(&mut self) -> Flow {
-        while let Some(event) = self.timers.due(Instant::now()) {
-            if self.guarded(|feeder| feeder.step(event)) == Flow::End {
+        loop {
+            let now = Instant::now();
+            let step = match self.timers.due(now) {
+                Some(event) => Step::Terminal(event),
+                None => match self.view_timers.due(now) {
+                    Some(event) => Step::Views(event),
+                    None => return Flow::On,
+                },
+            };
+            if self.guarded(|feeder| feeder.steps(step)) == Flow::End {
                 return Flow::End;
             }
         }
-        Flow::On
     }
 
     /// `work`, and the screen dropped if it panicked: its history is lost
     /// and it may be half changed. [`Out::Fell`] is said once, when the
-    /// screen goes. The machine was assigned before any effect ran, so it
-    /// stays whole and goes on.
+    /// screen goes. Each machine was assigned before any effect of its ran,
+    /// so it stays whole and goes on.
     fn guarded(&mut self, work: impl FnOnce(&mut Feeder) -> Flow) -> Flow {
         match panic::catch_unwind(AssertUnwindSafe(|| work(self))) {
             Ok(flow) => flow,
@@ -210,7 +260,8 @@ impl Feeder {
     fn handle(&mut self, message: Inbound) -> Flow {
         match message {
             Inbound::Output(bytes) => self.output(&bytes),
-            Inbound::Event(event) => self.step(event),
+            Inbound::Event(event) => self.steps(Step::Terminal(event)),
+            Inbound::View(event) => self.steps(Step::Views(event)),
             Inbound::Input(input) => {
                 // A fallen screen has no modes to write it by.
                 if let Some(screen) = &self.screen {
@@ -218,7 +269,7 @@ impl Feeder {
                         self.pty.write(bytes);
                     }
                 }
-                Flow::On
+                self.steps(Step::Views(views::Event::Wrote(input.writer())))
             }
             Inbound::Packed(packed) => {
                 // After a fall there is no history to keep it.
@@ -242,10 +293,9 @@ impl Feeder {
     /// each piece its answers go to the PTY at once — an open update holds
     /// only the Frames — and what the program reported is handed out, or
     /// put on the clipboard, as the domain's reports say (a title only
-    /// when it changed); then
-    /// the piece goes to the machine with its length and the emulator's two
-    /// facts as they are. A fallen screen drops the bytes, so the program
-    /// never waits on it.
+    /// when it changed); then the piece goes to the machine with its length
+    /// and the emulator's two facts as they are. A fallen screen drops the
+    /// bytes, so the program never waits on it.
     fn output(&mut self, bytes: &[u8]) -> Flow {
         let mut rest = bytes;
         while !rest.is_empty() {
@@ -270,38 +320,53 @@ impl Feeder {
                 stopped: stop.is_some(),
                 held: screen.modes().synchronized_output,
             };
-            if self.step(fed) == Flow::End {
+            if self.steps(Step::Terminal(fed)) == Flow::End {
                 return Flow::End;
             }
         }
         Flow::On
     }
 
-    /// `event` told to the machine: its state taken, the timers it owes now
-    /// armed, and what it asks carried out in order. The timers are owed
-    /// before the effects run, so an effect that panics leaves none of them
-    /// unarmed.
-    fn step(&mut self, event: Event) -> Flow {
+    /// `first` stepped, then every step its effects queue for the other
+    /// machine, in order, until none is left or the feeder ends.
+    fn steps(&mut self, first: Step) -> Flow {
+        let mut queue = VecDeque::from([first]);
+        while let Some(step) = queue.pop_front() {
+            match step {
+                Step::Terminal(event) => self.step(event, &mut queue),
+                Step::Views(event) => self.step_views(event, &mut queue),
+                Step::Pack => self.pack(),
+                Step::Gone => {
+                    self.shown.forget(self.session);
+                    self.screen = None;
+                    return Flow::End;
+                }
+            }
+        }
+        Flow::On
+    }
+
+    /// `event` told to the terminal's machine: its state taken, the timers
+    /// it owes now armed, and what it asks carried out in order. The timers
+    /// are owed before the effects run, so an effect that panics leaves
+    /// none of them unarmed.
+    fn step(&mut self, event: Event, queue: &mut VecDeque<Step>) {
         let Next { state, effects } = terminal::update(&self.machine, event);
         if let Some(state) = state {
             self.machine = state;
         }
         self.timers
             .owe(terminal::work(&self.machine), Instant::now());
-        let mut flow = Flow::On;
         for effect in effects {
-            if self.carry_out(effect) == Flow::End {
-                flow = Flow::End;
-            }
+            self.carry_out(effect, queue);
         }
-        flow
     }
 
-    /// What the machine asks. One that needs the screen does nothing once
-    /// it has fallen.
-    fn carry_out(&mut self, effect: Effect) -> Flow {
+    /// What the terminal's machine asks. One that needs the screen does
+    /// nothing once it has fallen.
+    fn carry_out(&mut self, effect: Effect, queue: &mut VecDeque<Step>) {
         match effect {
-            Effect::Show => self.show(),
+            Effect::Show => self.show(queue),
             Effect::EndUpdate => {
                 if let Some(screen) = &mut self.screen {
                     screen.end_synchronized_update();
@@ -313,35 +378,95 @@ impl Feeder {
                 }
             }
             Effect::PtySize(grid) => self.pty.resize(grid),
-            Effect::Free => {
-                self.screen = None;
-                self.say(Out::Freed);
-                return Flow::End;
-            }
+            // Its views are let go first, while their routes still name it.
+            Effect::Free => queue.extend([Step::Views(views::Event::Free), Step::Gone]),
         }
-        Flow::On
     }
 
-    /// The frame of output closed, the rows the live screen shows kept
-    /// unpacked, its Frame handed out, and every block of the history the
-    /// emulator has to pack sent to the packer, each reply coming back
-    /// through this inbox.
-    fn show(&mut self) {
+    /// The frame of output closed, the views told the screen changed, and
+    /// the history packed once they drew.
+    fn show(&mut self, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
         };
         screen.close_frame();
-        let height = screen.view().visible_rows();
-        let (top, rows) = frame::window(&screen.view(), Viewport::Bottom, height);
-        screen.show(top, rows);
-        let shown = frame::build(screen.view(), Viewport::Bottom, height, &self.theme, &[]);
-        (self.out)(self.session, Out::Frame(Arc::new(shown)));
+        queue.extend([Step::Views(views::Event::Changed), Step::Pack]);
+    }
+
+    /// Every block of the history the emulator has to pack sent to the
+    /// packer, each reply coming back through this inbox.
+    fn pack(&mut self) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
         while let Some(job) = screen.take_pack_job() {
             let inbox = self.inbox.clone();
             self.packer.pack(job, move |packed| {
                 let _ = inbox.send(Inbound::Packed(packed));
             });
         }
+    }
+
+    /// `event` told to the views' machine, as [`Feeder::step`] tells the
+    /// terminal's.
+    fn step_views(&mut self, event: views::Event, queue: &mut VecDeque<Step>) {
+        let Next { state, effects } = views::update(&self.views, event);
+        if let Some(state) = state {
+            self.views = state;
+        }
+        self.view_timers
+            .owe(views::work(&self.views), Instant::now());
+        for effect in effects {
+            self.carry_out_views(effect, queue);
+        }
+    }
+
+    /// What the views' machine asks.
+    fn carry_out_views(&mut self, effect: views::Effect, queue: &mut VecDeque<Step>) {
+        match effect {
+            views::Effect::Size(grid) => queue.push_back(Step::Terminal(Event::Resized(grid))),
+            views::Effect::Draw(draw) => self.draw(&draw, queue),
+            views::Effect::Turn {
+                view,
+                event,
+                lines,
+                by,
+                at,
+            } => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                match screen.wheel(&event, lines) {
+                    Wheel::Send(bytes) => self.pty.write(bytes),
+                    Wheel::ScrollView => {
+                        queue.push_back(Step::Views(views::Event::Scrolled { view, by, at }));
+                    }
+                    Wheel::Nothing => {}
+                }
+            }
+            views::Effect::Release(view) => self.shown.release(self.session, view),
+        }
+    }
+
+    /// `draw`'s view seated against the history, the rows it shows kept
+    /// unpacked, its Frame built and shown, and the view told where it
+    /// stands — before anything else queued, so no later draw of the view
+    /// starts from where it stood before. A fallen screen draws nothing.
+    fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        let seated = views::seat(&screen.view(), draw, screen.wipes());
+        let rows = usize::from(draw.rows);
+        let (top, count) = frame::window(&screen.view(), seated.viewport, rows);
+        screen.show(top, count);
+        let built = frame::build(screen.view(), seated.viewport, rows, &self.theme, &[]);
+        self.shown.show(self.session, draw.view, Arc::new(built));
+        queue.push_front(Step::Views(views::Event::Seated {
+            view: draw.view,
+            position: seated.position,
+            used: draw.by,
+        }));
     }
 }
 

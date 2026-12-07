@@ -13,7 +13,8 @@
 //!    Frame), for the share of the rest — the Frame, its hand-over and the
 //!    packing.
 //!
-//! Each terminal writes to a PTY that drops everything.
+//! Each terminal writes to a PTY that drops everything, and is shown in one
+//! view of its size on a display that only counts its Frames.
 //!
 //! The CPU is the whole process's (`getrusage`): the feeder, the history's
 //! packer, and this thread, which only hands the pieces over and waits.
@@ -32,16 +33,19 @@ fn main() {}
 mod measure {
     use std::hint::black_box;
     use std::mem::MaybeUninit;
-    use std::sync::mpsc::{self, Receiver};
-    use std::sync::Arc;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
     use keepdeck_terminal::domain::clipboard::Clipboard;
+    use keepdeck_terminal::domain::display::TerminalDisplay;
+    use keepdeck_terminal::domain::frame::Frame;
+    use keepdeck_terminal::domain::layout::{Layout, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::terminal::{setup, Grid, PtyWriter};
     use keepdeck_terminal::domain::theme::{Rgba, TerminalTheme};
-    use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
+    use keepdeck_terminal::infrastructure::terminals::Terminals;
     use keepdeck_vt::VtEmulator;
 
     const GRID: Grid = Grid {
@@ -215,20 +219,33 @@ mod measure {
         fn write(&self, _: String) {}
     }
 
-    /// The terminals, and a word for every Frame they hand out.
+    /// The display the terminals are shown on: a word for every Frame.
+    struct Count(Mutex<Sender<()>>);
+
+    impl TerminalDisplay for Count {
+        fn connect(&self) {}
+
+        fn place(&self, _: Layout) {}
+
+        fn show(&self, _: ViewId, _: Arc<Frame>) {
+            let _ = self.0.lock().map(|tell| tell.send(()));
+        }
+
+        fn release(&self, _: ViewId) {}
+    }
+
+    /// The terminals, and a word for every Frame they show.
     fn terminals() -> (Terminals, Receiver<()>) {
         let (tell, frames) = mpsc::channel();
-        let terminals = Terminals::new(theme(), HISTORY, Arc::new(Discard), move |_, out| {
-            if let Out::Frame(_) = out {
-                let _ = tell.send(());
-            }
-        })
-        .expect("the packer's thread");
+        let terminals = Terminals::new(theme(), HISTORY, Arc::new(Discard), |_, _| ())
+            .expect("the packer's thread");
+        terminals.attach(Arc::new(Count(Mutex::new(tell))));
         (terminals, frames)
     }
 
-    /// `pieces` handed to a new terminal by `hand`, every Frame waited for:
-    /// the wall time, the CPU time and the Frames.
+    /// `pieces` handed to a new terminal shown in a view of its size by
+    /// `hand`, every Frame waited for: the wall time, the CPU time and the
+    /// Frames.
     fn fed(
         terminals: &Terminals,
         frames: &Receiver<()>,
@@ -238,6 +255,13 @@ mod measure {
         terminals
             .open(session, GRID, Box::new(Discard))
             .expect("a feeder");
+        terminals.layout(&[ViewTerminal {
+            view: ViewId(session.0),
+            session,
+            cols: GRID.cols,
+            rows: GRID.rows,
+        }]);
+        frames.recv().expect("the view's first Frame");
         let (start, used) = (Instant::now(), cpu());
         let pieces = hand(&|piece| terminals.output(session, piece));
         for _ in 0..pieces {

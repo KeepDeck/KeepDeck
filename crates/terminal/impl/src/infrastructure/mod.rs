@@ -2,13 +2,15 @@
 //! [`crate::domain::frame::Frame`] ([`paint`], wgpu only), the render loop
 //! that draws each shown pane when its Frame changes (`render_loop`, wgpu
 //! only), the terminals — each a feeder thread that reads its program's
-//! output into its screen and hands its Frames out ([`terminals`]) — the
+//! output into its screen and shows its Frames in the views that show it
+//! ([`terminals`]) — the
 //! thread that packs the histories' closed blocks ([`packer`]) and, on
 //! macOS, where its face is and the display its panes are shown in
 //! ([`macos`]), behind the domain's port ([`crate::domain::display`]). No
 //! rule lives here: the painter draws what a Frame says, the render loop
 //! draws what changed whenever the display ticks, a feeder carries out what
-//! its terminal's machine ([`crate::domain::terminal`]) decides, the packer
+//! its terminal's machine ([`crate::domain::terminal`]) and its views'
+//! ([`crate::domain::views`]) decide, the packer
 //! packs what a history hands out, and the display places what the epochs'
 //! machine of the domain ([`crate::domain::epochs`]) decides.
 

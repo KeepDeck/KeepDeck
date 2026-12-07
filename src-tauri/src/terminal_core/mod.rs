@@ -126,17 +126,13 @@ impl TerminalCore {
         Ok(MARKER)
     }
 
-    /// The page's layout and the size it shows each view's terminal at:
-    /// each terminal takes its size. The layout itself is the display's,
-    /// and the window has none attached yet. Which size a terminal shown in
-    /// two views takes is the views machine's to decide; until it exists,
-    /// each view hands its size on in turn, so the last listed stands — an
-    /// accident of this loop, not a rule anyone may lean on.
+    /// The page's layout and the terminal and size of each view it shows:
+    /// the window's terminals are told, and each terminal's views decide
+    /// what size it takes and what they draw. The layout itself is the
+    /// display's, and the window has none attached yet.
     pub fn layout(&self, _layout: Layout, views: &[ViewTerminal]) {
         if let Some(terminals) = self.terminals() {
-            for view in views {
-                terminals.resize(view.session, view.grid());
-            }
+            terminals.layout(views);
         }
     }
 
@@ -167,9 +163,7 @@ impl TerminalCore {
 }
 
 /// What the window's terminals hand out, routed: a title and a fall go to
-/// the page. Frames reach no display until the window has one attached, and
-/// a released terminal's last word has no reader before the views have
-/// their owner; the clipboard is the Clipboard port's, and no request for it
+/// the page. The clipboard is the Clipboard port's, and no request for it
 /// comes out; the directory, a prompt's marks and the icon name have no
 /// reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
@@ -177,9 +171,7 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
         let fact = match out {
             Out::Fact(Fact::Title(title)) => TerminalFact::Title { session, title },
             Out::Fell => TerminalFact::Fell { session },
-            Out::Frame(_)
-            | Out::Freed
-            | Out::Fact(
+            Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,
         };
