@@ -4,6 +4,7 @@
 
 use std::ffi::c_void;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -19,6 +20,13 @@ use crate::infrastructure::paint::{LostReason, PixelSize};
 const VIEW: ViewId = ViewId(7);
 /// `VIEW` in its hole.
 const HOLE: Slot = Slot::Hole(VIEW);
+
+/// A refresh of the display.
+fn tick() -> Input {
+    Input::Tick(FrameTick {
+        at: Duration::from_secs(1),
+    })
+}
 
 /// A render loop over a painter of its own.
 struct Rig {
@@ -151,10 +159,10 @@ fn a_changed_frame_is_drawn_once_then_the_loop_sleeps() {
 
     let outputs = rig.submit(VIEW, blank(100, 30));
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
-    let outputs = rig.handle(Input::Tick);
+    let outputs = rig.handle(tick());
     assert_eq!(layer.drawableSize(), rig.grid(100, 30, 2.0));
     assert!(outputs.is_empty(), "{outputs:?}");
-    let outputs = rig.handle(Input::Tick);
+    let outputs = rig.handle(tick());
     assert!(
         matches!(outputs[..], [Output::Ticks(false)]),
         "a tick with nothing to draw stops the ticks: {outputs:?}"
@@ -171,12 +179,12 @@ fn frames_that_come_once_per_refresh_keep_the_ticks_on() {
 
     // Each Frame lands just after the tick that drew the one before it.
     for columns in 82..90 {
-        let outputs = rig.handle(Input::Tick);
+        let outputs = rig.handle(tick());
         assert!(outputs.is_empty(), "a tick that drew: {outputs:?}");
         let outputs = rig.submit(VIEW, blank(columns, 24));
         assert!(outputs.is_empty(), "still ticking: {outputs:?}");
     }
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     assert_eq!(layer.drawableSize(), rig.grid(89, 24, 2.0));
 }
 
@@ -194,14 +202,14 @@ fn glyphs_missing_are_drawn_again_on_the_next_tick() {
 
     let outputs = rig.submit(VIEW, screen(10, 4, CellText::Char('M')));
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
-    let outputs = rig.handle(Input::Tick);
+    let outputs = rig.handle(tick());
     assert!(
         outputs.is_empty(),
         "drawn with glyphs missing, it is still dirty: {outputs:?}"
     );
-    let outputs = rig.handle(Input::Tick);
+    let outputs = rig.handle(tick());
     assert!(outputs.is_empty(), "drawn whole: {outputs:?}");
-    let outputs = rig.handle(Input::Tick);
+    let outputs = rig.handle(tick());
     assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
 }
 
@@ -212,9 +220,9 @@ fn an_adopted_pane_without_a_shown_frame_is_drawn_on_the_next_tick() {
     let (layer, outputs) = rig.adopt(HOLE, 0, None);
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
 
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
-    let outputs = rig.handle(Input::Tick);
+    let outputs = rig.handle(tick());
     assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
 }
 
@@ -230,13 +238,13 @@ fn an_occluded_window_draws_nothing_until_it_shows() {
         assert!(rig.handle(hide(true)).is_empty());
         let outputs = rig.submit(VIEW, blank(100, 30));
         assert!(outputs.is_empty(), "no ticks while hidden: {outputs:?}");
-        let outputs = rig.handle(Input::Tick);
+        let outputs = rig.handle(tick());
         assert!(outputs.is_empty(), "{outputs:?}");
         assert_eq!(layer.drawableSize(), before, "nothing drawn while hidden");
 
         let outputs = rig.handle(hide(false));
         assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
-        rig.handle(Input::Tick);
+        rig.handle(tick());
         assert_eq!(layer.drawableSize(), rig.grid(100, 30, 2.0));
         let outputs = rig.handle(hide(true));
         assert!(
@@ -251,7 +259,7 @@ fn a_release_frees_the_layer_and_its_drawables() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
     let (layer, _) = rig.adopt(HOLE, 0, None);
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     let weak = Weak::from_retained(&layer);
     drop(layer);
     assert!(weak.load().is_some(), "the surface holds its layer");
@@ -265,13 +273,13 @@ fn a_rescale_resizes_to_the_new_cell() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
     let (layer, _) = rig.adopt(HOLE, 0, None);
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
-    rig.handle(Input::Tick);
+    rig.handle(tick());
 
     let outputs = rig.handle(Input::Rescale(1.0));
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 1.0));
     assert_ne!(rig.grid(80, 24, 1.0), rig.grid(80, 24, 2.0));
 }
@@ -286,7 +294,7 @@ fn a_lost_device_rebuilds_the_painter_and_drops_every_pane() {
     let mut rig = Rig::new(sf_mono());
     lock(&rig.shared.latest).insert(VIEW, Arc::new(blank(80, 24)));
     let (layer, _) = rig.adopt(HOLE, 0, None);
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     let weak = Weak::from_retained(&layer);
     drop(layer);
 
@@ -330,11 +338,11 @@ fn an_adoption_from_an_old_painter_is_dropped() {
     let weak = Weak::from_retained(&stale);
     drop(stale);
     assert!(weak.load().is_none(), "a pane of an old painter is dropped");
-    assert!(rig.handle(Input::Tick).is_empty());
+    assert!(rig.handle(tick()).is_empty());
 
     let (layer, outputs) = rig.adopt(HOLE, 1, None);
     assert!(matches!(outputs[..], [Output::Ticks(true)]), "{outputs:?}");
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     assert_eq!(layer.drawableSize(), rig.grid(80, 24, 2.0));
 }
 
@@ -376,7 +384,7 @@ fn a_failed_rebuild_leaves_no_painter_and_draws_nothing() {
         outputs.is_empty(),
         "no ticks without a painter: {outputs:?}"
     );
-    assert!(rig.handle(Input::Tick).is_empty());
+    assert!(rig.handle(tick()).is_empty());
     assert_eq!(layer.drawableSize(), CGSize::new(1.0, 1.0), "nothing drawn");
 }
 
@@ -394,7 +402,7 @@ fn a_view_s_hole_and_ghost_are_drawn_from_its_one_frame() {
     let (_ghost, _) = rig.adopt(ghost, 0, Some(blank(80, 24)));
 
     rig.submit(VIEW, screen(80, 24, CellText::Char('a')));
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     let latest = lock(&rig.shared.latest).get(&VIEW).cloned();
     let latest = latest.expect("the view's Frame");
     for slot in [HOLE, ghost] {
@@ -408,7 +416,7 @@ fn a_view_s_hole_and_ghost_are_drawn_from_its_one_frame() {
     rig.handle(Input::Release(ghost));
     assert!(shows(&rig, ghost).is_none(), "the ghost is gone");
     rig.submit(VIEW, screen(80, 24, CellText::Char('b')));
-    rig.handle(Input::Tick);
+    rig.handle(tick());
     let latest = lock(&rig.shared.latest).get(&VIEW).cloned();
     let shown = shows(&rig, HOLE).expect("the hole is still drawn");
     assert!(Arc::ptr_eq(&shown, &latest.expect("the view's Frame")));

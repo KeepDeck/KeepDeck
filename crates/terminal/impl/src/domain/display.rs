@@ -4,12 +4,16 @@
 //! below the page implements it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::frame::Frame;
 use super::layout::{Layout, ViewId};
 
 /// A display of terminal views. Any thread may call it; the calls take effect
 /// in the order they were made.
+///
+/// A display's refreshes, each a [`FrameTick`], drive the drawing of its
+/// views.
 pub trait TerminalDisplay: Send + Sync {
     /// A new page life: its layouts' epochs start anew, wherever its page
     /// starts them.
@@ -25,4 +29,13 @@ pub trait TerminalDisplay: Send + Sync {
 
     /// `view` is gone: its Frame is forgotten and its panes go.
     fn release(&self, view: ViewId);
+}
+
+/// One refresh of the display: `at` is when the frame drawn for it shows,
+/// on the clock the system's input events are stamped with — the time since
+/// the machine started, not counting sleep. What a view shows at a time is
+/// drawn for the refresh of that time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameTick {
+    pub at: Duration,
 }

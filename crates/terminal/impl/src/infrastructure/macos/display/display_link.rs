@@ -1,31 +1,39 @@
 //! The display's refresh, as ticks for the render thread: the below host
 //! view's CADisplayLink, run on a thread of its own. It follows the window's
-//! display and keeps the tightest time. A tick is queued at most once, and
-//! the link pauses while the render loop has nothing to draw.
+//! display and keeps the tightest time. Each tick carries the time its
+//! refresh shows on screen, the link's target time. A tick is queued at most
+//! once, and taken at the latest refresh's time; the link pauses while the
+//! render loop has nothing to draw.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::NSObject;
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
-use objc2_core_foundation::{kCFRunLoopCommonModes, CFRetained, CFRunLoop};
+use objc2_core_foundation::{kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFTimeInterval};
 use objc2_foundation::{NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
 use objc2_quartz_core::CADisplayLink;
 
 use super::AttachError;
+use crate::domain::display::FrameTick;
 use crate::infrastructure::render_loop::Input;
 
-/// What a display link shares with the render thread: where ticks go, and
+/// What a display link shares with the render thread: where ticks go,
 /// whether one is already queued — a tick the render thread has not taken
-/// yet is not queued again.
+/// yet is not queued again — and the latest refresh's time, which the
+/// render thread takes it at: a tick taken late draws for the refresh that
+/// shows what it draws, not for one already gone.
 pub(super) struct TickQueue {
     input: Sender<Input>,
     queued: AtomicBool,
+    /// The latest refresh's target time, in nanoseconds.
+    latest: AtomicU64,
 }
 
 impl TickQueue {
@@ -33,19 +41,38 @@ impl TickQueue {
         TickQueue {
             input,
             queued: AtomicBool::new(false),
+            latest: AtomicU64::new(0),
         }
     }
 
-    fn tick(&self) {
-        if !self.queued.swap(true, Ordering::AcqRel) {
-            let _ = self.input.send(Input::Tick);
+    /// A refresh that shows at `at`. The time is kept before the tick is
+    /// queued, and read after the render thread let the next one queue: a
+    /// refresh that found its tick still queued is the one the render thread
+    /// takes it at.
+    fn tick(&self, at: Duration) {
+        let nanos = u64::try_from(at.as_nanos()).unwrap_or(u64::MAX);
+        self.latest.store(nanos, Ordering::SeqCst);
+        if !self.queued.swap(true, Ordering::SeqCst) {
+            let _ = self.input.send(Input::Tick(FrameTick { at }));
         }
     }
 
-    /// The render thread took the queued tick: the next one is queued.
-    pub fn taken(&self) {
-        self.queued.store(false, Ordering::Release);
+    /// The render thread took the queued tick: the next one is queued, and
+    /// the tick it draws is the latest refresh's.
+    #[must_use = "the tick to draw is the latest refresh's, not the queued one"]
+    pub fn taken(&self) -> FrameTick {
+        self.queued.store(false, Ordering::SeqCst);
+        FrameTick {
+            at: Duration::from_nanos(self.latest.load(Ordering::SeqCst)),
+        }
     }
+}
+
+/// A time of the link's clock (seconds since the machine started, as
+/// `NSEvent`'s timestamps), as a duration; none before it, which it never
+/// gives, is its start.
+fn uptime(seconds: CFTimeInterval) -> Duration {
+    Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO)
 }
 
 /// The display link, owned by the main thread; dropping it stops it.
@@ -148,12 +175,13 @@ pub(super) struct Pausing {
 }
 
 impl Pausing {
-    /// On the tick thread: a tick if one is wanted, else the link pauses
-    /// itself. Wanted again in the meantime, it resumes at once: either this
-    /// thread or the render thread takes `paused` back, never both.
+    /// On the tick thread: a tick at the link's target time if one is
+    /// wanted, else the link pauses itself. Wanted again in the meantime, it
+    /// resumes at once: either this thread or the render thread takes
+    /// `paused` back, never both.
     fn on_tick(&self, link: &CADisplayLink) {
         if self.wanted.load(Ordering::SeqCst) {
-            self.queue.tick();
+            self.queue.tick(uptime(link.targetTimestamp()));
             return;
         }
         self.paused.store(true, Ordering::SeqCst);

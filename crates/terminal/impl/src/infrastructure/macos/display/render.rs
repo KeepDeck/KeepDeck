@@ -72,9 +72,10 @@ impl Running {
         reporting_a_panic(&facts, || {
             while let Ok(input) = inputs.recv() {
                 let stop = matches!(input, Input::Stop);
-                if matches!(input, Input::Tick) {
-                    queue.taken();
-                }
+                let input = match input {
+                    Input::Tick(_) => Input::Tick(queue.taken()),
+                    input => input,
+                };
                 for output in committed(|| render.handle(input)) {
                     match output {
                         Output::Ticks(on) => switch.want(on),

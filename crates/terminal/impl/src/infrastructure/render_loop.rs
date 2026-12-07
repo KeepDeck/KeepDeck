@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::domain::display::FrameTick;
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::paint::{
@@ -74,8 +75,17 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What the render loop is told, in order.
 pub(crate) enum Input {
-    /// The display refreshed.
-    Tick,
+    /// The display refreshes: what is drawn now shows at the tick's time.
+    Tick(
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "the time a gliding Frame is cut at, and no Frame glides yet"
+            )
+        )]
+        FrameTick,
+    ),
     /// A view's entry in [`Shared::latest`] changed.
     Submitted,
     /// A shown pane, from now on drawn here.
@@ -181,7 +191,7 @@ impl RenderLoop {
         let mut outputs = Vec::new();
         let mut idle_tick = false;
         match input {
-            Input::Tick => idle_tick = !self.tick(&mut outputs),
+            Input::Tick(_) => idle_tick = !self.tick(&mut outputs),
             Input::Submitted | Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
             Input::Release(slot) => {
