@@ -407,12 +407,8 @@ proptest! {
         prop_assert!(!em.modes().alt_screen);
         // The batch is read: history an ED3 or RIS set aside is settled.
         em.close_frame();
-        // The resize takes the newest held lines back into the ring, from
-        // a row this side does not see.
-        let held = em.view().held();
-        let befores: Vec<Vec<Vec<Cell>>> =
-            (0..=held).map(|pulled| logical_lines(&em, true, pulled)).collect();
-        let before = &befores[held];
+        // The resize takes the newest stored lines back into the ring.
+        let before = logical_lines(&em, true, pull_start(&em, rows));
         let first = em.view().first();
         em.resize(width, rows);
         // xterm moves the cursor up for every row a widening removes, below
@@ -429,12 +425,12 @@ proptest! {
             .iter()
             .position(|cell| cell.has_content() || cell.is_spacer())
             .unwrap_or(after[0].len());
-        let kept = befores.iter().any(|before| (0..=before.len().min(evicted)).any(|dropped| {
+        let kept = (0..=before.len().min(evicted)).any(|dropped| {
             let old = &before[dropped..];
             let top = |line: &Vec<Cell>| if evicted > 0 { line.ends_with(&after[0][cut_start..]) } else { *line == after[0] };
             old.is_empty()
                 || (after.len() >= old.len() && top(&old[0]) && old[1..] == after[1..old.len()])
-        }));
+        });
         prop_assert!(
             kept,
             "the lines above the cursor {:?} became {:?}",
@@ -529,6 +525,28 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool, pulled: usize) -> Vec<Vec<
         }
     }
     lines
+}
+
+/// The held row a resize to `rows` rows starts taking lines back into the
+/// screen's ring from (`pull_back`): the first row of the newest `rows`
+/// lines the history stores, or the ring's first row when it stores none.
+/// The ring starts at the screen's first row's line: its rows above the
+/// screen are the open line's, which the history does not store yet.
+fn pull_start(em: &VtEmulator, rows: usize) -> usize {
+    let view = em.view();
+    let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
+    let open = ids[view.visible_start()].line;
+    let ring = ids
+        .iter()
+        .position(|id| id.line == open)
+        .expect("the screen's first row is held");
+    let starts: Vec<usize> = (0..ring)
+        .filter(|&at| at == 0 || ids[at - 1].line != ids[at].line)
+        .collect();
+    match starts.len().min(rows) {
+        0 => ring,
+        pulled => starts[starts.len() - pulled],
+    }
 }
 
 /// The columns a wide head's cluster took where it was written: Ink's span
