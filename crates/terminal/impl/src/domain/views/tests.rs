@@ -191,12 +191,9 @@ fn the_first_listed_view_sizes_the_terminal_and_the_resize_draws_the_views() {
         [Effect::Size(TALL)],
         "the terminal's change draws them"
     );
-    // The second listed sizes nothing, nor does a view listed twice.
-    let effects = on(
-        &mut views,
-        Event::Laid(vec![(V, TALL), (W, SIZE), (V, SIZE)]),
-    );
-    assert!(effects.is_empty(), "{effects:?}");
+    // The second listed sizes nothing.
+    let effects = on(&mut views, Event::Laid(vec![(V, TALL), (W, TALL)]));
+    assert_eq!(drawn(&effects), [W], "a new size: drawn, and nothing sized");
     let effects = on(&mut views, Event::Laid(vec![(W, SIZE), (V, TALL)]));
     assert_eq!(effects, [Effect::Size(SIZE)]);
     // Hidden views never size it: with V and W hidden, X's size stands.

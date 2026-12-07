@@ -506,8 +506,8 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     }
 }
 
-/// The views `listed` shown, in order, a view listed twice as listed
-/// first, the others hidden. The first sizes the terminal: at another size
+/// The views `listed` shown, in order — as the routes lay them out, none
+/// twice — the others hidden. The first sizes the terminal: at another size
 /// than the terminal's, the terminal takes it, and its screen's change
 /// draws every shown view. Else each view newly shown or of a new size is
 /// drawn.
@@ -516,9 +516,6 @@ fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
     let mut order = Vec::new();
     let mut fresh = Vec::new();
     for &(view, grid) in listed {
-        if order.contains(&view) {
-            continue;
-        }
         order.push(view);
         let row = next.rows.entry(view).or_insert_with(|| Row::new(grid));
         if !state.shown(view) || row.grid != grid {
