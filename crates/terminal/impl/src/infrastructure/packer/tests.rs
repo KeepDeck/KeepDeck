@@ -96,3 +96,21 @@ fn packer_packs_a_real_history_and_the_rows_stay() {
     em.install_packed(replies.recv_timeout(REPLY).expect("a reply after it"));
     drop(packer);
 }
+
+#[test]
+fn a_job_that_panics_loses_its_own_reply_and_the_next_is_packed() {
+    let mut em = emulator();
+    // 591 lines leave the screen: two closed blocks of 256.
+    feed(&mut em, 0..600);
+    let packer = Packer::start().expect("the packer's thread");
+    let first = em.take_pack_job().expect("a closed block");
+    packer.pack(first, |_| panic!("the reply fails"));
+    let second = em.take_pack_job().expect("the other closed block");
+    let (reply, replies) = mpsc::channel();
+    packer.pack(second, move |packed| {
+        reply.send(packed).expect("the test waits")
+    });
+    em.install_packed(replies.recv_timeout(REPLY).expect("the next job's reply"));
+    assert!(em.take_pack_job().is_none(), "the lost one stays out");
+    drop(packer);
+}

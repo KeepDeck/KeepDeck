@@ -3,9 +3,11 @@
 //! thread that feeds an emulator nor the render thread spends time on it.
 //! It decides nothing: which block and when is the history's
 //! (`VtEmulator::take_pack_job`), and whoever owns an emulator sends its jobs
-//! here and hands each reply back to it (`VtEmulator::install_packed`).
+//! here and hands each reply back to it (`VtEmulator::install_packed`). Every
+//! terminal shares it, so a job that panics loses its own reply alone.
 
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
@@ -29,7 +31,9 @@ impl Packer {
             .name("keepdeck-terminal-history-packer".into())
             .spawn(move || {
                 for (job, reply) in taken {
-                    reply(pack(&job));
+                    // One that panics loses its reply: its block stays
+                    // unpacked, and the jobs after it go on.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| reply(pack(&job))));
                 }
             })?;
         Ok(Packer {
@@ -39,10 +43,9 @@ impl Packer {
     }
 
     /// Packs `job` on the thread and hands the result to `reply`, there —
-    /// it wakes whoever owns the emulator and must not block. Once the
-    /// thread is gone (a packing or a reply panicked) the job is dropped
-    /// with no reply, and its block stays unpacked
-    /// (`VtEmulator::take_pack_job`).
+    /// it wakes whoever owns the emulator and must not block. A packing or
+    /// a reply that panics loses that reply alone: its block stays unpacked
+    /// (`VtEmulator::take_pack_job`), and the jobs after it are packed.
     pub fn pack(&self, job: PackJob, reply: impl FnOnce(Packed) + Send + 'static) {
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send((job, Box::new(reply)));
