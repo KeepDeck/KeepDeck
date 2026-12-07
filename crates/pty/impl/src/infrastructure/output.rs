@@ -19,7 +19,16 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::{ExitInfo, PtyEvent};
+use keepdeck_pty::ExitInfo;
+
+/// What a session's reader hands on, in order: its output, then its exit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PtyEvent {
+    /// A chunk of raw output bytes read from the PTY master.
+    Output(Vec<u8>),
+    /// The child exited; it follows all `Output`, and is always last.
+    Exited(ExitInfo),
+}
 
 /// How much undelivered output one session may hold before its oldest bytes
 /// are dropped.
@@ -82,9 +91,7 @@ fn drop_marker(bytes: usize) -> Vec<u8> {
 /// Whole-chunk match by design: the queue emits a marker alone, so anything
 /// with output around it is output, not a marker.
 pub fn parse_drop_marker(chunk: &[u8]) -> Option<usize> {
-    let digits = chunk
-        .strip_prefix(MARKER_HEAD)?
-        .strip_suffix(MARKER_TAIL)?;
+    let digits = chunk.strip_prefix(MARKER_HEAD)?.strip_suffix(MARKER_TAIL)?;
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
     }

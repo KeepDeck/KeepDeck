@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use keepdeck_pty::{Consumer, ExitInfo, PtyEvent};
+use keepdeck_pty::ExitInfo;
+use keepdeck_pty_sessions::infrastructure::output::{parse_drop_marker, Consumer, PtyEvent};
 use serde::{Deserialize, Serialize};
 
 /// The spawn request on the wire. `command` defaults to the user's shell.
@@ -137,7 +138,7 @@ pub(crate) fn deliver(
                 // leaves a trace in the log and not only on the screen. It
                 // arrives when the mark is finally drained — i.e. once
                 // delivery is moving again.
-                if let Some(lost) = keepdeck_pty::parse_drop_marker(&bytes) {
+                if let Some(lost) = parse_drop_marker(&bytes) {
                     log::warn!(
                         "session {session_id}: output dropped — {lost} bytes lost to a stalled consumer"
                     );
@@ -313,7 +314,7 @@ mod tests {
     }
 
     fn queue_of(events: Vec<PtyEvent>) -> Consumer {
-        let (producer, consumer) = keepdeck_pty::OutputQueue::new(1 << 20).split();
+        let (producer, consumer) = keepdeck_pty_sessions::infrastructure::output::OutputQueue::new(1 << 20).split();
         for event in events {
             producer.push(event);
         }
@@ -378,7 +379,7 @@ mod tests {
 
     #[test]
     fn output_apart_by_more_than_the_window_goes_as_separate_messages() {
-        let (producer, consumer) = keepdeck_pty::OutputQueue::new(1 << 20).split();
+        let (producer, consumer) = keepdeck_pty_sessions::infrastructure::output::OutputQueue::new(1 << 20).split();
         let writer = std::thread::spawn(move || {
             producer.push(PtyEvent::Output(b"first".to_vec()));
             std::thread::sleep(OUTPUT_COALESCE * 12);

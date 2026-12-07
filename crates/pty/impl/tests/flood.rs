@@ -10,12 +10,14 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use keepdeck_pty::{
-    parse_drop_marker, Consumer, PtyEvent, PtySession, PtySpec, TermSize, OUTPUT_CAP_BYTES,
+use keepdeck_pty::{PtySession, PtySpec, TermSize, STOP_GRACE};
+use keepdeck_pty_sessions::infrastructure::output::{
+    parse_drop_marker, Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES,
 };
+use keepdeck_pty_sessions::infrastructure::reader;
 
 fn spawn_sh(script: &str) -> (PtySession, Consumer) {
-    PtySession::spawn(PtySpec {
+    let (session, output) = PtySession::spawn(PtySpec {
         command: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),
@@ -23,7 +25,10 @@ fn spawn_sh(script: &str) -> (PtySession, Consumer) {
         cwd: None,
         size: TermSize::default(),
     })
-    .expect("spawn sh")
+    .expect("spawn sh");
+    let (producer, consumer) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
+    reader::start(output, producer, STOP_GRACE);
+    (session, consumer)
 }
 
 /// Wait for the child to be reaped, or give up at `deadline`.

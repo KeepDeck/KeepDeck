@@ -26,7 +26,9 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty::sessions::{
     self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets, Secret, Sessions, CALLER_WAIT,
 };
-use keepdeck_pty::{Consumer, PtyEvent, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize, STOP_GRACE};
+use keepdeck_pty_sessions::infrastructure::output::{OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
+use keepdeck_pty_sessions::infrastructure::reader;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -293,31 +295,36 @@ impl SessionMachine {
         let this = self.clone();
         let pane = owner.pane();
         let crossed = supervised(move || {
-            let mut consumer: Option<Consumer> = None;
+            let mut read: Option<PtyOutput> = None;
             let crossed = this.boundary.cross(attempt, || {
                 // From the OS spawn until the handle is in the table, the
                 // process may run where no terminal places it: an early
                 // caller waits for this to end.
                 let _opening = this.table.opening();
-                let (session, events) = PtySession::spawn(pty).map_err(|e| e.to_string())?;
+                let (session, output) = PtySession::spawn(pty).map_err(|e| e.to_string())?;
                 // No machine to own the session, or the app going: the door
-                // stops what it started itself.
+                // stops what it started itself, and reaps it.
                 if !this.alive() {
                     session.force_stop();
+                    output.abandon(STOP_GRACE);
                     return Err("the sessions machine is gone".into());
                 }
-                let id = this.table.insert(session, pane).map_err(|refused| {
-                    refused.force_stop();
-                    "the app is exiting".to_string()
-                })?;
-                consumer = Some(events);
+                let id = match this.table.insert(session, pane) {
+                    Ok(id) => id,
+                    Err(refused) => {
+                        refused.force_stop();
+                        output.abandon(STOP_GRACE);
+                        return Err("the app is exiting".to_string());
+                    }
+                };
+                read = Some(output);
                 Ok(id)
             });
-            Ok((crossed, consumer))
+            Ok((crossed, read))
         })
         .await;
-        let (id, events) = match crossed {
-            Ok((Ok(id), Some(events))) => (id, events),
+        let (id, output) = match crossed {
+            Ok((Ok(id), Some(output))) => (id, output),
             Ok((Err(why), _)) => {
                 lifecycle.send(LifecycleEvent::NotStarted { attempt });
                 return Err(OpenError::NotStarted(why));
@@ -328,6 +335,8 @@ impl SessionMachine {
             }
         };
         self.machine.send(Event::Registered { id: id.0, tag: Tag { owner, dir, attempt }, secrets });
+        let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
+        reader::start(output, producer, STOP_GRACE);
         let this = self.clone();
         std::thread::spawn(move || {
             let name = format!("session {}", id.0);

@@ -5,7 +5,10 @@
 
 use std::time::Duration;
 
-use keepdeck_pty::{PtyEvent, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtySession, PtySpec, TermSize};
+
+mod support;
+use support::{read, Seen};
 
 #[test]
 fn env_defaults_yield_to_the_inherited_environment() {
@@ -27,12 +30,16 @@ fn env_defaults_yield_to_the_inherited_environment() {
         size: TermSize::default(),
     };
     spec.env.push(("KD_PTY_TEST_NOISE".into(), "x".into()));
-    let (_session, rx) = PtySession::spawn(spec).expect("spawn sh");
+    let (_session, output) = PtySession::spawn(spec).expect("spawn sh");
+    let rx = read(output);
     let mut out = Vec::new();
-    while let Some(event) = rx.recv_timeout(Duration::from_secs(5)) {
-        match event {
-            PtyEvent::Output(bytes) => out.extend_from_slice(&bytes),
-            PtyEvent::Exited(_) => break,
+    while let Ok(seen) = rx.recv_timeout(Duration::from_secs(5)) {
+        match seen {
+            Seen::Output(bytes) => out.extend_from_slice(&bytes),
+            Seen::Exited(exit) => {
+                assert!(exit.success, "{exit:?}");
+                break;
+            }
         }
     }
     let text = String::from_utf8_lossy(&out);

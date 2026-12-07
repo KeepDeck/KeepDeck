@@ -43,6 +43,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # (TS_RS_EXPORT_DIR, .cargo/config.toml), never by hand.
 ts-rs = "12"
 keepdeck-pty = { path = "../crates/keepdeck-pty" }
+keepdeck-pty-sessions = { path = "../crates/pty/impl" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }
 keepdeck-lifecycle = { path = "../crates/lifecycle/impl" }

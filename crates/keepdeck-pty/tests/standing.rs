@@ -5,13 +5,17 @@
 
 #![cfg(unix)]
 
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use keepdeck_pty::sessions::Standing;
-use keepdeck_pty::{Consumer, PtyEvent, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtySession, PtySpec, TermSize};
+
+mod support;
+use support::{read, Seen};
 
 /// Accumulate output until every `NAME=<pid>` in `names` has appeared.
-fn read_pids(events: &Consumer, names: &[&str]) -> Vec<u32> {
+fn read_pids(events: &Receiver<Seen>, names: &[&str]) -> Vec<u32> {
     let started = Instant::now();
     let mut seen = String::new();
     while started.elapsed() < Duration::from_secs(5) {
@@ -20,9 +24,9 @@ fn read_pids(events: &Consumer, names: &[&str]) -> Vec<u32> {
             return pids;
         }
         match events.recv_timeout(Duration::from_millis(200)) {
-            Some(PtyEvent::Output(bytes)) => seen.push_str(&String::from_utf8_lossy(&bytes)),
-            Some(PtyEvent::Exited(info)) => panic!("exited ({info:?}); output: {seen}"),
-            None => {}
+            Ok(Seen::Output(bytes)) => seen.push_str(&String::from_utf8_lossy(&bytes)),
+            Ok(Seen::Exited(info)) => panic!("exited ({info:?}); output: {seen}"),
+            Err(_) => {}
         }
     }
     panic!("timed out waiting for {names:?}; output so far: {seen}");
@@ -47,8 +51,8 @@ fn a_pid_is_read_by_its_own_name_from_a_whole_line() {
     assert_eq!(pid_after("WHOOK=9\r\n", "HOOK"), None);
 }
 
-fn spawn_sh(script: &str) -> (PtySession, Consumer) {
-    PtySession::spawn(PtySpec {
+fn spawn_sh(script: &str) -> (PtySession, Receiver<Seen>) {
+    let (session, output) = PtySession::spawn(PtySpec {
         command: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),
@@ -56,7 +60,8 @@ fn spawn_sh(script: &str) -> (PtySession, Consumer) {
         cwd: None,
         size: TermSize::default(),
     })
-    .expect("spawn sh")
+    .expect("spawn sh");
+    (session, read(output))
 }
 
 fn kill(pid: u32) {

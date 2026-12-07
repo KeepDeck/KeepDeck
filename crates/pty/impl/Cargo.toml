@@ -1,0 +1,9 @@
+[package]
+name = "keepdeck-pty-sessions"
+version = "0.1.0"
+edition = "2021"
+description = "The PTY feature: KeepDeck's terminal sessions, their output read and handed on, their input written."
+
+[dependencies]
+# The pseudo-terminal and the process in it.
+keepdeck-pty = { path = "../../keepdeck-pty" }

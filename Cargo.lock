@@ -2979,6 +2979,7 @@ dependencies = [
  "keepdeck-lifecycle",
  "keepdeck-lifecycle-api",
  "keepdeck-pty",
+ "keepdeck-pty-sessions",
  "keepdeck-roles",
  "keepdeck-tasks",
  "keepdeck-usage",
@@ -3094,6 +3095,13 @@ dependencies = [
  "keepdeck-fsm",
  "libc",
  "portable-pty",
+]
+
+[[package]]
+name = "keepdeck-pty-sessions"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-pty",
 ]
 
 [[package]]

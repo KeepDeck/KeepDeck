@@ -176,9 +176,9 @@ impl Table {
 mod tests {
     use super::super::test_support::{first_pid, named_pid, sleeper};
     use super::*;
-    use keepdeck_pty::PtyEvent;
+    use keepdeck_pty_sessions::infrastructure::output::{Consumer, PtyEvent};
 
-    fn exited(events: &keepdeck_pty::Consumer, within: Duration) -> bool {
+    fn exited(events: &Consumer, within: Duration) -> bool {
         let deadline = Instant::now() + within;
         while Instant::now() < deadline {
             match events.recv_timeout(Duration::from_millis(50)) {

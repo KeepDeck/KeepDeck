@@ -1,12 +1,14 @@
 //! Real terminals for the session table's and machine's tests: a shell in a
 //! PTY, and the pids its script prints.
 
-use keepdeck_pty::{Consumer, PtyEvent, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtySession, PtySpec, TermSize, STOP_GRACE};
+use keepdeck_pty_sessions::infrastructure::output::{Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
+use keepdeck_pty_sessions::infrastructure::reader;
 use std::time::{Duration, Instant};
 
-/// `/bin/sh -c script` in a fresh PTY.
+/// `/bin/sh -c script` in a fresh PTY, its output read onto a queue.
 pub(super) fn sleeper(script: &str) -> (PtySession, Consumer) {
-    PtySession::spawn(PtySpec {
+    let (session, output) = PtySession::spawn(PtySpec {
         command: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),
@@ -14,7 +16,10 @@ pub(super) fn sleeper(script: &str) -> (PtySession, Consumer) {
         cwd: None,
         size: TermSize::default(),
     })
-    .expect("spawn sh")
+    .expect("spawn sh");
+    let (producer, consumer) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
+    reader::start(output, producer, STOP_GRACE);
+    (session, consumer)
 }
 
 /// The `PID=<n>` a test script printed first.
