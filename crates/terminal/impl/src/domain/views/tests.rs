@@ -897,8 +897,13 @@ fn a_pinned_view_shows_its_row_and_its_glide_in_physical_px() {
                 v0: -200.0,
                 t0: ms(3),
             },
+            stop: ms(3) + stops_after(100.0),
             row_px: 10.0,
         }
+    );
+    assert!(
+        stops_after(100.0) < stops_after(200.0),
+        "it stops where the glide in points does, sooner than its px would"
     );
     let following = Draw {
         glide: Some(segment),

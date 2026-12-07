@@ -75,6 +75,15 @@ pub struct Segment {
     pub t0: Duration,
 }
 
+impl Segment {
+    /// When the glide stops: [`stops_after`] its start. Its speed in points
+    /// says it — a segment scaled to another unit stops when the one in
+    /// points does.
+    pub fn stops_at(&self) -> Duration {
+        self.t0.saturating_add(stops_after(self.v0))
+    }
+}
+
 /// The speed of a movement of `delta` at `at`, over the time since `prev`
 /// was measured — [`MOMENTUM_DECAY_INTERVAL`] for the first — and never
 /// over less than [`MIN_VELOCITY_TIME_DELTA`].

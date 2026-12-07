@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use keepdeck_vt::{LineNo, RowId};
 
-use crate::domain::scroll::{stops_after, Segment};
+use crate::domain::scroll::Segment;
 use crate::domain::theme::Rgba;
 
 /// What one pane shows at one moment: everything the painter draws, nothing it
@@ -43,20 +43,22 @@ pub struct Frame {
 }
 
 /// A Frame's glide: where the view stands at any time, `segment` — physical
-/// px from the Frame's first row's top to the view's top edge — and the
-/// view's height, `rows` rows of `row_px` each.
+/// px from the Frame's first row's top to the view's top edge — until
+/// `stop`, where it stands still, and the view's height, `rows` rows of
+/// `row_px` each. The stop is the glide's in points, where the views
+/// decide it: a segment in px alone would decay to its floor later.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGlide {
     pub segment: Segment,
+    pub stop: Duration,
     pub rows: usize,
     pub row_px: f64,
 }
 
 impl FrameGlide {
-    /// Whether the glide still moves at `at`: until its speed has decayed
-    /// to a stop.
+    /// Whether the glide still moves at `at`: until its stop.
     pub fn moving(&self, at: Duration) -> bool {
-        at < self.segment.t0.saturating_add(stops_after(self.segment.v0))
+        at < self.stop
     }
 }
 
@@ -169,12 +171,13 @@ pub enum Viewport {
     At { top: RowId, offset_px: f32 },
     /// A glide from where `At { top, offset_px }` stands, along `segment`
     /// (physical px, its offset counted from that place, positive toward
-    /// newer rows) over rows of `row_px`: every row it passes over, to where
-    /// it stops, is held in the Frame.
+    /// newer rows) until `stop`, over rows of `row_px`: every row it passes
+    /// over, to where it stops, is held in the Frame.
     Glide {
         top: RowId,
         offset_px: f32,
         segment: Segment,
+        stop: Duration,
         row_px: f64,
     },
 }

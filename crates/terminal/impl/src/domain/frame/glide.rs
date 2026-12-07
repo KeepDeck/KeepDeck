@@ -6,7 +6,7 @@ use super::{Frame, FrameCursor, FrameSpan};
 use crate::domain::scroll::offset_at;
 
 /// What `frame` shows at `at`: a gliding Frame's cut — its view's rows from
-/// where the glide stands then, clamped to the rows the Frame holds, one
+/// where the glide stands then (where it stopped, past its stop), clamped to the rows the Frame holds, one
 /// more when it stands a part of a row down, with the cursor and the
 /// highlights moved along and those cut off dropped — gliding no more; a
 /// Frame that does not glide is itself.
@@ -17,7 +17,8 @@ pub fn glide_at(frame: &Frame, at: Duration) -> Frame {
     let len = frame.rows.len();
     let rows = glide.rows.clamp(1, len.max(1)).min(len);
     let row_px = glide.row_px;
-    let y = offset_at(&glide.segment, at);
+    // From its stop on, it stands where it stopped.
+    let y = offset_at(&glide.segment, at.min(glide.stop));
     let y = if y.is_finite() { y.max(0.0) } else { 0.0 };
     // Past the last place the view can stand at, it stands there.
     let first = ((y / row_px).floor() as usize).min(len - rows);

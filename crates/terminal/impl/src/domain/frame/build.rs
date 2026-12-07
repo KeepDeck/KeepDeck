@@ -3,6 +3,7 @@
 //! style, the cursor, and the highlights laid over.
 
 use std::iter;
+use std::time::Duration;
 
 use keepdeck_vt::{
     Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId, TermColor,
@@ -13,7 +14,7 @@ use super::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameGlide,
     FrameRow, FrameSpan, Highlight, HighlightKind, Underline, UnderlineStyle, Viewport,
 };
-use crate::domain::scroll::{offset_at, stops_after, Segment};
+use crate::domain::scroll::{offset_at, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 /// The Frame `screen` shows through `viewport` in a view `rows` rows tall,
@@ -128,6 +129,7 @@ impl Shown {
                 top,
                 offset_px,
                 segment,
+                stop,
                 row_px,
             } => {
                 if !(row_px > 0.0 && row_px.is_finite()) {
@@ -139,7 +141,7 @@ impl Shown {
                     0.0
                 };
                 let seated = screen.index_of(top).min(bottom) as f64 * row_px + offset;
-                let travel = travel(&segment);
+                let travel = travel(&segment, stop);
                 let lowest = (seated + travel.min(0.0)).max(0.0);
                 let highest = seated + travel.max(0.0);
                 let start = ((lowest / row_px).floor() as usize).min(bottom);
@@ -156,6 +158,7 @@ impl Shown {
                     offset_px: 0.0,
                     glide: Some(FrameGlide {
                         segment,
+                        stop,
                         rows,
                         row_px,
                     }),
@@ -165,10 +168,9 @@ impl Shown {
     }
 }
 
-/// How far `segment`'s glide goes from where it starts to where it stops,
-/// signed; nothing for a glide that is no number.
-fn travel(segment: &Segment) -> f64 {
-    let stop = segment.t0.saturating_add(stops_after(segment.v0));
+/// How far `segment`'s glide goes from where it starts to `stop`, signed;
+/// nothing for a glide that is no number.
+fn travel(segment: &Segment, stop: Duration) -> f64 {
     let travel = offset_at(segment, stop) - segment.o0;
     if travel.is_finite() {
         travel

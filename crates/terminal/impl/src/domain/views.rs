@@ -393,10 +393,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         },
         Event::Stopped { view, attempt } => match state.rows.get(&view).and_then(|row| row.glide) {
             Some(glide) if glide.attempt == attempt => {
-                let stop = glide
-                    .segment
-                    .t0
-                    .saturating_add(stops_after(glide.segment.v0));
+                let stop = glide.segment.stops_at();
                 state.changed(view, |row| row.fold(stop))
             }
             // A late timer of a glide halted, replaced or dropped.
@@ -587,8 +584,8 @@ fn moved(index: usize, into: f64, by: f64, row_pt: f64) -> (usize, f64) {
 
 /// The viewport a view at `position` shows through: the newest rows when
 /// it follows; else from its row, the part of it above the edge in
-/// physical px, gliding along `glide` (in px too) when it glides and the
-/// display's cell is known.
+/// physical px, gliding along `glide` (in px too, to the stop the glide in
+/// points has) when it glides and the display's cell is known.
 fn viewport(position: Position, glide: Option<Segment>, metrics: Option<Metrics>) -> Viewport {
     let Position::Pinned { top, into, .. } = position else {
         return Viewport::Bottom;
@@ -609,6 +606,7 @@ fn viewport(position: Position, glide: Option<Segment>, metrics: Option<Metrics>
                 v0: segment.v0 * metrics.scale,
                 t0: segment.t0,
             },
+            stop: segment.stops_at(),
             row_px: f64::from(metrics.cell.height),
         },
         None => Viewport::At { top, offset_px },

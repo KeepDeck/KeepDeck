@@ -439,6 +439,7 @@ fn gliding(rows: u64, v0: f64) -> Frame {
                 v0,
                 t0: START,
             },
+            stop: START + stops_after(v0),
             rows: 4,
             row_px: 10.0,
         }),

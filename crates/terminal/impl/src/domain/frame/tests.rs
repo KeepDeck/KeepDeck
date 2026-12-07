@@ -747,6 +747,7 @@ fn gliding(top: u64, offset_px: f32, v0: f64) -> Viewport {
         },
         offset_px,
         segment: segment(v0),
+        stop: stop(v0),
         row_px: ROW_PX,
     }
 }
@@ -809,6 +810,7 @@ fn a_gliding_frame_holds_every_row_its_glide_passes_over() {
         },
         offset_px: 0.0,
         segment: segment(2000.0),
+        stop: stop(2000.0),
         row_px: 0.0,
     };
     assert_eq!(tall(&em, flat, 2, &[]), tall(&em, at(10, 0.0), 2, &[]));
@@ -889,9 +891,38 @@ fn a_glide_cut_moves_the_cursor_and_the_highlights_along() {
 }
 
 #[test]
+fn a_glide_stands_still_from_the_stop_it_is_given() {
+    let em = numbered(200);
+    // A view at 2×: its glide in points stops when 1000 points a second
+    // have decayed to the floor, before its 2000 px a second would.
+    let sooner = ms(100) + stops_after(1000.0);
+    assert!(sooner < stop(2000.0));
+    let viewport = Viewport::Glide {
+        top: RowId {
+            line: LineNo(10),
+            sub: 0,
+        },
+        offset_px: 0.0,
+        segment: segment(2000.0),
+        stop: sooner,
+        row_px: ROW_PX,
+    };
+    let frame = tall(&em, viewport, 2, &[]);
+    let glide = frame.glide.expect("a gliding Frame");
+    assert!(glide.moving(sooner - ms(1)));
+    assert!(!glide.moving(sooner), "its stop is the one given");
+    assert_eq!(
+        glide_at(&frame, stop(2000.0)),
+        glide_at(&frame, sooner),
+        "and it goes no farther after it"
+    );
+}
+
+#[test]
 fn a_glide_moves_until_its_speed_has_decayed_to_a_stop() {
     let glide = |v0| FrameGlide {
         segment: segment(v0),
+        stop: stop(v0),
         rows: 2,
         row_px: ROW_PX,
     };
