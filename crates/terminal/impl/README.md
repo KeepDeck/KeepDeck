@@ -30,7 +30,7 @@ Through that port the feeder carries out:
   a program may name its terminal on every line, and only the name it
   has now is worth telling.
 - **Input.** «Paste and send» is one command of the domain,
-  `Input::Paste { text, submit }`: the paste is one write — line breaks as
+  `Input::Paste { text, submit, by }`: the paste is one write — line breaks as
   CR, bracketed only when the program set `?2004` by the time the feeder
   reaches it, nothing for an empty text — and Enter, when `submit`, a
   write of its own after it. Input comes through the terminal's inbox, so

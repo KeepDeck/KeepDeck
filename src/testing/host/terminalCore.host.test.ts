@@ -44,7 +44,7 @@ describe("the window's terminal core, through its doors", () => {
   }
 
   /** A paste for `session`'s program, as the page's input door sends it. */
-  const paste = (session: SessionId, text: string, submit = false) => invoke("term_input", { session, input: { kind: "paste", text, submit } satisfies Input });
+  const paste = (session: SessionId, text: string, submit = false) => invoke("term_input", { session, input: { kind: "paste", text, submit, by: "person" } satisfies Input });
 
   it("answers DA1, CPR and OSC 11 for a terminal no view shows, from its screen and the claimed theme", async () => {
     const p = await program(String.raw`printf '\033[c'; title "da1 $(upto 63)"

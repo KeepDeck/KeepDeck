@@ -1,6 +1,6 @@
 use keepdeck_vt::{Key, KeyPress, Modes, Mods};
 
-use super::{key_bytes, writes, Input};
+use super::{key_bytes, writes, Input, Writer};
 
 #[path = "../../../../../keepdeck-vt/tests/conformance/keys_rows.rs"]
 mod keys_rows;
@@ -103,6 +103,7 @@ fn paste(text: &str, submit: bool) -> Input {
     Input::Paste {
         text: text.to_string(),
         submit,
+        by: Writer::Person,
     }
 }
 
@@ -151,6 +152,23 @@ fn an_empty_paste_writes_nothing_and_submit_still_sends_enter() {
 #[test]
 fn a_paste_reads_as_the_page_writes_it() {
     let input: Input =
+        serde_json::from_str(r#"{"kind":"paste","text":"ls","submit":true,"by":"deck"}"#)
+            .expect("a paste");
+    assert_eq!(
+        input,
+        Input::Paste {
+            text: "ls".into(),
+            submit: true,
+            by: Writer::Deck,
+        }
+    );
+    assert_eq!(input.writer(), Writer::Deck);
+}
+
+#[test]
+fn a_paste_written_before_its_writer_was_said_is_the_persons() {
+    let input: Input =
         serde_json::from_str(r#"{"kind":"paste","text":"ls","submit":true}"#).expect("a paste");
     assert_eq!(input, paste("ls", true));
+    assert_eq!(input.writer(), Writer::Person);
 }

@@ -33,8 +33,12 @@ const ENTER: KeyPress = KeyPress {
 /// for them (a task's delivery, mail, an agent's `pane_write`). The
 /// person's input brings the terminal's views back to the newest output;
 /// the deck's moves none of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Writer {
+    /// Input written before anyone said who wrote it was the person's.
+    #[default]
     Person,
     Deck,
 }
@@ -44,8 +48,23 @@ pub enum Writer {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
 pub enum Input {
-    /// `text` pasted, then — when `submit` — Enter: «paste and send».
-    Paste { text: String, submit: bool },
+    /// `text` pasted, then — when `submit` — Enter: «paste and send»,
+    /// written `by` the person or the deck.
+    Paste {
+        text: String,
+        submit: bool,
+        #[serde(default)]
+        by: Writer,
+    },
+}
+
+impl Input {
+    /// Who wrote it.
+    pub fn writer(&self) -> Writer {
+        match self {
+            Input::Paste { by, .. } => *by,
+        }
+    }
 }
 
 /// The bytes a key press sends: xterm's, except KeepDeck's own Shift+Enter.
@@ -66,7 +85,7 @@ pub fn key_bytes(key: &KeyPress, modes: Modes) -> Option<Vec<u8>> {
 /// pressed.
 pub fn writes(input: &Input, modes: Modes) -> Vec<Vec<u8>> {
     match input {
-        Input::Paste { text, submit } => {
+        Input::Paste { text, submit, .. } => {
             let mut writes = Vec::new();
             if !text.is_empty() {
                 writes.push(encode_paste(text, modes.bracketed_paste));

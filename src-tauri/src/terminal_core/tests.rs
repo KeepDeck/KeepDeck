@@ -11,6 +11,7 @@ use keepdeck_pty_sessions::domain::mode::SessionMode;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_terminal::domain::frame::{CellText, Frame};
+use keepdeck_terminal::domain::keys::Writer;
 use keepdeck_terminal::domain::layout::{Epoch, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_vt::Clipboard;
@@ -92,6 +93,7 @@ fn enter() -> Input {
     Input::Paste {
         text: String::new(),
         submit: true,
+        by: Writer::Person,
     }
 }
 

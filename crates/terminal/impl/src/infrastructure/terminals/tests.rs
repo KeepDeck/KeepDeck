@@ -14,7 +14,7 @@ use keepdeck_vt::Fact;
 
 use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
 use crate::domain::frame::{CellText, Frame};
-use crate::domain::keys::Input;
+use crate::domain::keys::{Input, Writer};
 use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::infrastructure::render_loop::lock;
@@ -235,6 +235,7 @@ fn paste(text: &str, submit: bool) -> Input {
     Input::Paste {
         text: text.to_string(),
         submit,
+        by: Writer::Person,
     }
 }
 
