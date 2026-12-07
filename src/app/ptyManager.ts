@@ -103,6 +103,9 @@ interface Entry {
   /** Spawn identity: command + cwd. Args/env are spawn-time-only by design
    * (resume ids go stale the moment the session runs), so they don't key. */
   key: string;
+  /** The pane's session once the spawn resolved: live, or ended and kept
+   * until the close lets its terminal go — an exit frees nothing. Driven
+   * only while live ([`live`]). */
   session: Session | null;
   chunks: Uint8Array[];
   buffered: number;
@@ -223,10 +226,13 @@ export interface PtyManager {
   /** Sync the PTY grid to the view. Same no-op semantics as `write`. */
   resize(paneId: string, cols: number, rows: number): void;
   /**
-   * Let a pane's session go: its entry, its buffer, and — when the process is
-   * still there — a stop of that exact session. A close the lifecycle runs has
-   * already stopped it through the sessions machine; this only drops what the
-   * page held. Safe on unknown/already-closed panes.
+   * Let a pane's session go: its entry, its buffer, — when the process is
+   * still there — a stop of that exact session, and then the release of its
+   * terminal, the one way a terminal's screen and history go (its exit frees
+   * nothing; a session with no terminal has nothing to free). A close the
+   * lifecycle runs has already stopped it through the sessions machine; this
+   * drops what the page held and lets the terminal go. Every end of a pane
+   * comes here. Safe on unknown/already-closed panes.
    */
   close(paneId: string): Promise<void>;
 }
@@ -238,6 +244,21 @@ const NO_SESSION: PaneSessionState = { kind: "none" };
 
 function identity(spec: PaneSpawnSpec): string {
   return `${spec.command ?? ""}\u0000${spec.cwd ?? ""}`;
+}
+
+/** The session a pane may drive: its own, while its process runs. */
+function live(entry: Entry): Session | null {
+  return entry.exited ? null : entry.session;
+}
+
+/** Free `session`'s terminal: the pane that held it is let go. What it
+ * freed is the core's to say; a release that did not go through has
+ * nothing to undo. */
+function release(paneId: string, session: Session): Promise<void> {
+  return session.release().then(
+    (released) => log.debug("web:pty", `${paneId}: release (${released})`),
+    (e: unknown) => log.debug("web:pty", `${paneId}: release failed: ${errorMessage(e)}`),
+  );
 }
 
 function remember(entry: Entry, bytes: Uint8Array): void {
@@ -364,7 +385,6 @@ export function createPtyManager(open: OpenSession): PtyManager {
           remember(entry, bytes);
         } else {
           entry.exited = { code: event.code };
-          entry.session = null;
           setSessionState(paneId, { kind: "exited", code: event.code });
           log.info("web:pty", `${paneId}: exited (code ${event.code ?? "?"})`);
           const sink = sinks.get(paneId);
@@ -378,8 +398,11 @@ export function createPtyManager(open: OpenSession): PtyManager {
       .then((session) => {
         if (entry.closed) {
           // The pane was closed while the spawn was in flight — stop the
-          // process the moment it exists.
-          void session.stop().catch(() => {});
+          // process the moment it exists, then let its terminal go.
+          void session
+            .stop()
+            .catch(() => {})
+            .then(() => release(paneId, session));
           return;
         }
         entry.session = session;
@@ -440,18 +463,20 @@ export function createPtyManager(open: OpenSession): PtyManager {
 
   function write(paneId: string, data: string): void {
     const entry = entries.get(paneId);
-    const session = entry?.session;
+    const session = entry ? live(entry) : null;
     if (!entry || !session) return;
     entry.writes = entry.writes
       .then(() => {
-        if (entry.closed || entry.session !== session) return;
+        if (entry.closed || live(entry) !== session) return;
         return session.write(data);
       })
       .catch(() => {});
   }
 
   function resize(paneId: string, cols: number, rows: number): void {
-    void entries.get(paneId)?.session?.resize(cols, rows).catch(() => {});
+    const entry = entries.get(paneId);
+    const session = entry ? live(entry) : null;
+    void session?.resize(cols, rows).catch(() => {});
   }
 
   function close(paneId: string): Promise<void> {
@@ -468,16 +493,22 @@ export function createPtyManager(open: OpenSession): PtyManager {
     entry.chunks = [];
     entry.buffered = 0;
     const session = entry.session;
+    const running = live(entry);
     entry.session = null;
+    // No session yet: a spawn still out lets its terminal go when it lands;
+    // a spawn that failed left nothing.
     if (!session) return Promise.resolve();
     log.info("web:pty", `${paneId}: close`);
-    return session.stop().then(
-      () => {},
-      (e: unknown) => {
-        // Usually "already gone" (the process exited and reaped itself).
-        log.debug("web:pty", `${paneId}: close failed: ${errorMessage(e)}`);
-      },
-    );
+    const stopped = running
+      ? running.stop().then(
+          () => {},
+          (e: unknown) => {
+            // Usually "already gone" (the process exited and reaped itself).
+            log.debug("web:pty", `${paneId}: close failed: ${errorMessage(e)}`);
+          },
+        )
+      : Promise.resolve();
+    return stopped.then(() => release(paneId, session));
   }
 
   return { state, subscribe, acquire, attach, isLaunched, write, resize, close };

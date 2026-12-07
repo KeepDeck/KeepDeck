@@ -119,11 +119,29 @@ export function callsOf(host: Pick<Host, "tape">, cmd: string, mark = 0): unknow
   return asked(host, cmd, mark).map(({ args }) => args);
 }
 
+/** The app's answer to the call `id` on the pipe, as its line says it —
+ * null while it has not answered. */
+function answerTo(host: Pick<Host, "tape">, id: unknown): object | null {
+  if (typeof id !== "number") return null;
+  const answer = host.tape.find(({ way, line }) => way === "← host" && line.startsWith(`{"id":${String(id)},`));
+  const said: unknown = answer ? JSON.parse(answer.line) : null;
+  return typeof said === "object" ? said : null;
+}
+
 /** The arguments of every call of `cmd` from `mark` on that the app has
  * answered. */
 export function repliedTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unknown[] {
-  const answered = (id: unknown) => host.tape.some(({ way, line }) => way === "← host" && line.startsWith(`{"id":${String(id)},`));
-  return asked(host, cmd, mark).filter(({ id }) => typeof id === "number" && answered(id)).map(({ args }) => args);
+  return asked(host, cmd, mark).filter(({ id }) => answerTo(host, id) !== null).map(({ args }) => args);
+}
+
+/** What the app carried out each call of `cmd` from `mark` on with, in the
+ * order they were made — the value of each it has answered, and not
+ * failed. */
+export function answersTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unknown[] {
+  return asked(host, cmd, mark).flatMap(({ id }) => {
+    const answer = answerTo(host, id);
+    return answer !== null && "ok" in answer ? [field(answer, "ok")] : [];
+  });
 }
 
 /** How long a quit has to end the app before it is killed — a little more

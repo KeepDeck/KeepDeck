@@ -1,0 +1,86 @@
+// The window's terminal core as the page meets it: its claim, the facts it
+// tells the page, and programs run in Pane sessions. A Pane session's output
+// goes to the core and never to the page, so such a program says what it
+// read through the one thing of it the page hears: its title.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { PaneSpawnSpec } from "../../app/ptyManager";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { MarkerFormat } from "../../ipc/generated/terminal/MarkerFormat";
+import type { Rgba } from "../../ipc/generated/terminal/Rgba";
+import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
+import type { TerminalTheme } from "../../ipc/generated/terminal/TerminalTheme";
+
+const rgb = (r: number, g: number, b: number): Rgba => ({ r, g, b, a: 255 });
+
+/** The colours a scenario's page claims the terminals in: a background no
+ * default has, so an answer that names it names the claim's. */
+export const hostTheme: TerminalTheme = {
+  foreground: rgb(0xdd, 0xdd, 0xdd),
+  background: rgb(0x12, 0x34, 0x56),
+  cursor: rgb(0xff, 0xff, 0xff),
+  cursorText: rgb(0x00, 0x00, 0x00),
+  selection: rgb(0x44, 0x44, 0x44),
+  ansi: [
+    rgb(0x00, 0x00, 0x00),
+    rgb(0xcd, 0x00, 0x00),
+    rgb(0x00, 0xcd, 0x00),
+    rgb(0xcd, 0xcd, 0x00),
+    rgb(0x00, 0x00, 0xee),
+    rgb(0xcd, 0x00, 0xcd),
+    rgb(0x00, 0xcd, 0xcd),
+    rgb(0xe5, 0xe5, 0xe5),
+    rgb(0x7f, 0x7f, 0x7f),
+    rgb(0xff, 0x00, 0x00),
+    rgb(0x00, 0xff, 0x00),
+    rgb(0xff, 0xff, 0x00),
+    rgb(0x5c, 0x5c, 0xff),
+    rgb(0xff, 0x00, 0xff),
+    rgb(0x00, 0xff, 0xff),
+    rgb(0xff, 0xff, 0xff),
+  ],
+};
+
+/** What the window's terminals told the page, from its claim on. */
+export interface TerminalFacts {
+  /** Every fact, in the order the core sent them. */
+  heard: TerminalFact[];
+  /** The titles `session`'s program set, in order. */
+  titles(session: SessionId): string[];
+}
+
+/** Claim the window's terminals as a page life does — in `theme`'s colours
+ * — and hear what they tell the page from then on. A Pane session opens
+ * only once they are claimed. */
+export async function claimTerminals(theme: TerminalTheme = hostTheme): Promise<TerminalFacts> {
+  const heard: TerminalFact[] = [];
+  const facts = new Channel<TerminalFact>();
+  facts.onmessage = (fact) => heard.push(fact);
+  await invoke<MarkerFormat>("term_claim", { theme, facts });
+  return {
+    heard,
+    titles: (session) => heard.flatMap((fact) => (fact.kind === "title" && fact.session === session ? [fact.title] : [])),
+  };
+}
+
+/** What every Pane program's script starts with: its terminal raw and
+ * silent — each byte it is sent read as sent, none echoed — and three
+ * words. `title` names its terminal (OSC 2). `upto HEX` reads its input up
+ * to that byte, the byte included — an answer up to its final byte — and
+ * says it in hex; `bytes N` reads N bytes and says them in hex. */
+const PRELUDE = String.raw`stty raw -echo
+title() { printf '\033]2;%s\007' "$1"; }
+byte() { dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
+upto() { got=; while b=$(byte); [ -n "$b" ]; do got=$got$b; [ "$b" = "$1" ] && break; done; printf %s "$got"; }
+bytes() { dd bs=1 count="$1" 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
+`;
+
+/** `script` run by `sh` after the prelude, as a plain process in no folder,
+ * in a Pane session: its output goes to the window's terminals. */
+export function paneShell(script: string): PaneSpawnSpec {
+  return { command: "/bin/sh", args: ["-c", `${PRELUDE}${script}`], cwd: null, cols: 80, rows: 24, mode: "pane" };
+}
+
+/** `text`'s bytes in hex, as `upto` and `bytes` say what they read. */
+export function hex(text: string): string {
+  return Array.from(new TextEncoder().encode(text), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}

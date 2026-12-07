@@ -2,8 +2,9 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PaneSink, PaneSpawnSpec, PtyManager } from "./ptyManager";
-import { callsOf, useHost } from "../testing/host/host";
+import { answersTo, callsOf, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
+import { claimTerminals, hex, paneShell } from "../testing/host/terminals";
 
 /**
  * The page's session registry over the app's own sessions machine: a real
@@ -11,7 +12,9 @@ import { startDeck, type Deck } from "../testing/host/deck";
  * grants. What the registry owes the views attached to a pane — the output
  * replayed and streamed, readiness, the launch, a death, a failed spawn —
  * and what it owes the processes: one spawn per identity, a close that
- * stops and silences, writes landing one at a time in order.
+ * stops and silences, writes landing one at a time in order — and their
+ * terminals: every close lets its session's terminal go, and nothing else
+ * does.
  */
 describe("the page's session registry, on the host", () => {
   const host = useHost();
@@ -436,6 +439,70 @@ describe("the page's session registry, on the host", () => {
       await registry.close("t-1");
       await aWhile();
       expect(attached.heard.filter((event) => event.startsWith("exit"))).toEqual([]);
+    });
+  });
+
+  describe("letting a pane's terminal go", () => {
+    /** What the core answered each release the page asked for, in order. */
+    const released = () => answersTo(host(), "pty_release");
+    /** Where on the tape the page first asked for `cmd`. */
+    const askedAt = (cmd: string) => host().tape.findIndex(({ way, line }) => way === "page →" && line.includes(`"cmd":"${cmd}"`));
+
+    /** A rig whose page has claimed the window's terminals: a Pane session
+     * opens only then. */
+    async function claimed() {
+      const r = await rig();
+      return { ...r, facts: await claimTerminals() };
+    }
+
+    it("keeps an exited program's terminal, its history with it, until the close releases it", async () => {
+      const { d, registry } = await claimed();
+      registry.acquire("t-1", paneShell(String.raw`printf 'a history
+'`), await d.leaseLaunch());
+      await until("it exited", () => stateOf(registry, "t-1") === "exited");
+      await aWhile();
+      expect(callsOf(host(), "pty_release")).toEqual([]);
+      await registry.close("t-1");
+      expect(released()).toEqual(["freed"]);
+      // Over already: nothing to stop.
+      expect(stops()).toEqual([]);
+    });
+
+    it("gives a restarted pane an empty terminal — a restart and a resume alike: the old one released, the new program's cursor at home", async () => {
+      const { d, registry, facts } = await claimed();
+      // It asks where its cursor is, prints two lines, and asks again.
+      const program = paneShell(String.raw`printf '[6n'; title "cpr $(upto 52)"; printf 'one
+two
+'; printf '[6n'; title "cpr $(upto 52)"; exec sleep 30`);
+      const runs = () => [...new Set(facts.heard.map((fact) => fact.session))];
+      registry.acquire("t-1", program, await d.leaseLaunch());
+      await until("the first run asked twice", () => runs().length === 1 && facts.titles(runs()[0]).length === 2);
+      expect(facts.titles(runs()[0])).toEqual([`cpr ${hex("\x1b[1;1R")}`, `cpr ${hex("\x1b[3;1R")}`]);
+      await registry.close("t-1");
+      registry.acquire("t-1", program, await d.leaseLaunch());
+      await until("the second run asked", () => runs().length === 2 && facts.titles(runs()[1]).length > 0);
+      expect(facts.titles(runs()[1])[0]).toBe(`cpr ${hex("\x1b[1;1R")}`);
+      expect(released()).toEqual(["freed"]);
+    });
+
+    it("stops a spawn that lands after its pane closed, then releases its terminal", async () => {
+      const { d, registry } = await claimed();
+      const opening = host().hold({ reply: "pty_open" });
+      registry.acquire("t-1", paneShell("exec sleep 30"), await d.leaseLaunch());
+      await opening.caught;
+      void registry.close("t-1");
+      opening.release();
+      await until("its terminal is released", () => released().length === 1);
+      expect(released()).toEqual(["freed"]);
+      expect(askedAt("pty_stop")).toBeGreaterThan(-1);
+      expect(askedAt("pty_stop")).toBeLessThan(askedAt("pty_release"));
+    });
+
+    it("frees nothing for a session whose bytes went to the page: it has no terminal", async () => {
+      const { d, registry } = await claimed();
+      await startLive(d, registry, "t-1");
+      await registry.close("t-1");
+      expect(released()).toEqual(["nothing"]);
     });
   });
 
