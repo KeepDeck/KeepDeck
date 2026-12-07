@@ -8,16 +8,16 @@ use crate::lifecycle::{AppDoors, Lifecycle};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::terminal_core::TerminalCore;
-use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
-use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
-use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
-use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::{Event, LaunchOwner, LeaseAsk, Load};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
+use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
+use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
+use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -124,7 +124,16 @@ impl Rig {
 
     async fn open(&self, permit: PermitId, pane: u64, script: &str) -> Result<SessionId, OpenError> {
         let (owner, spec) = (LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script));
-        super::open(&self.sessions, &self.lifecycle(), permit, owner, spec, |_| true, core(&self.sessions)).await
+        super::open(
+            &self.sessions,
+            &self.lifecycle(),
+            permit,
+            owner,
+            spec,
+            |_| true,
+            core(&self.sessions),
+        )
+        .await
     }
 
     /// Open a session and wait until it has printed `READY` — the point past
@@ -141,7 +150,15 @@ impl Rig {
         };
         let owner = LaunchOwner::Pane { pane: PaneId(pane) };
         let (lifecycle, spec) = (self.lifecycle(), self.spec(script));
-        let opened = super::open(&self.sessions, &lifecycle, permit, owner, spec, on_event, core(&self.sessions));
+        let opened = super::open(
+            &self.sessions,
+            &lifecycle,
+            permit,
+            owner,
+            spec,
+            on_event,
+            core(&self.sessions),
+        );
         let session = opened.await.expect("started");
         let mut seen = String::new();
         while !seen.contains("READY") {
@@ -195,7 +212,13 @@ async fn a_launch_with_its_permit_runs_and_its_stop_answers_once_it_is_over() {
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
     rig.seen(session, true).await;
     let after = rig.sessions.write(session, b"x", Writer::Page);
-    assert_eq!(after, Err(NotDriven::Refused { refusal: Refused::NotLive }), "no input after the end");
+    assert_eq!(
+        after,
+        Err(NotDriven::Refused {
+            refusal: Refused::NotLive
+        }),
+        "no input after the end"
+    );
 }
 
 #[cfg(unix)]
