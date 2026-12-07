@@ -49,8 +49,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   the bytes xterm 5.5 sends for it in a macOS WebKit pane (Option is the
   third level, not Meta): a key press (`KeyPress`), a paste (line breaks to
   CR, bracketed when asked), a mouse event (`MouseEvent`, in the program's
-  protocol and encoding), a wheel turn (`Wheel`: a report, the arrow keys on
-  a screen with no scrollback, or a scroll of the view) and an Option+click
+  protocol and encoding), a wheel turn (`Wheel`: a report or the arrow keys
+  on a screen with no scrollback, for whole lines, or a scroll of the view,
+  a part of a line too) and an Option+click
   (the arrow keys that walk the shell's cursor to the cell).
 - `LineNo` — a logical line's number (the rows a line took when it wrapped
   are one line), the one type every layer above keys a line by. Settled

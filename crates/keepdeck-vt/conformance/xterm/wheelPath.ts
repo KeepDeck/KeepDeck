@@ -8,8 +8,10 @@
 // fast-scroll factor applied, which the caller computes; its first branch,
 // no vertical scroll while Shift is held, is ported here
 // (`browser/Viewport.ts:349-352`, as `_getPixelsScrolled` 301-304).
-// `viewport.handleWheel` scrolls xterm's DOM viewport; KeepDeck's view
-// scrolls whole lines, so here a turn of no whole line scrolls nothing.
+// `viewport.handleWheel` scrolls xterm's DOM viewport by the turn's pixels,
+// a part of a line too (`browser/Viewport.ts:256-262`), and by none while
+// Shift is held: here every turn without Shift scrolls the view, whatever
+// its whole lines.
 
 import { C0 } from "common/data/EscapeSequences";
 import { CoreMouseAction, CoreMouseButton, CoreMouseEventType } from "common/Types";
@@ -80,7 +82,7 @@ export function wheelPane(pane: MousePane, hasScrollback: boolean, applicationCu
         pane.send(data);
         return { send: pane.take() ?? "" };
       }
-      return amount === 0 ? "nothing" : "scrollView";
+      return turn.shift ? "nothing" : "scrollView";
     },
   };
 }

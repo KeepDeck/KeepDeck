@@ -170,8 +170,10 @@ impl VtEmulator {
     /// `lines` is xterm's `getLinesScrolled`: the turn's delta in rows, times
     /// the fast-scroll factor while Option is held (`fastScrollModifier`
     /// `alt`, `fastScrollSensitivity` 5), with whole lines taken after the
-    /// factor — the caller's, who knows the row height. Shift held does
-    /// nothing, as in xterm.
+    /// factor — the caller's, who knows the row height. A report or arrow
+    /// keys need a whole line; a scroll of the view does not: the caller
+    /// scrolls it by the turn's points, as xterm's viewport does. Shift held
+    /// does nothing, as in xterm.
     pub fn wheel(&mut self, event: &MouseEvent, lines: u32) -> Wheel {
         let state = &mut self.state;
         let modes = state.modes;

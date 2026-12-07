@@ -224,11 +224,35 @@ fn shift_wheel_does_nothing() {
 }
 
 #[test]
-fn zero_line_wheel_does_nothing() {
+fn a_turn_of_no_whole_line_reports_nothing_and_sends_no_arrows() {
     let mut em = after(80, 24, 0, b"\x1b[?1049h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
     let mut em = after(80, 24, 0, b"\x1b[?1000h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
+    let mut em = after(80, 24, 1000, b"\x1b[?1000h\x1b[?1006h");
+    assert_eq!(
+        em.wheel(&wheel_up(0, 0), 0),
+        Wheel::Nothing,
+        "tracked over a history"
+    );
+}
+
+#[test]
+fn a_turn_of_no_whole_line_scrolls_a_view_with_history() {
+    // xterm's viewport scrolls by the turn's pixels: a trackpad's part of a
+    // line moves the view too.
+    let mut em = after(80, 24, 1000, b"");
+    assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::ScrollView);
+    let down = event(0, 0, MouseButton::Wheel, MouseAction::Down);
+    assert_eq!(em.wheel(&down, 0), Wheel::ScrollView);
+    let shifted = MouseEvent {
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        ..wheel_up(0, 0)
+    };
+    assert_eq!(em.wheel(&shifted, 0), Wheel::Nothing, "not with Shift");
 }
 
 /// The DECSET that turns on xterm's protocol or encoding `name`.

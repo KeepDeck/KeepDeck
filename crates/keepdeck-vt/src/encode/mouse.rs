@@ -77,9 +77,12 @@ impl MouseReports {
     }
 
     /// What a wheel turn of `lines` whole lines does: a report when the
-    /// program tracks the wheel, arrow keys on a screen with no scrollback,
-    /// else a scroll of the view. With Shift held, nothing: xterm reads no
-    /// vertical scroll then (`Viewport.getLinesScrolled` and
+    /// program tracks the wheel, arrow keys on a screen with no scrollback
+    /// (neither for a turn of no whole line), else a scroll of the view,
+    /// whatever its lines: xterm's viewport scrolls by the turn's pixels,
+    /// a part of a line too (`Viewport.handleWheel`,
+    /// `browser/Viewport.ts:256-262`). With Shift held, nothing: xterm reads
+    /// no vertical scroll then (`Viewport.getLinesScrolled` and
     /// `_getPixelsScrolled`, `browser/Viewport.ts:301-304, 349-352`), so it
     /// neither reports, nor sends arrows, nor scrolls.
     pub(crate) fn wheel(
@@ -89,7 +92,7 @@ impl MouseReports {
         modes: Modes,
         screen: &Screen,
     ) -> Wheel {
-        if lines == 0 || event.mods.shift {
+        if event.mods.shift {
             return Wheel::Nothing;
         }
         // xterm's VT200, DRAG and ANY take wheel events (690-704).
@@ -98,6 +101,9 @@ impl MouseReports {
             MouseTracking::Normal | MouseTracking::ButtonEvent | MouseTracking::AnyEvent
         );
         if tracked {
+            if lines == 0 {
+                return Wheel::Nothing;
+            }
             return match self.report(event, modes.mouse, screen) {
                 Some(bytes) => Wheel::Send(bytes),
                 None => Wheel::Nothing,
@@ -106,6 +112,9 @@ impl MouseReports {
         // Without scrollback (`less`, `vim`), the wheel is the arrow keys
         // (800-825).
         if !screen.has_scrollback() {
+            if lines == 0 {
+                return Wheel::Nothing;
+            }
             let arrow = match event.action {
                 MouseAction::Up => Arrow::Up,
                 MouseAction::Down | MouseAction::Move => Arrow::Down,
