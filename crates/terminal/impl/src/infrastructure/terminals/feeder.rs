@@ -1,0 +1,249 @@
+//! One terminal's feeder: the thread that owns its screen and runs its
+//! machine. It waits on its inbox until the machine's next timer; each
+//! message, and each timer that came due while nothing waited, is handled
+//! inside a guard, so a panic takes down this screen alone. It hands the
+//! emulator's facts to the machine as read and carries out what the machine
+//! asks, in order; it decides nothing.
+
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::Instant;
+
+use keepdeck_fsm::Next;
+use keepdeck_lifecycle_api::SessionId;
+use keepdeck_vt::{Packed, VtEmulator};
+
+use super::{Out, Outs};
+use crate::domain::frame::{self, Viewport};
+use crate::domain::terminal::{self, Effect, Event, Grid, Terminal};
+use crate::domain::theme::TerminalTheme;
+use crate::infrastructure::packer::Packer;
+use crate::infrastructure::timers::Timers;
+
+/// What reaches a feeder, in order.
+pub(super) enum Inbound {
+    /// The program's bytes.
+    Output(Vec<u8>),
+    /// An event for the machine from the world: a size, the exit, the
+    /// release.
+    Event(Event),
+    /// A block of the history, packed.
+    Packed(Packed),
+    /// The history limit changed.
+    HistoryLimit(usize),
+    /// The app is closing: the feeder ends, nothing released.
+    Stop,
+}
+
+/// Whether the feeder goes on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    On,
+    End,
+}
+
+pub(super) struct Feeder {
+    session: SessionId,
+    /// None once a panic took it down.
+    screen: Option<VtEmulator>,
+    machine: Terminal,
+    timers: Timers<Event>,
+    theme: TerminalTheme,
+    packer: Arc<Packer>,
+    /// Its own inbox, where the packer's replies come back.
+    inbox: Sender<Inbound>,
+    out: Outs,
+}
+
+impl Feeder {
+    /// A terminal of `grid` with `history` rows of history.
+    pub fn new(
+        session: SessionId,
+        grid: Grid,
+        history: usize,
+        theme: TerminalTheme,
+        packer: Arc<Packer>,
+        inbox: Sender<Inbound>,
+        out: Outs,
+    ) -> Feeder {
+        Feeder {
+            session,
+            screen: Some(VtEmulator::new(terminal::setup(grid, history, &theme))),
+            machine: Terminal::new(grid),
+            timers: Timers::new(),
+            theme,
+            packer,
+            inbox,
+            out,
+        }
+    }
+
+    /// Until the machine frees the screen or the app stops it: each message
+    /// handled as it comes, and the machine's timers stepped, soonest first,
+    /// when one comes due while nothing waits.
+    pub fn run(mut self, inbound: Receiver<Inbound>) {
+        loop {
+            let message = match self.timers.next() {
+                Some(at) => {
+                    match inbound.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(message) => Some(message),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                None => match inbound.recv() {
+                    Ok(message) => Some(message),
+                    Err(_) => return,
+                },
+            };
+            let flow = match message {
+                Some(message) => self.guarded(|feeder| feeder.handle(message)),
+                None => self.timers_due(),
+            };
+            if flow == Flow::End {
+                return;
+            }
+        }
+    }
+
+    /// Every timer due by now, each stepped in its own guard.
+    fn timers_due(&mut self) -> Flow {
+        while let Some(event) = self.timers.due(Instant::now()) {
+            if self.guarded(|feeder| feeder.step(event)) == Flow::End {
+                return Flow::End;
+            }
+        }
+        Flow::On
+    }
+
+    /// `work`, and the screen dropped if it panicked: its history is lost
+    /// and it may be half changed. [`Out::Fell`] is said once, when the
+    /// screen goes. The machine was assigned before any effect ran, so it
+    /// stays whole and goes on.
+    fn guarded(&mut self, work: impl FnOnce(&mut Feeder) -> Flow) -> Flow {
+        match panic::catch_unwind(AssertUnwindSafe(|| work(self))) {
+            Ok(flow) => flow,
+            Err(_) => {
+                if self.screen.take().is_some() {
+                    let (out, session) = (&self.out, self.session);
+                    // An outlet that panics again loses only the word.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| out(session, Out::Fell)));
+                }
+                Flow::On
+            }
+        }
+    }
+
+    fn handle(&mut self, message: Inbound) -> Flow {
+        match message {
+            Inbound::Output(bytes) => self.output(&bytes),
+            Inbound::Event(event) => self.step(event),
+            Inbound::Packed(packed) => {
+                // After a fall there is no history to keep it.
+                if let Some(screen) = &mut self.screen {
+                    screen.install_packed(packed);
+                }
+                Flow::On
+            }
+            Inbound::HistoryLimit(rows) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.set_history_limit(rows);
+                }
+                Flow::On
+            }
+            Inbound::Stop => Flow::End,
+        }
+    }
+
+    /// The program's bytes, read piece by piece: the emulator stops right
+    /// after a sequence that opens or closes a synchronized update, and each
+    /// piece goes to the machine with its length and the emulator's two
+    /// facts as they are. A fallen screen drops the bytes, so the program
+    /// never waits on it.
+    fn output(&mut self, bytes: &[u8]) -> Flow {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let Some(screen) = &mut self.screen else {
+                break;
+            };
+            let stop = screen.process(rest);
+            let read = stop.unwrap_or(rest.len());
+            rest = &rest[read..];
+            let fed = Event::Fed {
+                read,
+                stopped: stop.is_some(),
+                held: screen.modes().synchronized_output,
+            };
+            if self.step(fed) == Flow::End {
+                return Flow::End;
+            }
+        }
+        Flow::On
+    }
+
+    /// `event` told to the machine: its state taken, the timers it owes now
+    /// armed, and what it asks carried out in order. The timers are owed
+    /// before the effects run, so an effect that panics leaves none of them
+    /// unarmed.
+    fn step(&mut self, event: Event) -> Flow {
+        let Next { state, effects } = terminal::update(&self.machine, event);
+        if let Some(state) = state {
+            self.machine = state;
+        }
+        self.timers
+            .owe(terminal::work(&self.machine), Instant::now());
+        let mut flow = Flow::On;
+        for effect in effects {
+            if self.carry_out(effect) == Flow::End {
+                flow = Flow::End;
+            }
+        }
+        flow
+    }
+
+    /// What the machine asks. One that needs the screen does nothing once
+    /// it has fallen.
+    fn carry_out(&mut self, effect: Effect) -> Flow {
+        match effect {
+            Effect::Show => self.show(),
+            Effect::EndUpdate => {
+                if let Some(screen) = &mut self.screen {
+                    screen.end_synchronized_update();
+                }
+            }
+            Effect::Resize(grid) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.resize(grid.cols.into(), grid.rows.into());
+                }
+            }
+            Effect::PtySize(grid) => (self.out)(self.session, Out::PtySize(grid)),
+            Effect::Free => {
+                self.screen = None;
+                return Flow::End;
+            }
+        }
+        Flow::On
+    }
+
+    /// The frame of output closed, the rows the live screen shows kept
+    /// unpacked, its Frame handed out, and every block of the history the
+    /// emulator has to pack sent to the packer, each reply coming back
+    /// through this inbox.
+    fn show(&mut self) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        screen.close_frame();
+        let (top, rows) = frame::window(&screen.view(), Viewport::Bottom);
+        screen.show(top, rows);
+        let shown = frame::build(screen.view(), Viewport::Bottom, &self.theme, &[]);
+        (self.out)(self.session, Out::Frame(Arc::new(shown)));
+        while let Some(job) = screen.take_pack_job() {
+            let inbox = self.inbox.clone();
+            self.packer.pack(job, move |packed| {
+                let _ = inbox.send(Inbound::Packed(packed));
+            });
+        }
+    }
+}

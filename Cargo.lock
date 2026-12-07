@@ -3146,6 +3146,7 @@ dependencies = [
  "cosmic-text",
  "futures-executor",
  "keepdeck-fsm",
+ "keepdeck-lifecycle-api",
  "keepdeck-purity",
  "keepdeck-vt",
  "libc",

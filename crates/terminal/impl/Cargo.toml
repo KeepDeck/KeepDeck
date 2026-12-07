@@ -12,6 +12,9 @@ keepdeck-vt = { path = "../../keepdeck-vt" }
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The page's layout of the terminal views, read as the domain's own data.
 serde = { version = "1", features = ["derive"] }
+# The lifecycle's session id, which the terminals are kept by (the
+# infrastructure's table only; the domain names it nowhere).
+keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
 # The infrastructure only — the domain names none of these, and a test holds it
 # to that: the painter's GPU (Metal through wgpu, only the backend and shader
 # language it uses), its text shaping and rasterising, its instance bytes, and
