@@ -277,3 +277,6 @@ impl Feeder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,6 +2,7 @@
 //! when. Each test waits for what it expects and listens a little past the
 //! machine's timers for what must not come.
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -15,20 +16,20 @@ use crate::domain::frame::{CellText, Frame};
 use crate::domain::terminal::{Grid, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
-const A: SessionId = SessionId(1);
+pub(super) const A: SessionId = SessionId(1);
 const B: SessionId = SessionId(2);
-const GRID: Grid = Grid { cols: 20, rows: 5 };
+pub(super) const GRID: Grid = Grid { cols: 20, rows: 5 };
 
 /// How long something expected may take to come.
-const WAIT: Duration = Duration::from_secs(2);
+pub(super) const WAIT: Duration = Duration::from_secs(2);
 /// How long to listen for what must not come: past both timers.
 const QUIET: Duration = Duration::from_millis(300);
 
 /// The opening of a synchronized update, and its close.
-const OPEN: &str = "\x1b[?2026h";
+pub(super) const OPEN: &str = "\x1b[?2026h";
 const CLOSE: &str = "\x1b[?2026l";
 
-fn theme() -> TerminalTheme {
+pub(super) fn theme() -> TerminalTheme {
     let gray = |v: u8| Rgba {
         r: v,
         g: v,
@@ -161,6 +162,12 @@ fn bytes(text: &str) -> Vec<u8> {
     text.as_bytes().to_vec()
 }
 
+/// Lines `numbers`, one row each.
+pub(super) fn lines(numbers: Range<usize>) -> Vec<u8> {
+    let text: String = numbers.map(|n| format!("line {n}\r\n")).collect();
+    text.into_bytes()
+}
+
 #[test]
 fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
     let (terminals, mut ears) = terminals();
@@ -239,6 +246,30 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
         heard.at - last
     );
     ears.silent(A);
+}
+
+#[test]
+fn the_history_limit_reaches_every_screen_open_and_opened_after() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID).expect("A opens");
+    terminals.set_history_limit(2);
+    terminals.open(B, GRID).expect("B opens");
+    let tall = Grid {
+        cols: GRID.cols,
+        rows: 3 * GRID.rows,
+    };
+    for session in [A, B] {
+        terminals.output(session, lines(0..20));
+        let _ = ears.frame(session);
+        // Grown, the screen takes back the lines its history kept.
+        terminals.resize(session, tall);
+        let shown = text(&ears.frame(session).0);
+        assert_eq!(
+            shown.lines().next(),
+            Some("line 14"),
+            "two lines of history, no more: {shown:?}"
+        );
+    }
 }
 
 #[test]
