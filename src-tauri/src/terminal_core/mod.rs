@@ -115,7 +115,10 @@ impl TerminalCore {
 
     /// The page's layout and the size it shows each view's terminal at:
     /// each terminal takes its size. The layout itself is the display's,
-    /// and the window has none attached yet.
+    /// and the window has none attached yet. Which size a terminal shown in
+    /// two views takes is the views machine's to decide; until it exists,
+    /// each view hands its size on in turn, so the last listed stands — an
+    /// accident of this loop, not a rule anyone may lean on.
     pub fn layout(&self, _layout: Layout, views: &[ViewTerminal]) {
         if let Some(terminals) = self.terminals() {
             for view in views {
