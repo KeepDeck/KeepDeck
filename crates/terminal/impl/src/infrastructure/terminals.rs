@@ -15,8 +15,8 @@
 //! the same inbox. A panic on a feeder's thread takes down that terminal's
 //! screen alone ([`Out::Fell`]).
 //!
-//! The page's layout routes each view to a terminal (the domain's
-//! `Routes`), and the views are shown on the display the app attaches: a
+//! The page's layout routes each view to a terminal (the routes' machine,
+//! [`crate::domain::routes`]), and the views are shown on the display the app attaches: a
 //! feeder shows a Frame in a view, or lets a view go, only while the view
 //! is routed to its terminal. The window's scroll gesture runs on a thread
 //! of its own ([`crate::domain::gesture`]), and what it asks of a view goes

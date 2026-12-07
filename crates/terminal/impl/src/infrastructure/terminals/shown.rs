@@ -1,19 +1,20 @@
 //! Where the terminals' views are shown: the display, once one is attached,
-//! and which terminal each view shows ([`Routes`]). A feeder shows a Frame
-//! in a view, or lets a view go, only while the view is routed to its
-//! terminal — the route read and the display called under one lock, so no
-//! layout that moves the view and no new page life comes between the two.
-//! It decides nothing: which view shows which terminal is the routes'.
+//! and which terminal each view shows — the routes' machine
+//! ([`crate::domain::routes`]), stepped here. A feeder shows a Frame in a
+//! view, or lets a view go, only while the view is routed to its terminal —
+//! the route read and the display called under one lock, so no layout that
+//! moves the view and no new page life comes between the two. It decides
+//! nothing: which view shows which terminal is the routes'.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use keepdeck_fsm::Next;
 use keepdeck_lifecycle_api::SessionId;
 
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::Frame;
-use crate::domain::layout::{Routes, ViewId, ViewTerminal};
-use crate::domain::terminal::Grid;
+use crate::domain::layout::{ViewId, ViewTerminal};
+use crate::domain::routes::{self, Effect, Event, Laid, Routes};
 use crate::infrastructure::render_loop::lock;
 
 /// The routes and the display, under one lock.
@@ -27,9 +28,6 @@ struct Gate {
     display: Option<Arc<dyn TerminalDisplay>>,
 }
 
-/// Each terminal's listed views, in the layout's order, at their sizes.
-pub(super) type Laid = BTreeMap<SessionId, Vec<(ViewId, Grid)>>;
-
 impl Shown {
     /// The views are shown on `display` from now on.
     pub fn attach(&self, display: Arc<dyn TerminalDisplay>) {
@@ -41,7 +39,7 @@ impl Shown {
     /// can show a Frame again.
     pub fn connect(&self, then: impl FnOnce()) {
         let mut gate = lock(&self.0);
-        gate.routes.clear();
+        gate.step(Event::NewLife);
         if let Some(display) = &gate.display {
             display.connect();
         }
@@ -49,11 +47,16 @@ impl Shown {
     }
 
     /// The page's views routed as `listed` lists them; `then` hands each
-    /// terminal its listed views before any feeder can show a Frame by the
-    /// new routes.
+    /// terminal its listed views, as the routes lay them out, before any
+    /// feeder can show a Frame by the new routes.
     pub fn lay(&self, listed: &[ViewTerminal], then: impl FnOnce(Laid)) {
         let mut gate = lock(&self.0);
-        let laid = gate.routes.lay(listed);
+        let mut laid = Laid::new();
+        for effect in gate.step(Event::Laid(listed.to_vec())) {
+            match effect {
+                Effect::Lay(each) => laid.extend(each),
+            }
+        }
         then(laid);
     }
 
@@ -90,6 +93,18 @@ impl Shown {
 
     /// `session`'s terminal is gone: no view is routed to it any more.
     pub fn forget(&self, session: SessionId) {
-        lock(&self.0).routes.forget(session);
+        lock(&self.0).step(Event::Forgot(session));
+    }
+}
+
+impl Gate {
+    /// `event` told to the routes: their state taken, and what they ask
+    /// returned for the caller to carry out under the same lock.
+    fn step(&mut self, event: Event) -> Vec<Effect> {
+        let Next { state, effects } = routes::update(&self.routes, event);
+        if let Some(state) = state {
+            self.routes = state;
+        }
+        effects
     }
 }

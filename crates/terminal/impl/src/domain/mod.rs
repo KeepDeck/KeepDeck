@@ -2,7 +2,8 @@
 //! build it from the VT screen), the theme it is shown in, the size of a
 //! cell, what a key press sends, where and when the page's layout of its
 //! views goes on screen (the layout, the epoch marker, the placement
-//! arithmetic and the epochs' machine), each terminal's own machine (its
+//! arithmetic and the epochs' machine), which terminal each view shows
+//! (the routes' machine), each terminal's own machine (its
 //! life, its synchronized output and the wait before its program hears a
 //! resize), what a terminal hands out of its program's reports, the
 //! scroll's arithmetic and the window's scroll gesture, each terminal's
@@ -25,6 +26,7 @@ pub mod marker;
 pub mod metrics;
 pub mod place;
 pub mod reports;
+pub mod routes;
 pub mod scroll;
 pub mod terminal;
 pub mod theme;
