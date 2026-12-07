@@ -64,7 +64,8 @@ pub(super) enum Inbound {
     Packed(Packed),
     /// The history limit changed.
     HistoryLimit(usize),
-    /// Copy the shown buffer to the clipboard, and tell what was copied.
+    /// Copy the shown buffer to the clipboard, and tell what was handed
+    /// to it.
     Copy(Box<dyn FnOnce(Copied) + Send>),
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.

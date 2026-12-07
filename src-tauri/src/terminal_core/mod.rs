@@ -160,8 +160,9 @@ impl TerminalCore {
 
     /// `session`'s whole shown buffer — its history and its screen — copied
     /// from its terminal straight to the clipboard, after everything given
-    /// the terminal before: answers what was copied, once it is. Nothing
-    /// for a session with no terminal, and when the app closes first.
+    /// the terminal before: answers what was handed to the clipboard, once
+    /// it is — not whether the system's clipboard took it. Nothing for a
+    /// session with no terminal, and when the app closes first.
     pub async fn copy(&self, session: SessionId) -> Copied {
         let (answer, answered) = oneshot::channel();
         match self.terminals() {
@@ -248,7 +249,7 @@ pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, inpu
 }
 
 /// A terminal's whole shown buffer copied to the clipboard, answered with
-/// what was copied once its terminal has copied it. Never an error: an
+/// what its terminal handed to the clipboard once it has. Never an error: an
 /// async door that borrows the app's state answers a `Result`.
 #[tauri::command]
 pub async fn term_copy(

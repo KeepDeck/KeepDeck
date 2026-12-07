@@ -9,8 +9,8 @@
 //!   read, oldest first: a piece of a longer line joins its line, each line
 //!   loses the spaces and tabs at its end — the cells' padding — and the
 //!   lines are joined by line breaks; empty lines at the end are no text.
-//!   A copy of no text writes nothing; whoever asked hears what was copied
-//!   ([`Copied`]).
+//!   A copy of no text writes nothing; whoever asked hears what was handed
+//!   to the clipboard ([`Copied`]) — not whether it landed there.
 
 #[cfg(test)]
 mod tests;
@@ -106,7 +106,9 @@ impl Text {
     }
 }
 
-/// What a copy put on the clipboard.
+/// What a copy handed to the clipboard: the text given to the port, not
+/// whether the system's clipboard took it — the port writes later, and a
+/// write that fails is dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
@@ -123,7 +125,7 @@ impl Clip {
         u32::try_from(self.text.len()).unwrap_or(u32::MAX)
     }
 
-    /// What putting it on the clipboard copies.
+    /// What handing it to the clipboard copies.
     pub fn copied(&self) -> Copied {
         Copied::Text {
             lines: self.lines,
