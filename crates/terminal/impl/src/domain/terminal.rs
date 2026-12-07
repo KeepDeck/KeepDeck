@@ -17,7 +17,9 @@
 //! Whoever feeds the terminal hands each piece of output over as
 //! [`Event::Fed`] with the emulator's facts as they are; the machine alone
 //! decides what they mean. Time enters as the timers [`work`] names, fired
-//! back as events.
+//! back as events. The terminal reaches its program through a port,
+//! [`PtyWriter`]: the bytes it writes — its answers and its input — and the
+//! size its program hears.
 
 use std::time::Duration;
 
@@ -41,6 +43,17 @@ pub const SETTLE: Duration = Duration::from_millis(175);
 pub struct Grid {
     pub cols: u16,
     pub rows: u16,
+}
+
+/// A terminal's PTY, as the terminal writes to it. Bytes go to the program
+/// in the order given, each buffer whole, never interleaved with another,
+/// and the caller never waits for them; a size reaches the PTY at once, not
+/// behind the bytes.
+pub trait PtyWriter: Send {
+    /// `bytes` for the program, after every buffer given before.
+    fn write(&self, bytes: Vec<u8>);
+    /// The PTY takes `grid`.
+    fn resize(&self, grid: Grid);
 }
 
 /// A hold's or a wait's attempt: what its timer names. Never given twice.

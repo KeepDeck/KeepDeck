@@ -12,6 +12,7 @@
 //! size or a fall is whoever gave the outlet.
 
 mod feeder;
+mod ordered_write;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -21,6 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use keepdeck_lifecycle_api::SessionId;
+
+pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Feeder, Inbound};
 use super::packer::Packer;
