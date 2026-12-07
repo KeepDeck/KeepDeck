@@ -1,0 +1,803 @@
+use keepdeck_fsm::Work;
+use keepdeck_vt::{LineNo, Palette, Setup, VtEmulator};
+
+use super::*;
+
+const SIZE: Grid = Grid { cols: 80, rows: 24 };
+const TALL: Grid = Grid { cols: 80, rows: 40 };
+const V: ViewId = ViewId(1);
+const W: ViewId = ViewId(2);
+const X: ViewId = ViewId(3);
+/// 10 px cells at 2×: a row of 5 points.
+const METRICS: Metrics = Metrics {
+    cell: CellMetrics {
+        width: 8,
+        height: 10,
+    },
+    scale: 2.0,
+};
+const ROW_PT: f64 = 5.0;
+const POINT: CssPoint = CssPoint { x: 9.0, y: 12.0 };
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn pinned(line: u64, into: f64) -> Position {
+    Position::Pinned {
+        top: RowId {
+            line: LineNo(line),
+            sub: 0,
+        },
+        into,
+        wipes: 0,
+    }
+}
+
+/// `event` handled as the feeder handles it: the state moves on, and the
+/// effects asked for are returned.
+fn on(views: &mut Views, event: Event) -> Vec<Effect> {
+    let Next { state, effects } = update(views, event);
+    if let Some(state) = state {
+        *views = state;
+    }
+    effects
+}
+
+/// Every draw asked for answered at once, standing where it stood moved by
+/// what it owed, as if every point it owed were seated as it is.
+fn seated(views: &mut Views, effects: &[Effect], position: Position) {
+    for effect in effects {
+        if let Effect::Draw(draw) = effect {
+            on(
+                views,
+                Event::Seated {
+                    view: draw.view,
+                    position,
+                    used: draw.by,
+                },
+            );
+        }
+    }
+}
+
+/// The views drawn, in order.
+fn drawn(effects: &[Effect]) -> Vec<ViewId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Draw(draw) => Some(draw.view),
+            _ => None,
+        })
+        .collect()
+}
+
+fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Draw(draw) if draw.view == view => Some(*draw),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{view:?} drawn: {effects:?}"))
+}
+
+/// A terminal of `SIZE` with `views` shown at its size, the display's
+/// metrics known.
+fn showing(views: &[ViewId]) -> Views {
+    let mut state = Views::new(SIZE);
+    on(&mut state, Event::Metrics(METRICS));
+    on(
+        &mut state,
+        Event::Laid(views.iter().map(|&view| (view, SIZE)).collect()),
+    );
+    state
+}
+
+/// `V` shown, pinned at line 10.
+fn pinned_v() -> Views {
+    let mut views = showing(&[V]);
+    let effects = on(&mut views, Event::Changed);
+    seated(&mut views, &effects, pinned(10, 0.0));
+    views
+}
+
+#[test]
+fn a_new_view_follows_the_newest_output() {
+    let mut views = Views::new(SIZE);
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert_eq!(
+        effects,
+        [Effect::Draw(Draw {
+            view: V,
+            position: Position::Follow,
+            by: 0.0,
+            rows: 24,
+            metrics: None,
+            glide: None,
+        })]
+    );
+}
+
+#[test]
+fn a_terminal_no_view_shows_draws_nothing() {
+    let mut views = Views::new(SIZE);
+    assert!(on(&mut views, Event::Changed).is_empty(), "no view yet");
+    let mut views = showing(&[V]);
+    assert!(on(&mut views, Event::Laid(Vec::new())).is_empty());
+    assert!(
+        on(&mut views, Event::Changed).is_empty(),
+        "V hidden: no Frame"
+    );
+    assert!(on(
+        &mut views,
+        Event::Metrics(Metrics {
+            scale: 1.0,
+            ..METRICS
+        })
+    )
+    .is_empty());
+    assert_eq!(
+        drawn(&on(&mut views, Event::Laid(vec![(V, SIZE)]))),
+        [V],
+        "shown again, drawn from the terminal"
+    );
+}
+
+#[test]
+fn every_shown_view_is_drawn_when_the_screen_changes_in_the_layout_s_order() {
+    let mut views = showing(&[W, V]);
+    assert_eq!(drawn(&on(&mut views, Event::Changed)), [W, V]);
+    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert_eq!(drawn(&on(&mut views, Event::Changed)), [V], "W hidden");
+}
+
+#[test]
+fn the_first_listed_view_sizes_the_terminal_and_the_resize_draws_the_views() {
+    let mut views = Views::new(SIZE);
+    let effects = on(&mut views, Event::Laid(vec![(V, TALL), (W, SIZE)]));
+    assert_eq!(
+        effects,
+        [Effect::Size(TALL)],
+        "the terminal's change draws them"
+    );
+    // The second listed sizes nothing, nor does a view listed twice.
+    let effects = on(
+        &mut views,
+        Event::Laid(vec![(V, TALL), (W, SIZE), (V, SIZE)]),
+    );
+    assert!(effects.is_empty(), "{effects:?}");
+    let effects = on(&mut views, Event::Laid(vec![(W, SIZE), (V, TALL)]));
+    assert_eq!(effects, [Effect::Size(SIZE)]);
+    // Hidden views never size it: with V and W hidden, X's size stands.
+    let effects = on(&mut views, Event::Laid(vec![(X, SIZE)]));
+    assert_eq!(drawn(&effects), [X]);
+}
+
+#[test]
+fn a_view_newly_shown_or_of_a_new_size_is_drawn_and_no_other() {
+    let mut views = showing(&[V]);
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, TALL)]));
+    assert_eq!(drawn(&effects), [W]);
+    assert_eq!(draw_of(&effects, W).rows, 40, "drawn at its own height");
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(drawn(&effects), [W], "a new size");
+    assert!(on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)])).is_empty());
+}
+
+#[test]
+fn new_metrics_draw_the_shown_views_and_the_same_draw_nothing() {
+    let mut views = Views::new(SIZE);
+    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, Event::Metrics(METRICS));
+    assert_eq!(draw_of(&effects, V).metrics, Some(METRICS));
+    assert!(on(&mut views, Event::Metrics(METRICS)).is_empty());
+}
+
+#[test]
+fn a_hidden_view_keeps_its_place() {
+    let mut views = pinned_v();
+    on(&mut views, Event::Laid(Vec::new()));
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert_eq!(draw_of(&effects, V).position, pinned(10, 0.0));
+}
+
+#[test]
+fn a_scroll_is_owed_down_and_drawn() {
+    let mut views = showing(&[V]);
+    // Toward older output: up the history.
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 12.0,
+            at: ms(5),
+        },
+    );
+    assert_eq!(draw_of(&effects, V).by, -12.0);
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let effects = on(&mut views, Event::Changed);
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.position, draw.by), (pinned(10, 0.0), 0.0), "seated");
+}
+
+#[test]
+fn output_draws_a_pinned_view_where_it_stands() {
+    let mut views = pinned_v();
+    let effects = on(&mut views, Event::Changed);
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.position, draw.by), (pinned(10, 0.0), 0.0));
+}
+
+#[test]
+fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
+    let mut views = showing(&[V, W]);
+    let effects = on(&mut views, Event::Changed);
+    seated(&mut views, &effects, pinned(10, 0.0));
+    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
+    let effects = on(&mut views, Event::Changed);
+    assert_eq!(
+        draw_of(&effects, V).position,
+        pinned(10, 0.0),
+        "still pinned"
+    );
+
+    let effects = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(drawn(&effects), [V], "W moved too, hidden");
+    assert_eq!(draw_of(&effects, V).position, Position::Follow);
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(draw_of(&effects, W).position, Position::Follow);
+    assert!(
+        on(&mut views, Event::Wrote(Writer::Person)).is_empty(),
+        "at the bottom already: nothing to draw"
+    );
+}
+
+#[test]
+fn a_view_at_the_bottom_does_not_glide() {
+    let mut views = showing(&[V]);
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    assert!(on(&mut views, glided).is_empty());
+    assert_eq!(work(&views), Owed::nothing());
+}
+
+#[test]
+fn a_pinned_view_glides_down_the_scroll_s_sign_turned_until_its_stop() {
+    let mut views = pinned_v();
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(10),
+        },
+    );
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.glide, draw.by), (Some(segment), 0.0));
+    let owed: Vec<_> = work(&views).into_iter().collect();
+    let Some(Event::Stopped { attempt, .. }) = owed.first().map(|work| match work {
+        Work::After(_, event) => event.clone(),
+        Work::Run(effect) => panic!("{effect:?}"),
+    }) else {
+        panic!("{owed:?}");
+    };
+    assert_eq!(
+        owed,
+        [Work::After(
+            stops_after(-1000.0),
+            Event::Stopped { view: V, attempt }
+        )]
+    );
+}
+
+/// `V` pinned at line 10 and gliding up at 1000 points a second from 10 ms;
+/// its timer's attempt.
+fn gliding_v() -> (Views, Attempt) {
+    let mut views = pinned_v();
+    on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(10),
+        },
+    );
+    let attempt = views.rows[&V].glide.expect("V glides").attempt;
+    (views, attempt)
+}
+
+#[test]
+fn a_glide_s_stop_adds_its_whole_distance_and_a_late_one_nothing() {
+    let (mut views, attempt) = gliding_v();
+    let distance = offset_at(
+        &Segment {
+            o0: 0.0,
+            v0: -1000.0,
+            t0: ms(10),
+        },
+        ms(10) + stops_after(1000.0),
+    );
+    let effects = on(&mut views, Event::Stopped { view: V, attempt });
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.glide, draw.by), (None, distance));
+    assert!(distance < -240.0, "{distance}");
+    assert_eq!(work(&views), Owed::nothing());
+
+    let (mut views, stale) = gliding_v();
+    on(
+        &mut views,
+        Event::Halted {
+            view: V,
+            at: ms(20),
+        },
+    );
+    on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 1000.0,
+            at: ms(30),
+        },
+    );
+    let before = views.clone();
+    assert!(on(
+        &mut views,
+        Event::Stopped {
+            view: V,
+            attempt: stale
+        }
+    )
+    .is_empty());
+    assert_eq!(views, before, "a timer of the halted glide");
+}
+
+#[test]
+fn a_hidden_view_s_glide_stops_undrawn_and_is_drawn_where_it_stopped() {
+    let (mut views, attempt) = gliding_v();
+    on(&mut views, Event::Laid(Vec::new()));
+    assert!(on(&mut views, Event::Stopped { view: V, attempt }).is_empty());
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let draw = draw_of(&effects, V);
+    assert_eq!(draw.glide, None);
+    assert!(draw.by < -240.0, "the whole glide owed: {}", draw.by);
+}
+
+#[test]
+fn a_halt_adds_the_distance_gone_by_its_time() {
+    let (mut views, _) = gliding_v();
+    let effects = on(
+        &mut views,
+        Event::Halted {
+            view: V,
+            at: ms(110),
+        },
+    );
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.glide, draw.by), (None, offset_at(&segment, ms(110))));
+    assert!(on(
+        &mut views,
+        Event::Halted {
+            view: V,
+            at: ms(120)
+        }
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_scroll_during_a_glide_adds_both() {
+    let (mut views, _) = gliding_v();
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 3.0,
+            at: ms(60),
+        },
+    );
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!(
+        (draw.glide, draw.by),
+        (None, offset_at(&segment, ms(60)) - 3.0)
+    );
+}
+
+#[test]
+fn a_view_seated_at_the_bottom_glides_no_more() {
+    let (mut views, _) = gliding_v();
+    on(
+        &mut views,
+        Event::Seated {
+            view: V,
+            position: Position::Follow,
+            used: 0.0,
+        },
+    );
+    assert_eq!(work(&views), Owed::nothing());
+    assert_eq!(draw_of(&on(&mut views, Event::Changed), V).glide, None);
+}
+
+#[test]
+fn a_wheel_turn_counts_whole_lines_and_carries_the_rest() {
+    let mut views = showing(&[V]);
+    let turn = |views: &mut Views, by: f64| {
+        on(
+            views,
+            Event::Wheel {
+                view: V,
+                by,
+                point: POINT,
+                mods: Mods::default(),
+                at: ms(7),
+            },
+        )
+    };
+    let effects = turn(&mut views, 1.5 * ROW_PT);
+    let [Effect::Turn {
+        view,
+        event,
+        lines,
+        by,
+        at,
+    }] = effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!((view, lines, by, at), (V, 1, 1.5 * ROW_PT, ms(7)));
+    assert_eq!(
+        (event.button, event.action),
+        (MouseButton::Wheel, MouseAction::Up),
+        "toward older output"
+    );
+    // 9 CSS px at 2× on 8 px cells is column 2; 12 at 2× on 10 is row 2.
+    assert_eq!((event.col, event.row, event.x, event.y), (2, 2, 9, 12));
+    // The half line carried makes the next half a whole one.
+    assert!(matches!(
+        turn(&mut views, 0.5 * ROW_PT)[..],
+        [Effect::Turn { lines: 1, .. }]
+    ));
+    let effects = turn(&mut views, -0.5 * ROW_PT);
+    let [Effect::Turn {
+        event, lines: 0, ..
+    }] = effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(event.action, MouseAction::Down);
+}
+
+#[test]
+fn a_wheel_over_a_hidden_view_or_with_no_metrics_turns_nothing() {
+    let wheel = Event::Wheel {
+        view: V,
+        by: 10.0,
+        point: POINT,
+        mods: Mods::default(),
+        at: ms(1),
+    };
+    let mut views = Views::new(SIZE);
+    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert!(on(&mut views, wheel.clone()).is_empty(), "no metrics");
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Laid(Vec::new()));
+    assert!(on(&mut views, wheel).is_empty(), "hidden");
+}
+
+#[test]
+fn a_new_page_life_forgets_the_views_and_releases_none() {
+    let mut views = showing(&[V, W]);
+    assert!(on(&mut views, Event::Forget).is_empty());
+    assert!(on(&mut views, Event::Changed).is_empty());
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert_eq!(draw_of(&effects, V).position, Position::Follow);
+}
+
+#[test]
+fn a_freed_terminal_releases_every_view_shown_or_hidden() {
+    let mut views = showing(&[W, V]);
+    on(&mut views, Event::Laid(vec![(W, SIZE)]));
+    let effects = on(&mut views, Event::Free);
+    assert_eq!(effects, [Effect::Release(V), Effect::Release(W)]);
+    assert!(on(&mut views, Event::Changed).is_empty());
+}
+
+#[test]
+fn a_cell_under_the_pointer_is_clamped_to_the_screen() {
+    let grid = Grid { cols: 10, rows: 5 };
+    let at = |x, y| cell_at(CssPoint { x, y }, METRICS, grid);
+    assert_eq!(at(0.0, 0.0), GridPoint { col: 0, row: 0 });
+    assert_eq!(at(3.9, 4.9), GridPoint { col: 0, row: 0 });
+    assert_eq!(at(4.0, 5.0), GridPoint { col: 1, row: 1 });
+    assert_eq!(at(-7.0, f64::NAN), GridPoint { col: 0, row: 0 });
+    assert_eq!(at(1000.0, 1000.0), GridPoint { col: 9, row: 4 });
+}
+
+// ---- seat, on a real screen ----
+
+/// 4 columns × 2 rows, `limit` rows of history, LNM so a line feed also
+/// returns.
+fn emulator(limit: usize) -> VtEmulator {
+    VtEmulator::new(Setup {
+        cols: 4,
+        rows: 2,
+        scrollback: limit,
+        palette: Palette {
+            foreground: [255; 3],
+            background: [0; 3],
+            cursor: [255; 3],
+            ansi: [[128; 3]; 16],
+        },
+        new_line_mode: true,
+        cursor_blink: false,
+    })
+}
+
+/// Gives the emulator every byte, however many it takes a call.
+fn feed(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let taken = em.process(bytes).unwrap_or(bytes.len());
+        bytes = &bytes[taken..];
+    }
+}
+
+/// Lines `from..to`, each its own number, on their own lines.
+fn print(em: &mut VtEmulator, lines: std::ops::Range<u64>) {
+    for line in lines {
+        feed(em, format!("{line}\n").as_bytes());
+    }
+}
+
+/// An emulator with lines 0 to 19 printed (`n` on line `n`), the screen
+/// below them.
+fn twenty(limit: usize) -> VtEmulator {
+    let mut em = emulator(limit);
+    print(&mut em, 0..20);
+    em.close_frame();
+    em
+}
+
+/// A draw of a 2-row view at `position` owing `by` points.
+fn draw(position: Position, by: f64) -> Draw {
+    Draw {
+        view: V,
+        position,
+        by,
+        rows: 2,
+        metrics: Some(METRICS),
+        glide: None,
+    }
+}
+
+fn seat_on(em: &VtEmulator, draw: &Draw) -> Position {
+    seat(&em.view(), draw, em.wipes()).position
+}
+
+fn line_of(position: Position) -> Option<(u64, f64)> {
+    match position {
+        Position::Pinned { top, into, .. } => Some((top.line.0, into)),
+        Position::Follow => None,
+    }
+}
+
+#[test]
+fn a_following_view_owing_nothing_follows() {
+    let em = twenty(100);
+    let seated = seat(&em.view(), &draw(Position::Follow, 0.0), em.wipes());
+    assert_eq!(seated.position, Position::Follow);
+    assert_eq!(seated.viewport, Viewport::Bottom);
+}
+
+#[test]
+fn a_scroll_up_pins_and_one_down_to_the_bottom_follows_again() {
+    let em = twenty(100);
+    // 21 rows held (20 lines and the empty one the cursor is on); the
+    // bottom 2-row window starts at row 19.
+    let up = seat_on(&em, &draw(Position::Follow, -(3.0 * ROW_PT + 1.0)));
+    assert_eq!(line_of(up), Some((15, 4.0)));
+    let down = seat_on(&em, &draw(up, 2.0 * ROW_PT));
+    assert_eq!(line_of(down), Some((17, 4.0)));
+    assert_eq!(
+        seat_on(&em, &draw(down, 2.0 * ROW_PT - 4.0)),
+        Position::Follow
+    );
+    assert_eq!(seat_on(&em, &draw(up, 1000.0)), Position::Follow);
+    // Down from the bottom stays there.
+    assert_eq!(
+        seat_on(&em, &draw(Position::Follow, 10.0)),
+        Position::Follow
+    );
+}
+
+#[test]
+fn a_view_is_clamped_at_the_first_row_held() {
+    let em = twenty(100);
+    let top = seat_on(&em, &draw(pinned(3, 2.0), -1000.0));
+    assert_eq!(line_of(top), Some((0, 0.0)));
+}
+
+#[test]
+fn output_never_moves_a_pinned_view() {
+    let mut em = twenty(100);
+    let at = seat_on(&em, &draw(pinned(5, 2.0), 0.0));
+    print(&mut em, 20..40);
+    em.close_frame();
+    assert_eq!(seat_on(&em, &draw(at, 0.0)), at);
+    assert_eq!(line_of(at), Some((5, 2.0)));
+}
+
+#[test]
+fn eviction_keeps_the_line_read_until_it_goes_then_the_oldest_held() {
+    let mut em = twenty(30);
+    let at = seat_on(&em, &draw(pinned(12, 3.0), 0.0));
+    // Printed until the history evicts its first lines, but not 12.
+    let mut next = 20;
+    while em.view().first() == LineNo(0) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    assert!(em.view().first() <= LineNo(12), "{:?}", em.view().first());
+    let kept = seat_on(&em, &draw(at, 0.0));
+    assert_eq!(line_of(kept), Some((12, 3.0)), "its line is still held");
+    // Printed until 12 goes too.
+    while em.view().first() <= LineNo(12) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    let oldest = seat_on(&em, &draw(kept, 0.0));
+    assert_eq!(
+        line_of(oldest),
+        Some((em.view().first().0, 0.0)),
+        "the oldest line held"
+    );
+}
+
+#[test]
+fn after_ed3_a_view_keeps_its_line_if_reprinted_else_follows() {
+    let mut em = emulator(100);
+    let output: Vec<u8> = (0..20)
+        .flat_map(|n| format!("line {n}\n").into_bytes())
+        .collect();
+    feed(&mut em, &output);
+    em.close_frame();
+    let at = seat_on(&em, &draw(pinned(6, 1.0), 0.0));
+    // A program that redraws its whole output: the reprint keeps the lines.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3J");
+    feed(&mut em, &output);
+    em.close_frame();
+    assert_eq!(em.wipes(), 1);
+    let kept = seat_on(&em, &draw(at, 0.0));
+    assert_eq!(line_of(kept), Some((6, 1.0)), "the line read is back");
+    let Position::Pinned { wipes, .. } = kept else {
+        unreachable!()
+    };
+    assert_eq!(wipes, 1, "seated as the history stands now");
+    // Wiped and not printed again: back to the bottom.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3Jother\n");
+    em.close_frame();
+    assert_eq!(seat_on(&em, &draw(kept, 0.0)), Position::Follow);
+}
+
+#[test]
+fn a_resize_keeps_the_line_read() {
+    let mut em = emulator(100);
+    // Line 5 is 12 cells: three rows at 4 columns.
+    let mut output = Vec::new();
+    for line in 0..20 {
+        let text = if line == 5 {
+            "abcdefghijkl".to_string()
+        } else {
+            line.to_string()
+        };
+        output.extend(format!("{text}\n").into_bytes());
+    }
+    feed(&mut em, &output);
+    em.close_frame();
+    let third = Position::Pinned {
+        top: RowId {
+            line: LineNo(5),
+            sub: 2,
+        },
+        into: 0.0,
+        wipes: 0,
+    };
+    let at = seat_on(&em, &draw(third, 0.0));
+    assert_eq!(at, third);
+    // At 8 columns the line has two rows: its last stands for its third.
+    em.resize(8, 2);
+    let Position::Pinned { top, .. } = seat_on(&em, &draw(at, 0.0)) else {
+        panic!("still pinned");
+    };
+    assert_eq!(top.line, LineNo(5));
+    let view = em.view();
+    let index = view.index_of(top);
+    assert_eq!(
+        view.rows(index..index + 1).next().map(|row| row.start),
+        Some(8)
+    );
+}
+
+#[test]
+fn a_taller_view_follows_sooner() {
+    let em = twenty(100);
+    let pinned_at = pinned(16, 0.0);
+    assert_eq!(seat_on(&em, &draw(pinned_at, 0.0)), pinned_at);
+    let tall = Draw {
+        rows: 6,
+        ..draw(pinned_at, 0.0)
+    };
+    assert_eq!(
+        seat_on(&em, &tall),
+        Position::Follow,
+        "row 16 is in its bottom"
+    );
+}
+
+#[test]
+fn a_pinned_view_shows_its_row_and_its_glide_in_physical_px() {
+    let em = twenty(100);
+    let segment = Segment {
+        o0: 0.0,
+        v0: -100.0,
+        t0: ms(3),
+    };
+    let top = RowId {
+        line: LineNo(10),
+        sub: 0,
+    };
+    let still = seat(&em.view(), &draw(pinned(10, 1.5), 0.0), 0);
+    assert_eq!(
+        still.viewport,
+        Viewport::At {
+            top,
+            offset_px: 3.0
+        }
+    );
+    let gliding = Draw {
+        glide: Some(segment),
+        ..draw(pinned(10, 1.5), 0.0)
+    };
+    assert_eq!(
+        seat(&em.view(), &gliding, 0).viewport,
+        Viewport::Glide {
+            top,
+            offset_px: 3.0,
+            segment: Segment {
+                o0: 0.0,
+                v0: -200.0,
+                t0: ms(3),
+            },
+            row_px: 10.0,
+        }
+    );
+    let following = Draw {
+        glide: Some(segment),
+        ..draw(Position::Follow, 0.0)
+    };
+    assert_eq!(
+        seat(&em.view(), &following, 0).viewport,
+        Viewport::Bottom,
+        "only a pinned view glides"
+    );
+}

@@ -9,7 +9,9 @@
 //! is not drawn again. Each terminal's own machine,
 //! [`domain::terminal`], decides when its screen is shown — never while the
 //! program holds a synchronized update open — when its program hears a
-//! resize, and that only a release frees its screen and history.
+//! resize, and that only a release frees its screen and history. Its views,
+//! [`domain::views`], decide which of them show it and where each stands in
+//! its history.
 //!
 //! [`infrastructure`] draws it: [`infrastructure::paint`] puts a Frame into a
 //! texture on the GPU, and on macOS [`infrastructure::macos`] says where its

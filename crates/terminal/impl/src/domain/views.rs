@@ -1,0 +1,625 @@
+//! The views of one terminal: which of them show it, where each stands in
+//! its history, and when each is drawn. One row per view.
+//!
+//! - **Shown or hidden.** The page's layout lists the views that show the
+//!   terminal ([`Event::Laid`]); a view it no longer lists is hidden and
+//!   keeps its place until a new page life forgets it or the terminal is
+//!   freed. A view is drawn only while it is shown, so a terminal no view
+//!   shows hands out no Frame — its program is still read and answered.
+//! - **The size.** The terminal takes the size of the view listed first: a
+//!   hidden view never sizes it. Every view is drawn at its own height, at
+//!   the terminal's width.
+//! - **The place.** A view follows the newest output, or is pinned to a row
+//!   of the history and a part of a row below that row's top
+//!   ([`Position`]). Output never moves a pinned view; the person's own
+//!   keys and paste bring every view back to the bottom, the deck's text
+//!   moves none. Where a view stands is settled against the history in the
+//!   step that draws it ([`seat`]), with the content it shows: a row the
+//!   history evicted gives way to the oldest one held, and a view whose row
+//!   ED3 or RIS wiped goes back to the bottom — unless the program printed
+//!   the row again, and then it stays on it.
+//! - **The wheel.** A turn is counted in whole lines, the rest carried per
+//!   view (xterm's `getLinesScrolled`), for the program's report or arrow
+//!   keys; whether it goes to the program or scrolls the view — by the
+//!   turn's points — is the terminal's screen's to say.
+//! - **The glide.** After a gesture a pinned view glides on: its segment
+//!   rides in the view's Frame, which whoever draws cuts on every display
+//!   refresh; the machine hears only its start, its halt and its stop, and
+//!   then adds the distance it went to the view's place.
+//!
+//! Distances are points (the page's CSS px), and a view's place counts
+//! down: positive toward newer output. A scroll or a glide speed arrives
+//! with the scroll event's sign — positive toward older output — and is
+//! turned here, in [`Event::Scrolled`] and [`Event::Glided`] alone. Time is
+//! the events' own, on the system's uptime clock; the one timer, the glide's
+//! stop, is fired back as an event.
+//!
+//! Room is left in a view's row for its selection, search and link under
+//! the pointer, which come with their own events.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use keepdeck_fsm::{stay, to, Next, Owed};
+use keepdeck_vt::{Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId};
+
+use super::frame::Viewport;
+use super::gesture::CssPoint;
+use super::keys::Writer;
+use super::layout::ViewId;
+use super::metrics::CellMetrics;
+use super::scroll::{self, offset_at, stops_after, Segment};
+use super::terminal::Grid;
+
+/// The cell of the display the views are shown on, and its scale: what
+/// turns points into physical px and rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub cell: CellMetrics,
+    pub scale: f64,
+}
+
+impl Metrics {
+    /// A row's height in points; none for a cell or a scale that measures
+    /// nothing.
+    pub fn row_pt(&self) -> Option<f64> {
+        let row_pt = f64::from(self.cell.height) / self.scale;
+        (row_pt > 0.0 && row_pt.is_finite()).then_some(row_pt)
+    }
+}
+
+/// Where a view stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Position {
+    /// At the bottom: the newest rows, whatever comes.
+    Follow,
+    /// Row `top` at the view's top edge, `into` points of it above the edge
+    /// (`0 ≤ into <` a row's height), as the history stood after
+    /// `wipes` wipes of it.
+    Pinned { top: RowId, into: f64, wipes: u64 },
+}
+
+/// A glide's attempt: what its timer names. Never given twice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Attempt(u64);
+
+/// One terminal's views.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Views {
+    rows: BTreeMap<ViewId, Row>,
+    /// The shown views, in the layout's order; the other rows are hidden.
+    listed: Vec<ViewId>,
+    /// The terminal's size.
+    size: Grid,
+    metrics: Option<Metrics>,
+    /// The last attempt given.
+    last: Attempt,
+}
+
+/// One view of the terminal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Row {
+    /// Its size in cells.
+    grid: Grid,
+    /// Where it stood when it was last drawn.
+    position: Position,
+    /// The points it has moved since, down: not seated yet.
+    owed: f64,
+    /// The part of a line its wheel turns carry, with the turns' sign.
+    partial: f64,
+    glide: Option<Glide>,
+}
+
+/// A view's glide: from where the view stands, at `segment`'s speed from
+/// its time (points, positive down, `o0` 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Glide {
+    segment: Segment,
+    attempt: Attempt,
+}
+
+/// What reaches a terminal's views.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The page's layout lists these views of the terminal, in its order,
+    /// each at its size; every other view is hidden.
+    Laid(Vec<(ViewId, Grid)>),
+    /// The display's cell and scale.
+    Metrics(Metrics),
+    /// The terminal's screen changed: what its views show is drawn anew.
+    Changed,
+    /// The gesture scrolls `view` by `by` points (positive toward older
+    /// output), the pointer at `point` with `mods` held, at `at`.
+    Wheel {
+        view: ViewId,
+        by: f64,
+        point: CssPoint,
+        mods: Mods,
+        at: Duration,
+    },
+    /// The screen said the turn scrolls `view`: by `by` points, positive
+    /// toward older output, at `at`.
+    Scrolled { view: ViewId, by: f64, at: Duration },
+    /// `view` glides on from `at` at `v` points a second, positive toward
+    /// older output.
+    Glided { view: ViewId, v: f64, at: Duration },
+    /// `view`'s glide stops at `at`.
+    Halted { view: ViewId, at: Duration },
+    /// A glide's timer: it has stopped by now.
+    Stopped { view: ViewId, attempt: Attempt },
+    /// Input went to the program.
+    Wrote(Writer),
+    /// `view` was drawn standing at `position`, `used` points of what it
+    /// owed seated: the answer to its [`Effect::Draw`], before its next one.
+    Seated {
+        view: ViewId,
+        position: Position,
+        used: f64,
+    },
+    /// A new page life: its views are its own.
+    Forget,
+    /// The terminal is freed.
+    Free,
+}
+
+/// What the views ask, in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// The terminal takes this size; once it has, its screen changed.
+    Size(Grid),
+    /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
+    /// [`Event::Seated`].
+    Draw(Draw),
+    /// A wheel turn for the terminal's screen to place: `lines` whole lines
+    /// at `event`, or a scroll of the view by `by` points ([`Event::Scrolled`]
+    /// at `at`).
+    Turn {
+        view: ViewId,
+        event: MouseEvent,
+        lines: u32,
+        by: f64,
+        at: Duration,
+    },
+    /// The view is gone with its terminal: let it go.
+    Release(ViewId),
+}
+
+/// What drawing a view needs: where it stood, the points it has moved
+/// since (down), its height in rows, the display's cell and scale, and its
+/// glide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Draw {
+    pub view: ViewId,
+    pub position: Position,
+    pub by: f64,
+    pub rows: u16,
+    pub metrics: Option<Metrics>,
+    pub glide: Option<Segment>,
+}
+
+/// Where a drawn view stands, and the viewport its Frame is built through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seated {
+    pub position: Position,
+    pub viewport: Viewport,
+}
+
+/// A cell of the terminal's screen: its column and its row, 0-based.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridPoint {
+    pub col: usize,
+    pub row: usize,
+}
+
+impl Views {
+    /// The views of a terminal of `size`: none yet.
+    pub fn new(size: Grid) -> Views {
+        Views {
+            rows: BTreeMap::new(),
+            listed: Vec::new(),
+            size,
+            metrics: None,
+            last: Attempt::default(),
+        }
+    }
+
+    /// The draw `view` owes, as it stands.
+    fn draw(&self, view: ViewId) -> Option<Effect> {
+        let row = self.rows.get(&view)?;
+        Some(Effect::Draw(Draw {
+            view,
+            position: row.position,
+            by: row.owed,
+            rows: row.grid.rows,
+            metrics: self.metrics,
+            glide: row.glide.map(|glide| glide.segment),
+        }))
+    }
+
+    fn shown(&self, view: ViewId) -> bool {
+        self.listed.contains(&view)
+    }
+
+    /// `views` drawn, the shown ones of them, in order.
+    fn drawn(self, views: impl IntoIterator<Item = ViewId>) -> Next<Views, Effect> {
+        let draws: Vec<Effect> = views
+            .into_iter()
+            .filter(|&view| self.shown(view))
+            .filter_map(|view| self.draw(view))
+            .collect();
+        draws.into_iter().fold(to(self), Next::run)
+    }
+
+    /// The views with `view`'s row changed by `change`, and `view` drawn —
+    /// if it is shown; nothing for a view with no row.
+    fn changed(&self, view: ViewId, change: impl FnOnce(&mut Row)) -> Next<Views, Effect> {
+        let mut next = self.clone();
+        let Some(row) = next.rows.get_mut(&view) else {
+            return stay();
+        };
+        change(row);
+        next.drawn([view])
+    }
+}
+
+impl Row {
+    /// A view newly listed at `grid`: at the bottom.
+    fn new(grid: Grid) -> Row {
+        Row {
+            grid,
+            position: Position::Follow,
+            owed: 0.0,
+            partial: 0.0,
+            glide: None,
+        }
+    }
+
+    /// The glide, if any, ended at `at` (or where it stops, if sooner): the
+    /// distance it went is owed.
+    fn fold(&mut self, at: Duration) {
+        if let Some(glide) = self.glide.take() {
+            self.owed += offset_at(&glide.segment, at) - glide.segment.o0;
+        }
+    }
+}
+
+impl Attempt {
+    fn next(self) -> Attempt {
+        Attempt(self.0 + 1)
+    }
+}
+
+/// What `event` does to a terminal's views, and the effects it asks for, in
+/// order. Every effect comes from here; [`work`] owes only timers.
+pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
+    match event {
+        Event::Laid(listed) => laid(state, &listed),
+        Event::Metrics(metrics) if state.metrics == Some(metrics) => stay(),
+        Event::Metrics(metrics) => {
+            let next = Views {
+                metrics: Some(metrics),
+                ..state.clone()
+            };
+            let shown = next.listed.clone();
+            next.drawn(shown)
+        }
+        Event::Changed => {
+            let next = state.clone();
+            let shown = next.listed.clone();
+            next.drawn(shown)
+        }
+        Event::Wheel {
+            view,
+            by,
+            point,
+            mods,
+            at,
+        } => {
+            let (Some(metrics), Some(row)) = (state.metrics, state.rows.get(&view)) else {
+                return stay();
+            };
+            let Some(row_pt) = metrics.row_pt().filter(|_| state.shown(view)) else {
+                return stay();
+            };
+            let (lines, partial) = scroll::lines(row.partial, by, row_pt);
+            let mut next = state.clone();
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.partial = partial;
+            }
+            let cell = cell_at(point, metrics, state.size);
+            let event = MouseEvent {
+                col: cell.col,
+                row: cell.row,
+                x: css_px(point.x),
+                y: css_px(point.y),
+                button: MouseButton::Wheel,
+                action: if by > 0.0 {
+                    MouseAction::Up
+                } else {
+                    MouseAction::Down
+                },
+                mods,
+            };
+            to(next).run(Effect::Turn {
+                view,
+                event,
+                lines,
+                by,
+                at,
+            })
+        }
+        Event::Scrolled { view, by, at } => state.changed(view, |row| {
+            row.fold(at);
+            row.owed -= by;
+        }),
+        Event::Glided { view, v, at } => {
+            let pinned = state
+                .rows
+                .get(&view)
+                .is_some_and(|row| matches!(row.position, Position::Pinned { .. }));
+            if !pinned {
+                // The wheel went to the program, or the view is at the
+                // bottom: nothing glides.
+                return stay();
+            }
+            let attempt = state.last.next();
+            let mut next = state.clone();
+            next.last = attempt;
+            next.changed(view, |row| {
+                row.fold(at);
+                let segment = Segment {
+                    o0: 0.0,
+                    v0: -v,
+                    t0: at,
+                };
+                row.glide = Some(Glide { segment, attempt });
+            })
+        }
+        Event::Halted { view, at } => match state.rows.get(&view) {
+            Some(row) if row.glide.is_some() => state.changed(view, |row| row.fold(at)),
+            _ => stay(),
+        },
+        Event::Stopped { view, attempt } => match state.rows.get(&view).and_then(|row| row.glide) {
+            Some(glide) if glide.attempt == attempt => {
+                let stop = glide
+                    .segment
+                    .t0
+                    .saturating_add(stops_after(glide.segment.v0));
+                state.changed(view, |row| row.fold(stop))
+            }
+            // A late timer of a glide halted, replaced or dropped.
+            _ => stay(),
+        },
+        Event::Wrote(Writer::Person) => {
+            let mut next = state.clone();
+            let mut moved = Vec::new();
+            for (&view, row) in &mut next.rows {
+                if row.position != Position::Follow || row.owed != 0.0 || row.glide.is_some() {
+                    moved.push(view);
+                }
+                row.position = Position::Follow;
+                row.owed = 0.0;
+                row.glide = None;
+            }
+            let order: Vec<ViewId> = next
+                .listed
+                .iter()
+                .copied()
+                .filter(|view| moved.contains(view))
+                .collect();
+            next.drawn(order)
+        }
+        // The deck's text moves no view.
+        Event::Wrote(Writer::Deck) => stay(),
+        Event::Seated {
+            view,
+            position,
+            used,
+        } => {
+            let mut next = state.clone();
+            let Some(row) = next.rows.get_mut(&view) else {
+                return stay();
+            };
+            row.position = position;
+            row.owed -= used;
+            if position == Position::Follow {
+                // The place it glided from is gone: at the bottom, it
+                // follows.
+                row.glide = None;
+            }
+            to(next)
+        }
+        Event::Forget => to(Views {
+            rows: BTreeMap::new(),
+            listed: Vec::new(),
+            ..state.clone()
+        }),
+        Event::Free => {
+            let released: Vec<Effect> = state.rows.keys().copied().map(Effect::Release).collect();
+            let freed = Views {
+                rows: BTreeMap::new(),
+                listed: Vec::new(),
+                ..state.clone()
+            };
+            released.into_iter().fold(to(freed), Next::run)
+        }
+    }
+}
+
+/// The views `listed` shown, in order, a view listed twice as listed
+/// first, the others hidden. The first sizes the terminal: at another size
+/// than the terminal's, the terminal takes it, and its screen's change
+/// draws every shown view. Else each view newly shown or of a new size is
+/// drawn.
+fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
+    let mut next = state.clone();
+    let mut order = Vec::new();
+    let mut fresh = Vec::new();
+    for &(view, grid) in listed {
+        if order.contains(&view) {
+            continue;
+        }
+        order.push(view);
+        let row = next.rows.entry(view).or_insert_with(|| Row::new(grid));
+        if !state.shown(view) || row.grid != grid {
+            fresh.push(view);
+        }
+        row.grid = grid;
+    }
+    next.listed = order;
+    match next.listed.first().and_then(|first| next.rows.get(first)) {
+        Some(first) if first.grid != next.size => {
+            let size = first.grid;
+            next.size = size;
+            to(next).run(Effect::Size(size))
+        }
+        _ => next.drawn(fresh),
+    }
+}
+
+/// The timer each gliding view needs: its glide's stop, named by its
+/// attempt, so a late one changes nothing.
+pub fn work(state: &Views) -> Owed<Effect, Event> {
+    state
+        .rows
+        .iter()
+        .filter_map(|(&view, row)| row.glide.map(|glide| (view, glide)))
+        .fold(Owed::nothing(), |owed, (view, glide)| {
+            owed.after(
+                stops_after(glide.segment.v0),
+                Event::Stopped {
+                    view,
+                    attempt: glide.attempt,
+                },
+            )
+        })
+}
+
+/// Where `draw`'s view stands once what it owes is seated on `screen`, its
+/// history wiped `wipes` times by now, and the viewport it shows through.
+///
+/// A following view starts from the top of the newest rows its height
+/// shows. A pinned view whose row is no longer held lost it to a wipe — and
+/// starts there too — or to eviction — and starts at the oldest row held,
+/// at its top. Then it moves by what it owes, row by row, no higher than
+/// the first row held; at or past the top of the newest rows, it follows
+/// them. A resize keeps its row: a row of a line that has fewer rows now is
+/// that line's last. Only a pinned view glides.
+pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
+    let held = screen.held();
+    let rows = usize::from(draw.rows).max(1);
+    let bottom = held.saturating_sub(rows);
+    let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
+    let from = match draw.position {
+        Position::Follow => (bottom, 0.0),
+        Position::Pinned {
+            top,
+            into,
+            wipes: seen,
+        } => {
+            let index = screen.index_of(top);
+            if row_id(screen, index).is_some_and(|id| id.line == top.line) {
+                (index, into)
+            } else if wipes > seen {
+                // ED3 or RIS took its line, and no reprint brought it back.
+                (bottom, 0.0)
+            } else {
+                // Evicted: the oldest row held.
+                (0, 0.0)
+            }
+        }
+    };
+    let (index, into) = match row_pt {
+        Some(row_pt) if draw.by.is_finite() => moved(from.0, from.1, draw.by, row_pt),
+        _ => from,
+    };
+    let position = (index < bottom)
+        .then(|| row_id(screen, index))
+        .flatten()
+        .map_or(Position::Follow, |top| Position::Pinned {
+            top,
+            into,
+            wipes,
+        });
+    Seated {
+        position,
+        viewport: viewport(position, draw.glide, draw.metrics),
+    }
+}
+
+/// The id of held row `index`, if it is held.
+fn row_id(screen: &RenderView<'_>, index: usize) -> Option<RowId> {
+    (index < screen.held())
+        .then(|| screen.rows(index..index + 1).next())
+        .flatten()
+        .map(|row| row.id)
+}
+
+/// Row `index`, `into` points down it, moved `by` points over rows of
+/// `row_pt`: the row it reaches and how far into it, never above the first.
+fn moved(index: usize, into: f64, by: f64, row_pt: f64) -> (usize, f64) {
+    let total = index as f64 * row_pt + into + by;
+    if total.is_nan() || total <= 0.0 {
+        return (0, 0.0);
+    }
+    // The remainder is exact: never below 0, never a whole row.
+    let into = total % row_pt;
+    (((total - into) / row_pt).round() as usize, into)
+}
+
+/// The viewport a view at `position` shows through: the newest rows when
+/// it follows; else from its row, the part of it above the edge in
+/// physical px, gliding along `glide` (in px too) when it glides and the
+/// display's cell is known.
+fn viewport(position: Position, glide: Option<Segment>, metrics: Option<Metrics>) -> Viewport {
+    let Position::Pinned { top, into, .. } = position else {
+        return Viewport::Bottom;
+    };
+    let Some(metrics) = metrics else {
+        return Viewport::At {
+            top,
+            offset_px: 0.0,
+        };
+    };
+    let offset_px = (into * metrics.scale) as f32;
+    match glide {
+        Some(segment) => Viewport::Glide {
+            top,
+            offset_px,
+            segment: Segment {
+                o0: segment.o0 * metrics.scale,
+                v0: segment.v0 * metrics.scale,
+                t0: segment.t0,
+            },
+            row_px: f64::from(metrics.cell.height),
+        },
+        None => Viewport::At { top, offset_px },
+    }
+}
+
+/// The cell of a screen of `grid` under `point`, the pointer in CSS px from
+/// a view's top-left corner, on cells of `metrics`: clamped to the screen.
+pub fn cell_at(point: CssPoint, metrics: Metrics, grid: Grid) -> GridPoint {
+    let along = |px: f64, cell: u32, cells: u16| {
+        let at = (px * metrics.scale / f64::from(cell)).floor();
+        // A negative or no number is the first; `as` saturates past the last.
+        let at = if at > 0.0 { at as usize } else { 0 };
+        at.min(usize::from(cells).saturating_sub(1))
+    };
+    GridPoint {
+        col: along(point.x, metrics.cell.width, grid.cols),
+        row: along(point.y, metrics.cell.height, grid.rows),
+    }
+}
+
+/// A CSS px coordinate as a mouse report carries it: whole, never below 0.
+fn css_px(px: f64) -> u32 {
+    if px > 0.0 {
+        px as u32
+    } else {
+        0
+    }
+}

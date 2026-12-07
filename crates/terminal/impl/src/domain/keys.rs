@@ -29,6 +29,16 @@ const ENTER: KeyPress = KeyPress {
     },
 };
 
+/// Who input comes from: the person at the keyboard, or the deck writing
+/// for them (a task's delivery, mail, an agent's `pane_write`). The
+/// person's input brings the terminal's views back to the newest output;
+/// the deck's moves none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writer {
+    Person,
+    Deck,
+}
+
 /// Input for a terminal's program that is more than one key press.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]

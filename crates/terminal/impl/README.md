@@ -65,9 +65,24 @@ A layout, a new page life and a view gone wait for the stage's next pass,
 in order, before Core Animation's commit.
 
 The page's layout says which view shows which terminal at what size in
-cells (`ViewTerminal`, in the domain's layout). Which Frame each view is
-shown, and when, is the views machine's to decide; until it exists, no
-terminal's Frame is shown anywhere.
+cells (`ViewTerminal`, in the domain's layout), and `Routes` keep which
+terminal each view shows: the one it is listed with first, still while it
+is hidden. Which Frame each view is shown, and when, is the views machine's
+(`domain::views`), one per terminal:
+
+- A terminal is drawn only in the views that show it — one no view shows
+  hands out no Frame — at the size of the first one listed, each view at
+  its own height.
+- A view follows the newest output, or is pinned to a row of the history.
+  Output never moves a pinned view; the person's keys and paste bring
+  every view back to the bottom, the deck's text moves none. Where a view
+  stands is settled in the step that draws it: a row evicted gives way to
+  the oldest one held, and a row ED3 or RIS wiped to the bottom — unless
+  the program printed it again.
+- A wheel turn goes to the program or scrolls the view, as the screen
+  says; after a gesture a pinned view glides on, its glide in its Frame.
+
+Until the feeder runs it, no terminal's Frame is shown anywhere.
 
 ## The terminals in the app
 
