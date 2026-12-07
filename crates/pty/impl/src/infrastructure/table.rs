@@ -10,16 +10,15 @@
 //! the terminal that is that pane's now ([`Table::locate`]); a terminal that
 //! is no pane's places nobody.
 
-use keepdeck_lifecycle::domain::ids::PaneId;
-use keepdeck_lifecycle_api::SessionId;
-use keepdeck_pty_sessions::domain::sessions::{CallerPlace, Standing};
+use super::standing::standing;
+use crate::domain::sessions::{CallerPlace, Standing};
+use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty::PtySession;
-use keepdeck_pty_sessions::infrastructure::standing::standing;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use tokio::sync::watch;
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 /// How often the shared exit wait checks again.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(25);
@@ -71,7 +70,11 @@ impl Table {
     /// launch — as the terminal of `pane`, when it is one. Refused, the
     /// process handed back, when the app is exiting: the door stops it
     /// itself.
-    pub fn insert(&self, session: PtySession, pane: Option<PaneId>) -> Result<SessionId, PtySession> {
+    pub fn insert(
+        &self,
+        session: PtySession,
+        pane: Option<PaneId>,
+    ) -> Result<SessionId, PtySession> {
         let mut inner = self.inner.lock().expect("session table");
         if inner.exiting {
             return Err(session);
@@ -86,7 +89,12 @@ impl Table {
     }
 
     pub fn get(&self, id: SessionId) -> Option<Arc<PtySession>> {
-        self.inner.lock().expect("session table").sessions.get(&id).cloned()
+        self.inner
+            .lock()
+            .expect("session table")
+            .sessions
+            .get(&id)
+            .cloned()
     }
 
     /// The process exited: the table lets its handle go, and with it the pane
@@ -111,7 +119,11 @@ impl Table {
     pub fn locate(&self, pid: u32) -> CallerPlace<PaneId> {
         let spawning = *self.opening.borrow() > 0;
         match self.terminal_of(pid) {
-            Some((pane, session, standing)) => CallerPlace::Terminal { id: session.0, pane, standing },
+            Some((pane, session, standing)) => CallerPlace::Terminal {
+                id: session.0,
+                pane,
+                standing,
+            },
             None if spawning => CallerPlace::OutsideWhileSpawning,
             None => CallerPlace::Outside,
         }
@@ -132,7 +144,9 @@ impl Table {
         };
         // Outside the lock: the kernel is asked per terminal, and the table's
         // lock is never held across a syscall.
-        panes.into_iter().find_map(|(pane, id, session)| Some((pane, id, standing(&session, pid)?)))
+        panes
+            .into_iter()
+            .find_map(|(pane, id, session)| Some((pane, id, standing(&session, pid)?)))
     }
 
     /// The app is going: stop everyone — one TERM each, one shared wait, a
@@ -155,7 +169,10 @@ impl Table {
         if sessions.is_empty() {
             return;
         }
-        log::info!("shutdown: stopping {} session(s) of the session table", sessions.len());
+        log::info!(
+            "shutdown: stopping {} session(s) of the session table",
+            sessions.len()
+        );
         for session in &sessions {
             let _ = session.signal_stop();
         }
@@ -163,7 +180,10 @@ impl Table {
         while Instant::now() < deadline && sessions.iter().any(|session| !session.has_exited()) {
             thread::sleep(SHUTDOWN_POLL);
         }
-        let stubborn = sessions.iter().filter(|session| !session.has_exited()).count();
+        let stubborn = sessions
+            .iter()
+            .filter(|session| !session.has_exited())
+            .count();
         for session in &sessions {
             session.force_stop();
         }
@@ -175,9 +195,9 @@ impl Table {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::super::test_support::{first_pid, named_pid, sleeper};
     use super::*;
-    use keepdeck_pty_sessions::infrastructure::output::{Consumer, PtyEvent};
+    use crate::infrastructure::output::{Consumer, PtyEvent};
+    use crate::infrastructure::test_support::{first_pid, named_pid, sleeper};
 
     fn exited(events: &Consumer, within: Duration) -> bool {
         let deadline = Instant::now() + within;
@@ -212,11 +232,17 @@ mod tests {
         table.insert(stubborn, None).ok().unwrap();
         table.shutdown(Duration::from_millis(300));
         assert!(exited(&polite_events, Duration::from_secs(5)));
-        assert!(exited(&stubborn_events, Duration::from_secs(5)), "the TERM-deaf one is killed");
+        assert!(
+            exited(&stubborn_events, Duration::from_secs(5)),
+            "the TERM-deaf one is killed"
+        );
         let (late, late_events) = sleeper("sleep 30");
         let refused = table.insert(late, None).expect_err("refused while exiting");
         refused.force_stop();
-        assert!(exited(&late_events, Duration::from_secs(5)), "the door stops what the table refused");
+        assert!(
+            exited(&late_events, Duration::from_secs(5)),
+            "the door stops what the table refused"
+        );
     }
 
     #[test]
@@ -237,7 +263,10 @@ mod tests {
 
         assert!(exited(&first_events, Duration::from_secs(5)));
         assert!(exited(&second_events, Duration::from_secs(5)));
-        assert!(waited < Duration::from_secs(5), "waited {waited:?} of a 30s grace for two prompt exits — the wait is not shared");
+        assert!(
+            waited < Duration::from_secs(5),
+            "waited {waited:?} of a 30s grace for two prompt exits — the wait is not shared"
+        );
     }
 
     #[test]
@@ -250,11 +279,19 @@ mod tests {
         assert_eq!(table.locate(pid), CallerPlace::OutsideWhileSpawning);
         // Once handed over it is found, the spawn not over yet or over.
         let id = table.insert(terminal, Some(PaneId(1))).ok().unwrap();
-        let held = CallerPlace::Terminal { id: id.0, pane: PaneId(1), standing: Standing::InTerminal };
+        let held = CallerPlace::Terminal {
+            id: id.0,
+            pane: PaneId(1),
+            standing: Standing::InTerminal,
+        };
         assert_eq!(table.locate(pid), held);
         drop(opening);
         assert_eq!(table.locate(pid), held);
-        assert_eq!(table.locate(std::process::id()), CallerPlace::Outside, "this test runs in no pane");
+        assert_eq!(
+            table.locate(std::process::id()),
+            CallerPlace::Outside,
+            "this test runs in no pane"
+        );
         table.shutdown(Duration::from_millis(200));
     }
 
@@ -264,7 +301,11 @@ mod tests {
         let pane = PaneId(1);
         let (old, old_events) = sleeper("echo PID=$$; sleep 30");
         let old_pid = first_pid(&old_events);
-        let in_terminal = |id: SessionId| CallerPlace::Terminal { id: id.0, pane, standing: Standing::InTerminal };
+        let in_terminal = |id: SessionId| CallerPlace::Terminal {
+            id: id.0,
+            pane,
+            standing: Standing::InTerminal,
+        };
         let old_id = table.insert(old, Some(pane)).ok().unwrap();
         assert_eq!(table.locate(old_pid), in_terminal(old_id));
 
@@ -275,7 +316,11 @@ mod tests {
         let new_id = table.insert(new, Some(pane)).ok().unwrap();
         table.remove(old_id);
         assert_eq!(table.locate(new_pid), in_terminal(new_id));
-        assert_eq!(table.locate(old_pid), CallerPlace::Outside, "the retired terminal is no pane's");
+        assert_eq!(
+            table.locate(old_pid),
+            CallerPlace::Outside,
+            "the retired terminal is no pane's"
+        );
 
         // A terminal that is no pane's makes its processes nobody's.
         let (plain, plain_events) = sleeper("echo PID=$$; sleep 30");
@@ -303,8 +348,22 @@ mod tests {
         let server = named_pid(&events, &mut seen, "PID");
         let id = table.insert(terminal, Some(pane)).ok().unwrap();
 
-        assert_eq!(table.locate(agent), CallerPlace::Terminal { id: id.0, pane, standing: Standing::ChildOfTerminal });
-        assert_eq!(table.locate(server), CallerPlace::Terminal { id: id.0, pane, standing: Standing::SessionFromTerminal });
+        assert_eq!(
+            table.locate(agent),
+            CallerPlace::Terminal {
+                id: id.0,
+                pane,
+                standing: Standing::ChildOfTerminal
+            }
+        );
+        assert_eq!(
+            table.locate(server),
+            CallerPlace::Terminal {
+                id: id.0,
+                pane,
+                standing: Standing::SessionFromTerminal
+            }
+        );
 
         for pid in [server, agent] {
             // SAFETY: processes this test started; they left the terminal's
@@ -313,5 +372,4 @@ mod tests {
         }
         table.shutdown(Duration::from_millis(200));
     }
-
 }

@@ -3,70 +3,18 @@
 //! Real PTYs and real processes: the answer is the kernel's, so a fake would
 //! only test the fake.
 
-#![cfg(unix)]
-
+use super::*;
+use crate::infrastructure::output::Consumer;
+use crate::infrastructure::test_support::{named_pid, sleeper};
 use std::time::{Duration, Instant};
 
-use keepdeck_pty::{PtySession, PtySpec, TermSize};
-use keepdeck_pty_sessions::domain::sessions::{Standing, STOP_GRACE};
-use keepdeck_pty_sessions::infrastructure::output::{
-    Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES,
-};
-use keepdeck_pty_sessions::infrastructure::{reader, standing::standing};
-
-/// Accumulate output until every `NAME=<pid>` in `names` has appeared.
+/// Every `NAME=<pid>` in `names` the terminal prints, waited for.
 fn read_pids(events: &Consumer, names: &[&str]) -> Vec<u32> {
-    let started = Instant::now();
     let mut seen = String::new();
-    while started.elapsed() < Duration::from_secs(5) {
-        let pids: Option<Vec<u32>> = names.iter().map(|name| pid_after(&seen, name)).collect();
-        if let Some(pids) = pids {
-            return pids;
-        }
-        match events.recv_timeout(Duration::from_millis(200)) {
-            Some(PtyEvent::Output(bytes)) => seen.push_str(&String::from_utf8_lossy(&bytes)),
-            Some(PtyEvent::Exited(info)) => panic!("exited ({info:?}); output: {seen}"),
-            None => {}
-        }
-    }
-    panic!("timed out waiting for {names:?}; output so far: {seen}");
-}
-
-/// The `<name>=<n>` a line of `output` begins with, once that line has ended:
-/// a pid split across two reads is not a pid yet. Matched at a line's start,
-/// because one name can end another — `WHOOK=` holds `HOOK=` — and the
-/// processes print in whichever order they happen to run.
-fn pid_after(output: &str, name: &str) -> Option<u32> {
-    let prefix = format!("{name}=");
-    let ended = &output[..output.rfind('\n').map_or(0, |end| end + 1)];
-    ended.lines().find_map(|line| {
-        line.trim_end_matches('\r')
-            .strip_prefix(prefix.as_str())?
-            .parse()
-            .ok()
-    })
-}
-
-#[test]
-fn a_pid_is_read_by_its_own_name_from_a_whole_line() {
-    assert_eq!(pid_after("WHOOK=9\r\nHOOK=5\r\n", "HOOK"), Some(5));
-    assert_eq!(pid_after("HOOK=5", "HOOK"), None, "a line not ended yet");
-    assert_eq!(pid_after("WHOOK=9\r\n", "HOOK"), None);
-}
-
-fn spawn_sh(script: &str) -> (PtySession, Consumer) {
-    let (session, output) = PtySession::spawn(PtySpec {
-        command: "/bin/sh".into(),
-        args: vec!["-c".into(), script.into()],
-        env: Vec::new(),
-        env_defaults: Vec::new(),
-        cwd: None,
-        size: TermSize::default(),
-    })
-    .expect("spawn sh");
-    let (producer, consumer) = OutputQueue::new(OUTPUT_CAP_BYTES).split();
-    reader::start(output, producer, STOP_GRACE);
-    (session, consumer)
+    names
+        .iter()
+        .map(|name| named_pid(events, &mut seen, name))
+        .collect()
 }
 
 fn kill(pid: u32) {
@@ -85,7 +33,7 @@ fn a_process_stands_in_the_terminal_as_its_child_or_in_a_session_started_from_it
     // - DAEMON leaves the same way and forks WORKER, which stays in its
     //   session and later starts a hook of its own: WHOOKSH leaves with
     //   setsid(2), and WHOOK is its child.
-    let (session, events) = spawn_sh(
+    let (session, events) = sleeper(
         "echo SELF=$$; sleep 30 & echo CHILD=$!; \
          perl -e 'use POSIX; setsid(); print \"HOOKSH=$$\\n\"; \
            if (fork()) { sleep 30; exit } print \"HOOK=$$\\n\"; sleep 30' & \
@@ -147,7 +95,7 @@ fn a_process_stands_in_the_terminal_as_its_child_or_in_a_session_started_from_it
     assert_eq!(standing(&session, 0), None, "pid 0 names no process");
 
     // Another terminal's processes are not this one's.
-    let (other, other_events) = spawn_sh("echo SELF=$$; sleep 30");
+    let (other, other_events) = sleeper("echo SELF=$$; sleep 30");
     let stranger = read_pids(&other_events, &["SELF"])[0];
     assert_eq!(standing(&session, stranger), None);
     assert_eq!(standing(&other, stranger), Some(Standing::InTerminal));
@@ -165,7 +113,7 @@ fn a_detached_process_whose_starter_is_gone_stands_nowhere() {
     // A daemon outlives the agent that started it and is handed to init;
     // from then on nothing ties it or its session to the terminal it came
     // from.
-    let (session, events) = spawn_sh(
+    let (session, events) = sleeper(
         "sh -c 'perl -e \"use POSIX; setsid(); print qq(DETACHED=\\$\\$\\n); \
            if (fork()) { sleep 30; exit } print qq(WORKER=\\$\\$\\n); sleep 30\" &'; \
          echo READY=0; sleep 30",
@@ -192,7 +140,7 @@ fn a_detached_process_whose_starter_is_gone_stands_nowhere() {
 fn nothing_stands_in_a_terminal_whose_child_is_gone() {
     // Once the leader is reaped its id may be handed to a stranger, so the
     // answer must stop being yes even for a process still holding that sid.
-    let (session, events) = spawn_sh("echo SELF=$$; exit 0");
+    let (session, events) = sleeper("echo SELF=$$; exit 0");
     let own = read_pids(&events, &["SELF"])[0];
     let started = Instant::now();
     while !session.has_exited() && started.elapsed() < Duration::from_secs(5) {

@@ -60,3 +60,6 @@ pub fn standing(session: &PtySession, pid: u32) -> Option<Standing> {
         Some(Standing::InTerminal)
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

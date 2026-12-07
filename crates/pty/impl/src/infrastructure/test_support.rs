@@ -1,10 +1,10 @@
-//! Real terminals for the session table's and machine's tests: a shell in a
-//! PTY, and the pids its script prints.
+//! Real terminals for the infrastructure's tests: a shell in a PTY, its output
+//! read onto a queue, and the pids its script prints.
 
+use super::output::{Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
+use super::reader;
+use crate::domain::sessions::STOP_GRACE;
 use keepdeck_pty::{PtySession, PtySpec, TermSize};
-use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
-use keepdeck_pty_sessions::infrastructure::output::{Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
-use keepdeck_pty_sessions::infrastructure::reader;
 use std::time::{Duration, Instant};
 
 /// `/bin/sh -c script` in a fresh PTY, its output read onto a queue.
@@ -50,9 +50,12 @@ pub(super) fn named_pid(events: &Consumer, seen: &mut String, name: &str) -> u32
 pub(super) fn pid_after(seen: &str, name: &str) -> Option<u32> {
     let prefix = format!("{name}=");
     let ended = &seen[..seen.rfind('\n').map_or(0, |end| end + 1)];
-    ended
-        .lines()
-        .find_map(|line| line.trim_end_matches('\r').strip_prefix(prefix.as_str())?.parse().ok())
+    ended.lines().find_map(|line| {
+        line.trim_end_matches('\r')
+            .strip_prefix(prefix.as_str())?
+            .parse()
+            .ok()
+    })
 }
 
 #[test]

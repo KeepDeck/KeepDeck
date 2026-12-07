@@ -3100,10 +3100,17 @@ dependencies = [
 name = "keepdeck-pty-sessions"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-lifecycle-api",
  "keepdeck-pty",
  "keepdeck-purity",
  "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -61,8 +61,11 @@ from source instead, see [Package (macOS)](#package-macos).
 - **Backend:** a Rust workspace. `src-tauri` is the Tauri app bridging the core
   to the UI (per-session channels, native menu, durable state); the core lives
   in pure-Rust crates with no Tauri dependency:
-  - `keepdeck-pty` — PTY process layer (spawns agents via `portable-pty`,
-    streams their I/O)
+  - `keepdeck-pty` — PTY process layer (spawns agents via `portable-pty`;
+    their input, their output, their stop signals)
+  - `keepdeck-pty-sessions` (`crates/pty/impl`) — the PTY feature: the
+    sessions machine, the table of processes, the start boundary, the reader
+    and its queue, and the doors
   - `keepdeck-git` — git worktree operations (create, attach, inspect, clean up)
   - `keepdeck-agents` — the agent catalog: detection, spawn commands, resume
     recipes

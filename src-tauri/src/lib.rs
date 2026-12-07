@@ -38,7 +38,6 @@ mod ports;
 mod project_fs;
 mod project_git;
 mod session_tail;
-mod session;
 mod sessions;
 mod roles;
 mod rpc_child;
@@ -273,7 +272,7 @@ fn compose<R: tauri::Runtime>(
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
             // state, so the order of `manage` calls cannot make either lose it.
-            sessions.link(lifecycle.requester());
+            session_machine::link(&sessions, lifecycle.requester());
             // The stores' commit gate answers from the machine's forgotten set.
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);

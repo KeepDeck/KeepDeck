@@ -7,8 +7,7 @@
 //! comes before the door has its admission leaves a tombstone, and the late
 //! admission cannot revive it.
 
-use keepdeck_lifecycle::domain::ids::AttemptId;
-use keepdeck_lifecycle_api::SessionId;
+use keepdeck_lifecycle_api::{AttemptId, SessionId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -37,13 +36,22 @@ pub struct Boundary {
 
 impl Boundary {
     fn record(&self, attempt: AttemptId) -> Arc<Mutex<Attempt>> {
-        self.records.lock().expect("boundary").entry(attempt).or_insert_with(|| Arc::new(Mutex::new(Attempt::Admitted))).clone()
+        self.records
+            .lock()
+            .expect("boundary")
+            .entry(attempt)
+            .or_insert_with(|| Arc::new(Mutex::new(Attempt::Admitted)))
+            .clone()
     }
 
     /// Cross the boundary: under the attempt's lock, `start` the process and
     /// hand it over — unless the attempt was cancelled. Only an admitted
     /// attempt enters the OS spawn.
-    pub fn cross(&self, attempt: AttemptId, start: impl FnOnce() -> Result<SessionId, String>) -> Result<SessionId, NotStarted> {
+    pub fn cross(
+        &self,
+        attempt: AttemptId,
+        start: impl FnOnce() -> Result<SessionId, String>,
+    ) -> Result<SessionId, NotStarted> {
         let record = self.record(attempt);
         let mut state = record.lock().expect("attempt");
         match *state {
@@ -75,7 +83,11 @@ impl Boundary {
 
     #[cfg(test)]
     pub fn state(&self, attempt: AttemptId) -> Option<Attempt> {
-        self.records.lock().unwrap().get(&attempt).map(|record| *record.lock().unwrap())
+        self.records
+            .lock()
+            .unwrap()
+            .get(&attempt)
+            .map(|record| *record.lock().unwrap())
     }
 }
 
@@ -98,15 +110,28 @@ mod tests {
     #[test]
     fn only_an_admitted_attempt_enters_the_spawn_and_only_once() {
         let boundary = Boundary::default();
-        assert_eq!(boundary.cross(AttemptId(2), || Ok(SessionId(7))), Ok(SessionId(7)));
-        assert_eq!(boundary.cross(AttemptId(2), || panic!("a second launch")), Err(NotStarted::AlreadyStarted));
-        assert_eq!(boundary.cancel(&[AttemptId(2)]), [AttemptId(2)], "its process exists: stopped by id");
+        assert_eq!(
+            boundary.cross(AttemptId(2), || Ok(SessionId(7))),
+            Ok(SessionId(7))
+        );
+        assert_eq!(
+            boundary.cross(AttemptId(2), || panic!("a second launch")),
+            Err(NotStarted::AlreadyStarted)
+        );
+        assert_eq!(
+            boundary.cancel(&[AttemptId(2)]),
+            [AttemptId(2)],
+            "its process exists: stopped by id"
+        );
     }
 
     #[test]
     fn a_failed_start_leaves_the_attempt_admitted_and_says_why() {
         let boundary = Boundary::default();
-        assert_eq!(boundary.cross(AttemptId(3), || Err("no such program".into())), Err(NotStarted::Failed("no such program".into())));
+        assert_eq!(
+            boundary.cross(AttemptId(3), || Err("no such program".into())),
+            Err(NotStarted::Failed("no such program".into()))
+        );
         assert_eq!(boundary.state(AttemptId(3)), Some(Attempt::Admitted));
     }
 
@@ -132,9 +157,16 @@ mod tests {
             thread::spawn(move || boundary.cancel(&[AttemptId(4)]))
         };
         thread::sleep(Duration::from_millis(50));
-        assert!(!cancel.is_finished(), "the cancel waits for the spawn's lock");
+        assert!(
+            !cancel.is_finished(),
+            "the cancel waits for the spawn's lock"
+        );
         spawned.0.send(()).unwrap();
         assert_eq!(door.join().unwrap(), Ok(SessionId(9)));
-        assert_eq!(cancel.join().unwrap(), [AttemptId(4)], "and finds the process existing");
+        assert_eq!(
+            cancel.join().unwrap(),
+            [AttemptId(4)],
+            "and finds the process existing"
+        );
     }
 }

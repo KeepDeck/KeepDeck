@@ -1,0 +1,106 @@
+//! The spawn request as the page writes it, and the rules that read it.
+
+use super::*;
+
+/// The webview sends camelCase keys; the FIELD names are raw serde (no
+/// Tauri conversion) — this pins the wire shape end to end, especially
+/// the multi-word `envDefaults`. The sending side's wrapper must pin the
+/// same shape — change both together.
+#[test]
+fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
+    let spec: SpawnSpec = serde_json::from_str(
+        r#"{
+            "command": "opencode",
+            "args": ["-s", "x"],
+            "env": [["A", "1"]],
+            "envDefaults": [["OPENCODE_CONFIG_DIR", "/kd/opencode/ws-1"]],
+            "cwd": "/repo",
+            "cols": 80,
+            "rows": 24,
+            "secrets": { "mcp": "s-mcp", "bridge": "s-bridge" }
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        spec.env_defaults,
+        vec![(
+            "OPENCODE_CONFIG_DIR".to_string(),
+            "/kd/opencode/ws-1".to_string()
+        )],
+    );
+    assert_eq!(spec.secrets.mcp.as_deref(), Some("s-mcp"));
+    assert_eq!(spec.secrets.bridge.as_deref(), Some("s-bridge"));
+    // And the snake_case spelling must NOT be accepted silently.
+    let wrong: SpawnSpec = serde_json::from_str(
+        r#"{"command": null, "args": [], "env": [],
+            "env_defaults": [["K", "V"]], "cwd": null, "cols": 1, "rows": 1}"#,
+    )
+    .unwrap_or_else(|_| SpawnSpec {
+        command: None,
+        args: vec![],
+        env: vec![],
+        env_defaults: vec![],
+        cwd: None,
+        cols: 1,
+        rows: 1,
+        secrets: SpawnSecrets::default(),
+    });
+    assert!(wrong.env_defaults.is_empty());
+}
+
+/// A spec in the form sent before spawns carried secrets still reads,
+/// and names none: a session that is no pane's. So does one that names
+/// a single door's.
+#[test]
+fn a_spawn_spec_without_secrets_or_with_one_still_reads() {
+    let old: SpawnSpec = serde_json::from_str(
+        r#"{"command": null, "args": [], "env": [], "envDefaults": [], "cwd": null, "cols": 1, "rows": 1}"#,
+    )
+    .expect("a spec without secrets reads");
+    assert!(old.secrets.mcp.is_none() && old.secrets.bridge.is_none());
+    let one: SpawnSpec = serde_json::from_str(
+        r#"{"command": null, "cols": 1, "rows": 1, "cwd": null, "secrets": { "bridge": "s-bridge" }}"#,
+    )
+    .expect("a spec with one secret reads");
+    assert!(one.secrets.mcp.is_none());
+    assert_eq!(one.secrets.bridge.as_deref(), Some("s-bridge"));
+}
+
+#[test]
+fn an_empty_secret_is_none_and_a_given_one_is_held() {
+    let held = SpawnSecrets {
+        mcp: Some(String::new()),
+        bridge: Some("s-bridge".into()),
+    }
+    .held();
+    assert_eq!(
+        held,
+        PaneSecrets {
+            mcp: None,
+            bridge: Some(Secret::new("s-bridge"))
+        }
+    );
+}
+
+#[test]
+fn explicit_command_wins() {
+    assert_eq!(
+        resolve_command(Some("zsh".into()), Some("/bin/bash".into())),
+        "zsh"
+    );
+}
+
+#[test]
+fn falls_back_to_shell_then_sh() {
+    assert_eq!(resolve_command(None, Some("/bin/bash".into())), "/bin/bash");
+    assert_eq!(resolve_command(None, None), "/bin/sh");
+}
+
+#[test]
+fn blank_command_or_shell_is_ignored() {
+    assert_eq!(
+        resolve_command(Some("   ".into()), Some("/bin/bash".into())),
+        "/bin/bash"
+    );
+    assert_eq!(resolve_command(None, Some("".into())), "/bin/sh");
+}
