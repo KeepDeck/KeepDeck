@@ -151,15 +151,17 @@ impl TerminalCore {
 }
 
 /// What the window's terminals hand out, routed: a title and a fall go to
-/// the page. Frames reach no display until the window has one attached; the
-/// clipboard is the Clipboard port's; the directory, a prompt's marks and
-/// the icon name have no reader yet.
+/// the page. Frames reach no display until the window has one attached, and
+/// a released terminal's last word has no reader before the views have
+/// their owner; the clipboard is the Clipboard port's; the directory, a
+/// prompt's marks and the icon name have no reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
     move |session, out| {
         let fact = match out {
             Out::Fact(Fact::Title(title)) => TerminalFact::Title { session, title },
             Out::Fell => TerminalFact::Fell { session },
             Out::Frame(_)
+            | Out::Freed
             | Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,

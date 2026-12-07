@@ -186,11 +186,16 @@ impl Feeder {
         }
     }
 
-    /// [`Out::Fell`]: the screen is gone. An outlet that panics again loses
-    /// only the word.
+    /// [`Out::Fell`]: the screen is gone.
     fn fell(&self) {
+        self.say(Out::Fell);
+    }
+
+    /// A word the feeder must get past whatever the outlet does: one that
+    /// panics loses only the word.
+    fn say(&self, word: Out) {
         let (out, session) = (&self.out, self.session);
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| out(session, Out::Fell)));
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| out(session, word)));
     }
 
     fn handle(&mut self, message: Inbound) -> Flow {
@@ -296,6 +301,7 @@ impl Feeder {
             Effect::PtySize(grid) => self.pty.resize(grid),
             Effect::Free => {
                 self.screen = None;
+                self.say(Out::Freed);
                 return Flow::End;
             }
         }

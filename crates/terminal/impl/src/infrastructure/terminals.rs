@@ -61,6 +61,10 @@ pub enum Out {
     /// dropped, its queries go unanswered and its input unwritten, a size
     /// still reaches its PTY, and a release still frees it.
     Fell,
+    /// Its release is done: what came before the release has been read and
+    /// handed out, and its screen and history are gone. Its last word:
+    /// nothing of it comes after.
+    Freed,
 }
 
 /// Why a terminal was not opened.
@@ -165,8 +169,8 @@ impl Terminals {
     /// No terminal yet; each screen opened in `theme`'s colours with
     /// `history` rows of history. `out` is called on a feeder's thread, for
     /// that terminal — a released one's too, until its feeder has read what
-    /// came before the release: it must not block. Starts the history's
-    /// packer; an error if its thread does not start.
+    /// came before the release and said [`Out::Freed`]: it must not block.
+    /// Starts the history's packer; an error if its thread does not start.
     pub fn new(
         theme: TerminalTheme,
         history: usize,
@@ -261,8 +265,8 @@ impl Terminals {
     /// The lifecycle's command for `session` is done: its terminal leaves
     /// the table at once, an output waiting to be let in returns, and its
     /// feeder reads what came before — handing out what that shows, so the
-    /// outlet may still hear of `session` — then frees the screen and ends.
-    /// Whether `session` had a terminal open.
+    /// outlet may still hear of `session` — then frees the screen, hands out
+    /// [`Out::Freed`] last, and ends. Whether `session` had a terminal open.
     pub fn release(&self, session: SessionId) -> bool {
         let mut table = lock(&self.table);
         let Some(entry) = table.feeders.remove(&session) else {

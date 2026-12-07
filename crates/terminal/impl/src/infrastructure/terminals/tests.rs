@@ -406,6 +406,7 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     assert!(running_comes_to(&terminals, 2), "both feeders run");
     // A release still frees it: its feeder ends, and B's goes on.
     terminals.release(A);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     assert!(
         running_comes_to(&terminals, 1),
         "the fallen one's feeder ends"
@@ -429,6 +430,7 @@ fn an_exited_terminal_still_shows_and_a_released_one_hands_out_nothing() {
     assert_eq!(text(&frame), "done");
     ears.silent(A);
     terminals.release(A);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     terminals.output(A, bytes("late"));
     terminals.resize(A, GRID);
     ears.silent(A);
@@ -631,8 +633,10 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     terminals.output(A, vec![b'w'; 2 * OUTPUT_IN_FLIGHT]);
     assert!(start.elapsed() < QUIET, "a released session never waits");
     open.send(()).expect("the gate");
-    // What came before the release is still read; nothing after it.
+    // What came before the release is still read, then the word that it is
+    // freed; nothing after it.
     assert_eq!(text(&ears.frame(A).0), "x");
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     ears.silent(A);
 }

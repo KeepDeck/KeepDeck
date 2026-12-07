@@ -184,6 +184,7 @@ fn a_title_and_a_fall_go_to_the_page_and_no_other_fact() {
     out(S, Out::Fact(Fact::Clipboard(Clipboard::Query)));
     out(S, Out::Fact(Fact::Title("named".into())));
     out(S, Out::Fell);
+    out(S, Out::Freed);
     let heard: Vec<TerminalFact> = heard.try_iter().collect();
     assert_eq!(
         heard,

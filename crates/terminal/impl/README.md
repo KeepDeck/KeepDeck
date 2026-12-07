@@ -40,7 +40,9 @@ its feeder and not read yet. `Terminals::output` waits past that, so a
 flood fills the PTY side's queue — where the PTY feature decides, by the
 session's mode, whether the program waits — and not the feeder's inbox. A
 release lets an output waiting there go, its bytes dropped; a release
-answers whether a terminal was open.
+answers whether a terminal was open. The released terminal's feeder still
+reads what came before the release and hands out what it shows, then says
+`Out::Freed` — its last word, after which nothing of it comes.
 
 ## Where its Frames are shown
 
