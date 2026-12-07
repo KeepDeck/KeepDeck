@@ -387,7 +387,10 @@ impl LineStore {
             }
             Toward::Older => {
                 for block in blocks.iter().rev() {
-                    let end = (from + 1).saturating_sub(block.base).min(block.end as u64);
+                    let end = from
+                        .saturating_add(1)
+                        .saturating_sub(block.base)
+                        .min(block.end as u64);
                     each(block, &mut (block.front..end as usize).rev())?;
                 }
             }

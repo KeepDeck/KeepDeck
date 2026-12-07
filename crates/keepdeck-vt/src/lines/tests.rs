@@ -777,6 +777,19 @@ fn pack_then_unpack_gives_the_body_back() {
 }
 
 #[test]
+fn a_scan_toward_older_from_the_last_number_reads_every_line() {
+    // `u64::MAX` is any number past the newest: a backward search from the
+    // end.
+    let mut store = styled_store(10);
+    let mut seen = Vec::new();
+    let _ = store.scan(u64::MAX, Toward::Older, &mut |line, _| {
+        seen.push(line.0);
+        ControlFlow::Continue(())
+    });
+    assert_eq!(seen, (0..10).rev().collect::<Vec<u64>>());
+}
+
+#[test]
 fn the_shown_window_is_not_offered() {
     let lines = BLOCK_LINES as u64;
     let mut store = styled_store(3 * lines + 10);
