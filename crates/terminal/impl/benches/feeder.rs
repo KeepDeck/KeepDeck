@@ -65,7 +65,10 @@ mod measure {
         time(usage.ru_utime) + time(usage.ru_stime)
     }
 
-    /// A seeded linear congruential generator (Knuth's MMIX constants).
+    /// A seeded linear congruential generator (Knuth's MMIX constants): bench
+    /// tooling that makes the input, kept here as keepdeck-vt's benches keep
+    /// theirs. Benches of two crates share code only through a crate or an
+    /// API made for them, and a few lines that make test input earn neither.
     struct Lcg(u64);
 
     impl Lcg {
