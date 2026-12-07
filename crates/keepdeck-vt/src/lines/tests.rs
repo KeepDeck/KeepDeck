@@ -553,6 +553,23 @@ fn width_one_lays_a_wide_unit_in_one_cell() {
 }
 
 #[test]
+fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
+    // `कोः` takes three columns: at column 2 of four it wraps whole and
+    // leaves a gap of two. A `z` written over its padding leaves the unit
+    // two columns, which would fit the gap; at the width it arrived at, the
+    // line still starts a row with it.
+    let rows = printed("  कोः\x1b[2;3Hz".as_bytes(), 4, 8);
+    assert_eq!(texts(&rows), ["", "कोःz"]);
+    let mut store = LineStore::new(usize::MAX, 5);
+    store.push(&rows, 0, None);
+    store.set_width(4);
+    assert_eq!(store.rows(), 2, "counted");
+    let (mut back, mut starts) = (Vec::new(), Vec::new());
+    store.rows_from(0).next_line(&mut back, &mut starts);
+    assert_rows(&back, &rows);
+}
+
+#[test]
 fn arrival_width_gives_back_the_rows() {
     let bytes = "\x1b[31mhello\x1b[0m \x1b[44m\x1b[3Xok\t中文\u{2764}\u{fe0f}e\u{301}\x1b]8;;u\x1b\\link\x1b]8;;\x1b\\ end".as_bytes();
     for width in [2, 3, 5, 7, 11] {

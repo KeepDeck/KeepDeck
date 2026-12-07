@@ -779,6 +779,67 @@ impl Styles<'_> {
     }
 }
 
+/// Where a line's rows break at a width: the one rule `layout` lays a line
+/// out by and `rows_at` counts its rows by. An item that does not fit the
+/// rest of a row moves down whole. At the width the line arrived at, a unit
+/// that left a gap at the end of the row before it starts a row again, as
+/// it did then.
+struct Wrap {
+    /// At least 1.
+    width: usize,
+    /// The width is the one the line arrived at.
+    exact: bool,
+    /// The columns the current row holds.
+    col: usize,
+}
+
+/// Where `Wrap` put an item.
+struct Placed {
+    /// It starts a new row.
+    breaks: bool,
+    /// Its columns: a unit's, cut to the width, or 1.
+    take: usize,
+    /// The gap its unit left fills the rest of the row before it exactly.
+    gap: bool,
+}
+
+impl Wrap {
+    fn new(header: &LineHeader, width: usize) -> Self {
+        let width = width.max(1);
+        Self {
+            width,
+            exact: width == usize::from(header.width),
+            col: 0,
+        }
+    }
+
+    /// Places an item of `columns` (a unit's; 1 for any other) whose unit
+    /// left a gap of `gap` cells at the end of the row before it.
+    fn place(&mut self, columns: usize, unit: bool, gap: Option<usize>) -> Placed {
+        let take = if unit { columns.min(self.width) } else { 1 };
+        let room = self.width - self.col;
+        let gap = gap == Some(room);
+        let breaks = take > room || (self.exact && self.col > 0 && gap);
+        if breaks {
+            self.col = 0;
+        }
+        self.col += take;
+        Placed { breaks, take, gap }
+    }
+
+    /// Places `n` items that are no units, as `n` calls of `place(1, false,
+    /// None)` would, in one step; returns how many of them start a row.
+    fn narrow(&mut self, n: usize) -> usize {
+        let total = self.col + n;
+        if total <= self.width {
+            self.col = total;
+            return 0;
+        }
+        self.col = (total - 1) % self.width + 1;
+        (total - 1) / self.width
+    }
+}
+
 /// Lays `line` out at `width` columns (at least 1): its rows go to `rows`,
 /// and the line's cell offset of each row's first cell to `starts`.
 pub(super) fn layout(
@@ -789,8 +850,8 @@ pub(super) fn layout(
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
-    let width = width.max(1);
-    let exact = width == usize::from(header.width);
+    let mut wrap = Wrap::new(header, width);
+    let width = wrap.width;
     let mut runs = Runs::new(line.runs);
     let mut styles = Styles {
         palette,
@@ -799,15 +860,13 @@ pub(super) fn layout(
     let mut cells: Vec<Cell> = Vec::with_capacity(width);
     let (mut wrapped, mut start) = (header.continues, 0);
     for item in Items::new(line.text, line.layout, header.cells()) {
-        let take = if item.unit {
-            (item.columns as usize).min(width)
-        } else {
-            1
-        };
-        let room = width - cells.len();
-        let gap = item.gap.filter(|&(gap, _)| gap as usize == room);
-        if take > room || (exact && !cells.is_empty() && gap.is_some()) {
-            let fill = gap.map_or_else(Cell::default, |(_, style)| styles.cell(Some(style)));
+        let gap = item.gap.map(|(gap, _)| gap as usize);
+        let placed = wrap.place(item.columns as usize, item.unit, gap);
+        if placed.breaks {
+            let fill = match item.gap {
+                Some((_, style)) if placed.gap => styles.cell(Some(style)),
+                _ => Cell::default(),
+            };
             cells.resize(width, fill);
             rows.push(Row::of(
                 std::mem::replace(&mut cells, Vec::with_capacity(width)),
@@ -816,6 +875,7 @@ pub(super) fn layout(
             starts.push(start);
             (wrapped, start) = (true, item.at);
         }
+        let take = placed.take;
         let text = &line.text[item.text.clone()];
         let style = styles.cell(runs.at(item.at));
         if item.empty {
@@ -841,26 +901,16 @@ pub(super) fn layout(
 /// How many rows `header`'s line takes at `width` (at least 1), read from
 /// its layout: the header alone when it holds no unit.
 pub(super) fn rows_at(header: &LineHeader, layout: &[u8], width: usize) -> u32 {
-    let width = width.max(1);
+    let mut wrap = Wrap::new(header, width);
     let cells = header.cells() as usize;
     if !header.has_unit() {
-        return cells.div_ceil(width).max(1) as u32;
+        return (1 + wrap.narrow(cells)) as u32;
     }
-    let exact = width == usize::from(header.width);
-    let (mut rows, mut col, mut at) = (1usize, 0usize, 0usize);
-    let narrow = |rows: &mut usize, col: &mut usize, n: usize| {
-        let total = *col + n;
-        if total > width {
-            *rows += (total - 1) / width;
-            *col = (total - 1) % width + 1;
-        } else {
-            *col = total;
-        }
-    };
+    let (mut rows, mut at) = (1usize, 0usize);
     let mut exceptions = Exceptions::new(layout).peekable();
     while let Some(first) = exceptions.next() {
         let offset = first.at as usize;
-        narrow(&mut rows, &mut col, offset - at);
+        rows += wrap.narrow(offset - at);
         at = offset;
         let (mut unit, mut gap) = (None, None);
         for exception in std::iter::once(first).chain(std::iter::from_fn(|| {
@@ -873,17 +923,11 @@ pub(super) fn rows_at(header: &LineHeader, layout: &[u8], width: usize) -> u32 {
             }
         }
         if let Some(columns) = unit {
-            let take = columns.min(width);
-            let room = width - col;
-            if take > room || (exact && col > 0 && gap == Some(room)) {
-                rows += 1;
-                col = 0;
-            }
-            col += take;
+            rows += usize::from(wrap.place(columns, true, gap).breaks);
             at = offset + columns;
         }
     }
-    narrow(&mut rows, &mut col, cells - at);
+    rows += wrap.narrow(cells - at);
     rows as u32
 }
 
