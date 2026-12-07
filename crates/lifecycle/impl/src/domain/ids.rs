@@ -14,6 +14,10 @@ use ts_rs::TS;
 // A newtype is its inner value on the wire — serde's own default — so the
 // ids below need no attribute for it.
 
+// The PTY feature keys on a pane and an attempt too, so they are the api
+// crate's.
+pub use keepdeck_lifecycle_api::{AttemptId, PaneId};
+
 /// `ws-` and a random token; older decks hold `ws-N`, which stays valid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
@@ -23,43 +27,6 @@ pub struct WorkspaceId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct TeamId(pub String);
-
-/// A pane, `pane-N` on the deck. N is never issued twice in one launch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, TS)]
-#[ts(export, export_to = "lifecycle/", type = "string")]
-pub struct PaneId(pub u64);
-
-const PANE_PREFIX: &str = "pane-";
-
-impl fmt::Display for PaneId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{PANE_PREFIX}{}", self.0)
-    }
-}
-
-impl Serialize for PaneId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for PaneId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        PaneId::parse(&text).ok_or_else(|| serde::de::Error::custom(format!("not a pane id: {text:?}")))
-    }
-}
-
-impl PaneId {
-    /// The pane a deck id names, or `None` for anything that is not `pane-N`.
-    pub fn parse(text: &str) -> Option<PaneId> {
-        let digits = text.strip_prefix(PANE_PREFIX)?;
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        digits.parse().ok().map(PaneId)
-    }
-}
 
 /// One operation of the machine; its journal entry is `op-N.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
@@ -87,12 +54,6 @@ pub struct CommandId {
 #[ts(export, export_to = "lifecycle/", type = "number")]
 pub struct PermitId(pub u64);
 
-/// An admitted launch attempt — what the spawn door's start boundary keys on,
-/// and the id a session carries back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "lifecycle/", type = "number")]
-pub struct AttemptId(pub u64);
-
 /// A door waiting for its answer: the door draws it before it sends, and the
 /// answer finds it once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -118,22 +79,6 @@ impl Counter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_pane_id_reads_and_writes_as_the_deck_spells_it() {
-        assert_eq!(PaneId(12).to_string(), "pane-12");
-        assert_eq!(PaneId::parse("pane-12"), Some(PaneId(12)));
-        assert_eq!(serde_json::to_string(&PaneId(3)).unwrap(), "\"pane-3\"");
-        assert_eq!(serde_json::from_str::<PaneId>("\"pane-3\"").unwrap(), PaneId(3));
-    }
-
-    #[test]
-    fn anything_but_pane_and_digits_is_not_a_pane_id() {
-        for text in ["pane-", "pane-1a", "pane--1", "Pane-1", "p1", "pane- 1", "pane-+1"] {
-            assert_eq!(PaneId::parse(text), None, "{text:?}");
-        }
-        assert!(serde_json::from_str::<PaneId>("\"team-1\"").is_err());
-    }
 
     #[test]
     fn a_counter_starts_above_everything_taken_and_only_grows() {
