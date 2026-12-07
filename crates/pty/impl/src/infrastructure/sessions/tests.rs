@@ -251,6 +251,49 @@ async fn a_bytes_session_whose_page_is_gone_is_stopped() {
     over(&sessions, id).await;
 }
 
+/// A screen whose output panics; it keeps the rest of what reaches it.
+#[derive(Default)]
+struct Panicking(Recorder);
+
+impl Screens for Panicking {
+    fn open(&self, session: SessionId, cols: u16, rows: u16) -> Result<(), NoScreen> {
+        self.0.open(session, cols, rows)
+    }
+    fn output(&self, _session: SessionId, _bytes: Vec<u8>) {
+        panic!("a screen that falls on its first output");
+    }
+    fn exited(&self, session: SessionId) {
+        self.0.exited(session)
+    }
+}
+
+/// A panic in a Pane session's delivery leaves no session behind: once its
+/// program ends, its row is over, its screen hears the end and its page the
+/// exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_in_a_sessions_delivery_still_ends_the_session() {
+    let sessions = SessionMachine::<Tag>::start();
+    let screen = Arc::new(Panicking::default());
+    let (page, heard) = page();
+    let pane = spec("echo one; sleep 1; exit 4", SessionMode::Pane);
+    let id = sessions
+        .open(AttemptId(1), "pane", None, pane, page, screen.clone())
+        .await
+        .expect("started");
+
+    over(&sessions, id).await;
+    assert_eq!(
+        until_exit(&heard),
+        [SessionEvent::Exit {
+            success: false,
+            code: Some(4)
+        }]
+    );
+    let seen = std::mem::take(&mut *screen.0 .0.lock().unwrap());
+    assert_eq!(seen, [Seen::Opened(id, 100, 30), Seen::Exited(id)]);
+    assert!(sessions.table.get(id).is_none(), "out of the table");
+}
+
 /// Pane `pane`'s process running `script`, opened through the spawn door as
 /// an attempt of its own with `secrets`; and the pid of each `NAME=<pid>` in
 /// `names` it prints, waited for.

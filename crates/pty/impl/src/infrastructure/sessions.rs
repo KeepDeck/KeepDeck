@@ -6,8 +6,8 @@
 //! whoever builds the machine for whose session it is.
 
 use super::boundary::{Boundary, NotStarted};
-use super::delivery::{deliver, forward, DeliveryEnd};
-use super::output::{OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
+use super::delivery::{deliver, drain, end_after_fall, forward, DeliveryEnd};
+use super::output::{OutputQueue, OUTPUT_CAP_BYTES};
 use super::reader;
 use super::table::Table;
 use crate::domain::mode::{when_full, Refused, SessionMode, Writer};
@@ -22,6 +22,7 @@ use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
 use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
 use serde::Serialize;
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
 use ts_rs::TS;
@@ -311,15 +312,24 @@ where
         reader::start(output, producer, STOP_GRACE);
         let this = self.clone();
         std::thread::spawn(move || {
-            let end = match mode {
+            // A panic on the way — in the screen's glue, say — is caught, so
+            // the session still leaves the table and its end is still told.
+            let delivered = panic::catch_unwind(AssertUnwindSafe(|| match mode {
                 SessionMode::Bytes => deliver(&events, &format!("session {}", id.0), &mut page),
-                SessionMode::Pane => forward(&events, id, &*screens, page),
-            };
-            if end == DeliveryEnd::ChannelGone {
-                // Nobody listens: what that means for the session is the
+                SessionMode::Pane => forward(&events, id, &*screens, &mut page),
+            }));
+            let end = delivered.unwrap_or(DeliveryEnd::Fell);
+            if matches!(end, DeliveryEnd::ChannelGone | DeliveryEnd::Fell) {
+                // Nobody hears it: what that means for the session is the
                 // machine's, by its mode, and its exit is still awaited here.
                 this.machine.send(Event::Unheard { id: id.0 });
-                while !matches!(events.recv(), Some(PtyEvent::Exited(_)) | None) {}
+                let exited = drain(&events);
+                if end == DeliveryEnd::Fell {
+                    // One that panics again loses only the end it tells.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                        end_after_fall(mode, id, &*screens, exited, &mut page)
+                    }));
+                }
             }
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0 });

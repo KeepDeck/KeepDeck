@@ -12,6 +12,7 @@ use base64::Engine as _;
 use keepdeck_pty::ExitInfo;
 
 use super::output::{parse_drop_marker, Consumer, PtyEvent};
+use crate::domain::mode::SessionMode;
 use crate::domain::screens::Screens;
 use crate::domain::wire::SessionEvent;
 use keepdeck_lifecycle_api::SessionId;
@@ -51,6 +52,9 @@ pub enum DeliveryEnd {
     ChannelGone,
     /// The process layer closed without reporting an exit.
     ProducerGone,
+    /// A panic stopped it: nothing more reached the page or the screen,
+    /// the end included.
+    Fell,
 }
 
 /// Forward a session's events to `send` until it ends.
@@ -143,6 +147,35 @@ pub fn forward(
                 return DeliveryEnd::ProducerGone;
             }
         }
+    }
+}
+
+/// What is left of a session's events after its delivery stopped, read to
+/// the end and let go: its exit, if the reader saw one.
+pub fn drain(events: &Consumer) -> Option<ExitInfo> {
+    loop {
+        match events.recv()? {
+            PtyEvent::Output(_) => {}
+            PtyEvent::Exited(info) => return Some(info),
+        }
+    }
+}
+
+/// The end a delivery that fell never told, told once the session is over:
+/// a Pane session's screen hears it, then the page hears the exit, if there
+/// was one.
+pub fn end_after_fall(
+    mode: SessionMode,
+    session: SessionId,
+    screens: &dyn Screens,
+    exited: Option<ExitInfo>,
+    mut page: impl FnMut(SessionEvent) -> bool,
+) {
+    if mode == SessionMode::Pane {
+        screens.exited(session);
+    }
+    if let Some(info) = exited {
+        page(exit(info));
     }
 }
 
