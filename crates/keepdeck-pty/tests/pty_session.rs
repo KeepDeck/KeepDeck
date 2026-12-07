@@ -9,6 +9,9 @@ use keepdeck_pty::{ExitInfo, PtySession, PtySpec, TermSize};
 mod support;
 use support::{read, Seen};
 
+/// The grace a kill gives the tree between its TERM and its KILL.
+const GRACE: Duration = Duration::from_secs(1);
+
 fn spec(command: &str, args: &[&str]) -> PtySpec {
     PtySpec {
         command: command.to_string(),
@@ -86,7 +89,7 @@ fn echoes_written_input() {
     }
     assert!(seen.contains("ping"), "expected echoed input, saw: {seen:?}");
 
-    session.kill().expect("kill cat");
+    session.kill(GRACE).expect("kill cat");
     let (_out, exit) = run_to_exit(&rx, Duration::from_secs(5));
     assert!(exit.is_some(), "session should terminate after kill");
 }
@@ -116,7 +119,9 @@ fn kill_lands_while_a_write_is_blocked_on_a_hung_child() {
     });
     std::thread::sleep(Duration::from_millis(300));
 
-    session.kill().expect("kill must not block behind the write");
+    session
+        .kill(GRACE)
+        .expect("kill must not block behind the write");
     let (_out, exit) = run_to_exit(&rx, Duration::from_secs(10));
     let exit = exit.expect("child should exit after kill despite the blocked write");
     assert!(!exit.success, "sleep was killed, not completed");

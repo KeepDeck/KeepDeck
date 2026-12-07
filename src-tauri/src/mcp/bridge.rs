@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::mcp::server::LineHandler;
 use crate::session_machine::SessionMachine;
-use keepdeck_pty::sessions::{CallerRefusal, Door, Named, Secret};
+use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Door, Named, Secret};
 
 /// Mirrored by `MCP_REQUEST_EVENT` in src/ipc/mcpBridge.ts.
 pub const MCP_REQUEST_EVENT: &str = "deck://mcp/request";

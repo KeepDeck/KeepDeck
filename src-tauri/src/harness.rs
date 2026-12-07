@@ -175,7 +175,7 @@ pub fn serve() {
         // process ends itself — the test runtime has no exit to ask for —
         // between two lines: a line another thread is saying holds stdout
         // until it is whole, and none starts after.
-        handle.state::<SessionMachine>().table.shutdown(keepdeck_pty::STOP_GRACE);
+        handle.state::<SessionMachine>().table.shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
         let _between_lines = std::io::stdout().lock();
         std::process::exit(0);
     });

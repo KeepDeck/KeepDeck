@@ -5,7 +5,7 @@
  * hears it: the kernel placed its sender in the pane's live terminal — or in
  * a session a process of it started, as an agent runs its hooks — that sender
  * named the pane's bridge secret, and a process it named belongs to that
- * terminal itself (keepdeck-pty `sessions::judge_caller`). That proves
+ * terminal itself (keepdeck-pty-sessions `sessions::judge_caller`). That proves
  * "something running under this pane", never "this pane's agent session".
  * Everything else in here exists because those two are not the same thing: a
  * nested agent CLI, or a second session of the same agent (a teammate, a

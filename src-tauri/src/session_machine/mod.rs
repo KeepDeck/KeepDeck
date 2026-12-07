@@ -1,5 +1,5 @@
 //! The sessions machine, running: one for the app, started at setup. Its rules
-//! are `keepdeck_pty::sessions`; this module is its handler, the session table
+//! are `keepdeck_pty_sessions::domain::sessions`; this module is its handler, the session table
 //! that owns the processes, the spawn door with the start boundary, and the
 //! subscription that tells the lifecycle machine about sessions appearing
 //! and ending.
@@ -23,10 +23,10 @@ use keepdeck_lifecycle::domain::machine::{Event as LifecycleEvent, LaunchOwner};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequester;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_pty::sessions::{
-    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets, Secret, Sessions, CALLER_WAIT,
+use keepdeck_pty_sessions::domain::sessions::{
+    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets, Secret, Sessions, CALLER_WAIT, STOP_GRACE,
 };
-use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize, STOP_GRACE};
+use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
 use keepdeck_pty_sessions::infrastructure::output::{OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
 use keepdeck_pty_sessions::infrastructure::reader;
 use serde::Serialize;

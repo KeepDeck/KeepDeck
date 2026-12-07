@@ -14,10 +14,6 @@
 //! anyclaude debug-trace hook and the winit-shaped `drain()` polling model, and
 //! added child-exit signaling (needed for per-pane status).
 
-pub mod sessions;
-
-use sessions::Standing;
-
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,14 +24,6 @@ use std::time::Duration;
 use portable_pty::{
     native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize,
 };
-
-/// How long a child gets between being asked to stop and being made to.
-///
-/// It has to cover the CLI's own shutdown, not just the shell's: an agent
-/// flushes its transcript and releases the lock it holds on its session file
-/// on the way out, and one killed before it can is exactly the state that
-/// refuses to resume afterwards.
-pub const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Terminal size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,58 +215,10 @@ impl PtySession {
         self.exited.load(Ordering::Relaxed)
     }
 
-    /// How process `pid` stands to this terminal, or None when it does not
-    /// belong to it. Where it fits more than one standing, the strictest is
-    /// the answer.
-    ///
-    /// The spawn made the child a session leader, and everything it starts
-    /// stays in that session unless it leaves on purpose — a tool call, a
-    /// nested CLI all run in it: [`Standing::InTerminal`]. Some agents start
-    /// their own helpers detached all the same (kimi spawns every MCP server
-    /// with `setsid`, opencode 2.x runs its agent in a `serve` it starts
-    /// detached), and those are still the agent's: their PARENT runs here,
-    /// [`Standing::ChildOfTerminal`]. Each leads a session of its own as
-    /// well, which is why the strictest standing wins: read one step further
-    /// out, the MCP door would refuse them. The agents start their hooks
-    /// detached too, behind a shell that leads the new session (claude,
-    /// codex and kimi alike): such a hook's session was started from here,
-    /// [`Standing::SessionFromTerminal`].
-    ///
-    /// Nothing chains further. A process admitted through its parent is not
-    /// one whose children count, or a daemon started from here would bring
-    /// in every worker under it (task-376, verified live). The daemon some
-    /// agent started from here inherited this terminal's environment, secrets
-    /// included, then left the session; its workers are its children, so
-    /// neither they nor anything they start — their hooks' sessions included
-    /// — has a parent in this terminal (claude 2.1.303, verified live). None
-    /// too once the child has been reaped, because its id may already belong
-    /// to a stranger, and for a session whose leader is gone: a pid the
-    /// kernel no longer names is told by no parent.
-    ///
-    /// Non-Unix has no sessions to ask about, and answers in the terminal.
-    pub fn standing(&self, pid: u32) -> Option<Standing> {
-        #[cfg(unix)]
-        {
-            let leader = self.pid?;
-            if self.has_exited() {
-                return None;
-            }
-            let inside = |pid| session_of(pid) == Some(leader);
-            if inside(pid) {
-                Some(Standing::InTerminal)
-            } else if parent_of(pid).is_some_and(inside) {
-                Some(Standing::ChildOfTerminal)
-            } else if session_of(pid).and_then(parent_of).is_some_and(inside) {
-                Some(Standing::SessionFromTerminal)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = pid;
-            Some(Standing::InTerminal)
-        }
+    /// The child's pid — the leader of the terminal's session and of the
+    /// process group every signal below is aimed at — when there is one.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     /// Ask the child's whole tree to stop, and return without waiting.
@@ -310,7 +250,7 @@ impl PtySession {
 
     /// End the child's whole tree outright. Nothing survives SIGKILL and
     /// nothing gets to clean up, so this is the last resort after
-    /// [`signal_stop`] and [`STOP_GRACE`] have gone by.
+    /// [`signal_stop`] and a grace have gone by.
     pub fn force_stop(&self) {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
@@ -322,8 +262,8 @@ impl PtySession {
     }
 
     /// Terminate the child: [`signal_stop`] now, [`force_stop`] after
-    /// [`STOP_GRACE`] if it is still alive — so a well-behaved agent can clean
-    /// up, but a trap that swallows the signal can't survive a close.
+    /// `grace` if it is still alive — so a well-behaved agent can clean up,
+    /// but a trap that swallows the signal can't survive a close.
     ///
     /// Returns immediately; the escalation runs on its own thread, because the
     /// caller is a pane closing and must not sit through the grace period.
@@ -332,11 +272,11 @@ impl PtySession {
     ///
     /// [`signal_stop`]: Self::signal_stop
     /// [`force_stop`]: Self::force_stop
-    pub fn kill(&self) -> io::Result<()> {
+    pub fn kill(&self, grace: Duration) -> io::Result<()> {
         self.signal_stop()?;
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            force_stop_after_grace(pid as i32, self.exited.clone(), STOP_GRACE);
+            force_stop_after_grace(pid as i32, self.exited.clone(), grace);
         }
         Ok(())
     }
@@ -452,7 +392,7 @@ fn signal_tree(pid: i32, sig: libc::c_int) {
 
 /// The session `pid` belongs to, or None when there is no such process.
 #[cfg(unix)]
-fn session_of(pid: u32) -> Option<u32> {
+pub fn session_of(pid: u32) -> Option<u32> {
     let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0)?;
     // SAFETY: getsid(2) only reads; an unknown pid is ESRCH, answered as None.
     let sid = unsafe { libc::getsid(pid) };
@@ -461,7 +401,7 @@ fn session_of(pid: u32) -> Option<u32> {
 
 /// The process that started `pid`, or None when it cannot be told.
 #[cfg(target_os = "macos")]
-fn parent_of(pid: u32) -> Option<u32> {
+pub fn parent_of(pid: u32) -> Option<u32> {
     let pid = libc::c_int::try_from(pid).ok().filter(|pid| *pid > 0)?;
     // SAFETY: zeroed is a valid proc_bsdinfo, and proc_pidinfo writes at most
     // the size it is given; a short or failed read is answered as None.
@@ -483,7 +423,7 @@ fn parent_of(pid: u32) -> Option<u32> {
 /// fourth field of `/proc/<pid>/stat`, read after the command name's closing
 /// parenthesis — the name itself may hold spaces and parentheses.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn parent_of(pid: u32) -> Option<u32> {
+pub fn parent_of(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let after_name = &stat[stat.rfind(')')? + 1..];
     after_name.split_whitespace().nth(1)?.parse().ok().filter(|ppid| *ppid > 0)

@@ -12,8 +12,9 @@
 
 use keepdeck_lifecycle::domain::ids::PaneId;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_pty::sessions::{CallerPlace, Standing};
+use keepdeck_pty_sessions::domain::sessions::{CallerPlace, Standing};
 use keepdeck_pty::PtySession;
+use keepdeck_pty_sessions::infrastructure::standing::standing;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -117,7 +118,7 @@ impl Table {
     }
 
     /// The pane whose terminal process `pid` stands to, the session that is
-    /// that terminal, and how it stands ([`PtySession::standing`]). At most
+    /// that terminal, and how it stands ([`standing`]). At most
     /// one terminal can answer: a process sits in one session, its parent in
     /// one, and so does its session's leader.
     fn terminal_of(&self, pid: u32) -> Option<(PaneId, SessionId, Standing)> {
@@ -131,7 +132,7 @@ impl Table {
         };
         // Outside the lock: the kernel is asked per terminal, and the table's
         // lock is never held across a syscall.
-        panes.into_iter().find_map(|(pane, id, session)| Some((pane, id, session.standing(pid)?)))
+        panes.into_iter().find_map(|(pane, id, session)| Some((pane, id, standing(&session, pid)?)))
     }
 
     /// The app is going: stop everyone — one TERM each, one shared wait, a

@@ -213,7 +213,7 @@ pub fn run() {
         ) {
             app.state::<session_machine::SessionMachine>()
                 .table
-                .shutdown(keepdeck_pty::STOP_GRACE);
+                .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
         }
     });
 }

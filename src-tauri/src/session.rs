@@ -35,7 +35,7 @@ pub struct SpawnSpec {
     pub rows: u16,
     /// The pane's secrets, as its plan minted them: whoever names one a door
     /// counts, from this terminal, speaks for its pane
-    /// (`keepdeck_pty::sessions::judge_caller`). None for a session that is
+    /// (`keepdeck_pty_sessions::domain::sessions::judge_caller`). None for a session that is
     /// no pane's.
     #[serde(default)]
     pub secrets: SpawnSecrets,

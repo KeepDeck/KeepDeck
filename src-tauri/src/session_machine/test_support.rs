@@ -1,7 +1,8 @@
 //! Real terminals for the session table's and machine's tests: a shell in a
 //! PTY, and the pids its script prints.
 
-use keepdeck_pty::{PtySession, PtySpec, TermSize, STOP_GRACE};
+use keepdeck_pty::{PtySession, PtySpec, TermSize};
+use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use keepdeck_pty_sessions::infrastructure::output::{Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
 use keepdeck_pty_sessions::infrastructure::reader;
 use std::time::{Duration, Instant};

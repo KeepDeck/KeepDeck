@@ -3092,7 +3092,6 @@ name = "keepdeck-pty"
 version = "0.1.0"
 dependencies = [
  "keepdeck-env",
- "keepdeck-fsm",
  "libc",
  "portable-pty",
 ]
@@ -3101,7 +3100,10 @@ dependencies = [
 name = "keepdeck-pty-sessions"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-fsm",
  "keepdeck-pty",
+ "keepdeck-purity",
+ "libc",
 ]
 
 [[package]]

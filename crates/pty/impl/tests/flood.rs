@@ -10,7 +10,8 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use keepdeck_pty::{PtySession, PtySpec, TermSize, STOP_GRACE};
+use keepdeck_pty::{PtySession, PtySpec, TermSize};
+use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use keepdeck_pty_sessions::infrastructure::output::{
     parse_drop_marker, Consumer, OutputQueue, PtyEvent, OUTPUT_CAP_BYTES,
 };

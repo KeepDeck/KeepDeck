@@ -12,6 +12,9 @@ use keepdeck_pty::{PtySession, PtySpec, TermSize};
 mod support;
 use support::{read, Seen};
 
+/// The grace a kill gives the tree between its TERM and its KILL.
+const GRACE: Duration = Duration::from_secs(1);
+
 /// Accumulate PTY output until `pattern` shows up, or panic at `deadline`.
 fn read_until(events: &Receiver<Seen>, pattern: &str, deadline: Duration) -> String {
     let started = Instant::now();
@@ -80,7 +83,7 @@ fn kill_reaches_backgrounded_children() {
         .expect("background pid in output");
     assert!(alive(bg_pid), "background child should be running before kill");
 
-    session.kill().expect("kill");
+    session.kill(GRACE).expect("kill");
     wait_exit(&events, Duration::from_secs(5));
 
     // The group signal must have reached the background child, not just the
@@ -119,11 +122,11 @@ fn asking_a_tree_to_stop_is_not_the_same_as_making_it() {
 #[test]
 fn kill_escalates_to_sigkill_for_term_immune_trees() {
     // A shell that swallows SIGTERM stands in for a misbehaving process; only
-    // the 3s SIGKILL escalation can end it.
+    // the SIGKILL escalation after the grace can end it.
     let (session, events) = spawn_sh("trap '' TERM; echo READY; sleep 30");
     read_until(&events, "READY", Duration::from_secs(5));
 
-    session.kill().expect("kill");
-    // Exit arrives only after the ~3s grace period; 8s leaves CI headroom.
-    wait_exit(&events, Duration::from_secs(8));
+    session.kill(GRACE).expect("kill");
+    // Exit arrives only after the grace; 5s more leaves CI headroom.
+    wait_exit(&events, GRACE + Duration::from_secs(5));
 }

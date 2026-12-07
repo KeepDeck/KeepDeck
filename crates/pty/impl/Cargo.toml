@@ -2,8 +2,20 @@
 name = "keepdeck-pty-sessions"
 version = "0.1.0"
 edition = "2021"
-description = "The PTY feature: KeepDeck's terminal sessions, their output read and handed on, their input written."
+description = "The PTY feature: KeepDeck's terminal sessions — the sessions machine and its rules as a pure domain, and the reader, the queue and the kernel's word on a process as its infrastructure."
 
 [dependencies]
-# The pseudo-terminal and the process in it.
+# What the domain's machine is written against.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The infrastructure only — the domain names none of these, and a test holds
+# it to that: the pseudo-terminal and the process in it.
 keepdeck-pty = { path = "../../keepdeck-pty" }
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
+
+# The tests' signals to the processes they detach from a terminal, as
+# keepdeck-pty declares it.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

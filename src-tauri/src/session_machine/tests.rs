@@ -6,7 +6,7 @@
 use super::{OpenError, SessionMachine, Stopped, Tag};
 #[cfg(unix)]
 use super::test_support::{first_pid, pid_after, sleeper};
-use keepdeck_pty::sessions::{self, CallerRefusal, Event as SessionsEvent, Named, PaneSecrets, Secret, CALLER_WAIT};
+use keepdeck_pty_sessions::domain::sessions::{self, CallerRefusal, Event as SessionsEvent, Named, PaneSecrets, Secret, CALLER_WAIT};
 use crate::lifecycle::{AppDoors, Lifecycle};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
