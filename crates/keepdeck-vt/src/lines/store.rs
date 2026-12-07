@@ -234,17 +234,7 @@ impl LineStore {
         let block = self.blocks.back_mut()?;
         let index = block.end - 1;
         let header = block.headers[index];
-        let mut rows = Vec::new();
-        let bytes = self.cache.take(block.made, &block.body);
-        let view = bytes.view();
-        layout(
-            view.line(index),
-            &header,
-            view.palette(),
-            width,
-            &mut rows,
-            &mut Vec::new(),
-        );
+        let rows = line_rows(&mut self.cache, block, index, width);
         let number = block.number(index);
         block.end -= 1;
         block.rows -= u64::from(header.rows);
@@ -674,21 +664,28 @@ fn shown(block: &Block, window: Option<(u64, u64)>) -> bool {
     })
 }
 
-/// Line `index` of `block` laid out at the width it was read at — the rows
-/// it was stored from — and the rows it arrived in.
-fn own_rows(cache: &mut Cache, block: &Block, index: usize) -> (Vec<Row>, u32) {
-    let header = block.headers[index];
+/// Line `index` of `block` laid out at `width`, its body read through the
+/// cache.
+fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Vec<Row> {
     let bytes = cache.take(block.made, &block.body);
     let view = bytes.view();
     let mut rows = Vec::new();
     layout(
         view.line(index),
-        &header,
+        &block.headers[index],
         view.palette(),
-        usize::from(header.width),
+        width,
         &mut rows,
         &mut Vec::new(),
     );
+    rows
+}
+
+/// Line `index` of `block` laid out at the width it was read at — the rows
+/// it was stored from — and the rows it arrived in.
+fn own_rows(cache: &mut Cache, block: &Block, index: usize) -> (Vec<Row>, u32) {
+    let header = block.headers[index];
+    let rows = line_rows(cache, block, index, usize::from(header.width));
     (rows, header.arrival)
 }
 
