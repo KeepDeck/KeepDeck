@@ -4,6 +4,7 @@ import { fetchAppInfo } from "../../ipc/app";
 import type { Heard } from "../../ipc/generated/lifecycle/Heard";
 import type { Versioned } from "../../ipc/generated/lifecycle/Versioned";
 import type { WorkspaceFacts } from "../../ipc/generated/lifecycle/WorkspaceFacts";
+import type { NotDriven } from "../../ipc/generated/pty/NotDriven";
 import { askLease, bootHandshake, claimsOn, subscribeLifecycle } from "../../ipc/lifecycle";
 import { openSession } from "../../ipc/session";
 import { createPtyManager } from "../../app/ptyManager";
@@ -40,7 +41,8 @@ describe("the host harness — the page's IPC against the app itself", () => {
   });
 
   it("gives the page a command's own failure as its rejection", async () => {
-    await expect(invoke("pty_write", { id: 424242, data: [] })).rejects.toEqual(expect.any(String));
+    const refused: NotDriven = { kind: "refused", refusal: "notLive" };
+    await expect(invoke("pty_write", { id: 424242, data: [] })).rejects.toEqual(refused);
   });
 
   it("refuses a name the app does not register, as Tauri itself does", async () => {

@@ -11,7 +11,7 @@
 //! `tag` is whatever the app needs to say whose session it is — this feature
 //! never reads it.
 
-use super::mode::{SessionMode, Writer};
+use super::mode::{Refused, SessionMode, Writer};
 use keepdeck_fsm::{stay, to, Next, Owed};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -109,18 +109,34 @@ impl<T> Row<T> {
     /// session, the terminal engine's ordered write for a Pane one. A second
     /// writer would interleave a Pane session's answers to its program with
     /// input written around them.
-    pub fn accepts(&self, writer: Writer) -> bool {
+    pub fn accepts(&self, writer: Writer) -> Result<(), Refused> {
         let one = match self.mode {
             SessionMode::Pane => Writer::Core,
             SessionMode::Bytes => Writer::Page,
         };
-        self.live() && writer == one
+        if !self.live() {
+            Err(Refused::NotLive)
+        } else if writer != one {
+            Err(Refused::NotItsWriter)
+        } else {
+            Ok(())
+        }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sessions<T> {
     pub rows: BTreeMap<Id, Row<T>>,
+}
+
+impl<T> Sessions<T> {
+    /// Whether `writer` may drive session `id` ([`Row::accepts`]); one never
+    /// registered is not live.
+    pub fn accepts(&self, id: Id, writer: Writer) -> Result<(), Refused> {
+        self.rows
+            .get(&id)
+            .map_or(Err(Refused::NotLive), |row| row.accepts(writer))
+    }
 }
 
 impl<T> Default for Sessions<T> {

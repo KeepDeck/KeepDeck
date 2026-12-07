@@ -48,5 +48,16 @@ pub enum Writer {
     Core,
 }
 
+/// Why a session's PTY takes nothing from a writer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub enum Refused {
+    /// No live session by that id: never registered, stopping or over.
+    NotLive,
+    /// The session is live, and another writer drives it.
+    NotItsWriter,
+}
+
 #[cfg(test)]
 mod tests;

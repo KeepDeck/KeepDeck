@@ -10,7 +10,7 @@ use super::delivery::{deliver, forward, DeliveryEnd};
 use super::output::{OutputQueue, PtyEvent, OUTPUT_CAP_BYTES};
 use super::reader;
 use super::table::Table;
-use crate::domain::mode::{when_full, SessionMode, Writer};
+use crate::domain::mode::{when_full, Refused, SessionMode, Writer};
 use crate::domain::screens::Screens;
 use crate::domain::sessions::{
     self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets,
@@ -20,11 +20,33 @@ use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
 use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
+use serde::Serialize;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use ts_rs::TS;
 
 pub type Machine<T> = Runtime<Sessions<T>, Event<T>>;
+
+/// Why a write or a size did not reach a session's PTY: a code, for whoever
+/// words it.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub enum NotDriven {
+    /// The session takes nothing from this writer.
+    Refused { refusal: Refused },
+    /// The PTY did not take it: the system's error, as data.
+    Pty { error: String },
+}
+
+impl NotDriven {
+    fn pty(error: io::Error) -> NotDriven {
+        NotDriven::Pty {
+            error: error.to_string(),
+        }
+    }
+}
 
 /// The machine and what its handler and doors share.
 #[derive(Clone)]
@@ -118,8 +140,10 @@ where
     }
 
     /// Input from `writer`, for a session it may drive.
-    pub fn write(&self, session: SessionId, bytes: &[u8], writer: Writer) -> io::Result<()> {
-        self.driven(session, writer)?.write(bytes)
+    pub fn write(&self, session: SessionId, bytes: &[u8], writer: Writer) -> Result<(), NotDriven> {
+        self.driven(session, writer)?
+            .write(bytes)
+            .map_err(NotDriven::pty)
     }
 
     /// A new size from `writer`, for a session it may drive.
@@ -129,26 +153,25 @@ where
         cols: u16,
         rows: u16,
         writer: Writer,
-    ) -> io::Result<()> {
-        self.driven(session, writer)?.resize(cols, rows)
+    ) -> Result<(), NotDriven> {
+        self.driven(session, writer)?
+            .resize(cols, rows)
+            .map_err(NotDriven::pty)
     }
 
     /// The process `writer` may drive in `session`: a live one, and only by
-    /// its one writer ([`sessions::Row::accepts`]).
-    fn driven(&self, session: SessionId, writer: Writer) -> io::Result<Arc<PtySession>> {
+    /// its one writer ([`sessions::Sessions::accepts`]).
+    fn driven(&self, session: SessionId, writer: Writer) -> Result<Arc<PtySession>, NotDriven> {
         let accepts = self
             .machine
             .state()
             .borrow()
             .value
-            .rows
-            .get(&session.0)
-            .is_some_and(|row| row.accepts(writer));
-        self.table.get(session).filter(|_| accepts).ok_or_else(|| {
-            io::Error::other(format!(
-                "session {} takes nothing from {writer:?}",
-                session.0
-            ))
+            .accepts(session.0, writer);
+        accepts.map_err(|refusal| NotDriven::Refused { refusal })?;
+        // A row live and a handle let go: its exit is being told.
+        self.table.get(session).ok_or(NotDriven::Refused {
+            refusal: Refused::NotLive,
         })
     }
 

@@ -20,6 +20,7 @@ use keepdeck_pty_sessions::domain::mode::Writer;
 use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec, Stopped};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
+use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -197,10 +198,8 @@ pub fn pty_write(
     sessions: tauri::State<'_, SessionMachine>,
     id: SessionId,
     data: Vec<u8>,
-) -> Result<(), String> {
-    sessions
-        .write(id, &data, Writer::Page)
-        .map_err(|e| e.to_string())
+) -> Result<(), NotDriven> {
+    sessions.write(id, &data, Writer::Page)
 }
 
 #[tauri::command]
@@ -209,10 +208,8 @@ pub fn pty_resize(
     id: SessionId,
     cols: u16,
     rows: u16,
-) -> Result<(), String> {
-    sessions
-        .resize(id, cols, rows, Writer::Page)
-        .map_err(|e| e.to_string())
+) -> Result<(), NotDriven> {
+    sessions.resize(id, cols, rows, Writer::Page)
 }
 
 /// Stop this exact session; answers once it is over.

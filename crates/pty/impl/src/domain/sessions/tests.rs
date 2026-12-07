@@ -2,7 +2,7 @@
 //! `judge_caller`.
 
 use super::*;
-use crate::domain::mode::{SessionMode, Writer};
+use crate::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_fsm::Work;
 
 fn step(
@@ -482,7 +482,8 @@ fn a_secret_never_shows_in_a_debug_print() {
 }
 
 /// A session is driven by its one writer only, and by none once it is not
-/// live: the page for Bytes, the terminal engine for Pane.
+/// live: the page for Bytes, the terminal engine for Pane. Each refusal says
+/// which it is: not live, or not its writer.
 #[test]
 fn a_live_session_takes_its_one_writer_only() {
     let opened = |id, mode| Event::Registered {
@@ -493,20 +494,30 @@ fn a_live_session_takes_its_one_writer_only() {
     };
     let (bytes, _) = step(&Sessions::default(), opened(1, SessionMode::Bytes));
     let (both, _) = step(&bytes, opened(2, SessionMode::Pane));
-    let accepts =
-        |sessions: &Sessions<&'static str>, id, writer| sessions.rows[&id].accepts(writer);
-    assert!(accepts(&both, 1, Writer::Page));
-    assert!(!accepts(&both, 1, Writer::Core));
-    assert!(accepts(&both, 2, Writer::Core));
-    assert!(!accepts(&both, 2, Writer::Page));
+    assert_eq!(both.accepts(1, Writer::Page), Ok(()));
+    assert_eq!(both.accepts(1, Writer::Core), Err(Refused::NotItsWriter));
+    assert_eq!(both.accepts(2, Writer::Core), Ok(()));
+    assert_eq!(both.accepts(2, Writer::Page), Err(Refused::NotItsWriter));
+    assert_eq!(
+        both.accepts(3, Writer::Page),
+        Err(Refused::NotLive),
+        "a session never registered"
+    );
     let (stopping, _) = step(&both, Event::Stop { id: 1 });
     let (stopping, _) = step(&stopping, Event::Stop { id: 2 });
-    assert!(
-        !accepts(&stopping, 1, Writer::Page),
+    assert_eq!(
+        stopping.accepts(1, Writer::Page),
+        Err(Refused::NotLive),
         "a Bytes session not live"
     );
-    assert!(
-        !accepts(&stopping, 2, Writer::Core),
+    assert_eq!(
+        stopping.accepts(2, Writer::Core),
+        Err(Refused::NotLive),
         "a Pane session not live"
+    );
+    assert_eq!(
+        stopping.accepts(2, Writer::Page),
+        Err(Refused::NotLive),
+        "not live comes first"
     );
 }

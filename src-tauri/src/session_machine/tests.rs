@@ -8,9 +8,10 @@ use crate::lifecycle::{AppDoors, Lifecycle};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::terminal_core::TerminalCore;
-use keepdeck_pty_sessions::domain::mode::{SessionMode, Writer};
+use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
+use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::{Event, LaunchOwner, LeaseAsk, Load};
@@ -193,7 +194,8 @@ async fn a_launch_with_its_permit_runs_and_its_stop_answers_once_it_is_over() {
     rig.seen(session, false).await;
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
     rig.seen(session, true).await;
-    assert!(rig.sessions.write(session, b"x", Writer::Page).is_err(), "no input after the end");
+    let after = rig.sessions.write(session, b"x", Writer::Page);
+    assert_eq!(after, Err(NotDriven::Refused { refusal: Refused::NotLive }), "no input after the end");
 }
 
 #[cfg(unix)]

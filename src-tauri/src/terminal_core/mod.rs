@@ -15,7 +15,6 @@ mod screens;
 #[cfg(test)]
 mod tests;
 
-use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
@@ -56,6 +55,15 @@ pub enum Released {
     Nothing,
 }
 
+/// Why a page life's claim was not answered: a code, for whoever words it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Unclaimed {
+    /// The window's terminals did not start: a thread of theirs did not.
+    NoThread,
+}
+
 /// Where the window's facts go: the channel of the page life that claimed
 /// it last.
 type FactSink = Box<dyn Fn(TerminalFact) + Send + Sync>;
@@ -88,14 +96,15 @@ impl TerminalCore {
     /// A page life claims the window's terminals: the first claim builds
     /// them in `theme`'s colours, with the default history; every claim
     /// makes `facts` the window's one facts channel. Answers the epoch
-    /// marker's format; an error if the terminals' threads do not start.
-    pub fn claim(&self, theme: TerminalTheme, facts: FactSink) -> io::Result<MarkerFormat> {
+    /// marker's format.
+    pub fn claim(&self, theme: TerminalTheme, facts: FactSink) -> Result<MarkerFormat, Unclaimed> {
         let mut window = lock(&self.window);
         match &*window {
             Some(window) => *lock(&window.facts) = facts,
             None => {
                 let facts = Arc::new(Mutex::new(facts));
-                let terminals = Terminals::new(theme, HISTORY_ROWS, outlet(Arc::clone(&facts)))?;
+                let terminals = Terminals::new(theme, HISTORY_ROWS, outlet(Arc::clone(&facts)))
+                    .map_err(|_| Unclaimed::NoThread)?;
                 *window = Some(Window {
                     terminals: Arc::new(terminals),
                     facts,
@@ -171,14 +180,13 @@ pub fn term_claim(
     core: tauri::State<'_, TerminalCore>,
     theme: TerminalTheme,
     facts: tauri::ipc::Channel<TerminalFact>,
-) -> Result<MarkerFormat, String> {
+) -> Result<MarkerFormat, Unclaimed> {
     core.claim(
         theme,
         Box::new(move |fact| {
             let _ = facts.send(fact);
         }),
     )
-    .map_err(|e| e.to_string())
 }
 
 /// The page's layout of the terminal views, and each view's terminal and
