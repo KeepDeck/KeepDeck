@@ -19,7 +19,8 @@ use super::layout::{Layout, ViewId};
 /// [`ScrollerStyle`], a lost device, and how layouts are placed.
 pub trait TerminalDisplay: Send + Sync {
     /// A new page life: its layouts' epochs start anew, wherever its page
-    /// starts them.
+    /// starts them, and every view's Frame is forgotten — a Frame shown
+    /// after is its view's first.
     fn connect(&self);
 
     /// The page's layout of one epoch: every view it lists shown at its hole

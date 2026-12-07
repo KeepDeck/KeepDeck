@@ -146,6 +146,9 @@ post({ kind: 'connect' });
             match serde_json::from_str(said).expect("what the page says") {
                 Said::Connect => {
                     port.connect();
+                    // A new page life forgets every Frame: V is drawn anew,
+                    // as its terminal draws a view the new page lays out.
+                    port.show(V, Arc::new(screen(80, 24, 'w')));
                     let format = MARKER;
                     self.format.set(Some(format));
                     let format = serde_json::to_string(&format).expect("the format as JSON");

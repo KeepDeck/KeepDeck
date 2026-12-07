@@ -832,6 +832,9 @@ mod checks {
             .expect("a painter of SF Mono")
             .cell_metrics(TEXT, window.backingScaleFactor() as f32);
         let mut warm = 0;
+        // V's Frame in this page life: a new life forgets the Frames of the
+        // one before.
+        port.show(V, Arc::new(screen(80, 24, 'c')));
         for cycle in 1..=CYCLES {
             port.place(layout(20 + 2 * u64::from(cycle), &[V]));
             turn();

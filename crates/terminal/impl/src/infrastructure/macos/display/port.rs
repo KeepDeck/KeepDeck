@@ -8,6 +8,11 @@
 //! which its panes' layers show beyond the grid. Once a view has a Frame, the
 //! stage makes its panes itself whenever a layout lists it.
 //!
+//! A new page life forgets every Frame of the old one at once — its views
+//! are not the new page's, and a view the new page names alike gets no pane
+//! from another life's Frame; the old panes keep what they drew until the
+//! stage takes them away.
+//!
 //! A new page life, a layout and a view gone are the stage's: they wait in
 //! the mailbox, in order, with the views whose Frame has something for the
 //! main thread, and the main run loop is woken. The stage takes them at the
@@ -66,8 +71,11 @@ impl Port {
 }
 
 impl TerminalDisplay for Port {
+    /// Every Frame is forgotten at once, so a Frame shown in a view after
+    /// this is its first again.
     fn connect(&self) {
-        self.mailbox.post(Call::Connect);
+        lock(&self.shared.latest).clear();
+        self.mailbox.connect();
     }
 
     fn place(&self, layout: Layout) {
@@ -97,6 +105,15 @@ impl Mailbox {
         std::mem::take(&mut *lock(&self.0))
     }
 
+    /// A new page life: what was noted of the old one's Frames goes too.
+    fn connect(&self) {
+        let mut mail = lock(&self.0);
+        mail.noted.clear();
+        mail.calls.push(Call::Connect);
+        drop(mail);
+        wake_main();
+    }
+
     fn post(&self, call: Call) {
         lock(&self.0).calls.push(call);
         wake_main();
@@ -107,3 +124,6 @@ impl Mailbox {
         wake_main();
     }
 }
+
+#[cfg(test)]
+mod tests;
