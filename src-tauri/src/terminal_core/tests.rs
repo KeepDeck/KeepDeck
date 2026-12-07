@@ -77,6 +77,16 @@ fn next_title(facts: &Receiver<TerminalFact>, session: SessionId) -> String {
     }
 }
 
+/// The size `session`'s program says next, in a title after the number of
+/// its answer.
+fn next_size(facts: &Receiver<TerminalFact>, session: SessionId) -> String {
+    let title = next_title(facts, session);
+    match title.split_once(' ') {
+        Some((_, size)) => size.to_string(),
+        None => panic!("not a numbered size: {title:?}"),
+    }
+}
+
 /// Enter, pressed as the page sends it: an empty «paste and send».
 fn enter() -> Input {
     Input::Paste {
@@ -198,11 +208,13 @@ async fn the_layouts_size_reaches_the_terminals_program() {
     let core = TerminalCore::new(sessions.clone());
     let (facts, heard) = sink();
     core.claim(theme(), facts).expect("the terminals start");
-    let script = r#"printf '\033]2;ready\007'; while read line; do printf '\033]2;%s\007' "$(stty size)"; done"#;
+    // Each answer numbered: a terminal hands out a title only when it is
+    // new.
+    let script = r#"n=0; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s\007' "$n" "$(stty size)"; done"#;
     let (id, _page) = shell(&sessions, &core, 1, script).await;
     hear(&heard, &title(id, "ready"));
     core.input(id, enter());
-    assert_eq!(next_title(&heard, id), "24 80", "the spec's size first");
+    assert_eq!(next_size(&heard, id), "24 80", "the spec's size first");
 
     let layout = Layout {
         epoch: Epoch(1),
@@ -224,7 +236,7 @@ async fn the_layouts_size_reaches_the_terminals_program() {
     let deadline = Instant::now() + WAIT;
     loop {
         core.input(id, enter());
-        let size = next_title(&heard, id);
+        let size = next_size(&heard, id);
         if size == "30 100" {
             break;
         }
@@ -254,8 +266,9 @@ async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
     assert_eq!(core.release(id), Released::Nothing);
 }
 
-/// What a flooded terminal handed out: its latest Frame, and its titles —
-/// one a line, each the line's number — counted in order.
+/// What a flooded terminal handed out: its latest Frame, and the titles it
+/// told the page — each a line's number, the last of the lines its piece
+/// of output held — which must only grow.
 #[derive(Default)]
 struct Seen {
     heard: Mutex<Heard>,
@@ -265,46 +278,54 @@ struct Seen {
 #[derive(Default)]
 struct Heard {
     frame: Option<Arc<Frame>>,
-    /// The number the next title is to be.
-    next: usize,
-    /// The first title out of order, and the number it should have been.
-    wrong: Option<(String, usize)>,
+    /// The last title heard, as its line's number.
+    last: Option<usize>,
+    /// The first title not past the one before it, and that one.
+    wrong: Option<(String, Option<usize>)>,
 }
 
 impl Seen {
-    fn hand_out(&self, out: Out) {
+    fn frame(&self, frame: Arc<Frame>) {
+        lock(&self.heard).frame = Some(frame);
+        self.came.notify_all();
+    }
+
+    fn fact(&self, fact: TerminalFact) {
+        let TerminalFact::Title { title, .. } = fact else {
+            return;
+        };
         let mut heard = lock(&self.heard);
-        match out {
-            Out::Frame(frame) => heard.frame = Some(frame),
-            Out::Fact(Fact::Title(title)) if heard.wrong.is_none() => {
-                if title == format!("{:010}", heard.next) {
-                    heard.next += 1;
-                } else {
-                    heard.wrong = Some((title, heard.next));
-                }
-            }
-            _ => return,
+        if heard.wrong.is_some() {
+            return;
+        }
+        match title.parse::<usize>() {
+            Ok(n) if heard.last.is_none_or(|last| n > last) => heard.last = Some(n),
+            _ => heard.wrong = Some((title, heard.last)),
         }
         self.came.notify_all();
     }
 
-    /// Waits, up to `within`, until every one of `lines` titles came in
-    /// order and the latest Frame's text is `tail`; what came by then — the
-    /// Frame's text, the titles counted, the first one out of order.
+    /// Waits, up to `within`, until the title of line `last` came and the
+    /// latest Frame's text is `tail`; what came by then — the Frame, the
+    /// last title, the first one out of order.
     fn until(
         &self,
-        lines: usize,
+        last: usize,
         tail: &str,
         within: Duration,
-    ) -> (String, usize, Option<(String, usize)>) {
+    ) -> (
+        Option<Arc<Frame>>,
+        Option<usize>,
+        Option<(String, Option<usize>)>,
+    ) {
         let deadline = Instant::now() + within;
         let mut heard = lock(&self.heard);
         loop {
             let shown = heard.frame.as_deref().map(text).unwrap_or_default();
             let left = deadline.saturating_duration_since(Instant::now());
-            let whole = heard.next == lines && shown == tail;
+            let whole = heard.last == Some(last) && shown == tail;
             if whole || heard.wrong.is_some() || left.is_zero() {
-                return (shown, heard.next, heard.wrong.clone());
+                return (heard.frame.clone(), heard.last, heard.wrong.clone());
             }
             heard = self
                 .came
@@ -336,20 +357,24 @@ fn text(frame: &Frame) -> String {
     rows.join("\n").trim_end().to_string()
 }
 
-/// The core with the window's terminals handing what they hand out to
-/// `seen`: the page's claim would send the Frames to a display, and the
-/// window has none.
+/// The core as the page's claim builds it, its facts to `seen` — but for
+/// its Frames, which the claim hands to no display while the window has
+/// none: here they go to `seen` too.
 fn seen_by(sessions: &SessionMachine, seen: &Arc<Seen>) -> TerminalCore {
-    let seen = Arc::clone(seen);
-    let terminals = Terminals::new(theme(), HISTORY_ROWS, move |_session, out| {
-        seen.hand_out(out)
+    let sink = Arc::clone(seen);
+    let facts: FactSink = Box::new(move |fact| sink.fact(fact));
+    let facts = Arc::new(Mutex::new(facts));
+    let told = outlet(Arc::clone(&facts));
+    let frames = Arc::clone(seen);
+    let terminals = Terminals::new(theme(), HISTORY_ROWS, move |session, out| match out {
+        Out::Frame(frame) => frames.frame(frame),
+        other => told(session, other),
     })
     .expect("the terminals start");
     let core = TerminalCore::new(sessions.clone());
-    let facts: FactSink = Box::new(|_| {});
     *lock(&core.window) = Some(Window {
         terminals: Arc::new(terminals),
-        facts: Arc::new(Mutex::new(facts)),
+        facts,
     });
     core
 }
@@ -367,18 +392,19 @@ fn shown(n: usize) -> String {
 const LINE: usize = 79;
 
 /// Line `n` of the flood's file: the number as its title (OSC 2), which
-/// no screen shows but the terminal reports — so a line lost or out of
-/// order anywhere in the flood is heard, not only one at its end — then
-/// the line shown.
+/// no screen shows but the terminal reports — the last of each piece of
+/// output, so the titles heard only grow while the lines come in order —
+/// then the line shown.
 fn line(n: usize) -> String {
     format!("\x1b]2;{n:010}\x07{}\n", shown(n))
 }
 
 /// `cat` of a file of numbered lines of about `bytes` bytes, in a Pane
-/// session whose screen is the core's: once the page hears the exit, every
-/// line's title came, in order, and the screen's last Frame shows the
-/// file's last 23 lines, byte for byte, the cursor's row below them.
-/// Returns how long the whole file took to reach the screen.
+/// session whose screen is the core's: once the page hears the exit, the
+/// titles came in order up to the last line's, and the screen's last Frame
+/// shows the file's last 23 lines, byte for byte, the cursor's row below
+/// them — each the line of its number, so no line was lost or split on the
+/// way. Returns how long the whole file took to reach the screen.
 async fn cat_flood(bytes: usize) -> Duration {
     let lines = bytes / LINE;
     let dir = tempfile::tempdir().expect("a temporary folder");
@@ -406,14 +432,18 @@ async fn cat_flood(bytes: usize) -> Duration {
             code: Some(0)
         }
     );
-    let (frame, titles, wrong) = seen.until(lines, &tail, within);
+    let (frame, last, wrong) = seen.until(lines - 1, &tail, within);
     let took = started.elapsed();
     assert_eq!(
         wrong, None,
-        "a line lost or out of order: (its title, the one due)"
+        "a line out of order: (its title, the one before)"
     );
-    assert_eq!(titles, lines, "every line read");
-    assert_eq!(frame, tail, "the screen shows the file's tail");
+    assert_eq!(last, Some(lines - 1), "the last line read");
+    let frame = frame.expect("a Frame");
+    assert_eq!(text(&frame), tail, "the screen shows the file's tail");
+    let numbers: Vec<u64> = frame.rows.iter().map(|row| row.id.line.0).collect();
+    let due: Vec<u64> = (lines - 23..=lines).map(|n| n as u64).collect();
+    assert_eq!(numbers, due, "each line its own, none lost or split");
     assert_eq!(core.release(id), Released::Freed);
     took
 }

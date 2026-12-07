@@ -26,6 +26,7 @@ use keepdeck_vt::{Packed, Setup, VtEmulator};
 use super::{Common, Credit, Out, Outs};
 use crate::domain::frame::{self, Viewport};
 use crate::domain::keys::{self, Input};
+use crate::domain::reports;
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::infrastructure::packer::Packer;
@@ -63,6 +64,8 @@ pub(super) struct Feeder {
     timers: Timers<Event>,
     /// Its PTY: the answers and the input, in order, and its size.
     pty: Box<dyn PtyWriter>,
+    /// The title it handed out last.
+    title: Option<String>,
     /// Its output in flight: each piece leaves it once handled, and the
     /// feeder's end closes it.
     credit: Arc<Credit>,
@@ -101,6 +104,7 @@ impl Feeder {
             machine: Terminal::new(grid),
             timers: Timers::default(),
             pty,
+            title: None,
             credit,
             theme,
             packer,
@@ -231,7 +235,8 @@ impl Feeder {
     /// The program's bytes, read piece by piece: the emulator stops right
     /// after a sequence that opens or closes a synchronized update. After
     /// each piece its answers go to the PTY at once — an open update holds
-    /// only the Frames — and what the program reported is handed out; then
+    /// only the Frames — and what the program reported is handed out as
+    /// the domain's reports say (a title only when it changed); then
     /// the piece goes to the machine with its length and the emulator's two
     /// facts as they are. A fallen screen drops the bytes, so the program
     /// never waits on it.
@@ -248,7 +253,7 @@ impl Feeder {
             if !answers.is_empty() {
                 self.pty.write(answers);
             }
-            for fact in screen.take_facts() {
+            for fact in reports::told(&mut self.title, screen.take_facts()) {
                 (self.out)(self.session, Out::Fact(fact));
             }
             let fed = Event::Fed {

@@ -66,11 +66,14 @@ printf '\033]11;?\033\\'; title "osc11 $(upto 5c)"`);
   });
 
   it("brackets a paste only while the program asks for it", async () => {
+    // It waits for a byte between its titles: of the titles one piece of
+    // its output sets, the core tells only the last.
     const p = await program(String.raw`title ready-plain; title "plain $(bytes 3)"
-printf '\033[?2004h'; title ready-bracketed; title "bracketed $(bytes 15)"`);
+bytes 1 >/dev/null; printf '\033[?2004h'; title ready-bracketed; title "bracketed $(bytes 15)"`);
     await until("it reads", () => p.titled("ready-plain"));
     await paste(p.session, "a\nb");
     await until("it read the plain paste", () => p.titled("plain "));
+    await paste(p.session, ".");
     await until("it asked for brackets", () => p.titled("ready-bracketed"));
     await paste(p.session, "a\nb");
     await until("it read the bracketed paste", () => p.titled("bracketed "));

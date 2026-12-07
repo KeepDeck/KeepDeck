@@ -24,7 +24,10 @@ Through that port the feeder carries out:
   inside an open synchronized update too, which holds only the Frames.
 - **Facts.** What the program reported about itself — its title, its
   directory, a prompt's marks, the clipboard — is handed out as
-  `Out::Fact`, in order, as read.
+  `Out::Fact`, in order, as read; but a title only when it is new, and of
+  the titles one piece of output sets only the last (`domain::reports`):
+  a program may name its terminal on every line, and only the name it
+  has now is worth telling.
 - **Input.** «Paste and send» is one command of the domain,
   `Input::Paste { text, submit }`: the paste is one write — line breaks as
   CR, bracketed only when the program set `?2004` by the time the feeder

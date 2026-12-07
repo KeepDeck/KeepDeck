@@ -529,17 +529,23 @@ fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
 }
 
 #[test]
-fn what_the_program_reports_is_handed_out_as_read() {
+fn what_the_program_reports_is_handed_out_as_read_and_a_title_only_when_new() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, bytes("\x1b]2;make\x07x\x1b]2;test\x07"));
-    for title in ["make", "test"] {
-        assert_eq!(
-            ears.expect(A).said,
-            Said::Out(Out::Fact(Fact::Title(title.to_string())))
-        );
-    }
+    let titles: String = (0..1000).map(|n| format!("\x1b]2;{n}\x07")).collect();
+    terminals.output(A, bytes(&format!("\x1b]7;file:///tmp\x07{titles}x")));
+    assert_eq!(
+        ears.expect(A).said,
+        Said::Out(Out::Fact(Fact::Cwd("file:///tmp".to_string())))
+    );
+    assert_eq!(
+        ears.expect(A).said,
+        Said::Out(Out::Fact(Fact::Title("999".to_string()))),
+        "of a piece's titles, the last"
+    );
     assert_eq!(text(&ears.frame(A).0), "x");
+    terminals.output(A, bytes("\x1b]2;999\x07y"));
+    assert_eq!(text(&ears.frame(A).0), "xy", "the same title: nothing");
     ears.silent(A);
 }
 

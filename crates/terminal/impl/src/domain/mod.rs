@@ -4,7 +4,8 @@
 //! views goes on screen (the layout, the epoch marker, the placement
 //! arithmetic and the epochs' machine), each terminal's own machine (its
 //! life, its synchronized output and the wait before its program hears a
-//! resize), and the port of the display its views are shown in. Pure — no
+//! resize), what a terminal hands out of its program's reports, and the
+//! port of the display its views are shown in. Pure — no
 //! IO, no clock, no threads, no GPU, nothing of the infrastructure;
 //! `tests/domain_is_pure.rs` reads the source and holds it to that.
 
@@ -16,5 +17,6 @@ pub mod layout;
 pub mod marker;
 pub mod metrics;
 pub mod place;
+pub mod reports;
 pub mod terminal;
 pub mod theme;

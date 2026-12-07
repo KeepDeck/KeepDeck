@@ -54,7 +54,8 @@ pub enum Out {
     /// The Frame its live screen shows now.
     Frame(Arc<Frame>),
     /// What its program reported about itself — its title, its directory,
-    /// a prompt's mark, the clipboard — as read, in order.
+    /// a prompt's mark, the clipboard — as read, in order; of the titles,
+    /// only a new one, the last of its piece ([`crate::domain::reports`]).
     Fact(keepdeck_vt::Fact),
     /// A panic took its screen down: no Frame and no fact comes any more,
     /// and the last Frame stays shown. Its program's output is read and

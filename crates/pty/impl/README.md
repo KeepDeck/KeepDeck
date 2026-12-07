@@ -45,9 +45,10 @@ the lifecycle before its spawn door, and wires it to the rest.
 
 `cat` of 100 MB of numbered lines in a Pane session, through the spawn door
 into the app's terminal core (`cargo test -p keepdeck --release cat_100_mb
--- --ignored --nocapture`, run by hand, not in CI): every line reached the
-screen in order — each line's title was heard, in turn — and the screen's
-last Frame showed the file's tail byte for byte, 0.98 s after the spawn,
-about 100 MB/s (December 2026, an M2 Pro). Nothing was dropped: `cat`
-writes faster than the screen reads, and it waited for the screen. The same
-test with 8 MiB runs with the app's tests.
+-- --ignored --nocapture`, run by hand, not in CI): the screen's last Frame
+shows the file's tail byte for byte, each row the line of its number, and
+the lines' titles came in order. The one run so far — when every line's
+title was still told — had it on the screen 0.98 s after the spawn, about
+100 MB/s (December 2026, an M2 Pro). Nothing was dropped: `cat` writes
+faster than the screen reads, and it waited for the screen. The same test
+with 8 MiB runs with the app's tests.
