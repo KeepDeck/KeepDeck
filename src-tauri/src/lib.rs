@@ -252,7 +252,6 @@ fn compose<R: tauri::Runtime>(
         .manage(mcp::server::McpServer::default())
         .manage(mcp::bridge::McpBridge::default())
         .manage(mcp::library::McpLibraryLock::default())
-        .manage(terminal_core::TerminalCore::default())
         .setup(move |app| {
             shell(app)?;
             let gate_app = app.handle().clone();
@@ -298,6 +297,9 @@ fn compose<R: tauri::Runtime>(
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
+            // The terminal core writes a Pane session's PTY through the
+            // sessions machine's doors.
+            app.manage(terminal_core::TerminalCore::new(sessions.clone()));
             app.manage(sessions);
             app.manage(roles);
             // The CLI bridge: agents report their session ids through this
@@ -356,6 +358,10 @@ fn compose<R: tauri::Runtime>(
             session_machine::pty_write,
             session_machine::pty_resize,
             session_machine::pty_stop,
+            terminal_core::term_claim,
+            terminal_core::term_layout,
+            terminal_core::term_input,
+            terminal_core::pty_release,
             apps::list_applications,
             clipboard::clipboard_image_to_temp,
             dnd::paths_are_images,
@@ -623,6 +629,8 @@ mod tests {
         "Lifecycle",
         // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
         "SessionMachine",
+        // `app.manage(terminal_core::TerminalCore::new(sessions.clone()));`
+        "TerminalCore",
         // `let gate = forgotten::Gate::new(forgetting); … app.manage(gate);`
         "Gate",
         // `let tasks = … tasks::TasksState::start(tasks_gate, states) …; app.manage(tasks);`

@@ -44,6 +44,11 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 ts-rs = "12"
 keepdeck-pty = { path = "../crates/keepdeck-pty" }
 keepdeck-pty-sessions = { path = "../crates/pty/impl" }
+# The terminal engine: the window's terminals, which a Pane session's output
+# is read into, and the facts its programs report (keepdeck-vt's), which the
+# glue hands to the page.
+keepdeck-terminal = { path = "../crates/terminal/impl" }
+keepdeck-vt = { path = "../crates/keepdeck-vt" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }
 keepdeck-lifecycle = { path = "../crates/lifecycle/impl" }

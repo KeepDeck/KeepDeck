@@ -1,22 +1,207 @@
-//! The app's terminal engine, as the PTY feature sees it: the screens a Pane
-//! session's output is drawn on. One for the app, managed; the spawn door
-//! hands it to the PTY feature as its `Screens`.
+//! The app's terminal core: the window's terminals, which a Pane session's
+//! output is read into, and its doors for the page — the claim of a page
+//! life, the layout's sizes, the input, the release. One for the app,
+//! managed; the spawn door hands it to the PTY feature as its `Screens`
+//! (`screens.rs`).
+//!
+//! It decides nothing. What a piece of output, a size, an input or a
+//! release means is the terminal feature's; which session the PTY feature
+//! drives is its own rule. This is the link: the window's terminals are
+//! built at the first claim, a Pane session's screen is a terminal of them
+//! written through the PTY feature's door, and what a terminal reports for
+//! the page goes out on the window's one facts channel.
+
+mod screens;
+#[cfg(test)]
+mod tests;
+
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_pty_sessions::domain::screens::{NoScreen, Screens};
+use keepdeck_terminal::domain::keys::Input;
+use keepdeck_terminal::domain::layout::Layout;
+use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
+use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
+use keepdeck_terminal::domain::theme::TerminalTheme;
+use keepdeck_terminal::infrastructure::surface::ViewTerminal;
+use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
+use keepdeck_vt::Fact;
+use serde::Serialize;
+use ts_rs::TS;
 
-/// The app's terminal engine. It holds no window's screens yet, so it opens
-/// none: a Pane session is refused, and its process stopped.
-#[derive(Clone, Default)]
-pub struct TerminalCore {}
+use crate::session_machine::SessionMachine;
 
-impl Screens for TerminalCore {
-    fn open(&self, _session: SessionId, _cols: u16, _rows: u16) -> Result<(), NoScreen> {
-        Err(NoScreen)
+/// What a terminal tells the page, on the window's facts channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum TerminalFact {
+    /// The program named its terminal (OSC 0 or 2) — shown or hidden.
+    Title { session: SessionId, title: String },
+    /// A panic took the terminal's screen down: its last Frame stays, and
+    /// no Frame or fact comes from it any more.
+    Fell { session: SessionId },
+}
+
+/// What a release did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Released {
+    /// The session's terminal — its screen and its history — is freed.
+    Freed,
+    /// The session had no terminal: a Bytes session, one released before,
+    /// or none opened.
+    Nothing,
+}
+
+/// Where the window's facts go: the channel of the page life that claimed
+/// it last.
+type FactSink = Box<dyn Fn(TerminalFact) + Send + Sync>;
+
+/// The app's terminal core. Cheap to clone: every clone is the same core.
+#[derive(Clone)]
+pub struct TerminalCore {
+    /// The PTY feature's doors, which a terminal writes its program through.
+    sessions: SessionMachine,
+    /// The window's terminals, once a page has claimed them.
+    window: Arc<Mutex<Option<Window>>>,
+}
+
+/// The window's terminals and where their facts go.
+struct Window {
+    terminals: Arc<Terminals>,
+    facts: Arc<Mutex<FactSink>>,
+}
+
+impl TerminalCore {
+    /// No window's terminals yet: a Pane session opened before the page's
+    /// claim is refused.
+    pub fn new(sessions: SessionMachine) -> TerminalCore {
+        TerminalCore {
+            sessions,
+            window: Arc::default(),
+        }
     }
 
-    // A refused session gives no output and no end to tell.
-    fn output(&self, _session: SessionId, _bytes: Vec<u8>) {}
+    /// A page life claims the window's terminals: the first claim builds
+    /// them in `theme`'s colours, with the default history; every claim
+    /// makes `facts` the window's one facts channel. Answers the epoch
+    /// marker's format; an error if the terminals' threads do not start.
+    pub fn claim(&self, theme: TerminalTheme, facts: FactSink) -> io::Result<MarkerFormat> {
+        let mut window = lock(&self.window);
+        match &*window {
+            Some(window) => *lock(&window.facts) = facts,
+            None => {
+                let facts = Arc::new(Mutex::new(facts));
+                let terminals = Terminals::new(theme, HISTORY_ROWS, outlet(Arc::clone(&facts)))?;
+                *window = Some(Window {
+                    terminals: Arc::new(terminals),
+                    facts,
+                });
+            }
+        }
+        Ok(MARKER)
+    }
 
-    fn exited(&self, _session: SessionId) {}
+    /// The page's layout and the size it shows each view's terminal at:
+    /// each terminal takes its size. The layout itself is the display's,
+    /// and the window has none attached yet.
+    pub fn layout(&self, _layout: Layout, views: &[ViewTerminal]) {
+        if let Some(terminals) = self.terminals() {
+            for view in views {
+                terminals.resize(view.session, view.grid());
+            }
+        }
+    }
+
+    /// `input` for `session`'s program, in the order it comes.
+    pub fn input(&self, session: SessionId, input: Input) {
+        if let Some(terminals) = self.terminals() {
+            terminals.input(session, input);
+        }
+    }
+
+    /// The lifecycle's command for `session` is done: its terminal, if it
+    /// has one, is freed.
+    pub fn release(&self, session: SessionId) -> Released {
+        match self.terminals() {
+            Some(terminals) if terminals.release(session) => Released::Freed,
+            _ => Released::Nothing,
+        }
+    }
+
+    /// The window's terminals, taken out of the lock: a terminal's output
+    /// may wait for its feeder, and a wait under the lock would hold every
+    /// door — the release that ends such a wait too.
+    fn terminals(&self) -> Option<Arc<Terminals>> {
+        lock(&self.window)
+            .as_ref()
+            .map(|window| Arc::clone(&window.terminals))
+    }
+}
+
+/// What the window's terminals hand out, routed: a title and a fall go to
+/// the page. Frames reach no display until the window has one attached; the
+/// clipboard is the Clipboard port's; the directory, a prompt's marks and
+/// the icon name have no reader yet.
+fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
+    move |session, out| {
+        let fact = match out {
+            Out::Fact(Fact::Title(title)) => TerminalFact::Title { session, title },
+            Out::Fell => TerminalFact::Fell { session },
+            Out::Frame(_)
+            | Out::Fact(
+                Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
+            ) => return,
+        };
+        (lock(&facts))(fact);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A page life claims the window's terminals: the connect door. Answers
+/// the format of the epoch marker the page renders.
+#[tauri::command]
+pub fn term_claim(
+    core: tauri::State<'_, TerminalCore>,
+    theme: TerminalTheme,
+    facts: tauri::ipc::Channel<TerminalFact>,
+) -> Result<MarkerFormat, String> {
+    core.claim(
+        theme,
+        Box::new(move |fact| {
+            let _ = facts.send(fact);
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The page's layout of the terminal views, and each view's terminal and
+/// size in cells.
+#[tauri::command]
+pub fn term_layout(
+    core: tauri::State<'_, TerminalCore>,
+    layout: Layout,
+    terminals: Vec<ViewTerminal>,
+) {
+    core.layout(layout, &terminals);
+}
+
+/// Input for a terminal's program. A plain command: calls keep the order
+/// they come in.
+#[tauri::command]
+pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, input: Input) {
+    core.input(session, input);
+}
+
+/// The lifecycle's command for a session is done: its terminal is freed.
+/// The only way a terminal's history goes.
+#[tauri::command]
+pub fn pty_release(core: tauri::State<'_, TerminalCore>, session: SessionId) -> Released {
+    core.release(session)
 }

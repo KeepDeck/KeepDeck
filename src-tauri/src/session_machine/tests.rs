@@ -75,9 +75,10 @@ struct Rig {
     _work: tempfile::TempDir,
 }
 
-/// The app's terminal engine, as the spawn door is handed it.
-fn core() -> Arc<TerminalCore> {
-    Arc::new(TerminalCore::default())
+/// The app's terminal core, as the spawn door is handed it: no page has
+/// claimed its terminals.
+fn core(sessions: &SessionMachine) -> Arc<TerminalCore> {
+    Arc::new(TerminalCore::new(sessions.clone()))
 }
 
 async fn rig() -> Rig {
@@ -122,7 +123,7 @@ impl Rig {
 
     async fn open(&self, permit: PermitId, pane: u64, script: &str) -> Result<SessionId, OpenError> {
         let (owner, spec) = (LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script));
-        super::open(&self.sessions, &self.lifecycle(), permit, owner, spec, |_| true, core()).await
+        super::open(&self.sessions, &self.lifecycle(), permit, owner, spec, |_| true, core(&self.sessions)).await
     }
 
     /// Open a session and wait until it has printed `READY` — the point past
@@ -139,7 +140,7 @@ impl Rig {
         };
         let owner = LaunchOwner::Pane { pane: PaneId(pane) };
         let (lifecycle, spec) = (self.lifecycle(), self.spec(script));
-        let opened = super::open(&self.sessions, &lifecycle, permit, owner, spec, on_event, core());
+        let opened = super::open(&self.sessions, &lifecycle, permit, owner, spec, on_event, core(&self.sessions));
         let session = opened.await.expect("started");
         let mut seen = String::new();
         while !seen.contains("READY") {

@@ -38,6 +38,10 @@ pub const HOLD_BYTES: usize = 2 * 1024 * 1024;
 /// How long the size waits for quiet before the program hears it.
 pub const SETTLE: Duration = Duration::from_millis(175);
 
+/// How many rows of history a screen keeps until the setting says
+/// otherwise.
+pub const HISTORY_ROWS: usize = 10_000;
+
 /// A terminal's size in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
