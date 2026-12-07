@@ -457,8 +457,7 @@ describe("the page's session registry, on the host", () => {
 
     it("keeps an exited program's terminal, its history with it, until the close releases it", async () => {
       const { d, registry } = await claimed();
-      registry.acquire("t-1", paneShell(String.raw`printf 'a history
-'`), await d.leaseLaunch());
+      registry.acquire("t-1", paneShell(String.raw`printf 'a history\r\n'`), await d.leaseLaunch());
       await until("it exited", () => stateOf(registry, "t-1") === "exited");
       await aWhile();
       expect(callsOf(host(), "pty_release")).toEqual([]);
@@ -471,9 +470,7 @@ describe("the page's session registry, on the host", () => {
     it("gives a restarted pane an empty terminal — a restart and a resume alike: the old one released, the new program's cursor at home", async () => {
       const { d, registry, facts } = await claimed();
       // It asks where its cursor is, prints two lines, and asks again.
-      const program = paneShell(String.raw`printf '[6n'; title "cpr $(upto 52)"; printf 'one
-two
-'; printf '[6n'; title "cpr $(upto 52)"; exec sleep 30`);
+      const program = paneShell(String.raw`printf '\033[6n'; title "cpr $(upto 52)"; printf 'one\r\ntwo\r\n'; printf '\033[6n'; title "cpr $(upto 52)"; exec sleep 30`);
       const runs = () => [...new Set(facts.heard.map((fact) => fact.session))];
       registry.acquire("t-1", program, await d.leaseLaunch());
       await until("the first run asked twice", () => runs().length === 1 && facts.titles(runs()[0]).length === 2);
