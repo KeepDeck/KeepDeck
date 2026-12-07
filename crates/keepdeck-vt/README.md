@@ -24,6 +24,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   cursor and the colours; `set_history_limit` to change how many rows the
   history keeps, at once; `close_frame` when a frame of output ends (the
   lines a program printed again after ED3 or RIS take back their numbers);
+  `wipes` to count the times ED3 or RIS wiped the history, which tells a
+  line they took from one the limit evicted;
   `scan` the history's lines as text, from a line toward older or newer
   ones; `show` the rows the view shows, so the history keeps them
   unpacked; `take_pack_job` for a closed block of the history to `pack` on

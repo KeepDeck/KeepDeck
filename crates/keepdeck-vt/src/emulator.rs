@@ -236,6 +236,14 @@ impl VtEmulator {
         self.state.buffers.close_frame();
     }
 
+    /// How many times ED3 or RIS wiped the main screen's history, counted as
+    /// each comes, so a caller tells a line a wipe took from one the limit
+    /// evicted. ED3 on the alternate screen wipes nothing, and eviction is
+    /// no wipe.
+    pub fn wipes(&self) -> u64 {
+        self.state.buffers.main().wipes()
+    }
+
     /// How many rows of history the main screen keeps, counted at the width
     /// each line arrived at. A lower limit evicts the oldest lines at once;
     /// a higher one keeps everything.

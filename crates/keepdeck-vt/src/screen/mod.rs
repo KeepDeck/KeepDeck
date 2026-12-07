@@ -56,6 +56,9 @@ pub(crate) struct Screen {
     /// Every held line counts as changed at the next take: the ring took
     /// other numbers.
     renumbered: bool,
+    /// How many times ED3 or RIS wiped the history: the main buffer's
+    /// count; the alternate buffer keeps no history to wipe.
+    wipes: u64,
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
     /// nothing.
     scratch: String,
@@ -92,6 +95,7 @@ impl Screen {
             stored_changes: Vec::new(),
             restructured: false,
             renumbered: false,
+            wipes: 0,
             scratch: String::new(),
         };
         screen.reset_tabs();

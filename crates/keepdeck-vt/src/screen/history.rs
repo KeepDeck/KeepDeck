@@ -30,6 +30,12 @@ impl Screen {
         self.store.as_ref().map_or(0, LineStore::limit)
     }
 
+    /// How many times ED3 or RIS wiped the history; always 0 for the
+    /// alternate buffer, which keeps none.
+    pub(crate) fn wipes(&self) -> u64 {
+        self.wipes
+    }
+
     /// Lines above the screen go to the store, the oldest first: each line
     /// whose rows have all left the screen, and a piece of `PIECE` rows of a
     /// longer one still on it. Then the limit. The alternate buffer keeps no
@@ -144,11 +150,12 @@ impl Screen {
     /// above the screen go — the ring's first line keeps its number — and
     /// the stored lines are set aside: the frame's close matches the lines
     /// the program prints again to them (`close_frame`). A frame still open
-    /// is closed first.
+    /// is closed first. Each counts as a wipe, a history empty already too.
     pub(crate) fn clear_history(&mut self) {
         if self.store.is_none() {
             return;
         }
+        self.wipes += 1;
         if self.has_pending() {
             self.close_frame();
         }

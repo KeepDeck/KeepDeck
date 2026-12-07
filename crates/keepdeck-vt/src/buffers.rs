@@ -45,6 +45,11 @@ impl Buffers {
     }
 
     /// The main buffer, whichever is shown: its history.
+    pub(crate) fn main(&self) -> &Screen {
+        &self.main
+    }
+
+    /// The main buffer, whichever is shown: its history.
     pub(crate) fn main_mut(&mut self) -> &mut Screen {
         &mut self.main
     }

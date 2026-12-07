@@ -93,6 +93,36 @@ fn ris_leaves_alt_screen() {
     );
 }
 
+#[test]
+fn ed3_and_ris_count_as_wipes_and_eviction_does_not() {
+    let numbered: String = (0..20).map(|n| format!("{n}\r\n")).collect();
+    let mut em = screen(4, 2, 5, numbered.as_bytes());
+    em.close_frame();
+    assert_eq!(em.wipes(), 0, "twenty lines through five rows of history");
+    em.set_history_limit(1);
+    assert_eq!(em.wipes(), 0, "a lower limit evicts");
+    feed(&mut em, b"\x1b[3J");
+    assert_eq!(em.wipes(), 1);
+    feed(&mut em, b"\x1b[3J");
+    assert_eq!(em.wipes(), 2, "a history empty already too");
+    feed(&mut em, b"\x1bc");
+    assert_eq!(em.wipes(), 3, "RIS");
+}
+
+#[test]
+fn the_alternate_screens_ed3_wipes_nothing_and_its_ris_wipes_the_main_history() {
+    let mut em = screen(4, 2, 10, b"1\r\n2\r\n3\x1b[3J\r\n4\x1b[?1049hx");
+    assert_eq!(em.wipes(), 1, "the main history's, the alternate shown");
+    feed(&mut em, b"\x1b[3J");
+    assert_eq!(em.wipes(), 1);
+    feed(&mut em, b"\x1bc");
+    assert_eq!(
+        em.wipes(),
+        2,
+        "RIS takes the main history whichever is shown"
+    );
+}
+
 /// What a program that redraws its whole output writes first: clear, home,
 /// and ED3.
 const REDRAW: &[u8] = b"\x1b[2J\x1b[H\x1b[3J";
