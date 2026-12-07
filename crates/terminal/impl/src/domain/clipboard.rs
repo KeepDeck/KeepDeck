@@ -1,0 +1,110 @@
+//! What a terminal puts on the clipboard, and the port it puts it there
+//! through.
+//!
+//! - **OSC 52.** A program may write the clipboard, never read it: any
+//!   program in a pane could read the user's clipboard otherwise (KeepDeck's
+//!   departure from xterm). A write whose bytes are not UTF-8, or are none,
+//!   writes nothing.
+//! - **A copy.** [`Text`] builds the text of a buffer's lines as they are
+//!   read, oldest first: a piece of a longer line joins its line, each line
+//!   loses the spaces and tabs at its end — the cells' padding — and the
+//!   lines are joined by line breaks; empty lines at the end are no text.
+
+#[cfg(test)]
+mod tests;
+
+use keepdeck_vt::LineText;
+
+/// The system clipboard, as the terminal writes it. Texts land in the order
+/// given, the caller never waits for them, and a write that fails is
+/// dropped.
+pub trait Clipboard: Send + Sync {
+    /// `text` goes on the clipboard, after every text given before.
+    fn write(&self, text: String);
+}
+
+/// The text an OSC 52 request puts on the clipboard: the bytes it writes,
+/// when they are UTF-8 and some; nothing for a request to read it.
+pub fn osc52(request: keepdeck_vt::Clipboard) -> Option<String> {
+    match request {
+        keepdeck_vt::Clipboard::Set(bytes) => String::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.is_empty()),
+        keepdeck_vt::Clipboard::Query => None,
+    }
+}
+
+/// A copy's text, built from a buffer's lines as `scan` reads them toward
+/// newer ones.
+#[derive(Debug, Default)]
+pub struct Text {
+    /// The lines so far, up to the last one with text, joined by line
+    /// breaks.
+    text: String,
+    /// How many lines `text` holds.
+    lines: u32,
+    /// Lines read since with no text: they go before the next line with
+    /// text, and nowhere if none comes.
+    blank: u32,
+    /// The line being read, its pieces so far.
+    line: String,
+    /// A line is being read: a piece that continues it joins it.
+    reading: bool,
+}
+
+/// A copy's text and how many lines it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub text: String,
+    pub lines: u32,
+}
+
+impl Text {
+    /// The next line read: a piece that continues the line before joins
+    /// it.
+    pub fn push(&mut self, line: &LineText<'_>) {
+        if !(self.reading && line.continues()) {
+            self.close();
+            self.reading = true;
+        }
+        self.line.push_str(line.text());
+    }
+
+    /// The text read, or `None` when it holds none.
+    pub fn done(mut self) -> Option<Clip> {
+        self.close();
+        (self.lines > 0).then_some(Clip {
+            text: self.text,
+            lines: self.lines,
+        })
+    }
+
+    /// The line being read is whole: kept trimmed if it has text, counted
+    /// as blank if not.
+    fn close(&mut self) {
+        if !std::mem::take(&mut self.reading) {
+            return;
+        }
+        let kept = self.line.trim_end_matches([' ', '\t']);
+        if kept.is_empty() {
+            self.blank += 1;
+        } else {
+            // The blank lines before it are lines of the text now.
+            let blank = std::mem::take(&mut self.blank);
+            let breaks = blank + u32::from(self.lines > 0);
+            for _ in 0..breaks {
+                self.text.push('\n');
+            }
+            self.text.push_str(kept);
+            self.lines += blank + 1;
+        }
+        self.line.clear();
+    }
+}
+
+impl Clip {
+    /// How many bytes the text takes as UTF-8.
+    pub fn bytes(&self) -> u32 {
+        u32::try_from(self.text.len()).unwrap_or(u32::MAX)
+    }
+}

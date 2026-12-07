@@ -5,11 +5,13 @@
 //! arithmetic and the epochs' machine), each terminal's own machine (its
 //! life, its synchronized output and the wait before its program hears a
 //! resize), what a terminal hands out of its program's reports, the
-//! scroll's arithmetic and the window's scroll gesture, and the port of the
-//! display its views are shown in. Pure — no IO, no clock, no threads, no
-//! GPU, nothing of the infrastructure; `tests/domain_is_pure.rs` reads the
-//! source and holds it to that.
+//! scroll's arithmetic and the window's scroll gesture, what goes on the
+//! clipboard and its port, and the port of the display its views are shown
+//! in. Pure — no IO, no clock, no threads, no GPU, nothing of the
+//! infrastructure; `tests/domain_is_pure.rs` reads the source and holds it
+//! to that.
 
+pub mod clipboard;
 pub mod display;
 pub mod epochs;
 pub mod frame;
