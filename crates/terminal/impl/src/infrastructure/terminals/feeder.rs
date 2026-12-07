@@ -21,7 +21,8 @@
 //! the program in the order they arose. A view is drawn only when the views
 //! machine asks: where it stands is seated against the history in that
 //! step, its Frame built at its height and shown on the display while the
-//! view shows this terminal. It decides nothing.
+//! view shows this terminal. A copy reads the shown buffer, in the inbox's
+//! order, to the clipboard. It decides nothing.
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;

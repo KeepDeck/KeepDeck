@@ -55,9 +55,9 @@ flood fills the PTY side's queue — where the PTY feature decides, by the
 session's mode, whether the program waits — and not the feeder's inbox. A
 release lets an output waiting there go, its bytes dropped; a release
 answers whether a terminal was open. The released terminal's feeder still
-reads what came before the release and shows and hands out what it shows,
-then lets go of every view that shows it — its last word, after which
-nothing of it comes.
+reads what came before the release, draws it and hands out its facts, then
+lets go of every view that shows it — its last word, after which nothing
+of it comes.
 
 ## Where its Frames are shown
 
