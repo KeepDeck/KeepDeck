@@ -160,9 +160,10 @@ impl TerminalCore {
 
     /// `session`'s whole shown buffer — its history and its screen — copied
     /// from its terminal straight to the clipboard, after everything given
-    /// the terminal before: answers what was handed to the clipboard, once
-    /// it is — not whether the system's clipboard took it. Nothing for a
-    /// session with no terminal, and when the app closes first.
+    /// the terminal before and once an update its program holds open is
+    /// shown: answers what was handed to the clipboard, once it is — not
+    /// whether the system's clipboard took it. Nothing for a session with no
+    /// terminal, and when the app closes or the terminal is released first.
     pub async fn copy(&self, session: SessionId) -> Copied {
         let (answer, answered) = oneshot::channel();
         match self.terminals() {

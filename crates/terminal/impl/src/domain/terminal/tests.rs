@@ -385,6 +385,7 @@ fn a_released_terminal_takes_no_event() {
         Event::Settled(open),
         Event::Exited,
         Event::Release,
+        Event::Copy,
     ] {
         assert_eq!(on(&mut terminal, event), [], "{event:?}");
         assert_eq!(terminal, Terminal::Released, "{event:?}");
@@ -399,6 +400,61 @@ fn whether_an_update_is_held_is_the_terminal_s_fact() {
     assert!(terminal.holds());
     on(&mut terminal, closing(10));
     assert!(!terminal.holds());
+}
+
+#[test]
+fn a_copy_with_no_update_held_is_read_at_once() {
+    let mut terminal = Terminal::new(START);
+    assert_eq!(on(&mut terminal, Event::Copy), [Effect::Copy]);
+    assert_eq!(on(&mut terminal, output(5)), [Effect::Show], "and once");
+}
+
+#[test]
+fn a_copy_waits_for_the_held_update_to_be_shown() {
+    let mut terminal = held();
+    assert_eq!(on(&mut terminal, Event::Copy), [], "never half an update");
+    assert_eq!(on(&mut terminal, Event::Copy), [], "one read for both");
+    assert_eq!(on(&mut terminal, inside(100)), []);
+    assert_eq!(
+        on(&mut terminal, Event::Resized(WIDE)),
+        [Effect::Resize(WIDE)]
+    );
+    assert_eq!(
+        on(&mut terminal, closing(10)),
+        [Effect::Show, Effect::Copy],
+        "right after the update's show"
+    );
+    assert_eq!(on(&mut terminal, output(5)), [Effect::Show], "and once");
+    // An update ended by its timeout.
+    on(&mut terminal, opening(10));
+    on(&mut terminal, Event::Copy);
+    let open = hold_timer(&terminal).expect("a timeout runs");
+    assert_eq!(
+        on(&mut terminal, Event::HoldOver(open)),
+        [Effect::EndUpdate, Effect::Show, Effect::Copy]
+    );
+}
+
+#[test]
+fn a_copy_waiting_is_read_once_the_limit_shows_the_update() {
+    let mut terminal = held();
+    on(&mut terminal, Event::Copy);
+    // The limit, reached by a piece that opens a new update: what stands
+    // is shown, and held anew.
+    assert_eq!(
+        on(&mut terminal, opening(HOLD_BYTES)),
+        [Effect::Show, Effect::Copy]
+    );
+    assert!(terminal.holds());
+    assert_eq!(on(&mut terminal, closing(1)), [Effect::Show]);
+}
+
+#[test]
+fn a_terminal_released_before_its_update_is_shown_copies_nothing() {
+    let mut terminal = held();
+    on(&mut terminal, Event::Copy);
+    on(&mut terminal, Event::Exited);
+    assert_eq!(on(&mut terminal, Event::Release), [Effect::Free]);
 }
 
 #[test]

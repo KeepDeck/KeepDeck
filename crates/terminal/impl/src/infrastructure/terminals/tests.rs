@@ -723,6 +723,28 @@ fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read(
 }
 
 #[test]
+fn a_copy_inside_an_open_update_waits_for_it_to_be_shown() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes(&format!("XY{OPEN}AB")));
+    let _ = ears.frame(A);
+    let (done, copied) = mpsc::channel();
+    terminals.copy(A, move |answer| {
+        let _ = done.send(answer);
+    });
+    terminals.output(A, bytes(&format!("CD{CLOSE}")));
+    assert_eq!(
+        copied.recv_timeout(WAIT),
+        Ok(Copied::Text { lines: 1, bytes: 6 }),
+        "the update whole"
+    );
+    assert_eq!(ears.pasteboard.texts(), ["XYABCD"]);
+    assert_eq!(text(&ears.frame(A).0), "XYABCD");
+    ears.silent(A);
+}
+
+#[test]
 fn the_timeout_counts_from_the_last_opening() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");

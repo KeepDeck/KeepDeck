@@ -23,9 +23,10 @@
 //! event as it changes, before the effects of the step that changed it. A
 //! view is drawn only when the views machine asks: where it stands is
 //! seated against the history in that step, its Frame built at its height
-//! and shown on the display while the view shows this terminal. A copy
-//! reads the shown buffer, in the inbox's order, to the clipboard. It
-//! decides nothing.
+//! and shown on the display while the view shows this terminal. A copy is
+//! asked of the terminal's machine in the inbox's order and waits, with
+//! any other, until the machine says to read the shown buffer to the
+//! clipboard. It decides nothing.
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -69,11 +70,14 @@ pub(super) enum Inbound {
     HistoryLimit(usize),
     /// Copy the shown buffer to the clipboard, and tell what was handed
     /// to it.
-    Copy(Box<dyn FnOnce(Copied) + Send>),
+    Copy(Answer),
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.
     Stop,
 }
+
+/// Who waits to hear what a copy handed to the clipboard.
+pub(super) type Answer = Box<dyn FnOnce(Copied) + Send>;
 
 /// Whether the feeder goes on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,6 +125,9 @@ pub(super) struct Feeder {
     clipboard: Arc<dyn Clipboard>,
     /// Where its views are shown.
     shown: Arc<Shown>,
+    /// The copies asked and not read yet, in order: each hears once the
+    /// machine says to read. Dropped unheard as the feeder ends.
+    copies: VecDeque<Answer>,
     /// Set once the app closes: read before each message, so the end
     /// overtakes a backlog.
     closing: Arc<AtomicBool>,
@@ -161,6 +168,7 @@ impl Feeder {
             out,
             clipboard,
             shown,
+            copies: VecDeque::new(),
             closing,
         }
     }
@@ -293,8 +301,8 @@ impl Feeder {
                 Flow::On
             }
             Inbound::Copy(done) => {
-                done(self.copy());
-                Flow::On
+                self.copies.push_back(done);
+                self.steps(Step::Terminal(Event::Copy))
             }
             Inbound::Stop => Flow::End,
         }
@@ -418,6 +426,19 @@ impl Feeder {
             Effect::PtySize(grid) => self.pty.resize(grid),
             // Its views are let go first, while their routes still name it.
             Effect::Free => queue.extend([Step::Views(views::Event::Free), Step::Gone]),
+            Effect::Copy => self.copied(),
+        }
+    }
+
+    /// Every copy waiting told what the shown buffer, read once, handed to
+    /// the clipboard.
+    fn copied(&mut self) {
+        if self.copies.is_empty() {
+            return;
+        }
+        let copied = self.copy();
+        for done in self.copies.drain(..) {
+            done(copied);
         }
     }
 

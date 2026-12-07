@@ -11,7 +11,9 @@
 //!   open ends [`HOLD`] after its last `?2026h`, or once [`HOLD_BYTES`] have
 //!   been read inside it, as if it had closed. Whether an update is held is
 //!   a fact of the terminal's ([`Terminal::holds`]): its views draw nothing
-//!   meanwhile.
+//!   meanwhile, and a copy of its screen waits for the update to be shown —
+//!   it reads the screen right after that Show; a terminal released first
+//!   copies nothing.
 //! - **The resize-end wait.** The screen takes a new size at once; the
 //!   program hears it after [`SETTLE`] with no other resize, so a drag costs
 //!   it one redraw.
@@ -95,6 +97,8 @@ pub enum Terminal {
         pty: Grid,
         /// The last attempt given.
         last: Attempt,
+        /// A copy waits for the update held open to be shown.
+        copy: bool,
     },
     /// Released: its screen and history are gone.
     Released,
@@ -121,6 +125,8 @@ pub enum Event {
     Exited,
     /// The lifecycle's command for the terminal is done.
     Release,
+    /// Copy the screen as it is shown.
+    Copy,
 }
 
 /// What the terminal asks for, in order.
@@ -136,6 +142,8 @@ pub enum Effect {
     PtySize(Grid),
     /// The screen and its history go; the terminal's feeder ends.
     Free,
+    /// Read the screen for every copy asked so far: it is shown whole now.
+    Copy,
 }
 
 impl Terminal {
@@ -147,11 +155,12 @@ impl Terminal {
             settle: None,
             pty,
             last: Attempt::default(),
+            copy: false,
         }
     }
 
     /// Whether the program holds an update open: meanwhile nothing of the
-    /// screen is shown.
+    /// screen is shown or read.
     pub fn holds(&self) -> bool {
         matches!(self, Terminal::Running { hold: Some(_), .. })
     }
@@ -172,17 +181,54 @@ pub fn setup(grid: Grid, history: usize, theme: &TerminalTheme) -> Setup {
 }
 
 /// What `event` does to a terminal, and the effects it asks for, in order.
-/// Every effect comes from here; [`work`] owes only timers.
+/// Every effect comes from here; [`work`] owes only timers. A copy owed
+/// comes right after the Show that ends the update it waited for.
 pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
+    let Next {
+        state: moved,
+        effects,
+    } = decide(state, event);
+    match moved.unwrap_or(*state) {
+        Terminal::Running {
+            exited,
+            hold,
+            settle,
+            pty,
+            last,
+            copy: true,
+        } if effects.contains(&Effect::Show) => {
+            let copied = Terminal::Running {
+                exited,
+                hold,
+                settle,
+                pty,
+                last,
+                copy: false,
+            };
+            effects
+                .into_iter()
+                .fold(to(copied), Next::run)
+                .run(Effect::Copy)
+        }
+        _ => Next {
+            state: moved,
+            effects,
+        },
+    }
+}
+
+/// What `event` does to a terminal, a copy owed aside.
+fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
     let Terminal::Running {
         exited,
         hold,
         settle,
         pty,
         last,
+        copy,
     } = *state
     else {
-        // Released: nothing is held, waited for or shown any more.
+        // Released: nothing is held, waited for, shown or copied any more.
         return stay();
     };
     let next = last.next();
@@ -192,6 +238,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         settle,
         pty,
         last,
+        copy,
     };
     match event {
         Event::Fed {
@@ -300,9 +347,20 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             settle: None,
             pty,
             last,
+            copy,
         }),
         // The only way out: an exit frees nothing.
         Event::Release => to(Terminal::Released).run(Effect::Free),
+        // Never half an update: the copy waits for it to be shown.
+        Event::Copy if hold.is_some() => to(Terminal::Running {
+            exited,
+            hold,
+            settle,
+            pty,
+            last,
+            copy: true,
+        }),
+        Event::Copy => stay().run(Effect::Copy),
     }
 }
 
