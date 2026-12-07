@@ -1,9 +1,11 @@
 //! One terminal's feeder: the thread that owns its screen and runs its
-//! machine. It waits on its inbox until the machine's next timer; each
-//! message, and each timer that came due while nothing waited, is handled
-//! inside a guard, so a panic takes down this screen alone. It hands the
-//! emulator's facts to the machine as read and carries out what the machine
-//! asks, in order; it decides nothing.
+//! machine. Before each message of its inbox it steps every timer of the
+//! machine's that has come due, so a backlog of output holds no timer back;
+//! with nothing waiting, it waits for the next message or the next timer.
+//! Each message and each timer is handled inside a guard, so a panic takes
+//! down this screen alone. It hands the emulator's facts to the machine as
+//! read and carries out what the machine asks, in order; it decides
+//! nothing.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -79,29 +81,28 @@ impl Feeder {
         }
     }
 
-    /// Until the machine frees the screen or the app stops it: each message
-    /// handled as it comes, and the machine's timers stepped, soonest first,
-    /// when one comes due while nothing waits.
+    /// Until the machine frees the screen or the app stops it: the timers
+    /// due by now stepped, soonest first, then the next message handled —
+    /// waiting for it, or for the next timer, when none waits.
     pub fn run(mut self, inbound: Receiver<Inbound>) {
         loop {
+            if self.timers_due() == Flow::End {
+                return;
+            }
             let message = match self.timers.next() {
                 Some(at) => {
                     match inbound.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                        Ok(message) => Some(message),
-                        Err(RecvTimeoutError::Timeout) => None,
+                        Ok(message) => message,
+                        Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
                 None => match inbound.recv() {
-                    Ok(message) => Some(message),
+                    Ok(message) => message,
                     Err(_) => return,
                 },
             };
-            let flow = match message {
-                Some(message) => self.guarded(|feeder| feeder.handle(message)),
-                None => self.timers_due(),
-            };
-            if flow == Flow::End {
+            if self.guarded(|feeder| feeder.handle(message)) == Flow::End {
                 return;
             }
         }

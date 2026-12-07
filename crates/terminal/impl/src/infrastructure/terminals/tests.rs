@@ -97,15 +97,12 @@ impl Ears {
     }
 }
 
-/// Terminals whose outlet `fails` may make panic, and what they hand out.
-fn terminals_failing(
-    fails: impl Fn(SessionId, &Out) -> bool + Send + Sync + 'static,
-) -> (Terminals, Ears) {
+/// Terminals whose outlet first runs `first` on each thing handed out — to
+/// make it fail, or slow — and what they hand out.
+fn terminals_with(first: impl Fn(SessionId, &Out) + Send + Sync + 'static) -> (Terminals, Ears) {
     let (tell, heard) = mpsc::channel();
     let terminals = Terminals::new(theme(), 1000, move |session, out| {
-        if fails(session, &out) {
-            panic!("the outlet fails");
-        }
+        first(session, &out);
         let _ = tell.send(Heard {
             session,
             out,
@@ -123,7 +120,20 @@ fn terminals_failing(
 }
 
 fn terminals() -> (Terminals, Ears) {
-    terminals_failing(|_, _| false)
+    terminals_with(|_, _| ())
+}
+
+/// How long the outlet takes over each of a slow terminal's Frames: a
+/// feeder that lags behind its program, made exact.
+const SLOW: Duration = Duration::from_millis(10);
+
+/// Terminals whose outlet takes [`SLOW`] over each of A's Frames.
+fn terminals_with_a_slow() -> (Terminals, Ears) {
+    terminals_with(|session, out| {
+        if session == A && matches!(out, Out::Frame(_)) {
+            thread::sleep(SLOW);
+        }
+    })
 }
 
 /// The text a Frame shows, its rows' trailing blanks dropped.
@@ -232,10 +242,42 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
 }
 
 #[test]
+fn a_backlog_of_output_holds_no_timer_back() {
+    let (terminals, mut ears) = terminals_with_a_slow();
+    terminals.open(A, GRID).expect("A opens");
+    let grid = Grid { cols: 30, rows: 6 };
+    let resized = Instant::now();
+    terminals.resize(A, grid);
+    // Output that takes the feeder four waits to read.
+    let pieces = 4 * SETTLE.as_millis() / SLOW.as_millis();
+    for _ in 0..pieces {
+        terminals.output(A, bytes("x"));
+    }
+    let mut frames = 0;
+    let heard = loop {
+        let heard = ears.expect(A);
+        match heard.out {
+            Out::Frame(_) => frames += 1,
+            _ => break heard,
+        }
+    };
+    assert_eq!(heard.out, Out::PtySize(grid));
+    assert!(frames < pieces, "amid the backlog, after {frames} Frames");
+    assert!(heard.at >= resized + SETTLE, "after the wait");
+    assert!(
+        heard.at < resized + SETTLE + QUIET / 2,
+        "within about one piece of the wait: {:?}",
+        heard.at - resized
+    );
+}
+
+#[test]
 fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     let first = AtomicBool::new(true);
-    let (terminals, mut ears) = terminals_failing(move |session, out| {
-        session == A && matches!(out, Out::Frame(_)) && first.swap(false, Ordering::SeqCst)
+    let (terminals, mut ears) = terminals_with(move |session, out| {
+        if session == A && matches!(out, Out::Frame(_)) && first.swap(false, Ordering::SeqCst) {
+            panic!("the outlet fails");
+        }
     });
     terminals.open(A, GRID).expect("A opens");
     terminals.open(B, GRID).expect("B opens");
