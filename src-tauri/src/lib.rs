@@ -512,6 +512,51 @@ mod tests {
             .expect("the app builds on the test runtime");
     }
 
+    /// The host harness is the app as `compose` builds it, and must never
+    /// write this machine's pasteboard: the terminals' Clipboard port writes
+    /// through the clipboard plugin whenever the app has it, so the plugin
+    /// is registered in `run` alone — neither in `compose` nor by the
+    /// harness.
+    #[test]
+    fn the_harness_s_app_has_no_clipboard_plugin() {
+        let src = strip_test_mods(include_str!("lib.rs"));
+        let start = src.find("fn compose<").expect("compose");
+        let open = start + src[start..].find('{').expect("compose's body");
+        let mut depth = 0usize;
+        let mut end = open;
+        for (at, byte) in src.bytes().enumerate().skip(open) {
+            match byte {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => continue,
+            }
+            if depth == 0 {
+                end = at;
+                break;
+            }
+        }
+        let compose = &src[open..=end];
+        assert!(
+            compose.contains(".setup(") && compose.contains("PluginClipboard"),
+            "the scan of compose broke: {} bytes",
+            compose.len()
+        );
+        let run = &src[src.find("pub fn run()").expect("run")..];
+        assert!(
+            run.contains("tauri_plugin_clipboard_manager::init()"),
+            "run registers it"
+        );
+        for (name, body) in [
+            ("compose", compose),
+            ("harness.rs", include_str!("harness.rs")),
+        ] {
+            assert!(
+                !body.contains("tauri_plugin_clipboard_manager"),
+                "{name} names the clipboard plugin: the host harness would write this machine's pasteboard"
+            );
+        }
+    }
+
     /// The names a command is invoked by in `src`: the string literal a call
     /// to `invoke` (or a wrapper named `invoke…`) opens with, type arguments
     /// skipped however nested.
