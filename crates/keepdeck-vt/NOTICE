@@ -166,3 +166,29 @@ reports, and the encoders of what the user does:
   the crate reads them, and the crate reads the flags themselves.
   `Cell::hyperlink` is back, for the pane's link handling; until that reads
   it, the diff-run compares it with xterm's link.
+
+Then the history became a line store, in place of the ring's scrollback:
+
+- `src/lines/` keeps the main buffer's history as logical lines: a line that
+  leaves the screen whole is encoded once (UTF-8 text, style runs over a
+  palette its block shares, where its wide clusters fell, a header with its
+  width, the rows it arrived in and a hash) into blocks of 256 lines or
+  64 KiB of text, and laid out again at any width. The limit counts the
+  rows a line took at its arrival width and evicts whole lines; a line
+  still on the screen waits in the ring, a piece of 256 rows at a time when
+  it is longer. xterm keeps rows, evicts them one at a time and reflows its
+  whole history on a resize; here a resize lays the stored lines out anew
+  and pulls back only the lines the screen needs, keeping their numbers.
+- `LineNo` names a logical line, and the rows are `RowId`s (a line and a
+  row of it): the view yields `ShownRow`s, `RenderView::index_of` finds a
+  row by its id, `row()` gives a borrowed or laid-out row, and `first` is
+  the first held line. `Changes.lines` are logical lines, and a row whose
+  wrapped flag flips marks the lines whose numbers moved. `Fact::Prompt`
+  carries the cursor's line and its cell in that line.
+- ED3 and RIS no longer drop the history at once: they set it aside, and
+  `VtEmulator::close_frame` matches the lines printed since to it by their
+  hashes, so a program that clears and prints itself again keeps its line
+  numbers (older reprinted lines a cut history no longer held are skipped);
+  what was not printed again goes. `VtEmulator::set_history_limit` changes
+  the limit at once, and `VtEmulator::scan` reads the history's lines as
+  text, for search and selection.

@@ -14,8 +14,12 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   sequence that closes a synchronized update, DEC 2026, and is called again
   with the rest; `end_synchronized_update` closes one the program left
   open), `resize` the screen, `view`
-  the rows (scrollback first, then the screen) with the first one's line
-  number, the cursor and the colours; `modes` to encode input and draw by
+  the rows (scrollback first, then the screen), each with its `RowId`, the
+  cursor and the colours; `set_history_limit` to change how many rows the
+  history keeps, at once; `close_frame` when a frame of output ends (the
+  lines a program printed again after ED3 or RIS take back their numbers);
+  `scan` the history's lines as text, from a line toward older or newer
+  ones; `modes` to encode input and draw by
   (mouse protocol, bracketed paste, application cursor keys, focus reporting,
   synchronized output, the alternate screen); `set_focused` when the
   terminal gains or loses the focus; `take_responses` to write back to the
@@ -39,9 +43,14 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   protocol and encoding), a wheel turn (`Wheel`: a report, the arrow keys on
   a screen with no scrollback, or a scroll of the view) and an Option+click
   (the arrow keys that walk the shell's cursor to the cell).
-- `LineNo` — a line of output's number, the one type every layer above keys a
-  line by. The view numbers its rows: whoever reads it never counts evicted
-  lines itself.
+- `LineNo` — a logical line's number (the rows a line took when it wrapped
+  are one line), the one type every layer above keys a line by; numbers
+  rise and are never used again. `RowId` is a shown row: its line and its
+  place in it. The view numbers its rows (`ShownRow`: the id, the row's first
+  cell in its line, the row): whoever reads it never counts evicted lines
+  itself. `LineText` is a line's text with its cells (a selection's and a
+  search's points are a line and a cell of it), `Toward` the way `scan`
+  goes.
 
 ## How it reads the bytes
 
@@ -49,10 +58,21 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   never U+FFFD), its VT500 transition table over code points, CSI and ESC
   dispatched by their exact prefix, intermediates and final byte, and OSC
   payloads collected up to xterm's limit.
-- The screen is xterm's `Buffer`: a ring of lines with the scrollback, the
-  cursor with its pending wrap, the scroll region, tab stops, the saved
-  cursor, the wrapped flags, and the main and alternate buffers. A resize
-  rewraps the main buffer's wrapped lines as xterm's reflow does.
+- The screen is xterm's `Buffer`: a ring of rows, the cursor with its
+  pending wrap, the scroll region, tab stops, the saved cursor, the wrapped
+  flags, and the main and alternate buffers. A resize rewraps the main
+  buffer's wrapped lines as xterm's reflow does.
+- The main buffer's history is a line store: a line that leaves the screen
+  whole is kept once, as its UTF-8 text, its style runs over a palette its
+  block shares, and where its wide clusters fell, and laid out again at any
+  width. Blocks hold 256 lines or 64 KiB of text. The limit counts the rows
+  a line took at the width it arrived at and evicts whole lines; the rows
+  of a line still on the screen wait in the ring, and one longer than 256
+  rows is kept a piece at a time. A shrink sends rows into the history and
+  a grow pulls the newest lines back, with their numbers. ED3 and RIS set
+  the history aside: when the frame closes, the lines printed again match
+  it by their hashes and keep their numbers (a changed line keeps its
+  number too); the rest of it goes.
 - Text is printed by grapheme cluster as Ink counts it: UAX #29 says where a
   cluster ends (`unicode-segmentation`), string-width's rules say how many
   columns it takes (`unicode-width` for East Asian Width, and the emoji,
@@ -212,9 +232,13 @@ output: plain lines into a full history, coloured compiler output, an Ink
 app's synchronized redraws, wide text and clusters, and the reflow of a
 long history (`reflow_10k`: two reflows, 10 000 lines narrowed from 120
 columns to 80 and widened back). CI runs it on every push; a slowdown
-shows in the log. The last run: plain lines 293 MiB/s, compiler output 140
-MiB/s, Ink redraws 68.5 MiB/s, wide text and clusters 32.6 MiB/s, 10 000
-lines narrowed and widened back 10 ms.
+shows in the log. The last run: plain lines 135 MiB/s, compiler output 70.5
+MiB/s, Ink redraws 75.6 MiB/s, wide text and clusters 27.6 MiB/s, 10 000
+lines narrowed and widened back 0.42 ms. Each line that leaves the screen
+is encoded into the line store once: that is what plain lines and compiler
+output pay against the ring of rows the history was before (292 and 140
+MiB/s on the same machine), and why a reflow no longer touches the history
+(9.7 ms before).
 
 ## What it does not know
 
