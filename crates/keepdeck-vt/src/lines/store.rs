@@ -111,7 +111,9 @@ impl LineStore {
         self.rows
     }
 
-    /// The held lines' rows at the widths they arrived at.
+    /// The held lines' rows at the widths they arrived at, as the
+    /// invariants and the reference read them.
+    #[cfg(test)]
     pub(crate) fn arrival(&self) -> u64 {
         self.arrival
     }
@@ -414,7 +416,12 @@ impl LineStore {
     /// The newest closed block that is not packed, not out to be packed and
     /// not shown, handed out to be packed. It is out until its result is
     /// installed: one that never is leaves the block unpacked for good.
+    /// Nothing is handed out while lines are pending: the frame's close
+    /// drops the set-aside blocks or the reprint's, so packing waits for it.
     pub(crate) fn take_pack_job(&mut self) -> Option<PackJob> {
+        if self.pending.is_some() {
+            return None;
+        }
         let window = self.window;
         let block = self.blocks.iter_mut().rev().find(|block| {
             matches!(block.body, Body::Closed(_)) && !block.out && !shown(block, window)

@@ -794,6 +794,21 @@ fn pack_then_unpack_gives_the_body_back() {
 }
 
 #[test]
+fn nothing_is_handed_out_to_pack_while_lines_are_pending() {
+    let lines = BLOCK_LINES as u64;
+    let mut store = styled_store(2 * lines + 10);
+    store.set_aside(2 * lines + 10);
+    // The reprint closes blocks of its own; the frame's close drops one
+    // side, so packing waits for it.
+    for number in 0..2 * lines + 10 {
+        store.push(&styled_line(number), number + 2 * lines + 10, None);
+    }
+    assert!(store.take_pack_job().is_none(), "pending");
+    let _ = store.close_frame(3);
+    assert!(store.take_pack_job().is_some(), "the frame closed");
+}
+
+#[test]
 fn a_scan_toward_older_from_the_last_number_reads_every_line() {
     // `u64::MAX` is any number past the newest: a backward search from the
     // end.
