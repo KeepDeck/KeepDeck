@@ -4,10 +4,11 @@
 
 use super::{capture, create, Kind, State};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AttemptId, OpId, PaneId, SessionId, TeamId, WorkspaceId};
+use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{Consent, Folder, Intent, Place, Refusal};
 use crate::domain::places;
 use crate::domain::world::TeamAt;
+use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

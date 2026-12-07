@@ -18,10 +18,11 @@ use crate::session::{deliver, resolve_command, DeliveryEnd, SessionEvent, SpawnS
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, PermitId, SessionId};
+use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, PermitId};
 use keepdeck_lifecycle::domain::machine::{Event as LifecycleEvent, LaunchOwner};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequester;
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty::sessions::{
     self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets, Secret, Sessions, CALLER_WAIT,
 };

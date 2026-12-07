@@ -2977,6 +2977,7 @@ dependencies = [
  "keepdeck-git",
  "keepdeck-index",
  "keepdeck-lifecycle",
+ "keepdeck-lifecycle-api",
  "keepdeck-pty",
  "keepdeck-roles",
  "keepdeck-tasks",
@@ -3065,12 +3066,22 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
+ "keepdeck-lifecycle-api",
  "keepdeck-purity",
  "log",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-lifecycle-api"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-purity",
+ "serde",
  "ts-rs",
 ]
 

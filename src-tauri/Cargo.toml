@@ -46,6 +46,7 @@ keepdeck-pty = { path = "../crates/keepdeck-pty" }
 keepdeck-git = { path = "../crates/keepdeck-git" }
 keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }
 keepdeck-lifecycle = { path = "../crates/lifecycle/impl" }
+keepdeck-lifecycle-api = { path = "../crates/lifecycle/api" }
 keepdeck-index = { path = "../crates/keepdeck-index" }
 keepdeck-tasks = { path = "../crates/tasks/impl" }
 keepdeck-roles = { path = "../crates/roles/impl" }

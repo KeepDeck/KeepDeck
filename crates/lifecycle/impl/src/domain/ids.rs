@@ -98,12 +98,6 @@ pub struct AttemptId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AskId(pub u64);
 
-/// A session of the sessions machine — opaque here. Never reused within a
-/// launch, and meaningless in the next one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "lifecycle/", type = "number")]
-pub struct SessionId(pub u64);
-
 /// A counter that only grows: what mints pane, operation, permit and attempt
 /// numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

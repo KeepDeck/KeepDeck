@@ -12,10 +12,11 @@ use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::session::{SpawnSecrets, SpawnSpec};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, SessionId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::{Event, LaunchOwner, LeaseAsk, Load};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle_api::SessionId;
 use std::sync::Arc;
 use std::time::Duration;
 

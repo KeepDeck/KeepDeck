@@ -18,11 +18,12 @@ mod teardown;
 
 use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, Why};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, SessionId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Step, Ticket};
 use crate::domain::model::{Answer, Intent, Refusal};
 use crate::domain::world::{DeckFacts, World};
 use keepdeck_fsm::{stay, to, Next, Owed, Work as Owe};
+use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

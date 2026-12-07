@@ -10,7 +10,8 @@
 //! the terminal that is that pane's now ([`Table::locate`]); a terminal that
 //! is no pane's places nobody.
 
-use keepdeck_lifecycle::domain::ids::{PaneId, SessionId};
+use keepdeck_lifecycle::domain::ids::PaneId;
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty::sessions::{CallerPlace, Standing};
 use keepdeck_pty::PtySession;
 use std::collections::HashMap;

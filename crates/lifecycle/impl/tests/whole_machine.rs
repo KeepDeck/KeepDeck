@@ -15,13 +15,14 @@
 use keepdeck_fsm::Work as Owe;
 use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Revision, Why};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, SessionId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::journal::{Discard, Step};
 use keepdeck_lifecycle::domain::machine::queries::close_workspace_offer;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::{update, work, Effect, Event, Kind, LaunchOwner, LeaseAsk, Load, State, TearPhase, Timer, Warning};
 use keepdeck_lifecycle::domain::model::{Answer, Consent, Continuation, Draft, Intent, Landing, Place, Refusal, SessionKey, Site};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle_api::SessionId;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 

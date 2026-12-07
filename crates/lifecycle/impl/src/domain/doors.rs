@@ -5,9 +5,10 @@
 //! feature.
 
 use super::dir::Dir;
-use super::ids::{AttemptId, SessionId};
+use super::ids::AttemptId;
 use super::journal::Ticket;
 use super::machine::Clean;
+use keepdeck_lifecycle_api::SessionId;
 
 pub trait Doors: Send + Sync + 'static {
     /// Whether anything is on disk at a candidate place: the folder, or a

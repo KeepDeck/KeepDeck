@@ -10,9 +10,10 @@
 use super::snapshot::{self, PanePhase, TeamPhase};
 use super::{capture, create, Effect, Event, Fx, State, Timer, PERMIT_LIFE};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, OpId, PaneId, PermitId, SessionId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Refusal};
 use keepdeck_fsm::Owed;
+use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
