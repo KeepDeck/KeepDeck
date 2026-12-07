@@ -16,12 +16,13 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::NSObject;
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
-use objc2_core_foundation::{kCFRunLoopCommonModes, CFRetained, CFRunLoop, CFTimeInterval};
+use objc2_core_foundation::{kCFRunLoopCommonModes, CFRetained, CFRunLoop};
 use objc2_foundation::{NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
 use objc2_quartz_core::CADisplayLink;
 
 use super::AttachError;
 use crate::domain::display::FrameTick;
+use crate::infrastructure::macos::uptime;
 use crate::infrastructure::render_loop::Input;
 
 /// What a display link shares with the render thread: where ticks go,
@@ -72,13 +73,6 @@ impl TickQueue {
         self.queued.store(false, Ordering::SeqCst);
         self.latest()
     }
-}
-
-/// A time of the link's clock (seconds since the machine started, as
-/// `NSEvent`'s timestamps), as a duration; none before it, which it never
-/// gives, is its start.
-fn uptime(seconds: CFTimeInterval) -> Duration {
-    Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO)
 }
 
 /// The display link, owned by the main thread; dropping it stops it.

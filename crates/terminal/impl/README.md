@@ -5,8 +5,9 @@ the keys, the page's layout of the views and each terminal's own machine,
 as a pure domain — and its infrastructure: the feeder that reads each
 terminal's output into its screen on a thread of its own and answers its
 program through the ordered write, the packer of the histories, the GPU
-painter and, on macOS, the display below the page. The crate's docs
-(`src/lib.rs`) describe each part.
+painter and, on macOS, the display below the page and the window's scroll
+events, read for the scroll gesture and let go on unchanged. The crate's
+docs (`src/lib.rs`) describe each part.
 
 ## A terminal and its program
 
