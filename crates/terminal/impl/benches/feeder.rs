@@ -13,6 +13,8 @@
 //!    Frame), for the share of the rest — the Frame, its hand-over and the
 //!    packing.
 //!
+//! Each terminal writes to a PTY that drops everything.
+//!
 //! The CPU is the whole process's (`getrusage`): the feeder, the history's
 //! packer, and this thread, which only hands the pieces over and waits.
 //! Run once by hand, `cargo bench -p keepdeck-terminal --bench feeder`; no
@@ -35,7 +37,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::terminal::{setup, Grid};
+    use keepdeck_terminal::domain::terminal::{setup, Grid, PtyWriter};
     use keepdeck_terminal::domain::theme::{Rgba, TerminalTheme};
     use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
     use keepdeck_vt::VtEmulator;
@@ -197,6 +199,15 @@ mod measure {
         }
     }
 
+    /// The PTY each terminal writes to: it drops everything.
+    struct Discard;
+
+    impl PtyWriter for Discard {
+        fn write(&self, _: Vec<u8>) {}
+
+        fn resize(&self, _: Grid) {}
+    }
+
     /// The terminals, and a word for every Frame they hand out.
     fn terminals() -> (Terminals, Receiver<()>) {
         let (tell, frames) = mpsc::channel();
@@ -217,7 +228,9 @@ mod measure {
         session: SessionId,
         hand: impl FnOnce(&dyn Fn(Vec<u8>)) -> usize,
     ) -> (Duration, Duration, usize) {
-        terminals.open(session, GRID).expect("a feeder");
+        terminals
+            .open(session, GRID, Box::new(Discard))
+            .expect("a feeder");
         let (start, used) = (Instant::now(), cpu());
         let pieces = hand(&|piece| terminals.output(session, piece));
         for _ in 0..pieces {

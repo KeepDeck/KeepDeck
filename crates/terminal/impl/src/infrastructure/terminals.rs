@@ -2,14 +2,19 @@
 //! id. Each entry is a feeder — a thread that owns the terminal's screen
 //! (keepdeck-vt) and runs its machine ([`crate::domain::terminal`])
 //! directly, fed through one ordered inbox: the program's output, its exit,
-//! the terminal's size and its release, in the order they came. Every piece
-//! of output is read and decided as it comes, with no wait for more, and
-//! each Frame is built on that thread. A panic on a feeder's thread takes
-//! down that terminal's screen alone ([`Out::Fell`]).
+//! the terminal's size, the input for its program and its release, in the
+//! order they came. Every piece of output is read and decided as it comes,
+//! with no wait for more, and each Frame is built on that thread. The
+//! screen answers its program's queries whether or not any view shows it:
+//! the answers and the input go to the terminal's [`PtyWriter`] in the
+//! order they arose, and the size its program is to hear goes there too.
+//! A panic on a feeder's thread takes down that terminal's screen alone
+//! ([`Out::Fell`]).
 //!
 //! It decides nothing: what a piece of output, a size or a release means is
-//! the machine's; the history limit is the setting's; who hears a Frame, a
-//! size or a fall is whoever gave the outlet.
+//! the machine's; what input sends is the keys'; the history limit is the
+//! setting's; who hears a Frame, a fact or a fall is whoever gave the
+//! outlet, and how bytes reach the PTY is whoever gave the writer.
 
 mod feeder;
 mod ordered_write;
@@ -29,7 +34,8 @@ use self::feeder::{Feeder, Inbound};
 use super::packer::Packer;
 use super::render_loop::lock;
 use crate::domain::frame::Frame;
-use crate::domain::terminal::{self, Event, Grid};
+use crate::domain::keys::Input;
+use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
 
 /// What a terminal hands out, on its feeder's thread.
@@ -37,10 +43,12 @@ use crate::domain::theme::TerminalTheme;
 pub enum Out {
     /// The Frame its live screen shows now.
     Frame(Arc<Frame>),
-    /// The size its PTY is to have.
-    PtySize(Grid),
-    /// A panic took its screen down: no Frame comes any more, and the last
-    /// one stays shown. Its program's output is read and dropped, a size
+    /// What its program reported about itself — its title, its directory,
+    /// a prompt's mark, the clipboard — as read, in order.
+    Fact(keepdeck_vt::Fact),
+    /// A panic took its screen down: no Frame and no fact comes any more,
+    /// and the last Frame stays shown. Its program's output is read and
+    /// dropped, its queries go unanswered and its input unwritten, a size
     /// still reaches its PTY, and a release still frees it.
     Fell,
 }
@@ -63,8 +71,15 @@ type Outs = Arc<dyn Fn(SessionId, Out) + Send + Sync>;
 /// so the outlet is called no more once it returns.
 pub struct Terminals {
     table: Mutex<Table>,
-    packer: Arc<Packer>,
+    common: Common,
+}
+
+/// What every feeder is given alike: the theme its screen is shown in, the
+/// histories' packer, the outlet, and the flag the app's closing sets.
+#[derive(Clone)]
+struct Common {
     theme: TerminalTheme,
+    packer: Arc<Packer>,
     out: Outs,
     /// Set once the app closes; each feeder reads it before each message.
     closing: Arc<AtomicBool>,
@@ -102,31 +117,30 @@ impl Terminals {
                 released: Vec::new(),
                 history,
             }),
-            packer: Arc::new(Packer::start()?),
-            theme,
-            out: Arc::new(out),
-            closing: Arc::new(AtomicBool::new(false)),
+            common: Common {
+                theme,
+                packer: Arc::new(Packer::start()?),
+                out: Arc::new(out),
+                closing: Arc::new(AtomicBool::new(false)),
+            },
         })
     }
 
-    /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY at
-    /// that size, and its feeder started — the screen is built there.
-    pub fn open(&self, session: SessionId, grid: Grid) -> Result<(), OpenError> {
+    /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`
+    /// at that size, and its feeder started — the screen is built there.
+    pub fn open(
+        &self,
+        session: SessionId,
+        grid: Grid,
+        pty: Box<dyn PtyWriter>,
+    ) -> Result<(), OpenError> {
         let mut table = lock(&self.table);
         if table.feeders.contains_key(&session) {
             return Err(OpenError::Open);
         }
         let (inbox, inbound) = mpsc::channel();
-        let setup = terminal::setup(grid, table.history, &self.theme);
-        let feeder = Feeder::new(
-            session,
-            grid,
-            self.theme.clone(),
-            Arc::clone(&self.packer),
-            inbox.clone(),
-            Arc::clone(&self.out),
-            Arc::clone(&self.closing),
-        );
+        let setup = terminal::setup(grid, table.history, &self.common.theme);
+        let feeder = Feeder::new(session, grid, pty, inbox.clone(), self.common.clone());
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-feeder".into())
             .spawn(move || feeder.run(setup, inbound))
@@ -138,6 +152,12 @@ impl Terminals {
     /// The program's bytes, read in order on `session`'s feeder.
     pub fn output(&self, session: SessionId, bytes: Vec<u8>) {
         self.send(session, Inbound::Output(bytes));
+    }
+
+    /// `input` for `session`'s program, written by its screen's modes in
+    /// the order it comes, after the answers to what was read before it.
+    pub fn input(&self, session: SessionId, input: Input) {
+        self.send(session, Inbound::Input(input));
     }
 
     /// `session`'s terminal takes `grid`.
@@ -183,7 +203,7 @@ impl Terminals {
 
 impl Drop for Terminals {
     fn drop(&mut self) {
-        self.closing.store(true, Ordering::Relaxed);
+        self.common.closing.store(true, Ordering::Relaxed);
         let (feeders, released) = {
             let mut table = lock(&self.table);
             let feeders = std::mem::take(&mut table.feeders);

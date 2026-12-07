@@ -1,19 +1,21 @@
-//! The terminals on real threads, in real time: what each hands out, and
-//! when. Each test waits for what it expects and listens a little past the
-//! machine's timers for what must not come.
+//! The terminals on real threads, in real time: what each hands out and
+//! writes to its PTY, and when. Each test waits for what it expects and
+//! listens a little past the machine's timers for what must not come.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_vt::Fact;
 
 use super::{OpenError, Out, Terminals};
 use crate::domain::frame::{CellText, Frame};
-use crate::domain::terminal::{Grid, HOLD, SETTLE};
+use crate::domain::keys::Input;
+use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 pub(super) const A: SessionId = SessionId(1);
@@ -46,20 +48,71 @@ pub(super) fn theme() -> TerminalTheme {
     }
 }
 
-/// What the outlet heard: from whom, what, and when.
+/// The answer to a primary device attributes query (`ESC [ c`).
+const DA1: &[u8] = b"\x1b[?1;2c";
+
+/// What a terminal said: through the outlet, or to its PTY.
+#[derive(Debug, PartialEq)]
+enum Said {
+    Out(Out),
+    /// Bytes written to its program.
+    Wrote(Vec<u8>),
+    /// The size its program is to hear.
+    Sized(Grid),
+}
+
+/// What was heard: from whom, what, and when.
 struct Heard {
     session: SessionId,
-    out: Out,
+    said: Said,
     at: Instant,
 }
 
-/// Everything the terminals hand out, kept by session until a test asks.
+/// A terminal's PTY, heard with what the terminals hand out, in the order
+/// the feeder says it.
+struct Pty {
+    session: SessionId,
+    tell: Sender<Heard>,
+}
+
+impl Pty {
+    fn say(&self, said: Said) {
+        let _ = self.tell.send(Heard {
+            session: self.session,
+            said,
+            at: Instant::now(),
+        });
+    }
+}
+
+impl PtyWriter for Pty {
+    fn write(&self, bytes: Vec<u8>) {
+        self.say(Said::Wrote(bytes));
+    }
+
+    fn resize(&self, grid: Grid) {
+        self.say(Said::Sized(grid));
+    }
+}
+
+/// Everything the terminals hand out and write, kept by session until a
+/// test asks.
 struct Ears {
     heard: Receiver<Heard>,
     kept: Vec<Heard>,
+    /// What each PTY made here tells.
+    tell: Sender<Heard>,
 }
 
 impl Ears {
+    /// `session`'s PTY, heard here.
+    fn pty(&self, session: SessionId) -> Box<dyn PtyWriter> {
+        Box::new(Pty {
+            session,
+            tell: self.tell.clone(),
+        })
+    }
+
     /// The next thing `session` hands out within `within`.
     fn next(&mut self, session: SessionId, within: Duration) -> Option<Heard> {
         if let Some(at) = self.kept.iter().position(|heard| heard.session == session) {
@@ -84,8 +137,8 @@ impl Ears {
     /// The next Frame `session` hands out, which must come next, and when.
     fn frame(&mut self, session: SessionId) -> (Arc<Frame>, Instant) {
         let heard = self.expect(session);
-        match heard.out {
-            Out::Frame(frame) => (frame, heard.at),
+        match heard.said {
+            Said::Out(Out::Frame(frame)) => (frame, heard.at),
             other => panic!("a Frame, not {other:?}"),
         }
     }
@@ -93,7 +146,7 @@ impl Ears {
     /// Nothing more from `session` for a while.
     fn silent(&mut self, session: SessionId) {
         if let Some(heard) = self.next(session, QUIET) {
-            panic!("nothing more, but {:?}", heard.out);
+            panic!("nothing more, but {:?}", heard.said);
         }
     }
 }
@@ -102,11 +155,12 @@ impl Ears {
 /// make it fail, or slow — and what they hand out.
 fn terminals_with(first: impl Fn(SessionId, &Out) + Send + Sync + 'static) -> (Terminals, Ears) {
     let (tell, heard) = mpsc::channel();
+    let outlet = tell.clone();
     let terminals = Terminals::new(theme(), 1000, move |session, out| {
         first(session, &out);
-        let _ = tell.send(Heard {
+        let _ = outlet.send(Heard {
             session,
-            out,
+            said: Said::Out(out),
             at: Instant::now(),
         });
     })
@@ -116,6 +170,7 @@ fn terminals_with(first: impl Fn(SessionId, &Out) + Send + Sync + 'static) -> (T
         Ears {
             heard,
             kept: Vec::new(),
+            tell,
         },
     )
 }
@@ -141,7 +196,7 @@ fn terminals_with_a_slow() -> (Terminals, Ears) {
 /// table — come down to `count` within [`WAIT`].
 fn running_comes_to(terminals: &Terminals, count: usize) -> bool {
     let end = Instant::now() + WAIT;
-    while Arc::strong_count(&terminals.out) - 1 != count {
+    while Arc::strong_count(&terminals.common.out) - 1 != count {
         if Instant::now() > end {
             return false;
         }
@@ -175,6 +230,17 @@ fn bytes(text: &str) -> Vec<u8> {
     text.as_bytes().to_vec()
 }
 
+fn paste(text: &str, submit: bool) -> Input {
+    Input::Paste {
+        text: text.to_string(),
+        submit,
+    }
+}
+
+fn wrote(bytes: &[u8]) -> Said {
+    Said::Wrote(bytes.to_vec())
+}
+
 /// Lines `numbers`, one row each.
 pub(super) fn lines(numbers: Range<usize>) -> Vec<u8> {
     let text: String = numbers.map(|n| format!("line {n}\r\n")).collect();
@@ -184,9 +250,9 @@ pub(super) fn lines(numbers: Range<usize>) -> Vec<u8> {
 #[test]
 fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
     let (terminals, mut ears) = terminals();
-    terminals.open(A, GRID).expect("A opens");
-    terminals.open(B, GRID).expect("B opens");
-    assert_eq!(terminals.open(A, GRID), Err(OpenError::Open));
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    assert_eq!(terminals.open(A, GRID, ears.pty(A)), Err(OpenError::Open));
     terminals.output(A, bytes("one"));
     terminals.output(B, bytes("bee"));
     terminals.output(A, bytes(" two"));
@@ -200,7 +266,7 @@ fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
 #[test]
 fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
     let (terminals, mut ears) = terminals();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let sent = Instant::now();
     terminals.output(A, bytes(&format!("XY{OPEN}AB")));
     let (before, at) = ears.frame(A);
@@ -214,7 +280,7 @@ fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
 #[test]
 fn the_timeout_counts_from_the_last_opening() {
     let (terminals, mut ears) = terminals();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, bytes(&format!("{OPEN}A")));
     assert_eq!(text(&ears.frame(A).0), "", "what stood before the opening");
     thread::sleep(Duration::from_millis(100));
@@ -235,7 +301,7 @@ fn the_timeout_counts_from_the_last_opening() {
 #[test]
 fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
     let (terminals, mut ears) = terminals();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let sizes = [
         Grid { cols: 30, rows: 6 },
         Grid { cols: 25, rows: 8 },
@@ -252,7 +318,7 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
         assert!(at < last + SETTLE, "at once");
     }
     let heard = ears.expect(A);
-    assert_eq!(heard.out, Out::PtySize(sizes[2]), "only the last size");
+    assert_eq!(heard.said, Said::Sized(sizes[2]), "only the last size");
     assert!(
         heard.at >= last + SETTLE,
         "after {:?} of quiet",
@@ -264,9 +330,9 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
 #[test]
 fn the_history_limit_reaches_every_screen_open_and_opened_after() {
     let (terminals, mut ears) = terminals();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.set_history_limit(2);
-    terminals.open(B, GRID).expect("B opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
     let tall = Grid {
         cols: GRID.cols,
         rows: 3 * GRID.rows,
@@ -288,7 +354,7 @@ fn the_history_limit_reaches_every_screen_open_and_opened_after() {
 #[test]
 fn a_backlog_of_output_holds_no_timer_back() {
     let (terminals, mut ears) = terminals_with_a_slow();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let grid = Grid { cols: 30, rows: 6 };
     let resized = Instant::now();
     terminals.resize(A, grid);
@@ -300,12 +366,12 @@ fn a_backlog_of_output_holds_no_timer_back() {
     let mut frames = 0;
     let heard = loop {
         let heard = ears.expect(A);
-        match heard.out {
-            Out::Frame(_) => frames += 1,
+        match heard.said {
+            Said::Out(Out::Frame(_)) => frames += 1,
             _ => break heard,
         }
     };
-    assert_eq!(heard.out, Out::PtySize(grid));
+    assert_eq!(heard.said, Said::Sized(grid));
     assert!(frames < pieces, "amid the backlog, after {frames} Frames");
     assert!(heard.at >= resized + SETTLE, "after the wait");
     assert!(
@@ -323,18 +389,19 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
             panic!("the outlet fails");
         }
     });
-    terminals.open(A, GRID).expect("A opens");
-    terminals.open(B, GRID).expect("B opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
     terminals.output(A, bytes("alpha"));
-    assert_eq!(ears.expect(A).out, Out::Fell);
-    terminals.output(A, bytes("more"));
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Fell));
+    terminals.output(A, bytes("more\x1b[c"));
     terminals.output(B, bytes("beta"));
     assert_eq!(text(&ears.frame(B).0), "beta", "the others go on");
     // The fallen one's program still hears its size, and nothing else
-    // comes from it: no Frame, no second fall.
+    // comes from it: no Frame, no answer, no input written, no second fall.
+    terminals.input(A, paste("ls", true));
     let grid = Grid { cols: 30, rows: 6 };
     terminals.resize(A, grid);
-    assert_eq!(ears.expect(A).out, Out::PtySize(grid));
+    assert_eq!(ears.expect(A).said, Said::Sized(grid));
     assert!(running_comes_to(&terminals, 2), "both feeders run");
     // A release still frees it: its feeder ends, and B's goes on.
     terminals.release(A);
@@ -350,7 +417,7 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
 #[test]
 fn an_exited_terminal_still_shows_and_a_released_one_hands_out_nothing() {
     let (terminals, mut ears) = terminals();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, bytes("done"));
     assert_eq!(text(&ears.frame(A).0), "done");
     terminals.exited(A);
@@ -368,8 +435,8 @@ fn an_exited_terminal_still_shows_and_a_released_one_hands_out_nothing() {
 
 #[test]
 fn closing_ends_a_feeder_before_its_backlog() {
-    let (terminals, _ears) = terminals_with_a_slow();
-    terminals.open(A, GRID).expect("A opens");
+    let (terminals, ears) = terminals_with_a_slow();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     // A backlog that takes the feeder a second to read.
     for _ in 0..Duration::from_secs(1).as_millis() / SLOW.as_millis() {
         terminals.output(A, bytes("x"));
@@ -386,17 +453,89 @@ fn closing_ends_a_feeder_before_its_backlog() {
 #[test]
 fn closing_waits_for_a_feeder_released_before() {
     let (terminals, ears) = terminals_with_a_slow();
-    terminals.open(A, GRID).expect("A opens");
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     for _ in 0..Duration::from_secs(1).as_millis() / SLOW.as_millis() {
         terminals.output(A, bytes("x"));
     }
     terminals.release(A);
     drop(terminals);
-    // What came before the close; then no feeder holds the outlet.
-    while ears.heard.try_recv().is_ok() {}
+    // What came before the close; then no feeder holds the outlet or its
+    // PTY, and the test lets go of its own.
+    let Ears { heard, tell, .. } = ears;
+    drop(tell);
+    while heard.try_recv().is_ok() {}
     assert_eq!(
-        ears.heard.try_recv().err(),
+        heard.try_recv().err(),
         Some(TryRecvError::Disconnected),
         "nothing is handed out after the close"
     );
+}
+
+#[test]
+fn a_query_is_answered_right_after_its_piece_and_inside_an_update_at_once() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, bytes("ab\x1b[cd"));
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(DA1),
+        "the answer, after its piece"
+    );
+    assert_eq!(text(&ears.frame(A).0), "abd");
+    let sent = Instant::now();
+    terminals.output(A, bytes(&format!("{OPEN}\x1b[c")));
+    assert_eq!(
+        text(&ears.frame(A).0),
+        "abd",
+        "what stood before the opening"
+    );
+    let answer = ears.expect(A);
+    assert_eq!(answer.said, wrote(DA1));
+    assert!(
+        answer.at < sent + HOLD,
+        "an open update holds the Frame, not the answer"
+    );
+}
+
+#[test]
+fn answers_and_input_reach_the_pty_in_the_order_they_arose() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, bytes("\x1b[c"));
+    terminals.input(A, paste("ls", true));
+    terminals.input(A, paste("pwd", false));
+    assert_eq!(ears.expect(A).said, wrote(DA1));
+    let _ = ears.frame(A);
+    assert_eq!(ears.expect(A).said, wrote(b"ls"), "the paste");
+    assert_eq!(ears.expect(A).said, wrote(b"\r"), "Enter, on its own");
+    assert_eq!(ears.expect(A).said, wrote(b"pwd"), "the next input after");
+    ears.silent(A);
+}
+
+#[test]
+fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.input(A, paste("a\nb", false));
+    assert_eq!(ears.expect(A).said, wrote(b"a\rb"));
+    terminals.output(A, bytes("\x1b[?2004h"));
+    let _ = ears.frame(A);
+    terminals.input(A, paste("a\nb", false));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[200~a\rb\x1b[201~"));
+    ears.silent(A);
+}
+
+#[test]
+fn what_the_program_reports_is_handed_out_as_read() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, bytes("\x1b]2;make\x07x\x1b]2;test\x07"));
+    for title in ["make", "test"] {
+        assert_eq!(
+            ears.expect(A).said,
+            Said::Out(Out::Fact(Fact::Title(title.to_string())))
+        );
+    }
+    assert_eq!(text(&ears.frame(A).0), "x");
+    ears.silent(A);
 }

@@ -10,10 +10,20 @@ use std::sync::Arc;
 use keepdeck_vt::{LineNo, RowId, Toward};
 
 use super::{Feeder, Inbound};
-use crate::domain::terminal::{self, HOLD_BYTES};
+use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::infrastructure::packer::Packer;
 use crate::infrastructure::terminals::tests::{lines, theme, A, GRID, OPEN, WAIT};
-use crate::infrastructure::terminals::Out;
+use crate::infrastructure::terminals::{Common, Out};
+
+/// A PTY that takes everything and keeps nothing: these tests ask no
+/// answer.
+struct NoPty;
+
+impl PtyWriter for NoPty {
+    fn write(&self, _: Vec<u8>) {}
+
+    fn resize(&self, _: Grid) {}
+}
 
 /// A's feeder with its screen built, its inbox, and what it hands out.
 fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Out>) {
@@ -22,13 +32,16 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Out>) {
     let mut feeder = Feeder::new(
         A,
         GRID,
-        theme(),
-        Arc::new(Packer::start().expect("the packer's thread")),
+        Box::new(NoPty),
         inbox,
-        Arc::new(move |_, out| {
-            let _ = tell.send(out);
-        }),
-        Arc::new(AtomicBool::new(false)),
+        Common {
+            theme: theme(),
+            packer: Arc::new(Packer::start().expect("the packer's thread")),
+            out: Arc::new(move |_, out| {
+                let _ = tell.send(out);
+            }),
+            closing: Arc::new(AtomicBool::new(false)),
+        },
     );
     feeder.build(terminal::setup(GRID, 10_000, &theme()));
     (feeder, inbound, heard)

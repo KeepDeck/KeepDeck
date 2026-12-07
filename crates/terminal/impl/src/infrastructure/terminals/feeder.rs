@@ -4,7 +4,11 @@
 //! with nothing waiting, it waits for the next message or the next timer.
 //! Each message and each timer is handled inside a guard, so a panic takes
 //! down this screen alone. It hands the emulator's facts to the machine as
-//! read and carries out what the machine asks, in order; it decides
+//! read and carries out what the machine asks, in order. After each piece
+//! of output it writes the screen's answers to the PTY and hands out what
+//! the program reported about itself; input is written by the screen's
+//! modes as it comes, in the inbox's order, so an answer and the input
+//! around it reach the program in the order they arose. It decides
 //! nothing.
 
 use std::panic::{self, AssertUnwindSafe};
@@ -18,9 +22,10 @@ use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Packed, Setup, VtEmulator};
 
-use super::{Out, Outs};
+use super::{Common, Out, Outs};
 use crate::domain::frame::{self, Viewport};
-use crate::domain::terminal::{self, Effect, Event, Grid, Terminal};
+use crate::domain::keys::{self, Input};
+use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::infrastructure::packer::Packer;
 
@@ -31,6 +36,8 @@ pub(super) enum Inbound {
     /// An event for the machine from the world: a size, the exit, the
     /// release.
     Event(Event),
+    /// Input for the program.
+    Input(Input),
     /// A block of the history, packed.
     Packed(Packed),
     /// The history limit changed.
@@ -53,6 +60,8 @@ pub(super) struct Feeder {
     screen: Option<VtEmulator>,
     machine: Terminal,
     timers: Timers<Event>,
+    /// Its PTY: the answers and the input, in order, and its size.
+    pty: Box<dyn PtyWriter>,
     theme: TerminalTheme,
     packer: Arc<Packer>,
     /// Its own inbox, where the packer's replies come back. It keeps the
@@ -66,22 +75,27 @@ pub(super) struct Feeder {
 }
 
 impl Feeder {
-    /// A terminal of `grid`, its PTY at that size; its screen is built on
-    /// the feeder's own thread ([`Feeder::build`]).
+    /// A terminal of `grid`, its PTY `pty` at that size; its screen is
+    /// built on the feeder's own thread ([`Feeder::build`]).
     pub fn new(
         session: SessionId,
         grid: Grid,
-        theme: TerminalTheme,
-        packer: Arc<Packer>,
+        pty: Box<dyn PtyWriter>,
         inbox: Sender<Inbound>,
-        out: Outs,
-        closing: Arc<AtomicBool>,
+        common: Common,
     ) -> Feeder {
+        let Common {
+            theme,
+            packer,
+            out,
+            closing,
+        } = common;
         Feeder {
             session,
             screen: None,
             machine: Terminal::new(grid),
             timers: Timers::default(),
+            pty,
             theme,
             packer,
             inbox,
@@ -169,6 +183,15 @@ impl Feeder {
         match message {
             Inbound::Output(bytes) => self.output(&bytes),
             Inbound::Event(event) => self.step(event),
+            Inbound::Input(input) => {
+                // A fallen screen has no modes to write it by.
+                if let Some(screen) = &self.screen {
+                    for bytes in keys::writes(&input, screen.modes()) {
+                        self.pty.write(bytes);
+                    }
+                }
+                Flow::On
+            }
             Inbound::Packed(packed) => {
                 // After a fall there is no history to keep it.
                 if let Some(screen) = &mut self.screen {
@@ -187,8 +210,10 @@ impl Feeder {
     }
 
     /// The program's bytes, read piece by piece: the emulator stops right
-    /// after a sequence that opens or closes a synchronized update, and each
-    /// piece goes to the machine with its length and the emulator's two
+    /// after a sequence that opens or closes a synchronized update. After
+    /// each piece its answers go to the PTY at once — an open update holds
+    /// only the Frames — and what the program reported is handed out; then
+    /// the piece goes to the machine with its length and the emulator's two
     /// facts as they are. A fallen screen drops the bytes, so the program
     /// never waits on it.
     fn output(&mut self, bytes: &[u8]) -> Flow {
@@ -200,6 +225,13 @@ impl Feeder {
             let stop = screen.process(rest);
             let read = stop.unwrap_or(rest.len());
             rest = &rest[read..];
+            let answers = screen.take_responses();
+            if !answers.is_empty() {
+                self.pty.write(answers);
+            }
+            for fact in screen.take_facts() {
+                (self.out)(self.session, Out::Fact(fact));
+            }
             let fed = Event::Fed {
                 read,
                 stopped: stop.is_some(),
@@ -247,7 +279,7 @@ impl Feeder {
                     screen.resize(grid.cols.into(), grid.rows.into());
                 }
             }
-            Effect::PtySize(grid) => (self.out)(self.session, Out::PtySize(grid)),
+            Effect::PtySize(grid) => self.pty.resize(grid),
             Effect::Free => {
                 self.screen = None;
                 return Flow::End;
