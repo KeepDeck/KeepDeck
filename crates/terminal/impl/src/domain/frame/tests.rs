@@ -387,6 +387,33 @@ fn a_sub_row_offset_adds_the_row_below_and_none_at_the_bottom() {
 }
 
 #[test]
+fn the_window_is_the_rows_the_frame_shows() {
+    let mut em = emulator(4, 2, 100);
+    // Line 0 wraps into two rows: the window names a row, not a line.
+    feed(&mut em, b"abcdef\r\n2\r\n3\r\n4");
+    for viewport in [
+        Viewport::Bottom,
+        at(0, 0.0),
+        at(0, 7.5),
+        Viewport::At {
+            top: RowId {
+                line: LineNo(0),
+                sub: 1,
+            },
+            offset_px: 0.0,
+        },
+        at(99, 0.0),
+    ] {
+        let f = frame(&em, viewport, &[]);
+        assert_eq!(
+            window(&em.view(), viewport),
+            (f.rows[0].id, f.rows.len()),
+            "{viewport:?}"
+        );
+    }
+}
+
+#[test]
 fn a_selection_is_one_span_per_row_clipped_to_the_frame() {
     let f = frame(&history(), at(1, 0.0), &[selection((1, 2), (3, 1))]);
     let color = theme().selection;

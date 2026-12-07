@@ -5,7 +5,7 @@
 use std::iter;
 
 use keepdeck_vt::{
-    Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, TermColor,
+    Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId, TermColor,
     UnderlineStyle as VtUnderline,
 };
 
@@ -57,6 +57,19 @@ pub fn build(
         highlights,
         background: rgba(colors.background()),
     }
+}
+
+/// The rows `viewport` shows of `screen`: the id of the first, and how many
+/// — the rows [`build`] makes a Frame of, which the history keeps unpacked
+/// while they are shown (keepdeck-vt's `show`).
+pub fn window(screen: &RenderView<'_>, viewport: Viewport) -> (RowId, usize) {
+    let shown = Shown::of(screen, viewport);
+    let top = screen
+        .rows(shown.start..shown.start + 1)
+        .next()
+        .expect("a viewport shows the screen's first row or one above it")
+        .id;
+    (top, shown.end - shown.start)
 }
 
 /// The screen's rows a Frame shows, `rows[start..end]`, and how far the first

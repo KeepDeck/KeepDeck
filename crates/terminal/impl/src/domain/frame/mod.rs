@@ -1,9 +1,9 @@
-//! The Frame: what one pane shows at one moment, and the inputs [`build()`]
-//! makes one from.
+//! The Frame: what one pane shows at one moment, the inputs [`build()`]
+//! makes one from, and the rows a viewport shows ([`window()`]).
 
 mod build;
 
-pub use build::build;
+pub use build::{build, window};
 
 use keepdeck_vt::{LineNo, RowId};
 
