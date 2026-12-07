@@ -1,29 +1,26 @@
 //! What happens to the window and the machine, forwarded to whoever it
-//! concerns: occlusion and sleep to the render thread, a new screen to the
-//! display link, a new backing scale to the stage. Nothing is decided here:
-//! the render loop decides what to draw, the stage where panes go.
+//! concerns: occlusion and sleep to the render thread, a new backing scale to
+//! the stage. Nothing is decided here: the render loop decides what to draw,
+//! the stage where panes go.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::Message;
 use objc2_app_kit::{
-    NSApplicationDidChangeScreenParametersNotification, NSWindow,
-    NSWindowDidChangeBackingPropertiesNotification, NSWindowDidChangeOcclusionStateNotification,
-    NSWindowDidChangeScreenNotification, NSWindowOcclusionState, NSWorkspace,
+    NSWindow, NSWindowDidChangeBackingPropertiesNotification,
+    NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState, NSWorkspace,
     NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSOperationQueue,
 };
 
-use super::display_link::LinkSwitch;
 use super::Stage;
 use crate::infrastructure::render_loop::Input;
 
@@ -47,27 +44,23 @@ pub(super) fn occluded(window: &NSWindow) -> bool {
 
 impl Supervisor {
     /// Observe `window` and the machine for the stage `stage`, whose render
-    /// thread takes `input` and whose display link `switch` points at a
-    /// display. A new backing scale raises `rescaled`, which the stage takes
-    /// now, or at its next turn while it is busy.
+    /// thread takes `input`. A new backing scale raises `rescaled`, which the
+    /// stage takes now, or at its next turn while it is busy.
     pub fn start(
         window: &NSWindow,
         stage: Weak<RefCell<Stage>>,
         rescaled: Rc<Cell<bool>>,
         input: Sender<Input>,
-        switch: Arc<LinkSwitch>,
     ) -> Supervisor {
         let mut supervisor = Supervisor {
             observers: Vec::new(),
         };
         let windows = NSNotificationCenter::defaultCenter();
         // SAFETY: AppKit's constants, set before any code runs.
-        let (occlusion, backing, screen, screens) = unsafe {
+        let (occlusion, backing) = unsafe {
             (
                 NSWindowDidChangeOcclusionStateNotification,
                 NSWindowDidChangeBackingPropertiesNotification,
-                NSWindowDidChangeScreenNotification,
-                NSApplicationDidChangeScreenParametersNotification,
             )
         };
         let occluding = input.clone();
@@ -90,16 +83,6 @@ impl Supervisor {
                 }
             }
         });
-        // The window's screen, or the screens, changed: the display link
-        // ticks with the window's display.
-        let follow = || {
-            let (window, switch) = (window.retain(), Arc::clone(&switch));
-            move || switch.follow(window.screen())
-        };
-        let moved = follow();
-        supervisor.observe(&windows, screen, Some(window), None, move |_| moved());
-        let changed = follow();
-        supervisor.observe(&windows, screens, None, None, move |_| changed());
 
         let machine = NSWorkspace::sharedWorkspace().notificationCenter();
         let main = NSOperationQueue::mainQueue();
@@ -114,10 +97,8 @@ impl Supervisor {
         supervisor.observe(&machine, sleep, None, Some(&main), move |_| {
             let _ = sleeping.send(Input::Asleep(true));
         });
-        let woken = follow();
         supervisor.observe(&machine, wake, None, Some(&main), move |_| {
             let _ = input.send(Input::Asleep(false));
-            woken();
         });
         supervisor
     }

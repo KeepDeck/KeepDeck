@@ -27,8 +27,7 @@ futures-executor = "0.3"
 # The display on macOS: the host view below the page, its layers, the display
 # link and the window's notifications. The objc2 family at the 0.3 line
 # already in the lock through wgpu, tao and wry: one version of each, only
-# the parts the display calls. objc2-core-video is CVDisplayLink, the only
-# display link on macOS 11 to 13.
+# the parts the display calls.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
@@ -36,8 +35,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSApplication", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "CFCGTypes", "CFDate", "CFRunLoop"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace", "CGDirectDisplay"] }
-objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CVBase", "CVDisplayLink", "CVReturn"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }
 # The blur over the panes' canvas under the page's dialogs: Core Image's
 # Gaussian blur as a layer filter. Linking the framework makes the filter's
 # class there in any process, WebKit's or not.

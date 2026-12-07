@@ -13,7 +13,6 @@ const PLATFORM: &[&str] = &[
     "objc2_core_foundation",
     "objc2_core_graphics",
     "objc2_core_image",
-    "objc2_core_video",
     "objc2_foundation",
     "objc2_metal",
     "objc2_quartz_core",

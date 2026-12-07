@@ -85,11 +85,9 @@ pub enum AttachError {
     NoWindow,
     /// The webview is in no view.
     NoSuperview,
-    /// The system gave no display link.
-    NoDisplayLink,
     /// No painter could be built.
     Paint(PaintError),
-    /// A thread of the display (the render thread, the view link's) could
+    /// A thread of the display (the render thread, the display link's) could
     /// not be started.
     NoThread,
     /// The main run loop's observer or timer could not be made.
@@ -207,16 +205,10 @@ impl Display {
             render: RenderLoop::new(Arc::clone(&shared), face, input.clone()),
             inputs,
             queue,
-            switch: Arc::clone(&switch),
+            switch,
             facts,
         });
-        let supervisor = Supervisor::start(
-            &window,
-            Rc::downgrade(&stage),
-            rescaled,
-            input.clone(),
-            switch,
-        );
+        let supervisor = Supervisor::start(&window, Rc::downgrade(&stage), rescaled, input.clone());
         Ok(Display {
             stage,
             observer: Some(observer),
