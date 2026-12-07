@@ -1,9 +1,9 @@
 //! The app's terminal core: the window's terminals, which a Pane session's
 //! output is read into, and its doors for the page — the claim of a page
-//! life, the layout's sizes, the input, the release. One for the app,
-//! managed; the spawn door hands it to the PTY feature as its `Screens`
-//! (`screens.rs`), and the terminals write the clipboard through the
-//! clipboard plugin (`clipboard.rs`).
+//! life, the layout's sizes, the input, the copy, the release. One for the
+//! app, managed; the spawn door hands it to the PTY feature as its
+//! `Screens` (`screens.rs`), and the terminals write the clipboard through
+//! the clipboard plugin (`clipboard.rs`).
 //!
 //! It decides nothing. What a piece of output, a size, an input or a
 //! release means is the terminal feature's; which session the PTY feature
@@ -22,7 +22,7 @@ pub use clipboard::PluginClipboard;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_terminal::domain::clipboard::Clipboard;
+use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
 use keepdeck_terminal::domain::keys::Input;
 use keepdeck_terminal::domain::layout::{Layout, ViewTerminal};
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
@@ -31,6 +31,7 @@ use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
 use keepdeck_vt::Fact;
 use serde::Serialize;
+use tokio::sync::oneshot;
 use ts_rs::TS;
 
 use crate::session_machine::SessionMachine;
@@ -157,6 +158,21 @@ impl TerminalCore {
         }
     }
 
+    /// `session`'s whole shown buffer — its history and its screen — copied
+    /// from its terminal straight to the clipboard, after everything given
+    /// the terminal before: answers what was copied, once it is. Nothing
+    /// for a session with no terminal, and when the app closes first.
+    pub async fn copy(&self, session: SessionId) -> Copied {
+        let (answer, answered) = oneshot::channel();
+        match self.terminals() {
+            Some(terminals) => terminals.copy(session, move |copied| {
+                let _ = answer.send(copied);
+            }),
+            None => return Copied::Nothing,
+        }
+        answered.await.unwrap_or(Copied::Nothing)
+    }
+
     /// The window's terminals, taken out of the lock: a terminal's output
     /// may wait for its feeder, and a wait under the lock would hold every
     /// door — the release that ends such a wait too.
@@ -220,6 +236,17 @@ pub fn term_layout(
 #[tauri::command]
 pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, input: Input) {
     core.input(session, input);
+}
+
+/// A terminal's whole shown buffer copied to the clipboard, answered with
+/// what was copied once its terminal has copied it. Never an error: an
+/// async door that borrows the app's state answers a `Result`.
+#[tauri::command]
+pub async fn term_copy(
+    core: tauri::State<'_, TerminalCore>,
+    session: SessionId,
+) -> Result<Copied, String> {
+    Ok(core.copy(session).await)
 }
 
 /// The lifecycle's command for a session is done: its terminal is freed.

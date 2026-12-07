@@ -366,6 +366,7 @@ fn compose<R: tauri::Runtime>(
             terminal_core::term_claim,
             terminal_core::term_layout,
             terminal_core::term_input,
+            terminal_core::term_copy,
             terminal_core::pty_release,
             apps::list_applications,
             clipboard::clipboard_image_to_temp,

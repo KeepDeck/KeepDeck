@@ -119,10 +119,12 @@ the page's first claim, in the page's theme, each screen keeping
 - **The page's doors**: `term_claim` — a page life's theme and the window's
   one facts channel, answered with the epoch marker's format; a claim after
   the first is a new page life, and the terminals forget the views of the
-  one before (`connect`); `term_layout`
-  — which terminal each shown view shows, at what size, for the views to
-  decide what each terminal takes and draws; `term_input` — «paste and
-  send»; `pty_release` — the terminal and its history freed, answered
+  one before (`connect`); `term_layout` — which terminal each shown view
+  shows, at what size, for the views to decide what each terminal takes
+  and draws; `term_input` — «paste and send»; `term_copy` — the
+  terminal's whole shown buffer copied from the core straight to the
+  clipboard, answered with its lines and bytes once it is (`Copied`);
+  `pty_release` — the terminal and its history freed, answered
   `Freed` or `Nothing`. A release is the only way a history goes: a
   program's exit frees nothing.
 - **The clipboard** is written through the app's clipboard plugin, by one

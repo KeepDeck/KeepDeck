@@ -49,6 +49,22 @@ impl Clipboard for NoClipboard {
     fn write(&self, _: String) {}
 }
 
+/// A clipboard that keeps every text written to it, in order.
+#[derive(Default)]
+struct Pasteboard(Mutex<Vec<String>>);
+
+impl Clipboard for Pasteboard {
+    fn write(&self, text: String) {
+        lock(&self.0).push(text);
+    }
+}
+
+impl Pasteboard {
+    fn texts(&self) -> Vec<String> {
+        lock(&self.0).clone()
+    }
+}
+
 /// A facts channel, and what it hears.
 fn sink() -> (FactSink, Receiver<TerminalFact>) {
     let (tell, heard) = channel();
@@ -316,6 +332,44 @@ async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
     exit(&page, WAIT);
     assert_eq!(core.release(id), Released::Freed, "its exit freed nothing");
     assert_eq!(core.release(id), Released::Nothing);
+}
+
+/// The numbers `from` to `to`, a line each.
+fn numbers(from: u32, to: u32) -> String {
+    let lines: Vec<String> = (from..=to).map(|n| n.to_string()).collect();
+    lines.join("\n")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its_size() {
+    let sessions = SessionMachine::start();
+    let pasteboard = Arc::new(Pasteboard::default());
+    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _);
+    assert_eq!(
+        core.copy(SessionId(1)).await,
+        Copied::Nothing,
+        "no claim, no terminal"
+    );
+    let (facts, heard) = sink();
+    core.claim(theme(), facts).expect("the terminals start");
+    let script = r"seq 1 30; printf '\033]2;printed\007'; sleep 30";
+    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    hear(&heard, &title(id, "printed"));
+    let text = numbers(1, 30);
+    assert_eq!(
+        core.copy(id).await,
+        Copied::Text {
+            lines: 30,
+            bytes: text.len() as u32
+        }
+    );
+    assert_eq!(pasteboard.texts(), [text], "on the core's clipboard");
+    assert_eq!(
+        core.copy(SessionId(99)).await,
+        Copied::Nothing,
+        "a session with no terminal"
+    );
+    sessions.stop_and_wait(id).await;
 }
 
 /// What a flooded terminal handed out: its latest Frame, and the titles it
