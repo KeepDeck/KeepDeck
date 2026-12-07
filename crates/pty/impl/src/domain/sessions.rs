@@ -164,6 +164,11 @@ pub enum Event<T> {
     Stop {
         id: Id,
     },
+    /// Nobody hears its output any more: the page's channel is gone, or its
+    /// delivery fell. What that means is its mode's.
+    Unheard {
+        id: Id,
+    },
     /// The handler's word on the KILL it was asked to send.
     Killed {
         id: Id,
@@ -221,6 +226,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
             let id = match &event {
                 Event::Exited { id }
                 | Event::Stop { id }
+                | Event::Unheard { id }
                 | Event::Killed { id, .. }
                 | Event::Grace { id }
                 | Event::Bound { id } => *id,
@@ -231,6 +237,13 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
             };
             match (row.phase, event) {
                 (Phase::Live, Event::Stop { .. }) => {
+                    with(sessions, id, Phase::Stopping).run(Effect::Term { id })
+                }
+                // A Bytes session's output is its page's alone: unheard, it
+                // is stopped, as by a stop. A Pane session's goes to its
+                // screen, which no page holds: it runs on until it is
+                // stopped or ends.
+                (Phase::Live, Event::Unheard { .. }) if row.mode == SessionMode::Bytes => {
                     with(sessions, id, Phase::Stopping).run(Effect::Term { id })
                 }
                 (Phase::Live | Phase::Stopping, Event::Exited { .. }) => {
@@ -254,11 +267,13 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                     id,
                     Phase::Over(Over::Unconfirmed { exited_late: false }),
                 ),
-                // A stop of one already stopping or over, a late word on a
-                // KILL, a timer of a phase left: nothing changes.
+                // A stop of one already stopping or over, a Pane session
+                // unheard, a late word on a KILL, a timer of a phase left:
+                // nothing changes.
                 (
                     _,
                     Event::Stop { .. }
+                    | Event::Unheard { .. }
                     | Event::Exited { .. }
                     | Event::Killed { .. }
                     | Event::Grace { .. }

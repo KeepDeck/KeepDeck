@@ -13,9 +13,12 @@ and the gap is announced in the stream.
 
 - `domain::sessions` — the sessions machine: every session of a launch is a
   row, and stopping one is its stop rule (TERM, the grace, KILL, the bound).
-  Beside it, the rule of who speaks for a pane (`judge_caller`).
+  A session nobody hears any more — its page's channel gone — is stopped if
+  it is Bytes and runs on if it is Pane. Beside it, the rule of who speaks
+  for a pane (`judge_caller`).
 - `domain::mode` — the mode, what a full queue does in it, and who drives a
-  session's PTY (`Row::accepts` in the machine holds it).
+  session's PTY (`Sessions::accepts` in the machine holds it, and says why
+  not as a code).
 - `domain::screens` — the port to the screens a Pane session's output goes
   to; the app implements it.
 - `domain::wire` — what the doors take from the page and give it back: the

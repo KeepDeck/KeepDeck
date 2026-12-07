@@ -117,26 +117,30 @@ pub fn deliver(
 
 /// Forward a Pane session's events until it ends: its output to its screen,
 /// in order — the screen may make this wait, and the program with it — then
-/// the end to the screen, after all of it, and the exit to the page.
+/// the end to the screen, after all of it, and the exit to the page. The
+/// page hears nothing before the exit, so only the exit finds it gone.
 pub fn forward(
     events: &Consumer,
     session: SessionId,
     screens: &dyn Screens,
     mut page: impl FnMut(SessionEvent) -> bool,
-) {
+) -> DeliveryEnd {
     loop {
         match events.recv() {
             Some(PtyEvent::Output(bytes)) => screens.output(session, bytes),
             Some(PtyEvent::Exited(info)) => {
                 screens.exited(session);
-                page(exit(info));
-                return;
+                return if page(exit(info)) {
+                    DeliveryEnd::Exited
+                } else {
+                    DeliveryEnd::ChannelGone
+                };
             }
             // The reader went without an exit: the screen still hears the
             // end, and the page has no exit to hear.
             None => {
                 screens.exited(session);
-                return;
+                return DeliveryEnd::ProducerGone;
             }
         }
     }

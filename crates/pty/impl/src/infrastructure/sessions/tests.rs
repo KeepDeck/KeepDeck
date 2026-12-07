@@ -223,6 +223,34 @@ async fn a_bytes_sessions_output_goes_to_the_page_then_its_exit() {
     assert!(screen.0.lock().unwrap().is_empty(), "no screen is asked");
 }
 
+/// Waits, up to five seconds, until session `id`'s row is over.
+async fn over(sessions: &SessionMachine<Tag>, id: SessionId) {
+    let mut states = sessions.machine.state();
+    let over = states.wait_for(|at| at.value.rows.get(&id.0).is_some_and(|row| row.over()));
+    let within = tokio::time::timeout(Duration::from_secs(5), over).await;
+    assert!(matches!(within, Ok(Ok(_))), "session {} never ended", id.0);
+}
+
+/// A Bytes session whose page is gone is stopped: nobody else hears it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bytes_session_whose_page_is_gone_is_stopped() {
+    let sessions = SessionMachine::<Tag>::start();
+    let gone = |_event| false;
+    let bytes = spec("echo one; sleep 30", SessionMode::Bytes);
+    let id = sessions
+        .open(
+            AttemptId(1),
+            "pane",
+            None,
+            bytes,
+            gone,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .expect("started");
+    over(&sessions, id).await;
+}
+
 /// Pane `pane`'s process running `script`, opened through the spawn door as
 /// an attempt of its own with `secrets`; and the pid of each `NAME=<pid>` in
 /// `names` it prints, waited for.

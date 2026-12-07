@@ -58,6 +58,32 @@ fn a_stop_is_term_then_after_the_grace_a_kill_request() {
     );
 }
 
+/// Nobody hearing a Bytes session's output any more stops it, by the stop
+/// rule; a Pane session runs on; one already stopping is not stopped again.
+#[test]
+fn an_unheard_bytes_session_is_stopped_and_a_pane_session_runs_on() {
+    let (stopping, effects) = step(&registered(), Event::Unheard { id: 1 });
+    assert_eq!(effects, [Effect::Term { id: 1 }]);
+    assert_eq!(phase(&stopping), Phase::Stopping);
+    let (again, effects) = step(&stopping, Event::Unheard { id: 1 });
+    assert!(effects.is_empty(), "no second TERM");
+    assert_eq!(again, stopping);
+
+    let pane = step(
+        &Sessions::default(),
+        Event::Registered {
+            id: 1,
+            tag: "pane-1",
+            secrets: PaneSecrets::default(),
+            mode: SessionMode::Pane,
+        },
+    )
+    .0;
+    let (unheard, effects) = step(&pane, Event::Unheard { id: 1 });
+    assert!(effects.is_empty(), "no TERM");
+    assert_eq!(phase(&unheard), Phase::Live);
+}
+
 #[test]
 fn an_exit_during_the_grace_is_exited_and_after_the_kill_forced() {
     let (stopping, _) = step(&registered(), Event::Stop { id: 1 });

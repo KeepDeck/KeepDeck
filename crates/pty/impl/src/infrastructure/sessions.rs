@@ -311,17 +311,15 @@ where
         reader::start(output, producer, STOP_GRACE);
         let this = self.clone();
         std::thread::spawn(move || {
-            match mode {
-                SessionMode::Bytes => {
-                    let name = format!("session {}", id.0);
-                    if deliver(&events, &name, &mut page) == DeliveryEnd::ChannelGone {
-                        // Nobody listens: the session is stopped by its one
-                        // rule, and its exit is still awaited here.
-                        this.stop(id);
-                        while !matches!(events.recv(), Some(PtyEvent::Exited(_)) | None) {}
-                    }
-                }
+            let end = match mode {
+                SessionMode::Bytes => deliver(&events, &format!("session {}", id.0), &mut page),
                 SessionMode::Pane => forward(&events, id, &*screens, page),
+            };
+            if end == DeliveryEnd::ChannelGone {
+                // Nobody listens: what that means for the session is the
+                // machine's, by its mode, and its exit is still awaited here.
+                this.machine.send(Event::Unheard { id: id.0 });
+                while !matches!(events.recv(), Some(PtyEvent::Exited(_)) | None) {}
             }
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0 });
