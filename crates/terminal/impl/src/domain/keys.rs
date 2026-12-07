@@ -13,6 +13,7 @@ mod tests;
 
 use keepdeck_vt::{encode_key, encode_paste, Key, KeyPress, Modes, Mods};
 use serde::Deserialize;
+use ts_rs::TS;
 
 /// Shift+Enter, as KeepDeck sends it.
 const SHIFT_ENTER: &[u8] = b"\x1b[13;2u";
@@ -29,8 +30,9 @@ const ENTER: KeyPress = KeyPress {
 };
 
 /// Input for a terminal's program that is more than one key press.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Input {
     /// `text` pasted, then — when `submit` — Enter: «paste and send».
     Paste { text: String, submit: bool },

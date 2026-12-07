@@ -1,8 +1,9 @@
 //! The domain is pure, as `keepdeck-purity` reads a domain's source: it names
 //! only the VT screen it builds a Frame from, and keepdeck-vt holds itself
 //! pure by its own test (its `tests/pure.rs`); serde, which reads the page's
-//! layout and writes the marker's format as the domain's data; and
-//! keepdeck-fsm, which its machines are written against.
+//! layout and writes the marker's format as the domain's data, and ts-rs,
+//! which types that data for the page; and keepdeck-fsm, which its machines
+//! are written against.
 
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use std::path::Path;
 fn the_domain_names_nothing_that_does_io_and_nothing_of_the_infrastructure() {
     let domain = keepdeck_purity::read(
         Path::new(env!("CARGO_MANIFEST_DIR")),
-        &["keepdeck_fsm", "keepdeck_vt", "serde"],
+        &["keepdeck_fsm", "keepdeck_vt", "serde", "ts_rs"],
     );
     assert!(
         domain.dependencies.contains("keepdeck_vt"),

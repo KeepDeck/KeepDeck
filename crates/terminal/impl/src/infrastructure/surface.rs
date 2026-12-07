@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use keepdeck_lifecycle_api::SessionId;
 use serde::Deserialize;
+use ts_rs::TS;
 
 use super::render_loop::lock;
 use crate::domain::display::TerminalDisplay;
@@ -22,7 +23,8 @@ use crate::domain::terminal::Grid;
 
 /// One shown view, as the page's layout sends it: the terminal it shows,
 /// and its size in cells, which the page measures from its hole.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct ViewTerminal {
     pub view: ViewId,
     pub session: SessionId,

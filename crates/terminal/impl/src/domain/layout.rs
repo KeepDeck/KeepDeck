@@ -5,18 +5,22 @@
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
+use ts_rs::TS;
 
 /// A terminal view, as the page names it: one pane on screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, TS)]
+#[ts(export, export_to = "terminal/", type = "number")]
 pub struct ViewId(pub u64);
 
 /// The page's count of its layouts: each layout has a newer epoch than the
 /// last, within one page life.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, TS)]
+#[ts(export, export_to = "terminal/", type = "number")]
 pub struct Epoch(pub u64);
 
 /// A rect in CSS px from the viewport's top-left.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct CssRect {
     pub x: f64,
     pub y: f64,
@@ -25,7 +29,8 @@ pub struct CssRect {
 }
 
 /// One shown view: its hole.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Placed {
     pub view: ViewId,
     pub rect: CssRect,
@@ -38,7 +43,8 @@ pub struct Placed {
 
 /// The pane being dragged, shown live above the page at `rect` (its content
 /// scaled to fit, its aspect kept), `opacity` opaque.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Ghost {
     pub view: ViewId,
     pub rect: CssRect,
@@ -48,7 +54,8 @@ pub struct Ghost {
 /// Every shown view at one epoch. A view not listed is hidden: visibility is
 /// membership, so a layout that is skipped loses nothing. A view listed twice
 /// counts once, as first listed.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Layout {
     pub epoch: Epoch,
     pub shown: Vec<Placed>,

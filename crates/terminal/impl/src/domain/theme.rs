@@ -5,9 +5,12 @@
 mod tests;
 
 use keepdeck_vt::Palette;
+use serde::Deserialize;
+use ts_rs::TS;
 
 /// A colour, straight alpha, 8 bits a channel — as the page's theme writes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Rgba {
     pub r: u8,
     pub g: u8,
@@ -17,7 +20,9 @@ pub struct Rgba {
 
 /// The terminal's colours: one fact from the page (today `TERMINAL_THEME` in
 /// packages/terminal-kit/src/theme.ts). Rust holds none of its values.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub struct TerminalTheme {
     pub foreground: Rgba,
     pub background: Rgba,

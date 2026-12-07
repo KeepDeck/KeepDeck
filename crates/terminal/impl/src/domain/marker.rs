@@ -4,9 +4,12 @@
 //! page's (0,0) is. Rust owns its format; the page reads it from the attach
 //! door.
 
+use ts_rs::TS;
+
 /// The marker the page renders: `width` × `height` CSS px, moved right by
 /// `(epoch % period) × width`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct MarkerFormat {
     pub width: u32,
     pub height: u32,
