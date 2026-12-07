@@ -11,8 +11,9 @@
 //! shows it: the answers and the input go to the terminal's [`PtyWriter`]
 //! in the order they arose, and the size its program is to hear goes there
 //! too. What its program writes for the clipboard goes to the
-//! [`Clipboard`] port. A panic on a feeder's thread takes down that
-//! terminal's screen alone ([`Out::Fell`]).
+//! [`Clipboard`] port, and so does a copy of its shown buffer, asked through
+//! the same inbox. A panic on a feeder's thread takes down that terminal's
+//! screen alone ([`Out::Fell`]).
 //!
 //! The page's layout routes each view to a terminal (the domain's
 //! `Routes`), and the views are shown on the display the app attaches: a
@@ -31,7 +32,8 @@
 //! the terminal's machine's; which view is drawn, where it stands and at
 //! what size is its views'; which terminal a view shows is the routes';
 //! which view a gesture scrolls, and how, is the gesture's; what input
-//! sends is the keys'; the history limit is the setting's; who
+//! sends is the keys'; what a copy's text is, is the clipboard's; the
+//! history limit is the setting's; who
 //! hears a fact or a fall is whoever gave the outlet, how bytes reach the
 //! PTY is whoever gave the writer, how a text reaches the clipboard is
 //! whoever gave the clipboard, and where a Frame is drawn is whoever
@@ -58,7 +60,7 @@ use self::gesture::Runner;
 use self::shown::Shown;
 use super::packer::Packer;
 use super::render_loop::lock;
-use crate::domain::clipboard::Clipboard;
+use crate::domain::clipboard::{Clipboard, Copied};
 use crate::domain::display::TerminalDisplay;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::Input;
@@ -384,6 +386,23 @@ impl Terminals {
         table.released.retain(|entry| !entry.thread.is_finished());
         table.released.push(entry);
         true
+    }
+
+    /// `session`'s whole shown buffer copied to the clipboard by its
+    /// feeder, after everything given it before; `done` hears what was
+    /// copied, on that feeder's thread — [`Copied::Nothing`] at once for a
+    /// session not open — and is dropped unheard if the app closes first.
+    pub fn copy(&self, session: SessionId, done: impl FnOnce(Copied) + Send + 'static) {
+        let inbox = lock(&self.table)
+            .feeders
+            .get(&session)
+            .map(|entry| entry.inbox.clone());
+        match inbox {
+            Some(inbox) => {
+                let _ = inbox.send(Inbound::Copy(Box::new(done)));
+            }
+            None => done(Copied::Nothing),
+        }
     }
 
     /// Every screen keeps `rows` rows of history from now on, and so does

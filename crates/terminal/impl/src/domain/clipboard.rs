@@ -9,11 +9,15 @@
 //!   read, oldest first: a piece of a longer line joins its line, each line
 //!   loses the spaces and tabs at its end — the cells' padding — and the
 //!   lines are joined by line breaks; empty lines at the end are no text.
+//!   A copy of no text writes nothing; whoever asked hears what was copied
+//!   ([`Copied`]).
 
 #[cfg(test)]
 mod tests;
 
 use keepdeck_vt::LineText;
+use serde::Serialize;
+use ts_rs::TS;
 
 /// The system clipboard, as the terminal writes it. Texts land in the order
 /// given, the caller never waits for them, and a write that fails is
@@ -102,9 +106,28 @@ impl Text {
     }
 }
 
+/// What a copy put on the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Copied {
+    /// A text of so many lines and so many bytes of UTF-8.
+    Text { lines: u32, bytes: u32 },
+    /// Nothing: there was no text, or no screen to copy it from.
+    Nothing,
+}
+
 impl Clip {
     /// How many bytes the text takes as UTF-8.
     pub fn bytes(&self) -> u32 {
         u32::try_from(self.text.len()).unwrap_or(u32::MAX)
+    }
+
+    /// What putting it on the clipboard copies.
+    pub fn copied(&self) -> Copied {
+        Copied::Text {
+            lines: self.lines,
+            bytes: self.bytes(),
+        }
     }
 }

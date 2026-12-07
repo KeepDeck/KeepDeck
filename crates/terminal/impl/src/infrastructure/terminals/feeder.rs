@@ -24,6 +24,7 @@
 //! view shows this terminal. It decides nothing.
 
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -33,11 +34,11 @@ use std::time::Instant;
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{Packed, Setup, VtEmulator, Wheel};
+use keepdeck_vt::{Packed, Setup, Toward, VtEmulator, Wheel};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
-use crate::domain::clipboard::Clipboard;
+use crate::domain::clipboard::{Clipboard, Copied, Text};
 use crate::domain::frame;
 use crate::domain::keys::{self, Input};
 use crate::domain::reports::{self, Report};
@@ -62,6 +63,8 @@ pub(super) enum Inbound {
     Packed(Packed),
     /// The history limit changed.
     HistoryLimit(usize),
+    /// Copy the shown buffer to the clipboard, and tell what was copied.
+    Copy(Box<dyn FnOnce(Copied) + Send>),
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.
     Stop,
@@ -284,8 +287,34 @@ impl Feeder {
                 }
                 Flow::On
             }
+            Inbound::Copy(done) => {
+                done(self.copy());
+                Flow::On
+            }
             Inbound::Stop => Flow::End,
         }
+    }
+
+    /// The text of the shown buffer — the history and the screen, or the
+    /// alternate screen alone — from its first line held, put on the
+    /// clipboard as the domain's [`Text`] builds it; nothing for no text,
+    /// or a fallen screen.
+    fn copy(&mut self) -> Copied {
+        let Some(screen) = &mut self.screen else {
+            return Copied::Nothing;
+        };
+        let mut text = Text::default();
+        let first = screen.view().first();
+        screen.scan(first, Toward::Newer, |_, line| {
+            text.push(line);
+            ControlFlow::Continue(())
+        });
+        let Some(clip) = text.done() else {
+            return Copied::Nothing;
+        };
+        let copied = clip.copied();
+        self.clipboard.write(clip.text);
+        copied
     }
 
     /// The program's bytes, read piece by piece: the emulator stops right

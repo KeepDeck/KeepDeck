@@ -16,7 +16,7 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Fact, Mods};
 
 use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
-use crate::domain::clipboard::Clipboard;
+use crate::domain::clipboard::{Clipboard, Copied};
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::{CellText, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
@@ -921,6 +921,47 @@ fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
         ears.pasteboard.texts(),
         ["copied", "again"],
         "only the writes of some UTF-8, in order"
+    );
+    ears.silent(A);
+}
+
+/// What a copy of `session`'s buffer answers.
+fn copy(terminals: &Terminals, session: SessionId) -> Copied {
+    let (done, copied) = mpsc::channel();
+    terminals.copy(session, move |answer| {
+        let _ = done.send(answer);
+    });
+    copied.recv_timeout(WAIT).expect("the copy answers")
+}
+
+#[test]
+fn a_copy_puts_the_whole_shown_buffer_on_the_clipboard_and_tells_its_size() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    assert_eq!(copy(&terminals, B), Copied::Nothing, "no text");
+    terminals.output(A, lines(0..30));
+    terminals.output(A, bytes("tail \t "));
+    let whole: String = (0..30).map(|n| format!("line {n}\n")).collect::<String>() + "tail";
+    assert_eq!(
+        copy(&terminals, A),
+        Copied::Text {
+            lines: 31,
+            bytes: whole.len() as u32,
+        },
+        "the history and the screen, after the output before it"
+    );
+    terminals.output(A, bytes("\x1b[?1049h\x1b[Halt"));
+    assert_eq!(
+        copy(&terminals, A),
+        Copied::Text { lines: 1, bytes: 3 },
+        "the alternate screen alone"
+    );
+    assert_eq!(ears.pasteboard.texts(), [whole, "alt".to_string()]);
+    assert_eq!(
+        copy(&terminals, SessionId(9)),
+        Copied::Nothing,
+        "no terminal"
     );
     ears.silent(A);
 }

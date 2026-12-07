@@ -111,3 +111,16 @@ fn a_copy_counts_its_bytes_as_utf_8() {
     let copy = copied(10, 2, "é€".as_bytes()).expect("text");
     assert_eq!((copy.lines, copy.bytes()), (1, 5));
 }
+
+#[test]
+fn a_copy_tells_the_page_its_lines_and_bytes_or_nothing() {
+    let copy = copied(10, 2, "é€\r\nx".as_bytes()).expect("text");
+    assert_eq!(
+        serde_json::to_value(copy.copied()).expect("it writes"),
+        serde_json::json!({ "kind": "text", "lines": 2, "bytes": 7 })
+    );
+    assert_eq!(
+        serde_json::to_value(Copied::Nothing).expect("it writes"),
+        serde_json::json!({ "kind": "nothing" })
+    );
+}

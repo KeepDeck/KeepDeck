@@ -34,6 +34,11 @@ Through that port the feeder carries out:
   among the facts: texts land in order and the feeder never waits for
   them. A program may write the clipboard, never read it, and a write of
   no UTF-8 text writes nothing (`domain::clipboard`).
+- **A copy.** `Terminals::copy` puts the terminal's whole shown buffer on
+  the clipboard — the history and the screen, or the alternate screen
+  alone — after every output before it, as the domain's `Text` builds it,
+  and answers `Copied::Text { lines, bytes }`, or `Copied::Nothing` for no
+  text, a fallen screen or a terminal not open.
 - **Input.** «Paste and send» is one command of the domain,
   `Input::Paste { text, submit, by }`: the paste is one write — line breaks as
   CR, bracketed only when the program set `?2004` by the time the feeder
@@ -126,8 +131,8 @@ the page's first claim, in the page's theme, each screen keeping
   attached to the window's terminals: their Frames go nowhere.
 
 What crosses to the page — the theme, the layout, the input, the marker's
-format, the facts, a release's answer — is typed for it by ts-rs, in
-`src/ipc/generated/terminal`, written by `cargo test`.
+format, the facts, a release's answer, a copy's answer — is typed for it by
+ts-rs, in `src/ipc/generated/terminal`, written by `cargo test`.
 
 ## What a feeder costs
 
