@@ -190,6 +190,13 @@ export function pasteToPane(id: string, text: string): boolean {
  * two writes, `\r\n`, something per-agent — meant finding all of them.
  *
  * False means the pane has no live paste channel; nothing was written.
+ *
+ * Legacy: «paste and send» is one command of the terminal's domain
+ * (crates/terminal/impl `keys::writes`, `Input::Paste { submit }`), which
+ * the terminal's ordered write carries out in order. This copy lives only
+ * while the page's panes are Bytes sessions that xterm draws; once they are
+ * the core's, its callers — and mail/ptyDelivery's — send `term_input`
+ * instead, and it goes. Nothing new is built on it.
  */
 export function submitToPane(id: string, text: string): boolean {
   if (!pasteToPane(id, text)) return false;
