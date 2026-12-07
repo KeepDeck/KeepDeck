@@ -1,0 +1,101 @@
+// @vitest-environment happy-dom
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, describe, expect, it } from "vitest";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { Input } from "../../ipc/generated/terminal/Input";
+import type { Layout } from "../../ipc/generated/terminal/Layout";
+import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
+import { openSession, type SessionEvent } from "../../ipc/session";
+import { startDeck, type Deck } from "./deck";
+import { callsOf, useHost } from "./host";
+import { claimTerminals, hex, hostTheme, paneShell } from "./terminals";
+
+/**
+ * The window's terminal core through its doors, on the app itself, with no
+ * display: a page claims the terminals, a Pane session's program runs in
+ * one, and the page hears of it only its exit and the facts the core sends
+ * — here its title, by which each program says what it read. No view is
+ * laid out unless a scenario lays one out: the core parses, answers and
+ * reports for a terminal nobody shows.
+ */
+describe("the window's terminal core, through its doors", () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
+
+  /** A page that claimed the window's terminals, and `script` running in a
+   * Pane session it opened: the titles its program set, and what its
+   * session's channel told the page. */
+  async function program(script: string) {
+    const d = (deck = await startDeck(host()));
+    await d.workspaceUp();
+    const facts = await claimTerminals();
+    const launch = await d.leaseLaunch();
+    const events: SessionEvent[] = [];
+    const session = await openSession(paneShell(script), launch.permit, launch.owner, (event) => events.push(event));
+    const titles = () => facts.titles(session.id);
+    return { session: session.id, events, titles, titled: (prefix: string) => titles().some((title) => title.startsWith(prefix)) };
+  }
+
+  /** A paste for `session`'s program, as the page's input door sends it. */
+  const paste = (session: SessionId, text: string, submit = false) => invoke("term_input", { session, input: { kind: "paste", text, submit } satisfies Input });
+
+  it("answers DA1, CPR and OSC 11 for a terminal no view shows, from its screen and the claimed theme", async () => {
+    const p = await program(String.raw`printf '\033[c'; title "da1 $(upto 63)"
+printf '\033[6n'; title "cpr $(upto 52)"
+printf '\033]11;?\033\\'; title "osc11 $(upto 5c)"`);
+    await until("all three answered", () => p.titled("osc11 "));
+    const { r, g, b } = hostTheme.background;
+    const channel = (value: number) => value.toString(16).padStart(2, "0").repeat(2);
+    expect(p.titles()).toEqual([`da1 ${hex("\x1b[?1;2c")}`, `cpr ${hex("\x1b[1;1R")}`, `osc11 ${hex(`\x1b]11;rgb:${channel(r)}/${channel(g)}/${channel(b)}\x1b\\`)}`]);
+    expect(callsOf(host(), "term_layout")).toEqual([]);
+  });
+
+  it("tells the page the title of a terminal no view shows, and none of its output", async () => {
+    const p = await program(String.raw`title 'a hidden pane'; printf 'some output\r\n'`);
+    await until("it exited", () => p.events.some((event) => event.type === "exit"));
+    expect(p.titles()).toEqual(["a hidden pane"]);
+    expect(p.events).toEqual([{ type: "exit", success: true, code: 0 }]);
+    expect(callsOf(host(), "term_layout")).toEqual([]);
+  });
+
+  it("brackets a paste only while the program asks for it", async () => {
+    const p = await program(String.raw`title ready-plain; title "plain $(bytes 3)"
+printf '\033[?2004h'; title ready-bracketed; title "bracketed $(bytes 15)"`);
+    await until("it reads", () => p.titled("ready-plain"));
+    await paste(p.session, "a\nb");
+    await until("it read the plain paste", () => p.titled("plain "));
+    await until("it asked for brackets", () => p.titled("ready-bracketed"));
+    await paste(p.session, "a\nb");
+    await until("it read the bracketed paste", () => p.titled("bracketed "));
+    expect(p.titles()).toEqual(["ready-plain", `plain ${hex("a\rb")}`, "ready-bracketed", `bracketed ${hex("\x1b[200~a\rb\x1b[201~")}`]);
+  });
+
+  it("sends a paste, then its Enter, and two inputs in the order the page sent them", async () => {
+    const p = await program(String.raw`title ready; title "typed $(bytes 8)"`);
+    await until("it reads", () => p.titled("ready"));
+    // Out in one breath, neither waiting for the other.
+    const sent = [paste(p.session, "one", true), paste(p.session, "two", true)];
+    await Promise.all(sent);
+    await until("it read both", () => p.titled("typed "));
+    expect(p.titles()).toEqual(["ready", `typed ${hex("one\rtwo\r")}`]);
+  });
+
+  it("sizes the program's terminal as the layout shows it", async () => {
+    const p = await program(String.raw`title "size $(stty size)"
+trap 'title "size $(stty size)"' WINCH
+while :; do sleep 0.05; done`);
+    await until("it said its first size", () => p.titled("size "));
+    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
+    const terminals: ViewTerminal[] = [{ view: 1, session: p.session, cols: 100, rows: 30 }];
+    await invoke("term_layout", { layout, terminals });
+    await until("the new size reached it", () => p.titles().includes("size 30 100"));
+    expect(p.titles()).toEqual(["size 24 80", "size 30 100"]);
+  });
+});
