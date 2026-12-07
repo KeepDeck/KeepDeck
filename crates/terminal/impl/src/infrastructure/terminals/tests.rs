@@ -617,6 +617,38 @@ fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() 
 }
 
 #[test]
+fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
+    let option = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    // Two rows' worth of points: ten rows with Option, 45 points a second
+    // — too slow to glide.
+    up(&terminals, &mut ears, 10.0, option, 1000, 1100);
+    assert_eq!(
+        text(&ears.frame(A).0).lines().next(),
+        Some("line 16"),
+        "ten rows above the screen"
+    );
+    terminals.scroll(touch(0.0, Phase::Ended, 2100));
+    ears.silent(A);
+    terminals.output(A, bytes("\x1b[?1049h"));
+    let _ = ears.frame(A);
+    up(&terminals, &mut ears, 10.0, option, 3000, 1100);
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(&b"\x1b[A".repeat(10)),
+        "no history: ten lines of arrows"
+    );
+    ears.silent(A);
+}
+
+#[test]
 fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     let (terminals, mut ears) = terminals();
     terminals.metrics(CELL, SCALE);
