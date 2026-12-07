@@ -102,12 +102,17 @@ impl TerminalCore {
 
     /// A page life claims the window's terminals: the first claim builds
     /// them in `theme`'s colours, with the default history; every claim
-    /// makes `facts` the window's one facts channel. Answers the epoch
-    /// marker's format.
+    /// after it is a new page life, whose views are its own, so the
+    /// terminals and their display forget the views of the one before; and
+    /// every claim makes `facts` the window's one facts channel. Answers the
+    /// epoch marker's format.
     pub fn claim(&self, theme: TerminalTheme, facts: FactSink) -> Result<MarkerFormat, Unclaimed> {
         let mut window = lock(&self.window);
         match &*window {
-            Some(window) => *lock(&window.facts) = facts,
+            Some(window) => {
+                *lock(&window.facts) = facts;
+                window.terminals.connect();
+            }
             None => {
                 let facts = Arc::new(Mutex::new(facts));
                 let terminals = Terminals::new(

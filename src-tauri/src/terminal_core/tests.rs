@@ -1,7 +1,8 @@
 //! The core with the PTY feature's real doors and real programs in Pane
 //! sessions: a screen needs the page's claim, a program's title reaches the
-//! page that claimed last, the layout's sizes reach the program, a release
-//! answers what it did — and a flood reaches the screen whole and in order.
+//! page that claimed last, a later claim is a new page life, the layout's
+//! sizes reach the program, a release answers what it did — and a flood
+//! reaches the screen whole and in order.
 
 use super::*;
 use crate::session_machine::Tag;
@@ -15,6 +16,7 @@ use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::domain::keys::Writer;
 use keepdeck_terminal::domain::layout::{Epoch, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Condvar;
 use std::time::{Duration, Instant};
@@ -203,6 +205,42 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
         "the first page hears no more"
     );
     sessions.stop_and_wait(id).await;
+}
+
+/// A display that counts the page lives it is told of, and shows nothing.
+struct Lives(Arc<AtomicUsize>);
+
+impl TerminalDisplay for Lives {
+    fn connect(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn place(&self, _: Layout) {}
+
+    fn show(&self, _: ViewId, _: Arc<Frame>) {}
+
+    fn release(&self, _: ViewId) {}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_claim_after_the_first_is_a_new_page_life_for_the_terminals() {
+    let sessions = SessionMachine::start();
+    let core = TerminalCore::new(sessions, Arc::new(NoClipboard));
+    let (facts, _heard) = sink();
+    core.claim(theme(), facts).expect("the terminals start");
+    let lives = Arc::new(AtomicUsize::new(0));
+    core.terminals()
+        .expect("claimed")
+        .attach(Arc::new(Lives(Arc::clone(&lives))));
+    for claim in 1..=2 {
+        let (facts, _heard) = sink();
+        core.claim(theme(), facts).expect("claimed again");
+        assert_eq!(
+            lives.load(Ordering::SeqCst),
+            claim,
+            "each later claim forgets the views of the page before"
+        );
+    }
 }
 
 #[test]
