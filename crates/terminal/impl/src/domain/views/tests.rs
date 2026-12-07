@@ -466,6 +466,36 @@ fn a_scroll_during_a_glide_adds_both() {
 }
 
 #[test]
+fn a_new_glide_adds_the_distance_the_one_before_went_by_its_start() {
+    let (mut views, _) = gliding_v();
+    // No halt came between: the glide gone so far is the view's.
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 500.0,
+            at: ms(110),
+        },
+    );
+    let before = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let draw = draw_of(&effects, V);
+    assert_eq!(draw.by, offset_at(&before, ms(110)));
+    assert!(draw.by < -50.0, "{}", draw.by);
+    assert_eq!(
+        draw.glide,
+        Some(Segment {
+            o0: 0.0,
+            v0: -500.0,
+            t0: ms(110),
+        })
+    );
+}
+
+#[test]
 fn a_view_seated_at_the_bottom_glides_no_more() {
     let (mut views, _) = gliding_v();
     on(
