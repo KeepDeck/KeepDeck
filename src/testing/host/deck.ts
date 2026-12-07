@@ -185,8 +185,9 @@ export interface Deck {
   /** A launch the machine leases now: one process the stub plugin runs in
    * the first workspace, held by no pane and in no folder of ours. */
   leaseLaunch(): Promise<PaneLaunch>;
-  /** The stub program as a plain process, in no folder: it says `stub:
-   * ready` at start — or nothing, `silent` — then what its typed cues ask. */
+  /** The stub program as a plain process, in no folder, its output the
+   * page's: it says `stub: ready` at start — or nothing, `silent` — then
+   * what its typed cues ask. */
   stubProcess(silent?: boolean): PaneSpawnSpec;
   /** A command as the agent in `paneId` calls it: a tools/call line through
    * the deck's MCP socket, from the stub agent running there and greeted
@@ -642,6 +643,8 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
       cwd: null,
       cols: 80,
       rows: 24,
+      // Its output comes to the page: the views attached hear it.
+      mode: "bytes",
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
     async tasksOn() {

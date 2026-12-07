@@ -98,7 +98,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
     });
     registry.acquire(
       "pane-1",
-      { command: "/bin/sh", args: ["-c", "echo READY from a real process; exec sleep 30"], cwd: host().work, cols: 80, rows: 24 },
+      { command: "/bin/sh", args: ["-c", "echo READY from a real process; exec sleep 30"], cwd: host().work, cols: 80, rows: 24, mode: "bytes" },
       { permit: lease.answer.permit, owner },
     );
     await host().until("the process is live and has spoken", () => registry.state("pane-1").kind === "live" && output.includes("READY"));

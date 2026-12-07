@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The `pty_open` wire contract with src-tauri/src/session_machine. The spec
- * object's KEYS are serde struct fields (camelCase via the struct's
+ * The `pty_open` wire contract with the PTY feature (crates/pty/impl). The
+ * spec object's KEYS are serde struct fields (camelCase via the struct's
  * rename_all), NOT command parameters — Tauri's own case conversion never
  * touches them, and a mismatched key with a serde default fails silently
- * (the shipped `envDefaults` bug: opencode skills died without an error).
- * The Rust side pins the same shape in session.rs's deserialization test.
+ * (the shipped `envDefaults` bug: opencode skills died without an error;
+ * a lost `mode` would read as Bytes the same way). The Rust side pins the
+ * same shape in its wire test (crates/pty/impl/src/domain/wire/tests.rs).
  */
 const tauri = vi.hoisted(() => {
   const channels: { onmessage: ((event: unknown) => void) | null }[] = [];
@@ -33,7 +34,7 @@ describe("the pty_open wire contract", () => {
     tauri.invoke.mockResolvedValue(7);
   });
 
-  it("pins the spec's exact field keys, envDefaults included, beside the permit and the owner", async () => {
+  it("pins the spec's exact field keys, envDefaults and the mode included, beside the permit and the owner", async () => {
     await openSession(
       {
         command: "opencode",
@@ -44,6 +45,7 @@ describe("the pty_open wire contract", () => {
         cols: 80,
         rows: 24,
         secrets: { mcp: "s-mcp", bridge: "s-bridge" },
+        mode: "pane",
       },
       41,
       PANE,
@@ -59,6 +61,7 @@ describe("the pty_open wire contract", () => {
         cols: 80,
         rows: 24,
         secrets: { mcp: "s-mcp", bridge: "s-bridge" },
+        mode: "pane",
       },
       permit: 41,
       owner: PANE,
@@ -67,7 +70,7 @@ describe("the pty_open wire contract", () => {
   });
 
   it("omitted optionals cross the wire as their explicit defaults", async () => {
-    await openSession({ cols: 1, rows: 1 }, 1, PANE, () => {});
+    await openSession({ cols: 1, rows: 1, mode: "bytes" }, 1, PANE, () => {});
     expect(tauri.invoke.mock.calls[0][1]?.spec).toEqual({
       command: null,
       args: [],
@@ -77,24 +80,28 @@ describe("the pty_open wire contract", () => {
       cols: 1,
       rows: 1,
       secrets: {},
+      mode: "bytes",
     });
   });
 
-  it("addresses the session it opened for input, size and the exact stop", async () => {
-    const session = await openSession({ cols: 1, rows: 1 }, 1, PANE, () => {});
+  it("addresses the session it opened for input, size, the exact stop and the release", async () => {
+    const session = await openSession({ cols: 1, rows: 1, mode: "pane" }, 1, PANE, () => {});
     await session.write("hi");
     await session.resize(100, 30);
     await session.stop();
     expect(tauri.invoke).toHaveBeenCalledWith("pty_write", { id: 7, data: [104, 105] });
     expect(tauri.invoke).toHaveBeenCalledWith("pty_resize", { id: 7, cols: 100, rows: 30 });
     expect(tauri.invoke).toHaveBeenLastCalledWith("pty_stop", { id: 7 });
+    tauri.invoke.mockResolvedValueOnce("freed");
+    expect(await session.release()).toBe("freed");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("pty_release", { session: 7 });
   });
 });
 
 describe("a session's output on the wire", () => {
   it("arrives as base64 and reaches the consumer as the bytes it encodes", async () => {
     const seen: unknown[] = [];
-    await openSession({ cols: 80, rows: 24 }, 1, PANE, (event) => seen.push(event));
+    await openSession({ cols: 80, rows: 24, mode: "bytes" }, 1, PANE, (event) => seen.push(event));
     const deliver = tauri.channels[tauri.channels.length - 1]?.onmessage;
     if (!deliver) throw new Error("openSession opened no channel");
     deliver({ type: "output", data: btoa("\u001b[31mhi") });

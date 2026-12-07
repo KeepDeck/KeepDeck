@@ -1,6 +1,7 @@
 import { openSession, type Session, type SpawnSecrets } from "../ipc/session";
 import type { LaunchOwner } from "../ipc/generated/lifecycle/LaunchOwner";
 import type { PermitId } from "../ipc/generated/lifecycle/PermitId";
+import type { SessionMode } from "../ipc/generated/pty/SessionMode";
 import { log } from "../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
 
@@ -51,6 +52,9 @@ export interface PaneSpawnSpec {
   /** The pane's secrets, read once at spawn like `env`: the sessions machine
    * judges the pane's callers by them. */
   secrets?: SpawnSecrets;
+  /** Where its output goes, for the session's life: the app's terminal core,
+   * or the raw bytes to the views attached here. */
+  mode: SessionMode;
 }
 
 /** The launch lease a spawn spends: the permit the machine granted, and the
@@ -86,7 +90,7 @@ export interface PaneSink {
 /**
  * Replay budget per pane; oldest chunks fall off first.
  *
- * Deliberately unrelated to the delivery cap in `keepdeck-pty`. That one
+ * Deliberately unrelated to the delivery cap in `keepdeck-pty-sessions`. That one
  * bounds output nobody has seen yet, on the far side of the IPC; this one
  * bounds how much history a remounting terminal can repaint. The two never
  * meet at real volumes, so tying them together would invent a relationship
@@ -322,6 +326,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
         cols: spec.cols,
         rows: spec.rows,
         secrets: spec.secrets,
+        mode: spec.mode,
       },
       launch.permit,
       launch.owner,

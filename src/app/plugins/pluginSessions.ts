@@ -56,6 +56,8 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
           cwd,
           cols: opts.cols,
           rows: opts.rows,
+          // A plugin renders its process itself: the raw bytes come to it.
+          mode: "bytes",
         },
         reply.answer.permit,
         owner,

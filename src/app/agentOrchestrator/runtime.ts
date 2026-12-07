@@ -443,6 +443,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
             cwd,
             secrets: planSecrets(current),
             ...SPAWN_PLACEHOLDER_SIZE,
+            // The page's own terminal draws an agent's pane from its bytes
+            // until the core's views take the panes over.
+            mode: "bytes",
           },
           { permit, owner },
         );

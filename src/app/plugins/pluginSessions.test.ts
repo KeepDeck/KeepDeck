@@ -12,6 +12,7 @@ function rig(reply: Reply, workspace: string | null = "ws-a") {
     write: vi.fn(async () => {}),
     resize: vi.fn(async () => {}),
     stop: vi.fn(async () => "exited" as const),
+    release: vi.fn(async () => "nothing" as const),
   };
   const deps = {
     lease: vi.fn(async () => reply),
@@ -22,13 +23,13 @@ function rig(reply: Reply, workspace: string | null = "ws-a") {
 }
 
 describe("createPluginSessions", () => {
-  it("launches a plugin's process under the plugin's lease in the workspace on screen, in the folder it starts in", async () => {
+  it("launches a plugin's process under the plugin's lease in the workspace on screen, in the folder it starts in, its bytes its own", async () => {
     const r = rig({ kind: "answered", answer: { kind: "leased", permit: 3 } });
     const handle = await r.sessions.spawn("p.run", OPTS, () => {});
     const owner = { kind: "plugin", plugin: "p.run", workspace: "ws-a" };
     // The spawn door admits it only into the folder its lease names.
     expect(r.deps.lease).toHaveBeenCalledWith({ kind: "launch", workspace: "ws-a", owner, dir: "/repo" });
-    expect(r.deps.open).toHaveBeenCalledWith(expect.objectContaining({ command: "make", cwd: "/repo" }), 3, owner, expect.any(Function));
+    expect(r.deps.open).toHaveBeenCalledWith(expect.objectContaining({ command: "make", cwd: "/repo", mode: "bytes" }), 3, owner, expect.any(Function));
     expect(handle.id).toBe("12");
   });
 
