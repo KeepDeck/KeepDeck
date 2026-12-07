@@ -8,6 +8,7 @@
 //! nothing.
 
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,7 +35,8 @@ pub(super) enum Inbound {
     Packed(Packed),
     /// The history limit changed.
     HistoryLimit(usize),
-    /// The app is closing: the feeder ends, nothing released.
+    /// The app is closing: it wakes a feeder that waits, to end with
+    /// nothing released.
     Stop,
 }
 
@@ -53,9 +55,14 @@ pub(super) struct Feeder {
     timers: Timers<Event>,
     theme: TerminalTheme,
     packer: Arc<Packer>,
-    /// Its own inbox, where the packer's replies come back.
+    /// Its own inbox, where the packer's replies come back. It keeps the
+    /// inbox open: the feeder ends on `Free` or as the app closes, never on
+    /// a closed inbox.
     inbox: Sender<Inbound>,
     out: Outs,
+    /// Set once the app closes: read before each message, so the end
+    /// overtakes a backlog.
+    closing: Arc<AtomicBool>,
 }
 
 impl Feeder {
@@ -68,6 +75,7 @@ impl Feeder {
         packer: Arc<Packer>,
         inbox: Sender<Inbound>,
         out: Outs,
+        closing: Arc<AtomicBool>,
     ) -> Feeder {
         Feeder {
             session,
@@ -78,11 +86,12 @@ impl Feeder {
             packer,
             inbox,
             out,
+            closing,
         }
     }
 
     /// The screen `setup` makes built, then until the machine frees it or
-    /// the app stops it: the timers due by now stepped, soonest first, then
+    /// the app closes: the timers due by now stepped, soonest first, then
     /// the next message handled — waiting for it, or for the next timer,
     /// when none waits.
     pub fn run(mut self, setup: Setup, inbound: Receiver<Inbound>) {
@@ -104,6 +113,9 @@ impl Feeder {
                     Err(_) => return,
                 },
             };
+            if self.closing.load(Ordering::Relaxed) {
+                return;
+            }
             if self.guarded(|feeder| feeder.handle(message)) == Flow::End {
                 return;
             }

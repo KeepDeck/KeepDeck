@@ -15,6 +15,7 @@ mod feeder;
 
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -53,20 +54,25 @@ pub enum OpenError {
 /// The outlet every terminal hands out through.
 type Outs = Arc<dyn Fn(SessionId, Out) + Send + Sync>;
 
-/// Every open terminal; dropping it stops each one's feeder and waits for it
-/// (the app is closing: nothing is released).
+/// Every open terminal. Dropping it is the app closing: every feeder — a
+/// released one still reading what came before its release too — ends
+/// before its next message, nothing released, and the drop waits for each,
+/// so the outlet is called no more once it returns.
 pub struct Terminals {
     table: Mutex<Table>,
     packer: Arc<Packer>,
     theme: TerminalTheme,
     out: Outs,
+    /// Set once the app closes; each feeder reads it before each message.
+    closing: Arc<AtomicBool>,
 }
 
-/// The feeders by session, and the history limit a new screen starts with —
-/// under one lock, so a feeder opened while the limit changes misses
-/// neither.
+/// The feeders by session, the threads of those released, and the history
+/// limit a new screen starts with — under one lock, so a feeder opened
+/// while the limit changes misses neither.
 struct Table {
     feeders: BTreeMap<SessionId, Entry>,
+    released: Vec<JoinHandle<()>>,
     history: usize,
 }
 
@@ -79,8 +85,9 @@ struct Entry {
 impl Terminals {
     /// No terminal yet; each screen opened in `theme`'s colours with
     /// `history` rows of history. `out` is called on a feeder's thread, for
-    /// that terminal: it must not block. Starts the history's packer; an
-    /// error if its thread does not start.
+    /// that terminal — a released one's too, until its feeder has read what
+    /// came before the release: it must not block. Starts the history's
+    /// packer; an error if its thread does not start.
     pub fn new(
         theme: TerminalTheme,
         history: usize,
@@ -89,11 +96,13 @@ impl Terminals {
         Ok(Terminals {
             table: Mutex::new(Table {
                 feeders: BTreeMap::new(),
+                released: Vec::new(),
                 history,
             }),
             packer: Arc::new(Packer::start()?),
             theme,
             out: Arc::new(out),
+            closing: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -113,6 +122,7 @@ impl Terminals {
             Arc::clone(&self.packer),
             inbox.clone(),
             Arc::clone(&self.out),
+            Arc::clone(&self.closing),
         );
         let thread = thread::Builder::new()
             .name("keepdeck-terminal-feeder".into())
@@ -138,12 +148,15 @@ impl Terminals {
     }
 
     /// The lifecycle's command for `session` is done: its terminal leaves
-    /// the table, and its feeder frees the screen and ends once it has read
-    /// what came before.
+    /// the table at once, and its feeder reads what came before — handing
+    /// out what that shows, so the outlet may still hear of `session` —
+    /// then frees the screen and ends.
     pub fn release(&self, session: SessionId) {
-        let released = lock(&self.table).feeders.remove(&session);
-        if let Some(entry) = released {
+        let mut table = lock(&self.table);
+        if let Some(entry) = table.feeders.remove(&session) {
             let _ = entry.inbox.send(Inbound::Event(Event::Release));
+            table.released.retain(|thread| !thread.is_finished());
+            table.released.push(entry.thread);
         }
     }
 
@@ -167,12 +180,18 @@ impl Terminals {
 
 impl Drop for Terminals {
     fn drop(&mut self) {
-        let feeders = std::mem::take(&mut lock(&self.table).feeders);
+        self.closing.store(true, Ordering::Relaxed);
+        let (feeders, released) = {
+            let mut table = lock(&self.table);
+            let feeders = std::mem::take(&mut table.feeders);
+            (feeders, std::mem::take(&mut table.released))
+        };
         for entry in feeders.values() {
             let _ = entry.inbox.send(Inbound::Stop);
         }
-        for (_, entry) in feeders {
-            let _ = entry.thread.join();
+        let open = feeders.into_values().map(|entry| entry.thread);
+        for thread in open.chain(released) {
+            let _ = thread.join();
         }
     }
 }

@@ -3,7 +3,7 @@
 //! machine's timers for what must not come.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -314,4 +314,39 @@ fn an_exited_terminal_still_shows_and_a_released_one_hands_out_nothing() {
     terminals.output(A, bytes("late"));
     terminals.resize(A, GRID);
     ears.silent(A);
+}
+
+#[test]
+fn closing_ends_a_feeder_before_its_backlog() {
+    let (terminals, _ears) = terminals_with_a_slow();
+    terminals.open(A, GRID).expect("A opens");
+    // A backlog that takes the feeder a second to read.
+    for _ in 0..Duration::from_secs(1).as_millis() / SLOW.as_millis() {
+        terminals.output(A, bytes("x"));
+    }
+    let closing = Instant::now();
+    drop(terminals);
+    assert!(
+        closing.elapsed() < QUIET,
+        "closed in {:?}",
+        closing.elapsed()
+    );
+}
+
+#[test]
+fn closing_waits_for_a_feeder_released_before() {
+    let (terminals, ears) = terminals_with_a_slow();
+    terminals.open(A, GRID).expect("A opens");
+    for _ in 0..Duration::from_secs(1).as_millis() / SLOW.as_millis() {
+        terminals.output(A, bytes("x"));
+    }
+    terminals.release(A);
+    drop(terminals);
+    // What came before the close; then no feeder holds the outlet.
+    while ears.heard.try_recv().is_ok() {}
+    assert_eq!(
+        ears.heard.try_recv().err(),
+        Some(TryRecvError::Disconnected),
+        "nothing is handed out after the close"
+    );
 }
