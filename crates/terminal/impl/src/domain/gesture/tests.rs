@@ -357,6 +357,62 @@ fn a_new_gesture_halts_the_glide() {
 }
 
 #[test]
+fn a_touch_and_the_start_after_it_are_one_gesture() {
+    let mut gesture = Gesture::default();
+    input(&mut gesture, touch(0.0, Phase::MayBegin, 0));
+    input(&mut gesture, touch(0.0, Phase::MayBegin, 4));
+    input(&mut gesture, touch(6.0, Phase::Began, 20));
+    assert_eq!(claim(&mut gesture, PANE), [scrolled(6.0, 20)]);
+    assert_eq!(
+        input(&mut gesture, touch(0.0, Phase::Ended, 24)),
+        [Effect::Glide {
+            view: PANE,
+            v: 375.0,
+            at: ms(24)
+        }],
+        "the start's speed is measured from the touch: 6 points over 16 ms"
+    );
+}
+
+#[test]
+fn a_gesture_whose_end_was_lost_gives_way_to_the_next() {
+    // Bound: a new touch ends it at rest, and is held for its own claim.
+    let mut gesture = bound();
+    input(&mut gesture, touch(100.0, Phase::Changed, 8));
+    assert_eq!(
+        input(&mut gesture, touch(0.0, Phase::MayBegin, 900)),
+        [],
+        "neither a glide nor a scroll of the old view"
+    );
+    assert_eq!(input(&mut gesture, touch(6.0, Phase::Began, 910)), []);
+    assert_eq!(
+        claim(&mut gesture, OTHER),
+        [Effect::Scroll {
+            view: OTHER,
+            by: 6.0,
+            point: POINT,
+            mods: Mods::default(),
+            at: ms(910)
+        }],
+        "the next gesture's own claim binds it"
+    );
+    // A start with no touch before it does the same.
+    let mut started = bound();
+    input(&mut started, touch(100.0, Phase::Changed, 8));
+    assert_eq!(input(&mut started, touch(6.0, Phase::Began, 900)), []);
+    assert!(
+        matches!(&started.stage, Stage::Waiting { held } if held.len() == 1),
+        "{started:?}"
+    );
+    // Held: the old gesture's inputs are dropped, never replayed.
+    let mut waiting = Gesture::default();
+    input(&mut waiting, touch(10.0, Phase::Began, 0));
+    input(&mut waiting, touch(20.0, Phase::Changed, 8));
+    input(&mut waiting, touch(5.0, Phase::Began, 900));
+    assert_eq!(claim(&mut waiting, PANE), [scrolled(5.0, 900)]);
+}
+
+#[test]
 fn the_glide_is_over_on_its_timer() {
     let mut gesture = gliding();
     let over = Event::TailOver(gesture.attempt);

@@ -16,6 +16,10 @@
 //!   delta, nothing as a rule, does not replace it — but a gesture that
 //!   stood still longer than that silence before it ended has no speed
 //!   left. Fast enough, the view glides on ([`scroll::momentum`]).
+//!   A touch or a start that does not follow the touch it began with opens
+//!   a new gesture: the one before lost its end on the way (the app was
+//!   left, a menu took the events) — held, its inputs go; bound, it ends
+//!   at rest, with no glide.
 //! - **Our own inertia.** The system's momentum events are ignored: the
 //!   glide is ours, and any new gesture halts it.
 //!
@@ -156,6 +160,16 @@ pub fn update(state: &Gesture, event: Event) -> Next<Gesture, Effect> {
         // The system's own inertia, in any stage: the glide is ours.
         (_, Event::Input(input)) if input.momentum_phase != Phase::None => stay(),
         (Stage::Idle, Event::Input(input)) => begin(input, attempt, Vec::new()),
+        // The gesture before lost its end: held, its inputs go; bound, it
+        // ends at rest. This input begins the next one.
+        (Stage::Waiting { held }, Event::Input(input))
+            if held.last().is_some_and(|last| opens_anew(last, &input)) =>
+        {
+            begin(input, attempt, Vec::new())
+        }
+        (Stage::Bound(bound), Event::Input(input)) if opens_anew(&bound.last, &input) => {
+            begin(input, attempt, Vec::new())
+        }
         (Stage::Waiting { held }, Event::Input(input)) => match input.phase {
             // Unclaimed to its end: the page's gesture, not a view's.
             Phase::Ended | Phase::Cancelled => to(Gesture::new(Stage::Idle, attempt)),
@@ -238,6 +252,13 @@ pub fn work(state: &Gesture) -> Owed<Effect, Event> {
 /// A gesture with no phases: a wheel's.
 fn phaseless(input: &ScrollInput) -> bool {
     input.phase == Phase::None
+}
+
+/// Whether `input`, after `last` in the same gesture, opens a gesture of
+/// its own: a touch (`MayBegin`) or a start (`Began`) that does not follow
+/// the touch its gesture began with.
+fn opens_anew(last: &ScrollInput, input: &ScrollInput) -> bool {
+    matches!(input.phase, Phase::MayBegin | Phase::Began) && last.phase != Phase::MayBegin
 }
 
 /// A new gesture from `input`, after `effects`: held until a view claims
