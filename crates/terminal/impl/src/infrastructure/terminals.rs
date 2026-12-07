@@ -67,12 +67,12 @@ pub struct Terminals {
     closing: Arc<AtomicBool>,
 }
 
-/// The feeders by session, the threads of those released, and the history
-/// limit a new screen starts with — under one lock, so a feeder opened
-/// while the limit changes misses neither.
+/// The feeders by session, those released and still reading what came
+/// before, and the history limit a new screen starts with — under one lock,
+/// so a feeder opened while the limit changes misses neither.
 struct Table {
     feeders: BTreeMap<SessionId, Entry>,
-    released: Vec<JoinHandle<()>>,
+    released: Vec<Entry>,
     history: usize,
 }
 
@@ -155,8 +155,8 @@ impl Terminals {
         let mut table = lock(&self.table);
         if let Some(entry) = table.feeders.remove(&session) {
             let _ = entry.inbox.send(Inbound::Event(Event::Release));
-            table.released.retain(|thread| !thread.is_finished());
-            table.released.push(entry.thread);
+            table.released.retain(|entry| !entry.thread.is_finished());
+            table.released.push(entry);
         }
     }
 
@@ -186,12 +186,13 @@ impl Drop for Terminals {
             let feeders = std::mem::take(&mut table.feeders);
             (feeders, std::mem::take(&mut table.released))
         };
-        for entry in feeders.values() {
+        // Released ones too: one that waits must not hold the close.
+        let entries: Vec<Entry> = feeders.into_values().chain(released).collect();
+        for entry in &entries {
             let _ = entry.inbox.send(Inbound::Stop);
         }
-        let open = feeders.into_values().map(|entry| entry.thread);
-        for thread in open.chain(released) {
-            let _ = thread.join();
+        for entry in entries {
+            let _ = entry.thread.join();
         }
     }
 }
