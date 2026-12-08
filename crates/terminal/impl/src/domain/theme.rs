@@ -31,6 +31,12 @@ pub struct TerminalTheme {
     pub cursor_text: Rgba,
     /// The page's `selectionBackground`.
     pub selection: Rgba,
+    /// The tint over found text.
+    pub found: Rgba,
+    /// The tint over the found text the search stands on.
+    pub found_current: Rgba,
+    /// The scrollbar's thumb.
+    pub scrollbar: Rgba,
     /// ANSI 0–15; 16–255 are the xterm standard (keepdeck-vt's `Colors`).
     pub ansi: [Rgba; 16],
 }

@@ -493,6 +493,9 @@ fn setup_gives_the_grid_the_history_the_palette_and_the_panes_options() {
         cursor: colour(3),
         cursor_text: colour(4),
         selection: colour(5),
+        found: colour(6),
+        found_current: colour(7),
+        scrollbar: colour(8),
         ansi: std::array::from_fn(|i| colour(10 + i as u8)),
     };
     assert_eq!(

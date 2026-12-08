@@ -198,6 +198,9 @@ mod measure {
             cursor: rgb(236, 236, 239),
             cursor_text: rgb(18, 18, 20),
             selection: rgb(114, 165, 243),
+            found: rgb(255, 254, 61),
+            found_current: rgb(238, 146, 59),
+            scrollbar: rgb(255, 255, 255),
             ansi: std::array::from_fn(|i| {
                 let i = 15 * i as u8;
                 rgb(i, 255 - i, i / 2)

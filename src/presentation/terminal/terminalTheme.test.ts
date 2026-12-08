@@ -53,6 +53,9 @@ describe("terminalTheme — the page's terminal theme as the window's terminals 
       cursor: bytes(at("cursor")),
       cursorText: bytes(at("cursorAccent")),
       selection: bytes(at("selectionBackground")),
+      found: { r: 255, g: 254, b: 61, a: 89 },
+      foundCurrent: { r: 238, g: 146, b: 59, a: 140 },
+      scrollbar: { r: 255, g: 255, b: 255, a: 89 },
       ansi: ANSI.map((name) => bytes(at(name))),
     });
     // The selection is see-through, as the theme writes it.

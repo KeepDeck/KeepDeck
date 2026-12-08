@@ -15,6 +15,18 @@ cursorText: Rgba,
  */
 selection: Rgba, 
 /**
+ * The tint over found text.
+ */
+found: Rgba, 
+/**
+ * The tint over the found text the search stands on.
+ */
+foundCurrent: Rgba, 
+/**
+ * The scrollbar's thumb.
+ */
+scrollbar: Rgba, 
+/**
  * ANSI 0–15; 16–255 are the xterm standard (keepdeck-vt's `Colors`).
  */
 ansi: [Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba], };

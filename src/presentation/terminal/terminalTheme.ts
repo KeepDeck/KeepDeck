@@ -18,18 +18,27 @@ type ColourName = Exclude<keyof PageTheme, "extendedAnsi">;
 const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
 const RGBA = /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d*\.?\d+)\s*\)$/;
 
-/** `theme`'s colour `name`, as a channel a byte: `#rrggbb` opaque, or
- * `rgba(r, g, b, a)` with its alpha in [0, 1]. The theme is the page's own,
- * so a colour written any other way is a mistake in it, said by name. */
-function colour(theme: PageTheme, name: ColourName): Rgba {
-  const written = theme[name] ?? "";
-  const hex = HEX.exec(written);
+/** The colours only the native terminals draw, which the page's xterm
+ * theme has no names for: the tint over found text and over the found text
+ * the search stands on — yellow and orange, tints since highlights are drawn
+ * over the glyphs — and the scrollbar's thumb. */
+const NATIVE_COLOURS = {
+  found: "rgba(255, 254, 61, 0.35)",
+  foundCurrent: "rgba(238, 146, 59, 0.55)",
+  scrollbar: "rgba(255, 255, 255, 0.35)",
+} as const;
+
+/** A colour as written — `#rrggbb` opaque, or `rgba(r, g, b, a)` with its
+ * alpha in [0, 1] — as a channel a byte. The colours are the page's own, so
+ * one written any other way is a mistake in them, said by `name`. */
+function colourOf(written: string | undefined, name: string): Rgba {
+  const hex = HEX.exec(written ?? "");
   if (hex) return { r: parseInt(hex[1], 16), g: parseInt(hex[2], 16), b: parseInt(hex[3], 16), a: 255 };
-  const rgba = RGBA.exec(written);
+  const rgba = RGBA.exec(written ?? "");
   const rgb = rgba ? [rgba[1], rgba[2], rgba[3]].map(Number) : [];
   const alpha = rgba ? Number(rgba[4]) : NaN;
   if (rgb.length !== 3 || rgb.some((channel) => channel > 255) || !(alpha <= 1)) {
-    throw new Error(`the terminal theme's ${name} is no colour it can send: ${JSON.stringify(theme[name])}`);
+    throw new Error(`the terminal theme's ${name} is no colour it can send: ${JSON.stringify(written)}`);
   }
   const [r, g, b] = rgb;
   return { r, g, b, a: Math.round(alpha * 255) };
@@ -37,16 +46,21 @@ function colour(theme: PageTheme, name: ColourName): Rgba {
 
 /** `theme` — the page's terminal theme, its one source of colour — as the
  * window's terminals take it: the text under a block cursor is its
- * `cursorAccent`, the selection its `selectionBackground`, and the sixteen
- * ANSI colours in xterm's order. */
+ * `cursorAccent`, the selection its `selectionBackground`, the sixteen
+ * ANSI colours in xterm's order, and the colours only the native terminals
+ * draw ({@link NATIVE_COLOURS}). */
 export function terminalTheme(theme: PageTheme): TerminalTheme {
-  const c = (name: ColourName) => colour(theme, name);
+  const c = (name: ColourName) => colourOf(theme[name], name);
+  const native = (name: keyof typeof NATIVE_COLOURS) => colourOf(NATIVE_COLOURS[name], name);
   return {
     foreground: c("foreground"),
     background: c("background"),
     cursor: c("cursor"),
     cursorText: c("cursorAccent"),
     selection: c("selectionBackground"),
+    found: native("found"),
+    foundCurrent: native("foundCurrent"),
+    scrollbar: native("scrollbar"),
     ansi: [
       c("black"),
       c("red"),

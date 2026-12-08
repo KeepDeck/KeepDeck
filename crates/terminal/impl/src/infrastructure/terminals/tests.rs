@@ -53,6 +53,9 @@ pub(super) fn theme() -> TerminalTheme {
         cursor: gray(240),
         cursor_text: gray(0),
         selection: gray(100),
+        found: gray(110),
+        found_current: gray(120),
+        scrollbar: gray(130),
         ansi: std::array::from_fn(|i| gray(10 * i as u8)),
     }
 }
