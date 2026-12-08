@@ -2,14 +2,18 @@
 //! and the line numbers stay unique; the frame's close matches a program's
 //! reprint to it, so the lines printed again keep their numbers. And the
 //! history as the screen reads it: a scan through the screen and the
-//! history, and the rows a view shows kept from packing.
+//! history, the rows a view shows kept from packing, and a view of another
+//! width than the screen's.
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{pack, CursorShape, LineNo, MouseTracking, RowId, TermColor, Toward, VtEmulator};
+use keepdeck_vt::{
+    pack, Cell, CursorShape, LineNo, MouseTracking, RenderView, RowId, TermColor, Toward,
+    VtEmulator,
+};
 
 use crate::support::{
-    cell, cursor, emulator, feed, held_lines, held_text, held_texts, screen, screen_text,
+    cell, cell_text, cursor, emulator, feed, held_lines, held_text, held_texts, screen, screen_text,
 };
 
 #[test]
@@ -538,4 +542,94 @@ fn show_keeps_the_history_block_it_shows_from_packing() {
     let bottom = row(&em, em.view().visible_start());
     em.show(bottom, 3);
     assert!(em.take_pack_job().is_none());
+}
+
+/// Every row a view holds: its id and its cells.
+fn view_rows(view: &RenderView<'_>) -> Vec<(RowId, Vec<Cell>)> {
+    view.rows(0..view.held())
+        .map(|shown| (shown.id, shown.row.cells().to_vec()))
+        .collect()
+}
+
+/// Cells as text: spacers skipped, an empty cell a space, trailing spaces
+/// cut.
+fn cells_text(cells: &[Cell]) -> String {
+    let text: String = cells
+        .iter()
+        .filter(|cell| !cell.flags().wide_char_spacer())
+        .map(|cell| cell_text(cell).replace('\0', " "))
+        .collect();
+    text.trim_end().to_string()
+}
+
+fn row_id(line: u64, sub: u32) -> RowId {
+    RowId {
+        line: LineNo(line),
+        sub,
+    }
+}
+
+#[test]
+fn a_view_at_another_width_reflows_the_history_and_cuts_the_screen() {
+    // A line of 25 cells in the history; on the screen `x`, `y` and a row
+    // with a wide character on columns 5 and 6.
+    let long = "a".repeat(25);
+    let mut em = screen(
+        10,
+        3,
+        100,
+        format!("{long}\r\nx\r\ny\r\nabcde中").as_bytes(),
+    );
+    let own = view_rows(&em.view());
+    assert_eq!(own.len(), 6, "the long line's three rows, then the screen");
+    let screen_ids: Vec<RowId> = own[3..].iter().map(|(id, _)| *id).collect();
+
+    let view = em.view_at(6);
+    assert_eq!((view.width(), view.cols()), (6, 10));
+    let narrow = view_rows(&view);
+    let ids: Vec<RowId> = narrow.iter().map(|(id, _)| *id).collect();
+    let long_rows: Vec<RowId> = (0..5).map(|sub| row_id(0, sub)).collect();
+    assert_eq!(ids[..5], long_rows[..], "the long line in five rows");
+    assert_eq!(ids[5..], screen_ids[..], "the screen keeps its ids");
+    assert!(narrow.iter().all(|(_, cells)| cells.len() == 6));
+    let texts: Vec<String> = narrow.iter().map(|(_, cells)| cells_text(cells)).collect();
+    assert_eq!(
+        texts,
+        ["aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "a", "x", "y", "abcde"],
+        "the wide character the cut splits is blanked"
+    );
+    for (at, (id, _)) in narrow.iter().enumerate() {
+        assert_eq!(view.index_of(*id), at, "{id:?}");
+    }
+    assert_eq!(view.visible_start(), 5);
+
+    let view = em.view_at(14);
+    let wide = view_rows(&view);
+    let ids: Vec<RowId> = wide.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids[..2], [row_id(0, 0), row_id(0, 1)], "two rows");
+    assert_eq!(ids[2..], screen_ids[..]);
+    assert!(wide.iter().all(|(_, cells)| cells.len() == 14));
+    let (_, last) = &wide[4];
+    assert_eq!(cells_text(last), "abcde中");
+    assert!(
+        last[10..].iter().all(|cell| *cell == Cell::default()),
+        "filled with empty cells"
+    );
+    for (at, (id, _)) in wide.iter().enumerate() {
+        assert_eq!(view.index_of(*id), at, "{id:?}");
+    }
+
+    let same = view_rows(&em.view_at(10));
+    assert_eq!(same, own, "at the screen's width, the screen's view");
+}
+
+#[test]
+fn the_alternate_screen_at_another_width_is_its_screen_cut() {
+    let mut em = screen(6, 2, 100, b"1\r\n2\r\n3\r\n4\x1b[?1049h\x1b[Habcdef\r\nghi");
+    let view = em.view_at(4);
+    assert_eq!(view.held(), 2, "the screen's rows only");
+    let rows = view_rows(&view);
+    assert!(rows.iter().all(|(_, cells)| cells.len() == 4));
+    let texts: Vec<String> = rows.iter().map(|(_, cells)| cells_text(cells)).collect();
+    assert_eq!(texts, ["abcd", "ghi"]);
 }

@@ -37,16 +37,23 @@ fn a_line_that_leaves_the_screen_whole_goes_to_the_store() {
     printed(&mut screen, "abcdefgh");
     let blank = Pen::default().erased();
     screen.scroll(&blank, false);
-    assert_eq!((screen.history(), screen.held()), (1, 3), "the open line");
+    assert_eq!(
+        (screen.history(), screen.held_at(4)),
+        (1, 3),
+        "the open line"
+    );
     screen.scroll(&blank, false);
-    assert_eq!((screen.history(), screen.held()), (0, 4));
+    assert_eq!((screen.history(), screen.held_at(4)), (0, 4));
     assert_eq!(screen.first_line(), LineNo(0));
     assert_eq!(screen.screen_line(), LineNo(1));
     assert_eq!(
-        screen.index_of(RowId {
-            line: LineNo(0),
-            sub: 1
-        }),
+        screen.index_of_at(
+            RowId {
+                line: LineNo(0),
+                sub: 1
+            },
+            4
+        ),
         1
     );
 }

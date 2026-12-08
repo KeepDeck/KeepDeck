@@ -27,12 +27,9 @@ impl Buffers {
                 alt.rows()
             ));
         }
-        if alt.held() != alt.rows() {
-            return Err(format!(
-                "alt holds {} lines for {} rows",
-                alt.held(),
-                alt.rows()
-            ));
+        let held = alt.held_at(alt.cols());
+        if held != alt.rows() {
+            return Err(format!("alt holds {held} lines for {} rows", alt.rows()));
         }
         if self.alt_active && alt.first_line() != main.screen_line() {
             return Err(format!(

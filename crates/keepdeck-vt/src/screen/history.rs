@@ -2,14 +2,16 @@
 //! store, the open line — the newest line's rows above the screen while its
 //! rest is on it — stays in the ring, and both count against the limit. The
 //! held rows are the store's, then the ring's; a row is known by its line's
-//! number and its place in the line (`RowId`).
+//! number and its place in the line (`RowId`). A view of another width than
+//! the screen's holds the store's lines laid out at its width and the
+//! ring's rows cut to it: the ring is the live screen, which keeps its own.
 
 use std::borrow::Cow;
 use std::ops::{ControlFlow, Range};
 
 use super::Screen;
 use crate::lines::{given_len, Closed, LineStore, LineText, Scratch, PIECE};
-use crate::{LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
+use crate::{Cell, LineNo, PackJob, Packed, Row, RowId, ShownRow, Toward};
 
 /// The rows a line pulled back for a resize counts against the limit, by
 /// its number: it keeps them when it goes back to the history.
@@ -286,14 +288,37 @@ impl Screen {
         })
     }
 
-    /// The rows the store holds.
-    fn stored(&self) -> usize {
-        self.store.as_ref().map_or(0, |store| store.rows() as usize)
+    /// The rows the store holds at `width`.
+    fn stored_at(&self, width: usize) -> usize {
+        self.store
+            .as_ref()
+            .map_or(0, |store| store.rows_at(width) as usize)
     }
 
-    /// How many rows are held: the history's, then the screen's.
-    pub(crate) fn held(&self) -> usize {
-        self.stored() + self.ring.lines.len()
+    /// The history's rows at `width` counted, for a view that wide to read
+    /// (`LineStore::count`).
+    pub(crate) fn count(&mut self, width: usize) {
+        if let Some(store) = &mut self.store {
+            store.count(width);
+        }
+    }
+
+    /// How many rows a view `width` wide holds: the history's laid out at
+    /// it, then the screen's.
+    pub(crate) fn held_at(&self, width: usize) -> usize {
+        self.stored_at(width) + self.ring.lines.len()
+    }
+
+    /// Ring row `row` as a view `width` wide shows it: borrowed at the
+    /// screen's width; else cut — a wide head the cut splits blanked — or
+    /// filled with empty cells, as the alternate screen's cut does it.
+    fn cut<'a>(&self, row: &'a Row, width: usize) -> Cow<'a, Row> {
+        if width == self.cols {
+            return Cow::Borrowed(row);
+        }
+        let mut row = row.clone();
+        row.resize(width, &Cell::default());
+        Cow::Owned(row)
     }
 
     /// The number of the first held line.
@@ -330,14 +355,20 @@ impl Screen {
         (id.line, start as usize + self.x)
     }
 
-    /// Held rows `range`, each with its id and its first cell's offset in
-    /// its line: the stored ones laid out, the ring's borrowed.
-    pub(crate) fn held_rows(&self, range: Range<usize>) -> impl Iterator<Item = ShownRow<'_>> {
-        let stored = self.stored();
+    /// Held rows `range` of a view `width` wide, each with its id and its
+    /// first cell's offset in its line: the stored ones laid out at
+    /// `width`, the ring's cut to it (`cut`) with the ids and offsets they
+    /// have on the screen.
+    pub(crate) fn held_rows_at(
+        &self,
+        range: Range<usize>,
+        width: usize,
+    ) -> impl Iterator<Item = ShownRow<'_>> {
+        let stored = self.stored_at(width);
         let mut laid = Vec::new();
         if let (Some(store), true) = (&self.store, range.start < stored) {
             let mut want = range.end.min(stored) - range.start;
-            let mut walk = store.rows_from(range.start as u64);
+            let mut walk = store.rows_from(range.start as u64, width);
             let (mut rows, mut starts) = (Vec::new(), Vec::new());
             while want > 0 {
                 let Some((line, skip)) = walk.next_line(&mut rows, &mut starts) else {
@@ -366,37 +397,38 @@ impl Screen {
                 .zip(&self.ring.lines)
                 .skip(ring.start)
                 .take(ring.len())
-                .map(|((id, start), row)| ShownRow {
+                .map(move |((id, start), row)| ShownRow {
                     id,
                     start,
-                    row: Cow::Borrowed(row),
+                    row: self.cut(row, width),
                 }),
         )
     }
 
-    /// Held row `index`; it panics past `held()`.
-    pub(crate) fn held_row(&self, index: usize) -> Cow<'_, Row> {
-        let stored = self.stored();
+    /// Held row `index` of a view `width` wide; it panics past
+    /// `held_at(width)`.
+    pub(crate) fn held_row_at(&self, index: usize, width: usize) -> Cow<'_, Row> {
+        let stored = self.stored_at(width);
         if index >= stored {
-            return Cow::Borrowed(&self.ring.lines[index - stored]);
+            return self.cut(&self.ring.lines[index - stored], width);
         }
-        self.held_rows(index..index + 1)
+        self.held_rows_at(index..index + 1, width)
             .next()
             .expect("a stored row")
             .row
     }
 
-    /// The index of the held row `id`: its line's last row past its rows,
-    /// the next held line's first row for a line not held (0 below the
-    /// first), and `held()` past the last.
-    pub(crate) fn index_of(&self, id: RowId) -> usize {
+    /// The index of the held row `id` in a view `width` wide: its line's
+    /// last row past its rows, the next held line's first row for a line
+    /// not held (0 below the first), and `held_at(width)` past the last.
+    pub(crate) fn index_of_at(&self, id: RowId, width: usize) -> usize {
         if id.line.0 < self.base {
             return self
                 .store
                 .as_ref()
-                .map_or(0, |store| store.index_of(id.line.0, id.sub) as usize);
+                .map_or(0, |store| store.index_of(id.line.0, id.sub, width) as usize);
         }
-        let stored = self.stored();
+        let stored = self.stored_at(width);
         let mut found = None;
         for (at, (row, _)) in self.ring_ids().enumerate() {
             if row.line == id.line {
@@ -408,7 +440,7 @@ impl Screen {
                 break;
             }
         }
-        found.map_or(self.held(), |at| stored + at)
+        found.map_or(self.held_at(width), |at| stored + at)
     }
 
     // --- Packing --------------------------------------------------------------
@@ -416,7 +448,7 @@ impl Screen {
     /// The view shows `rows` held rows from `top`: the stored lines among
     /// them stay unpacked.
     pub(crate) fn show(&mut self, top: RowId, rows: usize) {
-        let start = self.index_of(top) as u64;
+        let start = self.index_of_at(top, self.cols) as u64;
         if let Some(store) = &mut self.store {
             store.show(start..start + rows as u64);
         }

@@ -1,7 +1,10 @@
 //! The history: lines that left the main screen, in blocks, numbered for
 //! good, counted against the history limit by the rows they arrived in, and
-//! laid out at the store's width when read. Its closed blocks outside the
-//! view are handed out to be packed, and read through a cache once packed.
+//! laid out when read — at the store's width, or at any other a view reads
+//! them at. Their rows at the store's width are kept by line; at one other
+//! width by block, counted when read and kept while the block holds the
+//! same lines. Its closed blocks outside the view are handed out to be
+//! packed, and read through a cache once packed.
 
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
@@ -9,7 +12,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use super::block::BLOCK_LINES;
-use super::block::{Block, Body};
+use super::block::{Block, BlockView, Body, Counted};
 use super::line::{layout, rows_at, LineHeader, LineText};
 use super::pack::{Cache, PackJob, Packed, Unpacked};
 use super::reconcile::{reconcile, Fate};
@@ -106,9 +109,16 @@ impl LineStore {
         self.limit = limit;
     }
 
-    /// The held lines' rows at the store's width.
-    pub(crate) fn rows(&self) -> u64 {
-        self.rows
+    /// The held lines' rows at `width`: kept at the store's width, and at
+    /// another as its blocks are counted (`count`).
+    pub(crate) fn rows_at(&self, width: usize) -> u64 {
+        if width == self.width {
+            return self.rows;
+        }
+        self.blocks
+            .iter()
+            .map(|block| self.block_rows(block, width))
+            .sum()
     }
 
     /// The held lines' rows at the widths they arrived at, as the
@@ -265,16 +275,12 @@ impl LineStore {
         self.width = width;
         self.rows = 0;
         for block in &mut self.blocks {
-            let held = block.front..block.end;
-            // Only a line with a wide unit is counted from its body.
-            let wide = block.headers[held.clone()].iter().any(LineHeader::has_unit);
-            let bytes = wide.then(|| self.cache.take(block.made, &block.body));
+            let bytes = has_units(block).then(|| self.cache.take(block.made, &block.body));
             let view = bytes.as_ref().map(Unpacked::view);
             let mut rows = 0;
-            for index in held {
+            for index in block.front..block.end {
                 let header = &mut block.headers[index];
-                let layout = view.map_or(&[][..], |view| view.line(index).layout);
-                header.rows = rows_at(header, layout, width);
+                header.rows = count_line(header, view.as_ref(), index, width);
                 rows += u64::from(header.rows);
             }
             block.rows = rows;
@@ -282,19 +288,81 @@ impl LineStore {
         }
     }
 
-    // --- Reading ------------------------------------------------------------
-
-    /// The block and line holding held row `row` (below `rows()`), and the
-    /// row's place in its line.
-    fn locate(&self, mut row: u64) -> (usize, usize, u32) {
-        for (at, block) in self.blocks.iter().enumerate() {
-            if row >= block.rows {
-                row -= block.rows;
+    /// Counts the held lines' rows at `width`, another than the store's, a
+    /// block at a time — only the blocks whose lines changed since they
+    /// were last counted at it: growth, eviction and a line taken back
+    /// change them. A block keeps the count of one other width. Bodies are
+    /// read around the cache, so a count never pushes out the bodies a view
+    /// shows.
+    pub(crate) fn count(&mut self, width: usize) {
+        if width == self.width {
+            return;
+        }
+        for at in 0..self.blocks.len() {
+            let block = &self.blocks[at];
+            if block.counted(width).is_some() {
                 continue;
             }
-            let held = &block.headers[block.front..block.end];
-            for (index, header) in (block.front..).zip(held) {
-                let rows = u64::from(header.rows);
+            let rows = self
+                .lines_at(block, width)
+                .map(|(_, rows)| u64::from(rows))
+                .sum();
+            let block = &mut self.blocks[at];
+            block.other = Some(Counted {
+                width,
+                front: block.front,
+                end: block.end,
+                rows,
+            });
+        }
+    }
+
+    // --- Reading ------------------------------------------------------------
+
+    /// `block`'s held rows at `width`: its own count at the store's width,
+    /// the count kept at another — or, not counted at it, counted now.
+    fn block_rows(&self, block: &Block, width: usize) -> u64 {
+        if width == self.width {
+            return block.rows;
+        }
+        block.counted(width).unwrap_or_else(|| {
+            self.lines_at(block, width)
+                .map(|(_, rows)| u64::from(rows))
+                .sum()
+        })
+    }
+
+    /// `block`'s held lines, each with its rows at `width`: the headers'
+    /// at the store's width; at another laid out from the header, and from
+    /// the body — read once, around the cache — for a line with a unit.
+    fn lines_at<'a>(
+        &'a self,
+        block: &'a Block,
+        width: usize,
+    ) -> impl Iterator<Item = (usize, u32)> + 'a {
+        let own = width == self.width;
+        let bytes = (!own && has_units(block)).then(|| self.cache.peek(block.made, &block.body));
+        (block.front..block.end).map(move |index| {
+            let header = &block.headers[index];
+            if own {
+                return (index, header.rows);
+            }
+            let view = bytes.as_ref().map(Unpacked::view);
+            (index, count_line(header, view.as_ref(), index, width))
+        })
+    }
+
+    /// The block and line holding held row `row` at `width` (below
+    /// `rows_at(width)`), and the row's place in its line.
+    fn locate(&self, mut row: u64, width: usize) -> (usize, usize, u32) {
+        for (at, block) in self.blocks.iter().enumerate() {
+            let rows = self.block_rows(block, width);
+            if row >= rows {
+                row -= rows;
+                continue;
+            }
+            for (index, rows) in self.lines_at(block, width) {
+                let rows = u64::from(rows);
                 if row < rows {
                     return (at, index, row as u32);
                 }
@@ -304,16 +372,18 @@ impl LineStore {
         panic!("held row past the store's rows")
     }
 
-    /// The held rows from `start` on, a line at a time: each line's number,
-    /// its rows from the first asked and their first cells' offsets.
-    pub(crate) fn rows_from(&self, start: u64) -> StoredRows<'_> {
-        let (at, index, skip) = if start < self.rows {
-            self.locate(start)
+    /// The held rows at `width` from `start` on, a line at a time: each
+    /// line's number, its rows from the first asked and their first cells'
+    /// offsets.
+    pub(crate) fn rows_from(&self, start: u64, width: usize) -> StoredRows<'_> {
+        let (at, index, skip) = if start < self.rows_at(width) {
+            self.locate(start, width)
         } else {
             (self.blocks.len(), 0, 0)
         };
         StoredRows {
             store: self,
+            width,
             at,
             index,
             skip,
@@ -321,19 +391,18 @@ impl LineStore {
         }
     }
 
-    /// The index among the held rows of row `sub` of line `line` (its last
-    /// row past them); the next held line's first row for a line not held,
-    /// and `rows()` past the last.
-    pub(crate) fn index_of(&self, line: u64, sub: u32) -> u64 {
+    /// The index among the held rows at `width` of row `sub` of line
+    /// `line` (its last row past them); the next held line's first row for
+    /// a line not held, and `rows_at(width)` past the last.
+    pub(crate) fn index_of(&self, line: u64, sub: u32, width: usize) -> u64 {
         let mut before = 0;
         for block in &self.blocks {
             if line >= block.end_number() {
-                before += block.rows;
+                before += self.block_rows(block, width);
                 continue;
             }
-            for index in block.front..block.end {
+            for (index, rows) in self.lines_at(block, width) {
                 let number = block.number(index);
-                let rows = block.headers[index].rows;
                 if number == line {
                     return before + u64::from(sub.min(rows - 1));
                 }
@@ -401,8 +470,8 @@ impl LineStore {
             self.window = None;
             return;
         }
-        let (first, first_index, _) = self.locate(rows.start);
-        let (last, last_index, _) = self.locate(end - 1);
+        let (first, first_index, _) = self.locate(rows.start, self.width);
+        let (last, last_index, _) = self.locate(end - 1, self.width);
         self.window = Some((
             self.blocks[first].number(first_index),
             self.blocks[last].number(last_index),
@@ -672,6 +741,30 @@ fn shown(block: &Block, window: Option<(u64, u64)>) -> bool {
     })
 }
 
+/// Whether a held line of `block` holds a unit: only such a line's rows at
+/// another width are counted from its body.
+fn has_units(block: &Block) -> bool {
+    block.headers[block.front..block.end]
+        .iter()
+        .any(LineHeader::has_unit)
+}
+
+/// Line `index`'s rows at `width`: from its header alone, or with its
+/// layout too when it holds a unit — `body` is its block's, given when a
+/// held line of the block holds one.
+fn count_line(
+    header: &LineHeader,
+    body: Option<&BlockView<'_>>,
+    index: usize,
+    width: usize,
+) -> u32 {
+    let layout = match body {
+        Some(view) if header.has_unit() => view.line(index).layout,
+        _ => &[],
+    };
+    rows_at(header, layout, width)
+}
+
 /// Line `index` of `block` laid out at `width`, its body read through the
 /// cache.
 fn line_rows(cache: &mut Cache, block: &Block, index: usize, width: usize) -> Vec<Row> {
@@ -697,9 +790,11 @@ fn own_rows(cache: &mut Cache, block: &Block, index: usize) -> (Vec<Row>, u32) {
     (rows, header.arrival)
 }
 
-/// The store's held rows from a start, one line at a time.
+/// The store's held rows at a width from a start, one line at a time.
 pub(crate) struct StoredRows<'a> {
     store: &'a LineStore,
+    /// The width the lines are laid out at.
+    width: usize,
     at: usize,
     index: usize,
     /// The rows of the next line to leave out.
@@ -730,7 +825,7 @@ impl StoredRows<'_> {
             view.line(index),
             &block.headers[index],
             view.palette(),
-            store.width,
+            self.width,
             rows,
             starts,
         );

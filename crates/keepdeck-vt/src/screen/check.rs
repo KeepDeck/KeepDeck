@@ -25,8 +25,9 @@ impl Screen {
         if cols < 2 || rows < 1 {
             return Err(format!("the screen is {cols}×{rows}"));
         }
-        if self.held() < rows {
-            return Err(format!("{} lines held for {rows} rows", self.held()));
+        let held = self.held_at(cols);
+        if held < rows {
+            return Err(format!("{held} lines held for {rows} rows"));
         }
         // The rows of history the limit counts: the stored lines' rows as
         // they arrived, and the open line's.

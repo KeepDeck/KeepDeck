@@ -43,7 +43,10 @@ fn reset_sets_the_history_aside_and_shows_main() {
     buffers.reset();
     assert!(!buffers.alt_active());
     assert_eq!(
-        (buffers.active().first_line(), buffers.active().held()),
+        (
+            buffers.active().first_line(),
+            buffers.active().held_at(buffers.active().cols())
+        ),
         (LineNo(1), 2)
     );
 }

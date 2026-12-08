@@ -204,6 +204,16 @@ pub(super) enum Body {
     Packed(Box<[u8]>),
 }
 
+/// A block's held lines' rows at another width than the store's, as
+/// counted for the lines `front..end`: right while it holds those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Counted {
+    pub(super) width: usize,
+    pub(super) front: usize,
+    pub(super) end: usize,
+    pub(super) rows: u64,
+}
+
 /// Consecutive lines, numbered from `base`: those in `front..end` are held.
 pub(super) struct Block {
     /// The number of line 0.
@@ -218,6 +228,8 @@ pub(super) struct Block {
     pub(super) headers: Vec<LineHeader>,
     /// The held lines' rows at the store's width.
     pub(super) rows: u64,
+    /// Their rows at one other width, as last counted.
+    pub(super) other: Option<Counted>,
     pub(super) body: Body,
 }
 
@@ -231,8 +243,20 @@ impl Block {
             end: 0,
             headers: Vec::new(),
             rows: 0,
+            other: None,
             body: Body::Open(Builder::default()),
         }
+    }
+
+    /// Its held lines' rows at `width`, if counted at it for the lines it
+    /// holds now: eviction and growth move `front` and `end`, and a line
+    /// the open block takes back is dropped with the count.
+    pub(super) fn counted(&self, width: usize) -> Option<u64> {
+        self.other
+            .filter(|counted| {
+                (counted.width, counted.front, counted.end) == (width, self.front, self.end)
+            })
+            .map(|counted| counted.rows)
     }
 
     /// The number of the line after the last held one.
@@ -265,11 +289,13 @@ impl Block {
     }
 
     /// Lines from `end` on leave an open block's builder, so it takes the
-    /// next line at `end`.
+    /// next line at `end`; its count at another width goes with them, as
+    /// the line it takes there may lay out otherwise.
     pub(super) fn trim_open(&mut self) {
         if let Body::Open(builder) = &mut self.body {
             builder.truncate(self.end);
             self.headers.truncate(self.end);
+            self.other = None;
         }
     }
 }

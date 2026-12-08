@@ -1,5 +1,5 @@
-//! The screen as a renderer reads it: borrowed where it can be, the
-//! history's rows laid out as they are read.
+//! The screen as a renderer reads it, at the width the renderer draws:
+//! borrowed where it can be, the history's rows laid out as they are read.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -7,18 +7,25 @@ use std::ops::Range;
 use crate::screen::Screen;
 use crate::{Colors, LineNo, Row, RowId};
 
-/// A view of the shown screen: the held rows (history first, then the
-/// screen), each known by its `RowId`, the cursor and the colours. Cheap to
-/// make; use it within the frame.
+/// A view of the shown screen at a width (`width`): the held rows (history
+/// first, then the screen), each known by its `RowId`, the cursor and the
+/// colours. At the screen's width its rows are the screen's; at another the
+/// history's lines are laid out at the view's width — xterm's reflow — and
+/// the screen's rows, with the newest line's rows above it, are cut to it
+/// or filled with empty cells, keeping their ids: the screen is live, and
+/// its size is the program's. Every row has `width` cells. Cheap to make;
+/// use it within the frame.
 #[derive(Clone, Copy)]
 pub struct RenderView<'a> {
     screen: &'a Screen,
+    width: usize,
     cursor: CursorState,
     colors: &'a Colors,
 }
 
 /// A held row: its id, the offset of its first cell in its line, and its
-/// cells — the screen's borrowed, the history's laid out at the width.
+/// cells — the screen's borrowed (cut at another width), the history's laid
+/// out at the view's width.
 #[derive(Debug, Clone)]
 pub struct ShownRow<'a> {
     pub id: RowId,
@@ -26,12 +33,12 @@ pub struct ShownRow<'a> {
     pub row: Cow<'a, Row>,
 }
 
-/// The cursor as a renderer draws it.
+/// The cursor as a renderer draws it, on the screen's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorState {
     pub row: usize,
-    /// `cols` while a wrap is pending, as xterm's `x`: where to draw it on
-    /// the row is the renderer's choice.
+    /// The screen's `cols` while a wrap is pending, as xterm's `x`: where to
+    /// draw it on the row is the renderer's choice.
     pub col: usize,
     pub visible: bool,
     pub shape: CursorShape,
@@ -47,17 +54,24 @@ pub enum CursorShape {
 }
 
 impl<'a> RenderView<'a> {
-    pub(crate) fn new(screen: &'a Screen, cursor: CursorState, colors: &'a Colors) -> Self {
+    pub(crate) fn new(
+        screen: &'a Screen,
+        width: usize,
+        cursor: CursorState,
+        colors: &'a Colors,
+    ) -> Self {
         Self {
             screen,
+            width,
             cursor,
             colors,
         }
     }
 
-    /// How many rows are held: the history, then the screen.
+    /// How many rows are held at the view's width: the history, then the
+    /// screen.
     pub fn held(&self) -> usize {
-        self.screen.held()
+        self.screen.held_at(self.width)
     }
 
     pub fn visible_rows(&self) -> usize {
@@ -69,8 +83,14 @@ impl<'a> RenderView<'a> {
         self.held() - self.visible_rows()
     }
 
+    /// The live screen's columns, whatever the view's width.
     pub fn cols(&self) -> usize {
         self.screen.cols()
+    }
+
+    /// The width the view's rows are laid out at: each has as many cells.
+    pub fn width(&self) -> usize {
+        self.width
     }
 
     /// The first held line.
@@ -80,19 +100,19 @@ impl<'a> RenderView<'a> {
 
     /// Held row `index`; it panics past `held()`.
     pub fn row(&self, index: usize) -> Cow<'a, Row> {
-        self.screen.held_row(index)
+        self.screen.held_row_at(index, self.width)
     }
 
     /// Held rows `range`, with their ids.
     pub fn rows(&self, range: Range<usize>) -> impl Iterator<Item = ShownRow<'a>> {
-        self.screen.held_rows(range)
+        self.screen.held_rows_at(range, self.width)
     }
 
     /// The index of held row `id`: its line's last row past its rows, the
     /// next held line's first row for a line not held (0 below the first),
     /// and `held()` past the last.
     pub fn index_of(&self, id: RowId) -> usize {
-        self.screen.index_of(id)
+        self.screen.index_of_at(id, self.width)
     }
 
     pub fn cursor(&self) -> CursorState {

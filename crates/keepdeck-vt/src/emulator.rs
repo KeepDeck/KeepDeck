@@ -213,8 +213,28 @@ impl VtEmulator {
         state.printing = false;
     }
 
-    /// The shown screen, borrowed.
+    /// The shown screen, borrowed: a view as wide as the screen.
     pub fn view(&self) -> RenderView<'_> {
+        self.render(self.state.buffers.active().cols())
+    }
+
+    /// The shown screen as a view `width` columns wide (at least 1) reads
+    /// it: the history's lines laid out at `width`, as xterm's reflow lays
+    /// them, and the screen's rows — the newest line's above it with them —
+    /// cut to it or filled with empty cells, each keeping its id; the
+    /// screen stays the program's size. At the screen's width it is
+    /// [`view`](Self::view). The history's rows at `width` are counted
+    /// first, a block at a time, and kept while a block holds the same
+    /// lines; a block keeps one other width counted, so a view at a third
+    /// counts anew each time.
+    pub fn view_at(&mut self, width: usize) -> RenderView<'_> {
+        let width = width.max(1);
+        self.state.buffers.active_mut().count(width);
+        self.render(width)
+    }
+
+    /// The shown screen as a view `width` wide reads it.
+    fn render(&self, width: usize) -> RenderView<'_> {
         let state = &self.state;
         let screen = state.buffers.active();
         let cursor = CursorState {
@@ -223,7 +243,7 @@ impl VtEmulator {
             visible: !state.cursor.hidden,
             shape: state.cursor.shape,
         };
-        RenderView::new(screen, cursor, &state.colors)
+        RenderView::new(screen, width, cursor, &state.colors)
     }
 
     /// Ends a frame: the caller calls it when a batch of the program's

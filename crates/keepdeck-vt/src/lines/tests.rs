@@ -391,15 +391,19 @@ impl Pair {
         let mut rows = Vec::new();
         let mut starts = Vec::new();
         let mut held = Vec::new();
-        let mut walk = store.rows_from(0);
+        let width = reference.width.max(1);
+        let mut walk = store.rows_from(0, width);
         while let Some((number, _)) = walk.next_line(&mut rows, &mut starts) {
             held.push(number);
         }
         assert_eq!(held, numbers, "the held numbers");
         assert_eq!(store.lines(), numbers.len());
         assert_eq!(store.arrival(), reference.arrival(), "the arrival rows");
-        assert_eq!(store.rows(), expected.len() as u64, "the rows at the width");
-        let width = reference.width.max(1);
+        assert_eq!(
+            store.rows_at(width),
+            expected.len() as u64,
+            "the rows at the width"
+        );
         for (at, (row, (number, sub, want))) in rows.iter().zip(&expected).enumerate() {
             assert_eq!(row.cells().len(), width);
             assert_eq!(
@@ -413,7 +417,7 @@ impl Pair {
             for line in [0, *first, first + (last - first) / 2, *last, last + 1] {
                 for sub in [0, 1, 7] {
                     assert_eq!(
-                        store.index_of(line, sub),
+                        store.index_of(line, sub, width),
                         reference.index_of(line, sub),
                         "index of line {line} row {sub}"
                     );
@@ -478,7 +482,7 @@ fn stored(rows: &[Row], width: usize) -> Vec<Row> {
     store.push(rows, 0, None);
     store.set_width(width);
     let (mut out, mut starts) = (Vec::new(), Vec::new());
-    store.rows_from(0).next_line(&mut out, &mut starts);
+    store.rows_from(0, width).next_line(&mut out, &mut starts);
     out
 }
 
@@ -563,9 +567,9 @@ fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
     let mut store = LineStore::new(usize::MAX, 5);
     store.push(&rows, 0, None);
     store.set_width(4);
-    assert_eq!(store.rows(), 2, "counted");
+    assert_eq!(store.rows_at(4), 2, "counted");
     let (mut back, mut starts) = (Vec::new(), Vec::new());
-    store.rows_from(0).next_line(&mut back, &mut starts);
+    store.rows_from(0, 4).next_line(&mut back, &mut starts);
     assert_rows(&back, &rows);
 }
 
@@ -735,7 +739,7 @@ type ReadBack = (Vec<(Vec<Cell>, bool)>, Vec<(LineNo, String)>);
 /// What the store gives back.
 fn read_back(store: &mut LineStore) -> ReadBack {
     let (mut rows, mut starts) = (Vec::new(), Vec::new());
-    let mut walk = store.rows_from(0);
+    let mut walk = store.rows_from(0, 20);
     while walk.next_line(&mut rows, &mut starts).is_some() {}
     let rows = rows
         .iter()
@@ -761,7 +765,7 @@ fn first_line(job: &PackJob) -> u64 {
 
 /// The held rows of line `number`, as `show` takes them.
 fn rows_of(store: &LineStore, number: u64) -> std::ops::Range<u64> {
-    let top = store.index_of(number, 0);
+    let top = store.index_of(number, 0, 20);
     top..top + 3
 }
 
@@ -939,4 +943,137 @@ fn a_late_result_for_a_gone_block_is_dropped() {
     assert_eq!(read_back(&mut store), written, "line 3 keeps its new text");
     let again = store.take_pack_job().expect("the block written again");
     assert_ne!(again.made, job.made, "a body written again is a new block");
+}
+
+// --- At another width -----------------------------------------------------------
+
+/// The store's rows at `width`, another than its own, against the
+/// reference's at that width: every row, how many, a walk from the middle,
+/// and where rows are found.
+fn assert_at(store: &mut LineStore, reference: &Reference, width: usize) {
+    store.count(width);
+    let reference = Reference {
+        width,
+        ..reference.clone()
+    };
+    let expected = reference.rows();
+    assert_eq!(
+        store.rows_at(width),
+        expected.len() as u64,
+        "the rows at {width}"
+    );
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut walk = store.rows_from(0, width);
+    while walk.next_line(&mut rows, &mut starts).is_some() {}
+    assert_eq!(rows.len(), expected.len(), "the rows walked at {width}");
+    for (at, (row, (number, sub, want))) in rows.iter().zip(&expected).enumerate() {
+        assert_eq!(
+            (row.cells(), row.wrapped()),
+            (want.cells(), want.wrapped()),
+            "row {at} at {width}: line {number} row {sub}"
+        );
+    }
+    let middle = expected.len() / 2;
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let (number, sub, want) = &expected[middle];
+    assert_eq!(
+        store
+            .rows_from(middle as u64, width)
+            .next_line(&mut rows, &mut starts),
+        Some((*number, *sub)),
+        "the walk from row {middle} at {width}"
+    );
+    assert_eq!(rows[0].cells(), want.cells());
+    let numbers: Vec<u64> = reference.lines.iter().map(|line| line.number).collect();
+    let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else {
+        return;
+    };
+    for line in [first, first + (last - first) / 2, last, last + 1] {
+        for sub in [0, 1, 7] {
+            assert_eq!(
+                store.index_of(line, sub, width),
+                reference.index_of(line, sub),
+                "index of line {line} row {sub} at {width}"
+            );
+        }
+    }
+}
+
+/// The reference holding styled lines `numbers`, at 20 columns.
+fn styled_reference(numbers: std::ops::Range<u64>) -> Reference {
+    Reference {
+        lines: numbers
+            .map(|number| {
+                let rows = styled_line(number);
+                RefLine {
+                    number,
+                    arrival: rows.len() as u32,
+                    rows,
+                }
+            })
+            .collect(),
+        limit: usize::MAX,
+        width: 20,
+        cut: false,
+    }
+}
+
+#[test]
+fn the_history_at_another_width_is_the_reference_s_reflow() {
+    let count = BLOCK_LINES as u64 + 40;
+    let mut store = styled_store(count);
+    // The closed block is read from its packed body.
+    pack_all(&mut store);
+    let reference = styled_reference(0..count);
+    for width in [7, 33] {
+        assert_at(&mut store, &reference, width);
+    }
+    // At its own width nothing changed.
+    assert_at(&mut store, &reference, 20);
+}
+
+#[test]
+fn counts_at_another_width_follow_growth_eviction_and_a_pull() {
+    let mut pair = Pair::new();
+    for number in 0..200 {
+        pair.push(styled_line(number));
+    }
+    assert_at(&mut pair.store, &pair.reference, 7);
+    // The open block closes at 256 lines, and the next opens.
+    for number in 200..300 {
+        pair.push(styled_line(number));
+    }
+    assert_at(&mut pair.store, &pair.reference, 7);
+    // The limit evicts into the first block's middle.
+    let kept: u64 = pair
+        .reference
+        .lines
+        .iter()
+        .skip(128)
+        .map(|line| u64::from(line.arrival))
+        .sum();
+    pair.apply(&Op::Limit(kept as usize));
+    assert_eq!(pair.store.first(), Some(128));
+    assert_at(&mut pair.store, &pair.reference, 7);
+    // The newest line taken back, and a line of other rows at 7 stored in
+    // its place — its number, the open block's same index — as a resize
+    // gives a line back.
+    let pulled = pair.reference.lines.back().expect("a held line").clone();
+    pair.apply(&Op::Pull(1));
+    pair.next = pulled.number;
+    let short = arrive(
+        &Spec {
+            pieces: Vec::new(),
+            width: 20,
+            continues: false,
+        },
+        1,
+    );
+    assert_ne!(
+        reference::layout(&pulled.rows, 7).len(),
+        reference::layout(&short, 7).len(),
+        "the line in its place lays out otherwise"
+    );
+    pair.push(short);
+    assert_at(&mut pair.store, &pair.reference, 7);
 }

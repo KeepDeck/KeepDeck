@@ -185,9 +185,10 @@ proptest! {
         for &byte in &run {
             by_char.print(charset.map(char::from(byte)), &print, &mut char_join);
         }
-        prop_assert_eq!(by_run.held(), by_char.held());
-        for at in 0..by_run.held() {
-            prop_assert_eq!(by_run.held_row(at), by_char.held_row(at), "held row {}", at);
+        let cols = by_run.cols();
+        prop_assert_eq!(by_run.held_at(cols), by_char.held_at(cols));
+        for at in 0..by_run.held_at(cols) {
+            prop_assert_eq!(by_run.held_row_at(at, cols), by_char.held_row_at(at, cols), "held row {}", at);
         }
         prop_assert_eq!((by_run.x, by_run.y, run_join), (by_char.x, by_char.y, char_join));
         prop_assert_eq!(by_run.first_line(), by_char.first_line());
