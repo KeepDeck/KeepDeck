@@ -3118,6 +3118,64 @@ fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
     assert_eq!(released(&sim), vec![(pane, false)], "once");
 }
 
+/// A fork turned back with the team made for it removes that team whole,
+/// and with it every member the team took while the fork ran. Each such
+/// pane is retired and let go of as the fork's own: once its launch — which
+/// its team's forgetting stops — is over; once; never in place. The fork
+/// ends only once every one is let go of, and their rows leave the world.
+#[test]
+fn a_fork_turned_back_lets_go_of_every_member_its_own_team_took_meanwhile() {
+    let releases = |sim: &Sim| -> Vec<PaneId> {
+        let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. }));
+        due.into_iter()
+            .filter_map(|due| match due.cmd {
+                Cmd::Release { pane, in_place: false, .. } => Some(pane),
+                _ => None,
+            })
+            .collect()
+    };
+    let (mut sim, op, pane, _) = forked_onto_a_team_of_its_own(Site::Root);
+    // A member seated on the fork's team while it waits for its binding, and
+    // launched.
+    let ask = sim.intent(seat("f"));
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    sim.save();
+    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    let member = minted.panes[0];
+    let Answer::Leased { permit } = lease(&mut sim, member.0, "/repo") else { panic!("not leased") };
+    let Answer::Admitted { attempt } = admit(&mut sim, permit, member.0, "/repo") else { panic!("not admitted") };
+    let session = sim.appear(LaunchOwner::Pane { pane: member }, Some(attempt), Some("/repo"));
+
+    sim.reply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }), Outcome::Rejected { why: why("unbound") });
+    assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::RemoveTeam { .. })).len(), 1, "the team goes whole");
+    assert!(sim.owed().contains(&Effect::Stop { session }), "the member's process is stopped");
+    assert_eq!(releases(&sim), vec![pane], "not the member while its session lives");
+
+    // All else carried out but the member's stop: the fork waits for it.
+    for _ in 0..5 {
+        sim.flush_journals();
+        for effect in sim.owed() {
+            if let Effect::Clean { op, step, .. } = effect {
+                sim.send(Event::StepDone { op, step, result: Ok(()) });
+            }
+        }
+        sim.apply(|_| true);
+        sim.save();
+    }
+    assert_eq!(sim.owed(), vec![Effect::Stop { session }], "nothing else is left");
+    assert!(sim.state.ops.contains_key(&op), "the fork waits for the member's launch to be over");
+    assert_eq!(released(&sim), vec![(pane, false)]);
+
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(releases(&sim), vec![member], "then the member is let go of");
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "{:?}", sim.state.ops);
+    assert_eq!(released(&sim), vec![(pane, false), (member, false)], "each once");
+    assert_eq!(retired(&sim, member), 1);
+    assert!(!sim.state.world.panes.contains_key(&member) && !sim.state.world.teams.contains_key(&team("f")), "its row leaves with the team");
+    assert!(sim.state.forgotten.panes.contains(&member), "and it stays forgotten");
+}
+
 /// A fork turned back lets go only of a pane it removes in this launch: one
 /// whose add was refused never had rows, so the page never leased it, and
 /// one restored at boot was a past launch's — nothing in this one holds it.
@@ -3129,6 +3187,47 @@ fn a_fork_turned_back_lets_go_only_of_a_pane_it_removed_in_this_launch() {
     let sim = a_fork_restored_at_boot();
     assert!(sim.carried.contains(&Cmd::RemovePane { workspace: ws(), pane: PaneId(1) }), "its rows go: {:?}", sim.carried);
     assert_eq!(released(&sim), vec![], "restored at boot");
+}
+
+/// A fork restored at boot whose team-1 was made for it takes that team's
+/// members only with its rows: its pane on the deck, the team goes whole,
+/// pane 2 seated meanwhile with it — forgotten, out of the world, and
+/// neither let go of nor retired, for nothing in this launch holds it. Its
+/// pane gone already, no rows go, and the members stay.
+#[test]
+fn a_fork_restored_at_boot_takes_the_members_of_its_team_only_with_its_rows_and_lets_go_of_none() {
+    let restored = |pane: u64| {
+        let ticket = Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/1".into(), base: None };
+        let entry = Entry {
+            op: OpId(6),
+            workspace: ws(),
+            work: Work::Fork {
+                pane: PaneId(pane),
+                source: SessionKey { agent: "claude".into(), session: "s".into() },
+                team: Some(team("1")),
+                ticket: Some(ticket),
+                discard: None,
+            },
+            joined: vec![],
+            commands: vec![],
+            done: vec![],
+        };
+        let mut sim = Sim::booted_with(deck(), vec![entry]);
+        sim.drive();
+        assert!(sim.disk.is_empty(), "the fork has ended");
+        sim
+    };
+    let member = PaneId(2);
+
+    let sim = restored(1);
+    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("1") }), "its team goes whole: {:?}", sim.carried);
+    assert!(sim.state.forgotten.panes.contains(&member) && !sim.state.world.panes.contains_key(&member), "the member with it");
+    assert_eq!(released(&sim), vec![], "a past launch's panes");
+    assert_eq!(retired(&sim, member), 0);
+
+    let sim = restored(9);
+    assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::RemoveTeam { .. } | Cmd::RemovePane { .. })), "no rows go: {:?}", sim.carried);
+    assert!(sim.state.world.panes.contains_key(&member) && !sim.state.forgotten.panes.contains(&member), "the member stays");
 }
 
 #[test]
