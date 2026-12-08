@@ -3010,6 +3010,30 @@ fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     assert_eq!(retired(&sim, pane), 1, "added, then turned back");
 
     // Its add refused: no rows to remove, a plan all the same.
+    let (sim, pane) = a_fork_whose_add_was_refused();
+    assert_eq!(retired(&sim, pane), 1, "its add refused");
+
+    // Restored at boot: no hook of this launch was called, nothing was
+    // built in it.
+    let sim = a_fork_restored_at_boot();
+    assert_eq!(retired(&sim, PaneId(1)), 0, "restored at boot");
+
+    // Its hook past its deadline: not while the call still runs — a build
+    // still running would put the plan back — and once it has ended.
+    let (mut sim, _, op) = forking();
+    let pane = fork_pane(&sim, op);
+    sim.send(Event::Timer(Timer::Fork { op }));
+    sim.apply(|cmd| matches!(cmd, Cmd::DropBuild { .. } | Cmd::Fork { .. }));
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Retire { .. })).is_empty(), "the hook's call still runs");
+    sim.send(Event::HookEnded { op });
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "the fork has ended");
+    assert_eq!(retired(&sim, pane), 1, "its hook past its deadline");
+}
+
+/// A fork into team-r whose add the deck refused, run to its end: its
+/// hook was called, its pane got no rows. Its pane.
+fn a_fork_whose_add_was_refused() -> (Sim, PaneId) {
     let (mut sim, ask, op) = forking();
     let pane = fork_pane(&sim, op);
     sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
@@ -3019,10 +3043,12 @@ fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     assert!(matches!(sim.answer(ask), Some(Answer::Refused { .. })));
     sim.drive();
     assert!(sim.disk.is_empty(), "the fork has ended");
-    assert_eq!(retired(&sim, pane), 1, "its add refused");
+    (sim, pane)
+}
 
-    // Restored at boot: no hook of this launch was called, nothing was
-    // built in it.
+/// A fork onto pane 1, open in the journal at boot, run to its end: its
+/// pane is on the deck, and no hook of this launch was called for it.
+fn a_fork_restored_at_boot() -> Sim {
     let entry = Entry {
         op: OpId(6),
         workspace: ws(),
@@ -3040,19 +3066,59 @@ fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     let mut sim = Sim::booted_with(deck(), vec![entry]);
     sim.drive();
     assert!(sim.disk.is_empty(), "the fork has ended");
-    assert_eq!(retired(&sim, PaneId(1)), 0, "restored at boot");
+    sim
+}
 
-    // Its hook past its deadline: not while the call still runs — a build
-    // still running would put the plan back — and once it has ended.
-    let (mut sim, _, op) = forking();
-    let pane = fork_pane(&sim, op);
-    sim.send(Event::Timer(Timer::Fork { op }));
-    sim.apply(|cmd| matches!(cmd, Cmd::DropBuild { .. } | Cmd::Fork { .. }));
-    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Retire { .. })).is_empty(), "the hook's call still runs");
-    sim.send(Event::HookEnded { op });
+/// A fork turned back lets go of the pane whose rows it removes — the slot
+/// its process held — as a stop does: once nothing of its launch runs, not
+/// while a launch of the pane is admitted or its session lives; once; never
+/// in place, for the pane leaves. The fork ends only once the page has let
+/// go. A pane that never launched is let go of at once.
+#[test]
+fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
+    let refuse_binding = |sim: &mut Sim| sim.reply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }), Outcome::Rejected { why: why("unbound") });
+    let pending = |sim: &Sim| -> Vec<Cmd> { sim.pending().into_iter().map(|due| due.cmd).collect() };
+    let due = |sim: &Sim| -> Vec<Cmd> { pending(sim).into_iter().filter(|cmd| matches!(cmd, Cmd::Release { .. })).collect() };
+    let release = |pane| Cmd::Release { workspace: ws(), pane, in_place: false };
+
+    // Its launch admitted, then its binding refused.
+    let (mut sim, op, pane) = forked_up_to_its_binding();
+    let Answer::Leased { permit } = lease(&mut sim, pane.0, "/repo") else { panic!("not leased") };
+    let Answer::Admitted { attempt } = admit(&mut sim, permit, pane.0, "/repo") else { panic!("not admitted") };
+    refuse_binding(&mut sim);
+    assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Undoing), "turned back");
+    assert_eq!(due(&sim), vec![], "not while a launch of its pane is admitted");
+    let session = sim.appear(LaunchOwner::Pane { pane }, Some(attempt), Some("/repo"));
+    assert_eq!(due(&sim), vec![], "not while its session lives");
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(due(&sim), vec![release(pane)]);
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Release { .. }));
+    assert!(sim.state.ops.contains_key(&op), "it waits for the page to let go");
+    assert_eq!(pending(&sim), vec![release(pane)], "and for nothing else");
     sim.drive();
-    assert!(sim.state.ops.is_empty(), "the fork has ended");
-    assert_eq!(retired(&sim, pane), 1, "its hook past its deadline");
+    assert!(sim.state.ops.is_empty(), "and ends once it has: {:?}", sim.state.ops);
+    assert_eq!(released(&sim), vec![(pane, false)], "once");
+
+    // Never launched: nothing of its launch to wait for.
+    let (mut sim, op, pane) = forked_up_to_its_binding();
+    refuse_binding(&mut sim);
+    assert_eq!(due(&sim), vec![release(pane)], "at once");
+    sim.drive();
+    assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
+    assert_eq!(released(&sim), vec![(pane, false)], "once");
+}
+
+/// A fork turned back lets go only of a pane it removes in this launch: one
+/// whose add was refused never had rows, so the page never leased it, and
+/// one restored at boot was a past launch's — nothing in this one holds it.
+#[test]
+fn a_fork_turned_back_lets_go_only_of_a_pane_it_removed_in_this_launch() {
+    let (sim, _) = a_fork_whose_add_was_refused();
+    assert_eq!(released(&sim), vec![], "its add refused");
+
+    let sim = a_fork_restored_at_boot();
+    assert!(sim.carried.contains(&Cmd::RemovePane { workspace: ws(), pane: PaneId(1) }), "its rows go: {:?}", sim.carried);
+    assert_eq!(released(&sim), vec![], "restored at boot");
 }
 
 #[test]

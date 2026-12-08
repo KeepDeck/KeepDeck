@@ -1368,10 +1368,13 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     let made_team = fork.create.as_ref().filter(|create| create.ticket.is_some() || fork.added).map(|create| create.team.clone());
     // What the page holds of the pane ends with its launch, as every way a
-    // pane leaves retires it: the plan its hook built, what its process
-    // said. Keyed on the hook, not on the rows — a fork whose add was
-    // refused has none, and a plan all the same — and sent past the gate
-    // above, so no build still running can put the plan back.
+    // pane leaves retires it and lets it go: the plan its hook built, what
+    // its process said, and the slot its process held. Keyed on the hook —
+    // a fork restored at boot has a pane of a past launch, nothing in this
+    // one holds it — and, for the plan, not on the rows: a fork whose add
+    // was refused has none, and a plan all the same. Sent past the gate
+    // above, so no build still running can put the plan back and no process
+    // of the pane runs in the slot let go of.
     if fork.hook_sent {
         let op = state.ops.get_mut(&id).expect("the op");
         op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane });
@@ -1383,6 +1386,11 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
             Some(team) => Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() },
             None => Cmd::RemovePane { workspace: workspace.clone(), pane: fork.pane },
         });
+        // The slot goes with the rows: the page leases a pane only once its
+        // rows are on, and the pane leaves — nothing replaces its process.
+        if fork.hook_sent {
+            op.send_once(Cmd::Release { workspace: workspace.clone(), pane: fork.pane, in_place: false });
+        }
         state.forgotten.panes.insert(fork.pane);
         if let Some(team) = &made_team {
             state.forgotten.teams.insert(team.clone());

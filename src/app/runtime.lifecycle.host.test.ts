@@ -120,6 +120,24 @@ describe("the runtime and the lifecycle machine, on the host", () => {
       await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
       expect(released(host(), old.session)?.answer).toBe(releasedFor(old.mode));
     });
+
+    it("releases the terminal of a fork's agent that never took up the conversation, once the fork is taken back", async () => {
+      const d = await open();
+      const { ws, paneId, session } = await d.agentUp();
+      d.stub.rejectForks = true;
+      const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: d.pane(paneId).team.teamId });
+      if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
+      const fork = forked.minted.panes[0];
+      if (!fork) throw new Error("the fork minted no pane");
+      // Its agent was opened, and the fork is over: its pane leaves the
+      // machine's world only once the page has answered the release.
+      await host().until("the fork is taken back", () => opens(host(), fork).length === 1 && d.phase(fork) === null && d.settled(), 15_000);
+      const [old] = opens(host(), fork);
+      expect(d.slot(fork)).toBe("none");
+      expect(released(host(), old.session)?.answer).toBe(releasedFor(old.mode));
+      expect(exitOn(host(), old.channel)).toBeGreaterThanOrEqual(0);
+      expect(exitOn(host(), old.channel)).toBeLessThan(released(host(), old.session)?.at ?? -1);
+    });
   });
 
   it("asks the machine to move a member whose folder is gone onto the root's team, writing nothing itself", async () => {
