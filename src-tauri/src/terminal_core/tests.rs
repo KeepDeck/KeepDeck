@@ -426,6 +426,33 @@ async fn the_layout_is_placed_on_the_display_and_a_page_gone_is_a_new_page_life(
     assert_eq!(calls(&told), [Call::Connect]);
 }
 
+/// Waits until `session` is over, as the sessions machine says.
+async fn ended(sessions: &SessionMachine, session: SessionId) {
+    let mut states = sessions.machine.state();
+    let over = states.wait_for(|at| at.value.rows.get(&session.0).is_some_and(|row| row.over()));
+    tokio::time::timeout(WAIT, over)
+        .await
+        .expect("it ends in time")
+        .expect("the machine runs");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_claim_and_the_pages_death_stop_the_sessions_of_the_page_life_before() {
+    let sessions = SessionMachine::start();
+    let (core, _told, _) = recorded(&sessions);
+    let (facts, _heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let (first, _page) = shell(&sessions, &core, 1, "sleep 30").await;
+    let (facts, _heard) = sink();
+    core.claim(theme(), TEXT, facts).expect("claimed again");
+    ended(&sessions, first).await;
+
+    let (second, _page) = shell(&sessions, &core, 2, "sleep 30").await;
+    core.page_gone();
+    ended(&sessions, second).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_programs_title_reaches_the_page_that_claimed_last() {
     let sessions = SessionMachine::start();
@@ -436,23 +463,24 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
             .expect("the terminals start"),
         MARKER
     );
-    let script = r"printf '\033]2;one\007'; read line; printf '\033]2;two\007'; read line";
-    let (id, _page) = shell(&sessions, &core, 1, script).await;
-    hear(&first_heard, &title(id, "one"));
+    let script = r"printf '\033]2;one\007'; sleep 30";
+    let (one, _page) = shell(&sessions, &core, 1, script).await;
+    hear(&first_heard, &title(one, "one"));
 
     let (second, second_heard) = sink();
     assert_eq!(
         core.claim(theme(), TEXT, second).expect("claimed again"),
         MARKER
     );
-    core.input(id, enter());
-    hear(&second_heard, &title(id, "two"));
+    let script = r"printf '\033]2;two\007'; sleep 30";
+    let (two, _page) = shell(&sessions, &core, 2, script).await;
+    hear(&second_heard, &title(two, "two"));
     assert_eq!(
         first_heard.try_recv().ok(),
         None,
         "the first page hears no more"
     );
-    sessions.stop_and_wait(id).await;
+    sessions.stop_and_wait(two).await;
 }
 
 #[test]

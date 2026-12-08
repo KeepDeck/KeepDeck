@@ -147,7 +147,9 @@ impl TerminalCore {
     /// life, whose views are its own, so the terminals and their display
     /// forget the views of the one before, and it hears what the display
     /// said as it stands; its theme and text are the first's, which no page
-    /// life changes. Answers the epoch marker's format.
+    /// life changes. The page life before it is gone with its sessions: the
+    /// new page starts its own, so every live one is stopped. Answers the
+    /// epoch marker's format.
     pub fn claim(
         &self,
         theme: TerminalTheme,
@@ -157,6 +159,7 @@ impl TerminalCore {
         let mut window = lock(&self.window);
         match &*window {
             Some(window) => {
+                self.sessions.page_gone();
                 *lock(&window.facts) = facts;
                 window.terminals.connect();
                 window.told.replay();
@@ -195,9 +198,11 @@ impl TerminalCore {
         }
     }
 
-    /// The page's web content process died: its views go as a new page
-    /// life's would, before the page loaded again claims.
+    /// The page's web content process died: its sessions are stopped and
+    /// its views go, as a new page life's claim would, before the page
+    /// loaded again claims.
     pub fn page_gone(&self) {
+        self.sessions.page_gone();
         if let Some(terminals) = self.terminals() {
             terminals.connect();
         }

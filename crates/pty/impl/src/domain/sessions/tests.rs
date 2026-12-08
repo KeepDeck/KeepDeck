@@ -84,6 +84,38 @@ fn an_unheard_bytes_session_is_stopped_and_a_pane_session_runs_on() {
     assert_eq!(phase(&unheard), Phase::Live);
 }
 
+/// The page gone stops every live session of either mode, each by the stop
+/// rule, and touches none already stopping or over; with none live it
+/// changes nothing.
+#[test]
+fn a_page_gone_stops_every_live_session_of_either_mode() {
+    let register = |sessions: &Sessions<&'static str>, id, mode| {
+        let registered = Event::Registered {
+            id,
+            tag: "pane",
+            secrets: pair("mcp", "bridge"),
+            mode,
+        };
+        step(sessions, registered).0
+    };
+    let mut sessions = register(&Sessions::default(), 1, SessionMode::Bytes);
+    sessions = register(&sessions, 2, SessionMode::Pane);
+    sessions = register(&sessions, 3, SessionMode::Pane);
+    sessions = register(&sessions, 4, SessionMode::Bytes);
+    sessions = step(&sessions, Event::Stop { id: 3 }).0;
+    sessions = step(&sessions, Event::Exited { id: 4 }).0;
+    let (gone, effects) = step(&sessions, Event::PageGone);
+    assert_eq!(effects, [Effect::Term { id: 1 }, Effect::Term { id: 2 }]);
+    for id in [1, 2, 3] {
+        assert_eq!(gone.rows[&id].phase, Phase::Stopping, "{id}");
+        assert_eq!(gone.rows[&id].secrets, PaneSecrets::default(), "{id}");
+    }
+    assert_eq!(gone.rows[&4].phase, Phase::Over(Over::Exited));
+    let again = update(&gone, Event::PageGone);
+    assert_eq!(again.state, None, "none live: nothing changes");
+    assert!(again.effects.is_empty());
+}
+
 #[test]
 fn an_exit_during_the_grace_is_exited_and_after_the_kill_forced() {
     let (stopping, _) = step(&registered(), Event::Stop { id: 1 });

@@ -95,6 +95,13 @@ impl std::fmt::Debug for Secret {
 }
 
 impl<T> Row<T> {
+    /// The row moved on to `phase` — never back to live, so its secrets,
+    /// which count only while it is live, are let go.
+    fn moved_on(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.secrets = PaneSecrets::default();
+    }
+
     pub fn over(&self) -> bool {
         matches!(self.phase, Phase::Over(_))
     }
@@ -169,6 +176,10 @@ pub enum Event<T> {
     Unheard {
         id: Id,
     },
+    /// The page that started the sessions is gone — loaded again, or its
+    /// web content died — and the page that comes next starts its own: every
+    /// live session is stopped, of either mode.
+    PageGone,
     /// The handler's word on the KILL it was asked to send.
     Killed {
         id: Id,
@@ -188,13 +199,11 @@ pub enum Effect {
     Kill { id: Id },
 }
 
-/// The row moved on to `phase` — never back to live, so its secrets, which
-/// count only while it is live, are let go.
+/// Row `id` moved on to `phase`.
 fn with<T: Clone>(sessions: &Sessions<T>, id: Id, phase: Phase) -> Next<Sessions<T>, Effect> {
     let mut next = sessions.clone();
     if let Some(row) = next.rows.get_mut(&id) {
-        row.phase = phase;
-        row.secrets = PaneSecrets::default();
+        row.moved_on(phase);
     }
     to(next)
 }
@@ -222,6 +231,18 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
             );
             to(next)
         }
+        Event::PageGone => {
+            let mut next = sessions.clone();
+            let mut terms = Vec::new();
+            for (&id, row) in next.rows.iter_mut().filter(|(_, row)| row.live()) {
+                row.moved_on(Phase::Stopping);
+                terms.push(Effect::Term { id });
+            }
+            if terms.is_empty() {
+                return stay();
+            }
+            terms.into_iter().fold(to(next), Next::run)
+        }
         event => {
             let id = match &event {
                 Event::Exited { id }
@@ -230,7 +251,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 | Event::Killed { id, .. }
                 | Event::Grace { id }
                 | Event::Bound { id } => *id,
-                Event::Registered { .. } => unreachable!("handled above"),
+                Event::Registered { .. } | Event::PageGone => unreachable!("handled above"),
             };
             let Some(row) = sessions.rows.get(&id) else {
                 return stay();
@@ -278,7 +299,8 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                     | Event::Killed { .. }
                     | Event::Grace { .. }
                     | Event::Bound { .. }
-                    | Event::Registered { .. },
+                    | Event::Registered { .. }
+                    | Event::PageGone,
                 ) => stay(),
             }
         }

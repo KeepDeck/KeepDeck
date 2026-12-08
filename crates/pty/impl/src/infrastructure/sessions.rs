@@ -120,6 +120,12 @@ where
         self.machine.send(Event::Stop { id: session.0 });
     }
 
+    /// The page that started the sessions is gone: every live one is
+    /// stopped, of either mode ([`Event::PageGone`]).
+    pub fn page_gone(&self) {
+        self.machine.send(Event::PageGone);
+    }
+
     /// Stop this exact session and answer only once it is over — exited,
     /// forced or unconfirmed.
     pub async fn stop_and_wait(&self, session: SessionId) -> Stopped {
