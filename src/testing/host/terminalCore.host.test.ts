@@ -5,8 +5,10 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { Copied } from "../../ipc/generated/terminal/Copied";
 import type { Input } from "../../ipc/generated/terminal/Input";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
+import type { Press } from "../../ipc/generated/terminal/Press";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { openSession, type SessionEvent } from "../../ipc/session";
+import { inputTerminal } from "../../ipc/terminal";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost } from "./host";
 import { claimTerminals, hex, hostTheme, paneShell } from "./terminals";
@@ -47,6 +49,9 @@ describe("the window's terminal core, through its doors", () => {
 
   /** A paste for `session`'s program, as the page's input door sends it. */
   const paste = (session: SessionId, text: string, submit = false) => invoke("term_input", { session, input: { kind: "paste", text, submit, by: "person" } satisfies Input });
+
+  /** A key pressed in view 1, nothing held but what `held` says. */
+  const press = (key: Press["key"], held: Partial<Press> = {}): Input => ({ kind: "key", view: 1, press: { key, shift: false, alt: false, ctrl: false, meta: false, ...held } });
 
   it("answers DA1, CPR and OSC 11 for a terminal no view shows, from its screen and the claimed theme", async () => {
     const p = await program(String.raw`printf '\033[c'; title "da1 $(upto 63)"
@@ -131,5 +136,39 @@ while :; do sleep 0.05; done`);
     const copied = await invoke<Copied>("term_copy", { session: p.session });
     const text = Array.from({ length: 200_000 }, (_, i) => String(i + 1)).join("\n");
     expect(copied).toEqual({ kind: "text", lines: 200_000, bytes: new TextEncoder().encode(text).length } satisfies Copied);
+  });
+
+  it("sends Shift+Enter, pressed, as KeepDeck's CSI 13;2u", async () => {
+    const p = await program(String.raw`title ready; title "key $(upto 75)"`);
+    await until("it reads", () => p.titled("ready"));
+    expect(await inputTerminal(p.session, press("Enter", { shift: true }))).toBe("taken");
+    await until("it read the key", () => p.titled("key "));
+    expect(p.titles()).toEqual(["ready", `key ${hex("\x1b[13;2u")}`]);
+  });
+
+  it("holds the deck's paste until 1.5 s after the open, and writes the person's key at once", async () => {
+    const opened = Date.now();
+    const p = await program(String.raw`title ready; title "first $(bytes 1)"; title "then $(bytes 4)"`);
+    const deck: Input = { kind: "paste", text: "deck", submit: false, by: "deck" };
+    expect(await inputTerminal(p.session, deck)).toBe("taken");
+    await until("it reads", () => p.titled("ready"));
+    await inputTerminal(p.session, press("Char", { code: "Letter", value: 88, char: "x", text: "x" }));
+    await until("it read the person's key", () => p.titled("first "));
+    await until("it read the deck's paste", () => p.titled("then "));
+    expect(Date.now() - opened).toBeGreaterThanOrEqual(1_500);
+    expect(p.titles()).toEqual(["ready", `first ${hex("x")}`, `then ${hex("deck")}`]);
+  });
+
+  it("brackets a dropped image's path whatever the program asked, and leaves another path raw", async () => {
+    const dropped = "\x1b[200~/tmp/a b.png\x1b[201~ /src";
+    const p = await program(String.raw`title ready; title "dropped $(bytes ${new TextEncoder().encode(dropped).length})"`);
+    await until("it reads", () => p.titled("ready"));
+    const paths = [
+      { path: "/tmp/a b.png", image: true },
+      { path: "/src", image: false },
+    ];
+    await inputTerminal(p.session, { kind: "drop", paths });
+    await until("it read the paths", () => p.titled("dropped "));
+    expect(p.titles()).toEqual(["ready", `dropped ${hex(dropped)}`]);
   });
 });

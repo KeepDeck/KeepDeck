@@ -1,15 +1,20 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { SessionId } from "./generated/lifecycle/SessionId";
+import type { Copied } from "./generated/terminal/Copied";
+import type { Input } from "./generated/terminal/Input";
 import type { Layout } from "./generated/terminal/Layout";
 import type { MarkerFormat } from "./generated/terminal/MarkerFormat";
 import type { TerminalFact } from "./generated/terminal/TerminalFact";
 import type { TerminalTheme } from "./generated/terminal/TerminalTheme";
 import type { TextSize } from "./generated/terminal/TextSize";
+import type { Took } from "./generated/terminal/Took";
 import type { Unclaimed } from "./generated/terminal/Unclaimed";
 import type { ViewTerminal } from "./generated/terminal/ViewTerminal";
 
 /**
  * The window's terminal core as the page meets it: a page life's claim of
- * the window's terminals, and the layout of its terminal views. Their wire
+ * the window's terminals, the layout of its terminal views, the input to a
+ * terminal, the copy of its buffer and the history's limit. Their wire
  * types are generated from Rust (./generated/terminal).
  */
 
@@ -44,4 +49,22 @@ export async function claimTerminals(theme: TerminalTheme, text: TextSize, onFac
  * and size in cells of each view it shows. The core answers nothing. */
 export function layoutTerminals(layout: Layout, terminals: ViewTerminal[]): Promise<void> {
   return invoke("term_layout", { layout, terminals });
+}
+
+/** `input` for `session`'s terminal — a key, text, a paste, a composition,
+ * the focus, dropped paths, a paste of the pasteboard — in the order sent:
+ * answers whether the session has a terminal to take it. */
+export function inputTerminal(session: SessionId, input: Input): Promise<Took> {
+  return invoke<Took>("term_input", { session, input });
+}
+
+/** `session`'s whole shown buffer — its history and its screen — put on
+ * the clipboard: answers what its terminal handed there. */
+export function copyTerminal(session: SessionId): Promise<Copied> {
+  return invoke<Copied>("term_copy", { session });
+}
+
+/** How many rows of history every terminal keeps: the page's setting. */
+export function setTerminalHistory(rows: number): Promise<void> {
+  return invoke("term_history_limit", { rows });
 }

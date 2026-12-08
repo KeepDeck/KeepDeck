@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-const { claimTerminals } = await import("./terminal");
+const { claimTerminals, inputTerminal } = await import("./terminal");
 
 const black = { r: 0, g: 0, b: 0, a: 255 };
 const ansi: TerminalTheme["ansi"] = [black, black, black, black, black, black, black, black, black, black, black, black, black, black, black, black];
@@ -34,5 +34,14 @@ describe("a page life's claim of the window's terminals", () => {
     expect(await claimTerminals(theme, text, () => {})).toEqual({ kind: "refused", code: "noThread" });
     tauri.invoke.mockRejectedValueOnce("the IPC broke");
     await expect(claimTerminals(theme, text, () => {})).rejects.toBe("the IPC broke");
+  });
+});
+
+describe("the input to a terminal", () => {
+  it("sends the session and the input, and answers whether a terminal took it", async () => {
+    const input = { kind: "text", text: "ls", submit: true, by: "deck" } as const;
+    tauri.invoke.mockResolvedValueOnce("noTerminal");
+    expect(await inputTerminal(7, input)).toBe("noTerminal");
+    expect(tauri.invoke).toHaveBeenCalledWith("term_input", { session: 7, input });
   });
 });
