@@ -67,32 +67,63 @@ struct Held {
 
 impl WindowDisplay for MacWindow {
     /// Asked on the main thread, where Tauri hands the webview over inline,
-    /// so the display is attached before this returns.
+    /// so the display is attached before this returns. Tauri holds its lock
+    /// of the webview while it hands it over, and every fact told to the
+    /// page takes that lock again (the channel evaluates a script in the
+    /// webview): so the hand-over only takes the webview's view and window,
+    /// and the display is attached once Tauri has let go — never inside it.
     fn attach(
         &self,
         text: TextSize,
         told: WindowFacts,
         terminals: &Arc<Terminals>,
     ) -> Option<Arc<dyn TerminalDisplay>> {
-        if MainThreadMarker::new().is_none() {
+        let Some(mtm) = MainThreadMarker::new() else {
             warn(Unattached::NotMain);
             return None;
-        }
+        };
         let Some(window) = self.app.get_webview_window("main") else {
             warn(Unattached::NoWindow);
             return None;
         };
-        let terminals = Arc::clone(terminals);
-        match handed_over(&window, move |webview| {
-            below(webview, text, told, &terminals)
-        }) {
-            Ok(port) => port,
+        match handed_over(&window, taken) {
+            Ok(Some(taken)) => below(mtm, taken, text, told, terminals),
+            Ok(None) => {
+                warn(Unattached::NoWebview);
+                None
+            }
             Err(code) => {
                 warn(code);
                 None
             }
         }
     }
+}
+
+/// The webview's view and the window it is in, retained on the main thread
+/// for the display attached there once Tauri has let go of the webview.
+struct Taken {
+    view: Retained<NSView>,
+    window: Retained<NSWindow>,
+}
+
+// SAFETY: made and dropped only on the main thread: `attach` asks for it
+// there, where Tauri runs the hand-over inline, and reads it right after;
+// a hand-over Tauri runs later runs on the main thread too, and drops it
+// there with the answer nobody reads.
+unsafe impl Send for Taken {}
+
+/// What `webview` hands over for the display: its view and window, both
+/// retained — or none when wry gives either as null.
+fn taken(webview: PlatformWebview) -> Option<Taken> {
+    // SAFETY: wry hands over its live WKWebView and the window it is in, on
+    // the main thread; each is retained here, for the display.
+    let view = unsafe { Retained::retain(webview.inner().cast::<NSView>()) };
+    let window = unsafe { Retained::retain(webview.ns_window().cast::<NSWindow>()) };
+    Some(Taken {
+        view: view?,
+        window: window?,
+    })
 }
 
 /// `with` run on `window`'s webview, which Tauri hands over inline on the
@@ -117,27 +148,20 @@ pub(super) fn handed_over<R: Runtime, T: Send + 'static>(
     answer.ok_or(Unattached::NoWebview)
 }
 
-/// The display attached below `webview`, at `text`, telling `told` what it
-/// says of itself, with the window's scroll events going to `terminals`:
-/// its port, or none — the code why is logged.
+/// The display attached below the webview `taken` holds, at `text`, telling
+/// `told` what it says of itself, with the window's scroll events going to
+/// `terminals`: its port, or none — the code why is logged.
 fn below(
-    webview: PlatformWebview,
+    mtm: MainThreadMarker,
+    taken: Taken,
     text: TextSize,
     told: WindowFacts,
     terminals: &Arc<Terminals>,
 ) -> Option<Arc<dyn TerminalDisplay>> {
-    let Some(mtm) = MainThreadMarker::new() else {
-        warn(Unattached::NotMain);
-        return None;
-    };
-    // SAFETY: wry hands over its live WKWebView and the window it is in, on
-    // the main thread; each is retained here, for the display.
-    let view = unsafe { Retained::retain(webview.inner().cast::<NSView>()) };
-    let ns_window = unsafe { Retained::retain(webview.ns_window().cast::<NSWindow>()) };
-    let (Some(view), Some(ns_window)) = (view, ns_window) else {
-        warn(Unattached::NoWebview);
-        return None;
-    };
+    let Taken {
+        view,
+        window: ns_window,
+    } = taken;
     let display = match Display::attach(mtm, &view, text, move |fact| route(fact, &told)) {
         Ok(display) => display,
         Err(error) => {
