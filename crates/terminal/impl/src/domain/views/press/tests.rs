@@ -434,6 +434,18 @@ fn the_person_s_input_clears_the_selection_and_the_deck_s_does_not() {
 }
 
 #[test]
+fn a_resize_keeps_the_selection_and_a_copy_reads_it_at_the_new_width() {
+    let mut views = selecting();
+    let narrow = Grid { cols: 40, rows: 24 };
+    on(&mut views, Event::Laid(vec![(V, narrow)]));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 0), point(5, 2)))
+    );
+    assert_eq!(selection(&views, V).map(|(_, width)| width), Some(40));
+}
+
+#[test]
 fn a_switch_of_the_screens_clears_it_and_eviction_moves_or_drops_it() {
     let buffer = |alt, first| Event::Buffer {
         alt,

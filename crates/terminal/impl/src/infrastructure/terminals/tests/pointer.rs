@@ -69,6 +69,16 @@ fn the_program_hears_the_pointer_by_its_protocol_unless_shift_is_held() {
     terminals.pointer(A, V, free);
     terminals.pointer(A, V, left(Action::Up, 1, none, 10.0, 7.5));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;3;2m"), "no move");
+    // Moves with a button held too (1002).
+    terminals.output(A, bytes("w\x1b[?1002h"));
+    let _ = ears.frame(A);
+    terminals.pointer(A, V, free);
+    terminals.pointer(A, V, left(Action::Down, 1, none, 10.0, 7.5));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;3;2M"), "no free move");
+    terminals.pointer(A, V, left(Action::Move, 1, none, 14.0, 7.5));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<32;4;2M"));
+    terminals.pointer(A, V, left(Action::Up, 1, none, 14.0, 7.5));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;4;2m"));
     // Every move (1003).
     terminals.output(A, bytes("y\x1b[?1003h"));
     let _ = ears.frame(A);
