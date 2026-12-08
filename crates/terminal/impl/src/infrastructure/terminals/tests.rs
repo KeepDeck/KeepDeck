@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{Fact, Mods};
+use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
 use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied};
@@ -562,6 +562,13 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     let (scrolled, _) = ears.frame(B);
     assert!(scrolled.rows.iter().all(|row| row.cells.len() == 4));
     let top = scrolled.rows[0].id;
+    // Seated at 4 columns, the two rows are line 25's; at the screen's 20
+    // they would be lines 24 and 25.
+    let line_25 = RowId {
+        line: LineNo(25),
+        sub: 0,
+    };
+    assert_eq!(top, line_25, "scrolled by the rows of its own width");
     terminals.output(A, lines(30..33));
     let _ = ears.frame(A);
     let (after, _) = ears.frame(B);
