@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { appCss, readStyles, STYLES_DIR } from "./testSupport";
+import { appCss, readStyles, ruleBody, STYLES_DIR } from "./testSupport";
 
 /**
  * The page's half of a native terminal, read off the shipped cascade: the hole
@@ -104,7 +104,7 @@ const DECK = `
                       <div class="pane__exit" role="status"></div>
                     </div>
                   </section>
-                  <section class="pane">
+                  <section class="pane pane--frame-selected" id="selected">
                     <header class="pane__bar"></header>
                     <div class="pane__body"><div class="terminal-pane"></div></div>
                   </section>
@@ -190,6 +190,10 @@ describe("the page over the terminals", () => {
     // The pane's header and rim are the tile the pane no longer paints under them.
     expect(at("#holed .pane__bar").backgroundColor).toBe(tile);
     expect(at("#holed").borderTopColor).toBe(tile);
+    // The selected ring is opaque — over the canvas a see-through one would
+    // come out darker than on the tile it was drawn for.
+    expect(at("#selected").borderTopColor).toBe(token("--kd-ring"));
+    expect(at("#selected").borderTopColor).toMatch(/^#[0-9a-f]{6}$/i);
     // A stopped pane dims what its header holds, not the header's tile —
     // dimmed whole, the tile would turn to the canvas behind it.
     expect(Number(at("#stopped .pane__bar").opacity || 1)).toBe(1);
@@ -203,5 +207,19 @@ describe("the page over the terminals", () => {
     expect(at(".deck__bar").backgroundColor).toBe(token("--kd-canvas"));
     expect(at(".strip").backgroundColor).toBe(token("--kd-strip"));
     expect(at(".dock").backgroundColor).toBe(token("--kd-float"));
+  });
+});
+
+describe("the pane's rim over the terminals", () => {
+  it("glows toward the tile, its own base, not toward what shows under it", () => {
+    // A trough mixed toward transparent shows what is under the rim: the
+    // canvas, while the pane paints nothing under it. Mixed toward the
+    // pane's rim base, it is the trough it was on the tile.
+    const troughs = [...readStyles("status.css").matchAll(/@keyframes (status-frame-[\w-]+)\s*\{\s*50%\s*\{\s*border-color:\s*([^;]+);/g)].map(
+      ([, name, colour]) => [name, colour] as const,
+    );
+    expect(troughs.map(([name]) => name)).toEqual(["status-frame-breathe", "status-frame-working", "status-frame-pulse"]);
+    for (const [name, colour] of troughs) expect(colour, name).toMatch(/, var\(--kd-rim-base, transparent\)\)$/);
+    expect(ruleBody(readStyles("pane.css"), ".pane")["--kd-rim-base"]).toBe("var(--kd-tile)");
   });
 });

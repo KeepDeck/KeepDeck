@@ -121,25 +121,29 @@
   }
 }
 
-/* The frame glows modulate the rung's own colour toward transparent: one
+/* The frame glows modulate the rung's own colour toward what lies under
+   the rim — the surface's --kd-rim-base, the pane's tile, or transparent
+   where the surface paints its own background under its border: one
    keyframe per rung, carrying its hue and fade depth (waiting and working
-   fade to 40% — a shared calm; failed to 30% — an alarm). The pace lives
-   on each surface's `animation` shorthand. */
+   fade to 40% — a shared calm; failed to 30% — an alarm). An opaque base
+   keeps a pane's trough the same while the pane paints nothing under its
+   rim (terminal.css). The pace lives on each surface's `animation`
+   shorthand. */
 @keyframes status-frame-breathe {
   50% {
-    border-color: color-mix(in srgb, var(--status-waiting) 40%, transparent);
+    border-color: color-mix(in srgb, var(--status-waiting) 40%, var(--kd-rim-base, transparent));
   }
 }
 
 @keyframes status-frame-working {
   50% {
-    border-color: color-mix(in srgb, var(--status-working) 40%, transparent);
+    border-color: color-mix(in srgb, var(--status-working) 40%, var(--kd-rim-base, transparent));
   }
 }
 
 @keyframes status-frame-pulse {
   50% {
-    border-color: color-mix(in srgb, var(--status-failed) 30%, transparent);
+    border-color: color-mix(in srgb, var(--status-failed) 30%, var(--kd-rim-base, transparent));
   }
 }
 

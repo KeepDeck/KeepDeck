@@ -25,6 +25,9 @@
      paints behind it — it paints nothing while the page shows the terminals
      below it (terminal.css). */
   border: 1px solid var(--kd-tile);
+  /* What the rim's glows fade toward (status.css): the tile, as the rim
+     always reads on it, painted under the rim or not. */
+  --kd-rim-base: var(--kd-tile);
   border-radius: var(--kd-radius-tile);
   transition: border-color 0.15s ease-out;
   background-color: var(--kd-tile);

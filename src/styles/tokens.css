@@ -75,8 +75,10 @@
   --kd-focus: var(--kd-working);
 
   /* The focus rim of the tile you type into — neutral, so it never reads
-     as a state. */
-  --kd-ring: rgb(255 255 255 / 0.26);
+     as a state: a quarter white (26%) over --kd-tile, written opaque, so it
+     reads the same where the pane paints nothing under its rim — over the
+     canvas, while the terminals show below the page (terminal.css). */
+  --kd-ring: #505051;
 
   /* The scrim behind a modal. */
   --kd-scrim: rgb(5 5 6 / 0.66);
