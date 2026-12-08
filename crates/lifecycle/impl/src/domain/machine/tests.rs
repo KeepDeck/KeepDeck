@@ -3240,14 +3240,19 @@ fn a_fork_taken_back_removes_its_checkout_and_then_its_branch() {
 /// A Close that takes a fork's pane before the binding came — its launch
 /// cancelled at the start boundary, so no session of it ever ends — ends the
 /// fork as one that did not finish, and waits for that end: nothing of the
-/// fork outlives it.
+/// fork outlives it. Both let go of the pane, the fork first: the Close's
+/// comes only once the fork has ended, and the page's answer ends it.
 #[test]
 fn a_fork_whose_pane_a_close_takes_before_its_binding_is_taken_back_and_the_close_waits_for_it() {
-    let (mut sim, _, pane) = forked_up_to_its_binding();
+    let (mut sim, fork, pane) = forked_up_to_its_binding();
     assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReportBinding { .. })).len(), 1);
 
     let close = sim.close(close_agent(pane.0));
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Release { .. }));
+    let releasing: Vec<OpId> = sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. })).into_iter().map(|due| due.id.op).collect();
+    assert_eq!(releasing, vec![fork], "the fork's alone, the Close's after it");
     sim.drive();
+    assert_eq!(released(&sim), vec![(pane, false), (pane, false)], "the fork's, then the Close's");
     assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })));
     assert!(
         sim.cleaned.contains(&Clean::Discard { plugin: "claude".into(), paths: vec!["/c/scratch".into(), "/c/copy".into()] }),
