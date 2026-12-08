@@ -16,7 +16,8 @@
 //! screen alone ([`Out::Fell`]).
 //!
 //! The page's layout routes each view to a terminal (the routes' machine,
-//! [`crate::domain::routes`]), and the views are shown on the display the app attaches: a
+//! [`crate::domain::routes`]) and is placed on the display the app
+//! attaches, where the views are shown: a
 //! feeder shows a Frame in a view, or lets a view go, only while the view
 //! is routed to its terminal. The window's scroll gesture runs on a thread
 //! of its own ([`crate::domain::gesture`]), and what it asks of a view goes
@@ -64,7 +65,7 @@ use crate::domain::clipboard::{Clipboard, Copied};
 use crate::domain::display::TerminalDisplay;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::Input;
-use crate::domain::layout::{ViewId, ViewTerminal};
+use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
@@ -329,13 +330,15 @@ impl Terminals {
         });
     }
 
-    /// The page's layout of its views: each routed to the terminal it is
-    /// listed with first, and every terminal told which of its views are
-    /// shown now, in order, at what size — none for a terminal no view
-    /// shows; one opened after is told at its opening. What size a
-    /// terminal takes, and which views are drawn, is its views'.
-    pub fn layout(&self, listed: &[ViewTerminal]) {
-        self.common.shown.lay(listed, |mut laid| {
+    /// The page's layout of its views, `layout` where they show and
+    /// `listed` the terminal and size of each: each view routed to the
+    /// terminal it is listed with first, the layout placed on the display,
+    /// and every terminal told which of its views are shown now, in order,
+    /// at what size — none for a terminal no view shows; one opened after
+    /// is told at its opening. What size a terminal takes, and which views
+    /// are drawn, is its views'; where the layout shows, the display's.
+    pub fn layout(&self, layout: Layout, listed: &[ViewTerminal]) {
+        self.common.shown.lay(layout, listed, |mut laid| {
             for (session, entry) in &lock(&self.table).feeders {
                 let views = laid.remove(session).unwrap_or_default();
                 let _ = entry.inbox.send(Inbound::View(views::Event::Laid(views)));

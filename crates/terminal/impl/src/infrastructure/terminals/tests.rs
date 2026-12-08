@@ -21,7 +21,7 @@ use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::{CellText, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Input, Writer};
-use crate::domain::layout::{Layout, ViewId, ViewTerminal};
+use crate::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -74,6 +74,8 @@ pub(super) enum Said {
     Released,
     /// A new page life.
     Connected,
+    /// The page's layout, placed.
+    Placed(Layout),
 }
 
 /// What was heard: from whom — a session, or the view of its number — what,
@@ -131,10 +133,10 @@ impl PtyWriter for Pty {
 }
 
 /// A display that records what it is told of each view, as said by the
-/// session of the view's number.
+/// session of the view's number, and of the page.
 pub(super) struct Recorder(pub(super) Line);
 
-/// Who a new page life is heard from.
+/// Who a new page life and a layout are heard from.
 const PAGE: SessionId = SessionId(0);
 
 impl TerminalDisplay for Recorder {
@@ -142,7 +144,9 @@ impl TerminalDisplay for Recorder {
         self.0.say(PAGE, Said::Connected);
     }
 
-    fn place(&self, _: Layout) {}
+    fn place(&self, layout: Layout) {
+        self.0.say(PAGE, Said::Placed(layout));
+    }
 
     fn show(&self, view: ViewId, frame: Arc<Frame>) {
         self.0.say(SessionId(view.0), Said::Shown(frame));
@@ -284,11 +288,39 @@ fn view(session: SessionId, grid: Grid) -> ViewTerminal {
     }
 }
 
+/// The page's layout of `listed`, each view in a hole of its own.
+pub(super) fn holes(listed: &[ViewTerminal]) -> Layout {
+    let shown = listed
+        .iter()
+        .map(|each| Placed {
+            view: each.view,
+            rect: CssRect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0 * f64::from(each.cols),
+                height: 20.0 * f64::from(each.rows),
+            },
+            clip: None,
+        })
+        .collect();
+    Layout {
+        epoch: Epoch(1),
+        shown,
+        ghost: None,
+        blur: 0.0,
+    }
+}
+
+/// `listed` laid out as the page lays it out: in its holes.
+fn lay(terminals: &Terminals, listed: &[ViewTerminal]) {
+    terminals.layout(holes(listed), listed);
+}
+
 /// `sessions` laid out, each in the view of its number at [`GRID`], and the
 /// Frame each view is first shown taken.
 fn laid_out(terminals: &Terminals, ears: &mut Ears, sessions: &[SessionId]) {
     let views: Vec<ViewTerminal> = sessions.iter().map(|&s| view(s, GRID)).collect();
-    terminals.layout(&views);
+    lay(terminals, &views);
     for &session in sessions {
         let _ = ears.frame(session);
     }
@@ -436,7 +468,7 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
     ears.silent(A);
     // Laid out, it is drawn as its screen stands; hidden again, no more.
     laid_out(&terminals, &mut ears, &[A]);
-    terminals.layout(&[]);
+    lay(&terminals, &[]);
     terminals.output(A, bytes(" more"));
     ears.silent(A);
 }
@@ -453,7 +485,7 @@ fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
         view: ViewId(A.0),
         ..view(B, GRID)
     };
-    terminals.layout(&[moved, view(A, GRID)]);
+    lay(&terminals, &[moved, view(A, GRID)]);
     assert_eq!(text(&ears.frame(A).0), "bee", "B's screen in view 1");
     terminals.output(A, bytes("aye"));
     ears.silent(A);
@@ -479,7 +511,7 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
         view: ViewId(B.0),
         ..view(A, short)
     };
-    terminals.layout(&[view(A, tall), second]);
+    lay(&terminals, &[view(A, tall), second]);
     let (first, _) = ears.frame(A);
     assert_eq!(first.rows.len(), 8, "A's 8 rows");
     assert_eq!(
@@ -518,7 +550,7 @@ fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
         view: ViewId(B.0),
         ..view(A, Grid { cols: 8, rows: 12 })
     };
-    terminals.layout(&[view(A, GRID), second]);
+    lay(&terminals, &[view(A, GRID), second]);
     let (first, _) = ears.frame(A);
     assert!(first.rows.iter().all(|row| row.cells.len() == 20));
     let (narrow, _) = ears.frame(B);
@@ -546,7 +578,7 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
         view: ViewId(B.0),
         ..view(A, Grid { cols: 4, rows: 5 })
     };
-    terminals.layout(&[view(A, GRID), second]);
+    lay(&terminals, &[view(A, GRID), second]);
     let _ = ears.frame(A);
     let _ = ears.frame(B);
     // Two rows up, at 33 points a second: no glide.
@@ -581,13 +613,14 @@ fn a_new_page_life_forgets_every_view_and_draws_it_anew_once_laid_out() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
+    let _placed = ears.expect(PAGE);
     terminals.connect();
     assert_eq!(ears.expect(PAGE).said, Said::Connected, "the display's too");
     terminals.output(A, bytes("unseen"));
     ears.silent(A);
     // The new page's layout names the same view: the display forgot its
     // Frame, so it is drawn whole.
-    terminals.layout(&[view(A, GRID)]);
+    lay(&terminals, &[view(A, GRID)]);
     assert_eq!(text(&ears.frame(A).0), "unseen");
     ears.silent(A);
 }
@@ -596,13 +629,29 @@ fn a_new_page_life_forgets_every_view_and_draws_it_anew_once_laid_out() {
 fn a_terminal_opened_after_the_layout_that_lists_it_is_shown_with_no_other_layout() {
     let (terminals, mut ears) = terminals();
     terminals.metrics(CELL, SCALE);
-    terminals.layout(&[view(A, GRID)]);
+    lay(&terminals, &[view(A, GRID)]);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     assert_eq!(text(&ears.frame(A).0), "", "drawn at its opening");
     ears.silent(A);
     terminals.output(A, bytes("first"));
     assert_eq!(text(&ears.frame(A).0), "first");
     ears.silent(A);
+}
+
+#[test]
+fn a_layout_is_placed_on_the_display_before_a_frame_its_routes_show() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    let listed = [view(A, GRID)];
+    terminals.layout(holes(&listed), &listed);
+    let placed = ears.expect(PAGE);
+    assert_eq!(
+        placed.said,
+        Said::Placed(holes(&listed)),
+        "as the page sent it"
+    );
+    let (_, shown) = ears.frame(A);
+    assert!(placed.at <= shown, "placed before the Frame it routes");
 }
 
 #[test]
@@ -886,10 +935,10 @@ fn the_screen_resizes_at_once_and_the_pty_hears_the_last_size_after_quiet() {
         Grid { cols: 25, rows: 8 },
         Grid { cols: 40, rows: 10 },
     ];
-    terminals.layout(&[view(A, sizes[0])]);
-    terminals.layout(&[view(A, sizes[1])]);
+    lay(&terminals, &[view(A, sizes[0])]);
+    lay(&terminals, &[view(A, sizes[1])]);
     let last = Instant::now();
-    terminals.layout(&[view(A, sizes[2])]);
+    lay(&terminals, &[view(A, sizes[2])]);
     for grid in sizes {
         let (frame, at) = ears.frame(A);
         assert_eq!(frame.rows.len(), usize::from(grid.rows));
@@ -922,7 +971,7 @@ fn the_history_limit_reaches_every_screen_open_and_opened_after() {
         let _ = ears.frame(session);
     }
     // Grown, the screen takes back the lines its history kept.
-    terminals.layout(&[view(A, tall), view(B, tall)]);
+    lay(&terminals, &[view(A, tall), view(B, tall)]);
     for session in [A, B] {
         let shown = text(&ears.frame(session).0);
         assert_eq!(
@@ -940,7 +989,7 @@ fn a_backlog_of_output_holds_no_timer_back() {
     laid_out(&terminals, &mut ears, &[A]);
     let grid = Grid { cols: 30, rows: 6 };
     let resized = Instant::now();
-    terminals.layout(&[view(A, grid)]);
+    lay(&terminals, &[view(A, grid)]);
     // Output that takes the feeder four waits to read.
     let pieces = 4 * SETTLE.as_millis() / SLOW.as_millis();
     for _ in 0..pieces {
@@ -986,7 +1035,7 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     // comes from it: no Frame, no answer, no input written, no second fall.
     terminals.input(A, paste("ls", true));
     let grid = Grid { cols: 30, rows: 6 };
-    terminals.layout(&[view(A, grid), view(B, GRID)]);
+    lay(&terminals, &[view(A, grid), view(B, GRID)]);
     assert_eq!(ears.expect(A).said, Said::Sized(grid));
     assert!(running_comes_to(&terminals, 2), "both feeders run");
     // A release still frees it and lets its view go: its feeder ends, and
@@ -1011,7 +1060,7 @@ fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
     assert_eq!(text(&ears.frame(A).0), "done");
     terminals.exited(A);
     let grid = Grid { cols: 30, rows: 6 };
-    terminals.layout(&[view(A, grid)]);
+    lay(&terminals, &[view(A, grid)]);
     let (frame, _) = ears.frame(A);
     assert_eq!(frame.rows.len(), usize::from(grid.rows), "it still shows");
     assert_eq!(text(&frame), "done");
@@ -1019,7 +1068,7 @@ fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released, "its view let go");
     terminals.output(A, bytes("late"));
-    terminals.layout(&[view(A, GRID)]);
+    lay(&terminals, &[view(A, GRID)]);
     ears.silent(A);
 }
 
@@ -1231,7 +1280,7 @@ fn terminals_with_a_gate() -> (Sender<()>, Terminals, Ears) {
 fn a_held_at_the_bound() -> (Sender<()>, Arc<Terminals>, Ears) {
     let (open, terminals, ears) = terminals_with_a_gate();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.layout(&[view(A, GRID)]);
+    lay(&terminals, &[view(A, GRID)]);
     terminals.output(A, bytes("x"));
     terminals.output(A, vec![b'y'; OUTPUT_IN_FLIGHT]);
     (open, Arc::new(terminals), ears)

@@ -42,7 +42,7 @@ mod measure {
     use keepdeck_terminal::domain::clipboard::Clipboard;
     use keepdeck_terminal::domain::display::TerminalDisplay;
     use keepdeck_terminal::domain::frame::Frame;
-    use keepdeck_terminal::domain::layout::{Layout, ViewId, ViewTerminal};
+    use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::terminal::{setup, Grid, PtyWriter};
     use keepdeck_terminal::domain::theme::{Rgba, TerminalTheme};
     use keepdeck_terminal::infrastructure::terminals::Terminals;
@@ -255,12 +255,32 @@ mod measure {
         terminals
             .open(session, GRID, Box::new(Discard))
             .expect("a feeder");
-        terminals.layout(&[ViewTerminal {
-            view: ViewId(session.0),
-            session,
-            cols: GRID.cols,
-            rows: GRID.rows,
-        }]);
+        let view = ViewId(session.0);
+        let hole = Placed {
+            view,
+            rect: CssRect {
+                x: 0.0,
+                y: 0.0,
+                width: 960.0,
+                height: 640.0,
+            },
+            clip: None,
+        };
+        let layout = Layout {
+            epoch: Epoch(session.0),
+            shown: vec![hole],
+            ghost: None,
+            blur: 0.0,
+        };
+        terminals.layout(
+            layout,
+            &[ViewTerminal {
+                view,
+                session,
+                cols: GRID.cols,
+                rows: GRID.rows,
+            }],
+        );
         frames.recv().expect("the view's first Frame");
         let (start, used) = (Instant::now(), cpu());
         let pieces = hand(&|piece| terminals.output(session, piece));

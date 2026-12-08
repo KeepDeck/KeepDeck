@@ -133,12 +133,12 @@ impl TerminalCore {
     }
 
     /// The page's layout and the terminal and size of each view it shows:
-    /// the window's terminals are told, and each terminal's views decide
-    /// what size it takes and what they draw. The layout itself is the
-    /// display's, and the window has none attached yet.
-    pub fn layout(&self, _layout: Layout, views: &[ViewTerminal]) {
+    /// the layout placed on the window's display, and the window's
+    /// terminals told, whose views decide what size each takes and what
+    /// they draw.
+    pub fn layout(&self, layout: Layout, views: &[ViewTerminal]) {
         if let Some(terminals) = self.terminals() {
-            terminals.layout(views);
+            terminals.layout(layout, views);
         }
     }
 

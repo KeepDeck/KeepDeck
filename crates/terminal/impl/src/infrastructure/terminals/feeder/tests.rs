@@ -20,7 +20,7 @@ use crate::domain::views;
 use crate::infrastructure::packer::Packer;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
-    lines, theme, Heard, Line, Pasteboard, Recorder, Said, A, GRID, OPEN, WAIT,
+    holes, lines, theme, Heard, Line, Pasteboard, Recorder, Said, A, GRID, OPEN, WAIT,
 };
 use crate::infrastructure::terminals::{Common, Credit};
 
@@ -54,7 +54,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
     shown.attach(Arc::new(Recorder(Line::to(tell))));
-    shown.lay(&listed(A), |_| ());
+    shown.lay(holes(&listed(A)), &listed(A), |_| ());
     let mut feeder = Feeder::new(
         A,
         GRID,
@@ -79,9 +79,14 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     (feeder, inbound, heard)
 }
 
-/// What the display was told since it was last asked.
+/// What the display was told of the views since it was last asked: the
+/// page's layouts it placed are not these tests'.
 fn said(heard: &Receiver<Heard>) -> Vec<Said> {
-    heard.try_iter().map(|heard| heard.said).collect()
+    heard
+        .try_iter()
+        .map(|heard| heard.said)
+        .filter(|said| !matches!(said, Said::Placed(_)))
+        .collect()
 }
 
 /// The next reply of the packer, handed to the feeder.
@@ -162,7 +167,8 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
     let (mut feeder, _inbound, heard) = feeder();
     // The layout moves the view to another terminal before A's views hear
     // of it.
-    feeder.shown.lay(&listed(SessionId(2)), |_| ());
+    let moved = listed(SessionId(2));
+    feeder.shown.lay(holes(&moved), &moved, |_| ());
     feeder.handle(Inbound::Output(b"late".to_vec()));
     feeder.handle(Inbound::Event(terminal::Event::Release));
     assert!(said(&heard).is_empty(), "the view is the other's");
@@ -198,18 +204,16 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
         at: Duration::ZERO,
     }));
     // The second view, drawn after it, at the bottom.
-    feeder.shown.lay(
-        &[
-            listed(A)[0],
-            ViewTerminal {
-                view: SECOND,
-                session: A,
-                cols: second.cols,
-                rows: second.rows,
-            },
-        ],
-        |_| (),
-    );
+    let both = [
+        listed(A)[0],
+        ViewTerminal {
+            view: SECOND,
+            session: A,
+            cols: second.cols,
+            rows: second.rows,
+        },
+    ];
+    feeder.shown.lay(holes(&both), &both, |_| ());
     feeder.handle(Inbound::View(views::Event::Laid(vec![
         (VIEW, GRID),
         (SECOND, second),

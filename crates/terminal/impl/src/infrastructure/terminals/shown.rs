@@ -3,8 +3,11 @@
 //! ([`crate::domain::routes`]), stepped here. A feeder shows a Frame in a
 //! view, or lets a view go, only while the view is routed to its terminal —
 //! the route read and the display called under one lock, so no layout that
-//! moves the view and no new page life comes between the two. It decides
-//! nothing: which view shows which terminal is the routes'.
+//! moves the view and no new page life comes between the two; the page's
+//! layout is placed on the display under the same lock, as its routes are
+//! stepped, so place, connect, show and release reach the display in the
+//! order they were decided. It decides nothing: which view shows which
+//! terminal is the routes'.
 
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +16,7 @@ use keepdeck_lifecycle_api::SessionId;
 
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::Frame;
-use crate::domain::layout::{ViewId, ViewTerminal};
+use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::routes::{self, Effect, Event, Laid, Routes};
 use crate::domain::terminal::Grid;
 use crate::infrastructure::render_loop::lock;
@@ -47,16 +50,21 @@ impl Shown {
         then();
     }
 
-    /// The page's views routed as `listed` lists them; `then` hands each
-    /// terminal its listed views, as the routes lay them out, before any
-    /// feeder can show a Frame by the new routes.
-    pub fn lay(&self, listed: &[ViewTerminal], then: impl FnOnce(Laid)) {
+    /// The page's views routed as `listed` lists them, `layout` placed on
+    /// the display — if one is attached — and `then` hands each terminal
+    /// its listed views, as the routes lay them out: all before any feeder
+    /// can show a Frame by the new routes, so the display has each layout
+    /// before a Frame it shows.
+    pub fn lay(&self, layout: Layout, listed: &[ViewTerminal], then: impl FnOnce(Laid)) {
         let mut gate = lock(&self.0);
         let mut laid = Laid::new();
         for effect in gate.step(Event::Laid(listed.to_vec())) {
             match effect {
                 Effect::Lay(each) => laid.extend(each),
             }
+        }
+        if let Some(display) = &gate.display {
+            display.place(layout);
         }
         then(laid);
     }
