@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
@@ -51,6 +51,53 @@ function titlesFrom(host: Host, session: SessionId, mark = 0): string[] {
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 /**
+ * The browser's watchers of a box's size and of the screen's resolution, as
+ * the test drives them: happy-dom's ResizeObserver never says a box changed
+ * size, and its matchMedia never says a query's answer changed. Each stand-in
+ * keeps what the page asked it to watch, and says a change only of that.
+ */
+function watchers() {
+  const sized = new Map<Element, () => void>();
+  let resolution: (() => void)[] = [];
+  class ResizeWatcher {
+    constructor(private readonly told: () => void) {}
+    observe(target: Element) {
+      sized.set(target, this.told);
+    }
+    unobserve(target: Element) {
+      sized.delete(target);
+    }
+    disconnect() {}
+  }
+  const matchMedia = (query: string) => ({
+    matches: true,
+    media: query,
+    // A change of answer is said once to each listener, as `{ once: true }`
+    // asks; only the resolution's queries are watched here.
+    addEventListener(type: string, changed: () => void) {
+      if (type === "change" && query.startsWith("(resolution:")) resolution.push(changed);
+    },
+    removeEventListener() {},
+  });
+  vi.stubGlobal("ResizeObserver", ResizeWatcher);
+  vi.stubGlobal("matchMedia", matchMedia);
+  return {
+    /** `element`'s box changed size: said if it is watched. */
+    resized(element: Element) {
+      sized.get(element)?.();
+    },
+    /** The screen's resolution changed: said to whoever listens for it. */
+    rescaled() {
+      const told = resolution;
+      resolution = [];
+      for (const changed of told) changed();
+    },
+    /** How many listen for the next change of resolution. */
+    listening: () => resolution.length,
+  };
+}
+
+/**
  * The page's terminal surface on the app itself, its holes' boxes given
  * (the test's page lays nothing out): the host's display attaches at the
  * surface's claim, says it shows through at scale 2 with a 16 × 32 cell,
@@ -64,6 +111,7 @@ describe("the page's terminal surface, on the app itself", () => {
   afterEach(() => {
     deck?.dispose();
     deck = null;
+    vi.unstubAllGlobals();
   });
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
@@ -79,6 +127,7 @@ describe("the page's terminal surface, on the app itself", () => {
     // The claim brings the page's theme and text, and the first layout —
     // with no hole, empty — comes right after it, the marker at epoch 1.
     const start = host().tape.length;
+    const watched = watchers();
     const surface = startTerminalSurface();
     await until("the first layout was placed", () => displayed(host(), start).some((call) => call.display === "place"));
     expect(callsOf(host(), "term_claim", start)).toEqual([{ theme: terminalTheme(TERMINAL_THEME), text: TERMINAL_TEXT, facts: expect.any(String) }]);
@@ -162,6 +211,49 @@ while :; do sleep 0.05; done`),
     expect(laid(host(), burst).map(({ terminals }) => terminals.map(({ cols, rows }) => [cols, rows]))).toEqual([[[72, 20]], [[90, 26]], [[64, 18]]]);
     await until("its program heard the last size", () => titlesFrom(host(), session.id, burst).includes("size 18 64"));
     expect(titlesFrom(host(), session.id, burst)).toEqual(["size 18 64"]);
+
+    // Each thing that may move a hole, alone, asks for the frame that sends
+    // its new layout — one layout, in the next frame.
+    const oneLayout = async (label: string, change: () => void): Promise<ViewTerminal[]> => {
+      // Whatever was asked before is sent first.
+      await nextFrame();
+      await nextFrame();
+      const mark = host().tape.length;
+      change();
+      await nextFrame();
+      await until(label, () => laid(host(), mark).length > 0);
+      await nextFrame();
+      await nextFrame();
+      expect(laid(host(), mark), label).toHaveLength(1);
+      return laid(host(), mark)[0].terminals;
+    };
+    const one = (cols: number, rows: number) => [{ view: 1, session: session.id, cols, rows }];
+    // Its box resized, as the hole's own watcher says.
+    expect(
+      await oneLayout("a resized hole laid out", () => {
+        rect = { ...rect, width: 640, height: 352 };
+        watched.resized(element);
+      }),
+    ).toEqual(one(80, 22));
+    // The screen's resolution changed; the watch is armed again for the next.
+    expect(watched.listening()).toBe(1);
+    expect(
+      await oneLayout("laid out at a new resolution", () => {
+        rect = { ...rect, width: 704, height: 384 };
+        watched.rescaled();
+      }),
+    ).toEqual(one(88, 24));
+    expect(watched.listening()).toBe(1);
+    // A hole registered on a box already in the page, and let go.
+    const second = workspace.appendChild(document.createElement("div"));
+    second.getBoundingClientRect = () => new DOMRect(12, 440, 320, 160);
+    let letGoSecond = () => {};
+    expect(
+      await oneLayout("a registered hole laid out", () => {
+        letGoSecond = surface.hole(second, session.id);
+      }),
+    ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10 }]);
+    expect(await oneLayout("a let-go hole laid out", () => letGoSecond())).toEqual(one(88, 24));
 
     // Let go and released: the page hears its last word.
     letGo();
