@@ -22,11 +22,14 @@ pub mod frame;
 pub mod gesture;
 pub mod keys;
 pub mod layout;
+pub mod links;
 pub mod marker;
 pub mod metrics;
 pub mod place;
 pub mod reports;
 pub mod routes;
+#[cfg(test)]
+mod screen_for_tests;
 pub mod scroll;
 pub mod terminal;
 pub mod theme;
