@@ -77,6 +77,47 @@
   border-color: var(--kd-working);
 }
 
+/* The hole a native terminal shows through (TerminalHole.tsx). The page
+   draws nothing here: the display draws the terminal in a layer below the
+   page, at the rect the surface measures off this box. So the box is the
+   terminal's — an in-flow item that takes what the pane's body leaves, so
+   whatever that flow sets below it ends the terminal above itself rather
+   than covering its last lines — and it paints nothing. */
+.terminal-hole {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+}
+
+/* The hole's input: where the keyboard and the IME are focused. Present, never
+   seen and never in the way — one pixel, out of the hole's flow, invisible. */
+.terminal-hole__input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+}
+
+/* The epoch marker (terminalSurface.ts): the box the display finds in the
+   page's committed layer tree to know which layout a frame shows. Its size is
+   the display's (the marker format, set inline), its offset the epoch, set as
+   a transform each layout — so it keeps a layer of its own at the viewport's
+   origin, and nothing under it notices it is there. */
+.terminal-marker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
 /* Transient notice over a terminal surface ([F16]) — e.g. "File not found"
    after a Cmd+click on a stale path. Shared by every xterm host (agent panes,
    the Run log — PaneHint.tsx). Anchored next to the clicked link (left/top set
