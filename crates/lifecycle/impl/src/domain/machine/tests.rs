@@ -2936,6 +2936,19 @@ fn forking() -> (Sim, AskId, OpId) {
     (sim, ask, op)
 }
 
+/// Run a fork into team-r up to its binding: its hook answered and ended,
+/// its pane added and saved. Its op and its pane.
+fn forked_up_to_its_binding() -> (Sim, OpId, PaneId) {
+    let (mut sim, ask, op) = forking();
+    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+    sim.send(Event::HookEnded { op });
+    sim.flush_journals();
+    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
+    sim.save();
+    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    (sim, op, minted.panes[0])
+}
+
 #[test]
 fn a_fork_is_finished_only_once_its_launch_is_bound() {
     let (mut sim, ask, op) = forking();
@@ -2961,14 +2974,7 @@ fn a_fork_is_finished_only_once_its_launch_is_bound() {
 
 #[test]
 fn a_fork_whose_session_ends_before_the_binding_is_rolled_back_whole() {
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, _, pane) = forked_up_to_its_binding();
     let session = sim.appear(LaunchOwner::Pane { pane }, None, Some("/repo"));
     sim.send(Event::SessionEnded { session });
     let discard = sim.owed().into_iter().find_map(|effect| match effect {
@@ -2995,14 +3001,7 @@ fn retired(sim: &Sim, pane: PaneId) -> usize {
 #[test]
 fn a_fork_turned_back_retires_its_pane_exactly_when_its_hook_was_called() {
     // Its pane added, then its session ending before the binding.
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, _, pane) = forked_up_to_its_binding();
     let session = sim.appear(LaunchOwner::Pane { pane }, None, Some("/repo"));
     sim.send(Event::SessionEnded { session });
     sim.apply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
@@ -3124,14 +3123,7 @@ fn forked_into_its_own_worktree() -> (Sim, OpId, PaneId, Dir) {
 /// binding. Nothing is left holding the pane.
 #[test]
 fn a_restart_over_an_unbound_forks_pane_ends_and_the_fork_finishes_on_the_relaunch() {
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, op, pane) = forked_up_to_its_binding();
 
     let restart = sim.intent(Intent::Restart { workspace: ws(), pane });
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
@@ -3167,14 +3159,7 @@ fn a_fork_taken_back_removes_its_checkout_and_then_its_branch() {
 /// fork outlives it.
 #[test]
 fn a_fork_whose_pane_a_close_takes_before_its_binding_is_taken_back_and_the_close_waits_for_it() {
-    let (mut sim, ask, op) = forking();
-    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
-    sim.send(Event::HookEnded { op });
-    sim.flush_journals();
-    sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
-    sim.save();
-    let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!() };
-    let pane = minted.panes[0];
+    let (mut sim, _, pane) = forked_up_to_its_binding();
     assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReportBinding { .. })).len(), 1);
 
     let close = sim.close(close_agent(pane.0));
