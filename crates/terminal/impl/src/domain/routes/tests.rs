@@ -100,3 +100,53 @@ fn a_forgotten_terminal_and_a_new_page_life_route_nothing() {
     assert_eq!(routes.route(ViewId(2)), None);
     assert!(!routes.routes(ViewId(2), SessionId(20)));
 }
+
+#[test]
+fn a_terminals_views_are_kept_as_the_last_layout_listed_them() {
+    let mut routes = Routes::default();
+    assert_eq!(routes.listed(SessionId(10)), [], "no layout yet");
+    let laid = lay(
+        &mut routes,
+        &[
+            shows(1, 10, 80, 24),
+            shows(2, 20, 80, 24),
+            shows(1, 20, 40, 12),
+            shows(3, 10, 60, 20),
+        ],
+    );
+    assert_eq!(
+        routes.listed(SessionId(10)),
+        laid[&SessionId(10)],
+        "kept as handed on"
+    );
+    assert_eq!(routes.listed(SessionId(20)), [(ViewId(2), GRID)]);
+    assert_eq!(routes.listed(SessionId(30)), [], "listed with no view");
+    lay(&mut routes, &[shows(2, 20, 100, 30)]);
+    assert_eq!(
+        routes.listed(SessionId(10)),
+        [],
+        "a layout without 10 lists none of its views, hidden ones included"
+    );
+    assert_eq!(
+        routes.listed(SessionId(20)),
+        [(
+            ViewId(2),
+            Grid {
+                cols: 100,
+                rows: 30
+            }
+        )],
+        "the last layout's size"
+    );
+}
+
+#[test]
+fn a_forgotten_terminal_and_a_new_page_life_list_no_views() {
+    let mut routes = Routes::default();
+    lay(&mut routes, &[shows(1, 10, 80, 24), shows(2, 20, 80, 24)]);
+    on(&mut routes, Event::Forgot(SessionId(10)));
+    assert_eq!(routes.listed(SessionId(10)), []);
+    assert_eq!(routes.listed(SessionId(20)), [(ViewId(2), GRID)]);
+    on(&mut routes, Event::NewLife);
+    assert_eq!(routes.listed(SessionId(20)), []);
+}

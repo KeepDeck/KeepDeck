@@ -242,45 +242,51 @@ impl Terminals {
     }
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`
-    /// at that size, no view showing it, and its feeder started — the
-    /// screen is built there.
+    /// at that size, and its feeder started — the screen is built there.
+    /// Its views are those the last layout listed it with, if it listed
+    /// any: no later layout is waited for to show it.
     pub fn open(
         &self,
         session: SessionId,
         grid: Grid,
         pty: Box<dyn PtyWriter>,
     ) -> Result<(), OpenError> {
-        let mut table = lock(&self.table);
-        if table.feeders.contains_key(&session) {
-            return Err(OpenError::Open);
-        }
-        let (inbox, inbound) = mpsc::channel();
-        let credit = Arc::new(Credit::default());
-        let setup = terminal::setup(grid, table.history, &self.common.theme);
-        let feeder = Feeder::new(
-            session,
-            grid,
-            pty,
-            inbox.clone(),
-            Arc::clone(&credit),
-            self.common.clone(),
-        );
-        let thread = thread::Builder::new()
-            .name("keepdeck-terminal-feeder".into())
-            .spawn(move || feeder.run(setup, inbound))
-            .map_err(|_| OpenError::NoThread)?;
-        if let Some(metrics) = table.metrics {
-            let _ = inbox.send(Inbound::View(views::Event::Metrics(metrics)));
-        }
-        table.feeders.insert(
-            session,
-            Entry {
-                inbox,
-                credit,
-                thread,
-            },
-        );
-        Ok(())
+        self.common.shown.opened(session, |listed| {
+            let mut table = lock(&self.table);
+            if table.feeders.contains_key(&session) {
+                return Err(OpenError::Open);
+            }
+            let (inbox, inbound) = mpsc::channel();
+            let credit = Arc::new(Credit::default());
+            let setup = terminal::setup(grid, table.history, &self.common.theme);
+            let feeder = Feeder::new(
+                session,
+                grid,
+                pty,
+                inbox.clone(),
+                Arc::clone(&credit),
+                self.common.clone(),
+            );
+            let thread = thread::Builder::new()
+                .name("keepdeck-terminal-feeder".into())
+                .spawn(move || feeder.run(setup, inbound))
+                .map_err(|_| OpenError::NoThread)?;
+            if let Some(metrics) = table.metrics {
+                let _ = inbox.send(Inbound::View(views::Event::Metrics(metrics)));
+            }
+            if !listed.is_empty() {
+                let _ = inbox.send(Inbound::View(views::Event::Laid(listed)));
+            }
+            table.feeders.insert(
+                session,
+                Entry {
+                    inbox,
+                    credit,
+                    thread,
+                },
+            );
+            Ok(())
+        })
     }
 
     /// The program's bytes, read in order on `session`'s feeder. Waits
@@ -326,8 +332,8 @@ impl Terminals {
     /// The page's layout of its views: each routed to the terminal it is
     /// listed with first, and every terminal told which of its views are
     /// shown now, in order, at what size — none for a terminal no view
-    /// shows. What size a terminal takes, and which views are drawn, is
-    /// its views'.
+    /// shows; one opened after is told at its opening. What size a
+    /// terminal takes, and which views are drawn, is its views'.
     pub fn layout(&self, listed: &[ViewTerminal]) {
         self.common.shown.lay(listed, |mut laid| {
             for (session, entry) in &lock(&self.table).feeders {

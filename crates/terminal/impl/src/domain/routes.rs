@@ -6,7 +6,11 @@
 //! is routed to shows anything in it, or lets it go ([`Routes::routes`]).
 //!
 //! Each layout is handed on as each terminal's listed views, none twice:
-//! the terminals take the list as given. The routes owe no work.
+//! the terminals take the list as given. The routes keep each terminal's
+//! views as the last layout listed them, until the next layout, the
+//! terminal is forgotten, or a new page life starts — a terminal opened
+//! after the layout that lists it takes its views from there
+//! ([`Routes::listed`]), not from the next layout. The routes owe no work.
 
 #[cfg(test)]
 mod tests;
@@ -19,10 +23,12 @@ use keepdeck_lifecycle_api::SessionId;
 use super::layout::{ViewId, ViewTerminal};
 use super::terminal::Grid;
 
-/// The terminal each routed view shows.
+/// The terminal each routed view shows, and each terminal's views as the
+/// last layout listed them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routes {
     by_view: BTreeMap<ViewId, SessionId>,
+    laid: Laid,
 }
 
 /// What reaches the routes.
@@ -59,6 +65,13 @@ impl Routes {
     pub fn routes(&self, view: ViewId, session: SessionId) -> bool {
         self.route(view) == Some(session)
     }
+
+    /// `session`'s views as the last layout listed them, in its order, at
+    /// the size each is to show: none if it listed none, or `session`'s
+    /// terminal was forgotten or a new page life started since.
+    pub fn listed(&self, session: SessionId) -> &[(ViewId, Grid)] {
+        self.laid.get(&session).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// What `event` does to the routes, and the effects it asks for.
@@ -74,11 +87,13 @@ pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
                     .or_default()
                     .push((view.view, view.grid()));
             }
+            next.laid = laid.clone();
             to(next).run(Effect::Lay(laid))
         }
         Event::Forgot(session) => {
             let mut next = state.clone();
             next.by_view.retain(|_, routed| *routed != session);
+            next.laid.remove(&session);
             to(next)
         }
         Event::NewLife => to(Routes::default()),

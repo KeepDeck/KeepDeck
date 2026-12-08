@@ -593,6 +593,19 @@ fn a_new_page_life_forgets_every_view_and_draws_it_anew_once_laid_out() {
 }
 
 #[test]
+fn a_terminal_opened_after_the_layout_that_lists_it_is_shown_with_no_other_layout() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.layout(&[view(A, GRID)]);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    assert_eq!(text(&ears.frame(A).0), "", "drawn at its opening");
+    ears.silent(A);
+    terminals.output(A, bytes("first"));
+    assert_eq!(text(&ears.frame(A).0), "first");
+    ears.silent(A);
+}
+
+#[test]
 fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
     let (terminals, mut ears) = terminals();
     // The cell is known before A opens: A's views measure by it too.
