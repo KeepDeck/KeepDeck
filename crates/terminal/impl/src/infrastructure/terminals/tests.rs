@@ -15,16 +15,17 @@ use std::time::{Duration, Instant};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
-use super::{OpenError, Out, Terminals, OUTPUT_IN_FLIGHT};
-use crate::domain::clipboard::{Clipboard, Copied};
+use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
+use crate::domain::clipboard::{Clipboard, Copied, Reply};
 use crate::domain::display::TerminalDisplay;
-use crate::domain::frame::{CellText, Frame};
+use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
-use crate::domain::keys::{Input, Writer};
+use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
 use crate::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use crate::domain::metrics::CellMetrics;
-use crate::domain::terminal::{Grid, PtyWriter, HOLD, SETTLE};
+use crate::domain::terminal::{Grid, PtyWriter, HOLD, INPUT_SETTLE, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
+use crate::domain::views::BLINK;
 use crate::infrastructure::render_loop::lock;
 
 pub(super) const A: SessionId = SessionId(1);
@@ -160,28 +161,59 @@ impl TerminalDisplay for Recorder {
     }
 }
 
-/// The clipboard the terminals write: every text, in order.
+/// The clipboard the terminals write — every text, in order — and read:
+/// what it holds, answered on a thread of its own, as the app's is.
 #[derive(Default)]
-pub(super) struct Pasteboard(Mutex<Vec<String>>);
+pub(super) struct Pasteboard {
+    written: Mutex<Vec<String>>,
+    holds: Mutex<Holds>,
+}
+
+/// What the pasteboard holds for a read: a text, and an image's file.
+#[derive(Clone, Default)]
+struct Holds {
+    text: Option<String>,
+    image: Option<String>,
+}
 
 impl Clipboard for Pasteboard {
     fn write(&self, text: String) {
-        lock(&self.0).push(text);
+        lock(&self.written).push(text);
+    }
+
+    fn text(&self, reply: Reply) {
+        let text = lock(&self.holds).text.clone();
+        thread::spawn(move || reply(text));
+    }
+
+    fn image_file(&self, reply: Reply) {
+        let image = lock(&self.holds).image.clone();
+        thread::spawn(move || reply(image));
     }
 }
 
 impl Pasteboard {
     /// The texts written so far.
     fn texts(&self) -> Vec<String> {
-        lock(&self.0).clone()
+        lock(&self.written).clone()
+    }
+
+    /// The pasteboard holds `text` and an image saved to `image`.
+    fn holds(&self, text: Option<&str>, image: Option<&str>) {
+        *lock(&self.holds) = Holds {
+            text: text.map(Into::into),
+            image: image.map(Into::into),
+        };
     }
 }
 
 /// Everything the terminals hand out, write and show, kept by session until
-/// a test asks.
+/// a test asks — but that a terminal is launched, which is kept apart.
 struct Ears {
     heard: Receiver<Heard>,
     kept: Vec<Heard>,
+    /// Each word that a terminal is launched, by its session.
+    launched: Vec<SessionId>,
     /// What each PTY made here says through.
     line: Line,
     /// What went on the clipboard.
@@ -206,6 +238,10 @@ impl Ears {
         loop {
             let left = end.checked_duration_since(Instant::now())?;
             let heard = self.heard.recv_timeout(left).ok()?;
+            if heard.said == Said::Out(Out::Launched) {
+                self.launched.push(heard.session);
+                continue;
+            }
             if heard.session == session {
                 return Some(heard);
             }
@@ -258,6 +294,7 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
         Ears {
             heard,
             kept: Vec::new(),
+            launched: Vec::new(),
             line,
             pasteboard,
         },
@@ -373,6 +410,11 @@ fn paste(text: &str, submit: bool) -> Input {
         submit,
         by: Writer::Person,
     }
+}
+
+/// The word that the person's text was written.
+fn entered_text() -> Said {
+    Said::Out(Out::Entered(Entry::Text))
 }
 
 /// The display's cell: 8×10 px at 2×, so a row of 5 points.
@@ -768,10 +810,11 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
         by: Writer::Deck,
     };
     terminals.input(A, deck);
-    assert_eq!(ears.expect(A).said, wrote(b"x"));
+    assert_eq!(ears.expect(A).said, wrote(b"x"), "once its program reads");
     ears.silent(A);
     terminals.input(A, paste("y", false));
     assert_eq!(ears.expect(A).said, wrote(b"y"));
+    assert_eq!(ears.expect(A).said, entered_text());
     assert_eq!(
         text(&ears.frame(A).0),
         "line 26\nline 27\nline 28\nline 29",
@@ -1194,7 +1237,9 @@ fn answers_and_input_reach_the_pty_in_the_order_they_arose() {
     let _ = ears.frame(A);
     assert_eq!(ears.expect(A).said, wrote(b"ls"), "the paste");
     assert_eq!(ears.expect(A).said, wrote(b"\r"), "Enter, on its own");
+    assert_eq!(ears.expect(A).said, entered_text());
     assert_eq!(ears.expect(A).said, wrote(b"pwd"), "the next input after");
+    assert_eq!(ears.expect(A).said, entered_text());
     ears.silent(A);
 }
 
@@ -1204,9 +1249,11 @@ fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.input(A, paste("a\nb", false));
     assert_eq!(ears.expect(A).said, wrote(b"a\rb"));
+    assert_eq!(ears.expect(A).said, entered_text());
     terminals.output(A, bytes("\x1b[?2004h"));
     terminals.input(A, paste("a\nb", false));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[200~a\rb\x1b[201~"));
+    assert_eq!(ears.expect(A).said, entered_text());
     ears.silent(A);
 }
 
@@ -1391,5 +1438,252 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
+    ears.silent(A);
+}
+
+#[test]
+fn a_terminal_says_it_is_launched_once_at_its_programs_first_bytes() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("\x1b[cx"));
+    assert_eq!(ears.expect(A).said, wrote(DA1));
+    assert_eq!(text(&ears.frame(A).0), "x");
+    terminals.output(A, bytes("y"));
+    assert_eq!(text(&ears.frame(A).0), "xy");
+    ears.silent(A);
+    ears.silent(B);
+    assert_eq!(ears.launched, [A], "once, and not B, which said nothing");
+}
+
+/// A key pressed in `session`'s view with nothing held.
+fn key(session: SessionId, key: PressKey) -> Input {
+    Input::Key {
+        view: ViewId(session.0),
+        press: Press {
+            key,
+            code: None,
+            value: None,
+            char: None,
+            text: None,
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+        },
+    }
+}
+
+/// The deck typing `text`.
+fn decks(text: &str) -> Input {
+    Input::Text {
+        text: text.into(),
+        submit: false,
+        by: Writer::Deck,
+    }
+}
+
+#[test]
+fn the_decks_input_waits_from_the_open_for_its_program_and_the_persons_goes_at_once() {
+    let (terminals, mut ears) = terminals();
+    let opened = Instant::now();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    assert_eq!(
+        terminals.input(A, decks("one")),
+        Took::Taken,
+        "kept is taken"
+    );
+    terminals.input(A, key(A, PressKey::Down));
+    terminals.input(A, decks("two"));
+    let down = ears.expect(A);
+    assert_eq!(down.said, wrote(b"\x1b[B"), "the person's, at once");
+    assert!(down.at < opened + INPUT_SETTLE);
+    assert_eq!(
+        ears.expect(A).said,
+        Said::Out(Out::Entered(Entry::Key { navigation: true }))
+    );
+    let one = ears.expect(A);
+    assert_eq!(one.said, wrote(b"one"));
+    assert!(one.at >= opened + INPUT_SETTLE, "once its program reads");
+    assert_eq!(ears.expect(A).said, wrote(b"two"), "in order");
+    terminals.input(A, decks("three"));
+    assert_eq!(ears.expect(A).said, wrote(b"three"), "no wait any more");
+    ears.silent(A);
+    assert_eq!(terminals.input(B, decks("x")), Took::NoTerminal);
+}
+
+#[test]
+fn a_key_that_sends_nothing_is_no_input_and_leaves_a_scrolled_view() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.metrics(CELL, SCALE);
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    two_rows_up(&terminals, &mut ears, 300);
+    assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
+    let Input::Key { view, mut press } = key(A, PressKey::Char) else {
+        unreachable!()
+    };
+    press.meta = true;
+    terminals.input(A, Input::Key { view, press });
+    ears.silent(A);
+}
+
+#[test]
+fn shift_page_up_pages_the_view_it_was_pressed_in_and_sends_nothing() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.metrics(CELL, SCALE);
+    terminals.output(A, lines(0..30));
+    laid_out(&terminals, &mut ears, &[A]);
+    let Input::Key { view, mut press } = key(A, PressKey::PageUp) else {
+        unreachable!()
+    };
+    press.shift = true;
+    terminals.input(A, Input::Key { view, press });
+    assert_eq!(
+        text(&ears.frame(A).0),
+        "line 22\nline 23\nline 24\nline 25\nline 26",
+        "four rows up: the view's rows less one"
+    );
+    ears.silent(A);
+}
+
+#[test]
+fn the_program_hears_the_focus_under_focus_reports_once_per_change() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("\x1b[?1004h"));
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(b"\x1b[O"),
+        "?1004h tells at once"
+    );
+    let _ = ears.frame(A);
+    let focus = |on| Input::Focus {
+        view: ViewId(A.0),
+        on,
+    };
+    terminals.input(A, focus(true));
+    let _ = ears.frame(A);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[I"));
+    assert!(matches!(ears.expect(A).said, Said::Out(Out::Caret { .. })));
+    terminals.input(A, focus(true));
+    ears.silent(A);
+    terminals.input(A, focus(false));
+    let _ = ears.frame(A);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"));
+    ears.silent(A);
+}
+
+#[test]
+fn what_an_input_method_composes_is_drawn_at_the_cursor_and_the_caret_told_after_it() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("$ "));
+    let _ = ears.frame(A);
+    let view = ViewId(A.0);
+    terminals.input(A, Input::Focus { view, on: true });
+    let (focused, _) = ears.frame(A);
+    assert_eq!(
+        focused.cursor.map(|cursor| (cursor.col, cursor.shape)),
+        Some((2, CursorShape::Block))
+    );
+    let caret = |col| {
+        Said::Out(Out::Caret {
+            view,
+            caret: Caret { row: 0, col },
+        })
+    };
+    assert_eq!(ears.expect(A).said, caret(2));
+    terminals.input(
+        A,
+        Input::Compose {
+            view,
+            text: "にほ".into(),
+        },
+    );
+    let (composed, _) = ears.frame(A);
+    assert_eq!(text(&composed), "$ に ほ", "each on two cells");
+    assert_eq!(composed.cursor.map(|cursor| cursor.col), Some(6));
+    assert_eq!(ears.expect(A).said, caret(6));
+    // The text committed: typed, and the composition gone.
+    terminals.input(
+        A,
+        Input::Compose {
+            view,
+            text: String::new(),
+        },
+    );
+    assert_eq!(text(&ears.frame(A).0), "$");
+    assert_eq!(ears.expect(A).said, caret(2));
+    ears.silent(A);
+}
+
+#[test]
+fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("x"));
+    let shape = |frame: &Frame| frame.cursor.map(|cursor| cursor.shape);
+    assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Hollow));
+    terminals.input(
+        A,
+        Input::Focus {
+            view: ViewId(A.0),
+            on: true,
+        },
+    );
+    let (shown, at) = ears.frame(A);
+    assert_eq!(shape(&shown), Some(CursorShape::Block));
+    let _caret = ears.expect(A);
+    let (hidden, then) = ears.frame(A);
+    assert_eq!(shape(&hidden), None, "the blink's hidden phase");
+    assert!(then - at >= BLINK);
+    assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Block));
+}
+
+#[test]
+fn a_paste_of_the_pasteboard_pastes_its_text_else_its_images_path_else_nothing() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    ears.pasteboard.holds(Some("ls"), Some("/tmp/shot.png"));
+    terminals.input(A, Input::Pasteboard);
+    assert_eq!(ears.expect(A).said, wrote(b"ls"), "its text first");
+    assert_eq!(ears.expect(A).said, entered_text());
+    ears.pasteboard.holds(Some(""), Some("/tmp/shot.png"));
+    terminals.input(A, Input::Pasteboard);
+    assert_eq!(ears.expect(A).said, wrote(b"/tmp/shot.png"));
+    assert_eq!(ears.expect(A).said, entered_text());
+    ears.pasteboard.holds(None, None);
+    terminals.input(A, Input::Pasteboard);
+    ears.silent(A);
+}
+
+#[test]
+fn dropped_paths_are_the_persons_text_an_images_bracketed() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    let paths = vec![
+        Dropped {
+            path: "/tmp/a.png".into(),
+            image: true,
+        },
+        Dropped {
+            path: "/src".into(),
+            image: false,
+        },
+    ];
+    terminals.input(A, Input::Drop { paths });
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(b"\x1b[200~/tmp/a.png\x1b[201~ /src"),
+        "at once: the person's"
+    );
+    assert_eq!(ears.expect(A).said, entered_text());
     ears.silent(A);
 }

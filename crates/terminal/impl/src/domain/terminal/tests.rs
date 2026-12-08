@@ -85,6 +85,15 @@ fn settle_timer(terminal: &Terminal) -> Option<Attempt> {
     })
 }
 
+/// A terminal whose program has spoken, and that the deck's input no
+/// longer waits for.
+fn started() -> Terminal {
+    let mut terminal = Terminal::new(START);
+    on(&mut terminal, output(1));
+    on(&mut terminal, Event::Ready);
+    terminal
+}
+
 /// A terminal holding an update opened by a piece that ended with it.
 fn held() -> Terminal {
     let mut terminal = Terminal::new(START);
@@ -94,14 +103,14 @@ fn held() -> Terminal {
 
 #[test]
 fn output_with_no_update_open_is_shown() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = started();
     assert_eq!(on(&mut terminal, output(5)), [Effect::Show]);
     assert_eq!(hold(&terminal), None);
 }
 
 #[test]
 fn an_opening_shows_what_came_before_it_then_holds() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = started();
     assert_eq!(on(&mut terminal, opening(10)), [Effect::Show]);
     let open = hold(&terminal).expect("the update is held");
     assert_eq!(open.read, 0, "nothing of the update is read yet");
@@ -209,7 +218,7 @@ fn a_closed_update_is_shown_whole() {
 
 #[test]
 fn an_update_not_seen_opening_is_held() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = started();
     assert_eq!(on(&mut terminal, inside(10)), [], "never shown half");
     let open = hold(&terminal).expect("held");
     assert_eq!(open.read, 0, "counted from here");
@@ -404,7 +413,7 @@ fn whether_an_update_is_held_is_the_terminal_s_fact() {
 
 #[test]
 fn a_copy_with_no_update_held_is_read_at_once() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = started();
     assert_eq!(on(&mut terminal, Event::Copy), [Effect::Copy]);
     assert_eq!(on(&mut terminal, output(5)), [Effect::Show], "and once");
 }
@@ -459,7 +468,7 @@ fn a_terminal_released_before_its_update_is_shown_copies_nothing() {
 
 #[test]
 fn work_owes_the_hold_and_the_wait_and_nothing_once_released() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = started();
     assert_eq!(
         work(&terminal),
         Owed::nothing(),
@@ -509,4 +518,37 @@ fn setup_gives_the_grid_the_history_the_palette_and_the_panes_options() {
             cursor_blink: true,
         }
     );
+}
+
+#[test]
+fn the_programs_first_bytes_say_it_is_launched_once_before_what_they_ask() {
+    let mut terminal = Terminal::new(START);
+    assert_eq!(on(&mut terminal, output(0)), [Effect::Show], "no bytes yet");
+    assert_eq!(on(&mut terminal, output(5)), [Effect::Spoke, Effect::Show]);
+    assert_eq!(on(&mut terminal, output(5)), [Effect::Show], "once");
+    // Its first bytes the start of an update held: launched all the same.
+    let mut terminal = Terminal::new(START);
+    assert_eq!(on(&mut terminal, inside(10)), [Effect::Spoke]);
+    assert_eq!(on(&mut terminal, closing(10)), [Effect::Show]);
+}
+
+#[test]
+fn the_decks_input_waits_for_the_program_to_read_input_and_the_persons_never_does() {
+    let mut terminal = Terminal::new(START);
+    assert_eq!(
+        work(&terminal),
+        Owed::nothing().after(INPUT_SETTLE, Event::Ready),
+        "the wait runs from the open"
+    );
+    let deck = Event::Input(Writer::Deck);
+    let person = Event::Input(Writer::Person);
+    assert_eq!(on(&mut terminal, deck), [Effect::Hold]);
+    assert_eq!(on(&mut terminal, person), [Effect::Write]);
+    assert_eq!(on(&mut terminal, deck), [Effect::Hold]);
+    assert_eq!(on(&mut terminal, Event::Ready), [Effect::WriteHeld]);
+    assert_eq!(work(&terminal), Owed::nothing(), "the wait is over");
+    assert_eq!(on(&mut terminal, deck), [Effect::Write]);
+    assert_eq!(on(&mut terminal, Event::Ready), [], "a late timer");
+    on(&mut terminal, Event::Release);
+    assert_eq!(on(&mut terminal, person), [], "nothing once released");
 }

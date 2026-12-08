@@ -6,13 +6,13 @@
 use std::collections::BTreeSet;
 
 use keepdeck_lifecycle_api::SessionId;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::terminal::Grid;
 
 /// A terminal view, as the page names it: one pane on screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, TS)]
 #[ts(export, export_to = "terminal/", type = "number")]
 pub struct ViewId(pub u64);
 

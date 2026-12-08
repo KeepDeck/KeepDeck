@@ -11,6 +11,10 @@
 //!   lines are joined by line breaks; empty lines at the end are no text.
 //!   A copy of no text writes nothing; whoever asked hears what was handed
 //!   to the clipboard ([`Copied`]) — not whether it landed there.
+//! - **A paste of the pasteboard.** Its text, when it holds some; else the
+//!   path of a file its image is saved to — a PTY is a byte stream, and a
+//!   path is how a pasted image reaches a program; else nothing. Pasted as
+//!   the person's paste, never submitted.
 
 #[cfg(test)]
 mod tests;
@@ -19,14 +23,63 @@ use keepdeck_vt::LineText;
 use serde::Serialize;
 use ts_rs::TS;
 
-/// The system clipboard, as the terminal writes it. Texts land in the order
-/// given, the caller never waits for them, and a write that fails is
-/// dropped. Each text replaces the clipboard, so one given while an older
-/// one has not landed yet may take its place: the clipboard ends with the
-/// last text given.
+use super::keys::{Input, Writer};
+
+/// Who hears what a read of the pasteboard found: a text, or none.
+pub type Reply = Box<dyn FnOnce(Option<String>) + Send>;
+
+/// The system clipboard, as the terminal writes and reads it. Texts land
+/// in the order given, the caller never waits for them, and a write that
+/// fails is dropped. Each text replaces the clipboard, so one given while
+/// an older one has not landed yet may take its place: the clipboard ends
+/// with the last text given. A read is answered later, off the caller's
+/// thread, after every text given before it has landed.
 pub trait Clipboard: Send + Sync {
     /// `text` goes on the clipboard, after every text given before.
     fn write(&self, text: String);
+    /// The pasteboard's text, to `reply`; none when it holds no text or
+    /// cannot be read.
+    fn text(&self, reply: Reply);
+    /// The pasteboard's image saved to a file of its own, its path to
+    /// `reply`; none when it holds no image or it could not be saved.
+    fn image_file(&self, reply: Reply);
+}
+
+/// What a paste of the pasteboard found, by the read that found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasteboardRead {
+    Text(Option<String>),
+    ImageFile(Option<String>),
+}
+
+/// What a paste of the pasteboard does next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasteboardNext {
+    /// Paste this.
+    Paste(Input),
+    /// Read the pasteboard's image into a file.
+    ReadImageFile,
+    /// Paste nothing.
+    Nothing,
+}
+
+/// What a paste of the pasteboard does with what `read` found: its text,
+/// when it holds some, is pasted; else its image's file is read, and its
+/// path pasted; else nothing is.
+pub fn pasteboard(read: PasteboardRead) -> PasteboardNext {
+    let paste = |text| {
+        PasteboardNext::Paste(Input::Paste {
+            text,
+            submit: false,
+            by: Writer::Person,
+        })
+    };
+    match read {
+        PasteboardRead::Text(Some(text)) if !text.is_empty() => paste(text),
+        PasteboardRead::Text(_) => PasteboardNext::ReadImageFile,
+        PasteboardRead::ImageFile(Some(path)) if !path.is_empty() => paste(path),
+        PasteboardRead::ImageFile(_) => PasteboardNext::Nothing,
+    }
 }
 
 /// The text an OSC 52 request puts on the clipboard: the bytes it writes,

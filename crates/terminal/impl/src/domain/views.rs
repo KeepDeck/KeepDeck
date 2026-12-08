@@ -40,12 +40,27 @@
 //!   against the history where it stands, the line it shows, not where it
 //!   started gliding.
 //!
+//! - **The page keys.** Shift+PageUp and Shift+PageDown page a view by its
+//!   rows less one, as xterm does: nothing goes to the program.
+//! - **The focus.** The page says which view has the focus. The
+//!   terminal's program hears whether any of its views has it — when that
+//!   changes ([`Effect::Focused`]). The view with the focus draws the
+//!   cursor in the program's shape, blinking every [`BLINK`] — shown anew
+//!   when the focus comes, the person writes or composes — and every other
+//!   view draws it hollow. Where the text input stands in the view with the
+//!   focus — the cursor's cell, after the text an input method composes —
+//!   is told when it changes ([`Effect::Caret`]), as the view is drawn;
+//!   while the program hides its cursor or its line is not shown, where it
+//!   was told last stands.
+//! - **Composition.** An input method's text not committed yet is kept in
+//!   its view's row and drawn at the cursor; the grid is untouched.
+//!
 //! Distances are points (the page's CSS px), and a view's place counts
 //! down: positive toward newer output. A scroll or a glide speed arrives
 //! with the scroll event's sign — positive toward older output — and is
 //! turned here, in [`Event::Scrolled`] and [`Event::Glided`] alone. Time is
-//! the events' own, on the system's uptime clock; the one timer, the glide's
-//! stop, is fired back as an event.
+//! the events' own, on the system's uptime clock; the timers — the glide's
+//! stop, the blink — are fired back as events.
 //!
 //! Room is left in a view's row for its selection, search and link under
 //! the pointer, which come with their own events.
@@ -59,9 +74,9 @@ use std::time::Duration;
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_vt::{Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId};
 
-use super::frame::Viewport;
+use super::frame::{Caret, CursorLook, Viewport};
 use super::gesture::CssPoint;
-use super::keys::Writer;
+use super::keys::{Page, Writer};
 use super::layout::ViewId;
 use super::metrics::CellMetrics;
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
@@ -95,8 +110,12 @@ pub enum Position {
     Pinned { top: RowId, into: f64, wipes: u64 },
 }
 
-/// A glide's attempt: what its timer names.
+/// A glide's or a blink's attempt: what its timer names.
 pub use super::attempt::Attempt;
+
+/// How long the cursor of the view with the focus stays shown, and then
+/// hidden, as it blinks (xterm's blink interval).
+pub const BLINK: Duration = Duration::from_millis(600);
 
 /// One terminal's views.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,12 +129,25 @@ pub struct Views {
     /// The terminal holds an update open: nothing is drawn but by its
     /// screen's change.
     held: bool,
+    /// The view with the focus, if one of the terminal's has it.
+    focused: Option<ViewId>,
+    /// The focused view's cursor blink.
+    blink: Blink,
+    /// Where the text input stood in a view with the focus, as last told.
+    caret: Option<(ViewId, Caret)>,
     /// The last attempt given.
     last: Attempt,
 }
 
-/// One view of the terminal.
+/// The cursor's blink: shown or not, and the attempt its timer names.
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct Blink {
+    on: bool,
+    attempt: Attempt,
+}
+
+/// One view of the terminal.
+#[derive(Clone, Debug, PartialEq)]
 struct Row {
     /// Its size in cells.
     grid: Grid,
@@ -129,6 +161,8 @@ struct Row {
     /// the program, or did nothing, leaves no glide to follow it.
     scrolled: bool,
     glide: Option<Glide>,
+    /// The text an input method composes in it and has not committed.
+    preedit: Option<String>,
 }
 
 /// A view's glide: from where the view stands, at `segment`'s speed from
@@ -176,12 +210,27 @@ pub enum Event {
     Stopped { view: ViewId, attempt: Attempt },
     /// Input went to the program.
     Wrote(Writer),
+    /// A page key pressed in `view` at `at`: it moves `toward` older output
+    /// or newer.
+    Page {
+        view: ViewId,
+        toward: Page,
+        at: Duration,
+    },
+    /// The text an input method composes in `view`; empty: none.
+    Preedit { view: ViewId, text: String },
+    /// `view` gained the focus, or lost it.
+    Focus { view: ViewId, on: bool },
+    /// The blink's timer.
+    Blinked(Attempt),
     /// `view` was drawn standing at `position`, `used` points of what it
-    /// owed seated: the answer to its [`Effect::Draw`], before its next one.
+    /// owed seated, the text input at `caret` in it: the answer to its
+    /// [`Effect::Draw`], before its next one.
     Seated {
         view: ViewId,
         position: Position,
         used: f64,
+        caret: Option<Caret>,
     },
     /// A new page life: its views are its own.
     Forget,
@@ -209,12 +258,18 @@ pub enum Effect {
     },
     /// The view is gone with its terminal: let it go.
     Release(ViewId),
+    /// Whether any view of the terminal has the focus changed: its program
+    /// hears it.
+    Focused(bool),
+    /// The text input of the view with the focus stands at `caret` now.
+    Caret { view: ViewId, caret: Caret },
 }
 
 /// What drawing a view needs: where it stood, the points it has moved
 /// since (down), its size in cells — its width the one its rows are laid
-/// out at — the display's cell and scale, and its glide.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// out at — the display's cell and scale, its glide, how it draws the
+/// cursor and the text an input method composes in it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Draw {
     pub view: ViewId,
     pub position: Position,
@@ -223,6 +278,8 @@ pub struct Draw {
     pub rows: u16,
     pub metrics: Option<Metrics>,
     pub glide: Option<Segment>,
+    pub cursor: CursorLook,
+    pub preedit: Option<String>,
 }
 
 /// Where a drawn view stands, and the viewport its Frame is built through.
@@ -248,6 +305,12 @@ impl Views {
             size,
             metrics: None,
             held: false,
+            focused: None,
+            blink: Blink {
+                on: true,
+                attempt: Attempt::default(),
+            },
+            caret: None,
             last: Attempt::default(),
         }
     }
@@ -255,6 +318,11 @@ impl Views {
     /// The draw `view` owes, as it stands.
     fn draw(&self, view: ViewId) -> Option<Effect> {
         let row = self.rows.get(&view)?;
+        let cursor = if self.focused == Some(view) {
+            CursorLook::Focused { on: self.blink.on }
+        } else {
+            CursorLook::Unfocused
+        };
         Some(Effect::Draw(Draw {
             view,
             position: row.position,
@@ -263,7 +331,18 @@ impl Views {
             rows: row.grid.rows,
             metrics: self.metrics,
             glide: row.glide.map(|glide| glide.segment),
+            cursor,
+            preedit: row.preedit.clone(),
         }))
+    }
+
+    /// The blink started anew, shown: its timer counts from now.
+    fn shown_anew(&mut self) {
+        self.last = self.last.next();
+        self.blink = Blink {
+            on: true,
+            attempt: self.last,
+        };
     }
 
     fn shown(&self, view: ViewId) -> bool {
@@ -311,6 +390,7 @@ impl Row {
             partial: 0.0,
             scrolled: false,
             glide: None,
+            preedit: None,
         }
     }
 
@@ -456,6 +536,11 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::Wrote(Writer::Person) => {
             let mut next = state.clone();
             let mut moved = Vec::new();
+            // The cursor shows while the person writes.
+            if next.focused.is_some() {
+                next.shown_anew();
+                moved.extend(next.focused);
+            }
             for (&view, row) in &mut next.rows {
                 if row.position != Position::Follow || row.owed != 0.0 || row.glide.is_some() {
                     moved.push(view);
@@ -474,10 +559,78 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         }
         // The deck's text moves no view.
         Event::Wrote(Writer::Deck) => stay(),
+        Event::Page { view, toward, at } => {
+            let (Some(row_pt), Some(row)) = (
+                state.metrics.and_then(|metrics| metrics.row_pt()),
+                state.rows.get(&view),
+            ) else {
+                return stay();
+            };
+            // Positive toward older output.
+            let by = f64::from(row.grid.rows.saturating_sub(1)) * row_pt;
+            let by = match toward {
+                Page::Up => by,
+                Page::Down => -by,
+            };
+            state.changed(view, |row| {
+                row.fold(at);
+                row.owed -= by;
+            })
+        }
+        Event::Preedit { view, text } => {
+            let mut next = state.clone();
+            if next.focused == Some(view) {
+                next.shown_anew();
+            }
+            next.changed(view, |row| row.preedit = (!text.is_empty()).then_some(text))
+        }
+        Event::Focus { view, on } => {
+            let focused = match (on, state.focused) {
+                (true, _) => Some(view),
+                (false, Some(had)) if had == view => None,
+                // A view that lost a focus it did not have.
+                (false, had) => had,
+            };
+            if focused == state.focused {
+                return stay();
+            }
+            // The view that has it now tells where its text input stands
+            // as it is drawn, even where it stood when it last had it.
+            let mut next = Views {
+                focused,
+                caret: None,
+                ..state.clone()
+            };
+            if focused.is_some() {
+                next.shown_anew();
+            }
+            let any = focused.is_some();
+            let told = if any != state.focused.is_some() {
+                Some(Effect::Focused(any))
+            } else {
+                None
+            };
+            // The view that had it and the one that has it draw the cursor
+            // anew.
+            let redrawn = state.focused.into_iter().chain(focused);
+            told.into_iter().fold(next.drawn(redrawn), Next::run)
+        }
+        Event::Blinked(attempt) if attempt != state.blink.attempt => stay(),
+        Event::Blinked(_) => {
+            let mut next = state.clone();
+            next.last = next.last.next();
+            next.blink = Blink {
+                on: !state.blink.on,
+                attempt: next.last,
+            };
+            let focused = next.focused;
+            next.drawn(focused)
+        }
         Event::Seated {
             view,
             position,
             used,
+            caret,
         } => {
             let mut next = state.clone();
             let Some(row) = next.rows.get_mut(&view) else {
@@ -490,13 +643,34 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 // follows.
                 row.glide = None;
             }
-            to(next)
+            match caret {
+                // Where the text input stands, told when it moved — only in
+                // the view with the focus, and kept while the cursor is
+                // hidden or its line is not shown.
+                Some(caret)
+                    if state.focused == Some(view) && state.caret != Some((view, caret)) =>
+                {
+                    next.caret = Some((view, caret));
+                    to(next).run(Effect::Caret { view, caret })
+                }
+                _ => to(next),
+            }
         }
-        Event::Forget => to(Views {
-            rows: BTreeMap::new(),
-            listed: Vec::new(),
-            ..state.clone()
-        }),
+        Event::Forget => {
+            // The page life its views were of is gone, its focus with it.
+            let next = Views {
+                rows: BTreeMap::new(),
+                listed: Vec::new(),
+                focused: None,
+                caret: None,
+                ..state.clone()
+            };
+            if state.focused.is_some() {
+                to(next).run(Effect::Focused(false))
+            } else {
+                to(next)
+            }
+        }
         Event::Free => {
             let released: Vec<Effect> = state.rows.keys().copied().map(Effect::Release).collect();
             let freed = Views {
@@ -537,10 +711,11 @@ fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
     }
 }
 
-/// The timer each gliding view needs: its glide's stop, named by its
-/// attempt, so a late one changes nothing.
+/// The timers the views need: each gliding view's stop, and the blink of
+/// the view with the focus while it is shown; each named by its attempt,
+/// so a late one changes nothing.
 pub fn work(state: &Views) -> Owed<Effect, Event> {
-    state
+    let glides = state
         .rows
         .iter()
         .filter_map(|(&view, row)| row.glide.map(|glide| (view, glide)))
@@ -552,7 +727,11 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
                     attempt: glide.attempt,
                 },
             )
-        })
+        });
+    match state.focused {
+        Some(view) if state.shown(view) => glides.after(BLINK, Event::Blinked(state.blink.attempt)),
+        _ => glides,
+    }
 }
 
 /// Where `draw`'s view stands once what it owes is seated on `screen` — the

@@ -60,6 +60,7 @@ fn seated(views: &mut Views, effects: &[Effect], position: Position) {
                     view: draw.view,
                     position,
                     used: draw.by,
+                    caret: None,
                 },
             );
         }
@@ -81,7 +82,7 @@ fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
     effects
         .iter()
         .find_map(|effect| match effect {
-            Effect::Draw(draw) if draw.view == view => Some(*draw),
+            Effect::Draw(draw) if draw.view == view => Some(draw.clone()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("{view:?} drawn: {effects:?}"))
@@ -149,6 +150,8 @@ fn a_new_view_follows_the_newest_output() {
             rows: 24,
             metrics: None,
             glide: None,
+            cursor: CursorLook::Unfocused,
+            preedit: None,
         })]
     );
 }
@@ -577,6 +580,7 @@ fn a_view_seated_at_the_bottom_glides_no_more() {
             view: V,
             position: Position::Follow,
             used: 0.0,
+            caret: None,
         },
     );
     assert_eq!(work(&views), Owed::nothing());
@@ -760,6 +764,8 @@ fn draw(position: Position, by: f64) -> Draw {
         rows: 2,
         metrics: Some(METRICS),
         glide: None,
+        cursor: CursorLook::Unfocused,
+        preedit: None,
     }
 }
 
@@ -900,6 +906,7 @@ fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
                 view: V,
                 position,
                 used: draw.by,
+                caret: None,
             },
         );
         (draw, position)
@@ -1083,7 +1090,10 @@ fn print4(em: &mut VtEmulator, lines: std::ops::Range<u64>) {
 /// wide reads it.
 fn seat_at_2(em: &mut VtEmulator, draw: &Draw) -> Position {
     let wipes = em.wipes();
-    let draw = Draw { cols: 2, ..*draw };
+    let draw = Draw {
+        cols: 2,
+        ..draw.clone()
+    };
     seat(&em.view_at(2), &draw, wipes).position
 }
 
@@ -1177,4 +1187,200 @@ fn at_another_width_eviction_keeps_the_line_then_the_oldest_and_ed3_that_drops_i
     feed(&mut em, b"\x1b[2J\x1b[H\x1b[3Jother\n");
     em.close_frame();
     assert_eq!(seat_at_2(&mut em, &draw(kept, 0.0)), Position::Follow);
+}
+
+#[test]
+fn shift_page_keys_page_a_view_by_its_rows_less_one() {
+    let mut views = showing(&[V]);
+    let page = |toward| Event::Page {
+        view: V,
+        toward,
+        at: ms(1),
+    };
+    let effects = on(&mut views, page(Page::Up));
+    assert_eq!(
+        draw_of(&effects, V).by,
+        -23.0 * ROW_PT,
+        "toward older output"
+    );
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let effects = on(&mut views, page(Page::Down));
+    assert_eq!(draw_of(&effects, V).by, 23.0 * ROW_PT);
+    // No cell known yet: no row to page by.
+    let mut views = Views::new(SIZE);
+    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert!(on(&mut views, page(Page::Up)).is_empty());
+}
+
+/// The blink's timer `work` owes, if it owes one.
+fn blink_timer(views: &Views) -> Option<Attempt> {
+    work(views).into_iter().find_map(|work| match work {
+        Work::After(delay, Event::Blinked(attempt)) => {
+            assert_eq!(delay, BLINK, "the cursor blinks every BLINK");
+            Some(attempt)
+        }
+        _ => None,
+    })
+}
+
+const SHOWN: CursorLook = CursorLook::Focused { on: true };
+const HIDDEN: CursorLook = CursorLook::Focused { on: false };
+
+#[test]
+fn the_view_with_the_focus_draws_the_cursor_blinking_and_every_other_hollow() {
+    let mut views = showing(&[V, W]);
+    assert_eq!(
+        draw_of(&on(&mut views, changed()), V).cursor,
+        CursorLook::Unfocused
+    );
+    assert_eq!(blink_timer(&views), None, "no view has the focus");
+    let effects = on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(drawn(&effects), [V]);
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    assert!(
+        effects.contains(&Effect::Focused(true)),
+        "the program hears"
+    );
+    let first = blink_timer(&views).expect("it blinks");
+    let effects = on(&mut views, Event::Blinked(first));
+    assert_eq!(draw_of(&effects, V).cursor, HIDDEN);
+    let second = blink_timer(&views).expect("on and on");
+    assert_ne!(second, first);
+    assert!(
+        on(&mut views, Event::Blinked(first)).is_empty(),
+        "a late timer"
+    );
+    let effects = on(&mut views, Event::Blinked(second));
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    // The focus moves to W: both draw the cursor anew; the terminal still
+    // has it.
+    let effects = on(&mut views, Event::Focus { view: W, on: true });
+    assert_eq!(drawn(&effects), [V, W]);
+    assert_eq!(draw_of(&effects, V).cursor, CursorLook::Unfocused);
+    assert_eq!(draw_of(&effects, W).cursor, SHOWN);
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Focused(_))));
+    assert!(
+        on(&mut views, Event::Focus { view: V, on: false }).is_empty(),
+        "V had none"
+    );
+    let effects = on(&mut views, Event::Focus { view: W, on: false });
+    assert_eq!(draw_of(&effects, W).cursor, CursorLook::Unfocused);
+    assert!(effects.contains(&Effect::Focused(false)));
+    assert_eq!(blink_timer(&views), None);
+}
+
+#[test]
+fn the_cursor_shows_anew_as_the_person_writes_or_composes_and_not_for_the_deck() {
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let hide = |views: &mut Views| {
+        let blink = blink_timer(views).expect("it blinks");
+        on(views, Event::Blinked(blink));
+    };
+    hide(&mut views);
+    let before = blink_timer(&views);
+    assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
+    assert_eq!(
+        blink_timer(&views),
+        before,
+        "the deck's text: the blink goes on"
+    );
+    let effects = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    assert_ne!(blink_timer(&views), before, "counted from now");
+    hide(&mut views);
+    let compose = Event::Preedit {
+        view: V,
+        text: "に".into(),
+    };
+    assert_eq!(draw_of(&on(&mut views, compose), V).cursor, SHOWN);
+}
+
+#[test]
+fn what_an_input_method_composes_is_drawn_in_its_view_until_it_is_empty() {
+    let mut views = showing(&[V, W]);
+    let compose = |view, text: &str| Event::Preedit {
+        view,
+        text: text.into(),
+    };
+    let effects = on(&mut views, compose(V, "にほ"));
+    assert_eq!(drawn(&effects), [V], "its view alone");
+    assert_eq!(draw_of(&effects, V).preedit.as_deref(), Some("にほ"));
+    assert_eq!(
+        draw_of(&on(&mut views, changed()), V).preedit.as_deref(),
+        Some("にほ")
+    );
+    assert_eq!(draw_of(&on(&mut views, compose(V, "")), V).preedit, None);
+}
+
+fn caret(row: u16, col: u16) -> Caret {
+    Caret { row, col }
+}
+
+/// `view` drawn at the bottom, its text input at `caret`.
+fn seated_at(view: ViewId, caret: Option<Caret>) -> Event {
+    Event::Seated {
+        view,
+        position: Position::Follow,
+        used: 0.0,
+        caret,
+    }
+}
+
+#[test]
+fn where_the_text_input_stands_is_told_for_the_view_with_the_focus_as_it_moves() {
+    let mut views = showing(&[V, W]);
+    assert!(
+        on(&mut views, seated_at(V, Some(caret(0, 2)))).is_empty(),
+        "no focus"
+    );
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(
+        on(&mut views, seated_at(V, Some(caret(0, 2)))),
+        [Effect::Caret {
+            view: V,
+            caret: caret(0, 2)
+        }]
+    );
+    assert!(
+        on(&mut views, seated_at(V, Some(caret(0, 2)))).is_empty(),
+        "unmoved"
+    );
+    assert!(
+        on(&mut views, seated_at(V, None)).is_empty(),
+        "its line not shown"
+    );
+    assert!(
+        on(&mut views, seated_at(W, Some(caret(1, 1)))).is_empty(),
+        "W has no focus"
+    );
+    assert_eq!(
+        on(&mut views, seated_at(V, Some(caret(1, 0)))),
+        [Effect::Caret {
+            view: V,
+            caret: caret(1, 0)
+        }]
+    );
+    // The focus goes away and comes back: told anew.
+    on(&mut views, Event::Focus { view: W, on: true });
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(
+        on(&mut views, seated_at(V, Some(caret(1, 0)))),
+        [Effect::Caret {
+            view: V,
+            caret: caret(1, 0)
+        }]
+    );
+}
+
+#[test]
+fn a_new_page_life_takes_the_focus_its_views_had_with_them() {
+    let mut views = showing(&[V]);
+    assert!(!on(&mut views, Event::Forget).contains(&Effect::Focused(false)));
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(on(&mut views, Event::Forget), [Effect::Focused(false)]);
+    assert_eq!(blink_timer(&views), None);
 }

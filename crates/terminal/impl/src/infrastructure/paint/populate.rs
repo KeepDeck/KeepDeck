@@ -306,8 +306,9 @@ fn decorations(
 }
 
 /// What is drawn over the text: each highlighted run across its row, then a
-/// beam or underline cursor. A block cursor draws nothing here: its cells
-/// already carry its colours.
+/// beam, underline or hollow cursor — a hollow one an outline of its cells,
+/// a stroke thick. A block cursor draws nothing here: its cells already
+/// carry its colours.
 fn over(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
     let (w, h) = cell.size_px();
     for span in &frame.highlights {
@@ -328,14 +329,18 @@ fn over(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
         f32::from(cursor.row) * h,
         cell.stroke,
     );
-    let (pos, size) = match cursor.shape {
-        CursorShape::Block => return,
-        CursorShape::Beam => ([x, y], [stroke, h]),
-        CursorShape::Underline => ([x, y + h - stroke], [f32::from(cursor.columns) * w, stroke]),
-    };
-    rects.push(RectInstance {
-        pos,
-        size,
-        color: rgba(cursor.color),
-    });
+    let wide = f32::from(cursor.columns) * w;
+    let color = rgba(cursor.color);
+    let mut edge = |pos, size| rects.push(RectInstance { pos, size, color });
+    match cursor.shape {
+        CursorShape::Block => {}
+        CursorShape::Beam => edge([x, y], [stroke, h]),
+        CursorShape::Underline => edge([x, y + h - stroke], [wide, stroke]),
+        CursorShape::Hollow => {
+            edge([x, y], [wide, stroke]);
+            edge([x, y + h - stroke], [wide, stroke]);
+            edge([x, y], [stroke, h]);
+            edge([x + wide - stroke, y], [stroke, h]);
+        }
+    }
 }

@@ -15,12 +15,13 @@ use keepdeck_lifecycle::domain::machine::LaunchOwner;
 use keepdeck_pty_sessions::domain::mode::SessionMode;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
+use keepdeck_terminal::domain::clipboard::Reply;
 use keepdeck_terminal::domain::display::{DisplayFact, TerminalDisplay};
 use keepdeck_terminal::domain::frame::Frame;
-use keepdeck_terminal::domain::keys::Writer;
+use keepdeck_terminal::domain::keys::{Entry, Writer};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Placed, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
-use keepdeck_terminal::infrastructure::terminals::Terminals;
+use keepdeck_terminal::infrastructure::terminals::{Terminals, Took};
 use keepdeck_vt::{LineNo, PromptMark};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Condvar;
@@ -57,27 +58,51 @@ fn theme() -> TerminalTheme {
     }
 }
 
-/// A clipboard that keeps nothing: a test of the core's that writes none,
-/// and the spawn door's, whose core no page claims.
+/// A clipboard that keeps nothing and holds nothing: a test of the core's
+/// that writes and reads none, and the spawn door's, whose core no page
+/// claims.
 pub(crate) struct NoClipboard;
 
 impl Clipboard for NoClipboard {
     fn write(&self, _: String) {}
+
+    fn text(&self, reply: Reply) {
+        reply(None);
+    }
+
+    fn image_file(&self, reply: Reply) {
+        reply(None);
+    }
 }
 
-/// A clipboard that keeps every text written to it, in order.
+/// A clipboard that keeps every text written to it, in order, and holds
+/// what a test puts on it for a read: a text, an image's file.
 #[derive(Default)]
-struct Pasteboard(Mutex<Vec<String>>);
+struct Pasteboard {
+    written: Mutex<Vec<String>>,
+    text: Mutex<Option<String>>,
+    image: Mutex<Option<String>>,
+}
 
 impl Clipboard for Pasteboard {
     fn write(&self, text: String) {
-        lock(&self.0).push(text);
+        lock(&self.written).push(text);
+    }
+
+    fn text(&self, reply: Reply) {
+        let text = lock(&self.text).clone();
+        std::thread::spawn(move || reply(text));
+    }
+
+    fn image_file(&self, reply: Reply) {
+        let image = lock(&self.image).clone();
+        std::thread::spawn(move || reply(image));
     }
 }
 
 impl Pasteboard {
     fn texts(&self) -> Vec<String> {
-        lock(&self.0).clone()
+        lock(&self.written).clone()
     }
 }
 
@@ -200,11 +225,14 @@ fn hear(facts: &Receiver<TerminalFact>, fact: &TerminalFact) {
     }
 }
 
-/// The next title `session`'s program gives.
+/// The next title `session`'s program gives, past what the person entered.
 fn next_title(facts: &Receiver<TerminalFact>, session: SessionId) -> String {
-    match facts.recv_timeout(WAIT) {
-        Ok(TerminalFact::Title { session: of, title }) if of == session => title,
-        other => panic!("no title came: {other:?}"),
+    loop {
+        match facts.recv_timeout(WAIT) {
+            Ok(TerminalFact::Title { session: of, title }) if of == session => return title,
+            Ok(TerminalFact::Entered { session: of, .. }) if of == session => {}
+            other => panic!("no title came: {other:?}"),
+        }
     }
 }
 
@@ -466,6 +494,7 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
     let script = r"printf '\033]2;one\007'; sleep 30";
     let (one, _page) = shell(&sessions, &core, 1, script).await;
     hear(&first_heard, &title(one, "one"));
+    hear(&first_heard, &TerminalFact::Launched { session: one });
 
     let (second, second_heard) = sink();
     assert_eq!(
@@ -694,6 +723,7 @@ async fn the_layouts_size_reaches_the_terminals_program() {
     let script = r#"n=0; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s\007' "$n" "$(stty size)"; done"#;
     let (id, _page) = shell(&sessions, &core, 1, script).await;
     hear(&heard, &title(id, "ready"));
+    hear(&heard, &TerminalFact::Launched { session: id });
     core.input(id, enter());
     assert_eq!(next_size(&heard, id), "24 80", "the spec's size first");
 
@@ -965,4 +995,98 @@ async fn a_cat_flood_reaches_the_screen_whole_and_in_order() {
 async fn cat_100_mb_reaches_the_screen_whole_and_in_order() {
     let took = cat_flood(100 * 1000 * 1000).await;
     eprintln!("cat 100 MB: on the screen, whole, in {took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_input_is_taken_by_a_sessions_terminal_and_answered_no_terminal_without_one() {
+    let sessions = SessionMachine::start();
+    let (core, _told, _) = recorded(&sessions);
+    assert_eq!(
+        core.input(SessionId(1), enter()),
+        Took::NoTerminal,
+        "no claim"
+    );
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let script =
+        r#"printf '\033]2;ready\007'; read line; printf '\033]2;%s\007' "$line"; sleep 30"#;
+    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    let deck = Input::Text {
+        text: "typed".into(),
+        submit: true,
+        by: Writer::Deck,
+    };
+    assert_eq!(core.input(id, deck), Took::Taken);
+    hear(&heard, &title(id, "typed"));
+    assert_eq!(core.input(SessionId(99), enter()), Took::NoTerminal);
+    sessions.stop_and_wait(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn launched_entered_and_the_caret_reach_the_page() {
+    let sessions = SessionMachine::start();
+    let (core, _told, _) = recorded(&sessions);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let (id, _page) = shell(&sessions, &core, 1, "printf ab; sleep 30").await;
+    hear(&heard, &TerminalFact::Launched { session: id });
+    let view = ViewId(1);
+    lay(
+        &core,
+        &[ViewTerminal {
+            view,
+            session: id,
+            cols: 80,
+            rows: 24,
+        }],
+    );
+    core.input(id, Input::Focus { view, on: true });
+    hear(
+        &heard,
+        &TerminalFact::Caret {
+            view,
+            col: 2,
+            row: 0,
+        },
+    );
+    core.input(id, enter());
+    hear(
+        &heard,
+        &TerminalFact::Entered {
+            session: id,
+            entry: Entry::Text,
+        },
+    );
+    sessions.stop_and_wait(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paste_of_the_pasteboard_reads_the_cores_clipboard() {
+    let sessions = SessionMachine::start();
+    let pasteboard = Arc::new(Pasteboard::default());
+    *lock(&pasteboard.image) = Some("/tmp/shot.png".into());
+    let window = Box::new(RecordingWindow::new(|_| ()));
+    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let script =
+        r#"printf '\033]2;ready\007'; read line; printf '\033]2;%s\007' "$line"; sleep 30"#;
+    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    hear(&heard, &title(id, "ready"));
+    core.input(id, Input::Pasteboard);
+    // What it pasted comes back through the terminal's inbox: the Enter
+    // after it must wait for it to be written.
+    hear(
+        &heard,
+        &TerminalFact::Entered {
+            session: id,
+            entry: Entry::Text,
+        },
+    );
+    core.input(id, enter());
+    hear(&heard, &title(id, "/tmp/shot.png"));
+    sessions.stop_and_wait(id).await;
 }

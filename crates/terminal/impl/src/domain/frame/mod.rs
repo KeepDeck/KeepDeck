@@ -5,7 +5,7 @@
 mod build;
 mod glide;
 
-pub use build::{build, window};
+pub use build::{build, window, Built};
 pub use glide::glide_at;
 
 use std::time::Duration;
@@ -137,12 +137,30 @@ pub struct FrameCursor {
     pub color: Rgba,
 }
 
-/// Blinking and the hollow cursor of an unfocused pane arrive with focus.
+/// How the cursor is drawn: as the program shapes it (DECSCUSR) in a view
+/// with the focus, and hollow — an outline of its cell — in one without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorShape {
     Block,
     Underline,
     Beam,
+    Hollow,
+}
+
+/// How a view draws its terminal's cursor: in the shape the program gives
+/// it while the view has the focus — shown in the blink's on phase, not in
+/// its off one — and hollow while it has not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorLook {
+    Focused { on: bool },
+    Unfocused,
+}
+
+/// A cell of a Frame: its row and its column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caret {
+    pub row: u16,
+    pub col: u16,
 }
 
 /// Columns `start_col..end_col` (half-open) of one frame row, tinted.
@@ -155,6 +173,16 @@ pub struct FrameSpan {
 }
 
 // ---- the builder's inputs ----
+
+/// What a view lays over the screen it shows: the highlighted runs, the
+/// cursor's look, and the text an input method composes at the cursor and
+/// has not committed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overlay<'a> {
+    pub highlights: &'a [Highlight],
+    pub cursor: CursorLook,
+    pub preedit: Option<&'a str>,
+}
 
 /// Which of the held rows a Frame shows, as many as its view is tall.
 #[derive(Clone, Copy, Debug, PartialEq)]

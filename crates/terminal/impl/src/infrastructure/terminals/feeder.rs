@@ -16,9 +16,15 @@
 //!
 //! After each piece of output it writes the screen's answers to the PTY,
 //! hands out what the program reported about itself and puts what it wrote
-//! for the clipboard there; input is written by the screen's modes as it
-//! comes, in the inbox's order, so an answer and the input around it reach
-//! the program in the order they arose. Whether the terminal holds an
+//! for the clipboard there; input goes where the keys' route says — a
+//! view's, or the program's — and what goes to the program is written by
+//! the screen's modes when the terminal's machine says it may go: at once,
+//! in the inbox's order, so an answer and the input around it reach the
+//! program in the order they arose, or — the deck's, before its program
+//! reads input — kept until the machine says, then written in order. What
+//! the person wrote is handed out as it was written. A paste of the
+//! pasteboard reads it through the clipboard, and what it pastes comes back
+//! through the inbox, after what came meanwhile. Whether the terminal holds an
 //! update open is its machine's fact, handed to the views as their own
 //! event as it changes, before the effects of the step that changed it. A
 //! view is drawn only when the views machine asks: where it stands is
@@ -44,9 +50,9 @@ use keepdeck_vt::{Packed, Setup, Toward, VtEmulator, Wheel};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
-use crate::domain::clipboard::{Clipboard, Copied, Text};
-use crate::domain::frame;
-use crate::domain::keys::{self, Input};
+use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
+use crate::domain::frame::{self, Overlay};
+use crate::domain::keys::{self, Input, Route};
 use crate::domain::reports::{self, Report};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
@@ -129,6 +135,12 @@ pub(super) struct Feeder {
     /// The copies asked and not read yet, in order: each hears once the
     /// machine says to read. Dropped unheard as the feeder ends.
     copies: VecDeque<Answer>,
+    /// The input for the program handed to the terminal's machine now:
+    /// what it says to write or keep.
+    handed: Option<Input>,
+    /// The input the machine said to keep, in order, until it says to
+    /// write it.
+    kept: VecDeque<Input>,
     /// Set once the app closes: read before each message, so the end
     /// overtakes a backlog.
     closing: Arc<AtomicBool>,
@@ -170,6 +182,8 @@ impl Feeder {
             clipboard,
             shown,
             copies: VecDeque::new(),
+            handed: None,
+            kept: VecDeque::new(),
             closing,
         }
     }
@@ -180,6 +194,9 @@ impl Feeder {
     /// when none waits.
     pub fn run(mut self, setup: Setup, inbound: Receiver<Inbound>) {
         self.build(setup);
+        // What the terminal's machine owes from its open.
+        self.timers
+            .owe(terminal::work(&self.machine), Instant::now());
         loop {
             if self.timers_due() == Flow::End {
                 return;
@@ -279,15 +296,7 @@ impl Feeder {
             Inbound::Output(bytes) => self.output(&bytes),
             Inbound::Event(event) => self.steps(Step::Terminal(event)),
             Inbound::View(event) => self.steps(Step::Views(event)),
-            Inbound::Input(input) => {
-                // A fallen screen has no modes to write it by.
-                if let Some(screen) = &self.screen {
-                    for bytes in keys::writes(&input, screen.modes()) {
-                        self.pty.write(bytes);
-                    }
-                }
-                self.steps(Step::Views(views::Event::Wrote(input.writer())))
-            }
+            Inbound::Input(input) => self.input(input),
             Inbound::Packed(packed) => {
                 // After a fall there is no history to keep it.
                 if let Some(screen) = &mut self.screen {
@@ -306,6 +315,59 @@ impl Feeder {
                 self.steps(Step::Terminal(Event::Copy))
             }
             Inbound::Stop => Flow::End,
+        }
+    }
+
+    /// `input` where the keys' route says: what goes to the program handed
+    /// to the terminal's machine, which says whether it is written now or
+    /// kept; what a view hears to the views; a paste of the pasteboard
+    /// read from it.
+    fn input(&mut self, input: Input) -> Flow {
+        let at = crate::infrastructure::now();
+        match keys::route(input) {
+            Route::Program(input) => {
+                let writer = input.writer();
+                self.handed = Some(input);
+                let flow = self.steps(Step::Terminal(Event::Input(writer)));
+                self.handed = None;
+                flow
+            }
+            Route::Page { view, toward } => {
+                self.steps(Step::Views(views::Event::Page { view, toward, at }))
+            }
+            Route::Compose { view, text } => {
+                self.steps(Step::Views(views::Event::Preedit { view, text }))
+            }
+            Route::Focus { view, on } => self.steps(Step::Views(views::Event::Focus { view, on })),
+            Route::Pasteboard => {
+                let (port, inbox) = (Arc::clone(&self.clipboard), self.inbox.clone());
+                self.clipboard.text(Box::new(move |text| {
+                    paste(port, inbox, PasteboardRead::Text(text));
+                }));
+                Flow::On
+            }
+        }
+    }
+
+    /// `input` written by the screen's modes as they are now, and what the
+    /// person wrote handed out; the views told input went to the program,
+    /// and by whom — only when bytes went. A fallen screen has no modes to
+    /// write it by.
+    fn write(&mut self, input: &Input, queue: &mut VecDeque<Step>) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        let writes = keys::writes(input, screen.modes());
+        if writes.is_empty() {
+            return;
+        }
+        let entry = keys::entry(input, &writes);
+        for bytes in writes {
+            self.pty.write(bytes);
+        }
+        queue.push_back(Step::Views(views::Event::Wrote(input.writer())));
+        if let Some(entry) = entry {
+            (self.out)(self.session, Out::Entered(entry));
         }
     }
 
@@ -429,6 +491,18 @@ impl Feeder {
             // Its views are let go first, while their routes still name it.
             Effect::Free => queue.extend([Step::Views(views::Event::Free), Step::Gone]),
             Effect::Copy => self.copied(),
+            Effect::Spoke => (self.out)(self.session, Out::Launched),
+            Effect::Write => {
+                if let Some(input) = self.handed.take() {
+                    self.write(&input, queue);
+                }
+            }
+            Effect::Hold => self.kept.extend(self.handed.take()),
+            Effect::WriteHeld => {
+                for input in std::mem::take(&mut self.kept) {
+                    self.write(&input, queue);
+                }
+            }
         }
     }
 
@@ -509,6 +583,19 @@ impl Feeder {
                 }
             }
             views::Effect::Release(view) => self.shown.release(self.session, view),
+            views::Effect::Focused(focused) => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                screen.set_focused(focused);
+                let answers = screen.take_responses();
+                if !answers.is_empty() {
+                    self.pty.write(answers);
+                }
+            }
+            views::Effect::Caret { view, caret } => {
+                (self.out)(self.session, Out::Caret { view, caret });
+            }
         }
     }
 
@@ -527,19 +614,44 @@ impl Feeder {
         let rows = usize::from(draw.rows);
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(draw.view.0, cols, top, count);
+        let overlay = Overlay {
+            highlights: &[],
+            cursor: draw.cursor,
+            preedit: draw.preedit.as_deref(),
+        };
         let built = frame::build(
             screen.view_at(cols),
             seated.viewport,
             rows,
             &self.theme,
-            &[],
+            &overlay,
         );
-        self.shown.show(self.session, draw.view, Arc::new(built));
+        self.shown
+            .show(self.session, draw.view, Arc::new(built.frame));
         queue.push_front(Step::Views(views::Event::Seated {
             view: draw.view,
             position: seated.position,
             used: draw.by,
+            caret: built.caret,
         }));
+    }
+}
+
+/// A paste of the pasteboard carried on by what `read` found, as the
+/// domain says: the next read through `clipboard`, or the person's paste
+/// sent to the terminal's `inbox` — after whatever came there meanwhile.
+fn paste(clipboard: Arc<dyn Clipboard>, inbox: Sender<Inbound>, read: PasteboardRead) {
+    match clipboard::pasteboard(read) {
+        PasteboardNext::Paste(input) => {
+            let _ = inbox.send(Inbound::Input(input));
+        }
+        PasteboardNext::ReadImageFile => {
+            let port = Arc::clone(&clipboard);
+            port.image_file(Box::new(move |path| {
+                paste(clipboard, inbox, PasteboardRead::ImageFile(path));
+            }));
+        }
+        PasteboardNext::Nothing => {}
     }
 }
 

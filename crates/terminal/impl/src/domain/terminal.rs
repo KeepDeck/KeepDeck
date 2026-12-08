@@ -17,6 +17,12 @@
 //! - **The resize-end wait.** The screen takes a new size at once; the
 //!   program hears it after [`SETTLE`] with no other resize, so a drag costs
 //!   it one redraw.
+//! - **Input readiness.** The deck's input — a task's delivery, mail, an
+//!   agent's `pane_write` — waits [`INPUT_SETTLE`] from the terminal's open,
+//!   so it lands once the program reads input, not in its boot screen; then
+//!   what waited is written, in order. The person's input never waits.
+//! - **First words.** The program's first output with bytes says it is
+//!   launched, once ([`Effect::Spoke`]).
 //!
 //! Whoever feeds the terminal hands each piece of output over as
 //! [`Event::Fed`] with the emulator's facts as they are; the machine alone
@@ -30,6 +36,7 @@ use std::time::Duration;
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_vt::Setup;
 
+use super::keys::Writer;
 use super::theme::TerminalTheme;
 
 /// How long an update the program left open is held, from its last
@@ -41,6 +48,10 @@ pub const HOLD_BYTES: usize = 2 * 1024 * 1024;
 
 /// How long the size waits for quiet before the program hears it.
 pub const SETTLE: Duration = Duration::from_millis(175);
+
+/// How long the deck's input waits from the terminal's open: until its
+/// program reads input.
+pub const INPUT_SETTLE: Duration = Duration::from_millis(1500);
 
 /// How many rows of history a screen keeps until the setting says
 /// otherwise.
@@ -99,6 +110,10 @@ pub enum Terminal {
         last: Attempt,
         /// A copy waits for the update held open to be shown.
         copy: bool,
+        /// The program has written its first bytes.
+        spoke: bool,
+        /// The deck's input no longer waits.
+        ready: bool,
     },
     /// Released: its screen and history are gone.
     Released,
@@ -127,6 +142,10 @@ pub enum Event {
     Release,
     /// Copy the screen as it is shown.
     Copy,
+    /// Input for the program, written by the person or the deck.
+    Input(Writer),
+    /// The readiness's timer: the deck's input waits no more.
+    Ready,
 }
 
 /// What the terminal asks for, in order.
@@ -144,10 +163,19 @@ pub enum Effect {
     Free,
     /// Read the screen for every copy asked so far: it is shown whole now.
     Copy,
+    /// The program's first bytes came: it is launched.
+    Spoke,
+    /// Write the input given now.
+    Write,
+    /// Keep the input given now, to write once the deck's input may go.
+    Hold,
+    /// Write every input kept, in order.
+    WriteHeld,
 }
 
 impl Terminal {
-    /// A terminal alive, nothing held, the PTY at the size it started with.
+    /// A terminal alive, nothing held, the PTY at the size it started with,
+    /// silent so far and not ready for the deck's input yet.
     pub fn new(pty: Grid) -> Terminal {
         Terminal::Running {
             exited: false,
@@ -156,7 +184,14 @@ impl Terminal {
             pty,
             last: Attempt::default(),
             copy: false,
+            spoke: false,
+            ready: false,
         }
+    }
+
+    /// Whether the program has written its first bytes.
+    fn spoke(&self) -> bool {
+        matches!(self, Terminal::Running { spoke: true, .. })
     }
 
     /// Whether the program holds an update open: meanwhile nothing of the
@@ -181,13 +216,17 @@ pub fn setup(grid: Grid, history: usize, theme: &TerminalTheme) -> Setup {
 }
 
 /// What `event` does to a terminal, and the effects it asks for, in order.
-/// Every effect comes from here; [`work`] owes only timers. A copy owed
-/// comes right after the Show that ends the update it waited for.
+/// Every effect comes from here; [`work`] owes only timers. The program's
+/// first words come before what the output that brought them asks; a copy
+/// owed comes right after the Show that ends the update it waited for.
 pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
     let Next {
         state: moved,
-        effects,
+        mut effects,
     } = decide(state, event);
+    if !state.spoke() && moved.is_some_and(|moved| moved.spoke()) {
+        effects.insert(0, Effect::Spoke);
+    }
     match moved.unwrap_or(*state) {
         Terminal::Running {
             exited,
@@ -196,6 +235,8 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             pty,
             last,
             copy: true,
+            spoke,
+            ready,
         } if effects.contains(&Effect::Show) => {
             let copied = Terminal::Running {
                 exited,
@@ -204,6 +245,8 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                 pty,
                 last,
                 copy: false,
+                spoke,
+                ready,
             };
             effects
                 .into_iter()
@@ -226,12 +269,17 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         pty,
         last,
         copy,
+        spoke,
+        ready,
     } = *state
     else {
-        // Released: nothing is held, waited for, shown or copied any more.
+        // Released: nothing is held, waited for, shown, copied or written
+        // any more.
         return stay();
     };
     let next = last.next();
+    // Output with bytes: the program has spoken.
+    let spoke = spoke || matches!(event, Event::Fed { read, .. } if read > 0);
     let running = |hold, settle, pty, last| Terminal::Running {
         exited,
         hold,
@@ -239,6 +287,8 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         pty,
         last,
         copy,
+        spoke,
+        ready,
     };
     match event {
         Event::Fed {
@@ -348,6 +398,8 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             pty,
             last,
             copy,
+            spoke,
+            ready,
         }),
         // The only way out: an exit frees nothing.
         Event::Release => to(Terminal::Released).run(Effect::Free),
@@ -359,18 +411,45 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             pty,
             last,
             copy: true,
+            spoke,
+            ready,
         }),
         Event::Copy => stay().run(Effect::Copy),
+        // The deck's input waits until its program reads input; the
+        // person's never waits.
+        Event::Input(Writer::Deck) if !ready => stay().run(Effect::Hold),
+        Event::Input(_) => stay().run(Effect::Write),
+        Event::Ready if ready => stay(),
+        Event::Ready => to(Terminal::Running {
+            exited,
+            hold,
+            settle,
+            pty,
+            last,
+            copy,
+            spoke,
+            ready: true,
+        })
+        .run(Effect::WriteHeld),
     }
 }
 
-/// The timers a terminal's state needs: an open update's timeout, and the
-/// wait while a size waits for quiet; each names its attempt, so a late one
-/// changes nothing.
+/// The timers a terminal's state needs: an open update's timeout, the
+/// wait while a size waits for quiet — each names its attempt, so a late
+/// one changes nothing — and the deck's input's wait from the terminal's
+/// open, owed until it is over.
 pub fn work(state: &Terminal) -> Owed<Effect, Event> {
     match state {
-        Terminal::Running { hold, settle, .. } => {
+        Terminal::Running {
+            hold,
+            settle,
+            ready,
+            ..
+        } => {
             let mut owed = Owed::nothing();
+            if !ready {
+                owed = owed.after(INPUT_SETTLE, Event::Ready);
+            }
             if let Some(open) = hold {
                 owed = owed.after(HOLD, Event::HoldOver(open.attempt));
             }

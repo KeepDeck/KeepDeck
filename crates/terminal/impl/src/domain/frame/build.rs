@@ -1,40 +1,63 @@
 //! The rules that turn keepdeck-vt's screen into a Frame, each as xterm.js
 //! draws it today: which rows are shown, every cell's text, width, colours and
-//! style, the cursor, and the highlights laid over.
+//! style, the cursor, and the highlights laid over — and the text an input
+//! method composes, laid over the cells at the cursor.
 
 use std::iter;
 use std::time::Duration;
 
 use keepdeck_vt::{
-    Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId, TermColor,
+    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId, TermColor,
     UnderlineStyle as VtUnderline,
 };
 
 use super::{
-    CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameGlide,
-    FrameRow, FrameSpan, Highlight, HighlightKind, Underline, UnderlineStyle, Viewport,
+    Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameCell, FrameCursor,
+    FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay, Underline, UnderlineStyle,
+    Viewport,
 };
 use crate::domain::scroll::{offset_at, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
+/// A Frame, and where the text input stands in it: the cell after the text
+/// composed at the cursor — the cursor's own when none is; none while the
+/// program hides its cursor (DECTCEM) or the cursor's line is not shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Built {
+    pub frame: Frame,
+    pub caret: Option<Caret>,
+}
+
 /// The Frame `screen` shows through `viewport` in a view `rows` rows tall,
-/// in the screen's colours, with `highlights` laid over in `theme`'s. Its
+/// in the screen's colours, with `overlay` laid over in `theme`'s. Its
 /// rows are known by the ids keepdeck-vt gives the screen's; its columns
 /// are the view's: the history laid out at the view's width, the screen cut
-/// to it (`RenderView::width`).
+/// to it (`RenderView::width`). The text composed is laid over the cells
+/// from the cursor on, and the cursor is drawn after it.
 pub fn build(
     screen: RenderView<'_>,
     viewport: Viewport,
     rows: usize,
     theme: &TerminalTheme,
-    highlights: &[Highlight],
-) -> Frame {
+    overlay: &Overlay<'_>,
+) -> Built {
     let shown = Shown::of(&screen, viewport, rows);
     let colors = screen.colors();
-    let cursor = cursor(&screen, &shown);
+    let background = rgba(colors.background());
+    let at = cursor_at(&screen, &shown);
+    let composed = at.zip(overlay.preedit.filter(|text| !text.is_empty()));
+    let composed = composed.map(|(at, text)| {
+        let room = (shown.end - shown.start, screen.width());
+        compose(text, at, room, theme, background)
+    });
+    let after = composed
+        .as_ref()
+        .map_or(at, |composed| Some(composed.caret));
+    let caret = after.filter(|_| screen.cursor().visible);
+    let cursor = cursor(&screen, &shown, caret, overlay.cursor);
     let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
     let mut starts = Vec::with_capacity(shown.end - shown.start);
-    let rows: Vec<FrameRow> = screen
+    let mut rows: Vec<FrameRow> = screen
         .rows(shown.start..shown.end)
         .enumerate()
         .map(|(index, shown)| {
@@ -54,14 +77,22 @@ pub fn build(
             }
         })
         .collect();
-    let highlights = spans(highlights, &rows, &starts, theme);
-    Frame {
-        rows,
-        offset_px: shown.offset_px,
-        cursor,
-        highlights,
-        background: rgba(colors.background()),
-        glide: shown.glide,
+    for (row, col, cell) in composed.into_iter().flat_map(|composed| composed.cells) {
+        if let Some(slot) = rows.get_mut(row).and_then(|row| row.cells.get_mut(col)) {
+            *slot = cell;
+        }
+    }
+    let highlights = spans(overlay.highlights, &rows, &starts, theme);
+    Built {
+        frame: Frame {
+            rows,
+            offset_px: shown.offset_px,
+            cursor,
+            highlights,
+            background,
+            glide: shown.glide,
+        },
+        caret,
     }
 }
 
@@ -180,39 +211,140 @@ fn travel(segment: &Segment, stop: Duration) -> f64 {
     }
 }
 
-/// The cursor, when the program shows it (DECTCEM) and its line is shown: on
-/// the screen's last column while a wrap is pending, whatever the view's
-/// width, and not drawn past the view's last column; two columns wide on a
-/// wide character, in the screen's cursor colour.
-fn cursor(screen: &RenderView<'_>, shown: &Shown) -> Option<FrameCursor> {
+/// The cursor's cell in the Frame — where the text composed is laid,
+/// whether the program shows the cursor or not — when its line is shown:
+/// on the screen's last column while a wrap is pending, whatever the view's
+/// width; none past the view's last column.
+fn cursor_at(screen: &RenderView<'_>, shown: &Shown) -> Option<Caret> {
     let state = screen.cursor();
     let at = screen.visible_start() + state.row;
-    if !state.visible || at < shown.start || at >= shown.end {
+    if at < shown.start || at >= shown.end {
         return None;
     }
     let col = state.col.min(screen.cols().saturating_sub(1));
     // Past a narrower view's cut: every row of the view is `width` cells.
-    let width = screen.width();
-    if col >= width {
+    if col >= screen.width() {
         return None;
     }
-    let row = screen.row(at);
-    let cell = &row.cells()[col];
-    let columns = if cell.flags().wide_char() && col + 1 < width {
+    Some(Caret {
+        row: to_u16(at - shown.start),
+        col: to_u16(col),
+    })
+}
+
+/// The cursor drawn at `at` (its cell, or the cell after the text
+/// composed; none while the program hides it) when `look` draws it: in
+/// the program's shape in a view with the focus — not in the blink's off
+/// phase — and hollow in a view without; two columns wide on a wide
+/// character, in the screen's cursor colour.
+fn cursor(
+    screen: &RenderView<'_>,
+    shown: &Shown,
+    at: Option<Caret>,
+    look: CursorLook,
+) -> Option<FrameCursor> {
+    let at = at?;
+    let shape = match look {
+        CursorLook::Focused { on: true } => shape(screen.cursor().shape),
+        CursorLook::Focused { on: false } => return None,
+        CursorLook::Unfocused => CursorShape::Hollow,
+    };
+    let col = usize::from(at.col);
+    let row = screen.row(shown.start + usize::from(at.row));
+    let wide = row
+        .cells()
+        .get(col)
+        .is_some_and(|cell| cell.flags().wide_char());
+    let columns = if wide && col + 1 < screen.width() {
         2
     } else {
         1
     };
     Some(FrameCursor {
-        row: to_u16(at - shown.start),
-        col: to_u16(col),
+        row: at.row,
+        col: at.col,
         columns,
-        shape: shape(state.shape),
+        shape,
         color: rgba(screen.colors().cursor()),
     })
 }
 
-/// DECSCUSR's shape; the Frame draws no blink.
+/// The text an input method composes, laid over the Frame's cells: each
+/// cell it takes by row and column, and the cell after it.
+struct Composed {
+    cells: Vec<(usize, usize, FrameCell)>,
+    caret: Caret,
+}
+
+/// `text` laid from `at` on, in a Frame of `room` (rows, columns): each
+/// cluster on as many cells as the screen would give it, the row ended
+/// where the next cluster does not fit, and what falls past the last row
+/// cut — in the theme's foreground, underlined, on an opaque `background`,
+/// over whatever the cells show. The cursor stands after it, on the row's
+/// last column once the row is full.
+fn compose(
+    text: &str,
+    at: Caret,
+    (rows, width): (usize, usize),
+    theme: &TerminalTheme,
+    background: Rgba,
+) -> Composed {
+    let cell = |text, width| FrameCell {
+        text,
+        width,
+        fg: theme.foreground,
+        bg: background,
+        style: CellStyle {
+            underline: Some(Underline {
+                style: UnderlineStyle::Single,
+                color: theme.foreground,
+            }),
+            ..CellStyle::default()
+        },
+    };
+    let (mut row, mut col) = (usize::from(at.row), usize::from(at.col));
+    let mut cells = Vec::new();
+    for (cluster, span) in clusters(text, width.max(1)) {
+        if col + span > width {
+            row += 1;
+            col = 0;
+        }
+        if row >= rows {
+            break;
+        }
+        let mut chars = cluster.chars();
+        let text = match (chars.next(), chars.next()) {
+            (Some(' '), None) => CellText::Blank,
+            (Some(char), None) => CellText::Char(char),
+            _ => CellText::Cluster(cluster.into()),
+        };
+        let first = if span > 1 {
+            CellWidth::Wide
+        } else {
+            CellWidth::Single
+        };
+        cells.push((row, col, cell(text, first)));
+        for tail in 1..span {
+            cells.push((row, col + tail, cell(CellText::Blank, CellWidth::WideTail)));
+        }
+        col += span;
+    }
+    let last_col = width.saturating_sub(1);
+    let caret = if row >= rows {
+        (rows.saturating_sub(1), last_col)
+    } else {
+        (row, col.min(last_col))
+    };
+    Composed {
+        cells,
+        caret: Caret {
+            row: to_u16(caret.0),
+            col: to_u16(caret.1),
+        },
+    }
+}
+
+/// DECSCUSR's shape.
 fn shape(shape: VtCursorShape) -> CursorShape {
     match shape {
         VtCursorShape::Block => CursorShape::Block,

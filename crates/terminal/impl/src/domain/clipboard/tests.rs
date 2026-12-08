@@ -124,3 +124,24 @@ fn a_copy_tells_the_page_its_lines_and_bytes_or_nothing() {
         serde_json::json!({ "kind": "nothing" })
     );
 }
+
+/// The person's paste of `text`, never submitted.
+fn pasted(text: &str) -> PasteboardNext {
+    PasteboardNext::Paste(Input::Paste {
+        text: text.into(),
+        submit: false,
+        by: Writer::Person,
+    })
+}
+
+#[test]
+fn a_paste_of_the_pasteboard_is_its_text_else_its_images_path_else_nothing() {
+    let text = |found: Option<&str>| pasteboard(PasteboardRead::Text(found.map(Into::into)));
+    let image = |found: Option<&str>| pasteboard(PasteboardRead::ImageFile(found.map(Into::into)));
+    assert_eq!(text(Some("ls -la")), pasted("ls -la"), "the text wins");
+    assert_eq!(text(Some("")), PasteboardNext::ReadImageFile);
+    assert_eq!(text(None), PasteboardNext::ReadImageFile);
+    assert_eq!(image(Some("/tmp/shot.png")), pasted("/tmp/shot.png"));
+    assert_eq!(image(Some("")), PasteboardNext::Nothing);
+    assert_eq!(image(None), PasteboardNext::Nothing);
+}

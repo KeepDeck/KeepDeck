@@ -12,7 +12,7 @@
 //! in the order they arose, and the size its program is to hear goes there
 //! too. What its program writes for the clipboard goes to the
 //! [`Clipboard`] port, and so does a copy of its shown buffer, asked through
-//! the same inbox. A panic on a feeder's thread takes down that terminal's
+//! the same inbox; a paste of the pasteboard reads it there. A panic on a feeder's thread takes down that terminal's
 //! screen alone ([`Out::Fell`]); a released terminal's last word, once it
 //! is gone, is [`Out::Freed`].
 //!
@@ -64,13 +64,16 @@ use super::packer::Packer;
 use super::render_loop::lock;
 use crate::domain::clipboard::{Clipboard, Copied};
 use crate::domain::display::TerminalDisplay;
+use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
-use crate::domain::keys::Input;
+use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Metrics};
+use serde::Serialize;
+use ts_rs::TS;
 
 /// How many bytes of a terminal's output may be in flight — handed to its
 /// feeder and not read yet — before [`Terminals::output`] waits.
@@ -92,6 +95,25 @@ pub enum Out {
     /// Its last word: released, it read what came before, let go of its
     /// views and freed its screen. Nothing of it comes after.
     Freed,
+    /// Its program wrote its first bytes: it is launched. Said once.
+    Launched,
+    /// The person's input was written to its program: a key, and whether
+    /// it only moved around, or text.
+    Entered(keys::Entry),
+    /// The text input of `view`, the view with the focus, stands at
+    /// `caret` now: the cursor's cell, after the text an input method
+    /// composes.
+    Caret { view: ViewId, caret: Caret },
+}
+
+/// What became of an input: a terminal took it — written, or kept to be
+/// written in order — or the session has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Took {
+    Taken,
+    NoTerminal,
 }
 
 /// Why a terminal was not opened.
@@ -311,10 +333,18 @@ impl Terminals {
         }
     }
 
-    /// `input` for `session`'s program, written by its screen's modes in
-    /// the order it comes, after the answers to what was read before it.
-    pub fn input(&self, session: SessionId, input: Input) {
-        self.send(session, Inbound::Input(input));
+    /// `input` for `session`'s terminal, in the order it comes: what goes
+    /// to its program written by its screen's modes after the answers to
+    /// what was read before it, or kept until its program reads input.
+    /// Whether the session has a terminal to take it.
+    pub fn input(&self, session: SessionId, input: Input) -> Took {
+        match lock(&self.table).feeders.get(&session) {
+            Some(entry) => {
+                let _ = entry.inbox.send(Inbound::Input(input));
+                Took::Taken
+            }
+            None => Took::NoTerminal,
+        }
     }
 
     /// The views are shown on `display` from now on: Frames before it went

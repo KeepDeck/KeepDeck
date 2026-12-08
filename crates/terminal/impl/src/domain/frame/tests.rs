@@ -60,15 +60,25 @@ fn history() -> VtEmulator {
     screen(4, 2, b"1\r\n2\r\n3\r\n4")
 }
 
-/// The Frame of a view as tall as the screen.
-fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame {
-    let rows = em.view().visible_rows();
-    build(em.view(), viewport, rows, &theme(), highlights)
+/// What a view with the focus lays over its screen, the cursor shown:
+/// `highlights`, and no composition.
+fn focused(highlights: &[Highlight]) -> Overlay<'_> {
+    Overlay {
+        highlights,
+        cursor: CursorLook::Focused { on: true },
+        preedit: None,
+    }
 }
 
-/// The Frame of a view `rows` rows tall.
+/// The Frame of a view with the focus as tall as the screen.
+fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame {
+    let rows = em.view().visible_rows();
+    build(em.view(), viewport, rows, &theme(), &focused(highlights)).frame
+}
+
+/// The Frame of a view with the focus `rows` rows tall.
 fn tall(em: &VtEmulator, viewport: Viewport, rows: usize, highlights: &[Highlight]) -> Frame {
-    build(em.view(), viewport, rows, &theme(), highlights)
+    build(em.view(), viewport, rows, &theme(), &focused(highlights)).frame
 }
 
 fn at(top: u64, offset_px: f32) -> Viewport {
@@ -964,7 +974,7 @@ fn a_view_at_another_width_is_built_of_its_own_rows() {
     // `abcdef` wraps at 4 and leaves the screen whole; the screen holds
     // `wxyz` and `q`.
     let mut em = screen(4, 2, b"abcdef\r\nwxyz\r\nq");
-    let narrow = build(em.view_at(3), at(0, 0.0), 4, &theme(), &[]);
+    let narrow = build(em.view_at(3), at(0, 0.0), 4, &theme(), &focused(&[])).frame;
     assert!(narrow.rows.iter().all(|row| row.cells.len() == 3));
     let ids: Vec<(u64, u32)> = narrow
         .rows
@@ -977,7 +987,7 @@ fn a_view_at_another_width_is_built_of_its_own_rows() {
         ["abc", "def", "wxy", "q"],
         "the line laid out at 3, the screen cut"
     );
-    let wide = build(em.view_at(6), Viewport::Bottom, 3, &theme(), &[]);
+    let wide = build(em.view_at(6), Viewport::Bottom, 3, &theme(), &focused(&[])).frame;
     assert!(wide.rows.iter().all(|row| row.cells.len() == 6));
     assert_eq!(row_texts(&wide), ["abcdef", "wxyz", "q"]);
 }
@@ -987,9 +997,16 @@ fn the_cursor_past_a_narrower_view_s_cut_is_not_drawn_and_a_pending_wrap_stays_o
 ) {
     let cursor_at = |em: &mut VtEmulator, width: usize| {
         let rows = em.view().visible_rows();
-        build(em.view_at(width), Viewport::Bottom, rows, &theme(), &[])
-            .cursor
-            .map(|cursor| (cursor.col, cursor.columns))
+        build(
+            em.view_at(width),
+            Viewport::Bottom,
+            rows,
+            &theme(),
+            &focused(&[]),
+        )
+        .frame
+        .cursor
+        .map(|cursor| (cursor.col, cursor.columns))
     };
     // The wrap pending after `abcd`: on the screen's last column, in a wider
     // view too.
@@ -1004,4 +1021,167 @@ fn the_cursor_past_a_narrower_view_s_cut_is_not_drawn_and_a_pending_wrap_stays_o
     let mut em = screen(4, 2, "日\x1b[2D".as_bytes());
     assert_eq!(cursor_at(&mut em, 2), Some((0, 2)));
     assert_eq!(cursor_at(&mut em, 1), Some((0, 1)), "its head blanked");
+}
+
+/// The Frame and the caret of a view as tall as the screen, `cursor` its
+/// look and `preedit` composed in it.
+fn overlaid(em: &VtEmulator, cursor: CursorLook, preedit: Option<&str>) -> Built {
+    let overlay = Overlay {
+        highlights: &[],
+        cursor,
+        preedit,
+    };
+    build(
+        em.view(),
+        Viewport::Bottom,
+        em.view().visible_rows(),
+        &theme(),
+        &overlay,
+    )
+}
+
+fn caret(row: u16, col: u16) -> Option<Caret> {
+    Some(Caret { row, col })
+}
+
+#[test]
+fn a_view_without_the_focus_draws_any_cursor_hollow_over_its_cell() {
+    let t = theme();
+    for decscusr in [2, 4, 6] {
+        let bytes = format!("ab\x1b[D\x1b[{decscusr} q");
+        let em = screen(4, 2, bytes.as_bytes());
+        let f = overlaid(&em, CursorLook::Unfocused, None).frame;
+        assert_eq!(
+            f.cursor.map(|c| (c.col, c.shape)),
+            Some((1, CursorShape::Hollow)),
+            "DECSCUSR {decscusr}"
+        );
+        assert_eq!(
+            (cell(&f, 0, 1).fg, cell(&f, 0, 1).bg),
+            (t.foreground, t.background),
+            "its cell keeps its colours"
+        );
+    }
+    let hidden = screen(4, 2, b"ab\x1b[?25l");
+    assert_eq!(
+        overlaid(&hidden, CursorLook::Unfocused, None).frame.cursor,
+        None
+    );
+}
+
+#[test]
+fn the_blinks_hidden_phase_draws_no_cursor_and_the_caret_stays() {
+    let t = theme();
+    let em = screen(4, 2, b"ab\x1b[D");
+    let built = overlaid(&em, CursorLook::Focused { on: false }, None);
+    assert_eq!(built.frame.cursor, None);
+    assert_eq!(cell(&built.frame, 0, 1).bg, t.background, "no block either");
+    assert_eq!(built.caret, caret(0, 1));
+}
+
+#[test]
+fn the_caret_is_the_cursor_s_cell_and_none_while_it_is_hidden_or_off_the_view() {
+    let shown = screen(4, 2, b"ab");
+    assert_eq!(
+        overlaid(&shown, CursorLook::Unfocused, None).caret,
+        caret(0, 2)
+    );
+    let hidden = screen(4, 2, b"ab\x1b[?25l");
+    let built = overlaid(&hidden, CursorLook::Unfocused, Some("x"));
+    assert_eq!(built.caret, None, "the program hides it");
+    assert_eq!(
+        cell(&built.frame, 0, 2).text,
+        CellText::Char('x'),
+        "what is composed is laid at it all the same"
+    );
+    let pending = screen(4, 2, b"abcd");
+    assert_eq!(
+        overlaid(&pending, CursorLook::Unfocused, None).caret,
+        caret(0, 3)
+    );
+    let off = history();
+    let overlay = Overlay {
+        highlights: &[],
+        cursor: CursorLook::Unfocused,
+        preedit: Some("x"),
+    };
+    let built = build(off.view(), at(0, 0.0), 2, &theme(), &overlay);
+    assert_eq!(built.caret, None, "its line is not shown");
+    assert_eq!(
+        texts(&built.frame),
+        [CellText::Char('1'), CellText::Char('2')]
+    );
+}
+
+#[test]
+fn composed_text_is_laid_from_the_cursor_underlined_and_the_cursor_after_it() {
+    let t = theme();
+    let em = screen(6, 2, b"ab\x1b[4mz\x1b[0m\x1b[D");
+    let built = overlaid(&em, CursorLook::Focused { on: true }, Some("に1"));
+    let f = &built.frame;
+    let composed = |cell: &FrameCell| {
+        assert_eq!((cell.fg, cell.bg), (t.foreground, f.background));
+        assert_eq!(
+            cell.style.underline,
+            Some(Underline {
+                style: UnderlineStyle::Single,
+                color: t.foreground
+            })
+        );
+    };
+    assert_eq!(
+        (&cell(f, 0, 2).text, cell(f, 0, 2).width),
+        (&CellText::Char('に'), CellWidth::Wide),
+        "over what the screen holds"
+    );
+    assert_eq!(cell(f, 0, 3).width, CellWidth::WideTail);
+    assert_eq!(cell(f, 0, 4).text, CellText::Char('1'));
+    for col in 2..5 {
+        composed(cell(f, 0, col));
+    }
+    assert_eq!(
+        cell(f, 0, 1).text,
+        CellText::Char('b'),
+        "before it: untouched"
+    );
+    assert_eq!(
+        f.cursor.map(|c| (c.row, c.col, c.shape)),
+        Some((0, 5, CursorShape::Block))
+    );
+    assert_eq!(cell(f, 0, 5).bg, t.cursor, "the block after it");
+    assert_eq!(built.caret, caret(0, 5));
+    let none = overlaid(&em, CursorLook::Focused { on: true }, Some(""));
+    assert_eq!(none, overlaid(&em, CursorLook::Focused { on: true }, None));
+}
+
+#[test]
+fn composed_text_wraps_where_a_cluster_does_not_fit_and_is_cut_past_the_last_row() {
+    // From column 2 of 4: `xy`, then `zw` on the next row.
+    let em = screen(4, 2, b"ab");
+    let built = overlaid(&em, CursorLook::Unfocused, Some("xyzw"));
+    let row = |f: &Frame, row: usize| -> Vec<CellText> {
+        f.rows[row].cells.iter().map(|c| c.text.clone()).collect()
+    };
+    let char = CellText::Char;
+    assert_eq!(
+        row(&built.frame, 0),
+        [char('a'), char('b'), char('x'), char('y')]
+    );
+    assert_eq!(row(&built.frame, 1)[..2], [char('z'), char('w')]);
+    assert_eq!(built.caret, caret(1, 2));
+    // A wide cluster with one column left goes whole to the next row.
+    let em = screen(4, 2, b"abc");
+    let built = overlaid(&em, CursorLook::Unfocused, Some("日"));
+    assert_eq!(cell(&built.frame, 0, 3).text, CellText::Blank);
+    assert_eq!(cell(&built.frame, 1, 0).text, char('日'));
+    assert_eq!(built.caret, caret(1, 2));
+    // On the last row: what does not fit is cut, the cursor on its last
+    // column.
+    let em = screen(4, 2, b"\r\nab");
+    let built = overlaid(&em, CursorLook::Unfocused, Some("xyzw"));
+    assert_eq!(
+        row(&built.frame, 1),
+        [char('a'), char('b'), char('x'), char('y')]
+    );
+    assert_eq!(built.caret, caret(1, 3));
 }

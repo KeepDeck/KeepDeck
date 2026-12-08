@@ -39,7 +39,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::clipboard::Clipboard;
+    use keepdeck_terminal::domain::clipboard::{Clipboard, Reply};
     use keepdeck_terminal::domain::display::TerminalDisplay;
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
@@ -220,6 +220,10 @@ mod measure {
 
     impl Clipboard for Discard {
         fn write(&self, _: String) {}
+
+        fn text(&self, _: Reply) {}
+
+        fn image_file(&self, _: Reply) {}
     }
 
     /// The display the terminals are shown on: a word for every Frame.

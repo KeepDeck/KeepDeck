@@ -48,9 +48,12 @@ describe("heard — what the page knows of the window's terminals", () => {
     expect(heard(facts, { kind: "freed", session: 3 })).toBe(facts);
   });
 
-  it("changes nothing it keeps when a terminal falls", () => {
+  it("changes nothing it keeps when a terminal falls, launches, is entered or moves its caret", () => {
     const facts = hear({ kind: "title", session: 1, title: "one" });
     expect(heard(facts, { kind: "fell", session: 1 })).toBe(facts);
+    expect(heard(facts, { kind: "launched", session: 1 })).toBe(facts);
+    expect(heard(facts, { kind: "entered", session: 1, entry: { kind: "text" } })).toBe(facts);
+    expect(heard(facts, { kind: "caret", view: 1, col: 2, row: 0 })).toBe(facts);
   });
 
   it("leaves what it was given as it was", () => {

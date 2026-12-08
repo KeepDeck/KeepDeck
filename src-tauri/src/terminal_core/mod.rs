@@ -35,13 +35,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
 use keepdeck_terminal::domain::display::ScrollerStyle;
-use keepdeck_terminal::domain::keys::Input;
-use keepdeck_terminal::domain::layout::{Layout, ViewTerminal};
+use keepdeck_terminal::domain::keys::{Entry, Input};
+use keepdeck_terminal::domain::layout::{Layout, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
 use keepdeck_terminal::domain::theme::TerminalTheme;
-use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
+use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
 use keepdeck_vt::Fact;
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -62,6 +62,16 @@ pub enum TerminalFact {
     Fell { session: SessionId },
     /// The released terminal's last word: nothing of it comes after.
     Freed { session: SessionId },
+    /// The terminal's program wrote its first bytes: it is launched. Said
+    /// once.
+    Launched { session: SessionId },
+    /// The person's input was written to the terminal's program: a key,
+    /// and whether it only moved around, or text.
+    Entered { session: SessionId, entry: Entry },
+    /// The text input of `view`, the view with the focus, stands at the
+    /// cell `col`, `row` of its Frame: the cursor's, after the text an input
+    /// method composes.
+    Caret { view: ViewId, col: u16, row: u16 },
     /// The display's cell, in physical px at the window's scale: what a
     /// hole's size is counted in.
     CellMetrics { cell: CellMetrics },
@@ -208,10 +218,12 @@ impl TerminalCore {
         }
     }
 
-    /// `input` for `session`'s program, in the order it comes.
-    pub fn input(&self, session: SessionId, input: Input) {
-        if let Some(terminals) = self.terminals() {
-            terminals.input(session, input);
+    /// `input` for `session`'s terminal, in the order it comes: whether it
+    /// has one to take it — none before the first claim.
+    pub fn input(&self, session: SessionId, input: Input) -> Took {
+        match self.terminals() {
+            Some(terminals) => terminals.input(session, input),
+            None => Took::NoTerminal,
         }
     }
 
@@ -270,6 +282,13 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
             Out::Fact(Fact::Title(title)) => TerminalFact::Title { session, title },
             Out::Fell => TerminalFact::Fell { session },
             Out::Freed => TerminalFact::Freed { session },
+            Out::Launched => TerminalFact::Launched { session },
+            Out::Entered(entry) => TerminalFact::Entered { session, entry },
+            Out::Caret { view, caret } => TerminalFact::Caret {
+                view,
+                col: caret.col,
+                row: caret.row,
+            },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,
@@ -328,11 +347,13 @@ pub fn term_layout(
     core.layout(layout, &terminals);
 }
 
-/// Input for a terminal's program. A plain command: calls keep the order
-/// they come in.
+/// Input for a terminal: a key, text, a paste, a composition, the focus,
+/// dropped paths, a paste of the pasteboard. A plain command: calls keep
+/// the order they come in. Answers whether the session has a terminal to
+/// take it.
 #[tauri::command]
-pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, input: Input) {
-    core.input(session, input);
+pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, input: Input) -> Took {
+    core.input(session, input)
 }
 
 /// A terminal's whole shown buffer copied to the clipboard, answered with

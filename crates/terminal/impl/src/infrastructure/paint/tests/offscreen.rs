@@ -351,6 +351,30 @@ fn an_underline_cursor_on_a_wide_character_spans_both_cells() {
 }
 
 #[test]
+fn a_hollow_cursor_outlines_its_cells_a_stroke_thick() {
+    let mut frame = frame();
+    frame.cursor = Some(FrameCursor {
+        row: 1,
+        col: 2,
+        columns: 2,
+        shape: CursorShape::Hollow,
+        color: CURSOR,
+    });
+    let pixels = draw(&frame);
+    for col in [2, 3] {
+        for (x, y, pixel) in pixels.cell(1, col) {
+            // A CSS px at 2×: two pixels of each edge.
+            let x = x + (col - 2) * CELL_W;
+            let edge = !(2..2 * CELL_W - 2).contains(&x) || !(2..CELL_H - 2).contains(&y);
+            let want = if edge { CURSOR } else { BACKGROUND };
+            assert_eq!(pixel, want, "column {col} at ({x}, {y})");
+        }
+    }
+    assert!(pixels.cell_is(1, 4, BACKGROUND));
+    assert!(pixels.cell_is(1, 1, BACKGROUND));
+}
+
+#[test]
 fn a_selection_span_tints_its_cells_and_nothing_else() {
     let mut frame = frame();
     frame.highlights = vec![FrameSpan {
