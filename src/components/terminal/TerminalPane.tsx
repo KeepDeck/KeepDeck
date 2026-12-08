@@ -5,11 +5,10 @@ import { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
 import { usePaneTerminal } from "../../app/usePaneTerminal";
 import { registerTerminalPaneKeys } from "./paneKeyBinding";
-import { LaunchSpinner } from "../../ui/LaunchSpinner";
+import { TerminalLaunching } from "./TerminalLaunching";
 import { handPasteWriter, registerTerminalPaneInput, registerTerminalTextInput } from "./paneInputBinding";
 import { useSettings } from "../../app/useSettings";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
-import { formatElapsed } from "../../domain/usage/format";
 import {
   createPasteHandler,
   createRefitPump,
@@ -467,56 +466,10 @@ export function TerminalPane({
   return (
     <div className={`terminal-pane${visible ? "" : " terminal-pane--offscreen"}`}>
       <div className="terminal-pane__host" ref={hostRef} />
-      {launching && (
-        <div
-          className="terminal-pane__launching"
-          role="status"
-          aria-label="Starting session"
-        >
-          <LaunchSpinner />
-          <span className="terminal-pane__launching-label">
-            Starting…
-            {startupSince !== undefined && (
-              <ElapsedSeconds className="terminal-pane__launching-elapsed" since={startupSince} />
-            )}
-          </span>
-          {startupSlow && (
-            <>
-              <span className="terminal-pane__launching-slow">
-                Taking longer than usual
-              </span>
-              <button
-                type="button"
-                className="terminal-pane__launching-fork"
-                onClick={onForkStalled}
-              >
-                Fork
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {launching && <TerminalLaunching startupSince={startupSince} startupSlow={startupSlow} onForkStalled={onForkStalled} />}
       <PaneHintView hint={hint} />
     </div>
   );
-}
-
-/**
- * A wait, counted in place: "18s", then "1:04".
- *
- * The interval is mount-scoped and dies with the overlay, and the overlay is
- * already taken down by the launch signal — so there is no second listener for
- * the first byte and nothing to unsubscribe. It counts off a moment handed to
- * it, never one it picked itself: a terminal that remounts mid-wait would
- * otherwise start again from zero and say something untrue.
- */
-function ElapsedSeconds({ since, className }: { since: number; className?: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const handle = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(handle);
-  }, []);
-  return <span className={className}>{formatElapsed(now - since)}</span>;
 }
 
 /**
