@@ -26,6 +26,7 @@ pub mod links;
 pub mod marker;
 pub mod metrics;
 pub mod place;
+pub mod pointer;
 pub mod reports;
 pub mod routes;
 #[cfg(test)]
