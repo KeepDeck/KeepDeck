@@ -41,19 +41,24 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{Packed, Setup, Toward, VtEmulator, Wheel};
+use keepdeck_vt::{MouseTracking, Packed, Setup, Toward, VtEmulator, Wheel};
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
-use crate::domain::frame::{self, Bar, Overlay};
-use crate::domain::keys::{self, Input, Route};
+use crate::domain::frame::{self, Overlay, Viewport};
+use crate::domain::gesture::CssPoint;
+use crate::domain::keys::{self, Input, Route, Writer};
+use crate::domain::layout::ViewId;
+use crate::domain::links::Link;
+use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
+use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Draw, Views};
@@ -75,16 +80,38 @@ pub(super) enum Inbound {
     Packed(Packed),
     /// The history limit changed.
     HistoryLimit(usize),
-    /// Copy the shown buffer to the clipboard, and tell what was handed
-    /// to it.
-    Copy(Answer),
+    /// Copy the shown buffer, or a view's selection, to the clipboard, and
+    /// tell what was handed to it.
+    Copy(Copying, Answer),
+    /// The pointer over a view.
+    Pointer { view: ViewId, pointer: Pointer },
+    /// Select all of a view's buffer.
+    Select { view: ViewId, select: Select },
+    /// The link a click at `point` of `view` opens, to `answer`.
+    Link {
+        view: ViewId,
+        point: CssPoint,
+        answer: LinkAnswer,
+    },
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.
     Stop,
 }
 
+/// What a copy reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Copying {
+    /// The whole shown buffer.
+    Buffer,
+    /// A view's selection.
+    Selection(ViewId),
+}
+
 /// Who waits to hear what a copy handed to the clipboard.
 pub(super) type Answer = Box<dyn FnOnce(Copied) + Send>;
+
+/// Who waits to hear the link a click opens.
+pub(super) type LinkAnswer = Box<dyn FnOnce(Option<Link>) + Send>;
 
 /// Whether the feeder goes on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,7 +161,7 @@ pub(super) struct Feeder {
     shown: Arc<Shown>,
     /// The copies asked and not read yet, in order: each hears once the
     /// machine says to read. Dropped unheard as the feeder ends.
-    copies: VecDeque<Answer>,
+    copies: VecDeque<(Copying, Answer)>,
     /// The input for the program handed to the terminal's machine now:
     /// what it says to write or keep.
     handed: Option<Input>,
@@ -310,12 +337,99 @@ impl Feeder {
                 }
                 Flow::On
             }
-            Inbound::Copy(done) => {
-                self.copies.push_back(done);
+            Inbound::Copy(copying, done) => {
+                self.copies.push_back((copying, done));
                 self.steps(Step::Terminal(Event::Copy))
+            }
+            Inbound::Pointer { view, pointer } => {
+                let at = crate::infrastructure::now();
+                match self.hit(view, pointer, at) {
+                    Some(event) => self.steps(Step::Views(event)),
+                    None => Flow::On,
+                }
+            }
+            Inbound::Select {
+                view,
+                select: Select::All,
+            } => {
+                let Some(screen) = &self.screen else {
+                    return Flow::On;
+                };
+                let screen = screen.view();
+                let held = screen.held();
+                let Some(last) = screen.rows(held.saturating_sub(1)..held).next() else {
+                    return Flow::On;
+                };
+                let all = views::Event::SelectAll {
+                    view,
+                    first: screen.first(),
+                    last: last.id.line,
+                };
+                self.steps(Step::Views(all))
+            }
+            Inbound::Link {
+                view,
+                point,
+                answer,
+            } => {
+                answer(self.link(view, point));
+                Flow::On
             }
             Inbound::Stop => Flow::End,
         }
+    }
+
+    /// The pointer over `view` at `at`, as its views hear it: with what
+    /// lies under it where the view stands then, and whether the program
+    /// hears the mouse. None for a view with no row, or a fallen screen.
+    fn hit(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<views::Event> {
+        let (screen, draw, viewport) = self.stood(view, at)?;
+        let hit = match draw.metrics {
+            Some(metrics) => pointer::hit(
+                screen,
+                usize::from(draw.cols),
+                usize::from(draw.rows),
+                viewport,
+                metrics,
+                pointer.at,
+            ),
+            None => Hit {
+                text: None,
+                link: None,
+            },
+        };
+        Some(views::Event::Pointer {
+            view,
+            pointer,
+            hit: Box::new(hit),
+            tracking: screen.modes().mouse.tracking != MouseTracking::Off,
+            at,
+        })
+    }
+
+    /// The link a click at `point` of `view` opens, where the view stands
+    /// now; none for a view with no row, or a fallen screen.
+    fn link(&mut self, view: ViewId, point: CssPoint) -> Option<Link> {
+        let (screen, draw, viewport) = self.stood(view, crate::infrastructure::now())?;
+        pointer::link(
+            screen,
+            usize::from(draw.cols),
+            usize::from(draw.rows),
+            viewport,
+            draw.metrics?,
+            point,
+        )
+    }
+
+    /// The screen, how `view` would be drawn at `at` and the viewport it
+    /// shows through, seated on the screen at its width; none for a view
+    /// with no row, or a fallen screen.
+    fn stood(&mut self, view: ViewId, at: Duration) -> Option<(&mut VtEmulator, Draw, Viewport)> {
+        let screen = self.screen.as_mut()?;
+        let draw = views::stands(&self.views, view, at)?;
+        let wipes = screen.wipes();
+        let seated = views::seat(&screen.view_at(usize::from(draw.cols)), &draw, wipes);
+        Some((screen, draw, seated.viewport))
     }
 
     /// `input` where the keys' route says: what goes to the program handed
@@ -371,21 +485,29 @@ impl Feeder {
         }
     }
 
-    /// The text of the shown buffer — the history and the screen, or the
-    /// alternate screen alone — from its first line held, put on the
-    /// clipboard as the domain's [`Text`] builds it; nothing for no text,
-    /// or a fallen screen.
-    fn copy(&mut self) -> Copied {
+    /// What `copying` reads put on the clipboard: the text of the shown
+    /// buffer — the history and the screen, or the alternate screen alone —
+    /// from its first line held, as the domain's [`Text`] builds it, or the
+    /// text of a view's selection, as the domain's selection reads it at
+    /// the view's width; nothing for no text, or a fallen screen.
+    fn copy(&mut self, copying: Copying) -> Copied {
         let Some(screen) = &mut self.screen else {
             return Copied::Nothing;
         };
-        let mut text = Text::default();
-        let first = screen.view().first();
-        screen.scan(first, Toward::Newer, |_, line| {
-            text.push(line);
-            ControlFlow::Continue(())
-        });
-        let Some(clip) = text.done() else {
+        let clip = match copying {
+            Copying::Buffer => {
+                let mut text = Text::default();
+                let first = screen.view().first();
+                screen.scan(first, Toward::Newer, |_, line| {
+                    text.push(line);
+                    ControlFlow::Continue(())
+                });
+                text.done()
+            }
+            Copying::Selection(view) => views::selection(&self.views, view)
+                .and_then(|(selection, width)| selection::copy(screen, &selection, width)),
+        };
+        let Some(clip) = clip else {
             return Copied::Nothing;
         };
         let copied = clip.copied();
@@ -506,29 +628,29 @@ impl Feeder {
         }
     }
 
-    /// Every copy waiting told what the shown buffer, read once, handed to
-    /// the clipboard.
+    /// Every copy waiting told what it handed to the clipboard, in order.
     fn copied(&mut self) {
-        if self.copies.is_empty() {
-            return;
-        }
-        let copied = self.copy();
-        for done in self.copies.drain(..) {
-            done(copied);
+        for (copying, done) in std::mem::take(&mut self.copies) {
+            done(self.copy(copying));
         }
     }
 
-    /// The frame of output closed, the views told the screen changed now,
+    /// The frame of output closed, the views told which buffer the screen
+    /// shows and what its history holds, then that the screen changed now,
     /// and the history packed once they drew.
     fn show(&mut self, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
         };
         screen.close_frame();
+        let buffer = views::Event::Buffer {
+            alt: screen.modes().alt_screen,
+            first: screen.view().first(),
+        };
         let changed = views::Event::Changed {
             at: crate::infrastructure::now(),
         };
-        queue.extend([Step::Views(changed), Step::Pack]);
+        queue.extend([Step::Views(buffer), Step::Views(changed), Step::Pack]);
     }
 
     /// Every block of the history the emulator has to pack sent to the
@@ -596,6 +718,33 @@ impl Feeder {
             views::Effect::Caret { view, caret } => {
                 (self.out)(self.session, Out::Caret { view, caret });
             }
+            views::Effect::Report(event) => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                // Raw: a report need not be UTF-8.
+                if let Some(bytes) = screen.report_mouse(&event) {
+                    self.pty.write(bytes);
+                }
+            }
+            views::Effect::Cursor(cell) => {
+                let Some(screen) = &self.screen else {
+                    return;
+                };
+                if let Some(bytes) = screen.move_to_cell(cell.col, cell.row) {
+                    self.pty.write(bytes);
+                    queue.push_back(Step::Views(views::Event::Wrote(Writer::Person)));
+                }
+            }
+            views::Effect::Hit { view, pointer } => {
+                let at = crate::infrastructure::now();
+                if let Some(event) = self.hit(view, pointer, at) {
+                    queue.push_back(Step::Views(event));
+                }
+            }
+            // Kept in the views' state; the page hears them through the
+            // facts' doors, which do not reach it yet.
+            views::Effect::Selected { .. } | views::Effect::Hovered { .. } => {}
         }
     }
 
@@ -615,10 +764,10 @@ impl Feeder {
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(draw.view.0, cols, top, count);
         let overlay = Overlay {
-            highlights: &[],
+            highlights: &draw.highlights,
             cursor: draw.cursor,
             preedit: draw.preedit.as_deref(),
-            bar: Bar::default(),
+            bar: draw.bar,
         };
         let built = frame::build(
             screen.view_at(cols),
@@ -627,6 +776,7 @@ impl Feeder {
             &self.theme,
             &overlay,
         );
+        let thumb = built.frame.bar.thumb;
         self.shown
             .show(self.session, draw.view, Arc::new(built.frame));
         queue.push_front(Step::Views(views::Event::Seated {
@@ -634,6 +784,7 @@ impl Feeder {
             position: seated.position,
             used: draw.by,
             caret: built.caret,
+            thumb,
         }));
     }
 }

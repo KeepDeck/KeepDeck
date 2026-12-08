@@ -1,0 +1,427 @@
+//! What the pointer does in a view, as xterm does it today:
+//!
+//! - **Over the scrollbar** — beside the grid, or along its right edge when
+//!   the scrollbar is drawn over it — a press on the thumb drags it, and
+//!   the view stands as far down the rows above the bottom's as the thumb
+//!   down its track; a press on the track pages toward the pointer.
+//! - **The program hears it** while it tracks the mouse and Shift is not
+//!   held: each press, move and release is reported, and nothing else is
+//!   done with it — the view does not move.
+//! - **The left button selects**: a click starts at the nearest boundary —
+//!   a rectangle with Option held — a double click takes the word, a
+//!   triple one the line; a drag takes what the pointer is on as it goes,
+//!   by the kind it started with, and past the view's edge scrolls it each
+//!   [`DRAG_TICK`] and takes the edge row to its end or start (a
+//!   rectangle keeps the column). With Shift, a click moves the selection's
+//!   end to the pointer. A release of an Option+click within
+//!   [`ALT_CLICK`] — no more than a cell selected, the view at the bottom —
+//!   walks the shell's cursor to the cell.
+//! - **The right button** takes the word under it, unless the selection
+//!   holds the pointer or the word is spaces — not while the program hears
+//!   the mouse.
+//! - **A move with no button** underlines the link under it; the cursor it
+//!   shows follows ([`pointer::cursor`]).
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use keepdeck_fsm::{stay, to, Next};
+use keepdeck_vt::{MouseAction, MouseButton, MouseEvent};
+
+use super::{cell_at, css_px, Attempt, Effect, Metrics, Press, Row, ViewId, Views, BAR_ZONE};
+use crate::domain::display::ScrollerStyle;
+use crate::domain::pointer::{self, Action, Button, Hit, Hover, Pointer, TextHit};
+use crate::domain::selection::{Kind, Selection, Unit};
+use crate::domain::terminal::Grid;
+
+/// What a pointer event over a view is read against.
+struct Context {
+    metrics: Metrics,
+    row_pt: f64,
+    size: Grid,
+    style: ScrollerStyle,
+    focused: bool,
+    tracking: bool,
+}
+
+/// What a pointer event did to a view's row: the effects it asks for, and
+/// whether the view is drawn anew.
+#[derive(Default)]
+struct Done {
+    effects: Vec<Effect>,
+    redraw: bool,
+}
+
+/// The pointer over `view`: what it does there, the view drawn anew when
+/// what it shows changed.
+pub(super) fn pointer(
+    state: &Views,
+    view: ViewId,
+    pointer: Pointer,
+    hit: Box<Hit>,
+    tracking: bool,
+    at: Duration,
+) -> Next<Views, Effect> {
+    let Some(metrics) = state.metrics else {
+        return stay();
+    };
+    let (Some(row_pt), true) = (metrics.row_pt(), state.shown(view)) else {
+        return stay();
+    };
+    let cx = Context {
+        metrics,
+        row_pt,
+        size: state.size,
+        style: state.style,
+        focused: state.focused == Some(view),
+        tracking,
+    };
+    let mut next = state.clone();
+    let mut last = next.last;
+    let Some(row) = next.rows.get_mut(&view) else {
+        return stay();
+    };
+    let done = handle(row, &mut last, &cx, pointer, &hit, at);
+    next.last = last;
+    let drawn = if done.redraw {
+        next.drawn([view])
+    } else {
+        to(next)
+    };
+    done.effects.into_iter().fold(drawn, Next::run)
+}
+
+/// A tick of a drag past `view`: while its selection's pointer stays past
+/// the view, it scrolls by the drag's lines and the pointer is read again
+/// where the view stands then.
+pub(super) fn tick(state: &Views, view: ViewId, attempt: Attempt) -> Next<Views, Effect> {
+    let (Some(row), Some(row_pt)) = (
+        state.rows.get(&view),
+        state.metrics.and_then(|metrics| metrics.row_pt()),
+    ) else {
+        return stay();
+    };
+    let Some(Press::Select {
+        pointer,
+        beyond,
+        tick: Some(tick),
+        alt,
+    }) = row.press
+    else {
+        return stay();
+    };
+    if tick != attempt {
+        // A late tick of a drag gone on or over.
+        return stay();
+    }
+    let mut next = state.clone();
+    let scrolls = beyond != 0 && row.selection.is_some();
+    let tick = scrolls.then(|| next.attempt());
+    let fade = if scrolls { next.fade() } else { None };
+    let Some(row) = next.rows.get_mut(&view) else {
+        return stay();
+    };
+    row.press = Some(Press::Select {
+        pointer,
+        beyond,
+        tick,
+        alt,
+    });
+    if !scrolls {
+        return to(next);
+    }
+    // Positive down, toward newer output.
+    row.owed += f64::from(beyond) * row_pt;
+    row.fade = fade.or(row.fade);
+    next.drawn([view]).run(Effect::Hit { view, pointer })
+}
+
+fn handle(
+    row: &mut Row,
+    last: &mut Attempt,
+    cx: &Context,
+    pointer: Pointer,
+    hit: &Hit,
+    at: Duration,
+) -> Done {
+    let mut attempt = || {
+        *last = last.next();
+        *last
+    };
+    let mut done = Done::default();
+    let over = over_bar(cx, row.grid, pointer.at);
+    if row.over_bar != over {
+        row.over_bar = over;
+        done.redraw |= cx.style == ScrollerStyle::Overlay;
+    }
+    let before = (row.selection, row.link);
+    match (pointer.action, row.press) {
+        (Action::Down, _) => {
+            row.press = None;
+            down(row, &mut attempt, cx, pointer, hit, at, over, &mut done);
+        }
+        (Action::Move, Some(Press::Select { .. })) | (Action::Up, Some(Press::Select { .. })) => {
+            drag(row, &mut attempt, cx, pointer, hit, &mut done);
+        }
+        (Action::Move, Some(Press::Thumb { grab })) => {
+            let height = f64::from(row.grid.rows) * cx.row_pt;
+            let thumb = row.thumb.map_or(1.0, |thumb| f64::from(thumb.height));
+            let span = height * (1.0 - thumb);
+            let down = if span > 0.0 {
+                ((pointer.at.y - grab) / span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if row.jump != Some(down) {
+                row.jump = Some(down);
+                row.owed = 0.0;
+                row.glide = None;
+                done.redraw = true;
+            }
+        }
+        (Action::Up, Some(Press::Thumb { .. } | Press::Track)) => {
+            row.press = None;
+            // A scrollbar over the content fades from now.
+            if cx.style == ScrollerStyle::Overlay {
+                row.fade = Some(attempt());
+            }
+            done.redraw = true;
+        }
+        (Action::Move, Some(Press::Track)) => {}
+        (Action::Move | Action::Up, None) => {
+            if reports(cx, pointer) {
+                done.effects.push(Effect::Report(report(cx, pointer)));
+            }
+        }
+    }
+    // The link under a pointer that holds nothing.
+    if pointer.action == Action::Move && pointer.button == Button::None && row.press.is_none() {
+        let inside = !over && within(cx, row.grid, pointer);
+        row.link = hit.link.as_ref().filter(|_| inside).map(|found| Unit {
+            start: found.start,
+            end: found.end,
+        });
+    }
+    done.redraw |= (row.selection, row.link) != before;
+    row.hover = Hover {
+        cursor: pointer::cursor(
+            over,
+            row.link.is_some(),
+            pointer.mods.alt && cx.focused,
+            cx.tracking,
+        ),
+        link: row.link.is_some(),
+    };
+    done
+}
+
+/// A press: on the scrollbar, the program's while it hears the mouse, else
+/// a selection's start.
+#[allow(clippy::too_many_arguments)]
+fn down(
+    row: &mut Row,
+    attempt: &mut impl FnMut() -> Attempt,
+    cx: &Context,
+    pointer: Pointer,
+    hit: &Hit,
+    at: Duration,
+    over: bool,
+    done: &mut Done,
+) {
+    if over && pointer.button == Button::Left {
+        bar(row, attempt, cx, pointer, at, done);
+        return;
+    }
+    if reports(cx, pointer) {
+        done.effects.push(Effect::Report(report(cx, pointer)));
+        return;
+    }
+    let Some(text) = hit.text else {
+        return;
+    };
+    match pointer.button {
+        Button::Left => {
+            row.selection = match row.selection {
+                Some(selection) if pointer.mods.shift && !cx.tracking => {
+                    Some(selection.to(head(&selection, &text)))
+                }
+                _ => match pointer.clicks {
+                    0 | 1 => Some(Selection::new(
+                        Unit::at(text.point),
+                        Kind::Cells,
+                        pointer.mods.alt,
+                    )),
+                    2 => Some(match text.word {
+                        Some(word) => Selection::new(word.unit, Kind::Words, false),
+                        None => Selection::new(Unit::at(text.point), Kind::Cells, false),
+                    }),
+                    _ => Some(Selection::new(text.line, Kind::Lines, false)),
+                },
+            };
+            let alt = (pointer.mods.alt && !cx.tracking).then(&mut *attempt);
+            row.press = Some(Press::Select {
+                pointer,
+                beyond: 0,
+                tick: None,
+                alt,
+            });
+        }
+        Button::Right if !cx.tracking => {
+            let held = row
+                .selection
+                .is_some_and(|selection| selection.has() && selection.holds(text.point));
+            if let Some(word) = text.word.filter(|word| !word.blank && !held) {
+                row.selection = Some(Selection::new(word.unit, Kind::Words, false));
+            }
+        }
+        Button::Right | Button::Middle | Button::None => {}
+    }
+}
+
+/// A move or a release while a selection is pressed.
+fn drag(
+    row: &mut Row,
+    attempt: &mut impl FnMut() -> Attempt,
+    cx: &Context,
+    pointer: Pointer,
+    hit: &Hit,
+    done: &mut Done,
+) {
+    let Some(Press::Select {
+        beyond, tick, alt, ..
+    }) = row.press
+    else {
+        return;
+    };
+    if pointer.action == Action::Up {
+        row.press = None;
+        let small = row.selection.is_none_or(|selection| selection.small());
+        if alt.is_some() && pointer.mods.alt && small && row.at_bottom() {
+            done.effects
+                .push(Effect::Cursor(cell_at(pointer.at, cx.metrics, cx.size)));
+        }
+        return;
+    }
+    let beyond = hit.text.map_or(beyond, |text| text.beyond);
+    if let (Some(selection), Some(text)) = (row.selection, hit.text) {
+        row.selection = Some(selection.to(head(&selection, &text)));
+    }
+    // Ticks go on, every DRAG_TICK from the first, while it stays past.
+    let tick = match beyond {
+        0 => None,
+        _ => tick.or_else(|| Some(attempt())),
+    };
+    row.press = Some(Press::Select {
+        pointer,
+        beyond,
+        tick,
+        alt,
+    });
+}
+
+/// What `selection`'s end takes under `text`: by its kind; past the view's
+/// edge, the edge row's end or start — a rectangle keeps the column.
+fn head(selection: &Selection, text: &TextHit) -> Unit {
+    if selection.kind == Kind::Lines {
+        return text.line;
+    }
+    let edge = match text.beyond {
+        _ if selection.rect => None,
+        0 => None,
+        beyond if beyond > 0 => Some(text.row.end),
+        _ => Some(text.row.start),
+    };
+    match (edge, selection.kind) {
+        (Some(edge), _) => Unit::at(edge),
+        (None, Kind::Words) => text.word.map_or(Unit::at(text.point), |word| word.unit),
+        (None, _) => Unit::at(text.point),
+    }
+}
+
+/// A press of the left button on the scrollbar: the thumb grabbed, or the
+/// track paged toward the pointer — when anything is held to scroll.
+fn bar(
+    row: &mut Row,
+    attempt: &mut impl FnMut() -> Attempt,
+    cx: &Context,
+    pointer: Pointer,
+    at: Duration,
+    done: &mut Done,
+) {
+    let Some(thumb) = row.thumb else {
+        return;
+    };
+    let height = f64::from(row.grid.rows) * cx.row_pt;
+    let top = f64::from(thumb.top) * height;
+    let bottom = top + f64::from(thumb.height) * height;
+    let y = pointer.at.y;
+    if (top..=bottom).contains(&y) {
+        row.press = Some(Press::Thumb { grab: y - top });
+    } else {
+        row.press = Some(Press::Track);
+        // A page: the view's rows less one, as the page keys go.
+        let page = f64::from(row.grid.rows.saturating_sub(1)) * cx.row_pt;
+        row.fold(at);
+        row.owed += if y < top { -page } else { page };
+        if cx.style == ScrollerStyle::Overlay {
+            row.fade = Some(attempt());
+        }
+    }
+    done.redraw = true;
+}
+
+/// Whether the program hears the pointer: it tracks the mouse, and Shift
+/// is not held.
+fn reports(cx: &Context, pointer: Pointer) -> bool {
+    cx.tracking && !pointer.mods.shift
+}
+
+/// The report of `pointer` at its cell of the terminal's screen.
+fn report(cx: &Context, pointer: Pointer) -> MouseEvent {
+    let cell = cell_at(pointer.at, cx.metrics, cx.size);
+    MouseEvent {
+        col: cell.col,
+        row: cell.row,
+        x: css_px(pointer.at.x),
+        y: css_px(pointer.at.y),
+        button: match pointer.button {
+            Button::Left => MouseButton::Left,
+            Button::Middle => MouseButton::Middle,
+            Button::Right => MouseButton::Right,
+            Button::None => MouseButton::None,
+        },
+        action: match pointer.action {
+            Action::Down => MouseAction::Down,
+            Action::Move => MouseAction::Move,
+            Action::Up => MouseAction::Up,
+        },
+        mods: pointer.mods,
+    }
+}
+
+/// The width, in points, of a view of `grid`'s cells.
+fn grid_width(cx: &Context, grid: Grid) -> f64 {
+    f64::from(grid.cols) * f64::from(cx.metrics.cell.width) / cx.metrics.scale
+}
+
+/// Whether `pointer` is over a view of `grid`'s cells.
+fn within(cx: &Context, grid: Grid, pointer: Pointer) -> bool {
+    let (x, y) = (pointer.at.x, pointer.at.y);
+    let height = f64::from(grid.rows) * cx.row_pt;
+    (0.0..grid_width(cx, grid)).contains(&x) && (0.0..height).contains(&y)
+}
+
+/// Whether `at` is over the scrollbar of a view of `grid`: its track
+/// beside the grid, or the strip along the grid's right edge it is drawn
+/// over.
+fn over_bar(cx: &Context, grid: Grid, at: crate::domain::gesture::CssPoint) -> bool {
+    let width = grid_width(cx, grid);
+    let height = f64::from(grid.rows) * cx.row_pt;
+    let along = match cx.style {
+        ScrollerStyle::Legacy => width..width + cx.style.track(),
+        ScrollerStyle::Overlay => (width - BAR_ZONE).max(0.0)..width,
+    };
+    along.contains(&at.x) && (0.0..height).contains(&at.y)
+}

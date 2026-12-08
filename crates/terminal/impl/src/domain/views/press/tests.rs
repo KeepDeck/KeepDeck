@@ -1,0 +1,741 @@
+//! What the pointer does in a view, on the views' machine alone: what lies
+//! under the pointer is given as the feeder reads it.
+
+use keepdeck_fsm::Work;
+use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent};
+
+use super::super::*;
+use crate::domain::frame::TextPoint;
+use crate::domain::links::{Found, Link, LinkKind};
+use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
+use crate::domain::selection::{Kind, Word, LINE_END};
+use crate::domain::theme::Rgba;
+
+const SIZE: Grid = Grid { cols: 80, rows: 24 };
+const V: ViewId = ViewId(1);
+/// 8 × 10 px cells at 2×: a cell 4 points wide, a row 5 tall — the grid
+/// 320 × 120 points.
+const METRICS: Metrics = Metrics {
+    cell: CellMetrics {
+        width: 8,
+        height: 10,
+    },
+    scale: 2.0,
+};
+const ROW_PT: f64 = 5.0;
+/// The lower half of the grid: from 60 points down to 120.
+const THUMB: Thumb = Thumb {
+    top: 0.5,
+    height: 0.5,
+    shown: true,
+    color: Rgba {
+        r: 1,
+        g: 2,
+        b: 3,
+        a: 255,
+    },
+};
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn on(views: &mut Views, event: Event) -> Vec<Effect> {
+    let Next { state, effects } = update(views, event);
+    if let Some(state) = state {
+        *views = state;
+    }
+    effects
+}
+
+/// Every draw asked for answered at the bottom, owing nothing, its thumb
+/// at [`THUMB`].
+fn seat(views: &mut Views, effects: &[Effect]) {
+    for effect in effects {
+        if let Effect::Draw(draw) = effect {
+            on(
+                views,
+                Event::Seated {
+                    view: draw.view,
+                    position: Position::Follow,
+                    used: draw.by,
+                    caret: None,
+                    thumb: Some(THUMB),
+                },
+            );
+        }
+    }
+}
+
+/// `V` shown at `SIZE`, at the bottom, its scrollbar in `style`.
+fn shown(style: ScrollerStyle) -> Views {
+    let mut views = Views::new(SIZE);
+    on(&mut views, Event::Metrics(METRICS));
+    on(&mut views, Event::Scroller(style));
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    seat(&mut views, &effects);
+    views
+}
+
+fn legacy() -> Views {
+    shown(ScrollerStyle::Legacy)
+}
+
+fn point(line: u64, col: u32) -> TextPoint {
+    TextPoint {
+        line: LineNo(line),
+        col,
+    }
+}
+
+fn unit(line: u64, start: u32, end: u32) -> Unit {
+    Unit {
+        start: point(line, start),
+        end: point(line, end),
+    }
+}
+
+/// Text under the pointer at `line`, `col`: the word `col..col + 3`, the
+/// whole line, a drag `beyond` lines a tick past the view.
+fn text(line: u64, col: u32, beyond: i32) -> TextHit {
+    TextHit {
+        cell: point(line, col),
+        point: point(line, col),
+        row: unit(line, 0, LINE_END),
+        word: Some(Word {
+            unit: unit(line, col, col + 3),
+            blank: false,
+        }),
+        line: unit(line, 0, LINE_END),
+        beyond,
+    }
+}
+
+/// The pointer at `x`, `y` points: `button` did `action`, `clicks` in a
+/// row, `mods` held.
+fn press(action: Action, button: Button, clicks: u32, mods: Mods, x: f64, y: f64) -> Pointer {
+    Pointer {
+        at: CssPoint { x, y },
+        button,
+        action,
+        clicks,
+        mods,
+    }
+}
+
+/// `pointer` over `V`, over `text`, the program hearing the mouse or not.
+fn over(pointer: Pointer, text: Option<TextHit>, tracking: bool) -> Event {
+    Event::Pointer {
+        view: V,
+        pointer,
+        hit: Box::new(Hit { text, link: None }),
+        tracking,
+        at: ms(10),
+    }
+}
+
+const NONE: Mods = Mods {
+    shift: false,
+    alt: false,
+    ctrl: false,
+    meta: false,
+};
+const SHIFT: Mods = Mods {
+    shift: true,
+    ..NONE
+};
+const ALT: Mods = Mods { alt: true, ..NONE };
+
+fn down(clicks: u32, mods: Mods, at: TextHit) -> Event {
+    over(
+        press(Action::Down, Button::Left, clicks, mods, 10.0, 10.0),
+        Some(at),
+        false,
+    )
+}
+
+fn drag(at: TextHit) -> Event {
+    over(
+        press(Action::Move, Button::Left, 0, NONE, 10.0, 10.0),
+        Some(at),
+        false,
+    )
+}
+
+fn up(mods: Mods, at: TextHit) -> Event {
+    over(
+        press(Action::Up, Button::Left, 0, mods, 10.0, 10.0),
+        Some(at),
+        false,
+    )
+}
+
+fn draw_of(effects: &[Effect]) -> Draw {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Draw(draw) => Some(draw.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a draw: {effects:?}"))
+}
+
+fn selected(effects: &[Effect]) -> Option<bool> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Selected { has, .. } => Some(*has),
+        _ => None,
+    })
+}
+
+fn hovered(effects: &[Effect]) -> Option<Hover> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Hovered { hover, .. } => Some(*hover),
+        _ => None,
+    })
+}
+
+/// The selection `V` draws: its kind, shape and points.
+fn drawn_selection(effects: &[Effect]) -> Option<Highlight> {
+    draw_of(effects)
+        .highlights
+        .into_iter()
+        .find(|highlight| highlight.kind == HighlightKind::Selection)
+}
+
+fn selection_of(views: &Views) -> Option<Selection> {
+    views.rows.get(&V).and_then(|row| row.selection)
+}
+
+/// The timer `views` owes that `pick` names, its delay and its attempt.
+fn timer(views: &Views, pick: impl Fn(&Event) -> Option<Attempt>) -> Option<(Duration, Attempt)> {
+    work(views).into_iter().find_map(|work| match work {
+        Work::After(after, event) => pick(&event).map(|attempt| (after, attempt)),
+        Work::Run(_) => None,
+    })
+}
+
+fn dragging(event: &Event) -> Option<Attempt> {
+    match event {
+        Event::Dragging { view: V, attempt } => Some(*attempt),
+        _ => None,
+    }
+}
+
+fn lapsed(event: &Event) -> Option<Attempt> {
+    match event {
+        Event::Lapsed { view: V, attempt } => Some(*attempt),
+        _ => None,
+    }
+}
+
+fn faded(event: &Event) -> Option<Attempt> {
+    match event {
+        Event::Faded { view: V, attempt } => Some(*attempt),
+        _ => None,
+    }
+}
+
+// ---- selecting ----
+
+#[test]
+fn a_click_starts_a_selection_that_selects_nothing_until_a_drag() {
+    let mut views = legacy();
+    let effects = on(&mut views, down(1, NONE, text(3, 5, 0)));
+    assert_eq!(selected(&effects), None, "nothing selected yet");
+    let effects = on(&mut views, drag(text(4, 2, 0)));
+    assert_eq!(selected(&effects), Some(true));
+    let highlight = drawn_selection(&effects).expect("drawn");
+    assert_eq!(
+        (highlight.start, highlight.end, highlight.shape),
+        (point(3, 5), point(4, 2), Shape::Linear)
+    );
+    // Released, it stays.
+    let effects = on(&mut views, up(NONE, text(4, 2, 0)));
+    assert_eq!(selected(&effects), None);
+    assert!(selection_of(&views).is_some_and(|selection| selection.has()));
+}
+
+#[test]
+fn a_double_click_takes_the_word_and_a_triple_one_the_line_and_a_drag_snaps() {
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    let effects = on(&mut views, down(2, NONE, text(3, 5, 0)));
+    assert_eq!(selected(&effects), Some(true));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 5), point(3, 8)))
+    );
+    // A drag takes whole words.
+    on(&mut views, drag(text(5, 1, 0)));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 5), point(5, 4)))
+    );
+    let effects = on(&mut views, down(3, NONE, text(7, 2, 0)));
+    assert_eq!(selected(&effects), None, "it still selects");
+    let lines = selection_of(&views).expect("a selection");
+    assert_eq!(lines.kind, Kind::Lines);
+    assert_eq!(lines.range(), (point(7, 0), point(7, LINE_END)));
+}
+
+#[test]
+fn option_selects_a_rectangle_which_keeps_its_column_past_the_view() {
+    let mut views = legacy();
+    on(&mut views, down(1, ALT, text(3, 5, 0)));
+    let effects = on(&mut views, drag(text(6, 9, 2)));
+    let highlight = drawn_selection(&effects).expect("drawn");
+    assert_eq!(
+        (highlight.start, highlight.end, highlight.shape),
+        (point(3, 5), point(6, 9), Shape::Rect)
+    );
+    // A run past the view's bottom takes the edge row to its end.
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    on(&mut views, drag(text(6, 9, 2)));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range().1),
+        Some(point(6, LINE_END))
+    );
+}
+
+#[test]
+fn shift_moves_the_selection_s_end_and_bypasses_the_program_s_mouse() {
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    on(&mut views, up(NONE, text(3, 5, 0)));
+    let effects = on(&mut views, down(1, SHIFT, text(5, 2, 0)));
+    assert_eq!(selected(&effects), Some(true));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 5), point(5, 2)))
+    );
+    // With the program hearing the mouse, Shift starts a new one.
+    let tracked = over(
+        press(Action::Down, Button::Left, 1, SHIFT, 10.0, 10.0),
+        Some(text(8, 1, 0)),
+        true,
+    );
+    let effects = on(&mut views, tracked);
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Report(_))));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(8, 1), point(8, 1)))
+    );
+}
+
+#[test]
+fn the_right_button_takes_the_word_unless_the_selection_holds_it_or_it_is_spaces() {
+    let right = |at: TextHit, tracking| {
+        over(
+            press(Action::Down, Button::Right, 1, NONE, 10.0, 10.0),
+            Some(at),
+            tracking,
+        )
+    };
+    let mut views = legacy();
+    on(&mut views, right(text(3, 5, 0), false));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 5), point(3, 8)))
+    );
+    // Inside the selection: it stays.
+    on(&mut views, right(text(3, 6, 0), false));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 5), point(3, 8)))
+    );
+    // Spaces: nothing.
+    let mut blank = text(9, 0, 0);
+    blank.word = Some(Word {
+        unit: unit(9, 0, 4),
+        blank: true,
+    });
+    on(&mut views, right(blank, false));
+    assert_eq!(selection_of(&views).map(|s| s.range().0), Some(point(3, 5)));
+    // The program hearing the mouse: it hears it instead.
+    let mut views = legacy();
+    let effects = on(&mut views, right(text(3, 5, 0), true));
+    assert_eq!(selection_of(&views), None);
+    assert!(
+        matches!(effects[..], [Effect::Report(_), Effect::Hovered { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn select_all_selects_the_buffer() {
+    let mut views = legacy();
+    let effects = on(
+        &mut views,
+        Event::SelectAll {
+            view: V,
+            first: LineNo(2),
+            last: LineNo(40),
+        },
+    );
+    assert_eq!(selected(&effects), Some(true));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(2, 0), point(40, LINE_END)))
+    );
+}
+
+// ---- a drag past the view ----
+
+#[test]
+fn a_drag_past_the_view_scrolls_it_each_tick_until_the_release() {
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    assert_eq!(work(&views), Owed::nothing());
+    on(&mut views, drag(text(26, 0, 3)));
+    let (after, attempt) = timer(&views, dragging).expect("a tick owed");
+    assert_eq!(after, DRAG_TICK);
+    // Moves past it keep the tick's time.
+    on(&mut views, drag(text(26, 0, 5)));
+    assert_eq!(timer(&views, dragging), Some((DRAG_TICK, attempt)));
+    let effects = on(&mut views, Event::Dragging { view: V, attempt });
+    assert_eq!(draw_of(&effects).by, 5.0 * ROW_PT, "five lines down");
+    assert!(
+        matches!(effects.last(), Some(Effect::Hit { view: V, .. })),
+        "read again where it stands: {effects:?}"
+    );
+    let next = timer(&views, dragging).expect("its next tick");
+    assert_ne!(next.1, attempt);
+    on(&mut views, up(NONE, text(26, 0, 5)));
+    assert_eq!(timer(&views, dragging), None, "a release stops it");
+    // A late tick does nothing.
+    let late = Event::Dragging {
+        view: V,
+        attempt: next.1,
+    };
+    assert!(on(&mut views, late).is_empty());
+}
+
+// ---- what clears it ----
+
+/// `V` with lines 3 to 5 selected.
+fn selecting() -> Views {
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 0, 0)));
+    on(&mut views, drag(text(5, 2, 0)));
+    on(&mut views, up(NONE, text(5, 2, 0)));
+    views
+}
+
+#[test]
+fn the_person_s_input_clears_the_selection_and_the_deck_s_does_not() {
+    let mut views = selecting();
+    assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
+    let effects = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(selected(&effects), Some(false));
+    assert!(draw_of(&effects).highlights.is_empty());
+}
+
+#[test]
+fn a_switch_of_the_screens_clears_it_and_eviction_moves_or_drops_it() {
+    let buffer = |alt, first| Event::Buffer {
+        alt,
+        first: LineNo(first),
+    };
+    let mut views = selecting();
+    on(&mut views, buffer(false, 0));
+    on(&mut views, buffer(false, 4));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(4, 0), point(5, 2)))
+    );
+    let effects = on(&mut views, buffer(false, 6));
+    assert_eq!(selected(&effects), Some(false));
+    let mut views = selecting();
+    on(&mut views, buffer(false, 0));
+    let effects = on(&mut views, buffer(true, 0));
+    assert_eq!(selected(&effects), Some(false));
+    // The screen's change that comes next draws it.
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Draw(_))));
+}
+
+// ---- the program's mouse ----
+
+#[test]
+fn the_program_hears_the_pointer_at_its_cell_unless_shift_is_held() {
+    let mut views = legacy();
+    // 10, 10 points: cell 2 of row 2.
+    let tracked = |action, button, mods| {
+        over(
+            press(action, button, 1, mods, 10.0, 10.0),
+            Some(text(3, 2, 0)),
+            true,
+        )
+    };
+    let effects = on(&mut views, tracked(Action::Down, Button::Left, NONE));
+    assert_eq!(
+        effects[..1],
+        [Effect::Report(MouseEvent {
+            col: 2,
+            row: 2,
+            x: 10,
+            y: 10,
+            button: MouseButton::Left,
+            action: MouseAction::Down,
+            mods: NONE,
+        })]
+    );
+    // Its cursor turns the default one as it hears it.
+    assert_eq!(
+        effects[1],
+        Effect::Hovered {
+            view: V,
+            hover: Hover {
+                cursor: CursorKind::Default,
+                link: false,
+            },
+        }
+    );
+    assert_eq!(selection_of(&views), None);
+    let effects = on(&mut views, tracked(Action::Move, Button::None, NONE));
+    assert!(matches!(effects[..], [Effect::Report(_)]), "{effects:?}");
+    let effects = on(&mut views, tracked(Action::Up, Button::Left, NONE));
+    assert!(matches!(effects[..], [Effect::Report(_)]), "{effects:?}");
+    // Not with Shift, nor while it does not track the mouse.
+    let effects = on(&mut views, tracked(Action::Move, Button::None, SHIFT));
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Report(_))));
+    let effects = on(&mut views, down(1, NONE, text(3, 2, 0)));
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Report(_))));
+}
+
+// ---- Option+click ----
+
+fn cursor_moved(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Cursor(GridPoint { col: 2, row: 2 })))
+}
+
+#[test]
+fn an_option_click_walks_the_cursor_to_its_cell_before_its_time_is_over() {
+    let mut views = legacy();
+    on(&mut views, down(1, ALT, text(3, 2, 0)));
+    let (after, _) = timer(&views, lapsed).expect("its time owed");
+    assert_eq!(after, ALT_CLICK);
+    assert!(cursor_moved(&on(&mut views, up(ALT, text(3, 2, 0)))));
+    // After its time: nothing.
+    on(&mut views, down(1, ALT, text(3, 2, 0)));
+    let (_, attempt) = timer(&views, lapsed).expect("its time owed");
+    on(&mut views, Event::Lapsed { view: V, attempt });
+    assert!(!cursor_moved(&on(&mut views, up(ALT, text(3, 2, 0)))));
+    // After a drag that selects more than a cell: nothing.
+    on(&mut views, down(1, ALT, text(3, 2, 0)));
+    on(&mut views, drag(text(4, 7, 0)));
+    assert!(!cursor_moved(&on(&mut views, up(ALT, text(4, 7, 0)))));
+    // Option let go first: nothing.
+    on(&mut views, down(1, ALT, text(3, 2, 0)));
+    assert!(!cursor_moved(&on(&mut views, up(NONE, text(3, 2, 0)))));
+}
+
+#[test]
+fn an_option_click_moves_no_cursor_while_the_view_is_scrolled_or_the_program_hears_the_mouse() {
+    let mut views = legacy();
+    on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 10.0,
+            at: ms(1),
+        },
+    );
+    on(&mut views, down(1, ALT, text(3, 2, 0)));
+    assert!(!cursor_moved(&on(&mut views, up(ALT, text(3, 2, 0)))));
+    let mut views = legacy();
+    let shifted = Mods { alt: true, ..SHIFT };
+    let tracked = |action| {
+        over(
+            press(action, Button::Left, 1, shifted, 10.0, 10.0),
+            Some(text(3, 2, 0)),
+            true,
+        )
+    };
+    on(&mut views, tracked(Action::Down));
+    assert!(!cursor_moved(&on(&mut views, tracked(Action::Up))));
+}
+
+// ---- the link and the cursor ----
+
+fn hover(views: &mut Views, mods: Mods, x: f64, link: bool, tracking: bool) -> Vec<Effect> {
+    let found = Found {
+        start: point(3, 4),
+        end: point(3, 9),
+        link: Link {
+            kind: LinkKind::Url,
+            target: "https://x.dev".into(),
+        },
+    };
+    on(
+        views,
+        Event::Pointer {
+            view: V,
+            pointer: press(Action::Move, Button::None, 0, mods, x, 10.0),
+            hit: Box::new(Hit {
+                text: Some(text(3, 5, 0)),
+                link: link.then_some(found),
+            }),
+            tracking,
+            at: ms(10),
+        },
+    )
+}
+
+#[test]
+fn the_link_under_the_pointer_is_underlined_and_shows_a_pointer() {
+    let mut views = legacy();
+    let effects = hover(&mut views, NONE, 10.0, true, false);
+    assert_eq!(
+        hovered(&effects),
+        Some(Hover {
+            cursor: CursorKind::Pointer,
+            link: true,
+        })
+    );
+    let underline = draw_of(&effects).highlights;
+    assert_eq!(underline.len(), 1);
+    assert_eq!(
+        (underline[0].kind, underline[0].start, underline[0].end),
+        (HighlightKind::Link, point(3, 4), point(3, 9))
+    );
+    // Off it: the text's cursor, nothing underlined.
+    let effects = hover(&mut views, NONE, 10.0, false, false);
+    assert_eq!(hovered(&effects), Some(Hover::default()));
+    assert!(draw_of(&effects).highlights.is_empty());
+    // The same again tells nothing.
+    assert!(hover(&mut views, NONE, 10.0, false, false).is_empty());
+}
+
+#[test]
+fn the_cursor_is_the_default_one_for_the_program_s_mouse_and_a_crosshair_with_option_in_focus() {
+    let mut views = legacy();
+    let cursor = |effects: &[Effect]| hovered(effects).map(|hover| hover.cursor);
+    assert_eq!(
+        cursor(&hover(&mut views, NONE, 10.0, false, true)),
+        Some(CursorKind::Default)
+    );
+    // Option over a view without the focus: the text's.
+    assert_eq!(
+        cursor(&hover(&mut views, ALT, 10.0, false, false)),
+        Some(CursorKind::Text)
+    );
+    on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(
+        cursor(&hover(&mut views, ALT, 10.0, false, false)),
+        Some(CursorKind::Crosshair)
+    );
+    // Over the track beside the grid: the default one, no link.
+    let effects = hover(&mut views, NONE, 325.0, true, false);
+    assert_eq!(
+        hovered(&effects),
+        Some(Hover {
+            cursor: CursorKind::Default,
+            link: false,
+        })
+    );
+}
+
+// ---- the scrollbar ----
+
+#[test]
+fn a_scrollbar_beside_the_grid_takes_its_track_and_always_shows() {
+    let mut views = legacy();
+    let effects = on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
+    let overlay = draw_of(&effects).bar;
+    assert_eq!((overlay.track_px, overlay.shown), (0, false));
+    let effects = on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
+    let bar = draw_of(&effects).bar;
+    // 15 points at 2×; a thumb no shorter than 20 of the grid's 120.
+    assert_eq!((bar.track_px, bar.shown), (30, true));
+    assert!((bar.least - 20.0 / 120.0).abs() < 1e-6);
+    on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 10.0,
+            at: ms(1),
+        },
+    );
+    assert_eq!(work(&views), Owed::nothing(), "no fade");
+}
+
+#[test]
+fn a_scrollbar_over_the_grid_shows_as_it_scrolls_a_second_after_and_under_the_pointer() {
+    let mut views = shown(ScrollerStyle::Overlay);
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 10.0,
+            at: ms(1),
+        },
+    );
+    assert!(draw_of(&effects).bar.shown);
+    let (after, attempt) = timer(&views, faded).expect("a fade owed");
+    assert_eq!(after, FADE);
+    let effects = on(&mut views, Event::Faded { view: V, attempt });
+    assert!(!draw_of(&effects).bar.shown);
+    // The pointer over the right 15 points shows it, and takes no link
+    // there; off them it goes.
+    let effects = hover(&mut views, NONE, 310.0, true, false);
+    assert!(draw_of(&effects).bar.shown);
+    assert_eq!(
+        hovered(&effects),
+        Some(Hover {
+            cursor: CursorKind::Default,
+            link: false,
+        })
+    );
+    let effects = hover(&mut views, NONE, 300.0, false, false);
+    assert!(!draw_of(&effects).bar.shown);
+}
+
+#[test]
+fn a_scrollbar_over_the_grid_shows_while_its_thumb_is_dragged_off_it_and_fades_after() {
+    let mut views = shown(ScrollerStyle::Overlay);
+    let at = |action, x| over(press(action, Button::Left, 1, NONE, x, 70.0), None, false);
+    on(&mut views, at(Action::Down, 310.0));
+    let effects = on(&mut views, at(Action::Move, 100.0));
+    assert!(draw_of(&effects).bar.shown, "dragged off the bar");
+    on(&mut views, at(Action::Up, 100.0));
+    let (after, _) = timer(&views, faded).expect("a fade owed");
+    assert_eq!(after, FADE);
+}
+
+fn bar_press(action: Action, y: f64) -> Event {
+    over(
+        press(action, Button::Left, 1, NONE, 325.0, y),
+        Some(text(3, 2, 0)),
+        false,
+    )
+}
+
+#[test]
+fn the_thumb_drags_the_view_down_the_rows_held_and_the_track_pages() {
+    let mut views = legacy();
+    // The thumb is the grid's lower half, grabbed 10 points below its top.
+    on(&mut views, bar_press(Action::Down, 70.0));
+    assert_eq!(selection_of(&views), None, "no selection");
+    let effects = on(&mut views, bar_press(Action::Move, 40.0));
+    // Its top at 30 of the 60 it moves along: halfway down.
+    assert_eq!(draw_of(&effects).jump, Some(0.5));
+    let effects = on(&mut views, bar_press(Action::Move, -500.0));
+    assert_eq!(draw_of(&effects).jump, Some(0.0));
+    seat(&mut views, &effects);
+    on(&mut views, bar_press(Action::Up, -500.0));
+    // A press on the track above the thumb pages up: the rows less one.
+    let effects = on(&mut views, bar_press(Action::Down, 10.0));
+    assert_eq!(draw_of(&effects).by, -23.0 * ROW_PT);
+    assert_eq!(draw_of(&effects).jump, None);
+}

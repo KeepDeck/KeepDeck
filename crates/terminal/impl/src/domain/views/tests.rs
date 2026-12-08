@@ -61,6 +61,7 @@ fn seated(views: &mut Views, effects: &[Effect], position: Position) {
                     position,
                     used: draw.by,
                     caret: None,
+                    thumb: None,
                 },
             );
         }
@@ -89,10 +90,12 @@ fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
 }
 
 /// A terminal of `SIZE` with `views` shown at its size, the display's
-/// metrics known.
+/// metrics known, its scrollbars beside the grid: shown always, they owe
+/// no fade.
 fn showing(views: &[ViewId]) -> Views {
     let mut state = Views::new(SIZE);
     on(&mut state, Event::Metrics(METRICS));
+    on(&mut state, Event::Scroller(ScrollerStyle::Legacy));
     on(
         &mut state,
         Event::Laid(views.iter().map(|&view| (view, SIZE)).collect()),
@@ -152,6 +155,9 @@ fn a_new_view_follows_the_newest_output() {
             glide: None,
             cursor: CursorLook::Unfocused,
             preedit: None,
+            jump: None,
+            highlights: Vec::new(),
+            bar: Bar::default(),
         })]
     );
 }
@@ -581,6 +587,7 @@ fn a_view_seated_at_the_bottom_glides_no_more() {
             position: Position::Follow,
             used: 0.0,
             caret: None,
+            thumb: None,
         },
     );
     assert_eq!(work(&views), Owed::nothing());
@@ -766,6 +773,9 @@ fn draw(position: Position, by: f64) -> Draw {
         glide: None,
         cursor: CursorLook::Unfocused,
         preedit: None,
+        jump: None,
+        highlights: Vec::new(),
+        bar: Bar::default(),
     }
 }
 
@@ -816,6 +826,21 @@ fn a_view_less_than_half_a_point_short_of_the_bottom_follows() {
     let short = |points: f64| seat_on(&em, &draw(pinned(18, ROW_PT - points), 0.0));
     assert_eq!(short(0.3), Position::Follow);
     assert_eq!(line_of(short(1.0)), Some((18, ROW_PT - 1.0)));
+}
+
+#[test]
+fn a_thumb_s_jump_stands_the_view_as_far_down_the_rows_owing_nothing() {
+    let em = twenty(100);
+    // Rows 0 to 19 the bottom window's top: 19 rows to go down.
+    let jump = |down: f64, by: f64| {
+        let mut draw = draw(pinned(3, 2.0), by);
+        draw.jump = Some(down);
+        seat_on(&em, &draw)
+    };
+    assert_eq!(line_of(jump(0.0, 7.0)), Some((0, 0.0)));
+    assert_eq!(line_of(jump(0.5, -7.0)), Some((10, 0.0)));
+    assert_eq!(jump(1.0, 0.0), Position::Follow);
+    assert_eq!(line_of(jump(-3.0, 0.0)), Some((0, 0.0)));
 }
 
 #[test]
@@ -907,6 +932,7 @@ fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
                 position,
                 used: draw.by,
                 caret: None,
+                thumb: None,
             },
         );
         (draw, position)
@@ -1326,6 +1352,7 @@ fn seated_at(view: ViewId, caret: Option<Caret>) -> Event {
         position: Position::Follow,
         used: 0.0,
         caret,
+        thumb: None,
     }
 }
 

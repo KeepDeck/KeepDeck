@@ -17,7 +17,7 @@ use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
 use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
-use crate::domain::display::TerminalDisplay;
+use crate::domain::display::{ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
@@ -289,6 +289,8 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
     })
     .expect("the packer's thread");
     terminals.attach(Arc::new(Recorder(line.clone())));
+    // Scrollbars beside the grid, always shown: no fade draws a view anew.
+    terminals.scroller(ScrollerStyle::Legacy);
     (
         terminals,
         Ears {
@@ -1687,3 +1689,5 @@ fn dropped_paths_are_the_persons_text_an_images_bracketed() {
     assert_eq!(ears.expect(A).said, entered_text());
     ears.silent(A);
 }
+
+mod pointer;

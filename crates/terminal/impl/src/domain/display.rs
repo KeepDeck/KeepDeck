@@ -80,3 +80,14 @@ pub enum ScrollerStyle {
     /// Beside the content, always.
     Legacy,
 }
+
+impl ScrollerStyle {
+    /// The width, in CSS px, the scrollbar takes beside a view's grid: none
+    /// over the content; beside it, what xterm reserves today.
+    pub fn track(self) -> f64 {
+        match self {
+            ScrollerStyle::Overlay => 0.0,
+            ScrollerStyle::Legacy => 15.0,
+        }
+    }
+}

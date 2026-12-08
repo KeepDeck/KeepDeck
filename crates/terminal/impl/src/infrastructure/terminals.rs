@@ -57,18 +57,21 @@ use keepdeck_lifecycle_api::SessionId;
 
 pub use self::ordered_write::OrderedWrite;
 
-use self::feeder::{Feeder, Inbound};
+use self::feeder::{Answer, Copying, Feeder, Inbound};
 use self::gesture::Runner;
 use self::shown::Shown;
 use super::packer::Packer;
 use super::render_loop::lock;
 use crate::domain::clipboard::{Clipboard, Copied};
-use crate::domain::display::TerminalDisplay;
+use crate::domain::display::{ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
+use crate::domain::links::Link;
 use crate::domain::metrics::CellMetrics;
+use crate::domain::pointer::Pointer;
+use crate::domain::selection::Select;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Metrics};
@@ -163,6 +166,7 @@ struct Table {
     released: Vec<Entry>,
     history: usize,
     metrics: Option<Metrics>,
+    style: Option<ScrollerStyle>,
 }
 
 /// One terminal's feeder: its inbox, its output in flight, and its thread.
@@ -241,6 +245,7 @@ impl Terminals {
             released: Vec::new(),
             history,
             metrics: None,
+            style: None,
         }));
         let shown: Arc<Shown> = Arc::default();
         let gesture = Runner::start({
@@ -301,6 +306,9 @@ impl Terminals {
             if let Some(metrics) = table.metrics {
                 let _ = inbox.send(Inbound::View(views::Event::Metrics(metrics)));
             }
+            if let Some(style) = table.style {
+                let _ = inbox.send(Inbound::View(views::Event::Scroller(style)));
+            }
             if !listed.is_empty() {
                 let _ = inbox.send(Inbound::View(views::Event::Laid(listed)));
             }
@@ -338,13 +346,7 @@ impl Terminals {
     /// what was read before it, or kept until its program reads input.
     /// Whether the session has a terminal to take it.
     pub fn input(&self, session: SessionId, input: Input) -> Took {
-        match lock(&self.table).feeders.get(&session) {
-            Some(entry) => {
-                let _ = entry.inbox.send(Inbound::Input(input));
-                Took::Taken
-            }
-            None => Took::NoTerminal,
-        }
+        self.take(session, Inbound::Input(input))
     }
 
     /// The views are shown on `display` from now on: Frames before it went
@@ -438,16 +440,96 @@ impl Terminals {
     /// a session not open — and is dropped unheard if the app closes or the
     /// terminal is released first.
     pub fn copy(&self, session: SessionId, done: impl FnOnce(Copied) + Send + 'static) {
-        let inbox = lock(&self.table)
-            .feeders
-            .get(&session)
-            .map(|entry| entry.inbox.clone());
-        match inbox {
+        self.copying(session, Copying::Buffer, Box::new(done));
+    }
+
+    /// `view`'s selection in `session`'s terminal copied to the clipboard,
+    /// as [`Terminals::copy`] copies the buffer: [`Copied::Nothing`] when
+    /// the view selects nothing.
+    pub fn copy_view(
+        &self,
+        session: SessionId,
+        view: ViewId,
+        done: impl FnOnce(Copied) + Send + 'static,
+    ) {
+        self.copying(session, Copying::Selection(view), Box::new(done));
+    }
+
+    fn copying(&self, session: SessionId, copying: Copying, done: Answer) {
+        match self.inbox(session) {
             Some(inbox) => {
-                let _ = inbox.send(Inbound::Copy(Box::new(done)));
+                let _ = inbox.send(Inbound::Copy(copying, done));
             }
             None => done(Copied::Nothing),
         }
+    }
+
+    /// The pointer over `view` of `session`'s terminal, in the order it
+    /// comes: what it does there is the view's. Whether the session has a
+    /// terminal to take it.
+    pub fn pointer(&self, session: SessionId, view: ViewId, pointer: Pointer) -> Took {
+        self.take(session, Inbound::Pointer { view, pointer })
+    }
+
+    /// `select` in `view` of `session`'s terminal.
+    pub fn select(&self, session: SessionId, view: ViewId, select: Select) -> Took {
+        self.take(session, Inbound::Select { view, select })
+    }
+
+    /// The link a click at `point` of `view` of `session`'s terminal
+    /// opens, to `done` on its feeder's thread, after everything given it
+    /// before — none at once for a session not open; dropped unheard if
+    /// the app closes or the terminal is released first.
+    pub fn link(
+        &self,
+        session: SessionId,
+        view: ViewId,
+        point: CssPoint,
+        done: impl FnOnce(Option<Link>) + Send + 'static,
+    ) {
+        match self.inbox(session) {
+            Some(inbox) => {
+                let _ = inbox.send(Inbound::Link {
+                    view,
+                    point,
+                    answer: Box::new(done),
+                });
+            }
+            None => done(None),
+        }
+    }
+
+    /// The display shows scrollbars in `style`: every terminal's views
+    /// draw theirs so, and so do those of each one opened after.
+    pub fn scroller(&self, style: ScrollerStyle) {
+        let mut table = lock(&self.table);
+        table.style = Some(style);
+        for entry in table.feeders.values() {
+            let _ = entry
+                .inbox
+                .send(Inbound::View(views::Event::Scroller(style)));
+        }
+    }
+
+    /// `message` into `session`'s inbox: whether the session has a
+    /// terminal to take it.
+    fn take(&self, session: SessionId, message: Inbound) -> Took {
+        match lock(&self.table).feeders.get(&session) {
+            Some(entry) => {
+                let _ = entry.inbox.send(message);
+                Took::Taken
+            }
+            None => Took::NoTerminal,
+        }
+    }
+
+    /// `session`'s inbox, if it has a terminal: taken out of the table, so
+    /// an answer for none is given with the table let go.
+    fn inbox(&self, session: SessionId) -> Option<Sender<Inbound>> {
+        lock(&self.table)
+            .feeders
+            .get(&session)
+            .map(|entry| entry.inbox.clone())
     }
 
     /// Every screen keeps `rows` rows of history from now on, and so does

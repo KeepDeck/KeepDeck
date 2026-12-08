@@ -37,6 +37,13 @@ pub const LINE_END: u32 = u32::MAX;
 /// What ends a word, as xterm's `wordSeparator` and a backtick.
 pub const SEPARATORS: &str = " ()[]{}',\"`";
 
+/// A selection the page asks of a view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Select {
+    /// The whole buffer ([`Selection::all`]).
+    All,
+}
+
 /// What the pointer takes as it moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
