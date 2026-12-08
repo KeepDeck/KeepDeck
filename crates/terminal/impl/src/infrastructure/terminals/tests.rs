@@ -641,9 +641,19 @@ fn a_terminal_opened_after_the_layout_that_lists_it_is_shown_with_no_other_layou
     ears.silent(A);
 }
 
+/// How long the display takes to place a layout: long enough for a feeder
+/// that could show by the new routes while it does to be heard first.
+const PLACING: Duration = Duration::from_millis(50);
+
 #[test]
 fn a_layout_is_placed_on_the_display_before_a_frame_its_routes_show() {
-    let (terminals, mut ears) = terminals();
+    // A layout's place is heard once it is over; a Frame shown by its
+    // routes before it is over would be heard while the display places.
+    let (terminals, mut ears) = terminals_with(|_, said| {
+        if matches!(said, Said::Placed(_)) {
+            thread::sleep(PLACING);
+        }
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let listed = [view(A, GRID)];
     terminals.layout(holes(&listed), &listed);
@@ -654,7 +664,7 @@ fn a_layout_is_placed_on_the_display_before_a_frame_its_routes_show() {
         "as the page sent it"
     );
     let (_, shown) = ears.frame(A);
-    assert!(placed.at <= shown, "placed before the Frame it routes");
+    assert!(placed.at < shown, "placed before the Frame it routes");
 }
 
 #[test]
