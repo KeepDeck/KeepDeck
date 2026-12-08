@@ -603,6 +603,21 @@ async fn the_pages_web_content_dying_ends_its_page_life() {
     assert_eq!(calls(&told), [Call::Connect]);
 }
 
+/// A webview Tauri took the ask for and never handed over is a code, not a
+/// silence: the display is not attached, and the log says why.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_webview_never_handed_over_is_no_webview() {
+    let sessions = SessionMachine::start();
+    let (core, _told, _) = recorded(&sessions);
+    let (_app, window) = mock_window(core);
+    let handed = super::macos::handed_over(&window, |_| ());
+    assert!(
+        matches!(handed, Err(super::macos::Unattached::NoWebview)),
+        "{handed:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_released_terminal_lets_its_view_go_shows_nothing_after_and_says_freed_last() {
     let sessions = SessionMachine::start();

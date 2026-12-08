@@ -14,7 +14,8 @@ use keepdeck_terminal::infrastructure::terminals::Terminals;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSView, NSWindow};
-use tauri::{AppHandle, Manager, Runtime, Webview};
+use tauri::webview::PlatformWebview;
+use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindow};
 
 use super::window::{WindowDisplay, WindowFacts};
 use super::{lock, TerminalCore};
@@ -23,15 +24,16 @@ use super::{lock, TerminalCore};
 const LOG: &str = "terminal-display";
 
 /// Why the window's display, or a part of it, was not attached — beside
-/// the display's own `AttachError`, and Tauri's error when it did not
-/// hand the webview over.
+/// the display's own `AttachError`.
 #[derive(Debug)]
-enum Unattached {
+pub(super) enum Unattached {
     /// Not asked on the main thread, where the window's views live.
     NotMain,
     /// The app has no window named `main`.
     NoWindow,
-    /// Tauri handed over no webview or no window.
+    /// Tauri handed over no webview or no window — or never handed the
+    /// webview over at all: it did not take the ask, or its runtime found
+    /// no webview for the window and dropped the ask unanswered.
     NoWebview,
     /// The display attached, and AppKit gave no monitor of the window's
     /// scroll events: the terminals' views do not scroll.
@@ -80,41 +82,80 @@ impl WindowDisplay for MacWindow {
             warn(Unattached::NoWindow);
             return None;
         };
-        let port: Arc<Mutex<Option<Arc<dyn TerminalDisplay>>>> = Arc::default();
-        let attached = Arc::clone(&port);
         let terminals = Arc::clone(terminals);
-        let handed = window.with_webview(move |webview| {
-            let Some(mtm) = MainThreadMarker::new() else {
-                return warn(Unattached::NotMain);
-            };
-            // SAFETY: wry hands over its live WKWebView and the window it is
-            // in, on the main thread; each is retained here, for the display.
-            let view = unsafe { Retained::retain(webview.inner().cast::<NSView>()) };
-            let ns_window = unsafe { Retained::retain(webview.ns_window().cast::<NSWindow>()) };
-            let (Some(view), Some(ns_window)) = (view, ns_window) else {
-                return warn(Unattached::NoWebview);
-            };
-            let display = Display::attach(mtm, &view, text, move |fact| route(fact, &told));
-            let display = match display {
-                Ok(display) => display,
-                Err(error) => return warn(error),
-            };
-            let scroll = ScrollSource::install(&ns_window, move |input| terminals.scroll(input));
-            if scroll.is_none() {
-                warn(Unattached::NoScrollSource);
+        match handed_over(&window, move |webview| {
+            below(webview, text, told, &terminals)
+        }) {
+            Ok(port) => port,
+            Err(code) => {
+                warn(code);
+                None
             }
-            *lock(&attached) = Some(display.port());
-            Box::leak(Box::new(Held {
-                _display: display,
-                _scroll: scroll,
-            }));
-        });
-        if let Err(error) = handed {
-            warn(error);
         }
-        let port = lock(&port).take();
-        port
     }
+}
+
+/// `with` run on `window`'s webview, which Tauri hands over inline on the
+/// main thread, and what it answered — or `NoWebview` when it never ran:
+/// Tauri did not take the ask (its error logged), or took it and never
+/// handed the webview over.
+pub(super) fn handed_over<R: Runtime, T: Send + 'static>(
+    window: &WebviewWindow<R>,
+    with: impl FnOnce(PlatformWebview) -> T + Send + 'static,
+) -> Result<T, Unattached> {
+    let answer: Arc<Mutex<Option<T>>> = Arc::default();
+    let answered = Arc::clone(&answer);
+    let asked = window.with_webview(move |webview| {
+        let answer = with(webview);
+        *lock(&answered) = Some(answer);
+    });
+    if let Err(error) = asked {
+        warn(error);
+        return Err(Unattached::NoWebview);
+    }
+    let answer = lock(&answer).take();
+    answer.ok_or(Unattached::NoWebview)
+}
+
+/// The display attached below `webview`, at `text`, telling `told` what it
+/// says of itself, with the window's scroll events going to `terminals`:
+/// its port, or none — the code why is logged.
+fn below(
+    webview: PlatformWebview,
+    text: TextSize,
+    told: WindowFacts,
+    terminals: &Arc<Terminals>,
+) -> Option<Arc<dyn TerminalDisplay>> {
+    let Some(mtm) = MainThreadMarker::new() else {
+        warn(Unattached::NotMain);
+        return None;
+    };
+    // SAFETY: wry hands over its live WKWebView and the window it is in, on
+    // the main thread; each is retained here, for the display.
+    let view = unsafe { Retained::retain(webview.inner().cast::<NSView>()) };
+    let ns_window = unsafe { Retained::retain(webview.ns_window().cast::<NSWindow>()) };
+    let (Some(view), Some(ns_window)) = (view, ns_window) else {
+        warn(Unattached::NoWebview);
+        return None;
+    };
+    let display = match Display::attach(mtm, &view, text, move |fact| route(fact, &told)) {
+        Ok(display) => display,
+        Err(error) => {
+            warn(error);
+            return None;
+        }
+    };
+    let terminals = Arc::clone(terminals);
+    let scroll = ScrollSource::install(&ns_window, move |input| terminals.scroll(input));
+    if scroll.is_none() {
+        warn(Unattached::NoScrollSource);
+    }
+    let port = display.port();
+    Box::leak(Box::new(Held {
+        _display: display,
+        _scroll: scroll,
+    }));
+    Some(port)
 }
 
 /// What the display says, logged, and what the page and the terminals read
