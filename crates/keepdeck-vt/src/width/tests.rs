@@ -1,7 +1,7 @@
 //! Each rule names the line of string-width 8.3.0's `index.js` (SW) it
 //! follows.
 
-use super::{eaw, ink_width, is_default_ignorable, joins, sets};
+use super::{clusters, eaw, ink_width, is_default_ignorable, joins, sets};
 
 fn width(cluster: &str) -> usize {
     ink_width(cluster)
@@ -176,4 +176,13 @@ fn unicode_versions_are_the_ones_checked() {
     assert_eq!(unicode_width::UNICODE_VERSION, (18, 0, 0));
     assert_eq!(unicode_segmentation::UNICODE_VERSION, (17, 0, 0));
     assert_eq!(sets::UNICODE, "16.0");
+}
+
+#[test]
+fn text_is_laid_as_its_clusters_each_as_wide_as_the_screen_gives_it() {
+    let laid: Vec<(&str, usize)> = clusters("a日e\u{301}👍🏽", 80).collect();
+    assert_eq!(laid, [("a", 1), ("日", 2), ("e\u{301}", 1), ("👍🏽", 2)]);
+    // No cluster takes more than the row, nor less than a column.
+    let narrow: Vec<(&str, usize)> = clusters("日\u{200B}", 1).collect();
+    assert_eq!(narrow, [("日", 1), ("\u{200B}", 1)]);
 }

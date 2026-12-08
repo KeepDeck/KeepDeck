@@ -34,3 +34,4 @@ pub use facts::{Clipboard, Fact, PromptMark};
 pub use lines::{pack, LineNo, LineText, PackJob, Packed, RowId, Toward};
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
 pub use view::{CursorShape, CursorState, RenderView, ShownRow};
+pub use width::clusters;

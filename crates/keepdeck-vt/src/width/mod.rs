@@ -9,7 +9,7 @@ mod sets;
 #[cfg(test)]
 mod tests;
 
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use unicode_width::UnicodeWidthChar;
 
 const ZWJ: char = '\u{200D}';
@@ -44,6 +44,15 @@ pub(crate) fn joins(
 /// stands alone.
 pub(crate) fn is_default_ignorable(c: char) -> bool {
     holds(sets::DEFAULT_IGNORABLE, c)
+}
+
+/// The grapheme clusters of `text`, in order, each with the columns the
+/// screen gives it on a row of `cols` ([`span`]): what lays out text the
+/// screen does not hold — an input method's composition — cell for cell as
+/// the screen would.
+pub fn clusters(text: &str, cols: usize) -> impl Iterator<Item = (&str, usize)> {
+    text.graphemes(true)
+        .map(move |cluster| (cluster, span(cluster, cols)))
 }
 
 /// The columns the grapheme cluster `cluster` takes on a row of `cols`: as
