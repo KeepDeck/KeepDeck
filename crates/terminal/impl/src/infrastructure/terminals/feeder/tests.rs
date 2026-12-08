@@ -6,12 +6,15 @@ use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{LineNo, RowId, Toward};
 
 use super::{Feeder, Inbound};
+use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::{ViewId, ViewTerminal};
+use crate::domain::metrics::CellMetrics;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
 use crate::infrastructure::packer::Packer;
@@ -158,4 +161,59 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
     feeder.handle(Inbound::Output(b"late".to_vec()));
     feeder.handle(Inbound::Event(terminal::Event::Release));
     assert!(said(&heard).is_empty(), "the view is the other's");
+}
+
+#[test]
+fn views_at_two_widths_keep_both_their_windows_from_packing() {
+    const NARROW: ViewId = ViewId(2);
+    let narrow = Grid { cols: 8, rows: 5 };
+    let (mut feeder, inbound, _) = feeder();
+    feeder.handle(Inbound::Output(lines(0..100)));
+    // The first view, at A's 20 columns, scrolled up to line 0.
+    feeder.handle(Inbound::View(views::Event::Metrics(views::Metrics {
+        cell: CellMetrics {
+            width: 8,
+            height: 10,
+        },
+        scale: 2.0,
+    })));
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 10_000.0,
+        at: Duration::ZERO,
+    }));
+    // A second view, 8 columns wide, drawn after it, at the bottom.
+    feeder.shown.lay(
+        &[
+            listed(A)[0],
+            ViewTerminal {
+                view: NARROW,
+                session: A,
+                cols: narrow.cols,
+                rows: narrow.rows,
+            },
+        ],
+        |_| (),
+    );
+    feeder.handle(Inbound::View(views::Event::Laid(vec![
+        (VIEW, GRID),
+        (NARROW, narrow),
+    ])));
+    // Blocks 0 and 1 close: the first view shows block 0, so the packer
+    // gets block 1 alone.
+    feeder.handle(Inbound::Output(lines(100..600)));
+    reply(&mut feeder, &inbound);
+    let screen = feeder.screen.as_mut().expect("the screen");
+    assert!(screen.take_pack_job().is_none(), "block 0 is shown");
+    // The person's input brings the first view down: block 0 is free.
+    feeder.handle(Inbound::Input(Input::Paste {
+        text: "x".into(),
+        submit: false,
+        by: Writer::Person,
+    }));
+    let screen = feeder.screen.as_mut().expect("the screen");
+    assert!(
+        screen.take_pack_job().is_some(),
+        "block 0, held back while shown"
+    );
 }

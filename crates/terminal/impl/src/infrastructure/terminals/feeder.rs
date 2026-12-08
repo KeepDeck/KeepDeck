@@ -22,8 +22,9 @@
 //! update open is its machine's fact, handed to the views as their own
 //! event as it changes, before the effects of the step that changed it. A
 //! view is drawn only when the views machine asks: where it stands is
-//! seated against the history in that step, its Frame built at its height
-//! and shown on the display while the view shows this terminal. A copy is
+//! seated against the history in that step, its Frame built at its size —
+//! the screen read at the view's width — and shown on the display while
+//! the view shows this terminal. A copy is
 //! asked of the terminal's machine in the inbox's order and waits, with
 //! any other, until the machine says to read the shown buffer to the
 //! clipboard. It decides nothing.
@@ -511,19 +512,27 @@ impl Feeder {
     }
 
     /// `draw`'s view seated against the history, the rows it shows kept
-    /// unpacked, its Frame built and shown, and the view told where it
-    /// stands — before anything else queued, so no later draw of the view
-    /// starts from where it stood before. A fallen screen draws nothing.
+    /// unpacked, its Frame built and shown — all on the screen as a view of
+    /// its width reads it — and the view told where it stands, before
+    /// anything else queued, so no later draw of the view starts from where
+    /// it stood before. A fallen screen draws nothing.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
         };
-        let seated = views::seat(&screen.view(), draw, screen.wipes());
+        let wipes = screen.wipes();
+        let cols = usize::from(draw.cols);
+        let seated = views::seat(&screen.view_at(cols), draw, wipes);
         let rows = usize::from(draw.rows);
-        let (top, count) = frame::window(&screen.view(), seated.viewport, rows);
-        let cols = screen.view().cols();
+        let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(cols, top, count);
-        let built = frame::build(screen.view(), seated.viewport, rows, &self.theme, &[]);
+        let built = frame::build(
+            screen.view_at(cols),
+            seated.viewport,
+            rows,
+            &self.theme,
+            &[],
+        );
         self.shown.show(self.session, draw.view, Arc::new(built));
         queue.push_front(Step::Views(views::Event::Seated {
             view: draw.view,

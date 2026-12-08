@@ -12,8 +12,9 @@
 //!   meanwhile is kept in its row, and the screen's change that shows the
 //!   update ([`Event::Changed`]) draws every shown view as it stands then.
 //! - **The size.** The terminal takes the size of the view listed first: a
-//!   hidden view never sizes it. Every view is drawn at its own height, at
-//!   the terminal's width.
+//!   hidden view never sizes it, and it keeps one screen, of that size.
+//!   Every view is drawn at its own size: the history laid out at its
+//!   width, the screen cut to it.
 //! - **The place.** A view follows the newest output, or is pinned to a row
 //!   of the history and a part of a row below that row's top
 //!   ([`Position`]). Output never moves a pinned view; the person's own
@@ -88,9 +89,9 @@ impl Metrics {
 pub enum Position {
     /// At the bottom: the newest rows, whatever comes.
     Follow,
-    /// Row `top` at the view's top edge, `into` points of it above the edge
-    /// (`0 ≤ into <` a row's height), as the history stood after
-    /// `wipes` wipes of it.
+    /// Row `top` — a row at the view's width — at the view's top edge,
+    /// `into` points of it above the edge (`0 ≤ into <` a row's height), as
+    /// the history stood after `wipes` wipes of it.
     Pinned { top: RowId, into: f64, wipes: u64 },
 }
 
@@ -211,13 +212,14 @@ pub enum Effect {
 }
 
 /// What drawing a view needs: where it stood, the points it has moved
-/// since (down), its height in rows, the display's cell and scale, and its
-/// glide.
+/// since (down), its size in cells — its width the one its rows are laid
+/// out at — the display's cell and scale, and its glide.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draw {
     pub view: ViewId,
     pub position: Position,
     pub by: f64,
+    pub cols: u16,
     pub rows: u16,
     pub metrics: Option<Metrics>,
     pub glide: Option<Segment>,
@@ -257,6 +259,7 @@ impl Views {
             view,
             position: row.position,
             by: row.owed,
+            cols: row.grid.cols,
             rows: row.grid.rows,
             metrics: self.metrics,
             glide: row.glide.map(|glide| glide.segment),
@@ -552,8 +555,9 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
         })
 }
 
-/// Where `draw`'s view stands once what it owes is seated on `screen`, its
-/// history wiped `wipes` times by now, and the viewport it shows through.
+/// Where `draw`'s view stands once what it owes is seated on `screen` — the
+/// terminal's screen as a view of `draw`'s width reads it — its history
+/// wiped `wipes` times by now, and the viewport it shows through.
 ///
 /// A following view starts from the top of the newest rows its height
 /// shows. A pinned view whose row is no longer held lost it to a wipe — and
@@ -561,7 +565,8 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
 /// at its top. Then it moves by what it owes, row by row, no higher than
 /// the first row held; at or past the top of the newest rows — or less
 /// than [`SCROLL_BOTTOM_EPSILON`] short of it — it follows them. A resize keeps its row: a row of a line that has fewer rows now is
-/// that line's last. Only a pinned view glides.
+/// that line's last — as a change of the view's own width does. Only a
+/// pinned view glides.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let held = screen.held();
     let rows = usize::from(draw.rows).max(1);

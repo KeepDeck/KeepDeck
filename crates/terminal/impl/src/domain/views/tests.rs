@@ -145,6 +145,7 @@ fn a_new_view_follows_the_newest_output() {
             view: V,
             position: Position::Follow,
             by: 0.0,
+            cols: 80,
             rows: 24,
             metrics: None,
             glide: None,
@@ -210,6 +211,33 @@ fn a_view_newly_shown_or_of_a_new_size_is_drawn_and_no_other() {
     let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
     assert_eq!(drawn(&effects), [W], "a new size");
     assert!(on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)])).is_empty());
+}
+
+#[test]
+fn each_view_is_drawn_at_its_own_width() {
+    let first = Grid { cols: 20, rows: 5 };
+    let mut views = Views::new(first);
+    let effects = on(
+        &mut views,
+        Event::Laid(vec![(V, first), (W, Grid { cols: 8, rows: 3 })]),
+    );
+    assert_eq!(drawn(&effects), [V, W], "the terminal is V's size already");
+    assert_eq!(
+        (draw_of(&effects, V).cols, draw_of(&effects, W).cols),
+        (20, 8)
+    );
+    let effects = on(
+        &mut views,
+        Event::Laid(vec![(V, first), (W, Grid { cols: 12, rows: 3 })]),
+    );
+    assert_eq!(drawn(&effects), [W], "only the view of a new width");
+    assert_eq!(draw_of(&effects, W).cols, 12);
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Size(_))),
+        "the second listed sizes nothing"
+    );
 }
 
 #[test]
@@ -721,12 +749,14 @@ fn twenty(limit: usize) -> VtEmulator {
     em
 }
 
-/// A draw of a 2-row view at `position` owing `by` points.
+/// A draw of a view as large as the screen, 4 × 2, at `position` owing
+/// `by` points.
 fn draw(position: Position, by: f64) -> Draw {
     Draw {
         view: V,
         position,
         by,
+        cols: 4,
         rows: 2,
         metrics: Some(METRICS),
         glide: None,
@@ -1037,4 +1067,114 @@ fn a_pinned_view_shows_its_row_and_its_glide_in_physical_px() {
         Viewport::Bottom,
         "only a pinned view glides"
     );
+}
+
+// ---- seat, at a view's own width ----
+
+/// Lines `lines`, each its number in four digits: one row at the screen's
+/// 4 columns, two at 2.
+fn print4(em: &mut VtEmulator, lines: std::ops::Range<u64>) {
+    for line in lines {
+        feed(em, format!("{line:04}\n").as_bytes());
+    }
+}
+
+/// Where `draw`'s view stands, seated on the screen as a view 2 columns
+/// wide reads it.
+fn seat_at_2(em: &mut VtEmulator, draw: &Draw) -> Position {
+    let wipes = em.wipes();
+    let draw = Draw { cols: 2, ..*draw };
+    seat(&em.view_at(2), &draw, wipes).position
+}
+
+/// Pinned on row `sub` of line `line`, `into` points down it.
+fn pinned_on(line: u64, sub: u32, into: f64) -> Position {
+    Position::Pinned {
+        top: RowId {
+            line: LineNo(line),
+            sub,
+        },
+        into,
+        wipes: 0,
+    }
+}
+
+#[test]
+fn a_pinned_view_keeps_its_line_at_its_own_width() {
+    // The history keeps 300 rows as they arrived: its first block closed,
+    // line 280 in the next.
+    let mut em = emulator(300);
+    print4(&mut em, 0..300);
+    em.close_frame();
+    // A row down from line 280's top: its second row, at 2 columns.
+    let at = seat_at_2(&mut em, &draw(pinned(280, 1.0), ROW_PT));
+    assert_eq!(at, pinned_on(280, 1, 1.0));
+    // More output evicts the oldest lines and grows the newest block.
+    let first = em.view().first();
+    print4(&mut em, 300..350);
+    em.close_frame();
+    assert!(em.view().first() > first, "evicted");
+    assert_eq!(seat_at_2(&mut em, &draw(at, 0.0)), at, "on its row");
+    // Where it stands, among the rows the view walks from the top.
+    let view = em.view_at(2);
+    let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
+    assert_eq!(ids.len(), view.held());
+    let Position::Pinned { top, .. } = at else {
+        unreachable!()
+    };
+    assert_eq!(ids[view.index_of(top)], top);
+}
+
+#[test]
+fn at_another_width_eviction_keeps_the_line_then_the_oldest_and_ed3_that_drops_it_follows() {
+    let mut em = emulator(30);
+    print4(&mut em, 0..20);
+    em.close_frame();
+    let at = seat_at_2(&mut em, &draw(pinned_on(12, 1, 3.0), 0.0));
+    assert_eq!(at, pinned_on(12, 1, 3.0));
+    // Printed until the history evicts its first lines, but not 12.
+    let mut next = 20;
+    while em.view().first() == LineNo(0) {
+        print4(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    assert!(em.view().first() <= LineNo(12), "{:?}", em.view().first());
+    let kept = seat_at_2(&mut em, &draw(at, 0.0));
+    assert_eq!(kept, at, "its line is still held");
+    // Printed until 12 goes too.
+    while em.view().first() <= LineNo(12) {
+        print4(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    let oldest = seat_at_2(&mut em, &draw(kept, 0.0));
+    assert_eq!(
+        oldest,
+        pinned_on(em.view().first().0, 0, 0.0),
+        "the oldest line held, at its top"
+    );
+
+    // Lines of 6 cells: three rows each at 2 columns.
+    let mut em = emulator(100);
+    let output: Vec<u8> = (0..20)
+        .flat_map(|n| format!("line{n:02}\n").into_bytes())
+        .collect();
+    feed(&mut em, &output);
+    em.close_frame();
+    let at = seat_at_2(&mut em, &draw(pinned_on(6, 2, 1.0), 0.0));
+    assert_eq!(at, pinned_on(6, 2, 1.0));
+    // A program that redraws its whole output: the reprint keeps the line.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3J");
+    feed(&mut em, &output);
+    em.close_frame();
+    let kept = seat_at_2(&mut em, &draw(at, 0.0));
+    let Position::Pinned { top, into, wipes } = kept else {
+        panic!("still pinned: {kept:?}")
+    };
+    assert_eq!((top.line, top.sub, into, wipes), (LineNo(6), 2, 1.0, 1));
+    // Wiped and not printed again: back to the bottom.
+    feed(&mut em, b"\x1b[2J\x1b[H\x1b[3Jother\n");
+    em.close_frame();
+    assert_eq!(seat_at_2(&mut em, &draw(kept, 0.0)), Position::Follow);
 }

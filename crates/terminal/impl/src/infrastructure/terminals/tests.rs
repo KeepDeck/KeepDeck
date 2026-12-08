@@ -360,23 +360,39 @@ fn touch(delta: f64, phase: Phase, ms: u64) -> ScrollInput {
     }
 }
 
-/// A gesture over A's view begun at `from` ms that moves `points` toward
+/// A gesture over `view` begun at `from` ms that moves `points` toward
 /// older output with `mods` held, `after` ms after it began: held until the
 /// page claims it for that view, then scrolled.
-fn up(terminals: &Terminals, ears: &mut Ears, points: f64, mods: Mods, from: u64, after: u64) {
+fn up(
+    terminals: &Terminals,
+    ears: &mut Ears,
+    view: ViewId,
+    points: f64,
+    mods: Mods,
+    from: u64,
+    after: u64,
+) {
     terminals.scroll(touch(0.0, Phase::Began, from));
     terminals.scroll(ScrollInput {
         mods,
         ..touch(points, Phase::Changed, from + after)
     });
-    ears.silent(A);
-    terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
+    ears.silent(SessionId(view.0));
+    terminals.claim(view, CssPoint { x: 1.0, y: 1.0 });
 }
 
 /// A gesture over A's view that moves 10 points — two rows — toward older
 /// output, `after` ms after it began at 1 s.
 fn two_rows_up(terminals: &Terminals, ears: &mut Ears, after: u64) {
-    up(terminals, ears, 10.0, Mods::default(), 1000, after);
+    up(
+        terminals,
+        ears,
+        ViewId(A.0),
+        10.0,
+        Mods::default(),
+        1000,
+        after,
+    );
 }
 
 fn wrote(bytes: &[u8]) -> Said {
@@ -484,6 +500,73 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
     );
     ears.silent(A);
     ears.silent(B);
+}
+
+#[test]
+fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // A line of 30 cells, six lines, and 12 cells the cursor ends: the long
+    // line and two lines leave A's five rows.
+    let mut output = bytes(&"x".repeat(30));
+    output.extend(b"\r\n");
+    output.extend(lines(0..6));
+    output.extend(bytes("0123456789AB"));
+    terminals.output(A, output);
+    // View 1 sizes A as it is; view 2 shows A 8 columns wide, 12 rows tall.
+    let second = ViewTerminal {
+        view: ViewId(B.0),
+        ..view(A, Grid { cols: 8, rows: 12 })
+    };
+    terminals.layout(&[view(A, GRID), second]);
+    let (first, _) = ears.frame(A);
+    assert!(first.rows.iter().all(|row| row.cells.len() == 20));
+    let (narrow, _) = ears.frame(B);
+    assert!(narrow.rows.iter().all(|row| row.cells.len() == 8));
+    assert_eq!(
+        text(&narrow),
+        "xxxxxxxx\nxxxxxxxx\nxxxxxxxx\nxxxxxx\nline 0\nline 1\n\
+         line 2\nline 3\nline 4\nline 5\n01234567",
+        "the history laid out at 8, the screen cut"
+    );
+    assert_eq!(narrow.cursor, None, "the cursor past the cut");
+    // The program hears no size: A's is the first view's.
+    ears.silent(A);
+    ears.silent(B);
+}
+
+#[test]
+fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
+    let (terminals, mut ears) = terminals();
+    terminals.metrics(CELL, SCALE);
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, lines(0..30));
+    // View 2 shows A 4 columns wide: a line of 7 cells takes two rows.
+    let second = ViewTerminal {
+        view: ViewId(B.0),
+        ..view(A, Grid { cols: 4, rows: 5 })
+    };
+    terminals.layout(&[view(A, GRID), second]);
+    let _ = ears.frame(A);
+    let _ = ears.frame(B);
+    // Two rows up, at 33 points a second: no glide.
+    up(
+        &terminals,
+        &mut ears,
+        ViewId(B.0),
+        10.0,
+        Mods::default(),
+        1000,
+        300,
+    );
+    let (scrolled, _) = ears.frame(B);
+    assert!(scrolled.rows.iter().all(|row| row.cells.len() == 4));
+    let top = scrolled.rows[0].id;
+    terminals.output(A, lines(30..33));
+    let _ = ears.frame(A);
+    let (after, _) = ears.frame(B);
+    // The lines that left the screen are laid out at 4 now, below it.
+    assert_eq!(after.rows[0].id, top, "the same row at its top");
 }
 
 #[test]
@@ -629,7 +712,7 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
     laid_out(&terminals, &mut ears, &[A]);
     // Two rows' worth of points: ten rows with Option, 45 points a second
     // — too slow to glide.
-    up(&terminals, &mut ears, 10.0, option, 1000, 1100);
+    up(&terminals, &mut ears, ViewId(A.0), 10.0, option, 1000, 1100);
     assert_eq!(
         text(&ears.frame(A).0).lines().next(),
         Some("line 16"),
@@ -639,7 +722,7 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
     ears.silent(A);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
-    up(&terminals, &mut ears, 10.0, option, 3000, 1100);
+    up(&terminals, &mut ears, ViewId(A.0), 10.0, option, 3000, 1100);
     assert_eq!(
         ears.expect(A).said,
         wrote(&b"\x1b[A".repeat(10)),
@@ -665,14 +748,22 @@ fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
         shift: true,
         ..Mods::default()
     };
-    up(&terminals, &mut ears, 10.0, shift, 2000, 100);
+    up(&terminals, &mut ears, ViewId(A.0), 10.0, shift, 2000, 100);
     terminals.scroll(touch(0.0, Phase::Ended, 2110));
     ears.silent(A);
     // The program asks for the wheel; its output moves no pinned view.
     terminals.output(A, bytes("\x1b[?1000h\x1b[?1006h"));
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     // The same flick goes to the program alone.
-    up(&terminals, &mut ears, 10.0, Mods::default(), 3000, 100);
+    up(
+        &terminals,
+        &mut ears,
+        ViewId(A.0),
+        10.0,
+        Mods::default(),
+        3000,
+        100,
+    );
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<64;1;1M"));
     terminals.scroll(touch(0.0, Phase::Ended, 3110));
     ears.silent(A);
