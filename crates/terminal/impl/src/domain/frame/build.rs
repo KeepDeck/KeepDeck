@@ -190,12 +190,15 @@ fn cursor(screen: &RenderView<'_>, shown: &Shown) -> Option<FrameCursor> {
     if !state.visible || at < shown.start || at >= shown.end {
         return None;
     }
-    let row = screen.row(at);
-    let cells = row.cells();
     let col = state.col.min(screen.cols().saturating_sub(1));
-    // Past a narrower view's cut.
-    let cell = cells.get(col)?;
-    let columns = if cell.flags().wide_char() && col + 1 < cells.len() {
+    // Past a narrower view's cut: every row of the view is `width` cells.
+    let width = screen.width();
+    if col >= width {
+        return None;
+    }
+    let row = screen.row(at);
+    let cell = &row.cells()[col];
+    let columns = if cell.flags().wide_char() && col + 1 < width {
         2
     } else {
         1
