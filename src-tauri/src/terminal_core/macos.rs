@@ -14,7 +14,7 @@ use keepdeck_terminal::infrastructure::terminals::Terminals;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSView, NSWindow};
-use tauri::{AppHandle, Manager, Webview};
+use tauri::{AppHandle, Manager, Runtime, Webview};
 
 use super::window::{WindowDisplay, WindowFacts};
 use super::{lock, TerminalCore};
@@ -94,16 +94,7 @@ impl WindowDisplay for MacWindow {
             let (Some(view), Some(ns_window)) = (view, ns_window) else {
                 return warn(Unattached::NoWebview);
             };
-            let display = Display::attach(mtm, &view, text, move |fact| {
-                log::info!(target: LOG, "{fact:?}");
-                match fact {
-                    Fact::Transparency(transparency) => {
-                        told.transparency(transparency == Transparency::On);
-                    }
-                    Fact::Display(fact) => told.display(fact),
-                    Fact::Gpu(_) | Fact::RenderStopped => {}
-                }
-            });
+            let display = Display::attach(mtm, &view, text, move |fact| route(fact, &told));
             let display = match display {
                 Ok(display) => display,
                 Err(error) => return warn(error),
@@ -126,10 +117,24 @@ impl WindowDisplay for MacWindow {
     }
 }
 
+/// What the display says, logged, and what the page and the terminals read
+/// of it told to `told`: the page shows the display through only when it
+/// is on — off for any reason, the page stays opaque, as a page over an
+/// opaque webview must — and the display's own facts as they come. What the
+/// GPU and the render loop say is the log's alone.
+pub(super) fn route(fact: Fact, told: &WindowFacts) {
+    log::info!(target: LOG, "{fact:?}");
+    match fact {
+        Fact::Transparency(transparency) => told.transparency(transparency == Transparency::On),
+        Fact::Display(fact) => told.display(fact),
+        Fact::Gpu(_) | Fact::RenderStopped => {}
+    }
+}
+
 /// The page's web content process died: its views go as a new page life's
 /// would — no marker is left to hide them in a commit — and the page is
 /// loaded again, as Tauri does when nobody handles it.
-pub fn web_content_gone(webview: &Webview) {
+pub fn web_content_gone<R: Runtime>(webview: &Webview<R>) {
     if let Some(core) = webview.try_state::<TerminalCore>() {
         core.page_gone();
     }

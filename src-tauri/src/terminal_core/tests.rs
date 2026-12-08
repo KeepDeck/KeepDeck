@@ -530,6 +530,79 @@ async fn the_displays_cell_and_scale_reach_the_views_of_the_terminals() {
     sessions.stop_and_wait(id).await;
 }
 
+/// What the window's display says on macOS reaches the page as the page
+/// reads it: transparency off — for any reason — is off, and the page stays
+/// opaque; on is on; the display's own facts as they come; what the GPU and
+/// the render loop say, not at all.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_displays_word_reaches_the_page_as_it_reads_it() {
+    use keepdeck_terminal::infrastructure::macos::display::{Fact, GpuFact, Opaque, Transparency};
+    let sessions = SessionMachine::start();
+    let (core, _told, facts_of) = recorded(&sessions);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let display = facts_of.try_recv().expect("attached");
+    let _attached: Vec<TerminalFact> = heard.try_iter().collect();
+    for fact in [
+        Fact::Transparency(Transparency::Off(Opaque::StillOpaque)),
+        Fact::Transparency(Transparency::Off(Opaque::NoKey)),
+        Fact::Transparency(Transparency::On),
+        Fact::Display(DisplayFact::Scale(1.0)),
+        Fact::Gpu(GpuFact::Rebuilt),
+        Fact::RenderStopped,
+    ] {
+        super::macos::route(fact, &display);
+    }
+    assert_eq!(
+        heard.try_iter().collect::<Vec<_>>(),
+        [
+            TerminalFact::Transparency { on: false },
+            TerminalFact::Transparency { on: false },
+            TerminalFact::Transparency { on: true },
+            TerminalFact::Scale { scale: 1.0 },
+        ]
+    );
+}
+
+/// The window's main webview on Tauri's test runtime, whose app manages
+/// `core` — a runtime that, as Tauri's own does when it finds no webview
+/// for a window, drops an ask for the webview and answers it was taken.
+#[cfg(target_os = "macos")]
+fn mock_window(
+    core: TerminalCore,
+) -> (
+    tauri::App<tauri::test::MockRuntime>,
+    tauri::WebviewWindow<tauri::test::MockRuntime>,
+) {
+    use tauri::Manager;
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("the app builds on the test runtime");
+    app.manage(core);
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+        .build()
+        .expect("its main window");
+    (app, window)
+}
+
+/// The page's web content process dying on macOS is the end of its page
+/// life: the views it showed go, as at a new page's claim.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pages_web_content_dying_ends_its_page_life() {
+    let sessions = SessionMachine::start();
+    let (core, told, _) = recorded(&sessions);
+    let (facts, _heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let _attached = calls(&told);
+    let (_app, window) = mock_window(core);
+    super::macos::web_content_gone(window.as_ref());
+    assert_eq!(calls(&told), [Call::Connect]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_released_terminal_lets_its_view_go_shows_nothing_after_and_says_freed_last() {
     let sessions = SessionMachine::start();
