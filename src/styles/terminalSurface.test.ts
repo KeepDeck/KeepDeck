@@ -83,8 +83,9 @@ const PAGE_STYLE = present(
 )[1];
 
 /** The path from the root to a hole as App.tsx, DeckStage.tsx and AgentPane.tsx
- *  nest it, with what sits beside it: the strip and the bar, a pane on xterm, a
- *  stopped pane's card, the dock. */
+ *  nest it, with what sits beside it: the exit strip under the hole, the
+ *  workspace strip and the bar, a pane on xterm, a stopped pane's card, the
+ *  dock. */
 const DECK = `
   <div id="root">
     <div class="deck">
@@ -100,6 +101,7 @@ const DECK = `
                     <header class="pane__bar"></header>
                     <div class="pane__body">
                       <div class="terminal-hole"><textarea class="terminal-hole__input"></textarea></div>
+                      <div class="pane__exit" role="status"></div>
                     </div>
                   </section>
                   <section class="pane">
@@ -193,7 +195,9 @@ describe("the page over the terminals", () => {
     expect(Number(at("#stopped .pane__bar").opacity || 1)).toBe(1);
     expect(at("#stopped .pane__identity").opacity).toBe("0.55");
     expect(at("#stopped .pane__actions").opacity).toBe("0.55");
-    // Bodies that are not holes, and the chrome around the stage.
+    // Bodies that are not holes, the exit strip under a hole, and the chrome
+    // around the stage.
+    expect(at(".pane__exit").backgroundColor).toBe(tile);
     expect(at(".terminal-pane").backgroundColor).toBe(tile);
     expect(at(".pane__card").backgroundColor).toBe(tile);
     expect(at(".deck__bar").backgroundColor).toBe(token("--kd-canvas"));

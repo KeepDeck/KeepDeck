@@ -250,34 +250,44 @@
   color: var(--kd-text-2);
 }
 
+/* A column: what fills the body — the terminal, or a card instead of it —
+   and under it, in the same flow, the exit strip once the program has ended. */
 .pane__body {
   flex: 1;
   display: flex;
+  flex-direction: column;
   min-height: 0;
   min-width: 0;
-  /* Positioning context for the [U4] agent-exited placeholder overlay. */
+  /* Positioning context for what pins to the body's top edge: the
+     provisioning card's slide bar (LaunchSpinner). */
   position: relative;
 }
 
-/* Shown over the dead terminal when the agent process exits ([U4]). */
+/* The exit strip ([U4], PaneExitStrip): once the agent's program has ended, a
+   row at the foot of the body, in its flow. The terminal ends above it — it
+   covers none of the last output, which stays in view and scrollable, where
+   the card that used to dim the whole pane hid it. What ended it on the left,
+   the ways back beside it; they wrap under it where the pane is too narrow
+   for one row. */
 .pane__exit {
-  position: absolute;
-  inset: 0;
-  /* Above every layer xterm stacks over the dead terminal: the canvas
-     renderer's transparent full-size layers carry inline z-index 0–3, and
-     xterm.css goes up to 10 (accessibility) — none of the ancestors up to
-     .pane__body form a stacking context, so without this the cursor canvas
-     invisibly hit-tests ABOVE the card and swallows the action buttons'
-     clicks into the dead PTY. */
-  z-index: 11;
+  flex: none;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background-color: var(--kd-scrim-strong);
-  /* Purely informational — never trap clicks; closing is in the pane header. */
-  pointer-events: none;
+  gap: 6px 12px;
+  padding: 6px 10px 6px 12px;
+  border-top: 1px solid var(--kd-seam);
+  background-color: var(--kd-tile);
+}
+
+/* What ended it, on one line: the title, then the detail, each cut with an
+   ellipsis when the row runs short of room. */
+.pane__exit-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .pane__exit-title {
@@ -293,33 +303,25 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The exit veil's detail line only. It used to hold nothing but
+/* The exit strip's detail, beside the title. It used to hold nothing but
    "exit code 137"; a failed spawn puts the backend's message there — a Rust
    error carrying a full worktree path — which a quarter-screen tile cannot
-   take. Deliberately NOT on `.pane__exit-sub`: that class dresses eight other
+   take, so it is one line (.kd-one-line) that takes what the row leaves.
+   Deliberately NOT on `.pane__exit-sub`: that class dresses eight other
    lines, and two of them (`.pane__wake-error`, the plan-failed sentence) are
-   prose meant to WRAP inside their card, on an opaque surface with no
-   terminal underneath to recover a clipped tail from. */
+   prose meant to WRAP inside their card. */
 .pane__exit-detail {
-  max-width: 80%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 1 1 auto;
 }
 
-/* The exit veil stays click-through so terminal scrollback can still be
-   selected. Only this compact action island participates in pointer input. */
 .pane__exit-actions {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  margin-top: 10px;
-  pointer-events: auto;
+  gap: 6px;
 }
 
 .pane__exit-action {
-  pointer-events: auto;
   border-radius: var(--kd-radius-control);
   font: inherit;
   font-size: var(--kd-font-small);
@@ -375,8 +377,12 @@
      `.pane__card-path`'s `max-width: 80%` cannot stand in for this: the
      percentage resolves against the card whose width is being computed, so
      intrinsic sizing treats it as none. Zero is what makes that 80% finally
-     mean 80% of the PANE, and the ids ellipsize where they always claimed to. */
+     mean 80% of the PANE, and the ids ellipsize where they always claimed to.
+     Zero down the body's column too: a card taller than a short pane keeps
+     the pane's height and centres in it, rather than growing to its content
+     and pushing past the pane's foot. */
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;

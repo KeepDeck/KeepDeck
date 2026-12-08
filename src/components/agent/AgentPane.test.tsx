@@ -868,6 +868,23 @@ describe("AgentPane — manual restart after exit", () => {
       document.querySelectorAll<HTMLButtonElement>(".pane__exit-action"),
     );
 
+  it("says the exit in a strip at the foot of the body, under the terminal it leaves in view", () => {
+    // Not a card over the dead terminal: the strip follows the terminal in the
+    // body's flow, so the terminal ends above it and its last output stays
+    // readable and scrollable (the column itself is pane.css's, pinned in
+    // pane.test.ts).
+    vi.mocked(TerminalPane).mockImplementation(() => createElement("div", { className: "terminal-pane" }));
+    try {
+      mount({ onRestart: vi.fn() });
+      reportExit(3);
+      const body = present(document.querySelector(".pane__body"), "the pane's body");
+      expect(Array.from(body.children, (child) => child.className)).toEqual(["terminal-pane", "pane__exit"]);
+    } finally {
+      // Back to the stand-in's own nothing for the cases after this one.
+      vi.mocked(TerminalPane).mockReset();
+    }
+  });
+
   it("offers a way back from a spawn that FAILED, not just one that exited", () => {
     // A failed spawn leaves no process either, and the run sweep will not
     // re-acquire while the registry holds any state for the pane — so a card

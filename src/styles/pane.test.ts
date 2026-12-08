@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentPaneHeader } from "../components/agent/AgentPaneHeader";
+import { PaneExitStrip } from "../components/agent/PaneExitStrip";
 import { MinimizedItem } from "../components/deck/MinimizedItem";
 import { AppRuntimeProvider } from "../app/runtimeContext";
 import { createAgentStatusTracker } from "../app/agentStatusTracker";
@@ -155,6 +156,49 @@ describe("pane layout", () => {
     expect(line.overflow).toBe("hidden");
     expect(line.textOverflow).toBe("ellipsis");
     expect(line.whiteSpace).toBe("nowrap");
+  });
+
+  it("lets a status card keep to the pane's height down the body's column", () => {
+    // The body is a column (the exit strip follows what fills it), so a
+    // card's automatic floor is now its content's HEIGHT: a card taller than
+    // a short pane would grow past the pane's foot instead of centring in it.
+    mountBody();
+
+    expect(Number.parseFloat(styleOf(".pane__card").minHeight)).toBe(0);
+  });
+
+  it("puts the exit strip under what fills the body, in its flow", () => {
+    // Under the terminal, not over it: the terminal ends above the strip, so
+    // its last output stays in view and scrollable.
+    act(() =>
+      root.render(
+        createElement(
+          "div",
+          { className: "pane__body" },
+          createElement("div", { className: "terminal-pane" }),
+          createElement(PaneExitStrip, {
+            view: {
+              title: "Agent exited",
+              detail: "exit code 1",
+              actions: [{ act: { kind: "restart", mode: "fresh" }, label: "Restart agent", tone: "primary", disabled: false }],
+              alerts: [],
+            },
+            onAct: () => {},
+          }),
+        ),
+      ),
+    );
+
+    expect(styleOf(".pane__body").flexDirection).toBe("column");
+    expect(styleOf(".terminal-pane").flexGrow).toBe("1");
+    const strip = styleOf(".pane__exit");
+    // Unset reads "" here: the strip is not lifted out of the body's flow.
+    expect(["", "static"]).toContain(strip.position);
+    expect(strip.flexShrink).toBe("0");
+    expect(strip.flexGrow).toBe("0");
+    // What ended it gives way, on one line, before the strip outgrows the pane.
+    const detail = styleOf(".pane__exit-detail");
+    expect([detail.minWidth, detail.whiteSpace, detail.textOverflow]).toEqual(["0", "nowrap", "ellipsis"]);
   });
 
   it("stops a pane painting past its own edge, without making it scrollable", () => {
