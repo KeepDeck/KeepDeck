@@ -526,7 +526,7 @@ fn show_keeps_the_history_block_it_shows_from_packing() {
     let mut em = screen(8, 3, 10_000, &joined(&lines));
     let row = |em: &VtEmulator, index: usize| em.view().rows(index..index + 1).next().unwrap().id;
     // The view shows the first block's last three rows.
-    em.show(8, row(&em, 253), 3);
+    em.show(1, 8, row(&em, 253), 3);
     let mut jobs = Vec::new();
     while let Some(job) = em.take_pack_job() {
         jobs.push(job);
@@ -540,7 +540,7 @@ fn show_keeps_the_history_block_it_shows_from_packing() {
     em.set_history_limit(3 * 256 + 20 - 3 - 256);
     assert_eq!(em.view().first(), LineNo(256));
     let bottom = row(&em, em.view().visible_start());
-    em.show(8, bottom, 3);
+    em.show(1, 8, bottom, 3);
     assert!(em.take_pack_job().is_none());
 }
 
@@ -642,8 +642,8 @@ fn a_frame_s_close_forgets_the_windows() {
     let mut em = screen(8, 3, 10_000, &joined(&lines));
     // A view at the screen's width shows the first block, one at 3 columns
     // the second.
-    em.show(8, row_id(5, 0), 3);
-    em.show(3, row_id(300, 0), 3);
+    em.show(1, 8, row_id(5, 0), 3);
+    em.show(2, 3, row_id(300, 0), 3);
     assert!(em.take_pack_job().is_none(), "each block a window shows");
     em.close_frame();
     let jobs: Vec<_> = std::iter::from_fn(|| em.take_pack_job()).collect();

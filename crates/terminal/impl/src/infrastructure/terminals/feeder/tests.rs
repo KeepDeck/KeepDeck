@@ -102,7 +102,12 @@ fn every_closed_block_goes_to_the_packer_and_every_reply_to_the_history() {
         line: screen.view().first(),
         sub: 0,
     };
-    screen.show(usize::from(GRID.cols), oldest, usize::from(GRID.rows));
+    screen.show(
+        VIEW.0,
+        usize::from(GRID.cols),
+        oldest,
+        usize::from(GRID.rows),
+    );
     reply(&mut feeder, &inbound);
     reply(&mut feeder, &inbound);
     // Back at the bottom with the next piece: the history offers again the
@@ -164,9 +169,19 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
 }
 
 #[test]
-fn views_at_two_widths_keep_both_their_windows_from_packing() {
-    const NARROW: ViewId = ViewId(2);
-    let narrow = Grid { cols: 8, rows: 5 };
+fn two_views_keep_both_their_windows_from_packing_at_two_widths_or_one() {
+    // A second view 8 columns wide, then one as wide as the first.
+    for cols in [8, GRID.cols] {
+        a_second_view_keeps_the_first_s_window_from_packing(cols);
+    }
+}
+
+/// The first view pinned on the history's first block, a second `cols`
+/// wide drawn after it at the bottom: the first's block is not packed
+/// until the first leaves it.
+fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
+    const SECOND: ViewId = ViewId(2);
+    let second = Grid { cols, rows: 5 };
     let (mut feeder, inbound, _) = feeder();
     feeder.handle(Inbound::Output(lines(0..100)));
     // The first view, at A's 20 columns, scrolled up to line 0.
@@ -182,22 +197,22 @@ fn views_at_two_widths_keep_both_their_windows_from_packing() {
         by: 10_000.0,
         at: Duration::ZERO,
     }));
-    // A second view, 8 columns wide, drawn after it, at the bottom.
+    // The second view, drawn after it, at the bottom.
     feeder.shown.lay(
         &[
             listed(A)[0],
             ViewTerminal {
-                view: NARROW,
+                view: SECOND,
                 session: A,
-                cols: narrow.cols,
-                rows: narrow.rows,
+                cols: second.cols,
+                rows: second.rows,
             },
         ],
         |_| (),
     );
     feeder.handle(Inbound::View(views::Event::Laid(vec![
         (VIEW, GRID),
-        (NARROW, narrow),
+        (SECOND, second),
     ])));
     // Blocks 0 and 1 close: the first view shows block 0, so the packer
     // gets block 1 alone.

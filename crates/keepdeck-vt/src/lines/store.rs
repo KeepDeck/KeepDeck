@@ -4,7 +4,7 @@
 //! them at. Their rows at the store's width are kept by line; at one other
 //! width by block, counted when read and kept while the block holds the
 //! same lines. Its closed blocks outside the views' windows — one window a
-//! width, each kept until the frame closes — are handed out to be packed,
+//! view, each kept until the frame closes — are handed out to be packed,
 //! and read through a cache once packed.
 
 use std::collections::VecDeque;
@@ -42,7 +42,7 @@ pub(crate) struct LineStore {
     /// The next block's serial.
     made: u64,
     /// The windows the views shown since the frame's last close show, one
-    /// a width: their blocks are not packed.
+    /// a view: their blocks are not packed.
     windows: Vec<Window>,
     /// The packed blocks' bodies read last, unpacked.
     cache: Cache,
@@ -462,14 +462,15 @@ impl LineStore {
 
     // --- Packing --------------------------------------------------------------
 
-    /// A view `width` wide shows held rows `rows` at that width (counted
-    /// first: `count`): the blocks holding their lines are unpacked into the
-    /// cache, and not handed out to be packed while the window stands. One
-    /// window a width: it replaces the one shown before at its width, and
-    /// an empty range removes it; the frame's close forgets them all
+    /// View `view` (the caller's number for it), `width` wide, shows held
+    /// rows `rows` at that width (counted first: `count`): the blocks
+    /// holding their lines are unpacked into the cache, and not handed out
+    /// to be packed while the window stands. One window a view, whatever
+    /// its width: it replaces the one the view showed before, and an empty
+    /// range removes it; the frame's close forgets them all
     /// (`forget_windows`).
-    pub(crate) fn show(&mut self, width: usize, rows: Range<u64>) {
-        self.windows.retain(|window| window.width != width);
+    pub(crate) fn show(&mut self, view: u64, width: usize, rows: Range<u64>) {
+        self.windows.retain(|window| window.view != view);
         let end = rows.end.min(self.rows_at(width));
         if rows.start >= end {
             return;
@@ -477,7 +478,7 @@ impl LineStore {
         let (first, first_index, _) = self.locate(rows.start, width);
         let (last, last_index, _) = self.locate(end - 1, width);
         self.windows.push(Window {
-            width,
+            view,
             first: self.blocks[first].number(first_index),
             last: self.blocks[last].number(last_index),
         });
@@ -748,11 +749,11 @@ enum Kept {
     From(usize),
 }
 
-/// What a view shows of the history: the first and the last line a view
-/// `width` wide shows — numbers, which are the same at every width.
+/// What a view shows of the history: the first and the last line view
+/// `view` shows — numbers, which are the same at every width.
 #[derive(Clone, Copy)]
 struct Window {
-    width: usize,
+    view: u64,
     first: u64,
     last: u64,
 }

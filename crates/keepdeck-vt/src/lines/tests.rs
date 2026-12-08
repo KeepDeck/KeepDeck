@@ -831,7 +831,7 @@ fn the_shown_window_is_not_offered() {
     let mut store = styled_store(3 * lines + 10);
     let before = read_back(&mut store);
     // The view shows rows of the second block.
-    store.show(20, rows_of(&store, lines + 5));
+    store.show(1, 20, rows_of(&store, lines + 5));
     let mut jobs = Vec::new();
     while let Some(job) = store.take_pack_job() {
         jobs.push(job);
@@ -846,15 +846,15 @@ fn the_shown_window_is_not_offered() {
         store.install(pack(job));
     }
     // The view moves off it: it is handed out.
-    store.show(20, rows_of(&store, 5));
+    store.show(1, 20, rows_of(&store, 5));
     let job = store.take_pack_job().expect("the block no longer shown");
     assert_eq!(first_line(&job), lines);
     // Its packing comes back while the view shows it again: it stays
     // unpacked, and is handed out once the view leaves it.
-    store.show(20, rows_of(&store, lines + 200));
+    store.show(1, 20, rows_of(&store, lines + 200));
     store.install(pack(&job));
     assert!(store.take_pack_job().is_none(), "shown");
-    store.show(20, 0..0);
+    store.show(1, 20, 0..0);
     let again = store.take_pack_job().expect("not shown");
     assert_eq!(first_line(&again), lines);
     store.install(pack(&again));
@@ -1079,33 +1079,35 @@ fn counts_at_another_width_follow_growth_eviction_and_a_pull() {
 }
 
 #[test]
-fn a_second_width_s_window_is_kept_from_packing_beside_the_store_s() {
+fn each_view_s_window_is_kept_from_packing_at_its_width_or_another_s() {
     let lines = BLOCK_LINES as u64;
-    let mut store = styled_store(3 * lines + 10);
+    let mut store = styled_store(4 * lines + 10);
     store.count(7);
     let rows = |store: &LineStore, number: u64, width: usize| {
         let top = store.index_of(number, 0, width);
         top..top + 3
     };
-    // The view at the store's width shows block 0, one at 7 block 1.
-    store.show(20, rows(&store, 5, 20));
-    store.show(7, rows(&store, lines + 5, 7));
+    // View 1 at the store's width shows block 0, view 2 at 7 block 1.
+    store.show(1, 20, rows(&store, 5, 20));
+    store.show(2, 7, rows(&store, lines + 5, 7));
     let job = store.take_pack_job().expect("the block no window shows");
-    assert_eq!(first_line(&job), 2 * lines);
-    assert!(store.take_pack_job().is_none(), "blocks 0 and 1 are shown");
-    // The view at 7 moves onto block 2 while its packing is out: its window
-    // replaces the one at 7, so block 1 is offered, and block 2's packing
-    // comes back to a block shown.
-    store.show(7, rows(&store, 2 * lines + 5, 7));
+    assert_eq!(first_line(&job), 3 * lines);
+    // View 3, at view 1's width, shows block 2: each keeps its own window.
+    store.show(3, 20, rows(&store, 2 * lines + 5, 20));
+    assert!(store.take_pack_job().is_none(), "blocks 0 to 2 are shown");
+    // View 2 moves onto block 3 while its packing is out: its window
+    // replaces its own, so block 1 is offered, and block 3's packing comes
+    // back to a block shown.
+    store.show(2, 7, rows(&store, 3 * lines + 5, 7));
     let freed = store.take_pack_job().expect("block 1, no longer shown");
     assert_eq!(first_line(&freed), lines);
     store.install(pack(&job));
     store.install(pack(&freed));
-    assert!(store.take_pack_job().is_none(), "block 2 is kept unpacked");
+    assert!(store.take_pack_job().is_none(), "block 3 is kept unpacked");
     // The frame's close: no window stands, and the rest is offered.
     store.forget_windows();
     let rest: Vec<u64> = std::iter::from_fn(|| store.take_pack_job())
         .map(|job| first_line(&job))
         .collect();
-    assert_eq!(rest, [2 * lines, 0]);
+    assert_eq!(rest, [3 * lines, 2 * lines, 0]);
 }

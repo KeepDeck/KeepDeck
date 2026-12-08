@@ -423,7 +423,7 @@ fn fill(em: &mut VtEmulator, lines: usize, line: fn(&mut Lcg, usize) -> String) 
 
 /// A frame's read of the window at `top`: shown, then its rows laid out.
 fn frame(em: &mut VtEmulator, top: RowId) {
-    em.show(COLS, top, WINDOW);
+    em.show(0, COLS, top, WINDOW);
     let view = em.view();
     let start = view.index_of(top);
     let cells: usize = view
@@ -523,7 +523,7 @@ fn run(name: &str, lines: usize, line: fn(&mut Lcg, usize) -> String) {
     let (search_plain, hits) = best(|| search(&mut em));
     let (text_plain, length) = best(|| text(&mut em));
 
-    em.show(COLS, bottom, ROWS);
+    em.show(0, COLS, bottom, ROWS);
     let mut blocks = 0;
     while let Some(job) = em.take_pack_job() {
         em.install_packed(pack(&job));

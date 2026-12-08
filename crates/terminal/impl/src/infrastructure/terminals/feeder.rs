@@ -512,10 +512,10 @@ impl Feeder {
     }
 
     /// `draw`'s view seated against the history, the rows it shows kept
-    /// unpacked, its Frame built and shown — all on the screen as a view of
-    /// its width reads it — and the view told where it stands, before
-    /// anything else queued, so no later draw of the view starts from where
-    /// it stood before. A fallen screen draws nothing.
+    /// unpacked as its own window, its Frame built and shown — all on the
+    /// screen as a view of its width reads it — and the view told where it
+    /// stands, before anything else queued, so no later draw of the view
+    /// starts from where it stood before. A fallen screen draws nothing.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
@@ -525,7 +525,7 @@ impl Feeder {
         let seated = views::seat(&screen.view_at(cols), draw, wipes);
         let rows = usize::from(draw.rows);
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
-        screen.show(cols, top, count);
+        screen.show(draw.view.0, cols, top, count);
         let built = frame::build(
             screen.view_at(cols),
             seated.viewport,

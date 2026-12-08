@@ -290,21 +290,24 @@ impl VtEmulator {
             .scan(from, toward, &mut visit);
     }
 
-    /// A view `width` wide (as [`view_at`](Self::view_at) reads it) shows
-    /// `rows` held rows from `top` — for the bottom of the output, the
-    /// screen's first row. The history's blocks holding them are unpacked
-    /// into its cache (it keeps four), so a view read after it finds them
-    /// unpacked, and none of them is packed while the window stands: one
-    /// window a width, which the next `show` at that width replaces, until
-    /// [`close_frame`](Self::close_frame) forgets them all. Two views at
-    /// one width share its window, the one shown last. Call it before every
-    /// frame built from the view, even when the view stands still: `scan`,
-    /// a resize and the frame's close read packed blocks through the same
-    /// cache and may push the shown ones out. The alternate screen's rows
-    /// are numbered from the main screen's, so its view holds none of the
-    /// history.
-    pub fn show(&mut self, width: usize, top: RowId, rows: usize) {
-        self.state.buffers.main_mut().show(width.max(1), top, rows);
+    /// View `view` — any number the caller keeps for it — `width` wide (as
+    /// [`view_at`](Self::view_at) reads it) shows `rows` held rows from
+    /// `top`; for the bottom of the output, the screen's first row. The
+    /// history's blocks holding them are unpacked into its cache (it keeps
+    /// four), so a view read after it finds them unpacked, and none of them
+    /// is packed while the window stands: one window a view, whatever its
+    /// width, which the view's next `show` replaces, until
+    /// [`close_frame`](Self::close_frame) forgets them all. Call it before
+    /// every frame built from the view, even when the view stands still:
+    /// `scan`, a resize and the frame's close read packed blocks through
+    /// the same cache and may push the shown ones out. The alternate
+    /// screen's rows are numbered from the main screen's, so its view holds
+    /// none of the history.
+    pub fn show(&mut self, view: u64, width: usize, top: RowId, rows: usize) {
+        self.state
+            .buffers
+            .main_mut()
+            .show(view, width.max(1), top, rows);
     }
 
     /// A closed block of the history to pack: the newest one that is not

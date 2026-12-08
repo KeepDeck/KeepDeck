@@ -4,7 +4,7 @@
 //! any width when read — the screen's, whose rows it keeps by line, or a
 //! view's, whose rows it counts a block at a time. After ED3 or RIS a
 //! program's reprint is matched to the lines it erased (`reconcile`). A
-//! closed block no view's window shows — one window a width, until the
+//! closed block no view's window shows — one window a view, until the
 //! frame closes — is compressed on the caller's thread and read back
 //! through a small cache (`pack`).
 

@@ -32,7 +32,7 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   line they took from one the limit evicted;
   `scan` the history's lines as text, from a line toward older or newer
   ones; `show` the rows a view of a width shows, so the history keeps them
-  unpacked — one window a width, until the frame closes; `take_pack_job`
+  unpacked — one window a view, until the frame closes; `take_pack_job`
   for a closed block of the history to `pack` on
   any thread, and `install_packed` for the result; `modes` to encode input
   and draw by
@@ -100,9 +100,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
 - A closed block no view's window shows can be packed with LZ4: the
   emulator hands it out as a `PackJob`, the caller runs `pack` on a thread
   of its own and installs the `Packed` result, which the block keeps if it
-  is still there, unpacked and not shown. A window is the rows a view of a
-  width was last shown at since the frame's close: one a width, two views
-  at one width sharing it. Bodies never change once closed
+  is still there, unpacked and not shown. A window is the rows a view, at
+  its width, was last shown at since the frame's close: one a view, two
+  views at one width each keeping their own. Bodies never change once closed
   and a block's serial is never reused, so a late result is right or
   dropped. A packed block is read through a cache of the four bodies read
   last, which `show`, `scan`, a resize and the frame's close fill — a count

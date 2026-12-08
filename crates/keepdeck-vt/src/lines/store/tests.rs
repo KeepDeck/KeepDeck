@@ -43,7 +43,7 @@ fn show_keeps_the_packed_blocks_it_shows_unpacked() {
     assert!(!cached(&store), "packing leaves the cache as it was");
     // The view shows rows of the first block: a frame read after it finds
     // the body unpacked.
-    store.show(4, 5..8);
+    store.show(1, 4, 5..8);
     assert!(cached(&store));
 }
 
@@ -63,7 +63,7 @@ fn counting_another_width_leaves_the_cache_as_it_was() {
             Unpacked::Bytes(_)
         )
     };
-    store.show(20, 5..8);
+    store.show(1, 20, 5..8);
     assert!(cached(&store), "the window's block");
     store.count(7);
     assert!(cached(&store), "the count read around the cache");
