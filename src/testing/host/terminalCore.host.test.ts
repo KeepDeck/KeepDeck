@@ -1,17 +1,20 @@
 // @vitest-environment happy-dom
 import { invoke } from "@tauri-apps/api/core";
+import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { Copied } from "../../ipc/generated/terminal/Copied";
 import type { Input } from "../../ipc/generated/terminal/Input";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { Press } from "../../ipc/generated/terminal/Press";
+import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { openSession, type SessionEvent } from "../../ipc/session";
 import { inputTerminal } from "../../ipc/terminal";
+import { terminalTheme } from "../../presentation/terminal/terminalTheme";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost } from "./host";
-import { claimTerminals, hex, hostTheme, paneShell } from "./terminals";
+import { hex, paneShell } from "./terminals";
 
 /**
  * The window's terminal core through its doors, on the app itself, with no
@@ -32,18 +35,24 @@ describe("the window's terminal core, through its doors", () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  /** A page that claimed the window's terminals — and did `claimed` then —
-   * and `script` running in a Pane session it opened: the titles its
-   * program set, and what its session's channel told the page. */
+  /** A page whose runtime claimed the window's terminals at its start — and
+   * did `claimed` once its claim was in — and `script` running in a Pane
+   * session it opened: the titles its program set, and what its session's
+   * channel told the page. */
   async function program(script: string, claimed: () => Promise<unknown> = async () => {}) {
     const d = (deck = await startDeck(host()));
     await d.workspaceUp();
-    const facts = await claimTerminals();
+    const heard: TerminalFact[] = [];
+    d.runtime.terminals.subscribe((fact) => heard.push(fact));
+    await d.runtime.terminals.claimed();
+    // The history's limit the page's setting asks for goes once the claim is
+    // in: what a scenario sets comes after it.
+    await until("the page's history limit was sent", () => callsOf(host(), "term_history_limit").length > 0);
     await claimed();
     const launch = await d.leaseLaunch();
     const events: SessionEvent[] = [];
     const session = await openSession(paneShell(script), launch.permit, launch.owner, (event) => events.push(event));
-    const titles = () => facts.titles(session.id);
+    const titles = () => heard.flatMap((fact) => (fact.kind === "title" && fact.session === session.id ? [fact.title] : []));
     return { session: session.id, events, titles, titled: (prefix: string) => titles().some((title) => title.startsWith(prefix)) };
   }
 
@@ -58,7 +67,7 @@ describe("the window's terminal core, through its doors", () => {
 printf '\033[6n'; title "cpr $(upto 52)"
 printf '\033]11;?\033\\'; title "osc11 $(upto 5c)"`);
     await until("all three answered", () => p.titled("osc11 "));
-    const { r, g, b } = hostTheme.background;
+    const { r, g, b } = terminalTheme(TERMINAL_THEME).background;
     const channel = (value: number) => value.toString(16).padStart(2, "0").repeat(2);
     expect(p.titles()).toEqual([`da1 ${hex("\x1b[?1;2c")}`, `cpr ${hex("\x1b[1;1R")}`, `osc11 ${hex(`\x1b]11;rgb:${channel(r)}/${channel(g)}/${channel(b)}\x1b\\`)}`]);
     expect(callsOf(host(), "term_layout")).toEqual([]);

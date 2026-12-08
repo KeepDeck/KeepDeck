@@ -1,6 +1,7 @@
 import type { CommandRegistry } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
-import { paneInputReady, pasteToPane, writeRawToPane } from "../paneInput";
+import { inputTerminal } from "../../ipc/terminal";
+import { livePaneSession } from "../ptyManager";
 import { refusalText } from "../../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../../presentation/resumeWords";
 import { suspendResultText } from "../../presentation/suspendWords";
@@ -181,7 +182,7 @@ export function registerPaneCommands(
           description: "Select the target pane and return keyboard focus to it",
         },
       ],
-      run: (args) => {
+      run: async (args) => {
         // Validate the mode up front: a misspelled value must NOT silently
         // fall through to paste — that is the exact [Pasted…] collapse this
         // command's type mode exists to avoid (args-validation philosophy,
@@ -203,30 +204,18 @@ export function registerPaneCommands(
         // the words every surface says it in, before anything is typed.
         const reach = deps.reachOf(pane.id);
         if (reach?.kind === "down" && reach.why === "leaving") throw new Error(refusalText({ kind: "targetLeaving" }));
-        if (!paneInputReady(pane.id)) {
-          throw new Error("the pane has no live session");
-        }
-        if (mode === "type") {
-          // Raw keystrokes land as if hand-typed, so the text stays inline and
-          // editable — a bracketed paste is what the agent TUIs collapse into a
-          // non-editable [Pasted …] placeholder. LF (0x0A, Ctrl+J) inserts a
-          // soft newline in every supported agent; a raw CR (0x0D) submits
-          // mid-text, so normalise EVERY line ending to LF first.
-          const typed = payload.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-          if (!writeRawToPane(pane.id, typed)) {
-            throw new Error("the pane has no input channel");
-          }
-        } else {
-          // A live but TYPE-only pane (no paste channel) cannot accept a
-          // pasted payload — name that distinctly from "no session".
-          if (!pasteToPane(pane.id, payload)) {
-            throw new Error("the pane has no paste channel");
-          }
-        }
-        // Submit Enter is a separate RAW keystroke after the text — see
-        // deliverTask for why a CR cannot ride inside the pasted payload, and
-        // why a raw CR is the submit gesture in type mode too.
-        if (args.submit === true) writeRawToPane(pane.id, "\r");
+        const session = livePaneSession(pane.id);
+        // `type` lands as if hand-typed, inline and editable — a bracketed
+        // paste is what the agent TUIs collapse into a non-editable
+        // [Pasted …] placeholder; `paste` is that paste. Either way the
+        // terminal frames it, and sends Enter after it as its own write when
+        // asked: a CR inside the text would be content, or a submit mid-text.
+        const submit = args.submit === true;
+        const took =
+          session === null
+            ? "noTerminal"
+            : await inputTerminal(session, mode === "type" ? { kind: "text", text: payload, submit, by: "deck" } : { kind: "paste", text: payload, submit, by: "deck" });
+        if (took !== "taken") throw new Error("the pane has no live session");
         if (args.focusInput === true) deps.activatePane(ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },

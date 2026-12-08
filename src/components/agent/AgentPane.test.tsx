@@ -7,11 +7,11 @@ import { roleById } from "../../domain/mail";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The real TerminalPane mounts xterm (canvas + Tauri IPC) — irrelevant to the
-// header and unmountable under happy-dom. Stub it (as a spy: the provisioning
+// The real AgentTerminal reaches the window's terminals and the session
+// registry — irrelevant to the header. Stub it (as a spy: the provisioning
 // cards must NOT mount a terminal) so the pane renders in isolation.
-vi.mock("../terminal/TerminalPane", () => ({
-  TerminalPane: vi.fn(() => null),
+vi.mock("./AgentTerminal", () => ({
+  AgentTerminal: vi.fn(() => null),
 }));
 
 // The pane READS its process state; it does not own it. Stand in for the
@@ -46,7 +46,7 @@ vi.mock("../../app/usePaneSessionState", async () => {
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import type { PaneIdle } from "../../domain/deck";
 import type { IntentOutcome } from "../../domain/lifecycle";
-import { TerminalPane } from "../terminal/TerminalPane";
+import { AgentTerminal } from "./AgentTerminal";
 import {
   createUsageManager,
   type UsageManager,
@@ -71,8 +71,6 @@ beforeEach(() => {
 const baseProps = {
   paneId: "ws:1",
   title: "Claude 1",
-  command: null,
-  cwd: "/repo/work" as string | null,
   visible: true,
   focused: false,
   hidden: false,
@@ -148,7 +146,7 @@ describe("AgentPane — the occupied-session card", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -348,7 +346,7 @@ describe("AgentPane — header badges", () => {
         pane: { agent: "claude", context: { usedPct: 82 }, reportedAt: 0 },
       },
     });
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     act(() => root.render(createElement(PaneUnderTest,baseProps)));
     expect(document.querySelector(".pane__ctx")).not.toBeNull(); // live → shown
     // The PTY exits → the now-frozen ctx% must go.
@@ -579,7 +577,7 @@ describe("AgentPane — provisioning cards", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -599,7 +597,7 @@ describe("AgentPane — provisioning cards", () => {
     expect(document.querySelector(".pane__provision-bar")).not.toBeNull();
     expect(document.querySelector(".pane__provision-pulse")).not.toBeNull();
     // No PTY may spawn until the worktree exists.
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
   });
 
   it("renders the failed card with the error and fires onRetryProvision", () => {
@@ -618,7 +616,7 @@ describe("AgentPane — provisioning cards", () => {
     expect(document.body.textContent).toContain("fatal: boom");
     // Failed, not creating: the animation is gone.
     expect(document.querySelector(".pane__provision-bar")).toBeNull();
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
 
     const retry = document.querySelector<HTMLButtonElement>(
       ".pane__card-action",
@@ -640,7 +638,7 @@ describe("AgentPane — plan-error tile", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -662,7 +660,7 @@ describe("AgentPane — plan-error tile", () => {
     expect(document.body.textContent).toContain("Couldn't start this agent");
     // Not the waiting tile, and no terminal mounted.
     expect(document.body.textContent).not.toContain("Waking up");
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
 
     const retry =
       document.querySelector<HTMLButtonElement>(".pane__card-action");
@@ -685,11 +683,11 @@ describe("AgentPane — plan-error tile", () => {
   it("mounts no terminal while its plan is still building — mounting is what spawns", () => {
     // A resume's plan lands before its process starts: until then the pane
     // shows the waiting card, and nothing it could spawn exists.
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, body: "waiting" as PaneBody })));
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, body: "terminal" as PaneBody })));
-    expect(TerminalPane).toHaveBeenCalled();
+    expect(AgentTerminal).toHaveBeenCalled();
   });
 });
 
@@ -702,7 +700,7 @@ describe("AgentPane — the unavailable-agent card", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -723,7 +721,7 @@ describe("AgentPane — the unavailable-agent card", () => {
     expect(document.body.textContent).toContain("gemini");
     expect(document.body.textContent).toContain("No plugin provides");
     // Mounting the terminal is what spawns — the card must prevent it.
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
   });
 
   it("names the missing CLI and the recovery gesture when the plugin is enabled but unavailable", () => {
@@ -754,7 +752,7 @@ describe("AgentPane — the unavailable-agent card", () => {
     ).toBe(
       'agent "kimi" is not installed — install it, then re-enable the plugin in Settings → Plugins',
     );
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
   });
 
   it("wins over the idle tile — the card explains WHY nothing wakes", () => {
@@ -839,7 +837,7 @@ describe("AgentPane — manual restart after exit", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -855,7 +853,7 @@ describe("AgentPane — manual restart after exit", () => {
   /** The process dies: the registry records it, and the terminal announces it
    *  so the once-per-death reactions still get their say. */
   const reportExit = (code: number | null, replayed = false) => {
-    const calls = vi.mocked(TerminalPane).mock.calls;
+    const calls = vi.mocked(AgentTerminal).mock.calls;
     const terminalProps = calls[calls.length - 1][0];
     act(() => {
       sessions.put({ kind: "exited", code });
@@ -873,7 +871,7 @@ describe("AgentPane — manual restart after exit", () => {
     // body's flow, so the terminal ends above it and its last output stays
     // readable and scrollable (the column itself is pane.css's, pinned in
     // pane.test.ts).
-    vi.mocked(TerminalPane).mockImplementation(() => createElement("div", { className: "terminal-pane" }));
+    vi.mocked(AgentTerminal).mockImplementation(() => createElement("div", { className: "terminal-pane" }));
     try {
       mount({ onRestart: vi.fn() });
       reportExit(3);
@@ -881,7 +879,7 @@ describe("AgentPane — manual restart after exit", () => {
       expect(Array.from(body.children, (child) => child.className)).toEqual(["terminal-pane", "pane__exit"]);
     } finally {
       // Back to the stand-in's own nothing for the cases after this one.
-      vi.mocked(TerminalPane).mockReset();
+      vi.mocked(AgentTerminal).mockReset();
     }
   });
 
@@ -927,11 +925,11 @@ describe("AgentPane — manual restart after exit", () => {
     expect(document.querySelector(".pane__exit")).toBeNull();
 
     // …and resuming leaves a clean, live pane.
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     mount({ onRestart: vi.fn() });
     expect(document.querySelector(".pane__exit")).toBeNull();
     expect(actionButtons()).toHaveLength(0);
-    expect(TerminalPane).toHaveBeenCalled();
+    expect(AgentTerminal).toHaveBeenCalled();
   });
 
   it("shows no restart controls before exit and reports both exit-code forms", () => {
@@ -968,7 +966,7 @@ describe("AgentPane — manual restart after exit", () => {
   it("a replayed spawn failure never re-fires onSpawnFailed — live only", () => {
     const onSpawnFailed = vi.fn();
     mount({ onSpawnFailed });
-    const calls = vi.mocked(TerminalPane).mock.calls;
+    const calls = vi.mocked(AgentTerminal).mock.calls;
     const terminalProps = calls[calls.length - 1][0];
 
     act(() => terminalProps.onSpawnError?.("ENOENT", true)); // remount replay
@@ -1072,7 +1070,7 @@ describe("AgentPane — suspended / parked card", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -1100,7 +1098,7 @@ describe("AgentPane — suspended / parked card", () => {
     expect(document.body.textContent).toContain("2h ago");
     expect(document.body.textContent).toContain("Resume session: sess-abc");
     // A suspended pane has no process — mounting a terminal would spawn one.
-    expect(TerminalPane).not.toHaveBeenCalled();
+    expect(AgentTerminal).not.toHaveBeenCalled();
 
     expect(present(action(), "the action button").textContent).toBe("Resume");
     act(() => present(action(), "the action button").click());
@@ -1279,7 +1277,7 @@ describe("AgentPane — a refused resume explains itself", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {

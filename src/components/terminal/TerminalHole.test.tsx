@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TerminalSurface } from "../../app/terminalSurface";
@@ -40,7 +40,7 @@ describe("TerminalHole", () => {
   });
 
   const render = (surface: TerminalSurface, session: SessionId) =>
-    act(() => root.render(createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session }))));
+    act(() => root.render(createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input: createRef<HTMLTextAreaElement>() }))));
 
   it("draws an empty hole with its input inside, never seen and out of the tab order", () => {
     render(recordingSurface().surface, 7);

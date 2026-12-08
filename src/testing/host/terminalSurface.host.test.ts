@@ -100,7 +100,7 @@ function watchers() {
 /**
  * The page's terminal surface on the app itself, its holes' boxes given
  * (the test's page lays nothing out): the host's display attaches at the
- * surface's claim, says it shows through at scale 2 with a 16 × 32 cell,
+ * runtime's claim, says it shows through at scale 2 with a 16 × 32 cell,
  * and says on the pipe what it is told. One page life, one surface: the
  * scenario runs as that life does, from the claim to a terminal's release.
  */
@@ -116,21 +116,22 @@ describe("the page's terminal surface, on the app itself", () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  it("claims, places every hole in its frame once per change, and hears what the terminals tell it", async () => {
-    const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
-
+  it("places every hole of the runtime's claim in its frame once per change, and hears what the terminals tell it", async () => {
     // The display's cell is held on its way: until the page knows it, no
     // hole is sized, and so none is shown.
     const cell = host().hold({ heard: '"kind":"cellMetrics"' });
 
-    // The claim brings the page's theme and text, and the first layout —
-    // with no hole, empty — comes right after it, the marker at epoch 1.
+    // The runtime claims at its start, in the page's theme and text.
     const start = host().tape.length;
-    const watched = watchers();
-    const surface = startTerminalSurface();
-    await until("the first layout was placed", () => displayed(host(), start).some((call) => call.display === "place"));
+    const d = (deck = await startDeck(host()));
+    await d.workspaceUp();
     expect(callsOf(host(), "term_claim", start)).toEqual([{ theme: terminalTheme(TERMINAL_THEME), text: TERMINAL_TEXT, facts: expect.any(String) }]);
+
+    // The first layout — with no hole, empty — comes once the surface
+    // starts on the claim, the marker at epoch 1.
+    const watched = watchers();
+    const surface = startTerminalSurface(d.runtime.terminals);
+    await until("the first layout was placed", () => displayed(host(), start).some((call) => call.display === "place"));
     expect(displayed(host(), start)).toEqual([
       { display: "attached", text: TERMINAL_TEXT },
       { display: "place", epoch: 1, shown: [] },

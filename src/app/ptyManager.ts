@@ -1,6 +1,7 @@
 import { openSession, type Session, type SpawnSecrets } from "../ipc/session";
 import type { LaunchOwner } from "../ipc/generated/lifecycle/LaunchOwner";
 import type { PermitId } from "../ipc/generated/lifecycle/PermitId";
+import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { SessionMode } from "../ipc/generated/pty/SessionMode";
 import { log } from "../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
@@ -83,7 +84,9 @@ export interface PaneSink {
   /** The program produced its first output — it has painted its first frame,
    * i.e. the CLI has actually launched (distinct from `onReady`, which only
    * means the PTY process exists). Fires once per session; a later attach to an
-   * already-launched session is told immediately, after the replay. */
+   * already-launched session is told immediately, after the replay. A Pane
+   * session's output reaches the window's terminals, never the page: its
+   * terminal says it spoke ([`PtyManager.launched`]). */
   onLaunched(): void;
 }
 
@@ -151,9 +154,11 @@ export type PaneSessionState =
   | { kind: "none" }
   /** The spawn is in flight; the process does not exist yet. */
   | { kind: "starting" }
-  | { kind: "live" }
-  /** The process ended. Stays inspectable until [`closePane`]. */
-  | { kind: "exited"; code: number | null }
+  /** The process runs in `session`. */
+  | { kind: "live"; session: SessionId }
+  /** The process ended. Stays inspectable until [`closePane`], and so does
+   * its session's terminal — none when it ended before its spawn answered. */
+  | { kind: "exited"; code: number | null; session: SessionId | null }
   /** The spawn itself failed — there was never a process. */
   | { kind: "failed"; message: string };
 
@@ -193,6 +198,17 @@ export interface PtyManager {
    * re-attach to a running session has → skip it, no flash.
    */
   isLaunched(paneId: string): boolean;
+  /**
+   * `session`'s program produced its first output, as its terminal in the
+   * window's core says: a Pane session's output never reaches the page, so
+   * this is how its pane learns it launched — the same once-per-session
+   * mark, and the same word to its view, as a Bytes session's first chunk.
+   * A word that comes before the spawn's answer names a session not known
+   * yet: it is kept until the spawn names it.
+   */
+  launched(session: SessionId): void;
+  /** The pane whose session `session` is, while the registry holds it. */
+  paneOf(session: SessionId): string | null;
   /**
    * Write keystrokes/text into the pane's PTY, IN ORDER. No-op without a live
    * session (writes racing a close are normal noise, deliberately unlogged).
@@ -288,6 +304,9 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const sinks = new Map<string, PaneSink>();
   const states = new Map<string, PaneSessionState>();
   const stateListeners = new Set<() => void>();
+  /** Sessions whose terminal said they spoke before their spawn answered:
+   * the spawn that names one marks its pane then. */
+  const spokeEarly = new Set<SessionId>();
 
   function setSessionState(paneId: string, next: PaneSessionState): void {
     states.set(paneId, next);
@@ -373,19 +392,13 @@ export function createPtyManager(open: OpenSession): PtyManager {
           } catch (err) {
             log.error("web:pty", `${paneId}: onOutput threw: ${errorMessage(err)}`);
           }
-          if (firstOutput) {
-            // Announced after the output, matching `attach`'s replay order:
-            // the view paints its first frame, then drops the launch overlay.
-            try {
-              sinks.get(paneId)?.onLaunched();
-            } catch (err) {
-              log.error("web:pty", `${paneId}: onLaunched threw: ${errorMessage(err)}`);
-            }
-          }
+          // Announced after the output, matching `attach`'s replay order:
+          // the view paints its first frame, then drops the launch overlay.
+          if (firstOutput) tellLaunched(entry);
           remember(entry, bytes);
         } else {
           entry.exited = { code: event.code };
-          setSessionState(paneId, { kind: "exited", code: event.code });
+          setSessionState(paneId, { kind: "exited", code: event.code, session: entry.session?.id ?? null });
           log.info("web:pty", `${paneId}: exited (code ${event.code ?? "?"})`);
           const sink = sinks.get(paneId);
           if (sink) {
@@ -409,9 +422,11 @@ export function createPtyManager(open: OpenSession): PtyManager {
         log.info("web:pty", `${paneId}: spawn resolved`);
         // An exit can land before the spawn promise settles (a process that
         // dies immediately) — the death is the later truth, so it must not be
-        // undone.
-        if (!entry.exited) setSessionState(paneId, { kind: "live" });
+        // undone; it learns its session.
+        setSessionState(paneId, entry.exited ? { kind: "exited", code: entry.exited.code, session: session.id } : { kind: "live", session: session.id });
         sinks.get(paneId)?.onReady();
+        // Its terminal may have said it spoke before the spawn answered.
+        if (spokeEarly.delete(session.id)) launched(session.id);
       })
       .catch((err: unknown) => {
         if (entry.closed) return;
@@ -459,6 +474,39 @@ export function createPtyManager(open: OpenSession): PtyManager {
 
   function isLaunched(paneId: string): boolean {
     return entries.get(paneId)?.launched ?? false;
+  }
+
+  /** Mark `entry`'s session launched — set before its view is told, so a
+   * sink that throws cannot leave a printing pane "not launched". */
+  function tellLaunched(entry: Entry): void {
+    entry.launched = true;
+    try {
+      sinks.get(entry.paneId)?.onLaunched();
+    } catch (err) {
+      log.error("web:pty", `${entry.paneId}: onLaunched threw: ${errorMessage(err)}`);
+    }
+  }
+
+  function entryOf(session: SessionId): Entry | undefined {
+    for (const entry of entries.values()) if (entry.session?.id === session) return entry;
+    return undefined;
+  }
+
+  function launched(session: SessionId): void {
+    const entry = entryOf(session);
+    if (!entry) {
+      // A spawn still out may be this session's: its program can speak
+      // before the spawn's answer is in. With none out, it is no pane's.
+      if ([...entries.values()].some((waiting) => waiting.session === null && waiting.failed === null)) spokeEarly.add(session);
+      return;
+    }
+    if (entry.launched) return;
+    log.info("web:pty", `${entry.paneId}: first output`);
+    tellLaunched(entry);
+  }
+
+  function paneOf(session: SessionId): string | null {
+    return entryOf(session)?.paneId ?? null;
   }
 
   function write(paneId: string, data: string): void {
@@ -511,7 +559,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
     return stopped.then(() => release(paneId, session));
   }
 
-  return { state, subscribe, acquire, attach, isLaunched, write, resize, close };
+  return { state, subscribe, acquire, attach, isLaunched, launched, paneOf, write, resize, close };
 }
 
 /** The app's registry: its processes open through the sessions machine. */
@@ -522,6 +570,15 @@ export const subscribeSessions = app.subscribe;
 export const acquirePane = app.acquire;
 export const attachPane = app.attach;
 export const isPaneLaunched = app.isLaunched;
+export const paneLaunched = app.launched;
+export const paneOfSession = app.paneOf;
+
+/** The session `paneId`'s program runs in, while it runs: the one whose
+ * terminal takes what is written into the pane. */
+export function livePaneSession(paneId: string): SessionId | null {
+  const state = app.state(paneId);
+  return state.kind === "live" ? state.session : null;
+}
 export const writePane = app.write;
 export const resizePane = app.resize;
 export const closePane = app.close;

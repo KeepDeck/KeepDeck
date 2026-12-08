@@ -27,15 +27,15 @@ const withRuntime = (el: ReactElement) =>
     el,
   );
 
-vi.mock("./terminal/TerminalPane", () => ({
-  TerminalPane: vi.fn(() => null),
+vi.mock("./agent/AgentTerminal", () => ({
+  AgentTerminal: vi.fn(() => null),
 }));
 const sessions = vi.hoisted(() => ({ none: { kind: "none" } }));
 vi.mock("../app/usePaneSessionState", () => ({
   usePaneSessionState: () => sessions.none,
 }));
 
-import { TerminalPane } from "./terminal/TerminalPane";
+import { AgentTerminal } from "./agent/AgentTerminal";
 import { DeckStage } from "./DeckStage";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -166,7 +166,7 @@ describe("DeckStage — suspended agents", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     for (const callback of Object.values(callbacks)) callback.mockClear();
   });
 
@@ -192,7 +192,7 @@ describe("DeckStage — suspended agents", () => {
     render({ workspaces: suspended });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.textContent).toContain("Suspended");
-    expect(vi.mocked(TerminalPane).mock.calls.map((call) => call[0].paneId)).toEqual([
+    expect(vi.mocked(AgentTerminal).mock.calls.map((call) => call[0].paneId)).toEqual([
       "pane-2",
     ]);
     act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());

@@ -1,5 +1,5 @@
-import { notePaneInputWritten, registerPaneInput, type PaneInput } from "./paneInput";
-import { reportPaneKey } from "./paneKeys";
+import { registerPaneInput, type PaneInput } from "./paneInput";
+import { reportPaneEntry } from "./paneKeys";
 import { attachPane, isPaneLaunched, resizePane, writePane, type PaneSink } from "./ptyManager";
 
 /**
@@ -30,8 +30,11 @@ const port: PaneTerminalPort = {
   write: (paneId, data) => writePane(paneId, data),
   resize: (paneId, cols, rows) => resizePane(paneId, cols, rows),
   registerInput: (paneId, input) => registerPaneInput(paneId, input),
-  reportKey: (paneId, key) => reportPaneKey(paneId, key),
-  reportTextInput: (paneId) => notePaneInputWritten(paneId),
+  // Which written key only moved around is the core's rule, over the bytes
+  // it writes; a view xterm draws (none is mounted since the panes moved to
+  // the core) tells every key as one that did not.
+  reportKey: (paneId) => reportPaneEntry(paneId, { kind: "key", navigation: false }),
+  reportTextInput: (paneId) => reportPaneEntry(paneId, { kind: "text" }),
 };
 
 /** The pane terminal port. Stable across renders. */

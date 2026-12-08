@@ -54,10 +54,10 @@ function startApp(runtime: AppRuntime): void {
   // newly-found update version once.
   void initWindowFocus();
   initUpdateNotifications();
-  // The page's half of the window's terminals, once per page life: it claims
-  // them — the window's display attaching under the page at the first claim
-  // — and keeps every terminal hole placed.
-  const terminalSurface = startTerminalSurface();
+  // The page's half of the window's terminals the runtime claimed at its
+  // start, once per page life: it keeps every terminal hole placed and hands
+  // each hole's input to its terminal.
+  const terminalSurface = startTerminalSurface(runtime.terminals);
 
   const rootElement = document.getElementById("root");
   if (!rootElement) throw new Error("index.html has no #root to render into");

@@ -4,6 +4,7 @@
 import {
   AGENTS,
   PERSON,
+  paneTerminals,
   repoMode,
   resetCoreCommandTestState,
   settingsState,
@@ -19,7 +20,6 @@ import {
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { deliverTask } from "./deliverTask";
 import { workspaceArchivedMessage } from "./targets";
-import { registerPaneInput } from "../paneInput";
 import { recordOf, stringOf } from "../../testing/values.test-support";
 
 beforeEach(() => {
@@ -273,7 +273,7 @@ describe("a new agent, as a door starts it", () => {
     expect(deck.selectWorkspace).not.toHaveBeenCalled();
   });
 
-  it("delivers the task into the pane once its writer is live", async () => {
+  it("delivers the task into the pane once its session is live", async () => {
     vi.useFakeTimers();
     const { registry, deck } = setup([workspace({})]);
     const result = await registry.execute(
@@ -283,25 +283,28 @@ describe("a new agent, as a door starts it", () => {
     );
     expect(result.ok).toBe(true);
     const paneId = deck.workspaces[0].panes[0].id;
-    const pasted: string[] = [];
-    const written: string[] = [];
-    // One entry carries both channels — TerminalPane registers them together.
-    const off = registerPaneInput(paneId, {
-      write: (t) => written.push(t),
-      paste: (t) => pasted.push(t),
-    });
-    await vi.advanceTimersByTimeAsync(5_000);
-    off();
-    // The task text is PASTED (xterm framing), the submit Enter is a separate
-    // RAW write — a CR inside the paste payload would be content, not Enter.
-    expect(pasted).toEqual(["fix the header"]);
-    expect(written).toEqual(["\r"]);
+    // Nothing goes before the pane's session is up.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(paneTerminals.sent).toEqual([]);
+    paneTerminals.sessions.set(paneId, 4);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The task text is PASTED, and its Enter asked of the terminal as its
+    // own write after it — a CR inside the paste would be content, not Enter.
+    expect(paneTerminals.sent).toEqual([{ session: 4, input: { kind: "paste", text: "fix the header", submit: true, by: "deck" } }]);
   });
 });
 
 describe("deliverTask", () => {
-  it("gives up when the pane's writer never appears", async () => {
+  it("gives up when the pane's session never comes up", async () => {
     const delivered = await deliverTask("ghost-pane", "task", async () => {});
     expect(delivered).toBe(false);
+    expect(paneTerminals.sent).toEqual([]);
+  });
+
+  it("says whether the pane's terminal took it", async () => {
+    paneTerminals.sessions.set("pane-1", 4);
+    expect(await deliverTask("pane-1", "task", async () => {})).toBe(true);
+    paneTerminals.took = "noTerminal";
+    expect(await deliverTask("pane-1", "task", async () => {})).toBe(false);
   });
 });

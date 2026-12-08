@@ -5,9 +5,9 @@ import type { DeckWatch } from "./deckStore";
 import type { PaneAttribution } from "./paneAttribution";
 import type { PaneSessionState } from "./ptyManager";
 import { attributedEvent } from "./statusPayloadLabel";
-import { isNavigationKey } from "../domain/terminal";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
 import type { HookReplies } from "./mail/hookReply";
+import type { Entry } from "../ipc/generated/terminal/Entry";
 
 export interface AgentStatusChannel {
   dispose(): void;
@@ -32,13 +32,11 @@ export interface SessionLivenessPort {
   canReport(paneId: string): boolean;
 }
 
-/** The user's own keystrokes, per pane — the host's only evidence that a
- * HUMAN acted, and injected like every other signal so the composition root
+/** What a person entered, per pane — the host's only evidence that a HUMAN
+ * acted, and injected like every other signal so the composition root
  * names each lane that feeds the tracker. */
 export interface PaneKeyPort {
-  subscribe(
-    listener: (paneId: string, data: string) => void,
-  ): () => void;
+  subscribe(listener: (paneId: string, entry: Entry) => void): () => void;
 }
 
 /**
@@ -210,7 +208,8 @@ export function createAgentStatusChannel(
   // belongs here beside the reports and not in a plugin.
   //
   // Reading the question back is not answering it, so navigation resolves
-  // nothing; other keys may resolve an approval. Tool-backed questions are
+  // nothing; other keys may resolve an approval. Text — a paste, a drop,
+  // dictation — answers nothing either, as no key was pressed. Tool-backed questions are
   // excluded by answerResolves: typing text or advancing one question is not
   // a submitted answer. Erring that way for approvals is
   // deliberate: a wait cleared early self-corrects on claude (its idle nudge
@@ -225,13 +224,13 @@ export function createAgentStatusChannel(
   // stamps with its own, later time) is never absorbed as stale and still
   // settles the pane on "Interrupted". The cost is a moment of "Working"
   // in between.
-  const unsubscribeKeys = keys.subscribe((paneId, data) => {
+  const unsubscribeKeys = keys.subscribe((paneId, entry) => {
     // Same live-process requirement the report lane carries, for the same
     // reason: a key pressed at a pane whose session has not started goes
-    // nowhere (the write is a no-op), so it answered nothing. The dead
-    // cases need no check — the sweep above clears their activity outright.
+    // nowhere, so it answered nothing. The dead cases need no check — the
+    // sweep above clears their activity outright.
     if (sessions.state(paneId).kind !== "live") return;
-    if (!isNavigationKey(data)) tracker.answered(paneId);
+    if (entry.kind === "key" && !entry.navigation) tracker.answered(paneId);
   });
 
   return {

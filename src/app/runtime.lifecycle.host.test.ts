@@ -112,7 +112,7 @@ describe("the runtime and the lifecycle machine, on the host", () => {
       const d = await open();
       const { paneId } = await d.agentUp();
       const [old] = opens(host(), paneId);
-      d.type(paneId, "exit 0");
+      await d.type(paneId, "exit 0");
       await host().until("its agent ended", () => d.slot(paneId) === "exited" && exitOn(host(), old.channel) >= 0);
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(released(host(), old.session)).toBeNull();

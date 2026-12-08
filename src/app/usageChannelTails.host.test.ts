@@ -91,7 +91,7 @@ describe("following a pane's file, on the host", () => {
       rising.release();
       await resuming;
       await d.upAndBound(paneId);
-      d.type(paneId, 'record {"type":"usage","usedPct":55}');
+      await d.type(paneId, 'record {"type":"usage","usedPct":55}');
       await until("its record is read", () => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct === 55);
     });
   });
@@ -113,7 +113,7 @@ describe("following a pane's file, on the host", () => {
       expect(unwatches(host(), paneId, restarted)).toBeGreaterThan(0);
       opening.release();
       await until("its new process runs", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live");
-      d.type(paneId, 'record {"type":"usage","usedPct":66}');
+      await d.type(paneId, 'record {"type":"usage","usedPct":66}');
       await until("its record is believed", () => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct === 66);
     });
   });
@@ -173,7 +173,7 @@ describe("following a pane's file, on the host", () => {
       await until("its new process runs", () => opened() === 2 && d.slot(paneId) === "live");
       finish();
       await until("the found file is followed", () => tailsOf(host(), paneId, host().launchedAt()).length > 0);
-      d.type(paneId, 'record {"type":"usage","usedPct":44}');
+      await d.type(paneId, 'record {"type":"usage","usedPct":44}');
       await until("its record is believed", () => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct === 44);
     });
   });
@@ -316,15 +316,15 @@ describe("following a pane's file, on the host", () => {
       const d = await open();
       const { paneId } = await followedUp(d);
       const [two, three] = [storeFile(d, "t-2.jsonl"), storeFile(d, "t-3.jsonl")];
-      d.type(paneId, 'record {"type":"usage","links":["t-2","t-3"]}');
+      await d.type(paneId, 'record {"type":"usage","links":["t-2","t-3"]}');
       await until("both are linked", () => linked(host(), paneId).length === 2);
       // Named again: nothing more. The control is a store named for the
       // first time after it: once that one is linked, the record before it
       // has been handled whole.
       const lookups = d.stub.lookups;
       const four = storeFile(d, "t-4.jsonl");
-      d.type(paneId, 'record {"type":"usage","links":["t-2"],"usedPct":77}');
-      d.type(paneId, 'record {"type":"usage","links":["t-4"]}');
+      await d.type(paneId, 'record {"type":"usage","links":["t-2"],"usedPct":77}');
+      await d.type(paneId, 'record {"type":"usage","links":["t-4"]}');
       await until("the store named after it is linked", () => linked(host(), paneId).length === 3);
       expect(linked(host(), paneId)).toEqual([two, three, four]);
       expect(d.stub.lookups).toBe(lookups + 1);
@@ -350,12 +350,12 @@ describe("following a pane's file, on the host", () => {
       const { paneId } = await followedUp(d);
       await aWhile();
       const lookups = d.stub.lookups;
-      d.type(paneId, 'record {"type":"usage","links":["t-9"]}');
+      await d.type(paneId, 'record {"type":"usage","links":["t-9"]}');
       await until("its plugin looked for it", () => d.stub.lookups > lookups);
       await aWhile();
       expect(linked(host(), paneId)).toEqual([]);
       const nine = storeFile(d, "t-9.jsonl");
-      d.type(paneId, 'record {"type":"usage","links":["t-9"]}');
+      await d.type(paneId, 'record {"type":"usage","links":["t-9"]}');
       await until("it is linked", () => linked(host(), paneId).length > 0);
       expect(linked(host(), paneId)).toEqual([nine]);
     });

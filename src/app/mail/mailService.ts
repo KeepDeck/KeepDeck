@@ -89,7 +89,8 @@ export interface MailServiceDeps {
     /** A pane whose context was rebuilt has forgotten where it stands. */
     onContextRebuilt(listener: (paneId: string) => void): () => void;
   };
-  /** When a pane's input channel appears — see `createMailManager`. */
+  /** When a pane's session changes, a live one among them — see
+   * `createMailManager`. */
   subscribeChannels(listener: () => void): () => void;
   /** A pane whose agent started a conversation with no memory of the last. */
   onSessionBegan(listener: (paneId: string) => void): () => void;

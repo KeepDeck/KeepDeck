@@ -170,7 +170,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const { two, paneId, launched } = await offScreen(d);
       await d.runtime.orchestrator.resume(two.id, paneId);
       await host().until("up off screen", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
-      d.type(paneId, "exit 0");
+      await d.type(paneId, "exit 0");
       await host().until("its agent ended", () => d.slot(paneId) === "exited");
       await aWhile();
       expect(d.launches(paneId)).toHaveLength(launched + 1);

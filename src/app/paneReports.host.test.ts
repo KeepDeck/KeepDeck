@@ -289,7 +289,7 @@ describe("a pane's reports through the bridge, on the host", () => {
     it("refuses at the door anything about a process that is gone: no terminal is left to place a sender in", async () => {
       const d = await open();
       const { paneId, session } = await ready(d);
-      d.type(paneId, "exit 1");
+      await d.type(paneId, "exit 1");
       await host().until("its agent ended", () => d.slot(paneId) === "exited");
       const before = activityOf(d, paneId);
       // A hook outliving its agent: its status, its leaving the
@@ -308,9 +308,10 @@ describe("a pane's reports through the bridge, on the host", () => {
       const spawned = host().hold({ reply: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawned.caught;
-      await host().until("it said it is ready", () => d.output(paneId).includes("stub: posted agent.status 204 start"));
+      // Its terminal is not the page's to show before the spawn's answer:
+      // the status it reported is what the page has of it.
+      await host().until("it said it is ready", () => activityOf(d, paneId) === "ready");
       expect(d.slot(paneId)).toBe("starting");
-      expect(activityOf(d, paneId)).toBe("ready");
       spawned.release();
     });
 

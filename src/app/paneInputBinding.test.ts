@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { pasteToPane, registerPaneInput, subscribePaneComposerTouched } from "./paneInput";
+import type { PaneInput } from "./paneInput";
+import { subscribePaneComposerTouched } from "./paneKeys";
 import {
   handPasteWriter,
   registerTerminalPaneInput,
@@ -39,18 +40,31 @@ describe("terminalPaneInput", () => {
 });
 
 describe("registerTerminalPaneInput (the TerminalPane call-site glue)", () => {
-  it("wires the PASTE channel end-to-end through the registry: pasteToPane drives term.paste, not the raw writer", () => {
+  it("registers a PASTE channel that drives term.paste, not the raw writer", () => {
     const paste = vi.fn();
     const writeRaw = vi.fn();
-    const off = registerTerminalPaneInput({ registerInput: registerPaneInput }, "pane-glue", { paste }, writeRaw);
-
-    // Drive it through the REAL registry, the way pane.write / deliverTask do.
-    expect(pasteToPane("pane-glue", "fix the header")).toBe(true);
+    const registered: [string, PaneInput][] = [];
+    const unregister = vi.fn();
+    const off = registerTerminalPaneInput(
+      {
+        registerInput: (paneId, input) => {
+          registered.push([paneId, input]);
+          return unregister;
+        },
+      },
+      "pane-glue",
+      { paste },
+      writeRaw,
+    );
+    const [[paneId, input]] = registered;
+    expect(paneId).toBe("pane-glue");
+    present(input.paste, "the paste handler")("fix the header");
     expect(paste).toHaveBeenCalledWith("fix the header");
     // The registration glue must route paste onto term.paste — a regression
     // that inlines paste onto the raw writer here would fail this assertion.
     expect(writeRaw).not.toHaveBeenCalled();
     off();
+    expect(unregister).toHaveBeenCalledOnce();
   });
 });
 

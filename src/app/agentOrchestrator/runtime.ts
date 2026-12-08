@@ -444,9 +444,9 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
             cwd,
             secrets: planSecrets(current),
             ...SPAWN_PLACEHOLDER_SIZE,
-            // The page's own terminal draws an agent's pane from its bytes
-            // until the core's views take the panes over.
-            mode: "bytes",
+            // An agent's pane is a terminal in the window's core: it reads
+            // the program's bytes, draws the pane's views and takes its input.
+            mode: "pane",
           },
           { permit, owner },
         );

@@ -1,6 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { registerTerminalPaneKeys } from "../components/terminal/paneKeyBinding";
-import { reportPaneKey, subscribePaneKeys } from "./paneKeys";
 
 /** A terminal that records WHICH of its two streams was subscribed, so a
  * rewire to the data stream is caught even if it somehow type-checked. */
@@ -39,11 +38,9 @@ function fakeTerm() {
   };
 }
 
+/** The keys the binding reported, through a port that records them. */
 const seen: [string, string][] = [];
-const stopWatching = subscribePaneKeys((paneId, data) =>
-  seen.push([paneId, data]),
-);
-afterAll(stopWatching);
+const reportKey = (paneId: string, data: string) => seen.push([paneId, data]);
 
 /** Bindings registered by a case, retired with it — the fake terminal dies
  * either way, but leaving them running would hide a missing disposer. */
@@ -57,7 +54,7 @@ afterEach(() => {
 });
 
 const bind = (paneId: string, term: ReturnType<typeof fakeTerm>["term"]) => {
-  const unregister = registerTerminalPaneKeys({ reportKey: reportPaneKey }, paneId, term);
+  const unregister = registerTerminalPaneKeys({ reportKey }, paneId, term);
   registered.push(unregister);
   return unregister;
 };

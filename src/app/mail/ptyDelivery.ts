@@ -17,8 +17,10 @@
  * channel's ignorance. The words now travel through the labelled channel the
  * turn opens, or through an MCP call the agent makes itself.
  */
+import { errorMessage } from "@keepdeck/plugin-api";
 import { log } from "../../ipc/log";
-import { paneInputReady, paneInputSettled, submitToPane } from "../paneInput";
+import { inputTerminal } from "../../ipc/terminal";
+import { livePaneSession } from "../ptyManager";
 
 /**
  * The whole of what the terminal says to an agent that can receive mail
@@ -41,37 +43,27 @@ const WAKE_LINE =
 /**
  * Nudge a pane into taking a turn, without saying anything that matters.
  *
- * False means nothing was written and the caller should try again later.
- *
- * A pane that has only just become writable is not yet READING: writing then
- * puts the line in the composer and loses the submit after it, which is how
- * KeepDeck's own words came to sit in an agent's input box unsent. The deck
- * cannot tell that from a landed nudge — nothing answers a keystroke — so the
- * settle window is checked rather than guessed at, and a refusal here is a
- * retry rather than a loss.
- *
- * Each refusal says WHICH, because the three are different problems wearing
- * one boolean: a pane with no channel is one the deck never mounted, a pane
- * that has not settled is one whose CLI is still booting, and a refused
- * submit is the transport failing under a pane that looked ready. The caller
- * cannot tell them apart — it gets a bool — and its own line ("no input
- * channel to wake") names only the first, which is wrong two times in three.
+ * False means nothing was written and the caller should try again later: the
+ * pane has no live session. A pane that has only just become writable is
+ * not yet READING — a line written then sits in the composer and the submit
+ * after it is lost, which is how KeepDeck's own words came to sit in an
+ * agent's input box unsent. The pane's terminal answers that itself: it
+ * holds what the deck writes until its program has had the time to start,
+ * then writes it, the line and then its Enter, in order. So a live session
+ * is a nudge on its way; a terminal that turns out to have gone with its
+ * session is said in the log.
  */
-export function wakePaneForMail(paneId: string, now?: number): boolean {
-  if (!paneInputReady(paneId)) {
-    log.debug("web:mail", `${paneId} has no input channel yet`);
+export function wakePaneForMail(paneId: string): boolean {
+  const session = livePaneSession(paneId);
+  if (session === null) {
+    log.debug("web:mail", `${paneId} has no live session yet`);
     return false;
   }
-  if (!paneInputSettled(paneId, now)) {
-    log.debug(
-      "web:mail",
-      `${paneId} is writable but not settled — a line typed now would sit in the composer`,
-    );
-    return false;
-  }
-  if (!submitToPane(paneId, WAKE_LINE)) {
-    log.debug("web:mail", `${paneId} refused the submit`);
-    return false;
-  }
+  inputTerminal(session, { kind: "paste", text: WAKE_LINE, submit: true, by: "deck" }).then(
+    (took) => {
+      if (took !== "taken") log.debug("web:mail", `${paneId}'s session had no terminal for the nudge`);
+    },
+    (thrown: unknown) => log.warn("web:mail", `${paneId}: the nudge did not go: ${errorMessage(thrown)}`),
+  );
   return true;
 }

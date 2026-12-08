@@ -19,7 +19,7 @@ import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
 import { NOT_ASKED_YOLO, type PaneYoloStart } from "../../presentation/paneYolo";
 import { usePaneContextPct } from "../../app/usePaneContextPct";
 import { usePaneSessionState } from "../../app/usePaneSessionState";
-import { TerminalPane } from "../terminal/TerminalPane";
+import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
 import { paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
@@ -45,15 +45,6 @@ export interface AgentPaneProps {
   failureLabels?: Readonly<Record<string, string>>;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
-  /** Program to run; omitted/null spawns the user's shell. */
-  command?: string | null;
-  /** Extra CLI args for the program (session identity / resume, [F7]/[F8]). */
-  args?: string[];
-  /** Extra environment for the program (reporter activation, [F7]/[F8]). */
-  env?: [string, string][];
-  envDefaults?: [string, string][];
-  /** Working directory for the session. */
-  cwd?: string | null;
   /** How the pane was launched and asked to run — with the agent's own word
    * on its mode, what decides the header's standing YOLO chip, so the
    * disabled-prompts state is visible exactly while it holds. */
@@ -187,11 +178,6 @@ export function AgentPane({
   agentLabel,
   failureLabels,
   unconnected,
-  command,
-  args,
-  env,
-  envDefaults,
-  cwd,
   yolo,
   team,
   showTeamName,
@@ -383,16 +369,12 @@ export function AgentPane({
             <span className="pane__exit-title">Waking up…</span>
           </div>
         ) : body === "terminal" ? (
-          <TerminalPane
+          <AgentTerminal
             paneId={paneId}
-            command={command}
-            args={args}
-            env={env}
-            envDefaults={envDefaults}
-            cwd={cwd}
+            session={session.kind === "live" || session.kind === "exited" ? session.session : null}
             visible={visible}
-            selected={selected}
-            keyboardFocusEnabled={keyboardFocusEnabled}
+            selected={selected === true}
+            keyboardFocusEnabled={keyboardFocusEnabled ?? true}
             onExit={(code, replayed) => {
               // A replay is attachPane re-announcing an old death to a
               // remounted view (plugin toggled off/on over a crashed pane) —
@@ -401,7 +383,7 @@ export function AgentPane({
               if (!replayed) onExited?.(code);
             }}
             onSpawnError={(message, replayed) => {
-              // Replays restore the inline error for a remounted view; the
+              // Replays restore the strip for a remounted view; the
               // once-per-failure notification hears only the live event.
               if (!replayed) onSpawnFailed?.(message);
             }}

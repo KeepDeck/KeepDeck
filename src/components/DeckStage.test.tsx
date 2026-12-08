@@ -33,8 +33,8 @@ const withRuntime = (el: ReactElement) =>
     el,
   );
 
-vi.mock("./terminal/TerminalPane", () => ({
-  TerminalPane: vi.fn(() => null),
+vi.mock("./agent/AgentTerminal", () => ({
+  AgentTerminal: vi.fn(() => null),
 }));
 
 // A pane READS its process state from the session registry; stand in for it so
@@ -115,7 +115,7 @@ vi.mock("../app/useRoleCatalog", async () => {
   return { useRoleCatalog: () => shipped };
 });
 
-import { TerminalPane } from "./terminal/TerminalPane";
+import { AgentTerminal } from "./agent/AgentTerminal";
 import { DeckStage } from "./DeckStage";
 import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -267,7 +267,7 @@ const props = (overrides: DeckPropsOverrides = {}) => ({
 });
 
 function terminalProps(paneId: string) {
-  const call = [...vi.mocked(TerminalPane).mock.calls]
+  const call = [...vi.mocked(AgentTerminal).mock.calls]
     .reverse()
     .find(([terminal]) => terminal.paneId === paneId);
   if (!call) throw new Error(`Terminal ${paneId} was not rendered`);
@@ -283,7 +283,7 @@ describe("DeckStage — exited agents across layouts", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     for (const callback of Object.values(callbacks)) callback.mockClear();
   });
 
@@ -389,7 +389,7 @@ describe("DeckStage — the open team's slice", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -498,7 +498,7 @@ describe("DeckStage — the teams level", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     for (const callback of Object.values(callbacks)) callback.mockClear();
   });
 
@@ -751,7 +751,7 @@ describe("DeckStage — agent identity on the pane header", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
   });
 
   afterEach(() => {
@@ -911,7 +911,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     for (const callback of Object.values(callbacks)) callback.mockClear();
   });
 
@@ -1011,7 +1011,7 @@ describe("DeckStage — status frames across layouts", () => {
   beforeEach(() => {
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the #host element"));
-    vi.mocked(TerminalPane).mockClear();
+    vi.mocked(AgentTerminal).mockClear();
     statusTracker = createAgentStatusTracker();
     statusTracker.registerNormalizer(
       "codex",
