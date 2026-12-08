@@ -3106,6 +3106,16 @@ fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
     sim.drive();
     assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
     assert_eq!(released(&sim), vec![(pane, false)], "once");
+
+    // On a team made for it at the root, no checkout: its rows go with that
+    // team, its slot all the same.
+    let (mut sim, op, pane, _) = forked_onto_a_team_of_its_own(Site::Root);
+    refuse_binding(&mut sim);
+    assert_eq!(due(&sim), vec![release(pane)], "with its team");
+    sim.drive();
+    assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
+    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("f") }), "its team goes: {:?}", sim.carried);
+    assert_eq!(released(&sim), vec![(pane, false)], "once");
 }
 
 /// A fork turned back lets go only of a pane it removes in this launch: one
@@ -3147,10 +3157,17 @@ fn a_fork_hook_past_its_deadline_drops_the_build_and_holds_the_rollback_until_th
 /// A fork into a team made for it, in a worktree of its own, run up to its
 /// binding: its op, its pane and its checkout.
 fn forked_into_its_own_worktree() -> (Sim, OpId, PaneId, Dir) {
+    let (sim, op, pane, checkout) = forked_onto_a_team_of_its_own(Site::New { place: None, base: None });
+    (sim, op, pane, checkout.expect("the fork's worktree"))
+}
+
+/// A fork onto team-f, made for it on `site`, run up to its binding: its
+/// op, its pane and the checkout made for it, if one was.
+fn forked_onto_a_team_of_its_own(site: Site) -> (Sim, OpId, PaneId, Option<Dir>) {
     let mut sim = Sim::booted();
     let ask = sim.intent(Intent::Continue {
         workspace: ws(),
-        landing: Landing::NewTeam { team: team("f"), site: Site::New { place: None, base: None }, draft: draft() },
+        landing: Landing::NewTeam { team: team("f"), site, draft: draft() },
         source: SessionKey { agent: "claude".into(), session: "s1".into() },
         how: Continuation::Fork,
         member: draft(),
@@ -3180,7 +3197,7 @@ fn forked_into_its_own_worktree() -> (Sim, OpId, PaneId, Dir) {
     let op = *sim.state.ops.keys().next().unwrap();
     let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
     assert!(matches!(&sim.state.ops[&op].kind, Kind::Fork(fork) if fork.stage == ForkStage::Binding), "{:#?}", sim.state.ops[&op]);
-    (sim, op, minted.panes[0], checkout.expect("the fork's worktree"))
+    (sim, op, minted.panes[0], checkout)
 }
 
 /// A restart of a fork's pane before its launch is up — none started yet,
@@ -3217,6 +3234,7 @@ fn a_fork_taken_back_removes_its_checkout_and_then_its_branch() {
     let branch = at(&|clean| matches!(clean, Clean::Branch { name, .. } if name.starts_with("kd/app/"))).expect("its branch goes");
     assert!(branch > removed, "the branch once nothing checks it out: {:?}", sim.cleaned);
     assert!(sim.state.ops.is_empty());
+    assert_eq!(released(&sim), vec![(pane, false)], "its slot goes with its team");
 }
 
 /// A Close that takes a fork's pane before the binding came — its launch
