@@ -31,6 +31,7 @@ pub mod routes;
 #[cfg(test)]
 mod screen_for_tests;
 pub mod scroll;
+pub mod selection;
 pub mod terminal;
 pub mod theme;
 pub mod views;

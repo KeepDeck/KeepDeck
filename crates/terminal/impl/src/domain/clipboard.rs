@@ -8,8 +8,10 @@
 //! - **A copy.** [`Text`] builds the text of a buffer's lines as they are
 //!   read, oldest first: a piece of a longer line joins its line, each line
 //!   loses the spaces and tabs at its end — the cells' padding — and the
-//!   lines are joined by line breaks; empty lines at the end are no text.
-//!   A copy of no text writes nothing; whoever asked hears what was handed
+//!   lines are joined by line breaks; empty lines at the end are no text;
+//!   a non-breaking space is a space. A selection's copy reads the part of
+//!   each line it spans, a rectangle's each row as a line of its own
+//!   ([`super::selection::copy`]). A copy of no text writes nothing; whoever asked hears what was handed
 //!   to the clipboard ([`Copied`]) — not whether it landed there.
 //! - **A paste of the pasteboard.** Its text, when it holds some; else the
 //!   path of a file its image is saved to — a PTY is a byte stream, and a
@@ -18,6 +20,8 @@
 
 #[cfg(test)]
 mod tests;
+
+use std::ops::Range;
 
 use keepdeck_vt::LineText;
 use serde::Serialize;
@@ -122,11 +126,26 @@ impl Text {
     /// The next line read: a piece that continues the line before joins
     /// it.
     pub fn push(&mut self, line: &LineText<'_>) {
-        if !(self.reading && line.continues()) {
+        self.piece(line.text(), line.continues());
+    }
+
+    /// Bytes `bytes` of the next line read — a selection's part of it —
+    /// joining the line before as [`Text::push`] does.
+    pub fn push_part(&mut self, line: &LineText<'_>, bytes: Range<usize>) {
+        self.piece(&line.text()[bytes], line.continues());
+    }
+
+    /// A row of a rectangle: a line of its own.
+    pub fn push_row(&mut self, row: &str) {
+        self.piece(row, false);
+    }
+
+    fn piece(&mut self, piece: &str, continues: bool) {
+        if !(self.reading && continues) {
             self.close();
             self.reading = true;
         }
-        self.line.push_str(line.text());
+        self.line.push_str(piece);
     }
 
     /// The text read, or `None` when it holds none.
@@ -154,7 +173,9 @@ impl Text {
             for _ in 0..breaks {
                 self.text.push('\n');
             }
-            self.text.push_str(kept);
+            // A non-breaking space is copied as a space, as xterm copies
+            // it.
+            self.text.push_str(&kept.replace('\u{A0}', " "));
             self.lines += blank + 1;
         }
         self.line.clear();
