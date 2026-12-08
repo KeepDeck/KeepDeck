@@ -593,6 +593,29 @@ fn a_cluster_wider_than_the_row_lays_the_same_cells_in_the_ring_and_in_the_store
 }
 
 #[test]
+fn at_its_width_a_unit_xterm_cut_at_a_row_s_end_is_cut_there_again() {
+    // At three columns xterm's reflow keeps `कोः`'s head and spacer after
+    // `a` and starts the next row with its padding: the unit was cut, not
+    // moved down, and a line stored from those rows is laid out so again.
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    em.resize(3, 8);
+    let ring = shown_rows(&em, 0);
+    assert_eq!(texts(&ring), ["aकोः", "b"]);
+    assert_rows(&stored(&ring, 3), &ring);
+}
+
+#[test]
+fn a_cut_cluster_leaves_its_line_s_text_as_it_was_at_every_width() {
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    let text = |em: &mut VtEmulator| lines(em)[0].1.clone();
+    assert_eq!(text(&mut em), "aकोःb");
+    for width in [3, 2, 80] {
+        em.resize(width, 8);
+        assert_eq!(text(&mut em), "aकोःb", "at {width} columns");
+    }
+}
+
+#[test]
 fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
     // `कोः` takes three columns: at column 2 of four it wraps whole and
     // leaves a gap of two. A `z` written over its padding leaves the unit

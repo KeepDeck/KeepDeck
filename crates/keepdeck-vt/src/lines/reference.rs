@@ -15,8 +15,9 @@ pub(super) struct RefLine {
     pub(super) arrival: u32,
 }
 
-/// One item of a line: a unit (a wide head, its spacer and its padding) or
-/// one other cell, with the gap a unit left before it at its row's end.
+/// One item of a line: a unit (a wide head, its spacer and its padding, on
+/// the rows after it too when a narrowing cut it) or one other cell, with
+/// the gap a unit left before it at its row's end.
 struct Item {
     cells: Vec<Cell>,
     unit: bool,
@@ -44,35 +45,54 @@ fn given(rows: &[Row], i: usize, cols: usize) -> usize {
     cols - (head.span(cols) - 1).min(cols - covered)
 }
 
+/// An empty cell that is neither a wide head nor a spacer: a unit's
+/// padding, when one stands before it.
+fn pads(cell: &Cell) -> bool {
+    !cell.has_content() && !cell.is_spacer() && !cell.is_wide()
+}
+
 /// A line's items, read from the rows it arrived in.
 fn items(rows: &[Row]) -> Vec<Item> {
     let cols = rows[0].cells().len();
     let last = rows.len() - 1;
+    let end_of = |i: usize| if i < last { given(rows, i, cols) } else { cols };
     let mut items = Vec::new();
     let mut gap = Vec::new();
+    // The cells at the start of the rows ahead that a unit a narrowing cut
+    // holds as its padding.
+    let mut carried = 0;
     for (i, row) in rows.iter().enumerate() {
         let cells = row.cells();
-        let end = if i < last {
-            given(rows, i, cols)
-        } else {
-            cells.len()
-        };
+        let end = end_of(i);
         let mut row_items = Vec::new();
-        let mut x = 0;
+        let mut x = carried.min(end);
+        let padded = x > 0;
+        carried -= x;
         while x < end {
             if cells[x].is_wide() {
                 let span = cells[x].span(cols);
                 let mut n = 2;
-                while n < span
-                    && x + n < end
-                    && !cells[x + n].has_content()
-                    && !cells[x + n].is_spacer()
-                    && !cells[x + n].is_wide()
-                {
+                while n < span && x + n < end && pads(&cells[x + n]) {
                     n += 1;
                 }
+                let mut unit = cells[x..x + n].to_vec();
+                if x + n == end {
+                    // Cut at the row's end, it holds the empty cells that
+                    // start the rows after it, up to its span, one row
+                    // after another.
+                    let mut missing = cells[x].span(usize::MAX).saturating_sub(n);
+                    for (j, next) in rows.iter().enumerate().skip(i + 1) {
+                        let next = &next.cells()[..end_of(j)];
+                        let count = next.iter().take(missing).take_while(|c| pads(c)).count();
+                        unit.extend_from_slice(&next[..count]);
+                        (carried, missing) = (carried + count, missing - count);
+                        if count < next.len() {
+                            break;
+                        }
+                    }
+                }
                 row_items.push(Item {
-                    cells: cells[x..x + n].to_vec(),
+                    cells: unit,
                     unit: true,
                     gap: if x == 0 {
                         std::mem::take(&mut gap)
@@ -92,8 +112,9 @@ fn items(rows: &[Row]) -> Vec<Item> {
         }
         if i == last {
             // Trailing cells in the default attributes go, but the row's
-            // first when rows come before it.
-            let keep = usize::from(last > 0);
+            // first when rows come before it and no unit's padding gives
+            // the row back.
+            let keep = usize::from(last > 0 && !padded);
             while row_items.len() > keep
                 && row_items
                     .last()
@@ -120,13 +141,18 @@ pub(super) fn layout(rows: &[Row], width: usize) -> Vec<Row> {
     let mut cells: Vec<Cell> = Vec::new();
     let mut wrapped = rows[0].wrapped();
     for item in items(rows) {
-        let take = if item.unit {
+        let mut take = if item.unit {
             item.cells.len().min(width)
         } else {
             1
         };
         let room = width - cells.len();
         let gap_fits = !item.gap.is_empty() && item.gap.len() == room;
+        // At its width, a unit that does not fit and left no gap was cut
+        // at the row's end.
+        if exact && item.unit && take > room && room > 0 && !gap_fits {
+            take = room;
+        }
         if take > room || (exact && gap_fits && !cells.is_empty()) {
             let fill = if gap_fits {
                 item.gap[0].clone()

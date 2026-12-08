@@ -21,7 +21,8 @@
 //! from, cell for cell. At any other width it is xterm's reflow of it: a
 //! unit that does not fit the rest of a row moves down whole, and one wider
 //! than the row is cut to it, the columns it loses empty cells that start
-//! the rows after it.
+//! the rows after it. Read back from such rows, those cells are the unit's
+//! padding again: a line holds the same cells and text at every width.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -312,6 +313,36 @@ fn unit_columns(cells: &[Cell], x: usize, end: usize, cols: usize) -> usize {
     columns
 }
 
+/// The padding a narrowing carried off the unit that ends row `i`, short of
+/// its span by `missing` columns: the empty cells that start the rows after
+/// it, up to `missing`, each row's up to the cells it gives its line (the
+/// last row's all of them). xterm's reflow, which knows no cluster wider
+/// than two columns, leaves there the columns it cuts off one at a row's
+/// end; read as the unit's, they keep the line's text and its cells what
+/// they were before the narrowing.
+fn carried_padding(rows: &[Row], i: usize, cols: usize, mut missing: usize) -> Vec<&Cell> {
+    let mut padding = Vec::new();
+    for j in i + 1..rows.len() {
+        let cells = rows[j].cells();
+        let given = if j + 1 < rows.len() {
+            wrapped_len(rows, j, cols)
+        } else {
+            cells.len()
+        };
+        let pads = cells[..given]
+            .iter()
+            .take(missing)
+            .take_while(|cell| is_padding(cell))
+            .count();
+        padding.extend(&cells[..pads]);
+        missing -= pads;
+        if pads < given {
+            break;
+        }
+    }
+    padding
+}
+
 /// How many of the last row's cells the line keeps: all but the trailing
 /// ones in the default attributes, a unit whole; at least one when the line
 /// has rows before it, so it gives that row back.
@@ -364,6 +395,9 @@ pub(super) fn encode(
     };
     let last = rows.len().saturating_sub(1);
     let mut gap: Option<(usize, &Cell)> = None;
+    // The cells that start the rows ahead which a cut unit holds as its
+    // padding: read with the unit, skipped in their rows.
+    let mut carried = 0;
     for (i, row) in rows.iter().enumerate() {
         let cells = row.cells();
         let end = if i < last {
@@ -371,7 +405,8 @@ pub(super) fn encode(
         } else {
             kept_len(cells, cols, last > 0)
         };
-        let mut x = 0;
+        let mut x = carried.min(end);
+        carried -= x;
         while x < end {
             let plain = encoder.plain(&cells[x..end]);
             if plain > 0 {
@@ -381,13 +416,22 @@ pub(super) fn encode(
             let cell = &cells[x];
             if cell.is_wide() {
                 let columns = unit_columns(cells, x, end, cols);
+                // A unit a narrowing cut at the row's end keeps the columns
+                // it lost, at the start of the rows after it.
+                let padding = if x + columns == end {
+                    let missing = cell.span(usize::MAX).saturating_sub(columns);
+                    carried_padding(rows, i, cols, missing)
+                } else {
+                    Vec::new()
+                };
+                carried = padding.len();
                 encoder.end_empties();
                 if let Some((width, style)) = gap.filter(|_| x == 0) {
                     encoder.gap(width, style);
                 }
-                encoder.exception(UNIT, columns as u64);
+                encoder.exception(UNIT, (columns + carried) as u64);
                 encoder.cluster(cell);
-                for unit_cell in &cells[x..x + columns] {
+                for unit_cell in cells[x..x + columns].iter().chain(padding) {
                     encoder.style(unit_cell);
                 }
                 encoder.unit = true;
@@ -802,7 +846,8 @@ impl Styles<'_> {
 /// rest of a row moves down whole; a unit wider than the row takes a row of
 /// its own, and the columns it loses start the rows after it. At the width
 /// the line arrived at, a unit that left a gap at the end of the row before
-/// it starts a row again, as it did then.
+/// it starts a row again, as it did then, and one cut at a row's end is cut
+/// there again.
 struct Wrap {
     /// At least 1.
     width: usize,
@@ -816,8 +861,9 @@ struct Wrap {
 struct Placed {
     /// It starts a new row.
     breaks: bool,
-    /// Its columns in its row: a unit's, cut to the width, or 1. A unit's
-    /// other columns start the rows after it.
+    /// Its columns in its row: a unit's, cut to the width (at the width
+    /// the line arrived at, to the rest of the row a unit was cut at), or
+    /// 1. A unit's other columns start the rows after it.
     take: usize,
     /// The gap its unit left fills the rest of the row before it exactly.
     gap: bool,
@@ -836,9 +882,16 @@ impl Wrap {
     /// Places an item of `columns` (a unit's; 1 for any other) whose unit
     /// left a gap of `gap` cells at the end of the row before it.
     fn place(&mut self, columns: usize, unit: bool, gap: Option<usize>) -> Placed {
-        let take = if unit { columns.min(self.width) } else { 1 };
+        let mut take = if unit { columns.min(self.width) } else { 1 };
         let room = self.width - self.col;
         let gap = gap == Some(room);
+        // At the width the line arrived at, a unit that does not fit the
+        // rest of the row and left no gap before it was cut there, as
+        // xterm's reflow cuts a unit wider than two columns: the row holds
+        // what it has room for.
+        if self.exact && unit && take > room && room > 0 && !gap {
+            take = room;
+        }
         let breaks = take > room || (self.exact && self.col > 0 && gap);
         if breaks {
             self.col = 0;
