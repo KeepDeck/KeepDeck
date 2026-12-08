@@ -13,7 +13,8 @@
 //! too. What its program writes for the clipboard goes to the
 //! [`Clipboard`] port, and so does a copy of its shown buffer, asked through
 //! the same inbox. A panic on a feeder's thread takes down that terminal's
-//! screen alone ([`Out::Fell`]).
+//! screen alone ([`Out::Fell`]); a released terminal's last word, once it
+//! is gone, is [`Out::Freed`].
 //!
 //! The page's layout routes each view to a terminal (the routes' machine,
 //! [`crate::domain::routes`]) and is placed on the display the app
@@ -88,6 +89,9 @@ pub enum Out {
     /// still reaches its PTY, and a release still frees it and lets its
     /// views go.
     Fell,
+    /// Its last word: released, it read what came before, let go of its
+    /// views and freed its screen. Nothing of it comes after.
+    Freed,
 }
 
 /// Why a terminal was not opened.
@@ -383,8 +387,8 @@ impl Terminals {
     /// the table at once, an output waiting to be let in returns, and its
     /// feeder reads what came before — showing and handing out what that
     /// shows, so the outlet may still hear of `session` — then lets go of
-    /// every view that shows it, frees the screen, and ends. Whether
-    /// `session` had a terminal open.
+    /// every view that shows it, frees the screen, hands out
+    /// [`Out::Freed`], and ends. Whether `session` had a terminal open.
     pub fn release(&self, session: SessionId) -> bool {
         let mut table = lock(&self.table);
         let Some(entry) = table.feeders.remove(&session) else {

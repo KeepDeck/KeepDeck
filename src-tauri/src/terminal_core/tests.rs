@@ -16,6 +16,7 @@ use keepdeck_terminal::domain::frame::{CellText, Frame};
 use keepdeck_terminal::domain::keys::Writer;
 use keepdeck_terminal::domain::layout::{Epoch, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
+use keepdeck_vt::{LineNo, PromptMark};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Condvar;
@@ -260,19 +261,32 @@ async fn every_claim_after_the_first_is_a_new_page_life_for_the_terminals() {
 }
 
 #[test]
-fn a_title_and_a_fall_go_to_the_page_and_no_other_fact() {
+fn a_title_a_fall_and_a_last_word_go_to_the_page_and_no_other_fact() {
     const S: SessionId = SessionId(7);
     let (facts, heard) = sink();
     let out = outlet(Arc::new(Mutex::new(facts)));
     out(S, Out::Fact(Fact::Cwd("file:///tmp".into())));
+    out(
+        S,
+        Out::Fact(Fact::Prompt {
+            mark: PromptMark::PromptStart,
+            line: LineNo(0),
+            col: 0,
+        }),
+    );
     out(S, Out::Fact(Fact::IconName("icon".into())));
     out(S, Out::Fact(Fact::Clipboard(keepdeck_vt::Clipboard::Query)));
     out(S, Out::Fact(Fact::Title("named".into())));
     out(S, Out::Fell);
+    out(S, Out::Freed);
     let heard: Vec<TerminalFact> = heard.try_iter().collect();
     assert_eq!(
         heard,
-        [title(S, "named"), TerminalFact::Fell { session: S }]
+        [
+            title(S, "named"),
+            TerminalFact::Fell { session: S },
+            TerminalFact::Freed { session: S }
+        ]
     );
 }
 

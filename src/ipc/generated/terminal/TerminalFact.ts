@@ -4,4 +4,4 @@ import type { SessionId } from "../lifecycle/SessionId";
 /**
  * What a terminal tells the page, on the window's facts channel.
  */
-export type TerminalFact = { "kind": "title", session: SessionId, title: string, } | { "kind": "fell", session: SessionId, };
+export type TerminalFact = { "kind": "title", session: SessionId, title: string, } | { "kind": "fell", session: SessionId, } | { "kind": "freed", session: SessionId, };

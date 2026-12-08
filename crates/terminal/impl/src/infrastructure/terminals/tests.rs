@@ -491,11 +491,14 @@ fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
     ears.silent(A);
     terminals.output(B, bytes(" two"));
     assert_eq!(text(&ears.frame(A).0), "bee two");
-    // A lets go of no view B shows; B lets go of its own.
+    // A lets go of no view B shows — its last word alone; B lets go of its
+    // own, then says its own.
     terminals.release(A);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     ears.silent(A);
     terminals.release(B);
     assert_eq!(ears.expect(A).said, Said::Released);
+    assert_eq!(ears.expect(B).said, Said::Out(Out::Freed));
     ears.silent(A);
 }
 
@@ -652,6 +655,31 @@ fn a_layout_is_placed_on_the_display_before_a_frame_its_routes_show() {
     );
     let (_, shown) = ears.frame(A);
     assert!(placed.at <= shown, "placed before the Frame it routes");
+}
+
+#[test]
+fn a_released_terminals_last_word_comes_after_its_backlog_and_nothing_after_it() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("last\x1b]2;named\x07"));
+    terminals.release(A);
+    terminals.output(A, bytes("late"));
+    lay(&terminals, &[view(A, GRID)]);
+    let said: Vec<Said> =
+        std::iter::from_fn(|| ears.next(A, QUIET).map(|heard| heard.said)).collect();
+    assert!(
+        matches!(
+            &said[..],
+            [
+                Said::Out(Out::Fact(Fact::Title(title))),
+                Said::Shown(frame),
+                Said::Released,
+                Said::Out(Out::Freed),
+            ] if title == "named" && text(frame) == "last"
+        ),
+        "its backlog, its view let go, its last word, then nothing: {said:?}"
+    );
 }
 
 #[test]
@@ -1042,6 +1070,7 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     // B's goes on.
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     assert!(
         running_comes_to(&terminals, 1),
         "the fallen one's feeder ends"
@@ -1067,6 +1096,7 @@ fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
     ears.silent(A);
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released, "its view let go");
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed), "its last word");
     terminals.output(A, bytes("late"));
     lay(&terminals, &[view(A, GRID)]);
     ears.silent(A);
@@ -1347,5 +1377,6 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     assert_eq!(text(&ears.frame(A).0), "x");
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
     assert_eq!(ears.expect(A).said, Said::Released);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     ears.silent(A);
 }

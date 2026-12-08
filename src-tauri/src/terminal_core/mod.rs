@@ -46,6 +46,8 @@ pub enum TerminalFact {
     /// A panic took the terminal's screen down: its last Frame stays, and
     /// no Frame or fact comes from it any more.
     Fell { session: SessionId },
+    /// The released terminal's last word: nothing of it comes after.
+    Freed { session: SessionId },
 }
 
 /// What a release did.
@@ -194,15 +196,16 @@ impl TerminalCore {
     }
 }
 
-/// What the window's terminals hand out, routed: a title and a fall go to
-/// the page. The clipboard is the Clipboard port's, and no request for it
-/// comes out; the directory, a prompt's marks and the icon name have no
-/// reader yet.
+/// What the window's terminals hand out, routed: a title, a fall and a
+/// terminal's last word go to the page. The clipboard is the Clipboard
+/// port's, and no request for it comes out; the directory, a prompt's marks
+/// and the icon name have no reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
     move |session, out| {
         let fact = match out {
             Out::Fact(Fact::Title(title)) => TerminalFact::Title { session, title },
             Out::Fell => TerminalFact::Fell { session },
+            Out::Freed => TerminalFact::Freed { session },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,

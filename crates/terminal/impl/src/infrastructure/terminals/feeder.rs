@@ -96,8 +96,8 @@ enum Step {
     /// packer, once the views drew what they show now: a block a view
     /// shows is not one to pack.
     Pack,
-    /// The terminal is freed and its views let go: the screen goes, and
-    /// the feeder ends.
+    /// The terminal is freed and its views let go: the screen goes, its
+    /// last word is handed out, and the feeder ends.
     Gone,
 }
 
@@ -382,6 +382,7 @@ impl Feeder {
                 Step::Gone => {
                     self.shown.forget(self.session);
                     self.screen = None;
+                    self.say(Out::Freed);
                     return Flow::End;
                 }
             }
