@@ -1,0 +1,161 @@
+// @vitest-environment happy-dom
+import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
+import { afterEach, describe, expect, it } from "vitest";
+import { startTerminalSurface } from "../../app/terminalSurface";
+import type { CssRect } from "../../ipc/generated/terminal/CssRect";
+import type { Layout } from "../../ipc/generated/terminal/Layout";
+import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
+import { openSession } from "../../ipc/session";
+import { TERMINAL_TEXT, terminalTheme } from "../../presentation/terminal/terminalTheme";
+import { startDeck, type Deck } from "./deck";
+import { callsOf, useHost, type Host } from "./host";
+import { displayed, paneShell } from "./terminals";
+
+/** One term_layout call as the page made it. */
+interface Laid {
+  layout: Layout;
+  terminals: ViewTerminal[];
+}
+
+function isLaid(call: unknown): call is Laid {
+  return typeof call === "object" && call !== null && "layout" in call && "terminals" in call;
+}
+
+/** Every layout the page sent from `mark` on, in order. */
+const laid = (host: Host, mark: number): Laid[] => callsOf(host, "term_layout", mark).filter(isLaid);
+
+/** After the frame the page has asked for by now. */
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+/**
+ * The page's terminal surface on the app itself, its holes' boxes given
+ * (the test's page lays nothing out): the host's display attaches at the
+ * surface's claim, says it shows through at scale 2 with a 16 × 32 cell,
+ * and says on the pipe what it is told. One page life, one surface: the
+ * scenario runs as that life does, from the claim to a terminal's release.
+ */
+describe("the page's terminal surface, on the app itself", () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
+
+  it("claims, places every hole in its frame once per change, and keeps what the terminals tell it", async () => {
+    const d = (deck = await startDeck(host()));
+    await d.workspaceUp();
+
+    // The display's cell is held on its way: until the page knows it, no
+    // hole is sized, and so none is shown.
+    const cell = host().hold({ heard: '"kind":"cellMetrics"' });
+
+    // The claim brings the page's theme and text, and the first layout —
+    // with no hole, empty — comes right after it, the marker at epoch 1.
+    const start = host().tape.length;
+    const surface = startTerminalSurface();
+    await until("the first layout was placed", () => displayed(host(), start).some((call) => call.display === "place"));
+    expect(callsOf(host(), "term_claim", start)).toEqual([{ theme: terminalTheme(TERMINAL_THEME), text: TERMINAL_TEXT, facts: expect.any(String) }]);
+    expect(displayed(host(), start)).toEqual([
+      { display: "attached", text: TERMINAL_TEXT },
+      { display: "place", epoch: 1, shown: [] },
+    ]);
+    expect(laid(host(), start)).toEqual([{ layout: { epoch: 1, shown: [], ghost: null, blur: 0 }, terminals: [] }]);
+    const marker = document.querySelector<HTMLElement>(".terminal-marker");
+    expect([marker?.parentElement, marker?.style.width, marker?.style.height, marker?.style.transform]).toEqual([document.body, "3px", "5px", "translateX(3px)"]);
+    // The display shows through: the root says so, for the chain to the holes.
+    await until("the root shows the display through", () => document.documentElement.getAttribute("data-terminals") === "below");
+
+    const launch = await d.leaseLaunch();
+    const session = await openSession(
+      paneShell(String.raw`trap 'title "size $(stty size)"' WINCH
+printf hello; title ready
+while :; do sleep 0.05; done`),
+      launch.permit,
+      launch.owner,
+      () => {},
+    );
+    const titles: string[] = [];
+    surface.facts.subscribe(() => {
+      const title = surface.facts.snapshot().titles.get(session.id);
+      if (title !== undefined && title !== titles[titles.length - 1]) titles.push(title);
+    });
+    // Its title is held behind the cell too: the host says it on the pipe.
+    await until("its program is ready", () => host().tape.some(({ line }) => line.includes('"kind":"title"') && line.includes('"title":"ready"')));
+
+    // A hole for it, in a workspace that is shown — not sized while the
+    // cell is not known; once it is, placed at its box, its terminal sized
+    // in the display's cells, its output shown in its view.
+    const workspace = document.createElement("div");
+    workspace.style.visibility = "visible";
+    const element = workspace.appendChild(document.createElement("div"));
+    document.body.append(workspace);
+    let rect: CssRect = { x: 12, y: 40, width: 800, height: 480 };
+    element.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
+    const holed = host().tape.length;
+    const letGo = surface.hole(element, session.id);
+    await nextFrame();
+    expect(laid(host(), holed)).toEqual([]);
+    cell.release();
+    await until("its output shown in its view", () => displayed(host(), holed).some((call) => call.display === "show" && call.view === 1 && call.text.startsWith("hello")));
+    expect(laid(host(), holed)).toEqual([
+      {
+        layout: { epoch: 2, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0 },
+        terminals: [{ view: 1, session: session.id, cols: 100, rows: 30 }],
+      },
+    ]);
+    expect(displayed(host(), holed)[0]).toEqual({ display: "place", epoch: 2, shown: [{ view: 1, rect }] });
+    await until("its program heard its hole's size", () => titles.includes("size 30 100"));
+    expect(titles).toEqual(["ready", "size 30 100"]);
+
+    // Its workspace hidden: the next layout lists it no more.
+    const hidden = host().tape.length;
+    workspace.style.visibility = "hidden";
+    await until("the hidden hole left the layout", () => laid(host(), hidden).length > 0);
+    expect(laid(host(), hidden).map(({ layout, terminals }) => [layout.shown, terminals])).toEqual([[[], []]]);
+
+    // Shown again: listed, and its terminal shown in its view anew.
+    const shown = host().tape.length;
+    workspace.style.visibility = "visible";
+    await until("shown again", () => {
+      const calls = displayed(host(), shown);
+      const placed = calls.findIndex((call) => call.display === "place" && call.shown.some((hole) => hole.view === 1));
+      return placed >= 0 && calls.slice(placed + 1).some((call) => call.display === "show" && call.view === 1);
+    });
+    expect(laid(host(), shown).map(({ terminals }) => terminals)).toEqual([[{ view: 1, session: session.id, cols: 100, rows: 30 }]]);
+
+    // Three sizes, a frame each, in a burst: three layouts, and the program
+    // hears one size, the last, once the burst is over.
+    const burst = host().tape.length;
+    const heardBefore = titles.length;
+    for (const [width, height] of [
+      [576, 320],
+      [720, 416],
+      [512, 288],
+    ]) {
+      rect = { ...rect, width, height };
+      window.dispatchEvent(new Event("resize"));
+      await nextFrame();
+    }
+    await until("the three were sent", () => laid(host(), burst).length >= 3);
+    expect(laid(host(), burst).map(({ terminals }) => terminals.map(({ cols, rows }) => [cols, rows]))).toEqual([[[72, 20]], [[90, 26]], [[64, 18]]]);
+    await until("its program heard the last size", () => titles.includes("size 18 64"));
+    expect(titles.slice(heardBefore)).toEqual(["size 18 64"]);
+    expect(surface.facts.snapshot().titles.get(session.id)).toBe("size 18 64");
+
+    // Let go and released: its title is forgotten at its last word.
+    letGo();
+    expect(await session.release()).toBe("freed");
+    await until("its title forgotten", () => !surface.facts.snapshot().titles.has(session.id));
+
+    // One epoch per layout sent, and a layout sent only when it changed.
+    const sent = laid(host(), start);
+    expect(sent.map(({ layout }) => layout.epoch)).toEqual(sent.map((_, i) => i + 1));
+    const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals]));
+    keys.slice(1).forEach((key, i) => expect(key).not.toBe(keys[i]));
+    expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0 }, terminals: [] });
+  });
+});
