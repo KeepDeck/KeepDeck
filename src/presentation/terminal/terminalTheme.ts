@@ -1,5 +1,4 @@
-import type { ITheme } from "@xterm/xterm";
-import { TERMINAL_FONT_SIZE, TERMINAL_LINE_HEIGHT } from "@keepdeck/terminal-kit";
+import { TERMINAL_FONT_SIZE, TERMINAL_LINE_HEIGHT, type TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import type { Rgba } from "../../ipc/generated/terminal/Rgba";
 import type { TerminalTheme } from "../../ipc/generated/terminal/TerminalTheme";
 import type { TextSize } from "../../ipc/generated/terminal/TextSize";
@@ -8,9 +7,13 @@ import type { TextSize } from "../../ipc/generated/terminal/TextSize";
  * agents' terminal face and its line. */
 export const TERMINAL_TEXT: TextSize = { size: TERMINAL_FONT_SIZE, lineHeight: TERMINAL_LINE_HEIGHT };
 
+/** A terminal theme as the page writes it: terminal-kit's, the one source of
+ * its colours. */
+type PageTheme = typeof TERMINAL_THEME;
+
 /** A theme's colour, by its name: every key of the theme but its extended
  * palette. */
-type ColourName = Exclude<keyof ITheme, "extendedAnsi">;
+type ColourName = Exclude<keyof PageTheme, "extendedAnsi">;
 
 const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
 const RGBA = /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d*\.?\d+)\s*\)$/;
@@ -18,7 +21,7 @@ const RGBA = /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d*\.?\
 /** `theme`'s colour `name`, as a channel a byte: `#rrggbb` opaque, or
  * `rgba(r, g, b, a)` with its alpha in [0, 1]. The theme is the page's own,
  * so a colour written any other way is a mistake in it, said by name. */
-function colour(theme: ITheme, name: ColourName): Rgba {
+function colour(theme: PageTheme, name: ColourName): Rgba {
   const written = theme[name] ?? "";
   const hex = HEX.exec(written);
   if (hex) return { r: parseInt(hex[1], 16), g: parseInt(hex[2], 16), b: parseInt(hex[3], 16), a: 255 };
@@ -36,7 +39,7 @@ function colour(theme: ITheme, name: ColourName): Rgba {
  * window's terminals take it: the text under a block cursor is its
  * `cursorAccent`, the selection its `selectionBackground`, and the sixteen
  * ANSI colours in xterm's order. */
-export function terminalTheme(theme: ITheme): TerminalTheme {
+export function terminalTheme(theme: PageTheme): TerminalTheme {
   const c = (name: ColourName) => colour(theme, name);
   return {
     foreground: c("foreground"),

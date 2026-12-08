@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { TERMINAL_TEXT, terminalTheme } from "./terminalTheme";
@@ -75,5 +78,14 @@ describe("terminalTheme — the page's terminal theme as the window's terminals 
 describe("TERMINAL_TEXT — the text the page's claim brings", () => {
   it("is the agents' terminal face on its 16 px line", () => {
     expect(TERMINAL_TEXT).toEqual({ size: TERMINAL_FONT_SIZE, lineHeight: 16 });
+  });
+});
+
+describe("the native terminals' presentation", () => {
+  it("names nothing of xterm, which it replaces: the theme's type is terminal-kit's", () => {
+    const dir = fileURLToPath(new URL("./", import.meta.url));
+    const production = readdirSync(dir).filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name));
+    expect(production).toContain("terminalTheme.ts");
+    expect(production.filter((name) => readFileSync(join(dir, name), "utf8").includes("@xterm"))).toEqual([]);
   });
 });
