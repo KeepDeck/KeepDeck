@@ -77,6 +77,32 @@
   border-color: var(--kd-working);
 }
 
+/* The page seen through, down to the holes. Once the display says it shows
+   through (`data-terminals="below"` on the root, set by terminalSurface.ts),
+   every box from the root to a hole paints no background — one painted box
+   anywhere on that path would cover the terminals beneath the whole page.
+   What they painted is still there: the canvas is the window's own
+   background (tauri.conf.json, held to --kd-canvas by tokens.test.ts), and
+   everything that is not a hole paints its own — the pane's header and rim,
+   its cards and the xterm terminal, the strip, the dock, the dialogs. Without
+   the attribute — no display, or not heard from yet — the page stays opaque,
+   as a WKWebView that does not show through must be. The root's and the
+   body's own backgrounds (base.css, index.html) lose on specificity. */
+html[data-terminals="below"],
+html[data-terminals="below"] body,
+html[data-terminals="below"] #root,
+html[data-terminals="below"] .deck,
+html[data-terminals="below"] .deck__main,
+html[data-terminals="below"] .deck__body,
+html[data-terminals="below"] .deck__stage,
+html[data-terminals="below"] .deck__workspace,
+html[data-terminals="below"] .deck__gridwrap,
+html[data-terminals="below"] .deck__grid,
+html[data-terminals="below"] .pane,
+html[data-terminals="below"] .pane__body {
+  background: none;
+}
+
 /* The hole a native terminal shows through (TerminalHole.tsx). The page
    draws nothing here: the display draws the terminal in a layer below the
    page, at the rect the surface measures off this box. So the box is the

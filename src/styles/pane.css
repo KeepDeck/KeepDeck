@@ -19,9 +19,12 @@
      and xterm parks the textarea it focuses for keystrokes at `left: -9999em`
      (xterm.css) — focusing it would scroll the tile off its own terminal. */
   overflow: clip;
-  /* A tile on the canvas. The 1px border is always reserved (transparent) so
-     the rim status.css paints for focus and attention never shifts layout. */
-  border: 1px solid transparent;
+  /* A tile on the canvas. The 1px border is always reserved so the rim
+     status.css paints for focus and attention never shifts layout; at rest it
+     is the tile's own colour, so the rim is the tile whether or not the pane
+     paints behind it — it paints nothing while the page shows the terminals
+     below it (terminal.css). */
+  border: 1px solid var(--kd-tile);
   border-radius: var(--kd-radius-tile);
   transition: border-color 0.15s ease-out;
   background-color: var(--kd-tile);
@@ -35,8 +38,11 @@
 
 /* Stopped on purpose (suspended, or parked at launch): the pane keeps its
    place and identity, so the header dims to say "nothing is running here"
-   without borrowing the error palette — this is a normal resting state. */
-.pane--idle .pane__bar {
+   without borrowing the error palette — this is a normal resting state. What
+   it holds dims, not the bar itself: the bar's tile stays whole, so it does
+   not turn into the canvas where the pane paints nothing behind it. */
+.pane--idle .pane__identity,
+.pane--idle .pane__actions {
   opacity: 0.55;
 }
 
