@@ -2,6 +2,7 @@
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTerminalSurface } from "../../app/terminalSurface";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
@@ -24,6 +25,28 @@ function isLaid(call: unknown): call is Laid {
 /** Every layout the page sent from `mark` on, in order. */
 const laid = (host: Host, mark: number): Laid[] => callsOf(host, "term_layout", mark).filter(isLaid);
 
+/** What the page's channel heard from `mark` on the tape, in order. */
+function heardFrom(host: Host, mark: number): unknown[] {
+  return host.tape.slice(mark).flatMap(({ way, line }) => {
+    if (way !== "← host" || !line.startsWith('{"channel"')) return [];
+    const said: unknown = JSON.parse(line);
+    return typeof said === "object" && said !== null && "message" in said ? [said.message] : [];
+  });
+}
+
+/** Each title `session`'s program set from `mark` on, as the page's channel
+ * heard them — a title told again in a row once. Such a program says what it
+ * read through its title: the page hears nothing else of it. */
+function titlesFrom(host: Host, session: SessionId, mark = 0): string[] {
+  const titles: string[] = [];
+  for (const fact of heardFrom(host, mark)) {
+    if (typeof fact !== "object" || fact === null || !("kind" in fact) || fact.kind !== "title") continue;
+    if (!("session" in fact) || fact.session !== session || !("title" in fact) || typeof fact.title !== "string") continue;
+    if (fact.title !== titles[titles.length - 1]) titles.push(fact.title);
+  }
+  return titles;
+}
+
 /** After the frame the page has asked for by now. */
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -45,7 +68,7 @@ describe("the page's terminal surface, on the app itself", () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  it("claims, places every hole in its frame once per change, and keeps what the terminals tell it", async () => {
+  it("claims, places every hole in its frame once per change, and hears what the terminals tell it", async () => {
     const d = (deck = await startDeck(host()));
     await d.workspaceUp();
 
@@ -78,11 +101,7 @@ while :; do sleep 0.05; done`),
       launch.owner,
       () => {},
     );
-    const titles: string[] = [];
-    surface.facts.subscribe(() => {
-      const title = surface.facts.snapshot().titles.get(session.id);
-      if (title !== undefined && title !== titles[titles.length - 1]) titles.push(title);
-    });
+    const titles = () => titlesFrom(host(), session.id, start);
     // Its title is held behind the cell too: the host says it on the pipe.
     await until("its program is ready", () => host().tape.some(({ line }) => line.includes('"kind":"title"') && line.includes('"title":"ready"')));
 
@@ -108,8 +127,8 @@ while :; do sleep 0.05; done`),
       },
     ]);
     expect(displayed(host(), holed)[0]).toEqual({ display: "place", epoch: 2, shown: [{ view: 1, rect }] });
-    await until("its program heard its hole's size", () => titles.includes("size 30 100"));
-    expect(titles).toEqual(["ready", "size 30 100"]);
+    await until("its program heard its hole's size", () => titles().includes("size 30 100"));
+    expect(titles()).toEqual(["ready", "size 30 100"]);
 
     // Its workspace hidden: the next layout lists it no more.
     const hidden = host().tape.length;
@@ -130,7 +149,6 @@ while :; do sleep 0.05; done`),
     // Three sizes, a frame each, in a burst: three layouts, and the program
     // hears one size, the last, once the burst is over.
     const burst = host().tape.length;
-    const heardBefore = titles.length;
     for (const [width, height] of [
       [576, 320],
       [720, 416],
@@ -142,14 +160,13 @@ while :; do sleep 0.05; done`),
     }
     await until("the three were sent", () => laid(host(), burst).length >= 3);
     expect(laid(host(), burst).map(({ terminals }) => terminals.map(({ cols, rows }) => [cols, rows]))).toEqual([[[72, 20]], [[90, 26]], [[64, 18]]]);
-    await until("its program heard the last size", () => titles.includes("size 18 64"));
-    expect(titles.slice(heardBefore)).toEqual(["size 18 64"]);
-    expect(surface.facts.snapshot().titles.get(session.id)).toBe("size 18 64");
+    await until("its program heard the last size", () => titlesFrom(host(), session.id, burst).includes("size 18 64"));
+    expect(titlesFrom(host(), session.id, burst)).toEqual(["size 18 64"]);
 
-    // Let go and released: its title is forgotten at its last word.
+    // Let go and released: the page hears its last word.
     letGo();
     expect(await session.release()).toBe("freed");
-    await until("its title forgotten", () => !surface.facts.snapshot().titles.has(session.id));
+    await until("its last word heard", () => heardFrom(host(), burst).some((fact) => JSON.stringify(fact) === JSON.stringify({ kind: "freed", session: session.id })));
 
     // One epoch per layout sent, and a layout sent only when it changed.
     const sent = laid(host(), start);

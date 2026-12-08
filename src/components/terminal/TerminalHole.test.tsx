@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TerminalSurface } from "../../app/terminalSurface";
 import { TerminalSurfaceProvider } from "../../app/testing";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
-import { NO_FACTS } from "../../presentation/terminal/surfaceFacts";
 import { TerminalHole } from "./TerminalHole";
 
 /** A surface that keeps what the holes did with it, in order. */
@@ -18,7 +17,6 @@ function recordingSurface() {
       said.push(`hole ${String(session)}`);
       return () => said.push(`let go ${String(session)}`);
     },
-    facts: { subscribe: () => () => {}, snapshot: () => NO_FACTS },
   };
   return { surface, said, holes };
 }

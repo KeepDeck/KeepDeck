@@ -6,19 +6,17 @@ import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminals, layoutTerminals } from "../ipc/terminal";
-import { heard, NO_FACTS, resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
+import { heard, NO_FACTS, resizesHoles, rootSurface } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
 import { TERMINAL_TEXT, terminalTheme } from "../presentation/terminal/terminalTheme";
 
-/** The page's half of the window's terminals: the holes they show through,
- * and what they tell the page. */
+/** The page's half of the window's terminals: the holes they show through.
+ * What they tell the page it keeps to itself until a view reads it. */
 export interface TerminalSurface {
   /** Show `session`'s terminal through `element`, as a view of its own,
    * measured every frame something may have moved it — until the answer
    * is called. */
   hole(element: HTMLElement, session: SessionId): () => void;
-  /** What the window's terminals told this page life, as it stands. */
-  facts: { subscribe(listener: () => void): () => void; snapshot(): SurfaceFacts };
 }
 
 /** The root's attribute that says how the page sits over the display
@@ -46,7 +44,6 @@ interface Claimed {
  */
 export function startTerminalSurface(): TerminalSurface {
   const holes = new Map<ViewId, { element: HTMLElement; session: SessionId }>();
-  const listeners = new Set<() => void>();
   let facts = NO_FACTS;
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
@@ -81,7 +78,6 @@ export function startTerminalSurface(): TerminalSurface {
     const root = rootSurface(facts);
     if (root === null) document.documentElement.removeAttribute(ROOT_SURFACE);
     else document.documentElement.setAttribute(ROOT_SURFACE, root);
-    for (const listener of listeners) listener();
     if (resizesHoles(fact)) request();
   }
 
@@ -131,13 +127,6 @@ export function startTerminalSurface(): TerminalSurface {
         resized.unobserve(element);
         request();
       };
-    },
-    facts: {
-      subscribe(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      snapshot: () => facts,
     },
   };
 }
