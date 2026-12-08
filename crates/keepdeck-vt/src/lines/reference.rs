@@ -137,10 +137,19 @@ pub(super) fn layout(rows: &[Row], width: usize) -> Vec<Row> {
             out.push(Row::of(std::mem::take(&mut cells), wrapped));
             wrapped = true;
         }
-        for (k, cell) in item.cells[..take].iter().enumerate() {
+        for (k, cell) in item.cells.iter().enumerate() {
             let mut cell = cell.clone();
             if item.unit && k == 0 {
                 cell.flags_mut().set(CellFlags::WIDE, take >= 2);
+            }
+            if k >= take {
+                // A column the unit lost to the width: an empty cell that
+                // starts the next row.
+                cell.flags_mut().set(CellFlags::SPACER, false);
+                if cells.len() == width {
+                    out.push(Row::of(std::mem::take(&mut cells), wrapped));
+                    wrapped = true;
+                }
             }
             cells.push(cell);
         }

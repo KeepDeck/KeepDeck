@@ -476,13 +476,15 @@ proptest! {
 
 // --- The hardest lines -------------------------------------------------------
 
-/// The store's rows for one line arrived in `rows`, laid out at `width`.
+/// The store's rows for one line arrived in `rows`, laid out at `width`,
+/// as many as it counts.
 fn stored(rows: &[Row], width: usize) -> Vec<Row> {
     let mut store = LineStore::new(usize::MAX, rows[0].cells().len());
     store.push(rows, 0, None);
     store.set_width(width);
     let (mut out, mut starts) = (Vec::new(), Vec::new());
     store.rows_from(0, width).next_line(&mut out, &mut starts);
+    assert_eq!(store.rows_at(width), out.len() as u64, "counted as laid");
     out
 }
 
@@ -547,13 +549,47 @@ fn zwj_family_is_one_unit_at_every_width() {
 }
 
 #[test]
-fn width_one_lays_a_wide_unit_in_one_cell() {
+fn width_one_lays_a_wide_unit_in_one_cell_and_its_lost_column_below() {
     let rows = printed("a中b".as_bytes(), 6, 6);
     let laid = stored(&rows, 1);
-    assert_eq!(texts(&laid), ["a", "中", "b"]);
+    assert_eq!(texts(&laid), ["a", "中", "", "b"]);
     assert!(laid.iter().all(|row| row.cells().len() == 1));
     assert!(!laid[1].cells()[0].is_wide(), "one cell holds no spacer");
-    assert!(laid[1].wrapped() && laid[2].wrapped());
+    let lost = &laid[2].cells()[0];
+    assert!(
+        !lost.has_content() && !lost.is_spacer(),
+        "the lost column is an empty cell: {lost:?}"
+    );
+    assert!(laid[1..].iter().all(Row::wrapped));
+}
+
+/// The rows line `line` is shown in.
+fn shown_rows(em: &VtEmulator, line: u64) -> Vec<Row> {
+    let view = em.view();
+    (0..view.held())
+        .filter(|&at| view.rows(at..at + 1).all(|row| row.id.line == LineNo(line)))
+        .map(|at| Row::clone(&view.row(at)))
+        .collect()
+}
+
+#[test]
+fn a_cluster_wider_than_the_row_lays_the_same_cells_in_the_ring_and_in_the_store() {
+    // `कोः` takes three columns. Narrowed to two, xterm's reflow of the
+    // ring cuts it after its spacer and its padding starts the next row;
+    // the store lays the line it holds the same way.
+    let line = "aकोःb";
+    let mut em = emulator(80, 8, 100, format!("{line}\r\n").as_bytes());
+    em.resize(2, 8);
+    assert_eq!(em.view().visible_start(), 0, "the line is the ring's");
+    let ring = shown_rows(&em, 0);
+    assert_eq!(texts(&ring), ["a", "कोः", "b"]);
+    assert!(
+        !ring[2].cells()[0].has_content(),
+        "the padding starts a row"
+    );
+    assert_rows(&stored(&printed(line.as_bytes(), 80, 80), 2), &ring);
+    // Stored from the ring's rows, the line gives them back at that width.
+    assert_rows(&stored(&ring, 2), &ring);
 }
 
 #[test]

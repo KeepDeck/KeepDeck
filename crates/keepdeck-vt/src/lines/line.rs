@@ -19,7 +19,9 @@
 //!
 //! Laid out at the width it arrived at, a line gives back the rows it came
 //! from, cell for cell. At any other width it is xterm's reflow of it: a
-//! unit that does not fit the rest of a row moves down whole.
+//! unit that does not fit the rest of a row moves down whole, and one wider
+//! than the row is cut to it, the columns it loses empty cells that start
+//! the rows after it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -634,6 +636,22 @@ struct Item {
     gap: Option<(u32, u32)>,
 }
 
+impl Item {
+    /// Cell `at`, a column a unit lost to a width narrower than it: laid
+    /// as an empty cell in its style, at the start of the rows after the
+    /// unit.
+    fn lost(at: u32) -> Self {
+        Self {
+            at,
+            columns: 1,
+            unit: false,
+            empty: true,
+            text: 0..0,
+            gap: None,
+        }
+    }
+}
+
 /// A line's items, in order.
 struct Items<'a> {
     text: &'a str,
@@ -781,9 +799,10 @@ impl Styles<'_> {
 
 /// Where a line's rows break at a width: the one rule `layout` lays a line
 /// out by and `rows_at` counts its rows by. An item that does not fit the
-/// rest of a row moves down whole. At the width the line arrived at, a unit
-/// that left a gap at the end of the row before it starts a row again, as
-/// it did then.
+/// rest of a row moves down whole; a unit wider than the row takes a row of
+/// its own, and the columns it loses start the rows after it. At the width
+/// the line arrived at, a unit that left a gap at the end of the row before
+/// it starts a row again, as it did then.
 struct Wrap {
     /// At least 1.
     width: usize,
@@ -797,7 +816,8 @@ struct Wrap {
 struct Placed {
     /// It starts a new row.
     breaks: bool,
-    /// Its columns: a unit's, cut to the width, or 1.
+    /// Its columns in its row: a unit's, cut to the width, or 1. A unit's
+    /// other columns start the rows after it.
     take: usize,
     /// The gap its unit left fills the rest of the row before it exactly.
     gap: bool,
@@ -859,7 +879,10 @@ pub(super) fn layout(
     };
     let mut cells: Vec<Cell> = Vec::with_capacity(width);
     let (mut wrapped, mut start) = (header.continues, 0);
-    for item in Items::new(line.text, line.layout, header.cells()) {
+    let mut items = Items::new(line.text, line.layout, header.cells());
+    // The columns the last unit lost to the width.
+    let mut lost = 0..0;
+    while let Some(item) = lost.next().map(Item::lost).or_else(|| items.next()) {
         let gap = item.gap.map(|(gap, _)| gap as usize);
         let placed = wrap.place(item.columns as usize, item.unit, gap);
         if placed.breaks {
@@ -891,6 +914,7 @@ pub(super) fn layout(
                 cell.flags_mut().set(CellFlags::SPACER, k == 1);
                 cells.push(cell);
             }
+            lost = item.at + take as u32..item.at + item.columns;
         }
     }
     cells.resize(width, Cell::default());
@@ -923,7 +947,8 @@ pub(super) fn rows_at(header: &LineHeader, layout: &[u8], width: usize) -> u32 {
             }
         }
         if let Some(columns) = unit {
-            rows += usize::from(wrap.place(columns, true, gap).breaks);
+            let placed = wrap.place(columns, true, gap);
+            rows += usize::from(placed.breaks) + wrap.narrow(columns - placed.take);
             at = offset + columns;
         }
     }
