@@ -49,9 +49,10 @@ use crate::domain::epochs::{self, Effect, Epochs, Event};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Shown, Slot, ViewId};
 use crate::domain::marker::MARKER;
+use crate::domain::metrics::TextSize;
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
-use crate::infrastructure::paint::{Acquired, PaintError, Painter, TextSize};
+use crate::infrastructure::paint::{Acquired, PaintError, Painter};
 pub use crate::infrastructure::render_loop::GpuFact;
 use crate::infrastructure::render_loop::{
     lock, shown_at, Adopted, Input, Painting, RenderLoop, Shared,

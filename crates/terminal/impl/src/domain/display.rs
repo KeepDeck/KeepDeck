@@ -6,6 +6,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::epochs::CommitSync;
 use super::frame::Frame;
 use super::layout::{Layout, ViewId};
@@ -68,7 +71,9 @@ pub enum DisplayFact {
 
 /// How the system shows scrollbars, as the user set it: what a view's
 /// scrollbar follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum ScrollerStyle {
     /// Over the content, and only while it scrolls.
     Overlay,

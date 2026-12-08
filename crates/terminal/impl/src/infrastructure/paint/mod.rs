@@ -38,20 +38,13 @@ use self::pipeline::{create_atlas_bind_group_layout, create_uniform_bind_group_l
 use self::populate::{populate, Raster, Typesetter};
 use self::text::{FaceInfo, TextShapeCache};
 use crate::domain::frame::Frame;
-use crate::domain::metrics::CellMetrics;
+use crate::domain::metrics::{CellMetrics, TextSize};
 
 /// The face every terminal is drawn in: one per process, so one glyph atlas.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
     pub family: String,
     pub files: Vec<PathBuf>,
-}
-
-/// How big a terminal's text is, in CSS px: its font size and its line.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TextSize {
-    pub size: f32,
-    pub line_height: f32,
 }
 
 /// A pane's size on screen in physical pixels.

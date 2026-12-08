@@ -3,8 +3,8 @@
 use keepdeck_terminal::domain::frame::{
     CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow,
 };
+use keepdeck_terminal::domain::metrics::TextSize;
 use keepdeck_terminal::domain::theme::Rgba;
-use keepdeck_terminal::infrastructure::paint::TextSize;
 use keepdeck_vt::{LineNo, RowId};
 
 /// The text size the tests draw at.

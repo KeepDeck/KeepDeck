@@ -9,10 +9,10 @@ use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
     FrameSpan, Underline, UnderlineStyle,
 };
-use crate::domain::metrics::CellMetrics;
+use crate::domain::metrics::{CellMetrics, TextSize};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
-use crate::infrastructure::paint::{Face, PaintError, Painter, PixelSize, TextSize};
+use crate::infrastructure::paint::{Face, PaintError, Painter, PixelSize};
 use keepdeck_vt::{LineNo, RowId};
 
 const SCALE: f32 = 2.0;

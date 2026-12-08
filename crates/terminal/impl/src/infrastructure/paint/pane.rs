@@ -10,9 +10,9 @@ use super::instances::{GlyphInstance, Instances, RectInstance};
 use super::populate::Drawn;
 use super::rows::RowCache;
 use super::text::FaceInfo;
-use super::{PixelSize, TextSize};
+use super::PixelSize;
 use crate::domain::frame::Frame;
-use crate::domain::metrics::CellMetrics;
+use crate::domain::metrics::{CellMetrics, TextSize};
 
 /// One pane on the GPU: its cell, its uniforms and its instance buffers, kept
 /// across frames, and what it drew last. The [`super::Painter`] draws it into
