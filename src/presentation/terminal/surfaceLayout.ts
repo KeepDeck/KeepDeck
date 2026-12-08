@@ -1,0 +1,56 @@
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { CssRect } from "../../ipc/generated/terminal/CssRect";
+import type { Epoch } from "../../ipc/generated/terminal/Epoch";
+import type { MarkerFormat } from "../../ipc/generated/terminal/MarkerFormat";
+import type { Placed } from "../../ipc/generated/terminal/Placed";
+import type { ViewId } from "../../ipc/generated/terminal/ViewId";
+import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
+import { cellsOf } from "../arrangement/geometry";
+import type { SurfaceFacts } from "./surfaceFacts";
+
+/** A terminal's hole as the page measured it in one frame: its view, the
+ * terminal it shows, its box from the viewport's top-left, and its computed
+ * `visibility`. */
+export interface MeasuredHole {
+  view: ViewId;
+  session: SessionId;
+  rect: CssRect;
+  visibility: string;
+}
+
+/** One frame's layout of the page's terminal views: each view shown at its
+ * hole, the terminal each shows and its size in cells — and `key`, the two
+ * as one value, the same for the same layout. */
+export interface SurfaceLayout {
+  shown: Placed[];
+  terminals: ViewTerminal[];
+  key: string;
+}
+
+/**
+ * The layout the page's holes make, as `facts` size them. A hole is shown
+ * only while it is visible — a hidden workspace keeps its holes' boxes — and
+ * only once the display's cell and scale are known and its box holds at
+ * least one cell: a hole with no box (a pane not displayed) holds none. A
+ * view not shown is hidden, so its layer and drawables go; listed again, it
+ * is drawn anew. The whole hole shows: nothing covers part of one yet.
+ */
+export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts): SurfaceLayout {
+  const shown: Placed[] = [];
+  const terminals: ViewTerminal[] = [];
+  const { cell, scale } = facts;
+  for (const hole of holes) {
+    if (hole.visibility !== "visible" || cell === null || scale === null) continue;
+    const size = cellsOf(hole.rect, cell, scale);
+    if (size === null) continue;
+    shown.push({ view: hole.view, rect: hole.rect, clip: null });
+    terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows });
+  }
+  return { shown, terminals, key: JSON.stringify([shown, terminals]) };
+}
+
+/** Where the epoch marker stands for `epoch`: moved right one marker width
+ * per epoch, round the format's period. */
+export function markerTransform(epoch: Epoch, format: MarkerFormat): string {
+  return `translateX(${(epoch % format.period) * format.width}px)`;
+}

@@ -1,0 +1,67 @@
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { CellMetrics } from "../../ipc/generated/terminal/CellMetrics";
+import type { ScrollerStyle } from "../../ipc/generated/terminal/ScrollerStyle";
+import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
+
+/**
+ * What the page knows of the window's terminals, from the facts its claim's
+ * channel told it: the display's cell and scale, which size every hole in
+ * cells; whether the page shows the display through; how the system shows
+ * scrollbars, which a view's scrollbar follows; and each terminal's title,
+ * until the terminal is freed.
+ */
+export interface SurfaceFacts {
+  /** One cell, in physical pixels; none until the display says it. */
+  cell: CellMetrics | null;
+  /** Physical pixels to a CSS px (the window's backing scale); none until
+   * the display says it. */
+  scale: number | null;
+  scroller: ScrollerStyle | null;
+  /** Whether the display shows through the page. */
+  transparent: boolean;
+  titles: ReadonlyMap<SessionId, string>;
+}
+
+/** Before the first fact: nothing known, the page opaque. */
+export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null, transparent: false, titles: new Map() };
+
+/** What the page knows once it hears `fact`. A terminal's last word,
+ * `freed`, forgets its title: nothing of a released terminal outlives it on
+ * the page. A terminal that fell says so for whoever words it; nothing on
+ * the page keeps it yet. */
+export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
+  switch (fact.kind) {
+    case "cellMetrics":
+      return { ...facts, cell: fact.cell };
+    case "scale":
+      return { ...facts, scale: fact.scale };
+    case "transparency":
+      return { ...facts, transparent: fact.on };
+    case "scrollerStyle":
+      return { ...facts, scroller: fact.style };
+    case "title":
+      return { ...facts, titles: new Map(facts.titles).set(fact.session, fact.title) };
+    case "freed": {
+      if (!facts.titles.has(fact.session)) return facts;
+      const titles = new Map(facts.titles);
+      titles.delete(fact.session);
+      return { ...facts, titles };
+    }
+    case "fell":
+      return facts;
+  }
+}
+
+/** Whether `fact` can change what a hole holds in cells: the cell and the
+ * scale size every hole, so the page measures its holes again. */
+export function resizesHoles(fact: TerminalFact): boolean {
+  return fact.kind === "cellMetrics" || fact.kind === "scale";
+}
+
+/** How the page's root sits over the window's display: `below` — the
+ * display under the page, every box from the root to a hole painting
+ * nothing — once the display says it shows through; none otherwise, so a
+ * page with no display, or none heard yet, stays opaque. */
+export function rootSurface(facts: SurfaceFacts): "below" | null {
+  return facts.transparent ? "below" : null;
+}
