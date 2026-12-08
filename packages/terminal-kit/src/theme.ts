@@ -44,3 +44,8 @@ export const TERMINAL_FONT_FAMILY = "ui-monospace, SFMono-Regular, Menlo, monosp
  * host's tokens.test holds both equal to tokens.css. */
 export const TERMINAL_FONT_SIZE = 13;
 export const TERMINAL_LOG_FONT_SIZE = 11;
+
+/** An agent's terminal line, in CSS px, at TERMINAL_FONT_SIZE: the height
+ * of a row of the native terminal, whose cell the display measures from the
+ * two (a 13 px face on a 16 px line, as on the stand it was built on). */
+export const TERMINAL_LINE_HEIGHT = 16;
