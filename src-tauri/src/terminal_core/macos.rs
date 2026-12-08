@@ -174,7 +174,10 @@ pub(super) fn route(fact: Fact, told: &WindowFacts) {
 
 /// The page's web content process died: its views go as a new page life's
 /// would — no marker is left to hide them in a commit — and the page is
-/// loaded again, as Tauri does when nobody handles it.
+/// loaded again. Nothing else would load it: the webview's navigation
+/// delegate answers every such death, so WebKit's own reload never runs.
+/// This one has no limit: a page whose web content dies each time it loads
+/// is loaded again each time.
 pub fn web_content_gone<R: Runtime>(webview: &Webview<R>) {
     if let Some(core) = webview.try_state::<TerminalCore>() {
         core.page_gone();

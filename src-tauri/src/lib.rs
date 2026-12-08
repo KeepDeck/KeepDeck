@@ -134,7 +134,8 @@ pub fn run() {
         .menu(menu::build)
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
     // The page's web content process dying ends its page life for the
-    // terminals too, and the page is loaded again.
+    // terminals too, and the page is loaded again — by this hook alone:
+    // without it the window would stay blank.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(terminal_core::web_content_gone);
     compose(builder, move |app| {
