@@ -185,6 +185,14 @@ impl Op {
         self.sent.len() - 1
     }
 
+    /// Send a command this operation has not sent yet: a step taken again
+    /// asks nothing twice.
+    pub fn send_once(&mut self, cmd: Cmd) {
+        if !self.sent.iter().any(|sent| sent.cmd == cmd) {
+            self.send(cmd);
+        }
+    }
+
     pub fn all_settled(&self, saved: Option<Revision>) -> bool {
         self.sent.iter().all(|sent| sent.settled(saved))
     }

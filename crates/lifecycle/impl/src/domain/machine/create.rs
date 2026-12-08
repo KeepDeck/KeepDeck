@@ -1374,21 +1374,15 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     // above, so no build still running can put the plan back.
     if fork.hook_sent {
         let op = state.ops.get_mut(&id).expect("the op");
-        let retire = Cmd::Retire { workspace: workspace.clone(), pane: fork.pane };
-        if !op.sent.iter().any(|sent| sent.cmd == retire) {
-            op.send(retire);
-        }
+        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane });
     }
     // Its rows on the deck go.
     if fork.added {
         let op = state.ops.get_mut(&id).expect("the op");
-        let cmd = match &made_team {
+        op.send_once(match &made_team {
             Some(team) => Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() },
             None => Cmd::RemovePane { workspace: workspace.clone(), pane: fork.pane },
-        };
-        if !op.sent.iter().any(|sent| sent.cmd == cmd) {
-            op.send(cmd);
-        }
+        });
         state.forgotten.panes.insert(fork.pane);
         if let Some(team) = &made_team {
             state.forgotten.teams.insert(team.clone());

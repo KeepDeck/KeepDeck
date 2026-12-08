@@ -413,9 +413,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
         Rows::Keep => Vec::new(),
     };
     for cmd in deck {
-        if !op.sent.iter().any(|sent| sent.cmd == cmd) {
-            op.send(cmd);
-        }
+        op.send_once(cmd);
     }
     let snapshot = state.ops[&id].clone();
     let Kind::Teardown(teardown) = &snapshot.kind else { return };
@@ -583,9 +581,7 @@ fn plan_steps(state: &mut State, id: OpId) {
     }
     let Some(op) = state.ops.get_mut(&id) else { return };
     for cmd in forget {
-        if !op.sent.iter().any(|sent| sent.cmd == cmd) {
-            op.send(cmd);
-        }
+        op.send_once(cmd);
     }
     let Some(teardown) = op.teardown_mut() else { return };
     teardown.plan = plan;
