@@ -1,31 +1,44 @@
 //! The app's terminal core: the window's terminals, which a Pane session's
-//! output is read into, and its doors for the page — the claim of a page
-//! life, the layout's sizes, the input, the copy, the history's limit, the
-//! release. One for the app, managed; the spawn door hands it to the PTY
-//! feature as its `Screens` (`screens.rs`), and the terminals write the
-//! clipboard through the clipboard plugin (`clipboard.rs`).
+//! output is read into, the window's display they are shown on, and its
+//! doors for the page — the claim of a page life, the layout, the input,
+//! the copy, the history's limit, the release. One for the app, managed;
+//! the spawn door hands it to the PTY feature as its `Screens`
+//! (`screens.rs`), the terminals write the clipboard through the clipboard
+//! plugin (`clipboard.rs`), and the display is attached below the window's
+//! page (`window.rs`; on macOS, `macos.rs`).
 //!
 //! It decides nothing. What a piece of output, a size, an input or a
 //! release means is the terminal feature's; which session the PTY feature
-//! drives is its own rule. This is the link: the window's terminals are
-//! built at the first claim, a Pane session's screen is a terminal of them
-//! written through the PTY feature's door, and what a terminal reports for
-//! the page goes out on the window's one facts channel.
+//! drives is its own rule; where a layout shows is the display's. This is
+//! the link: the window's terminals are built at the first claim, and the
+//! display attached to them then; a Pane session's screen is a terminal of
+//! them written through the PTY feature's door; and what a terminal or the
+//! display reports for the page goes out on the window's one facts channel.
 
 mod clipboard;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(test, feature = "host-harness"))]
+pub(crate) mod recording;
 mod screens;
 #[cfg(test)]
 pub(crate) mod tests;
+mod window;
 
 pub use clipboard::PluginClipboard;
+#[cfg(target_os = "macos")]
+pub use macos::web_content_gone;
+pub use window::{WindowDisplay, WindowFacts};
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
+use keepdeck_terminal::domain::display::ScrollerStyle;
 use keepdeck_terminal::domain::keys::Input;
 use keepdeck_terminal::domain::layout::{Layout, ViewTerminal};
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
+use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals};
@@ -36,8 +49,9 @@ use ts_rs::TS;
 
 use crate::session_machine::SessionMachine;
 
-/// What a terminal tells the page, on the window's facts channel.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+/// What a terminal or the window's display tells the page, on the window's
+/// facts channel.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
 pub enum TerminalFact {
@@ -48,6 +62,16 @@ pub enum TerminalFact {
     Fell { session: SessionId },
     /// The released terminal's last word: nothing of it comes after.
     Freed { session: SessionId },
+    /// The display's cell, in physical px at the window's scale: what a
+    /// hole's size is counted in.
+    CellMetrics { cell: CellMetrics },
+    /// The window's backing scale: CSS px to physical px.
+    Scale { scale: f64 },
+    /// Whether the page lets the display below it show through: told once
+    /// the display is attached, and never when it is not.
+    Transparency { on: bool },
+    /// How the system shows scrollbars, as the user set it.
+    ScrollerStyle { style: ScrollerStyle },
 }
 
 /// What a release did.
@@ -82,39 +106,60 @@ pub struct TerminalCore {
     sessions: SessionMachine,
     /// The clipboard the window's terminals write.
     clipboard: Arc<dyn Clipboard>,
+    /// How the window's display is attached, at the first claim.
+    display: Arc<dyn WindowDisplay>,
     /// The window's terminals, once a page has claimed them.
     window: Arc<Mutex<Option<Window>>>,
 }
 
-/// The window's terminals and where their facts go.
+/// The window's terminals, where their facts go, and what the window's
+/// display said of itself.
 struct Window {
     terminals: Arc<Terminals>,
     facts: Arc<Mutex<FactSink>>,
+    told: WindowFacts,
 }
 
 impl TerminalCore {
     /// No window's terminals yet: a Pane session opened before the page's
-    /// claim is refused. Once built, they write `clipboard`.
-    pub fn new(sessions: SessionMachine, clipboard: Arc<dyn Clipboard>) -> TerminalCore {
+    /// claim is refused. Once built, they write `clipboard`, and are shown
+    /// on the display `display` attaches.
+    pub fn new(
+        sessions: SessionMachine,
+        clipboard: Arc<dyn Clipboard>,
+        display: Box<dyn WindowDisplay>,
+    ) -> TerminalCore {
         TerminalCore {
             sessions,
             clipboard,
+            display: Arc::from(display),
             window: Arc::default(),
         }
     }
 
-    /// A page life claims the window's terminals: the first claim builds
-    /// them in `theme`'s colours, with the default history; every claim
-    /// after it is a new page life, whose views are its own, so the
-    /// terminals and their display forget the views of the one before; and
-    /// every claim makes `facts` the window's one facts channel. Answers the
-    /// epoch marker's format.
-    pub fn claim(&self, theme: TerminalTheme, facts: FactSink) -> Result<MarkerFormat, Unclaimed> {
+    /// A page life claims the window's terminals, and every claim makes
+    /// `facts` the window's one facts channel. The first claim builds them
+    /// in `theme`'s colours, with the default history, and attaches the
+    /// window's display to them at `text` — before it answers, so before
+    /// the page's first layout; what the display says of itself as it
+    /// attaches goes to `facts`. Its failure is logged, and final: the
+    /// terminals run with no display. Every claim after it is a new page
+    /// life, whose views are its own, so the terminals and their display
+    /// forget the views of the one before, and it hears what the display
+    /// said as it stands; its theme and text are the first's, which no page
+    /// life changes. Answers the epoch marker's format.
+    pub fn claim(
+        &self,
+        theme: TerminalTheme,
+        text: TextSize,
+        facts: FactSink,
+    ) -> Result<MarkerFormat, Unclaimed> {
         let mut window = lock(&self.window);
         match &*window {
             Some(window) => {
                 *lock(&window.facts) = facts;
                 window.terminals.connect();
+                window.told.replay();
             }
             None => {
                 let facts = Arc::new(Mutex::new(facts));
@@ -125,9 +170,15 @@ impl TerminalCore {
                     outlet(Arc::clone(&facts)),
                 )
                 .map_err(|_| Unclaimed::NoThread)?;
+                let terminals = Arc::new(terminals);
+                let told = WindowFacts::new(Arc::clone(&facts), Arc::clone(&terminals));
+                if let Some(port) = self.display.attach(text, told.clone(), &terminals) {
+                    terminals.attach(port);
+                }
                 *window = Some(Window {
-                    terminals: Arc::new(terminals),
+                    terminals,
                     facts,
+                    told,
                 });
             }
         }
@@ -141,6 +192,14 @@ impl TerminalCore {
     pub fn layout(&self, layout: Layout, views: &[ViewTerminal]) {
         if let Some(terminals) = self.terminals() {
             terminals.layout(layout, views);
+        }
+    }
+
+    /// The page's web content process died: its views go as a new page
+    /// life's would, before the page loaded again claims.
+    pub fn page_gone(&self) {
+        if let Some(terminals) = self.terminals() {
+            terminals.connect();
         }
     }
 
@@ -218,16 +277,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A page life claims the window's terminals: the connect door. Answers
-/// the format of the epoch marker the page renders.
+/// How the app's window attaches its display: below its page on macOS, and
+/// nowhere elsewhere.
+pub fn window_display(app: &tauri::AppHandle) -> Box<dyn WindowDisplay> {
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos::MacWindow::new(app.clone()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Box::new(window::NoDisplay)
+    }
+}
+
+/// A page life claims the window's terminals, its text at `text`: the
+/// connect door. A sync command, so on the main thread, where the window's
+/// display is attached. Answers the format of the epoch marker the page
+/// renders.
 #[tauri::command]
 pub fn term_claim(
     core: tauri::State<'_, TerminalCore>,
     theme: TerminalTheme,
+    text: TextSize,
     facts: tauri::ipc::Channel<TerminalFact>,
 ) -> Result<MarkerFormat, Unclaimed> {
     core.claim(
         theme,
+        text,
         Box::new(move |fact| {
             let _ = facts.send(fact);
         }),
@@ -235,7 +312,8 @@ pub fn term_claim(
 }
 
 /// The page's layout of the terminal views, and each view's terminal and
-/// size in cells.
+/// size in cells. A sync command: layouts reach the display in the order
+/// the page sends them.
 #[tauri::command]
 pub fn term_layout(
     core: tauri::State<'_, TerminalCore>,

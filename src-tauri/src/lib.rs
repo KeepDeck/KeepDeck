@@ -133,6 +133,10 @@ pub fn run() {
         })
         .menu(menu::build)
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
+    // The page's web content process dying ends its page life for the
+    // terminals too, and the page is loaded again.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(terminal_core::web_content_gone);
     compose(builder, move |app| {
         logging::install_panic_hook();
         logging::banner();
@@ -180,7 +184,7 @@ pub fn run() {
         // the catalogue once a day, off the main thread.
         price_catalogue::start(app.handle());
         Ok(())
-    }, home)
+    }, home, terminal_core::window_display)
     .build(context)
     .expect("error while building tauri application")
     // The app is going — take the agents with it.
@@ -225,11 +229,14 @@ pub fn run() {
 /// windowed app does — its banner and notifications, the updater, the legacy
 /// migrations, the price catalogue. `home` is the settings folder this copy
 /// owns — its claim and its lifecycle journal — taken before anything else
-/// ran ([`single`]): there is no app without it.
+/// ran ([`single`]): there is no app without it. `window` says how the
+/// window's terminal display is attached: below the page in the windowed
+/// app, a recording on the host harness's pipe.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
     home: single::Owned,
+    window: impl FnOnce(&tauri::AppHandle<R>) -> Box<dyn terminal_core::WindowDisplay> + Send + 'static,
 ) -> tauri::Builder<R> {
     builder
         .manage(history::HistoryIndex::default())
@@ -299,11 +306,12 @@ fn compose<R: tauri::Runtime>(
             app.manage(tasks);
             // The terminal core writes a Pane session's PTY through the
             // sessions machine's doors, and the clipboard through its
-            // plugin.
+            // plugin; it attaches the window's display at the page's claim.
             let clipboard = terminal_core::PluginClipboard::start(app.handle().clone())?;
             app.manage(terminal_core::TerminalCore::new(
                 sessions.clone(),
                 std::sync::Arc::new(clipboard),
+                window(app.handle()),
             ));
             app.manage(sessions);
             app.manage(roles);
@@ -507,7 +515,10 @@ mod tests {
     fn the_app_composes_on_the_test_runtime() {
         let home = tempfile::tempdir().unwrap();
         let crate::single::Admission::This(owned) = crate::single::enter(home.path()) else { panic!("a free home") };
-        compose(tauri::test::mock_builder(), |_| Ok(()), owned)
+        let window = |_: &tauri::AppHandle<_>| -> Box<dyn terminal_core::WindowDisplay> {
+            Box::new(terminal_core::recording::RecordingWindow::new(|_| ()))
+        };
+        compose(tauri::test::mock_builder(), |_| Ok(()), owned, window)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("the app builds on the test runtime");
     }

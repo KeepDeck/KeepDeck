@@ -471,7 +471,7 @@ describe("the page's session registry, on the host", () => {
       const { d, registry, facts } = await claimed();
       // It asks where its cursor is, prints two lines, and asks again.
       const program = paneShell(String.raw`printf '\033[6n'; title "cpr $(upto 52)"; printf 'one\r\ntwo\r\n'; printf '\033[6n'; title "cpr $(upto 52)"; exec sleep 30`);
-      const runs = () => [...new Set(facts.heard.map((fact) => fact.session))];
+      const runs = () => [...new Set(facts.heard.flatMap((fact) => ("session" in fact ? [fact.session] : [])))];
       registry.acquire("t-1", program, await d.leaseLaunch());
       await until("the first run asked twice", () => runs().length === 1 && facts.titles(runs()[0]).length === 2);
       expect(facts.titles(runs()[0])).toEqual([`cpr ${hex("\x1b[1;1R")}`, `cpr ${hex("\x1b[3;1R")}`]);

@@ -125,8 +125,9 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = "0.3"
 # A second copy on a held settings folder asks LaunchServices to reopen the
-# first one. Already in the build through tao, at the same version.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSWorkspace", "NSRunningApplication"] }
+# first one; the terminal's display is attached to the window's webview and
+# its window. Already in the build through tao, at the same version.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "NSRunningApplication"] }
 
 [dev-dependencies]
 # Paused time: a cleanup's limit is tested without waiting it out; macros:

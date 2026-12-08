@@ -1,9 +1,13 @@
-//! The core with the PTY feature's real doors and real programs in Pane
-//! sessions: a screen needs the page's claim, a program's title reaches the
-//! page that claimed last, a later claim is a new page life, the layout's
-//! sizes reach the program, a release answers what it did — and a flood
-//! reaches the screen whole and in order.
+//! The core with the PTY feature's real doors, real programs in Pane
+//! sessions, and a window whose display records what it is told: a screen
+//! needs the page's claim, the first claim attaches the display, a
+//! program's title reaches the page that claimed last, a later claim is a
+//! new page life that hears the display as it stands, the layout reaches
+//! the display and its sizes the program, a release answers what it did
+//! and a released terminal's last word is the page's last of it — and a
+//! flood reaches the screen whole and in order.
 
+use super::recording::{self, RecordingWindow, Told, CELL, SCALE};
 use super::*;
 use crate::session_machine::Tag;
 use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId};
@@ -11,19 +15,27 @@ use keepdeck_lifecycle::domain::machine::LaunchOwner;
 use keepdeck_pty_sessions::domain::mode::SessionMode;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
-use keepdeck_terminal::domain::display::TerminalDisplay;
-use keepdeck_terminal::domain::frame::{CellText, Frame};
+use keepdeck_terminal::domain::display::{DisplayFact, TerminalDisplay};
+use keepdeck_terminal::domain::frame::Frame;
 use keepdeck_terminal::domain::keys::Writer;
-use keepdeck_terminal::domain::layout::{Epoch, ViewId};
+use keepdeck_terminal::domain::layout::{CssRect, Epoch, Placed, ViewId};
 use keepdeck_terminal::domain::theme::Rgba;
+use keepdeck_terminal::infrastructure::terminals::Terminals;
 use keepdeck_vt::{LineNo, PromptMark};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Condvar;
 use std::time::{Duration, Instant};
 
 /// How long something a program is to do may take.
 const WAIT: Duration = Duration::from_secs(5);
+/// How long to listen for what must not come.
+const QUIET: Duration = Duration::from_millis(300);
+
+/// The text the tests' pages claim the terminals at.
+const TEXT: TextSize = TextSize {
+    size: 13.0,
+    line_height: 16.0,
+};
 
 fn theme() -> TerminalTheme {
     let gray = |v: u8| Rgba {
@@ -64,6 +76,94 @@ impl Pasteboard {
     fn texts(&self) -> Vec<String> {
         lock(&self.0).clone()
     }
+}
+
+/// What the recording window's display was told, as a test compares it.
+#[derive(Debug, PartialEq)]
+enum Call {
+    Attached(TextSize),
+    Connect,
+    Place(Layout),
+    /// A view's Frame, as text.
+    Show(ViewId, String),
+    Release(ViewId),
+}
+
+impl From<&Told> for Call {
+    fn from(told: &Told) -> Call {
+        match told {
+            Told::Attached(text) => Call::Attached(*text),
+            Told::Connect => Call::Connect,
+            Told::Place(layout) => Call::Place(layout.clone()),
+            Told::Show(view, frame) => Call::Show(*view, recording::text(frame)),
+            Told::Release(view) => Call::Release(*view),
+        }
+    }
+}
+
+/// What the display was told and not asked for yet.
+fn calls(told: &Receiver<Told>) -> Vec<Call> {
+    told.try_iter().map(|told| Call::from(&told)).collect()
+}
+
+/// A window whose display records, and which hands on where its display
+/// tells what it says of itself — for a test to tell more, as a display
+/// does after it attached.
+struct Recorded {
+    recording: RecordingWindow,
+    facts: Sender<WindowFacts>,
+}
+
+impl WindowDisplay for Recorded {
+    fn attach(
+        &self,
+        text: TextSize,
+        told: WindowFacts,
+        terminals: &Arc<Terminals>,
+    ) -> Option<Arc<dyn TerminalDisplay>> {
+        let _ = self.facts.send(told.clone());
+        self.recording.attach(text, told, terminals)
+    }
+}
+
+/// The core, its window's display recording what it is told — to the
+/// channel answered, with the facts its display tells.
+fn recorded(sessions: &SessionMachine) -> (TerminalCore, Receiver<Told>, Receiver<WindowFacts>) {
+    let (tell, told) = channel();
+    let (facts, display) = channel();
+    let recording = RecordingWindow::new(move |told| {
+        let _ = tell.send(told);
+    });
+    let window = Recorded { recording, facts };
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard), Box::new(window));
+    (core, told, display)
+}
+
+/// A window whose display does not attach.
+struct Unattached;
+
+impl WindowDisplay for Unattached {
+    fn attach(
+        &self,
+        _: TextSize,
+        _: WindowFacts,
+        _: &Arc<Terminals>,
+    ) -> Option<Arc<dyn TerminalDisplay>> {
+        None
+    }
+}
+
+/// What the recording display says of itself at attach, as the page hears
+/// it.
+fn attached_facts() -> Vec<TerminalFact> {
+    vec![
+        TerminalFact::Transparency { on: true },
+        TerminalFact::Scale { scale: SCALE },
+        TerminalFact::CellMetrics { cell: CELL },
+        TerminalFact::ScrollerStyle {
+            style: ScrollerStyle::Overlay,
+        },
+    ]
 }
 
 /// A facts channel, and what it hears.
@@ -115,15 +215,32 @@ fn next_size(facts: &Receiver<TerminalFact>, session: SessionId) -> String {
     }
 }
 
-/// A layout of the first epoch that places no hole: the display's, which
-/// the core passes over.
-fn no_holes() -> Layout {
+/// The page's layout of `views`, each in a hole of its own.
+fn holes(views: &[ViewTerminal]) -> Layout {
+    let shown = views
+        .iter()
+        .map(|each| Placed {
+            view: each.view,
+            rect: CssRect {
+                x: 0.0,
+                y: 0.0,
+                width: 8.0 * f64::from(each.cols),
+                height: 16.0 * f64::from(each.rows),
+            },
+            clip: None,
+        })
+        .collect();
     Layout {
         epoch: Epoch(1),
-        shown: Vec::new(),
+        shown,
         ghost: None,
         blur: 0.0,
     }
+}
+
+/// `views` laid out as the page lays them out: in their holes.
+fn lay(core: &TerminalCore, views: &[ViewTerminal]) {
+    core.layout(holes(views), views);
 }
 
 /// Enter, pressed as the page sends it: an empty «paste and send».
@@ -190,22 +307,130 @@ fn exit(page: &Receiver<SessionEvent>, within: Duration) -> SessionEvent {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_session_before_any_claim_is_not_started() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
+    let (core, told, _) = recorded(&sessions);
     let (opened, _page) = open(&sessions, &core, 1, "/bin/sh", &["-c", "sleep 30"]).await;
     assert_eq!(opened, Err(NotStarted::NoScreen));
     assert!(
         sessions.machine.state().borrow().value.rows.is_empty(),
         "nothing registered"
     );
+    assert_eq!(calls(&told), [], "no display attached");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_claim_attaches_the_display_at_its_text_and_no_later_one_does() {
+    let sessions = SessionMachine::start();
+    let (core, told, _) = recorded(&sessions);
+    let (facts, heard) = sink();
+    assert_eq!(core.claim(theme(), TEXT, facts), Ok(MARKER));
+    assert_eq!(calls(&told), [Call::Attached(TEXT)]);
+    let heard: Vec<TerminalFact> = heard.try_iter().collect();
+    assert_eq!(
+        heard,
+        attached_facts(),
+        "what the display said as it attached, on the claim's channel"
+    );
+    let larger = TextSize {
+        size: 20.0,
+        line_height: 24.0,
+    };
+    let (facts, _heard) = sink();
+    core.claim(theme(), larger, facts).expect("claimed again");
+    assert_eq!(calls(&told), [Call::Connect], "a new page life, no attach");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_later_claim_is_a_new_page_life_that_hears_the_display_as_it_stands() {
+    let sessions = SessionMachine::start();
+    let (core, told, facts_of) = recorded(&sessions);
+    let (facts, first) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    assert_eq!(calls(&told), [Call::Attached(TEXT)]);
+    let display = facts_of.try_recv().expect("attached");
+    // The window moves to a screen of another scale: the display says so
+    // once, to the page that claimed.
+    let cell = CellMetrics {
+        width: 8,
+        height: 16,
+    };
+    display.display(DisplayFact::Scale(1.0));
+    display.display(DisplayFact::CellMetrics(cell));
+    display.display(DisplayFact::Occlusion(true));
+    let first: Vec<TerminalFact> = first.try_iter().skip(4).collect();
+    assert_eq!(
+        first,
+        [
+            TerminalFact::Scale { scale: 1.0 },
+            TerminalFact::CellMetrics { cell }
+        ],
+        "whether the window shows is the display's own"
+    );
+    for _ in 0..2 {
+        let (facts, heard) = sink();
+        core.claim(theme(), TEXT, facts).expect("claimed again");
+        assert_eq!(calls(&told), [Call::Connect], "the views forgotten");
+        let heard: Vec<TerminalFact> = heard.try_iter().collect();
+        assert_eq!(
+            heard,
+            [
+                TerminalFact::Transparency { on: true },
+                TerminalFact::Scale { scale: 1.0 },
+                TerminalFact::CellMetrics { cell },
+                TerminalFact::ScrollerStyle {
+                    style: ScrollerStyle::Overlay
+                },
+            ],
+            "the display's facts as they stand, in order"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_display_that_does_not_attach_leaves_the_terminals_running_without_it() {
+    let sessions = SessionMachine::start();
+    let core = TerminalCore::new(
+        sessions.clone(),
+        Arc::new(NoClipboard),
+        Box::new(Unattached),
+    );
+    let (facts, heard) = sink();
+    assert_eq!(core.claim(theme(), TEXT, facts), Ok(MARKER));
+    assert_eq!(heard.try_recv().ok(), None, "no transparency, no fact");
+    let (id, _page) = shell(&sessions, &core, 1, r"printf '\033]2;up\007'; sleep 30").await;
+    hear(&heard, &title(id, "up"));
+    sessions.stop_and_wait(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_layout_is_placed_on_the_display_and_a_page_gone_is_a_new_page_life() {
+    let sessions = SessionMachine::start();
+    let (core, told, _) = recorded(&sessions);
+    core.page_gone();
+    let (facts, _heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let _attached = calls(&told);
+    let view = ViewTerminal {
+        view: ViewId(1),
+        session: SessionId(7),
+        cols: 80,
+        rows: 24,
+    };
+    lay(&core, &[view]);
+    assert_eq!(calls(&told), [Call::Place(holes(&[view]))]);
+    core.page_gone();
+    assert_eq!(calls(&told), [Call::Connect]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_programs_title_reaches_the_page_that_claimed_last() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
+    let (core, _told, _) = recorded(&sessions);
     let (first, first_heard) = sink();
     assert_eq!(
-        core.claim(theme(), first).expect("the terminals start"),
+        core.claim(theme(), TEXT, first)
+            .expect("the terminals start"),
         MARKER
     );
     let script = r"printf '\033]2;one\007'; read line; printf '\033]2;two\007'; read line";
@@ -213,7 +438,10 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
     hear(&first_heard, &title(id, "one"));
 
     let (second, second_heard) = sink();
-    assert_eq!(core.claim(theme(), second).expect("claimed again"), MARKER);
+    assert_eq!(
+        core.claim(theme(), TEXT, second).expect("claimed again"),
+        MARKER
+    );
     core.input(id, enter());
     hear(&second_heard, &title(id, "two"));
     assert_eq!(
@@ -222,42 +450,6 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
         "the first page hears no more"
     );
     sessions.stop_and_wait(id).await;
-}
-
-/// A display that counts the page lives it is told of, and shows nothing.
-struct Lives(Arc<AtomicUsize>);
-
-impl TerminalDisplay for Lives {
-    fn connect(&self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-
-    fn place(&self, _: Layout) {}
-
-    fn show(&self, _: ViewId, _: Arc<Frame>) {}
-
-    fn release(&self, _: ViewId) {}
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn every_claim_after_the_first_is_a_new_page_life_for_the_terminals() {
-    let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions, Arc::new(NoClipboard));
-    let (facts, _heard) = sink();
-    core.claim(theme(), facts).expect("the terminals start");
-    let lives = Arc::new(AtomicUsize::new(0));
-    core.terminals()
-        .expect("claimed")
-        .attach(Arc::new(Lives(Arc::clone(&lives))));
-    for claim in 1..=2 {
-        let (facts, _heard) = sink();
-        core.claim(theme(), facts).expect("claimed again");
-        assert_eq!(
-            lives.load(Ordering::SeqCst),
-            claim,
-            "each later claim forgets the views of the page before"
-        );
-    }
 }
 
 #[test]
@@ -290,12 +482,94 @@ fn a_title_a_fall_and_a_last_word_go_to_the_page_and_no_other_fact() {
     );
 }
 
+/// `session`'s terminal shown in the page's one view, at the size it
+/// opened with.
+fn one_view(core: &TerminalCore, session: SessionId) -> ViewTerminal {
+    let view = ViewTerminal {
+        view: ViewId(1),
+        session,
+        cols: 80,
+        rows: 24,
+    };
+    lay(core, &[view]);
+    view
+}
+
+/// Waits for `view` to be shown `text`, passing over everything else.
+fn shown_in(told: &Receiver<Told>, view: ViewId, text: &str) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match told.recv_timeout(left).as_ref().map(Call::from) {
+            Ok(Call::Show(shown, frame)) if shown == view && frame == text => return,
+            Ok(_) => {}
+            Err(_) => panic!("{view:?} never showed {text:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_displays_cell_and_scale_reach_the_views_of_the_terminals() {
+    let sessions = SessionMachine::start();
+    let (core, told, facts_of) = recorded(&sessions);
+    let (facts, _heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    assert_eq!(calls(&told), [Call::Attached(TEXT)]);
+    let display = facts_of.try_recv().expect("attached");
+    let (id, _page) = shell(&sessions, &core, 1, "printf shown; sleep 30").await;
+    let view = one_view(&core, id).view;
+    shown_in(&told, view, "shown");
+    std::thread::sleep(QUIET);
+    let _drawn = calls(&told);
+    // The same cell at another scale: the views measure by both, so they
+    // draw what they show anew.
+    display.display(DisplayFact::Scale(1.0));
+    display.display(DisplayFact::CellMetrics(CELL));
+    shown_in(&told, view, "shown");
+    sessions.stop_and_wait(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_released_terminal_lets_its_view_go_shows_nothing_after_and_says_freed_last() {
+    let sessions = SessionMachine::start();
+    let (core, told, _) = recorded(&sessions);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let script = r"printf 'shown\033]2;named\007'; while :; do sleep 0.05; printf .; done";
+    let (id, _page) = shell(&sessions, &core, 1, script).await;
+    let view = one_view(&core, id);
+    hear(&heard, &title(id, "named"));
+    assert_eq!(core.release(id), Released::Freed);
+    hear(&heard, &TerminalFact::Freed { session: id });
+    let after: Vec<Call> = told.try_iter().map(|told| Call::from(&told)).collect();
+    let released = after
+        .iter()
+        .position(|call| call == &Call::Release(view.view))
+        .unwrap_or_else(|| panic!("its view let go: {after:?}"));
+    assert!(
+        after[released..]
+            .iter()
+            .all(|call| !matches!(call, Call::Show(..))),
+        "no Frame after the release: {after:?}"
+    );
+    // Its program writes on, and the page lays its view out again: nothing
+    // of it is shown or told.
+    lay(&core, &[view]);
+    std::thread::sleep(QUIET);
+    assert_eq!(calls(&told), [Call::Place(holes(&[view]))]);
+    assert_eq!(heard.try_recv().ok(), None, "freed is its last word");
+    sessions.stop_and_wait(id).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_layouts_size_reaches_the_terminals_program() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
+    let (core, _told, _) = recorded(&sessions);
     let (facts, heard) = sink();
-    core.claim(theme(), facts).expect("the terminals start");
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
     // Each answer numbered: a terminal hands out a title only when it is
     // new.
     let script = r#"n=0; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s\007' "$n" "$(stty size)"; done"#;
@@ -304,8 +578,8 @@ async fn the_layouts_size_reaches_the_terminals_program() {
     core.input(id, enter());
     assert_eq!(next_size(&heard, id), "24 80", "the spec's size first");
 
-    core.layout(
-        no_holes(),
+    lay(
+        &core,
         &[ViewTerminal {
             view: ViewId(1),
             session: id,
@@ -334,14 +608,15 @@ async fn the_layouts_size_reaches_the_terminals_program() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
     let sessions = SessionMachine::start();
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
+    let (core, _told, _) = recorded(&sessions);
     assert_eq!(
         core.release(SessionId(1)),
         Released::Nothing,
         "no claim, no terminal"
     );
     let (facts, _heard) = sink();
-    core.claim(theme(), facts).expect("the terminals start");
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
     let (id, page) = shell(&sessions, &core, 1, "printf done; exit 0").await;
     exit(&page, WAIT);
     assert_eq!(core.release(id), Released::Freed, "its exit freed nothing");
@@ -358,14 +633,16 @@ fn numbers(from: u32, to: u32) -> String {
 async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its_size() {
     let sessions = SessionMachine::start();
     let pasteboard = Arc::new(Pasteboard::default());
-    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _);
+    let window = Box::new(RecordingWindow::new(|_| ()));
+    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
     assert_eq!(
         core.copy(SessionId(1)).await,
         Copied::Nothing,
         "no claim, no terminal"
     );
     let (facts, heard) = sink();
-    core.claim(theme(), facts).expect("the terminals start");
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
     let script = r"seq 1 30; printf '\033]2;printed\007'; sleep 30";
     let (id, _page) = shell(&sessions, &core, 1, script).await;
     hear(&heard, &title(id, "printed"));
@@ -390,9 +667,11 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
 async fn the_history_limit_the_page_sets_is_what_its_terminals_keep() {
     let sessions = SessionMachine::start();
     let pasteboard = Arc::new(Pasteboard::default());
-    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _);
+    let window = Box::new(RecordingWindow::new(|_| ()));
+    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
     let (facts, heard) = sink();
-    core.claim(theme(), facts).expect("the terminals start");
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
     core.set_history_limit(5);
     // 40 lines on a screen of 24 rows, the cursor's below them: 17 went
     // into the history, which keeps the last 5.
@@ -450,7 +729,11 @@ impl Seen {
         let deadline = Instant::now() + within;
         let mut heard = lock(&self.heard);
         loop {
-            let shown = heard.frame.as_deref().map(text).unwrap_or_default();
+            let shown = heard
+                .frame
+                .as_deref()
+                .map(recording::text)
+                .unwrap_or_default();
             let left = deadline.saturating_duration_since(Instant::now());
             let whole = heard.last == Some(last) && shown == tail;
             if whole || heard.wrong.is_some() || left.is_zero() {
@@ -463,68 +746,6 @@ impl Seen {
                 .0;
         }
     }
-}
-
-/// A Frame's rows as text, each without its trailing blanks.
-fn text(frame: &Frame) -> String {
-    let rows: Vec<String> = frame
-        .rows
-        .iter()
-        .map(|row| {
-            let cells: String = row
-                .cells
-                .iter()
-                .map(|cell| match &cell.text {
-                    CellText::Blank => " ".to_string(),
-                    CellText::Char(c) => c.to_string(),
-                    CellText::Cluster(cluster) => cluster.to_string(),
-                })
-                .collect();
-            cells.trim_end().to_string()
-        })
-        .collect();
-    rows.join("\n").trim_end().to_string()
-}
-
-/// A display that keeps the latest Frame it is shown, in `seen`.
-struct Recorder(Arc<Seen>);
-
-impl TerminalDisplay for Recorder {
-    fn connect(&self) {}
-
-    fn place(&self, _: Layout) {}
-
-    fn show(&self, _: ViewId, frame: Arc<Frame>) {
-        self.0.frame(frame);
-    }
-
-    fn release(&self, _: ViewId) {}
-}
-
-/// The core as the page's claim builds it, its facts to `seen` — and its
-/// terminals shown on a display that keeps their latest Frame there, which
-/// the claim attaches none to while the window has none.
-fn seen_by(sessions: &SessionMachine, seen: &Arc<Seen>) -> TerminalCore {
-    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard));
-    let sink = Arc::clone(seen);
-    core.claim(theme(), Box::new(move |fact| sink.fact(fact)))
-        .expect("the terminals start");
-    core.terminals()
-        .expect("claimed")
-        .attach(Arc::new(Recorder(Arc::clone(seen))));
-    core
-}
-
-/// `session`'s terminal shown in the page's one view, at the size it
-/// opened with.
-fn one_view(core: &TerminalCore, session: SessionId) {
-    let view = ViewTerminal {
-        view: ViewId(1),
-        session,
-        cols: 80,
-        rows: 24,
-    };
-    core.layout(no_holes(), &[view]);
 }
 
 /// Line `n` of the flood's file as the screen shows it: its number, then
@@ -566,9 +787,20 @@ async fn cat_flood(bytes: usize) -> Duration {
     let tail: Vec<String> = (lines - 23..lines).map(shown).collect();
     let tail = tail.join("\n");
 
+    // The core as the page's claim builds it, its facts to `seen`, and its
+    // window's display keeping there the latest Frame it is shown.
     let sessions = SessionMachine::start();
     let seen = Arc::new(Seen::default());
-    let core = seen_by(&sessions, &seen);
+    let shows = Arc::clone(&seen);
+    let window = RecordingWindow::new(move |told| {
+        if let Told::Show(_, frame) = told {
+            shows.frame(frame);
+        }
+    });
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard), Box::new(window));
+    let facts = Arc::clone(&seen);
+    core.claim(theme(), TEXT, Box::new(move |fact| facts.fact(fact)))
+        .expect("the terminals start");
     let started = Instant::now();
     let (opened, page) = open(&sessions, &core, 1, "/bin/cat", &[&path.to_string_lossy()]).await;
     let id = opened.expect("cat starts");
@@ -589,7 +821,11 @@ async fn cat_flood(bytes: usize) -> Duration {
     );
     assert_eq!(last, Some(lines - 1), "the last line read");
     let frame = frame.expect("a Frame");
-    assert_eq!(text(&frame), tail, "the screen shows the file's tail");
+    assert_eq!(
+        recording::text(&frame),
+        tail,
+        "the screen shows the file's tail"
+    );
     let numbers: Vec<u64> = frame.rows.iter().map(|row| row.id.line.0).collect();
     let due: Vec<u64> = (lines - 23..=lines).map(|n| n as u64).collect();
     assert_eq!(numbers, due, "each line its own, none lost or split");

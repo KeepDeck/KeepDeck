@@ -7,6 +7,7 @@ use super::{link, OpenError, SessionMachine, Stopped};
 use crate::lifecycle::{AppDoors, Lifecycle};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
+use crate::terminal_core::recording::RecordingWindow;
 use crate::terminal_core::tests::NoClipboard;
 use crate::terminal_core::TerminalCore;
 use keepdeck_lifecycle::domain::dir::Dir;
@@ -80,7 +81,12 @@ struct Rig {
 /// The app's terminal core, as the spawn door is handed it: no page has
 /// claimed its terminals.
 fn core(sessions: &SessionMachine) -> Arc<TerminalCore> {
-    Arc::new(TerminalCore::new(sessions.clone(), Arc::new(NoClipboard)))
+    let window = Box::new(RecordingWindow::new(|_| ()));
+    Arc::new(TerminalCore::new(
+        sessions.clone(),
+        Arc::new(NoClipboard),
+        window,
+    ))
 }
 
 async fn rig() -> Rig {

@@ -1,14 +1,19 @@
 // The window's terminal core as the page meets it: its claim, the facts it
-// tells the page, and programs run in Pane sessions. A Pane session's output
-// goes to the core and never to the page, so such a program says what it
-// read through the one thing of it the page hears: its title.
+// tells the page, what the window's display is told, and programs run in
+// Pane sessions. A Pane session's output goes to the core and never to the
+// page, so such a program says what it read through the one thing of it the
+// page hears: its title — and, once a layout shows it, the text the display
+// is shown.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { PaneSpawnSpec } from "../../app/ptyManager";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { MarkerFormat } from "../../ipc/generated/terminal/MarkerFormat";
 import type { Rgba } from "../../ipc/generated/terminal/Rgba";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import type { TerminalTheme } from "../../ipc/generated/terminal/TerminalTheme";
+import type { TextSize } from "../../ipc/generated/terminal/TextSize";
+import type { Host } from "./host";
 
 const rgb = (r: number, g: number, b: number): Rgba => ({ r, g, b, a: 255 });
 
@@ -40,6 +45,9 @@ export const hostTheme: TerminalTheme = {
   ],
 };
 
+/** The text a scenario's page claims the terminals at. */
+export const hostText: TextSize = { size: 13, lineHeight: 16 };
+
 /** What the window's terminals told the page, from its claim on. */
 export interface TerminalFacts {
   /** Every fact, in the order the core sent them. */
@@ -48,18 +56,48 @@ export interface TerminalFacts {
   titles(session: SessionId): string[];
 }
 
-/** Claim the window's terminals as a page life does — in `theme`'s colours
- * — and hear what they tell the page from then on. A Pane session opens
- * only once they are claimed. */
-export async function claimTerminals(theme: TerminalTheme = hostTheme): Promise<TerminalFacts> {
+/** Claim the window's terminals as a page life does — in `theme`'s colours,
+ * its text at `text` — and hear what they tell the page from then on. A
+ * Pane session opens only once they are claimed. */
+export async function claimTerminals(theme: TerminalTheme = hostTheme, text: TextSize = hostText): Promise<TerminalFacts> {
   const heard: TerminalFact[] = [];
   const facts = new Channel<TerminalFact>();
   facts.onmessage = (fact) => heard.push(fact);
-  await invoke<MarkerFormat>("term_claim", { theme, facts });
+  await invoke<MarkerFormat>("term_claim", { theme, text, facts });
   return {
     heard,
     titles: (session) => heard.flatMap((fact) => (fact.kind === "title" && fact.session === session ? [fact.title] : [])),
   };
+}
+
+/** A call the window's display was told, as the host says it on its pipe:
+ * attached at a claim's text, a new page life, a layout placed — each view
+ * it shows at its hole — a view's Frame shown, as its rows' text, a view
+ * let go. The host's display attaches at the first claim and says then that
+ * the page shows it through, at scale 2, with a cell of 16 × 32 and overlay
+ * scrollers. */
+export type Displayed =
+  | { display: "attached"; text: TextSize }
+  | { display: "connect" }
+  | { display: "place"; epoch: number; shown: { view: number; rect: CssRect }[] }
+  | { display: "show"; view: number; text: string }
+  | { display: "release"; view: number };
+
+const DISPLAYED: Record<Displayed["display"], true> = { attached: true, connect: true, place: true, show: true, release: true };
+
+/** Whether a line the host said is a call the window's display was told. */
+function isDisplayed(said: unknown): said is Displayed {
+  if (typeof said !== "object" || said === null || !("display" in said)) return false;
+  return typeof said.display === "string" && Object.prototype.hasOwnProperty.call(DISPLAYED, said.display);
+}
+
+/** What the window's display was told, from `mark` on the tape, in order. */
+export function displayed(host: Pick<Host, "tape">, mark = 0): Displayed[] {
+  return host.tape.slice(mark).flatMap(({ way, line }) => {
+    if (way !== "← host" || !line.includes('"display"')) return [];
+    const said: unknown = JSON.parse(line);
+    return isDisplayed(said) ? [said] : [];
+  });
 }
 
 /** What every Pane program's script starts with: its terminal raw and

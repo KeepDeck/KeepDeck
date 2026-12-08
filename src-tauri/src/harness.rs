@@ -9,7 +9,13 @@
 //! - out: `{"ready": true}` once the app's setup has run; `{"id", "ok"}` or
 //!   `{"id", "error"}` per command; `{"channel", "index", "message"}` per
 //!   message of any channel a command was handed; `{"event", "payload"}` per
-//!   watched event.
+//!   watched event; `{"display", …}` per call the window's terminal display
+//!   is told — a recording, attached at the page's first claim, which says
+//!   at attach that the page shows it through, at scale 2, with a cell of
+//!   16 × 32 and overlay scrollers: `{"display": "attached", "text"}`,
+//!   `{"display": "connect"}`, `{"display": "place", "epoch", "shown":
+//!   [{"view", "rect"}]}`, `{"display": "show", "view", "text"}` (the
+//!   Frame's rows as text), `{"display": "release", "view"}`.
 //!
 //! Each request enters [`tauri::Webview::on_message`], the same entry a
 //! window's IPC takes, so the app's generated command wrappers run as they
@@ -17,6 +23,9 @@
 //! commands. When the pipe closes, the host stops its sessions and exits.
 
 use crate::session_machine::SessionMachine;
+use crate::terminal_core::recording::{text, RecordingWindow, Told};
+use crate::terminal_core::WindowDisplay;
+use keepdeck_terminal::domain::layout::CssRect;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -88,6 +97,30 @@ struct Heard<'a> {
     payload: Option<&'a RawValue>,
 }
 
+/// What the window's terminal display is told, on the pipe.
+fn displayed(told: Told) {
+    let rect = |rect: CssRect| json!({ "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height });
+    say(match told {
+        Told::Attached(size) => {
+            let size = json!({ "size": size.size, "lineHeight": size.line_height });
+            json!({ "display": "attached", "text": size })
+        }
+        Told::Connect => json!({ "display": "connect" }),
+        Told::Place(layout) => {
+            let shown: Vec<Value> = layout
+                .shown
+                .iter()
+                .map(|placed| json!({ "view": placed.view.0, "rect": rect(placed.rect) }))
+                .collect();
+            json!({ "display": "place", "epoch": layout.epoch.0, "shown": shown })
+        }
+        Told::Show(view, frame) => {
+            json!({ "display": "show", "view": view.0, "text": text(&frame) })
+        }
+        Told::Release(view) => json!({ "display": "release", "view": view.0 }),
+    });
+}
+
 /// Serve the app over the pipe until it closes.
 pub fn serve() {
     // The app's home must be the test's: a host on a real one would read and
@@ -113,7 +146,10 @@ pub fn serve() {
     if log::set_logger(&LOG).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
     }
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned)
+    let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
+        Box::new(RecordingWindow::new(displayed))
+    };
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),
