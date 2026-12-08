@@ -1,9 +1,7 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { appCss, readStyles, ruleBody, STYLES_DIR } from "./testSupport";
+import { appCss, pageCss, paintsNothing, readStyles, ruleBody } from "./testSupport";
 
 /**
  * The page's half of a native terminal, read off the shipped cascade: the hole
@@ -23,12 +21,6 @@ afterEach(() => {
   sheet.remove();
   document.body.innerHTML = "";
 });
-
-/** A box that paints nothing — as happy-dom spells it: an unset colour reads
- *  "", a cleared one `none`. */
-const paintsNothing = (style: CSSStyleDeclaration) =>
-  ["", "none", "transparent"].includes(style.backgroundColor) &&
-  ["", "none", "initial"].includes(style.backgroundImage);
 
 const styleOf = (selector: string) =>
   getComputedStyle(present(document.querySelector<HTMLElement>(selector), selector));
@@ -74,18 +66,11 @@ describe("the epoch marker", () => {
   });
 });
 
-/** The page's own first paint (index.html's inline style), which the shipped
- *  sheets have to beat on the body — mounted after them, so only specificity
- *  can. */
-const PAGE_STYLE = present(
-  /<style>([\s\S]*?)<\/style>/.exec(readFileSync(join(STYLES_DIR, "..", "..", "index.html"), "utf8")),
-  "index.html's inline style",
-)[1];
-
-/** The path from the root to a hole as App.tsx, DeckStage.tsx and AgentPane.tsx
- *  nest it, with what sits beside it: the exit strip under the hole, the
- *  workspace strip and the bar, a pane on xterm, a stopped pane's card, the
- *  dock. */
+/** The deck's boxes by their classes, as App.tsx, DeckStage.tsx and
+ *  AgentPane.tsx nest them, with what sits beside the hole: the exit strip
+ *  under it, the workspace strip and the bar, a selected pane on xterm, a
+ *  stopped pane's card, the dock. That the real tree paints nothing from a
+ *  pane's body up to the root is DeckStage.test.tsx's, on the tree itself. */
 const DECK = `
   <div id="root">
     <div class="deck">
@@ -126,23 +111,6 @@ const DECK = `
   </div>
 `;
 
-/** Every box from the root to the hole. */
-const CHAIN = [
-  "html",
-  "body",
-  "#root",
-  ".deck",
-  ".deck__main",
-  ".deck__body",
-  ".deck__stage",
-  ".deck__workspace",
-  ".deck__gridwrap",
-  ".deck__grid",
-  "#holed",
-  "#holed .pane__body",
-  ".terminal-hole",
-];
-
 const token = (name: string) =>
   present(new RegExp(`${name}:\\s*([^;]+);`).exec(readStyles("tokens.css")), name)[1];
 
@@ -151,7 +119,7 @@ describe("the page over the terminals", () => {
 
   beforeEach(() => {
     page = document.createElement("style");
-    page.textContent = PAGE_STYLE;
+    page.textContent = pageCss;
     document.head.append(page);
     document.body.innerHTML = DECK;
   });
@@ -165,11 +133,6 @@ describe("the page over the terminals", () => {
   const showBelow = () => {
     document.documentElement.dataset.terminals = "below";
   };
-
-  it("paints nothing from the root to a hole once the terminals show below it", () => {
-    showBelow();
-    expect(CHAIN.filter((selector) => !paintsNothing(styleOf(selector)))).toEqual([]);
-  });
 
   it("stays opaque while nothing shows below it", () => {
     // An opaque WKWebView under a page that paints nothing would show white:

@@ -121,6 +121,7 @@ import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
+import { appCss, pageCss, paintsNothing } from "../styles/testSupport";
 
 /** A team on the workspace root: what every fixture pane is on, since the
  * stage lays out the OPEN team's members and nothing else. */
@@ -1055,5 +1056,50 @@ describe("DeckStage — status frames across layouts", () => {
     expect(paneEl("pane-1").classList.contains("pane--frame-waiting")).toBe(
       true,
     );
+  });
+});
+
+describe("DeckStage — the page over the terminals", () => {
+  let sheets: HTMLStyleElement[];
+  let root: Root;
+
+  // The shipped sheets and index.html's own first paint, and the shell
+  // App.tsx mounts the stage in — App itself has no rig: its controller
+  // needs the whole runtime. Everything from the stage down is the tree.
+  beforeEach(() => {
+    sheets = [appCss, pageCss].map((css) => {
+      const sheet = document.createElement("style");
+      sheet.textContent = css;
+      document.head.append(sheet);
+      return sheet;
+    });
+    document.body.innerHTML = `
+      <div id="root"><div class="deck"><div class="deck__main"><div class="deck__body"><div class="deck__stage"></div></div></div></div></div>
+    `;
+    root = createRoot(present(document.querySelector<HTMLElement>(".deck__stage"), "the stage"));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    for (const sheet of sheets) sheet.remove();
+    delete document.documentElement.dataset.terminals;
+  });
+
+  it("paints nothing from a pane's body up to the root once the terminals show below the page", () => {
+    // One box painted anywhere on that path covers the terminals beneath
+    // every pane: a wrapper the stage or a pane gains is caught here.
+    act(() => root.render(withRuntime(createElement(DeckStage, props({ selectedPaneId: "pane-1" })))));
+    document.documentElement.dataset.terminals = "below";
+    const bodies = [...document.querySelectorAll<HTMLElement>(".pane__body")];
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      const painted: string[] = [];
+      for (let box: HTMLElement | null = body; box !== null; box = box.parentElement) {
+        if (!paintsNothing(getComputedStyle(box))) painted.push(`${box.tagName.toLowerCase()}.${box.className}`);
+      }
+      expect(painted).toEqual([]);
+    }
+    // And the walk reached the root through the stage's own boxes.
+    expect(bodies[0].closest(".deck__workspace")?.parentElement).toBe(document.querySelector(".deck__stage"));
   });
 });
