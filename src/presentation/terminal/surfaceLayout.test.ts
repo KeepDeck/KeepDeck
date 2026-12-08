@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { heard, NO_FACTS, type SurfaceFacts } from "./surfaceFacts";
 import { layoutOf, markerTransform, type MeasuredHole } from "./surfaceLayout";
 
-/** The facts the window's display tells as it attaches, sizing every hole. */
-const SIZED: SurfaceFacts = heard(heard(NO_FACTS, { kind: "cellMetrics", cell: { width: 16, height: 32 } }), { kind: "scale", scale: 2 });
+/** The facts the window's display tells as it attaches, sizing every hole:
+ * its scale, then the cell it measures at it. */
+const SIZED: SurfaceFacts = heard(heard(NO_FACTS, { kind: "scale", scale: 2 }), { kind: "cellMetrics", cell: { width: 16, height: 32 } });
 
 const hole = (view: number, over: Partial<MeasuredHole> = {}): MeasuredHole => ({
   view,
@@ -38,10 +39,22 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(layoutOf([empty, sliver, hole(3)], SIZED).shown.map((placed) => placed.view)).toEqual([3]);
   });
 
-  it("shows nothing until both the cell and the scale are known", () => {
+  it("shows nothing until the display's cell is known with the scale it was measured at", () => {
     expect(layoutOf([hole(1)], NO_FACTS).shown).toEqual([]);
     expect(layoutOf([hole(1)], heard(NO_FACTS, { kind: "scale", scale: 2 })).shown).toEqual([]);
     expect(layoutOf([hole(1)], heard(NO_FACTS, { kind: "cellMetrics", cell: { width: 16, height: 32 } })).shown).toEqual([]);
+  });
+
+  it("counts a hole in the cell of the scale it was measured at, never in a newer scale", () => {
+    // The window moves to a 1x screen: the display says the scale, then the
+    // cell it measures at it. A frame between the two sizes every hole as it
+    // was — not in a 2x cell at 1x, half of it.
+    const rescaled = heard(SIZED, { kind: "scale", scale: 1 });
+    expect(layoutOf([hole(1)], rescaled).terminals).toEqual([{ view: 1, session: 10, cols: 100, rows: 30 }]);
+    expect(layoutOf([hole(1)], rescaled).key).toBe(layoutOf([hole(1)], SIZED).key);
+    // Its own cell come, the hole is counted in it.
+    const measured = heard(rescaled, { kind: "cellMetrics", cell: { width: 9, height: 17 } });
+    expect(layoutOf([hole(1)], measured).terminals).toEqual([{ view: 1, session: 10, cols: 88, rows: 28 }]);
   });
 
   it("has one key for one layout, and another for any change of a box, a size or a terminal", () => {
@@ -51,7 +64,7 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(layoutOf([hole(1), hole(2, { visibility: "hidden" })], SIZED).key).toBe(key);
     expect(layoutOf([hole(1, { rect: { x: 13, y: 40, width: 800, height: 480 } })], SIZED).key).not.toBe(key);
     expect(layoutOf([hole(1, { session: 11 })], SIZED).key).not.toBe(key);
-    expect(layoutOf([hole(1)], heard(SIZED, { kind: "scale", scale: 1 })).key).not.toBe(key);
+    expect(layoutOf([hole(1)], heard(heard(SIZED, { kind: "scale", scale: 1 }), { kind: "cellMetrics", cell: { width: 16, height: 32 } })).key).not.toBe(key);
     expect(layoutOf([], SIZED).key).not.toBe(key);
   });
 });

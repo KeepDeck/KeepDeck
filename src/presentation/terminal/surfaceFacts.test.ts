@@ -7,14 +7,22 @@ const hear = (...facts: TerminalFact[]) => facts.reduce(heard, NO_FACTS);
 describe("heard — what the page knows of the window's terminals", () => {
   it("keeps the display's cell, scale and scroller style as last told", () => {
     const facts = hear(
-      { kind: "cellMetrics", cell: { width: 16, height: 32 } },
       { kind: "scale", scale: 2 },
+      { kind: "cellMetrics", cell: { width: 16, height: 32 } },
       { kind: "scrollerStyle", style: "overlay" },
       { kind: "scale", scale: 1 },
       { kind: "cellMetrics", cell: { width: 8, height: 16 } },
       { kind: "scrollerStyle", style: "legacy" },
     );
-    expect(facts).toMatchObject({ cell: { width: 8, height: 16 }, scale: 1, scroller: "legacy" });
+    expect(facts).toMatchObject({ cell: { metrics: { width: 8, height: 16 }, scale: 1 }, scale: 1, scroller: "legacy" });
+  });
+
+  it("keeps a cell with the scale it came under, until the cell of a new scale comes", () => {
+    const measured = hear({ kind: "scale", scale: 2 }, { kind: "cellMetrics", cell: { width: 16, height: 32 } });
+    const rescaled = heard(measured, { kind: "scale", scale: 1 });
+    expect(rescaled).toMatchObject({ cell: { metrics: { width: 16, height: 32 }, scale: 2 }, scale: 1 });
+    // A cell is measured at a scale: one told before any is no cell.
+    expect(hear({ kind: "cellMetrics", cell: { width: 16, height: 32 } }).cell).toBeNull();
   });
 
   it("keeps each terminal's last title, by its session", () => {

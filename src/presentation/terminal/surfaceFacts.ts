@@ -3,18 +3,29 @@ import type { CellMetrics } from "../../ipc/generated/terminal/CellMetrics";
 import type { ScrollerStyle } from "../../ipc/generated/terminal/ScrollerStyle";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 
+/** The display's cell, in physical pixels, and the scale — physical pixels
+ * to a CSS px — it was measured at: the two that count a hole in cells,
+ * always together. */
+export interface MeasuredCell {
+  metrics: CellMetrics;
+  scale: number;
+}
+
 /**
  * What the page knows of the window's terminals, from the facts its claim's
- * channel told it: the display's cell and scale, which size every hole in
- * cells; whether the page shows the display through; how the system shows
- * scrollbars, which a view's scrollbar follows; and each terminal's title,
- * until the terminal is freed.
+ * channel told it: the display's cell, with the scale it was measured at,
+ * which sizes every hole in cells; whether the page shows the display
+ * through; how the system shows scrollbars, which a view's scrollbar
+ * follows; and each terminal's title, until the terminal is freed.
  */
 export interface SurfaceFacts {
-  /** One cell, in physical pixels; none until the display says it. */
-  cell: CellMetrics | null;
-  /** Physical pixels to a CSS px (the window's backing scale); none until
-   * the display says it. */
+  /** The display's last cell, with the scale it came under: none until the
+   * display says a cell after a scale. A new scale leaves it as it was until
+   * the cell measured at that scale comes after it, so a hole is never
+   * counted in a cell of one scale at another. */
+  cell: MeasuredCell | null;
+  /** Physical pixels to a CSS px (the window's backing scale), as last told;
+   * none until the display says it. */
   scale: number | null;
   scroller: ScrollerStyle | null;
   /** Whether the display shows through the page. */
@@ -25,14 +36,16 @@ export interface SurfaceFacts {
 /** Before the first fact: nothing known, the page opaque. */
 export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null, transparent: false, titles: new Map() };
 
-/** What the page knows once it hears `fact`. A terminal's last word,
+/** What the page knows once it hears `fact`. A cell is kept with the scale
+ * last told — the display says a new scale, then the cell it measures at it
+ * — and one told before any scale is no cell. A terminal's last word,
  * `freed`, forgets its title: nothing of a released terminal outlives it on
  * the page. A terminal that fell says so for whoever words it; nothing on
  * the page keeps it yet. */
 export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
   switch (fact.kind) {
     case "cellMetrics":
-      return { ...facts, cell: fact.cell };
+      return { ...facts, cell: facts.scale === null ? null : { metrics: fact.cell, scale: facts.scale } };
     case "scale":
       return { ...facts, scale: fact.scale };
     case "transparency":
