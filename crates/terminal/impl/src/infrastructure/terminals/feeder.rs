@@ -51,7 +51,7 @@ use keepdeck_vt::{Packed, Setup, Toward, VtEmulator, Wheel};
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
-use crate::domain::frame::{self, Overlay};
+use crate::domain::frame::{self, Bar, Overlay};
 use crate::domain::keys::{self, Input, Route};
 use crate::domain::reports::{self, Report};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
@@ -618,6 +618,7 @@ impl Feeder {
             highlights: &[],
             cursor: draw.cursor,
             preedit: draw.preedit.as_deref(),
+            bar: Bar::default(),
         };
         let built = frame::build(
             screen.view_at(cols),

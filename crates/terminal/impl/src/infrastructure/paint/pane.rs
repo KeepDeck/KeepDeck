@@ -67,16 +67,17 @@ impl Pane {
 
     /// The size of a drawable that shows `frame` in this pane: its grid, in
     /// whole cells — the columns of its first row by the rows of the screen,
-    /// without the extra row a sub-row offset adds. A drawable follows the
-    /// grid, never the hole it is shown in, so a hole that changes size
-    /// redraws nothing and is never stretched.
+    /// without the extra row a sub-row offset adds — and the scrollbar's
+    /// track right of it. A drawable follows the grid, never the hole it is
+    /// shown in, so a hole that changes size redraws nothing and is never
+    /// stretched.
     pub fn size_for(&self, frame: &Frame) -> PixelSize {
         let columns = frame.rows.first().map_or(0, |row| row.cells.len());
         let extra = usize::from(frame.offset_px > 0.0);
         let rows = frame.rows.len().saturating_sub(extra);
         let CellMetrics { width, height } = self.cell.metrics;
         PixelSize {
-            width: columns as u32 * width,
+            width: columns as u32 * width + frame.bar.track_px,
             height: rows as u32 * height,
         }
     }

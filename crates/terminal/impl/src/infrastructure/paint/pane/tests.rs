@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
 use super::*;
-use crate::domain::frame::CellText;
+use crate::domain::frame::{CellText, FrameBar};
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::tests::{painter, screen, Target, TEXT};
 
@@ -86,6 +86,21 @@ fn a_pane_s_drawable_is_its_grid() {
         PixelSize {
             width: 0,
             height: 0
+        }
+    );
+    // The scrollbar's track beside the grid is the drawable's too.
+    let tracked = Frame {
+        bar: FrameBar {
+            track_px: 30,
+            thumb: None,
+        },
+        ..grid(24, 0.0)
+    };
+    assert_eq!(
+        pane.size_for(&tracked),
+        PixelSize {
+            width: whole.width + 30,
+            ..whole
         }
     );
 }

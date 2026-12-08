@@ -1,11 +1,12 @@
 //! The Frame: what one pane shows at one moment, the inputs [`build()`]
-//! makes one from, the rows a viewport shows ([`window()`]), and what a
-//! gliding Frame shows at a moment of its glide ([`glide_at()`]).
+//! makes one from, the rows a viewport shows ([`window()`]) and where they
+//! start ([`origin()`]), and what a gliding Frame shows at a moment of its
+//! glide ([`glide_at()`]).
 
 mod build;
 mod glide;
 
-pub use build::{build, window, Built};
+pub use build::{build, locate, origin, window, Built, Located};
 pub use glide::glide_at;
 
 use std::time::Duration;
@@ -31,8 +32,8 @@ pub struct Frame {
     /// Where the cursor stands and how it looks; a Block cursor's colours are
     /// already in its cells.
     pub cursor: Option<FrameCursor>,
-    /// Tinted runs, one per frame row they cover, drawn over the text in this
-    /// order.
+    /// Highlighted runs, one per frame row they cover, drawn over the text in
+    /// this order.
     pub highlights: Vec<FrameSpan>,
     /// What no cell paints: the pane's clear colour (the theme's background).
     pub background: Rgba,
@@ -40,19 +41,45 @@ pub struct Frame {
     /// row the glide passes over, and what it shows at a moment is its cut
     /// then ([`glide_at()`]) — it is never drawn whole.
     pub glide: Option<FrameGlide>,
+    /// The view's scrollbar: its track beside the grid, and its thumb.
+    pub bar: FrameBar,
+}
+
+/// A view's scrollbar as it is drawn: the track right of the grid,
+/// physical px — none for a scroller drawn over the content — and the
+/// thumb, while anything is held above the rows the view shows at the
+/// bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameBar {
+    pub track_px: u32,
+    pub thumb: Option<Thumb>,
+}
+
+/// Where the thumb stands along the grid's height, its top and its height
+/// as fractions of it; whether it is drawn now, and in what colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thumb {
+    pub top: f32,
+    pub height: f32,
+    pub shown: bool,
+    pub color: Rgba,
 }
 
 /// A Frame's glide: where the view stands at any time, `segment` — physical
 /// px from the Frame's first row's top to the view's top edge — until
 /// `stop`, where it stands still, and the view's height, `rows` rows of
 /// `row_px` each. The stop is the glide's in points, where the views
-/// decide it: a segment in px alone would decay to its floor later.
+/// decide it: a segment in px alone would decay to its floor later. The
+/// Frame's first row is held row `start` of `held`, which is where its
+/// thumb is cut from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGlide {
     pub segment: Segment,
     pub stop: Duration,
     pub rows: usize,
     pub row_px: f64,
+    pub start: usize,
+    pub held: usize,
 }
 
 impl FrameGlide {
@@ -163,25 +190,46 @@ pub struct Caret {
     pub col: u16,
 }
 
-/// Columns `start_col..end_col` (half-open) of one frame row, tinted.
+/// Columns `start_col..end_col` (half-open) of one frame row, tinted or
+/// underlined in `color`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameSpan {
     pub row: u16,
     pub start_col: u16,
     pub end_col: u16,
     pub color: Rgba,
+    pub look: SpanLook,
+}
+
+/// How a span is drawn over its cells: a tint over the whole cell, or a
+/// line along its bottom (the link under the pointer, as xterm draws it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpanLook {
+    Tint,
+    Underline,
 }
 
 // ---- the builder's inputs ----
 
 /// What a view lays over the screen it shows: the highlighted runs, the
-/// cursor's look, and the text an input method composes at the cursor and
-/// has not committed.
+/// cursor's look, the text an input method composes at the cursor and
+/// has not committed, and its scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay<'a> {
     pub highlights: &'a [Highlight],
     pub cursor: CursorLook,
     pub preedit: Option<&'a str>,
+    pub bar: Bar,
+}
+
+/// How a view draws its scrollbar: its track's width, physical px; whether
+/// its thumb shows now; and the least part of the grid's height the thumb
+/// takes, so a long history leaves it something to grab.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bar {
+    pub track_px: u32,
+    pub shown: bool,
+    pub least: f32,
 }
 
 /// Which of the held rows a Frame shows, as many as its view is tall.
@@ -210,20 +258,37 @@ pub enum Viewport {
     },
 }
 
-/// A highlighted run of text, linear in reading order, `start` included, `end`
-/// not.
+/// A highlighted run of text from `start` to `end`, in the `shape` it is
+/// read in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Highlight {
     pub kind: HighlightKind,
     pub start: TextPoint,
     pub end: TextPoint,
+    pub shape: Shape,
 }
 
-/// What a highlight is; its colour comes from the theme by kind. Search's kinds
-/// and a rectangular selection are added as cases.
+/// How a highlight's two points bound it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// In reading order: the start included, the end not.
+    Linear,
+    /// A rectangle at the view's width: on every row from the one holding
+    /// the upper point to the one holding the lower, the same columns, from
+    /// the left point's to the right one's.
+    Rect,
+}
+
+/// What a highlight is; its colour and its look come from its kind: the
+/// found text, the one the search stands on, the selection — tints, in
+/// the theme's colours — and the link under the pointer, underlined in the
+/// theme's foreground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HighlightKind {
+    Found,
+    FoundCurrent,
     Selection,
+    Link,
 }
 
 /// A place in the text: a logical line and a cell of it, counted along the

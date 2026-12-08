@@ -1,7 +1,7 @@
 //! The Frames the tests draw, and the text size they draw at.
 
 use keepdeck_terminal::domain::frame::{
-    CellStyle, CellText, CellWidth, Frame, FrameCell, FrameRow,
+    CellStyle, CellText, CellWidth, Frame, FrameBar, FrameCell, FrameRow,
 };
 use keepdeck_terminal::domain::metrics::TextSize;
 use keepdeck_terminal::domain::theme::Rgba;
@@ -51,5 +51,6 @@ pub fn screen(columns: usize, rows: u64, ch: char) -> Frame {
         highlights: Vec::new(),
         background,
         glide: None,
+        bar: FrameBar::default(),
     }
 }

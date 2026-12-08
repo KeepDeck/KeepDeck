@@ -1,7 +1,8 @@
 //! The rules that turn keepdeck-vt's screen into a Frame, each as xterm.js
 //! draws it today: which rows are shown, every cell's text, width, colours and
 //! style, the cursor, and the highlights laid over — and the text an input
-//! method composes, laid over the cells at the cursor.
+//! method composes, laid over the cells at the cursor, and where the
+//! scrollbar's thumb stands.
 
 use std::iter;
 use std::time::Duration;
@@ -12,9 +13,9 @@ use keepdeck_vt::{
 };
 
 use super::{
-    Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameCell, FrameCursor,
-    FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay, Underline, UnderlineStyle,
-    Viewport,
+    Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
+    FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
+    Shape, SpanLook, TextPoint, Thumb, Underline, UnderlineStyle, Viewport,
 };
 use crate::domain::scroll::{offset_at, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -33,7 +34,8 @@ pub struct Built {
 /// rows are known by the ids keepdeck-vt gives the screen's; its columns
 /// are the view's: the history laid out at the view's width, the screen cut
 /// to it (`RenderView::width`). The text composed is laid over the cells
-/// from the cursor on, and the cursor is drawn after it.
+/// from the cursor on, and the cursor is drawn after it. The thumb stands
+/// where the view does among the rows held ([`thumb_at`]).
 pub fn build(
     screen: RenderView<'_>,
     viewport: Viewport,
@@ -41,6 +43,7 @@ pub fn build(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Built {
+    let tall = rows.max(1);
     let shown = Shown::of(&screen, viewport, rows);
     let colors = screen.colors();
     let background = rgba(colors.background());
@@ -82,7 +85,24 @@ pub fn build(
             *slot = cell;
         }
     }
-    let highlights = spans(overlay.highlights, &rows, &starts, theme);
+    let highlights = spans(
+        &screen,
+        overlay.highlights,
+        &rows,
+        &starts,
+        shown.start,
+        theme,
+    );
+    let bar = FrameBar {
+        track_px: overlay.bar.track_px,
+        thumb: thumb_at(
+            shown.top(),
+            screen.held(),
+            tall,
+            &overlay.bar,
+            theme.scrollbar,
+        ),
+    };
     Built {
         frame: Frame {
             rows,
@@ -91,8 +111,58 @@ pub fn build(
             highlights,
             background,
             glide: shown.glide,
+            bar,
         },
         caret,
+    }
+}
+
+/// The thumb of a view `rows` rows tall whose top stands `top` rows down
+/// the `held` rows, as `bar` draws it in `color`: as tall as the part of
+/// the rows held the view shows — never less than `bar.least` of the grid —
+/// and placed by [`thumb_top`]; none when nothing is held above the
+/// bottom's rows.
+fn thumb_at(
+    top: f64,
+    held: usize,
+    rows: usize,
+    bar: &Bar,
+    color: crate::domain::theme::Rgba,
+) -> Option<Thumb> {
+    let bottom = held.checked_sub(rows).filter(|&bottom| bottom > 0)?;
+    let height = (rows as f32 / held as f32).max(bar.least).min(1.0);
+    Some(Thumb {
+        top: thumb_top(top, bottom, height),
+        height,
+        shown: bar.shown,
+        color,
+    })
+}
+
+/// Where a thumb `height` of the grid tall stands for a view whose top is
+/// `top` rows down, of the `bottom` it can stand at: as far down the rest
+/// of the grid as the view stands down those rows.
+pub(super) fn thumb_top(top: f64, bottom: usize, height: f32) -> f32 {
+    let down = (top / bottom.max(1) as f64).clamp(0.0, 1.0) as f32;
+    down * (1.0 - height)
+}
+
+/// Where the rows a Frame of `viewport` in a view `rows` rows tall shows
+/// start: the held index of its first row, and how far that row is drawn
+/// above the pane's top edge, physical px — for a glide, where the view
+/// stands as it starts.
+pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usize, f64) {
+    let shown = Shown::of(screen, viewport, rows);
+    match shown.glide {
+        Some(glide) => {
+            let down = (glide.segment.o0 / glide.row_px).floor();
+            let down = if down > 0.0 { down as usize } else { 0 };
+            (
+                shown.start + down,
+                glide.segment.o0 - down as f64 * glide.row_px,
+            )
+        }
+        None => (shown.start, f64::from(shown.offset_px)),
     }
 }
 
@@ -193,9 +263,21 @@ impl Shown {
                         stop,
                         rows,
                         row_px,
+                        start,
+                        held,
                     }),
                 }
             }
+        }
+    }
+
+    /// How far down the held rows the view stands: its first row's index —
+    /// for a glide, the one it starts from — in whole rows, as a view that
+    /// does not glide counts it.
+    fn top(&self) -> f64 {
+        match &self.glide {
+            Some(glide) => self.start as f64 + (glide.segment.o0 / glide.row_px).floor().max(0.0),
+            None => self.start as f64,
         }
     }
 }
@@ -500,29 +582,47 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 
-/// Each highlight, start and end put in reading order, as one span per frame
-/// row it covers, clipped to the row's columns, in the theme's colour for its
-/// kind and in the order given; an empty one draws nothing. A point's column
-/// counts along its whole line: a row of the line shows the cells from its
-/// own start (`starts`, by row).
+/// Each highlight as one span per frame row it covers, in its kind's colour
+/// and look, in the order given; an empty one draws nothing.
+///
+/// - **Linear:** start and end put in reading order, each row clipped to its
+///   columns. A point's column counts along its whole line: a row of the
+///   line shows the cells from its own start (`starts`, by row).
+/// - **Rect:** each point stands on the row of its line that holds its cell
+///   at the view's width ([`locate`]); every row from the upper one to the
+///   lower one spans the same columns, from the left point's to the right
+///   one's. The Frame's first row is held row `first`.
 fn spans(
+    screen: &RenderView<'_>,
     highlights: &[Highlight],
     rows: &[FrameRow],
     starts: &[u32],
+    first: usize,
     theme: &TerminalTheme,
 ) -> Vec<FrameSpan> {
-    highlights
-        .iter()
-        .flat_map(|highlight| {
-            let start = highlight.start.min(highlight.end);
-            let end = highlight.start.max(highlight.end);
-            let color = match highlight.kind {
-                HighlightKind::Selection => theme.selection,
-            };
-            rows.iter()
-                .zip(starts)
-                .enumerate()
-                .filter_map(move |(index, (row, &row_start))| {
+    let mut spans = Vec::new();
+    for highlight in highlights {
+        let (color, look) = match highlight.kind {
+            HighlightKind::Found => (theme.found, SpanLook::Tint),
+            HighlightKind::FoundCurrent => (theme.found_current, SpanLook::Tint),
+            HighlightKind::Selection => (theme.selection, SpanLook::Tint),
+            HighlightKind::Link => (theme.foreground, SpanLook::Underline),
+        };
+        let span = |index: usize, start_col: u32, end_col: u32| {
+            (start_col < end_col).then(|| FrameSpan {
+                row: to_u16(index),
+                start_col: to_u16(start_col as usize),
+                end_col: to_u16(end_col as usize),
+                color,
+                look,
+            })
+        };
+        match highlight.shape {
+            Shape::Linear => {
+                let start = highlight.start.min(highlight.end);
+                let end = highlight.start.max(highlight.end);
+                let covered = rows.iter().zip(starts).enumerate();
+                spans.extend(covered.filter_map(|(index, (row, &row_start))| {
                     let line = row.id.line;
                     if line < start.line || line > end.line {
                         return None;
@@ -531,16 +631,70 @@ fn spans(
                     let from = if line == start.line { start.col } else { 0 };
                     let to = if line == end.line { end.col } else { u32::MAX };
                     let clip = |col: u32| col.saturating_sub(row_start).min(cols);
-                    let (start_col, end_col) = (clip(from), clip(to));
-                    (start_col < end_col).then(|| FrameSpan {
-                        row: to_u16(index),
-                        start_col: to_u16(start_col as usize),
-                        end_col: to_u16(end_col as usize),
-                        color,
-                    })
-                })
-        })
-        .collect()
+                    span(index, clip(from), clip(to))
+                }));
+            }
+            Shape::Rect => {
+                let (Some(a), Some(b)) = (
+                    locate(screen, highlight.start),
+                    locate(screen, highlight.end),
+                ) else {
+                    continue;
+                };
+                let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
+                let (left, right) = (a.col.min(b.col), a.col.max(b.col));
+                spans.extend(rows.iter().enumerate().filter_map(|(index, row)| {
+                    let cols = row.cells.len() as u32;
+                    (top..=bottom)
+                        .contains(&(first + index))
+                        .then(|| span(index, left.min(cols), right.min(cols)))
+                        .flatten()
+                }));
+            }
+        }
+    }
+    spans
+}
+
+/// A text point at a view's width: the held row it stands on, and its
+/// column there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Located {
+    pub row: usize,
+    pub col: u32,
+}
+
+/// Where `point` stands at `screen`'s width: on the row of its line that
+/// holds its cell — the line's last row for a cell past its end, the
+/// column no farther than the row's end — none for a line not held.
+pub fn locate(screen: &RenderView<'_>, point: TextPoint) -> Option<Located> {
+    /// How many rows are laid out at a time: a line rarely has more.
+    const BATCH: usize = 8;
+    let held = screen.held();
+    let mut at = screen.index_of(keepdeck_vt::RowId {
+        line: point.line,
+        sub: 0,
+    });
+    let mut found = None;
+    'rows: while at < held {
+        let batch = at..(at + BATCH).min(held);
+        for row in screen.rows(batch.clone()) {
+            if row.id.line != point.line || (found.is_some() && row.start > point.col) {
+                break 'rows;
+            }
+            found = Some((at, row.start));
+            at += 1;
+        }
+        if at < batch.end {
+            break;
+        }
+    }
+    let (row, start) = found?;
+    let width = u32::try_from(screen.width()).unwrap_or(u32::MAX);
+    Some(Located {
+        row,
+        col: point.col.saturating_sub(start).min(width),
+    })
 }
 
 /// A frame row or column as the Frame counts it.

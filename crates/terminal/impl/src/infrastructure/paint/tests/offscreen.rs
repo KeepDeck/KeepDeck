@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use super::{empty_atlas, fill_atlas, painter, Target, TEXT};
 use crate::domain::frame::{
-    CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
-    FrameSpan, Underline, UnderlineStyle,
+    CellStyle, CellText, CellWidth, CursorShape, Frame, FrameBar, FrameCell, FrameCursor, FrameRow,
+    FrameSpan, SpanLook, Thumb, Underline, UnderlineStyle,
 };
 use crate::domain::metrics::{CellMetrics, TextSize};
 use crate::domain::theme::Rgba;
@@ -76,6 +76,7 @@ fn frame() -> Frame {
         highlights: Vec::new(),
         background: BACKGROUND,
         glide: None,
+        bar: FrameBar::default(),
     }
 }
 
@@ -382,6 +383,7 @@ fn a_selection_span_tints_its_cells_and_nothing_else() {
         start_col: 2,
         end_col: 5,
         color: SELECTION,
+        look: SpanLook::Tint,
     }];
     let pixels = draw(&frame);
     let tint = blend(SELECTION, BACKGROUND);
@@ -397,6 +399,118 @@ fn a_selection_span_tints_its_cells_and_nothing_else() {
 }
 
 #[test]
+fn an_underline_span_draws_a_stroke_along_its_cells_bottom() {
+    let mut frame = frame();
+    frame.highlights = vec![FrameSpan {
+        row: 1,
+        start_col: 2,
+        end_col: 5,
+        color: FOREGROUND,
+        look: SpanLook::Underline,
+    }];
+    let pixels = draw(&frame);
+    for col in 2..5 {
+        for (x, y, pixel) in pixels.cell(1, col) {
+            // A CSS px at 2×: the cell's two bottom pixel rows.
+            let want = if y >= CELL_H - 2 {
+                FOREGROUND
+            } else {
+                BACKGROUND
+            };
+            assert_eq!(pixel, want, "({col}: {x}, {y})");
+        }
+    }
+    assert!(pixels.cell_is(1, 1, BACKGROUND));
+    assert!(pixels.cell_is(1, 5, BACKGROUND));
+}
+
+#[test]
+fn spans_on_every_row_of_a_rectangle_tint_the_same_columns() {
+    let mut frame = frame();
+    frame.highlights = (0..3)
+        .map(|row| FrameSpan {
+            row,
+            start_col: 1,
+            end_col: 3,
+            color: SELECTION,
+            look: SpanLook::Tint,
+        })
+        .collect();
+    let pixels = draw(&frame);
+    let tint = blend(SELECTION, BACKGROUND);
+    for row in 0..3 {
+        for col in 1..3 {
+            assert!(pixels.cell(row, col).all(|(_, _, p)| within_one(p, tint)));
+        }
+        assert!(pixels.cell_is(row, 0, BACKGROUND));
+        assert!(pixels.cell_is(row, 3, BACKGROUND));
+    }
+    assert!(pixels.cell_is(3, 1, BACKGROUND));
+}
+
+const THUMB_COLOR: Rgba = rgb(200, 100, 50);
+
+/// `frame` with a thumb from a quarter of the grid to three quarters,
+/// shown or not, beside a track of `track_px`, drawn into a target as wide
+/// as the grid and the track: what it shows, by (x, y).
+fn barred(track_px: u32, shown: bool) -> impl Fn(u32, u32) -> Rgba {
+    let mut frame = frame();
+    frame.bar = FrameBar {
+        track_px,
+        thumb: Some(Thumb {
+            top: 0.25,
+            height: 0.5,
+            shown,
+            color: THUMB_COLOR,
+        }),
+    };
+    let mut painter = painter();
+    let mut pane = painter.pane(SCALE, TEXT);
+    let size = pane.size_for(&frame);
+    assert_eq!(
+        size.width,
+        SIZE.width + track_px,
+        "the drawable takes the track"
+    );
+    let target = Target::new(&painter, size);
+    painter.draw(&mut pane, &target.view, &Arc::new(frame));
+    let pixels = target.read(&painter);
+    move |x, y| pixels[(y * size.width + x) as usize]
+}
+
+#[test]
+fn a_thumb_beside_the_grid_stands_in_the_middle_of_its_track() {
+    // A track of 15 CSS px; a thumb of 7 in its middle, from row 1 to 3.
+    let at = barred(30, true);
+    let grid = SIZE.width;
+    for y in [CELL_H, 2 * CELL_H, 3 * CELL_H - 1] {
+        assert_eq!(at(grid + 8, y), THUMB_COLOR, "y {y}");
+        assert_eq!(at(grid + 21, y), THUMB_COLOR, "y {y}");
+        assert_eq!(at(grid + 7, y), BACKGROUND, "y {y}");
+        assert_eq!(at(grid + 22, y), BACKGROUND, "y {y}");
+        assert_eq!(at(grid - 1, y), BACKGROUND, "the grid, y {y}");
+    }
+    assert_eq!(at(grid + 15, CELL_H - 1), BACKGROUND, "above it");
+    assert_eq!(at(grid + 15, 3 * CELL_H), BACKGROUND, "below it");
+}
+
+#[test]
+fn a_thumb_over_the_content_stands_at_the_grid_s_right_edge_and_a_hidden_one_draws_nothing() {
+    // 7 CSS px wide, 2 from the edge.
+    let at = barred(0, true);
+    let right = SIZE.width - 4;
+    let y = 2 * CELL_H;
+    assert_eq!(at(right - 1, y), THUMB_COLOR);
+    assert_eq!(at(right - 14, y), THUMB_COLOR);
+    assert_eq!(at(right, y), BACKGROUND);
+    assert_eq!(at(right - 15, y), BACKGROUND);
+    let hidden = barred(0, false);
+    for x in 0..SIZE.width {
+        assert_eq!(hidden(x, y), BACKGROUND, "x {x}");
+    }
+}
+
+#[test]
 fn a_selection_tints_the_glyph_under_it() {
     let ink = rgb(239, 111, 111);
     let mut plain = frame();
@@ -407,6 +521,7 @@ fn a_selection_tints_the_glyph_under_it() {
         start_col: 2,
         end_col: 3,
         color: SELECTION,
+        look: SpanLook::Tint,
     }];
     let (before, after) = (draw(&plain), draw(&selected));
 

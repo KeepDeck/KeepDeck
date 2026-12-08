@@ -22,7 +22,9 @@ use super::instances::{GlyphInstance, RectInstance};
 use super::pane::CellLayout;
 use super::rows::{Made, RowCache, RowInstances};
 use super::text::{rasterize_glyph, TextShapeCache};
-use crate::domain::frame::{CellText, CursorShape, Frame, FrameCell, FrameRow, UnderlineStyle};
+use crate::domain::frame::{
+    CellText, CursorShape, Frame, FrameCell, FrameRow, SpanLook, UnderlineStyle,
+};
 use crate::domain::theme::Rgba;
 
 /// Where a single underline lies on the cell, as a fraction of its height.
@@ -305,22 +307,67 @@ fn decorations(
     }
 }
 
-/// What is drawn over the text: each highlighted run across its row, then a
-/// beam, underline or hollow cursor — a hollow one an outline of its cells,
-/// a stroke thick. A block cursor draws nothing here: its cells already
-/// carry its colours.
+/// What is drawn over the text: each highlighted run across its row — a
+/// tint over its cells, or a stroke along their bottom — then a beam,
+/// underline or hollow cursor — a hollow one an outline of its cells, a
+/// stroke thick — then the thumb, if it shows. A block cursor draws nothing
+/// here: its cells already carry its colours.
 fn over(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
     let (w, h) = cell.size_px();
     for span in &frame.highlights {
+        let (x, y) = (f32::from(span.start_col) * w, f32::from(span.row) * h);
+        let width = f32::from(span.end_col.saturating_sub(span.start_col)) * w;
+        let (pos, size) = match span.look {
+            SpanLook::Tint => ([x, y], [width, h]),
+            SpanLook::Underline => ([x, y + h - cell.stroke], [width, cell.stroke]),
+        };
         rects.push(RectInstance {
-            pos: [f32::from(span.start_col) * w, f32::from(span.row) * h],
-            size: [
-                f32::from(span.end_col.saturating_sub(span.start_col)) * w,
-                h,
-            ],
+            pos,
+            size,
             color: rgba(span.color),
         });
     }
+    cursor(frame, cell, rects);
+    thumb(frame, cell, rects);
+}
+
+/// The thumb's width, and the gap an overlay thumb leaves to the grid's
+/// right edge, in CSS px.
+const THUMB: f32 = 7.0;
+const THUMB_GAP: f32 = 2.0;
+
+/// The thumb, if it shows: in the middle of the track right of the grid,
+/// or — with no track — over the grid's right edge; as far down the grid
+/// and as tall as its fractions say. It stands still on the pane while the
+/// rows move by the Frame's offset.
+fn thumb(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
+    let Some(thumb) = frame.bar.thumb.filter(|thumb| thumb.shown) else {
+        return;
+    };
+    let (w, h) = cell.size_px();
+    let columns = frame.rows.first().map_or(0, |row| row.cells.len());
+    let extra = usize::from(frame.offset_px > 0.0);
+    let grid = (
+        columns as f32 * w,
+        frame.rows.len().saturating_sub(extra) as f32 * h,
+    );
+    let width = (THUMB * cell.scale).round().max(1.0);
+    let track = frame.bar.track_px as f32;
+    let x = if track > 0.0 {
+        grid.0 + ((track - width) / 2.0).round().max(0.0)
+    } else {
+        grid.0 - width - (THUMB_GAP * cell.scale).round()
+    };
+    rects.push(RectInstance {
+        pos: [x, (thumb.top * grid.1).round() + frame.offset_px.round()],
+        size: [width, (thumb.height * grid.1).round().max(1.0)],
+        color: rgba(thumb.color),
+    });
+}
+
+/// A beam, underline or hollow cursor.
+fn cursor(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
+    let (w, h) = cell.size_px();
     let Some(cursor) = frame.cursor else {
         return;
     };

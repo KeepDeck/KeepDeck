@@ -442,6 +442,8 @@ fn gliding(rows: u64, v0: f64) -> Frame {
             stop: START + stops_after(v0),
             rows: 4,
             row_px: 10.0,
+            start: 0,
+            held: rows as usize,
         }),
         ..screen(10, rows, CellText::Char('g'))
     }

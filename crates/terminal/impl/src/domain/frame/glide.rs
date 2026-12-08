@@ -2,14 +2,16 @@
 
 use std::time::Duration;
 
-use super::{Frame, FrameCursor, FrameSpan};
+use super::build::thumb_top;
+use super::{Frame, FrameBar, FrameCursor, FrameSpan, Thumb};
 use crate::domain::scroll::offset_at;
 
 /// What `frame` shows at `at`: a gliding Frame's cut — its view's rows from
 /// where the glide stands then (where it stopped, past its stop), clamped to the rows the Frame holds, one
 /// more when it stands a part of a row down, with the cursor and the
-/// highlights moved along and those cut off dropped — gliding no more; a
-/// Frame that does not glide is itself.
+/// highlights moved along and those cut off dropped, and the thumb where
+/// the view stands then — gliding no more; a Frame that does not glide is
+/// itself.
 pub fn glide_at(frame: &Frame, at: Duration) -> Frame {
     let Some(glide) = frame.glide else {
         return frame.clone();
@@ -51,5 +53,16 @@ pub fn glide_at(frame: &Frame, at: Duration) -> Frame {
             .collect(),
         background: frame.background,
         glide: None,
+        bar: FrameBar {
+            thumb: frame.bar.thumb.map(|thumb| Thumb {
+                top: thumb_top(
+                    (glide.start + first) as f64,
+                    glide.held.saturating_sub(glide.rows),
+                    thumb.height,
+                ),
+                ..thumb
+            }),
+            ..frame.bar
+        },
     }
 }

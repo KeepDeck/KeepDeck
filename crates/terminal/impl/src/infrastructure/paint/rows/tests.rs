@@ -10,8 +10,8 @@ use std::sync::Arc;
 use keepdeck_vt::{LineNo, RowId};
 
 use crate::domain::frame::{
-    CellStyle, CellText, CellWidth, CursorShape, Frame, FrameCell, FrameCursor, FrameRow,
-    FrameSpan, Underline, UnderlineStyle,
+    CellStyle, CellText, CellWidth, CursorShape, Frame, FrameBar, FrameCell, FrameCursor, FrameRow,
+    FrameSpan, SpanLook, Underline, UnderlineStyle,
 };
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::atlas::tests::TICKS_TO_FORGET;
@@ -84,6 +84,7 @@ fn screen(lines: Range<u64>) -> Frame {
         highlights: Vec::new(),
         background: BACKGROUND,
         glide: None,
+        bar: FrameBar::default(),
     }
 }
 
@@ -167,6 +168,7 @@ fn reused_rows_draw_what_a_fresh_pane_draws() {
         start_col: 2,
         end_col: 9,
         color: Rgba { a: 82, ..TINT },
+        look: SpanLook::Tint,
     }];
     let mut offset = cursor.clone();
     offset.offset_px = 5.0;

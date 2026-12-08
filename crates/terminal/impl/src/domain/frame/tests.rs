@@ -67,6 +67,7 @@ fn focused(highlights: &[Highlight]) -> Overlay<'_> {
         highlights,
         cursor: CursorLook::Focused { on: true },
         preedit: None,
+        bar: Bar::default(),
     }
 }
 
@@ -117,6 +118,7 @@ fn selection(start: (u64, u32), end: (u64, u32)) -> Highlight {
         kind: HighlightKind::Selection,
         start: point(start),
         end: point(end),
+        shape: Shape::Linear,
     }
 }
 
@@ -463,13 +465,15 @@ fn a_selection_is_one_span_per_row_clipped_to_the_frame() {
                 row: 0,
                 start_col: 2,
                 end_col: 4,
-                color
+                color,
+                look: SpanLook::Tint,
             },
             FrameSpan {
                 row: 1,
                 start_col: 0,
                 end_col: 4,
-                color
+                color,
+                look: SpanLook::Tint,
             },
         ]
     );
@@ -481,7 +485,8 @@ fn a_selection_is_one_span_per_row_clipped_to_the_frame() {
             row: 0,
             start_col: 0,
             end_col: 3,
-            color
+            color,
+            look: SpanLook::Tint,
         }]
     );
 }
@@ -938,6 +943,8 @@ fn a_glide_moves_until_its_speed_has_decayed_to_a_stop() {
         stop: stop(v0),
         rows: 2,
         row_px: ROW_PX,
+        start: 0,
+        held: 10,
     };
     let fast = glide(2000.0);
     assert!(fast.moving(ms(0)) && fast.moving(ms(100)));
@@ -1030,6 +1037,7 @@ fn overlaid(em: &VtEmulator, cursor: CursorLook, preedit: Option<&str>) -> Built
         highlights: &[],
         cursor,
         preedit,
+        bar: Bar::default(),
     };
     build(
         em.view(),
@@ -1104,6 +1112,7 @@ fn the_caret_is_the_cursor_s_cell_and_none_while_it_is_hidden_or_off_the_view() 
         highlights: &[],
         cursor: CursorLook::Unfocused,
         preedit: Some("x"),
+        bar: Bar::default(),
     };
     let built = build(off.view(), at(0, 0.0), 2, &theme(), &overlay);
     assert_eq!(built.caret, None, "its line is not shown");
@@ -1184,4 +1193,174 @@ fn composed_text_wraps_where_a_cluster_does_not_fit_and_is_cut_past_the_last_row
         [char('a'), char('b'), char('x'), char('y')]
     );
     assert_eq!(built.caret, caret(1, 3));
+}
+
+fn highlight(kind: HighlightKind, shape: Shape, start: (u64, u32), end: (u64, u32)) -> Highlight {
+    Highlight {
+        shape,
+        kind,
+        ..selection(start, end)
+    }
+}
+
+fn spans_of(f: &Frame) -> Vec<(u16, u16, u16)> {
+    f.highlights
+        .iter()
+        .map(|span| (span.row, span.start_col, span.end_col))
+        .collect()
+}
+
+#[test]
+fn a_rectangle_spans_the_same_columns_on_every_row_between_its_points() {
+    // Four lines on a 4 × 4 screen.
+    let em = screen(4, 4, b"abcd\r\nefgh\r\nijkl\r\nmnop");
+    let rect = |start, end| [highlight(HighlightKind::Selection, Shape::Rect, start, end)];
+    let f = frame(&em, Viewport::Bottom, &rect((0, 3), (2, 1)));
+    assert_eq!(spans_of(&f), [(0, 1, 3), (1, 1, 3), (2, 1, 3)]);
+    // Its corners in either order, the same rectangle.
+    let f = frame(&em, Viewport::Bottom, &rect((2, 1), (0, 3)));
+    assert_eq!(spans_of(&f), [(0, 1, 3), (1, 1, 3), (2, 1, 3)]);
+    // Equal columns: nothing.
+    let f = frame(&em, Viewport::Bottom, &rect((0, 2), (3, 2)));
+    assert_eq!(spans_of(&f), []);
+}
+
+#[test]
+fn a_rectangle_is_read_at_the_view_s_width() {
+    // `abcdef` wraps at 4: its cell 5 stands on its second row, column 1.
+    let em = screen(4, 3, b"abcdef\r\nxyz");
+    let rect = [highlight(
+        HighlightKind::Selection,
+        Shape::Rect,
+        (0, 0),
+        (0, 5),
+    )];
+    let f = frame(&em, Viewport::Bottom, &rect);
+    assert_eq!(spans_of(&f), [(0, 0, 1), (1, 0, 1)]);
+    let at = |point: (u64, u32)| {
+        locate(
+            &em.view(),
+            TextPoint {
+                line: LineNo(point.0),
+                col: point.1,
+            },
+        )
+    };
+    assert_eq!(at((0, 5)), Some(Located { row: 1, col: 1 }));
+    assert_eq!(at((1, 2)), Some(Located { row: 2, col: 2 }));
+    assert_eq!(at((7, 0)), None, "a line not held");
+}
+
+#[test]
+fn each_kind_has_its_colour_and_look() {
+    let em = history();
+    let theme = theme();
+    let kinds = [
+        (HighlightKind::Found, theme.found, SpanLook::Tint),
+        (
+            HighlightKind::FoundCurrent,
+            theme.found_current,
+            SpanLook::Tint,
+        ),
+        (HighlightKind::Selection, theme.selection, SpanLook::Tint),
+        (HighlightKind::Link, theme.foreground, SpanLook::Underline),
+    ];
+    for (kind, color, look) in kinds {
+        let f = frame(
+            &em,
+            at(1, 0.0),
+            &[highlight(kind, Shape::Linear, (1, 0), (1, 2))],
+        );
+        assert_eq!(
+            f.highlights,
+            [FrameSpan {
+                row: 0,
+                start_col: 0,
+                end_col: 2,
+                color,
+                look,
+            }],
+            "{kind:?}"
+        );
+    }
+}
+
+/// The Frame of a view `rows` tall standing at `viewport` with `bar`.
+fn barred(em: &VtEmulator, viewport: Viewport, rows: usize, bar: Bar) -> Frame {
+    let overlay = Overlay {
+        bar,
+        ..focused(&[])
+    };
+    build(em.view(), viewport, rows, &theme(), &overlay).frame
+}
+
+const BAR: Bar = Bar {
+    track_px: 30,
+    shown: true,
+    least: 0.0,
+};
+
+#[test]
+fn the_thumb_stands_where_the_view_does_down_the_rows_held() {
+    // 30 rows held, a view of 2: the thumb is 2/30 of the grid.
+    let em = numbered(30);
+    let height = 2.0 / 30.0;
+    let thumb = |viewport| barred(&em, viewport, 2, BAR).bar.thumb.expect("a thumb");
+    let bottom = thumb(Viewport::Bottom);
+    assert_eq!((bottom.top, bottom.height), (1.0 - height, height));
+    assert!(bottom.shown);
+    assert_eq!(bottom.color, theme().scrollbar);
+    assert_eq!(thumb(at(0, 0.0)).top, 0.0);
+    let half = thumb(at(14, 0.0)).top;
+    assert!((half - 0.5 * (1.0 - height)).abs() < 1e-6, "{half}");
+    // The track is carried as it is given.
+    assert_eq!(barred(&em, Viewport::Bottom, 2, BAR).bar.track_px, 30);
+    // Never shorter than its least.
+    let least = barred(&em, at(0, 0.0), 2, Bar { least: 0.25, ..BAR });
+    assert_eq!(least.bar.thumb.map(|thumb| thumb.height), Some(0.25));
+    // Hidden, it is still where it stands.
+    let hidden = barred(
+        &em,
+        Viewport::Bottom,
+        2,
+        Bar {
+            shown: false,
+            ..BAR
+        },
+    );
+    assert_eq!(hidden.bar.thumb.map(|thumb| thumb.shown), Some(false));
+}
+
+#[test]
+fn there_is_no_thumb_while_nothing_is_held_above_the_view() {
+    // Two rows on a two-row screen, and a view as tall as all that is held.
+    let em = screen(4, 2, b"a\r\nb");
+    let f = barred(&em, Viewport::Bottom, 2, BAR);
+    assert_eq!(
+        f.bar,
+        FrameBar {
+            track_px: 30,
+            thumb: None
+        }
+    );
+    let em = numbered(5);
+    assert_eq!(barred(&em, Viewport::Bottom, 5, BAR).bar.thumb, None);
+    assert!(barred(&em, Viewport::Bottom, 4, BAR).bar.thumb.is_some());
+}
+
+#[test]
+fn a_glide_cut_moves_the_thumb_with_the_rows() {
+    let em = numbered(200);
+    let gliding = barred(&em, gliding(20, 0.0, 2000.0), 2, BAR);
+    let start = glide_at(&gliding, ms(100));
+    assert_eq!(start.bar, barred(&em, at(20, 0.0), 2, BAR).bar);
+    let end = glide_at(&gliding, stop(2000.0));
+    let stood = end.rows[0].id.line.0;
+    let thumb = end.bar.thumb.expect("a thumb").top;
+    let want = barred(&em, at(stood, 0.0), 2, BAR)
+        .bar
+        .thumb
+        .expect("a thumb")
+        .top;
+    assert!((thumb - want).abs() < 1e-4, "{thumb} against {want}");
 }
