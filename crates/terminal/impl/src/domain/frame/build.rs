@@ -20,7 +20,8 @@ use crate::domain::theme::{Rgba, TerminalTheme};
 /// The Frame `screen` shows through `viewport` in a view `rows` rows tall,
 /// in the screen's colours, with `highlights` laid over in `theme`'s. Its
 /// rows are known by the ids keepdeck-vt gives the screen's; its columns
-/// are the screen's.
+/// are the view's: the history laid out at the view's width, the screen cut
+/// to it (`RenderView::width`).
 pub fn build(
     screen: RenderView<'_>,
     viewport: Viewport,
@@ -180,8 +181,9 @@ fn travel(segment: &Segment, stop: Duration) -> f64 {
 }
 
 /// The cursor, when the program shows it (DECTCEM) and its line is shown: on
-/// the last column while a wrap is pending, two columns wide on a wide
-/// character, in the screen's cursor colour.
+/// the screen's last column while a wrap is pending, whatever the view's
+/// width, and not drawn past the view's last column; two columns wide on a
+/// wide character, in the screen's cursor colour.
 fn cursor(screen: &RenderView<'_>, shown: &Shown) -> Option<FrameCursor> {
     let state = screen.cursor();
     let at = screen.visible_start() + state.row;
@@ -190,9 +192,10 @@ fn cursor(screen: &RenderView<'_>, shown: &Shown) -> Option<FrameCursor> {
     }
     let row = screen.row(at);
     let cells = row.cells();
-    let last = cells.len().checked_sub(1)?;
-    let col = state.col.min(last);
-    let columns = if cells[col].flags().wide_char() && col < last {
+    let col = state.col.min(screen.cols().saturating_sub(1));
+    // Past a narrower view's cut.
+    let cell = cells.get(col)?;
+    let columns = if cell.flags().wide_char() && col + 1 < cells.len() {
         2
     } else {
         1

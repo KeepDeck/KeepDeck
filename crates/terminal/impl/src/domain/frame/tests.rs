@@ -932,3 +932,73 @@ fn a_glide_moves_until_its_speed_has_decayed_to_a_stop() {
     assert!(!fast.moving(stop(2000.0)));
     assert!(!glide(0.5).moving(ms(100)), "too slow to move at all");
 }
+
+// ---- a view of another width ----
+
+/// Every row's text, wide tails skipped, trailing blanks cut.
+fn row_texts(frame: &Frame) -> Vec<String> {
+    frame
+        .rows
+        .iter()
+        .map(|row| {
+            let text: String = row
+                .cells
+                .iter()
+                .filter(|cell| cell.width != CellWidth::WideTail)
+                .map(|cell| match &cell.text {
+                    CellText::Blank => " ".to_string(),
+                    CellText::Char(c) => c.to_string(),
+                    CellText::Cluster(cluster) => cluster.to_string(),
+                })
+                .collect();
+            text.trim_end().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_view_at_another_width_is_built_of_its_own_rows() {
+    // `abcdef` wraps at 4 and leaves the screen whole; the screen holds
+    // `wxyz` and `q`.
+    let mut em = screen(4, 2, b"abcdef\r\nwxyz\r\nq");
+    let narrow = build(em.view_at(3), at(0, 0.0), 4, &theme(), &[]);
+    assert!(narrow.rows.iter().all(|row| row.cells.len() == 3));
+    let ids: Vec<(u64, u32)> = narrow
+        .rows
+        .iter()
+        .map(|row| (row.id.line.0, row.id.sub))
+        .collect();
+    assert_eq!(ids, [(0, 0), (0, 1), (1, 0), (2, 0)]);
+    assert_eq!(
+        row_texts(&narrow),
+        ["abc", "def", "wxy", "q"],
+        "the line laid out at 3, the screen cut"
+    );
+    let wide = build(em.view_at(6), Viewport::Bottom, 3, &theme(), &[]);
+    assert!(wide.rows.iter().all(|row| row.cells.len() == 6));
+    assert_eq!(row_texts(&wide), ["abcdef", "wxyz", "q"]);
+}
+
+#[test]
+fn the_cursor_past_a_narrower_view_s_cut_is_not_drawn_and_a_pending_wrap_stays_on_the_screen_s_last_column(
+) {
+    let cursor_at = |em: &mut VtEmulator, width: usize| {
+        let rows = em.view().visible_rows();
+        build(em.view_at(width), Viewport::Bottom, rows, &theme(), &[])
+            .cursor
+            .map(|cursor| (cursor.col, cursor.columns))
+    };
+    // The wrap pending after `abcd`: on the screen's last column, in a wider
+    // view too.
+    let mut em = screen(4, 2, b"abcd");
+    assert_eq!(cursor_at(&mut em, 6), Some((3, 1)));
+    assert_eq!(cursor_at(&mut em, 3), None, "past the cut");
+    // On column 2: drawn in a view of 3 columns, not in one of 2.
+    let mut em = screen(4, 2, b"ab");
+    assert_eq!(cursor_at(&mut em, 3), Some((2, 1)));
+    assert_eq!(cursor_at(&mut em, 2), None);
+    // On a wide character the cut leaves whole, and on one it splits.
+    let mut em = screen(4, 2, "日\x1b[2D".as_bytes());
+    assert_eq!(cursor_at(&mut em, 2), Some((0, 2)));
+    assert_eq!(cursor_at(&mut em, 1), Some((0, 1)), "its head blanked");
+}
