@@ -99,7 +99,7 @@ export function startTerminalSurface(): TerminalSurface {
   const resized = new ResizeObserver(request);
   new MutationObserver((records) => {
     if (records.some((record) => record.target !== claimed?.marker)) request();
-  }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   window.addEventListener("resize", request);
   // The ratio only arms the query: what a hole holds in cells is sized by
   // the display's own Scale fact.

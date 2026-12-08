@@ -160,6 +160,8 @@ while :; do sleep 0.05; done`),
     const workspace = document.createElement("div");
     workspace.style.visibility = "visible";
     const element = workspace.appendChild(document.createElement("div"));
+    // A word beside it, which a view changes in place.
+    const word = workspace.appendChild(document.createTextNode("Restart agent"));
     document.body.append(workspace);
     let rect: CssRect = { x: 12, y: 40, width: 800, height: 480 };
     element.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
@@ -254,6 +256,14 @@ while :; do sleep 0.05; done`),
       }),
     ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10 }]);
     expect(await oneLayout("a let-go hole laid out", () => letGoSecond())).toEqual(one(88, 24));
+    // A word on the page changed in place — as React rewrites a lone text —
+    // and moved the hole: laid out in the same frame, not one late.
+    expect(
+      await oneLayout("a hole a changed word moved laid out", () => {
+        rect = { ...rect, height: 320 };
+        word.data = "Restarting…";
+      }),
+    ).toEqual(one(88, 20));
 
     // Let go and released: the page hears its last word.
     letGo();
