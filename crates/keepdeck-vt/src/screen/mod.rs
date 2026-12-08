@@ -48,8 +48,10 @@ pub(crate) struct Screen {
     /// sees them again. The vector only grows.
     tabs: Vec<bool>,
     pub(crate) saved: SavedCursor,
-    /// Lines stored with changed rows since the last take.
-    stored_changes: Vec<LineNo>,
+    /// Lines stored with changed rows since the last take. None before the
+    /// first take, which counts every held line as changed: nothing is
+    /// recorded that nobody reads.
+    stored_changes: Option<Vec<LineNo>>,
     /// Every ring line counts as changed at the next take: the lines above
     /// them split or lost rows.
     restructured: bool,
@@ -92,7 +94,7 @@ impl Screen {
             top: 0,
             tabs: Vec::new(),
             saved: SavedCursor::default(),
-            stored_changes: Vec::new(),
+            stored_changes: None,
             restructured: false,
             renumbered: false,
             wipes: 0,

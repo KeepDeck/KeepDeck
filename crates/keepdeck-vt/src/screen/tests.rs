@@ -71,6 +71,33 @@ fn take_changes_names_logical_lines() {
 }
 
 #[test]
+fn nothing_is_recorded_until_the_first_take() {
+    // A terminal nobody takes changes from: 20 000 lines go past a limit of
+    // 100 rows, and the record of stored lines does not grow with them.
+    let mut screen = Screen::main(4, 2, 100);
+    let blank = Pen::default().erased();
+    for _ in 0..20_000 {
+        screen.x = 0;
+        printed(&mut screen, "ab");
+        screen.scroll(&blank, false);
+    }
+    assert_eq!(screen.stored_changes, None);
+    let mut lines = Vec::new();
+    assert!(
+        screen.take_changes(&mut lines),
+        "the first take is every line"
+    );
+    screen.x = 0;
+    printed(&mut screen, "ab");
+    screen.scroll(&blank, false);
+    assert_eq!(
+        screen.stored_changes,
+        Some(vec![LineNo(20_000)]),
+        "recorded once taken"
+    );
+}
+
+#[test]
 fn has_scrollback_is_main_with_a_limit() {
     assert!(Screen::main(4, 2, 1).has_scrollback());
     assert!(!Screen::main(4, 2, 0).has_scrollback());

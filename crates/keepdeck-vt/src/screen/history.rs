@@ -69,7 +69,9 @@ impl Screen {
                 self.restructured = true;
             }
             if changed {
-                self.stored_changes.push(LineNo(self.base));
+                if let Some(record) = &mut self.stored_changes {
+                    record.push(LineNo(self.base));
+                }
             }
             let arrival = arrivals
                 .binary_search_by_key(&self.base, |arrival| arrival.line)
@@ -185,7 +187,9 @@ impl Screen {
         };
         let rows = self.ring.rows;
         if let Closed::Matched { next, changed } = store.close_frame(rows) {
-            self.stored_changes.extend(changed);
+            if let Some(record) = &mut self.stored_changes {
+                record.extend(changed);
+            }
             self.base = next;
             self.renumbered = true;
         }
@@ -535,12 +539,16 @@ impl Screen {
 
     /// The held lines that changed since the last take, sorted, their rows'
     /// bits cleared; returns whether every held line counts as changed.
+    /// Every one does at the first take: a taker that never took has seen
+    /// none, so the lines stored before it are not recorded.
     pub(crate) fn take_changes(&mut self, lines: &mut Vec<LineNo>) -> bool {
-        let all = std::mem::take(&mut self.renumbered);
+        let never_taken = self.stored_changes.is_none();
+        let all = std::mem::take(&mut self.renumbered) | never_taken;
+        let record = self.stored_changes.get_or_insert_with(Vec::new);
         if let Some(store) = &self.store {
             let first = store.first().unwrap_or(u64::MAX);
             lines.extend(
-                self.stored_changes
+                record
                     .drain(..)
                     .filter(|line| line.0 >= first && store.holds(line.0)),
             );

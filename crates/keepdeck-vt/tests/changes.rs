@@ -160,6 +160,16 @@ fn ris_reports_all() {
 }
 
 #[test]
+fn the_first_take_reports_all() {
+    // Lines stored before anyone took are new to the first taker, as every
+    // held line is: nothing was recorded for them.
+    let mut em = screen(4, 2, 10, b"a\r\nb\r\nc\r\nd");
+    assert!(em.take_changes().all);
+    let again = em.take_changes();
+    assert!(!again.all && again.lines.is_empty(), "{again:?}");
+}
+
+#[test]
 fn take_clears() {
     let mut em = screen(4, 2, 10, b"ab");
     em.take_changes();

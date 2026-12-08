@@ -347,7 +347,8 @@ impl VtEmulator {
         std::mem::take(&mut self.state.facts)
     }
 
-    /// The lines that changed since the last take.
+    /// The lines that changed since the last take; the first take counts
+    /// every line as changed, and until it nothing is recorded.
     pub fn take_changes(&mut self) -> Changes {
         let mut lines = Vec::new();
         let renumbered = self.state.buffers.take_changes(&mut lines);
