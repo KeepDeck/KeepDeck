@@ -8,6 +8,8 @@
 //   `src/domain/terminal/keymap.ts`, on the keydown, and xterm's bytes
 //   where it lets the event through (Cmd+C is modelled with no selection);
 // - `press`: the key press the page's classifier must hand keepdeck-vt.
+//   With Ctrl or Cmd held the page sends it from the keydown, so it types
+//   nothing.
 // A row whose event rests on what macOS gives with Option, Ctrl or Cmd held
 // is `assumed`; `manual/assumed-events.json` lists those events for a person
 // to confirm (`manual/README.md`).
@@ -38,7 +40,8 @@ function today(page: PageKey, xterm: string | null): string | null {
 }
 
 /** The `KeyPress` keepdeck-vt reads: the key's class from its `keyCode`,
- * its one-character DOM `key`, and the keypress's character. */
+ * its one-character DOM `key`, and the keypress's character — none with
+ * Ctrl or Cmd held, whose keys the page sends from the keydown. */
 function press(page: PageKey, named: string | undefined, mods: Held): object {
   const ev = page.keydown;
   if (named) {
@@ -55,7 +58,7 @@ function press(page: PageKey, named: string | undefined, mods: Held): object {
     key: "Char",
     ...code,
     char: ev.key.length === 1 ? ev.key : null,
-    text: page.keypressCharCode === null ? null : String.fromCharCode(page.keypressCharCode),
+    text: mods.ctrl || mods.meta || page.keypressCharCode === null ? null : String.fromCharCode(page.keypressCharCode),
     ...mods,
   };
 }

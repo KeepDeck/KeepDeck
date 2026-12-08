@@ -1,0 +1,132 @@
+import type { CharCode } from "../../ipc/generated/terminal/CharCode";
+import type { Press } from "../../ipc/generated/terminal/Press";
+import type { PressKey } from "../../ipc/generated/terminal/PressKey";
+
+/** The fields of a keyboard event a hole's keys are classified by: plain
+ * data, so a DOM event and a fixture's row are read alike. `charCode` is
+ * the keypress's; a keydown's is not read. */
+export interface KeyEventFields {
+  key: string;
+  keyCode: number;
+  charCode: number;
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  isComposing: boolean;
+}
+
+/** What becomes of a key event on a hole:
+ * - `pass`: nothing is sent and the event is left alone — the composition
+ *   owns it, or it is not a key of the terminal's;
+ * - `send`: the press goes to the terminal now, the event cancelled
+ *   (`preventDefault` and `stopPropagation`) when `cancel`;
+ * - `await`: the keydown is left alone and its keypress carries the press. */
+export type KeyVerdict = { kind: "pass" } | { kind: "send"; press: Press; cancel: boolean } | { kind: "await" };
+
+/** The one owner of which key goes where on a hole: a keydown and the
+ * keypress that may follow it, classified in turn. */
+export interface KeyClassifier {
+  keydown(event: KeyEventFields): KeyVerdict;
+  keypress(event: KeyEventFields): KeyVerdict;
+}
+
+const PASS: KeyVerdict = { kind: "pass" };
+const AWAIT: KeyVerdict = { kind: "await" };
+
+/** The keys that type no character, by their DOM `key`: no keypress
+ * follows any of them that the terminal sends. */
+const NAMED: Readonly<Record<string, PressKey>> = {
+  Backspace: "Backspace",
+  Tab: "Tab",
+  Enter: "Enter",
+  Escape: "Escape",
+  ArrowLeft: "Left",
+  ArrowUp: "Up",
+  ArrowRight: "Right",
+  ArrowDown: "Down",
+  Insert: "Insert",
+  Delete: "Delete",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  F1: "F1",
+  F2: "F2",
+  F3: "F3",
+  F4: "F4",
+  F5: "F5",
+  F6: "F6",
+  F7: "F7",
+  F8: "F8",
+  F9: "F9",
+  F10: "F10",
+  F11: "F11",
+  F12: "F12",
+};
+
+/** A modifier pressed alone, by its DOM `key`. */
+const MODIFIERS: ReadonlySet<string> = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn", "FnLock", "OS"]);
+
+/** xterm's classes of a character key's `keyCode` beyond letters and
+ * digits. */
+const CODES: Readonly<Record<number, CharCode>> = { 32: "Space", 219: "BracketLeft", 220: "Backslash", 221: "BracketRight" };
+
+/** The keydown that composes: an input method's, or a dead key's. */
+function composes(event: KeyEventFields): boolean {
+  return event.isComposing || event.keyCode === 229 || event.key === "Dead";
+}
+
+/** A character key's press off its keydown: the class of its `keyCode`,
+ * its DOM `key` when that is one character, and the modifiers held. What it
+ * types is its keypress's. */
+function characterPress(event: KeyEventFields): Press {
+  const keyCode = event.keyCode;
+  const code: Pick<Press, "code" | "value"> =
+    keyCode >= 65 && keyCode <= 90
+      ? { code: "Letter", value: keyCode }
+      : keyCode >= 48 && keyCode <= 57
+        ? { code: "Digit", value: keyCode - 48 }
+        : { code: CODES[keyCode] ?? "Other" };
+  return { key: "Char", ...code, char: event.key.length === 1 ? event.key : null, text: null, ...held(event) };
+}
+
+function held(event: KeyEventFields): Pick<Press, "shift" | "alt" | "ctrl" | "meta"> {
+  return { shift: event.shiftKey, alt: event.altKey, ctrl: event.ctrlKey, meta: event.metaKey };
+}
+
+/**
+ * A hole's key classifier. A keydown that composes, or a modifier alone,
+ * passes to the composition. A named key is sent from its keydown, which is
+ * cancelled: nothing lands in the hole's input and no shortcut of the app
+ * sees it. A character key with Ctrl is sent from its keydown too, cancelled,
+ * typing nothing — the encoder reads its key, not its keypress; with Cmd and
+ * no Ctrl it is sent and left alone, so the app's and the system's chords
+ * keep working. Any other character key — none held, Shift, Option — waits
+ * for its keypress, which carries what it types (Space, Option's third
+ * level): the keypress is sent and cancelled, so the character stays out of
+ * the input. A keypress no keydown of the hole awaits — a dialog's Escape
+ * handing the keyboard back mid-event — sends nothing.
+ */
+export function createKeyClassifier(): KeyClassifier {
+  let awaited: Press | null = null;
+  return {
+    keydown(event) {
+      awaited = null;
+      if (composes(event) || MODIFIERS.has(event.key)) return PASS;
+      const named = NAMED[event.key];
+      if (named !== undefined) return { kind: "send", press: { key: named, ...held(event) }, cancel: true };
+      const press = characterPress(event);
+      if (event.ctrlKey) return { kind: "send", press, cancel: true };
+      if (event.metaKey) return { kind: "send", press, cancel: false };
+      awaited = press;
+      return AWAIT;
+    },
+    keypress(event) {
+      const press = awaited;
+      awaited = null;
+      if (press === null) return PASS;
+      return { kind: "send", press: { ...press, text: String.fromCharCode(event.charCode) }, cancel: true };
+    },
+  };
+}
