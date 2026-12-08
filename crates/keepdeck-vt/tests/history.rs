@@ -526,7 +526,7 @@ fn show_keeps_the_history_block_it_shows_from_packing() {
     let mut em = screen(8, 3, 10_000, &joined(&lines));
     let row = |em: &VtEmulator, index: usize| em.view().rows(index..index + 1).next().unwrap().id;
     // The view shows the first block's last three rows.
-    em.show(row(&em, 253), 3);
+    em.show(8, row(&em, 253), 3);
     let mut jobs = Vec::new();
     while let Some(job) = em.take_pack_job() {
         jobs.push(job);
@@ -540,7 +540,7 @@ fn show_keeps_the_history_block_it_shows_from_packing() {
     em.set_history_limit(3 * 256 + 20 - 3 - 256);
     assert_eq!(em.view().first(), LineNo(256));
     let bottom = row(&em, em.view().visible_start());
-    em.show(bottom, 3);
+    em.show(8, bottom, 3);
     assert!(em.take_pack_job().is_none());
 }
 
@@ -632,4 +632,20 @@ fn the_alternate_screen_at_another_width_is_its_screen_cut() {
     assert!(rows.iter().all(|(_, cells)| cells.len() == 4));
     let texts: Vec<String> = rows.iter().map(|(_, cells)| cells_text(cells)).collect();
     assert_eq!(texts, ["abcd", "ghi"]);
+}
+
+#[test]
+fn a_frame_s_close_forgets_the_windows() {
+    // Two closed blocks of 256 one-row lines, then the open one, above a
+    // screen of three rows.
+    let lines: Vec<String> = (0..2 * 256 + 20).map(|i| format!("l{i}")).collect();
+    let mut em = screen(8, 3, 10_000, &joined(&lines));
+    // A view at the screen's width shows the first block, one at 3 columns
+    // the second.
+    em.show(8, row_id(5, 0), 3);
+    em.show(3, row_id(300, 0), 3);
+    assert!(em.take_pack_job().is_none(), "each block a window shows");
+    em.close_frame();
+    let jobs: Vec<_> = std::iter::from_fn(|| em.take_pack_job()).collect();
+    assert_eq!(jobs.len(), 2, "both, once the frame closed");
 }

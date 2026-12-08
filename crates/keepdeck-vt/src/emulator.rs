@@ -250,8 +250,11 @@ impl VtEmulator {
     /// output is read. History that ED3 or RIS set aside is matched to the
     /// lines printed since: lines printed again keep their numbers, a line
     /// that changed keeps the number of the one it replaces, and what did
-    /// not come back goes. The emulator closes a frame itself before a
-    /// resize and before the next ED3 or RIS.
+    /// not come back goes. Every window `show` kept goes too: the caller
+    /// shows each view it draws after it again, and a view it no longer
+    /// draws keeps nothing unpacked. The emulator closes a frame itself
+    /// before a resize and before the next ED3 or RIS; those closes keep
+    /// the windows.
     pub fn close_frame(&mut self) {
         self.state.buffers.close_frame();
     }
@@ -287,17 +290,21 @@ impl VtEmulator {
             .scan(from, toward, &mut visit);
     }
 
-    /// The view shows `rows` held rows from `top` — for the bottom of the
-    /// output, the screen's first row. The history's blocks holding them are
-    /// unpacked into its cache (it keeps four), so a view read after it
-    /// finds them unpacked, and none of them is packed until a `show` moves
-    /// the view off it. Call it before every frame built from the view, even
-    /// when the view stands still: `scan`, a resize and the frame's close
-    /// read packed blocks through the same cache and may push the shown ones
-    /// out. The alternate screen's rows are numbered from the main screen's,
-    /// so its view holds none of the history.
-    pub fn show(&mut self, top: RowId, rows: usize) {
-        self.state.buffers.main_mut().show(top, rows);
+    /// A view `width` wide (as [`view_at`](Self::view_at) reads it) shows
+    /// `rows` held rows from `top` — for the bottom of the output, the
+    /// screen's first row. The history's blocks holding them are unpacked
+    /// into its cache (it keeps four), so a view read after it finds them
+    /// unpacked, and none of them is packed while the window stands: one
+    /// window a width, which the next `show` at that width replaces, until
+    /// [`close_frame`](Self::close_frame) forgets them all. Two views at
+    /// one width share its window, the one shown last. Call it before every
+    /// frame built from the view, even when the view stands still: `scan`,
+    /// a resize and the frame's close read packed blocks through the same
+    /// cache and may push the shown ones out. The alternate screen's rows
+    /// are numbered from the main screen's, so its view holds none of the
+    /// history.
+    pub fn show(&mut self, width: usize, top: RowId, rows: usize) {
+        self.state.buffers.main_mut().show(width.max(1), top, rows);
     }
 
     /// A closed block of the history to pack: the newest one that is not
@@ -311,9 +318,9 @@ impl VtEmulator {
     }
 
     /// A packing comes back: the block it was made from keeps the packed
-    /// body from now on, if the history still has it unpacked and the view
-    /// does not show it; a block the view shows is offered again once it
-    /// does not, and a result for a block that is gone is dropped.
+    /// body from now on, if the history still has it unpacked and no
+    /// window shows it; a block a window shows is offered again once none
+    /// does, and a result for a block that is gone is dropped.
     pub fn install_packed(&mut self, packed: Packed) {
         self.state.buffers.main_mut().install_packed(packed);
     }

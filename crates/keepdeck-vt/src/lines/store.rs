@@ -3,8 +3,9 @@
 //! laid out when read — at the store's width, or at any other a view reads
 //! them at. Their rows at the store's width are kept by line; at one other
 //! width by block, counted when read and kept while the block holds the
-//! same lines. Its closed blocks outside the view are handed out to be
-//! packed, and read through a cache once packed.
+//! same lines. Its closed blocks outside the views' windows — one window a
+//! width, each kept until the frame closes — are handed out to be packed,
+//! and read through a cache once packed.
 
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
@@ -40,9 +41,9 @@ pub(crate) struct LineStore {
     pending: Option<Pending>,
     /// The next block's serial.
     made: u64,
-    /// The first and the last line the view shows: their blocks are not
-    /// packed.
-    window: Option<(u64, u64)>,
+    /// The windows the views shown since the frame's last close show, one
+    /// a width: their blocks are not packed.
+    windows: Vec<Window>,
     /// The packed blocks' bodies read last, unpacked.
     cache: Cache,
 }
@@ -91,7 +92,7 @@ impl LineStore {
             cut: false,
             pending: None,
             made: 0,
-            window: None,
+            windows: Vec::new(),
             cache: Cache::default(),
         }
     }
@@ -461,25 +462,35 @@ impl LineStore {
 
     // --- Packing --------------------------------------------------------------
 
-    /// The view shows held rows `rows`: the blocks holding their lines are
-    /// unpacked into the cache, and not handed out to be packed until the
-    /// view shows other rows.
-    pub(crate) fn show(&mut self, rows: Range<u64>) {
-        let end = rows.end.min(self.rows);
+    /// A view `width` wide shows held rows `rows` at that width (counted
+    /// first: `count`): the blocks holding their lines are unpacked into the
+    /// cache, and not handed out to be packed while the window stands. One
+    /// window a width: it replaces the one shown before at its width, and
+    /// an empty range removes it; the frame's close forgets them all
+    /// (`forget_windows`).
+    pub(crate) fn show(&mut self, width: usize, rows: Range<u64>) {
+        self.windows.retain(|window| window.width != width);
+        let end = rows.end.min(self.rows_at(width));
         if rows.start >= end {
-            self.window = None;
             return;
         }
-        let (first, first_index, _) = self.locate(rows.start, self.width);
-        let (last, last_index, _) = self.locate(end - 1, self.width);
-        self.window = Some((
-            self.blocks[first].number(first_index),
-            self.blocks[last].number(last_index),
-        ));
+        let (first, first_index, _) = self.locate(rows.start, width);
+        let (last, last_index, _) = self.locate(end - 1, width);
+        self.windows.push(Window {
+            width,
+            first: self.blocks[first].number(first_index),
+            last: self.blocks[last].number(last_index),
+        });
         let Self { blocks, cache, .. } = self;
         for block in blocks.range(first..=last) {
             cache.take(block.made, &block.body);
         }
+    }
+
+    /// The frame closed: no window stands until a view is drawn again, so a
+    /// view no longer drawn keeps nothing unpacked.
+    pub(crate) fn forget_windows(&mut self) {
+        self.windows.clear();
     }
 
     /// The newest closed block that is not packed, not out to be packed and
@@ -491,9 +502,11 @@ impl LineStore {
         if self.pending.is_some() {
             return None;
         }
-        let window = self.window;
-        let block = self.blocks.iter_mut().rev().find(|block| {
-            matches!(block.body, Body::Closed(_)) && !block.out && !shown(block, window)
+        let Self {
+            blocks, windows, ..
+        } = self;
+        let block = blocks.iter_mut().rev().find(|block| {
+            matches!(block.body, Body::Closed(_)) && !block.out && !shown(block, windows)
         })?;
         let Body::Closed(body) = &block.body else {
             unreachable!("a closed block was found")
@@ -507,16 +520,17 @@ impl LineStore {
 
     /// A packing comes back: the block it was made from keeps the packed
     /// body, if the store still has it — held or set aside — unpacked and
-    /// not shown. A block the view shows now is handed out again once it is
-    /// not; a result for a block that is gone is dropped.
+    /// not shown. A block a window shows now is handed out again once none
+    /// does; a result for a block that is gone is dropped.
     pub(crate) fn install(&mut self, packed: Packed) {
-        let window = self.window;
-        let pending = self
-            .pending
-            .iter_mut()
-            .flat_map(|pending| &mut pending.blocks);
-        let Some(block) = self
-            .blocks
+        let Self {
+            blocks,
+            pending,
+            windows,
+            ..
+        } = self;
+        let pending = pending.iter_mut().flat_map(|pending| &mut pending.blocks);
+        let Some(block) = blocks
             .iter_mut()
             .chain(pending)
             .find(|block| block.made == packed.made)
@@ -527,7 +541,7 @@ impl LineStore {
             return;
         }
         block.out = false;
-        if !shown(block, window) {
+        if !shown(block, windows) {
             block.body = Body::Packed(packed.bytes);
         }
     }
@@ -734,11 +748,20 @@ enum Kept {
     From(usize),
 }
 
-/// Whether the view shows a line of `block`.
-fn shown(block: &Block, window: Option<(u64, u64)>) -> bool {
-    window.is_some_and(|(first, last)| {
-        block.number(block.front) <= last && block.end_number() > first
-    })
+/// What a view shows of the history: the first and the last line a view
+/// `width` wide shows — numbers, which are the same at every width.
+#[derive(Clone, Copy)]
+struct Window {
+    width: usize,
+    first: u64,
+    last: u64,
+}
+
+/// Whether a window shows a line of `block`.
+fn shown(block: &Block, windows: &[Window]) -> bool {
+    windows
+        .iter()
+        .any(|window| block.number(block.front) <= window.last && block.end_number() > window.first)
 }
 
 /// Whether a held line of `block` holds a unit: only such a line's rows at

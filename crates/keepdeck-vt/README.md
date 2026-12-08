@@ -21,14 +21,19 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   where it stopped; `end_synchronized_update` closes an update the program
   left open. `resize` the screen, `view`
   the rows (scrollback first, then the screen), each with its `RowId`, the
-  cursor and the colours; `set_history_limit` to change how many rows the
+  cursor and the colours; `view_at` the same at any width — the history
+  laid out at it, the screen's rows cut to it or filled with empty cells,
+  keeping their ids, as a view narrower or wider than the program's screen
+  shows them; `set_history_limit` to change how many rows the
   history keeps, at once; `close_frame` when a frame of output ends (the
-  lines a program printed again after ED3 or RIS take back their numbers);
+  lines a program printed again after ED3 or RIS take back their numbers,
+  and every window `show` kept goes);
   `wipes` to count the times ED3 or RIS wiped the history, which tells a
   line they took from one the limit evicted;
   `scan` the history's lines as text, from a line toward older or newer
-  ones; `show` the rows the view shows, so the history keeps them
-  unpacked; `take_pack_job` for a closed block of the history to `pack` on
+  ones; `show` the rows a view of a width shows, so the history keeps them
+  unpacked — one window a width, until the frame closes; `take_pack_job`
+  for a closed block of the history to `pack` on
   any thread, and `install_packed` for the result; `modes` to encode input
   and draw by
   (mouse protocol, bracketed paste, application cursor keys, focus reporting,
@@ -84,18 +89,25 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   a line took at the width it arrived at and evicts whole lines; the rows
   of a line still on the screen wait in the ring, and one longer than 256
   rows is kept a piece at a time. A shrink sends rows into the history and
-  a grow pulls the newest lines back, with their numbers. ED3 and RIS set
+  a grow pulls the newest lines back, with their numbers. A view at another
+  width reads the lines laid out at its width: their rows there are counted
+  a block at a time and kept while the block holds the same lines, so
+  eviction stays O(1) and a new width is counted once (a block keeps one
+  other width). ED3 and RIS set
   the history aside: when the frame closes, the lines printed again match
   it by their hashes and keep their numbers (a changed line keeps its
   number too); the rest of it goes.
-- A closed block the view does not show can be packed with LZ4: the
+- A closed block no view's window shows can be packed with LZ4: the
   emulator hands it out as a `PackJob`, the caller runs `pack` on a thread
   of its own and installs the `Packed` result, which the block keeps if it
-  is still there, unpacked and not shown. Bodies never change once closed
+  is still there, unpacked and not shown. A window is the rows a view of a
+  width was last shown at since the frame's close: one a width, two views
+  at one width sharing it. Bodies never change once closed
   and a block's serial is never reused, so a late result is right or
   dropped. A packed block is read through a cache of the four bodies read
-  last, which `show`, `scan`, a resize and the frame's close fill; a view's
-  read of a packed block the cache does not hold unpacks it for that read.
+  last, which `show`, `scan`, a resize and the frame's close fill — a count
+  at another width reads around it; a view's read of a packed block the
+  cache does not hold unpacks it for that read.
 - Text is printed by grapheme cluster as Ink counts it: UAX #29 says where a
   cluster ends (`unicode-segmentation`), string-width's rules say how many
   columns it takes (`unicode-width` for East Asian Width, and the emoji,

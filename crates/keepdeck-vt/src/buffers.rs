@@ -98,9 +98,12 @@ impl Buffers {
         self.follow_main();
     }
 
-    /// Ends a frame on the main buffer (`Screen::close_frame`).
+    /// Ends a frame on the main buffer (`Screen::close_frame`): its
+    /// history's windows go with it, for the views drawn after to show
+    /// theirs again.
     pub(crate) fn close_frame(&mut self) {
         self.main.close_frame();
+        self.main.forget_windows();
         self.follow_main();
     }
 

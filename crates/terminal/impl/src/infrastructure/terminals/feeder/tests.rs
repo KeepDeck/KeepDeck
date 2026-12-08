@@ -99,7 +99,7 @@ fn every_closed_block_goes_to_the_packer_and_every_reply_to_the_history() {
         line: screen.view().first(),
         sub: 0,
     };
-    screen.show(oldest, usize::from(GRID.rows));
+    screen.show(usize::from(GRID.cols), oldest, usize::from(GRID.rows));
     reply(&mut feeder, &inbound);
     reply(&mut feeder, &inbound);
     // Back at the bottom with the next piece: the history offers again the

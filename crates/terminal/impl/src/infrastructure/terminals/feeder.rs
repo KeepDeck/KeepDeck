@@ -521,7 +521,8 @@ impl Feeder {
         let seated = views::seat(&screen.view(), draw, screen.wipes());
         let rows = usize::from(draw.rows);
         let (top, count) = frame::window(&screen.view(), seated.viewport, rows);
-        screen.show(top, count);
+        let cols = screen.view().cols();
+        screen.show(cols, top, count);
         let built = frame::build(screen.view(), seated.viewport, rows, &self.theme, &[]);
         self.shown.show(self.session, draw.view, Arc::new(built));
         queue.push_front(Step::Views(views::Event::Seated {

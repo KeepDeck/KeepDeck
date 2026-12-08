@@ -445,12 +445,22 @@ impl Screen {
 
     // --- Packing --------------------------------------------------------------
 
-    /// The view shows `rows` held rows from `top`: the stored lines among
-    /// them stay unpacked.
-    pub(crate) fn show(&mut self, top: RowId, rows: usize) {
-        let start = self.index_of_at(top, self.cols) as u64;
+    /// A view `width` wide shows `rows` held rows from `top`: the stored
+    /// lines among them stay unpacked — one window a width, until the
+    /// frame's close (`LineStore::show`).
+    pub(crate) fn show(&mut self, width: usize, top: RowId, rows: usize) {
+        self.count(width);
+        let start = self.index_of_at(top, width) as u64;
         if let Some(store) = &mut self.store {
-            store.show(start..start + rows as u64);
+            store.show(width, start..start + rows as u64);
+        }
+    }
+
+    /// No window stands until a view is drawn again
+    /// (`LineStore::forget_windows`).
+    pub(crate) fn forget_windows(&mut self) {
+        if let Some(store) = &mut self.store {
+            store.forget_windows();
         }
     }
 
