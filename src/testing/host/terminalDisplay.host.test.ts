@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import { openSession } from "../../ipc/session";
+import { layoutTerminals } from "../../ipc/terminal";
 import { startDeck, type Deck } from "./deck";
 import { useHost } from "./host";
 import { claimTerminals, displayed, hostText, paneShell } from "./terminals";
@@ -62,7 +62,7 @@ describe("the window's terminal display, through the core's doors", () => {
     const mark = host().tape.length;
     const rect = { x: 12, y: 40, width: 1280, height: 768 };
     const layout: Layout = { epoch: 1, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0 };
-    await invoke("term_layout", { layout, terminals: [{ view: 1, session: session.id, cols: 80, rows: 24 }] });
+    await layoutTerminals(layout, [{ view: 1, session: session.id, cols: 80, rows: 24 }]);
     const shown = () => displayed(host(), mark).some((call) => call.display === "show" && call.view === 1 && call.text.startsWith("hello"));
     await until("its output shown in its view", shown);
     expect(displayed(host(), mark)[0]).toEqual({ display: "place", epoch: 1, shown: [{ view: 1, rect }] });

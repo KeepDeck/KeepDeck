@@ -4,15 +4,14 @@
 // page, so such a program says what it read through the one thing of it the
 // page hears: its title — and, once a layout shows it, the text the display
 // is shown.
-import { Channel, invoke } from "@tauri-apps/api/core";
 import type { PaneSpawnSpec } from "../../app/ptyManager";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
-import type { MarkerFormat } from "../../ipc/generated/terminal/MarkerFormat";
 import type { Rgba } from "../../ipc/generated/terminal/Rgba";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import type { TerminalTheme } from "../../ipc/generated/terminal/TerminalTheme";
 import type { TextSize } from "../../ipc/generated/terminal/TextSize";
+import { claimTerminals as claim } from "../../ipc/terminal";
 import type { Host } from "./host";
 
 const rgb = (r: number, g: number, b: number): Rgba => ({ r, g, b, a: 255 });
@@ -61,9 +60,8 @@ export interface TerminalFacts {
  * Pane session opens only once they are claimed. */
 export async function claimTerminals(theme: TerminalTheme = hostTheme, text: TextSize = hostText): Promise<TerminalFacts> {
   const heard: TerminalFact[] = [];
-  const facts = new Channel<TerminalFact>();
-  facts.onmessage = (fact) => heard.push(fact);
-  await invoke<MarkerFormat>("term_claim", { theme, text, facts });
+  const claimed = await claim(theme, text, (fact) => heard.push(fact));
+  if (claimed.kind === "refused") throw new Error(`the core refused the claim: ${claimed.code}`);
   return {
     heard,
     titles: (session) => heard.flatMap((fact) => (fact.kind === "title" && fact.session === session ? [fact.title] : [])),
