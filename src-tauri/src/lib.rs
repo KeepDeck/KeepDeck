@@ -37,6 +37,8 @@ mod pointer;
 mod ports;
 mod project_fs;
 mod project_git;
+#[cfg(target_os = "macos")]
+mod quit_signal;
 mod session_tail;
 mod sessions;
 mod roles;
@@ -166,6 +168,19 @@ pub fn run() {
             log::info!("log gc: removed {collected} old file(s)");
         }
         open_files.log();
+        // A signal that ends the app is a quit: the first SIGTERM or SIGINT
+        // asks Tauri's exit, which reaches the handler in `.run` below as
+        // ExitRequested and Exit — what it cleans up on for every quit.
+        #[cfg(target_os = "macos")]
+        {
+            let quitting = app.handle().clone();
+            if let Err(error) = quit_signal::route(move |signal| {
+                log::info!("quit: signal {signal} asks the app to quit");
+                quitting.exit(0);
+            }) {
+                log::warn!("quit signals: not routed, a signal ends the app without its quit: {error}");
+            }
+        }
         // Image pastes leave temp PNGs a pane's CLI reads asynchronously —
         // they can only be reaped at the NEXT startup, here.
         clipboard::sweep_stale_clipboard_files();
@@ -200,7 +215,8 @@ pub fn run() {
     // Both events, because either can be the last one this process sees:
     // `ExitRequested` on the ordinary quit path, `Exit` when the run loop
     // is torn down under us. `shutdown` empties the table, so whichever
-    // comes second finds nothing to do.
+    // comes second finds nothing to do. A SIGTERM or SIGINT comes here too,
+    // through both (`quit_signal`, routed in setup).
     //
     // A restart says first, in the settings folder's lock, that this copy is
     // leaving: Tauri starts the replacement before this process is gone, and
@@ -570,6 +586,22 @@ mod tests {
                 "{name} names the clipboard plugin: the host harness would write this machine's pasteboard"
             );
         }
+    }
+
+    /// A signal that ends the app is a quit: `run` hands SIGTERM and SIGINT
+    /// (`quit_signal`, whose tests send real ones) to Tauri's `exit`, whose
+    /// ExitRequested and Exit are the events `.run`'s handler cleans up on,
+    /// as for every quit. Read from the source: the windowed app's own
+    /// composition is the one seam no test runs.
+    #[test]
+    fn a_quit_signal_asks_the_app_s_exit() {
+        let src = strip_test_mods(include_str!("lib.rs"));
+        let start = src.find("pub fn run()").expect("run");
+        let run = &src[start..src.find("fn compose<").expect("compose")];
+        let routed = run.find("quit_signal::route(").expect("run routes the quit signals");
+        let quit = &run[routed..];
+        let quit = &quit[..quit.find("})").expect("the route's quit")];
+        assert!(quit.contains(".exit(0)"), "the quit signals ask something but the app's exit:\n{quit}");
     }
 
     /// The names a command is invoked by in `src`: the string literal a call
