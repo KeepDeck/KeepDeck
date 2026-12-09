@@ -21,9 +21,11 @@
 //! - **The right button** takes the word under it, unless the selection
 //!   holds the pointer or the word is spaces — not while the program hears
 //!   the mouse.
-//! - **A move with no button** underlines the link under it; the cursor it
-//!   shows follows ([`pointer::cursor`]). It also lets go of a press whose
-//!   release was lost.
+//! - **A move with no button** underlines the link under it — none while
+//!   the view glides — and the cursor it shows follows
+//!   ([`pointer::cursor`]); what lies under it is read again as the text
+//!   moves under the still pointer ([`under`]). It also lets go of a press
+//!   whose release was lost.
 
 #[cfg(test)]
 mod tests;
@@ -57,6 +59,21 @@ struct Done {
     redraw: bool,
 }
 
+/// What a pointer event over `view`, shown, is read against; none before
+/// the display's cell is known.
+fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
+    let metrics = state.metrics?;
+    let row_pt = metrics.row_pt().filter(|_| state.shown(view))?;
+    Some(Context {
+        metrics,
+        row_pt,
+        size: state.size,
+        style: state.style,
+        focused: state.focused == Some(view),
+        tracking,
+    })
+}
+
 /// The pointer over `view`: what it does there, the view drawn anew when
 /// what it shows changed.
 pub(super) fn pointer(
@@ -67,19 +84,8 @@ pub(super) fn pointer(
     tracking: bool,
     at: Duration,
 ) -> Next<Views, Effect> {
-    let Some(metrics) = state.metrics else {
+    let Some(cx) = context(state, view, tracking) else {
         return stay();
-    };
-    let (Some(row_pt), true) = (metrics.row_pt(), state.shown(view)) else {
-        return stay();
-    };
-    let cx = Context {
-        metrics,
-        row_pt,
-        size: state.size,
-        style: state.style,
-        focused: state.focused == Some(view),
-        tracking,
     };
     let mut next = state.clone();
     let mut last = next.last;
@@ -94,6 +100,38 @@ pub(super) fn pointer(
         to(next)
     };
     done.effects.into_iter().fold(drawn, Next::run)
+}
+
+/// What lies under `view`'s still `pointer`, read again as the view's text
+/// moved under it: the link there and the cursor it shows — for a pointer
+/// that is still the last told over the view, holding nothing.
+pub(super) fn under(
+    state: &Views,
+    view: ViewId,
+    pointer: Pointer,
+    hit: &Hit,
+    tracking: bool,
+) -> Next<Views, Effect> {
+    let Some(cx) = context(state, view, tracking) else {
+        return stay();
+    };
+    let mut next = state.clone();
+    let Some(row) = next.rows.get_mut(&view) else {
+        return stay();
+    };
+    if row.hovering != Some(pointer) || row.press.is_some() {
+        // The pointer went on, or pressed, since.
+        return stay();
+    }
+    let mut done = Done::default();
+    let over = bar_under(row, &cx, pointer, &mut done);
+    let before = row.link;
+    hovered(row, &cx, pointer, hit, over);
+    if done.redraw || row.link != before {
+        next.drawn([view])
+    } else {
+        to(next)
+    }
 }
 
 /// A tick of a drag past `view`: while its selection's pointer stays past
@@ -154,11 +192,7 @@ fn handle(
         *last
     };
     let mut done = Done::default();
-    let over = over_bar(cx, row, pointer.at);
-    if row.over_bar != over {
-        row.over_bar = over;
-        done.redraw |= cx.style == ScrollerStyle::Overlay;
-    }
+    let over = bar_under(row, cx, pointer, &mut done);
     let before = (row.selection, row.link);
     // A move with no button held: a press still held lost its release.
     if pointer.action == Action::Move && pointer.button == Button::None {
@@ -211,25 +245,21 @@ fn handle(
             }
         }
     }
-    // The link under a pointer that holds nothing.
-    if pointer.action == Action::Move && pointer.button == Button::None && row.press.is_none() {
-        let inside = !over && within(cx, row.grid, pointer);
-        row.link = hit.link.as_ref().filter(|_| inside).map(|found| Unit {
-            start: found.start,
-            end: found.end,
-        });
-    }
+    hovered(row, cx, pointer, hit, over);
     done.redraw |= (row.selection, row.link) != before;
-    row.hover = Hover {
-        cursor: pointer::cursor(
-            over,
-            row.link.is_some(),
-            pointer.mods.alt && cx.focused,
-            cx.tracking,
-        ),
-        link: row.link.is_some(),
-    };
     done
+}
+
+/// Whether `pointer` is over `row`'s scrollbar, kept in the row: a
+/// scrollbar over the content is drawn anew as the pointer comes over it or
+/// leaves it.
+fn bar_under(row: &mut Row, cx: &Context, pointer: Pointer, done: &mut Done) -> bool {
+    let over = over_bar(cx, row, pointer.at);
+    if row.over_bar != over {
+        row.over_bar = over;
+        done.redraw |= cx.style == ScrollerStyle::Overlay;
+    }
+    over
 }
 
 /// The thumb or the track let go: a scrollbar over the content fades from
@@ -239,6 +269,37 @@ fn let_go_bar(row: &mut Row, attempt: &mut impl FnMut() -> Attempt, cx: &Context
         row.fade = Some(attempt());
     }
     done.redraw = true;
+}
+
+/// What `row`'s pointer shows after `pointer`, over the scrollbar or not
+/// (`over`). A pointer that holds nothing over the text takes the link
+/// under it — none while the view glides, as its text moves under the
+/// pointer — and is kept, to read again where the view stands as it is
+/// drawn anew; any other is not.
+fn hovered(row: &mut Row, cx: &Context, pointer: Pointer, hit: &Hit, over: bool) {
+    row.hovering = None;
+    if pointer.action == Action::Move && pointer.button == Button::None && row.press.is_none() {
+        let inside = !over && within(cx, row.grid, pointer);
+        let still = row.glide.is_none();
+        row.link = hit
+            .link
+            .as_ref()
+            .filter(|_| inside && still)
+            .map(|found| Unit {
+                start: found.start,
+                end: found.end,
+            });
+        row.hovering = inside.then_some(pointer);
+    }
+    row.hover = Hover {
+        cursor: pointer::cursor(
+            over,
+            row.link.is_some(),
+            pointer.mods.alt && cx.focused,
+            cx.tracking,
+        ),
+        link: row.link.is_some(),
+    };
 }
 
 /// A press: on the scrollbar, the program's while it hears the mouse — and

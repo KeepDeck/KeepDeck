@@ -65,10 +65,12 @@
 //! - **The pointer** ([`press`]) selects in a view, or the program hears
 //!   it while it tracks the mouse and Shift is not held; it drags the
 //!   scrollbar's thumb, pages from its track, moves the shell's cursor on
-//!   an Option+click and shows the link under it underlined. Each view
-//!   keeps its selection, which a person's input, a switch of the screens
-//!   and the history's eviction clear, and tells whether it has one and
-//!   what the pointer shows over it when that changes.
+//!   an Option+click and shows the link under it underlined — read again
+//!   each time the view is drawn anew while the pointer stays still over
+//!   it, as its text may have moved. Each view keeps its selection, which
+//!   a person's input, a switch of the screens and the history's eviction
+//!   clear, and tells whether it has one and what the pointer shows over
+//!   it when that changes.
 //! - **The scrollbar** follows the display's style: beside the grid,
 //!   always shown, or over it, shown while the view scrolls and a second
 //!   after, and while the pointer is over it. Its thumb stands where the
@@ -203,6 +205,9 @@ struct Row {
     hover: Hover,
     /// The link under the pointer, underlined.
     link: Option<Unit>,
+    /// The pointer over its text holding nothing, as last told: where what
+    /// lies under it is read again when the text moves under it.
+    hovering: Option<Pointer>,
     /// Where its thumb stood when it was last drawn.
     thumb: Option<Thumb>,
     /// The pointer is over its scrollbar.
@@ -313,6 +318,15 @@ pub enum Event {
         tracking: bool,
         at: Duration,
     },
+    /// What lies under `view`'s still `pointer` now, read again as its text
+    /// moved under it ([`Effect::Under`]), the program hearing the mouse
+    /// (`tracking`) or not.
+    Under {
+        view: ViewId,
+        pointer: Pointer,
+        hit: Box<Hit>,
+        tracking: bool,
+    },
     /// Select all of `view`'s buffer: its lines `first` to `last`.
     SelectAll {
         view: ViewId,
@@ -369,6 +383,9 @@ pub enum Effect {
     /// Tell `view` again what lies under `pointer`, where the view stands
     /// now ([`Event::Pointer`]).
     Hit { view: ViewId, pointer: Pointer },
+    /// Tell `view` what lies under its still `pointer`, where the view
+    /// stands now ([`Event::Under`]).
+    Under { view: ViewId, pointer: Pointer },
     /// Whether `view` has a selection changed.
     Selected { view: ViewId, has: bool },
     /// What the pointer over `view` shows changed.
@@ -583,6 +600,7 @@ impl Row {
             press: None,
             hover: Hover::default(),
             link: None,
+            hovering: None,
             thumb: None,
             over_bar: false,
             fade: None,
@@ -628,13 +646,29 @@ impl Row {
 
 /// What `event` does to a terminal's views, and the effects it asks for, in
 /// order — and after them, for each view whose selection came to hold
-/// something or nothing, or whose pointer shows something else, that fact.
-/// Every effect comes from here; [`work`] owes only timers.
+/// something or nothing, or whose pointer shows something else, that fact;
+/// then, for each view drawn anew by anything but the pointer's own events,
+/// whose pointer holds nothing over its text, a read of what lies under the
+/// pointer now: the text may have moved under it. Every effect comes from
+/// here; [`work`] owes only timers.
 pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
+    // The pointer's own events read what lies under it themselves.
+    let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
     let next = decide(state, event);
     let Some(after) = &next.state else {
         return next;
     };
+    let drawn = next.effects.iter().filter(|_| reads);
+    let again: Vec<Effect> = drawn
+        .filter_map(|effect| match effect {
+            Effect::Draw(draw) => Some(draw.view),
+            _ => None,
+        })
+        .filter_map(|view| {
+            let pointer = after.rows.get(&view)?.hovering?;
+            Some(Effect::Under { view, pointer })
+        })
+        .collect();
     let told: Vec<Effect> = after
         .rows
         .iter()
@@ -653,7 +687,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             selected.into_iter().chain(hovered)
         })
         .collect();
-    told.into_iter().fold(next, Next::run)
+    told.into_iter().chain(again).fold(next, Next::run)
 }
 
 fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
@@ -909,6 +943,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             tracking,
             at,
         } => press::pointer(state, view, pointer, hit, tracking, at),
+        Event::Under {
+            view,
+            pointer,
+            hit,
+            tracking,
+        } => press::under(state, view, pointer, &hit, tracking),
         Event::SelectAll { view, first, last } => state.changed(view, |row| {
             row.selection = Some(Selection::all(first, last));
         }),
@@ -996,14 +1036,23 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
 }
 
 /// The views `listed` shown, in order — as the routes lay them out, none
-/// twice — the others hidden. The first sizes the terminal: at another size
-/// than the terminal's, the terminal takes it, and its screen's change
-/// draws every shown view. Else each view newly shown or of a new size is
-/// drawn.
+/// twice — the others hidden, under no pointer. The first sizes the
+/// terminal: at another size than the terminal's, the terminal takes it,
+/// and its screen's change draws every shown view. Else each view newly
+/// shown or of a new size is drawn.
 fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
     let mut next = state.clone();
     let mut order = Vec::new();
     let mut fresh = Vec::new();
+    // A view hidden is under no pointer: shown again, it takes none until
+    // the pointer moves over it.
+    for (view, row) in &mut next.rows {
+        if !listed.iter().any(|&(listed, _)| listed == *view) {
+            row.hovering = None;
+            row.link = None;
+            row.hover = Hover::default();
+        }
+    }
     for &(view, grid) in listed {
         order.push(view);
         let row = next.rows.entry(view).or_insert_with(|| Row::new(grid));

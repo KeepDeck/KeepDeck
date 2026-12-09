@@ -343,3 +343,30 @@ fn eviction_moves_a_selection_to_the_first_line_held_and_drops_one_it_took_whole
         ]
     );
 }
+
+#[test]
+fn output_that_moves_the_text_under_a_still_pointer_takes_the_link_from_it() {
+    let (terminals, mut ears) = shown(GRID);
+    terminals.output(A, bytes("see https://a.b/c"));
+    let _ = ears.frame(A);
+    // Over the URL with no button held.
+    let still = pointer(Action::Move, Button::None, 0, Mods::default(), 18.0, 2.0);
+    point(&terminals, still);
+    // Lines that push it up past the view's top.
+    terminals.output(A, bytes("\r\n\r\n\r\n\r\n\r\nplain"));
+    let end = Instant::now() + WAIT;
+    while ears.pointed.len() < 2 && Instant::now() < end {
+        let _ = ears.next(A, QUIET);
+    }
+    let hovered = |cursor, link| Out::Hovered {
+        view: V,
+        hover: Hover { cursor, link },
+    };
+    assert_eq!(
+        ears.pointed,
+        [
+            hovered(CursorKind::Pointer, true),
+            hovered(CursorKind::Text, false),
+        ]
+    );
+}

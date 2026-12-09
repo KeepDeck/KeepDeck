@@ -374,6 +374,20 @@ impl Feeder {
     /// lies under it where the view stands then, and whether the program
     /// hears the mouse. None for a view with no row, or a fallen screen.
     fn hit(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<views::Event> {
+        let (hit, tracking) = self.under(view, pointer, at)?;
+        Some(views::Event::Pointer {
+            view,
+            pointer,
+            hit,
+            tracking,
+            at,
+        })
+    }
+
+    /// What lies under `pointer` over `view` where the view stands at `at`,
+    /// and whether the program hears the mouse. None for a view with no
+    /// row, or a fallen screen.
+    fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<(Box<Hit>, bool)> {
         let (screen, draw, viewport) = self.stood(view, at)?;
         let hit = match draw.metrics {
             Some(metrics) => pointer::hit(
@@ -389,13 +403,8 @@ impl Feeder {
                 link: None,
             },
         };
-        Some(views::Event::Pointer {
-            view,
-            pointer,
-            hit: Box::new(hit),
-            tracking: screen.modes().mouse.tracking != MouseTracking::Off,
-            at,
-        })
+        let tracking = screen.modes().mouse.tracking != MouseTracking::Off;
+        Some((Box::new(hit), tracking))
     }
 
     /// The link a click at `point` of `view` opens, where the view stands
@@ -735,6 +744,18 @@ impl Feeder {
                 let at = crate::infrastructure::now();
                 if let Some(event) = self.hit(view, pointer, at) {
                     queue.push_back(Step::Views(event));
+                }
+            }
+            views::Effect::Under { view, pointer } => {
+                let at = crate::infrastructure::now();
+                if let Some((hit, tracking)) = self.under(view, pointer, at) {
+                    let under = views::Event::Under {
+                        view,
+                        pointer,
+                        hit,
+                        tracking,
+                    };
+                    queue.push_back(Step::Views(under));
                 }
             }
             views::Effect::Selected { view, has } => {

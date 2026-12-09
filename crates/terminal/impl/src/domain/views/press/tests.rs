@@ -918,3 +918,163 @@ fn a_drag_past_a_hidden_view_scrolls_nothing() {
     assert_eq!(views.rows[&V].owed, 0.0);
     assert_eq!(timer(&views, dragging), None, "no more ticks");
 }
+
+// ---- the link under a still pointer ----
+
+/// What lies under the still pointer of [`hover`] at 10 points, read again:
+/// a link there or not.
+fn under(views: &mut Views, link: bool, tracking: bool) -> Vec<Effect> {
+    let found = Found {
+        start: point(3, 4),
+        end: point(3, 9),
+        link: Link {
+            kind: LinkKind::Url,
+            target: "https://x.dev".into(),
+        },
+    };
+    on(
+        views,
+        Event::Under {
+            view: V,
+            pointer: press(Action::Move, Button::None, 0, NONE, 10.0, 10.0),
+            hit: Box::new(Hit {
+                text: Some(text(3, 5, 0)),
+                link: link.then_some(found),
+            }),
+            tracking,
+        },
+    )
+}
+
+fn asks_under(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Under { view: V, .. }))
+}
+
+#[test]
+fn a_view_drawn_anew_under_a_still_pointer_reads_again_what_lies_under_it() {
+    let mut views = legacy();
+    let effects = hover(&mut views, NONE, 10.0, true, false);
+    assert!(!asks_under(&effects), "a move reads it itself");
+    seat(&mut views, &effects);
+    // A scroll moves the text under it: read again.
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 10.0,
+            at: ms(1),
+        },
+    );
+    assert!(asks_under(&effects), "{effects:?}");
+    seat(&mut views, &effects);
+    // No link there now: it goes, and the pointer is the text's again.
+    let effects = under(&mut views, false, false);
+    assert_eq!(hovered(&effects), Some(Hover::default()));
+    assert!(draw_of(&effects).highlights.is_empty());
+    assert!(!asks_under(&effects));
+    // The program hearing the mouse since: its cursor.
+    let effects = under(&mut views, false, true);
+    assert_eq!(
+        hovered(&effects).map(|hover| hover.cursor),
+        Some(CursorKind::Default)
+    );
+    // So too for the screen's change, and the person's input that brings
+    // a view not seated yet back down.
+    assert!(asks_under(&on(&mut views, Event::Changed { at: ms(2) })));
+    on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 10.0,
+            at: ms(3),
+        },
+    );
+    assert!(asks_under(&on(&mut views, Event::Wrote(Writer::Person))));
+}
+
+#[test]
+fn a_pointer_that_pressed_or_left_is_not_read_again() {
+    let mut views = legacy();
+    hover(&mut views, NONE, 10.0, true, false);
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    assert!(!asks_under(&on(&mut views, Event::Changed { at: ms(1) })));
+    // A read that comes after the pointer went on changes nothing.
+    assert!(under(&mut views, false, false).is_empty());
+    // Off the text, past the view's edge.
+    let mut views = legacy();
+    hover(&mut views, NONE, 10.0, true, false);
+    hover(&mut views, NONE, 500.0, false, false);
+    assert!(!asks_under(&on(&mut views, Event::Changed { at: ms(1) })));
+}
+
+#[test]
+fn a_gliding_view_underlines_no_link_until_it_stops() {
+    let mut views = legacy();
+    // Scrolled up, the screen said: it may glide.
+    let effects = on(
+        &mut views,
+        Event::Scrolled {
+            view: V,
+            by: 50.0,
+            at: ms(1),
+        },
+    );
+    for effect in &effects {
+        if let Effect::Draw(draw) = effect {
+            let pinned = Position::Pinned {
+                top: keepdeck_vt::RowId {
+                    line: LineNo(10),
+                    sub: 0,
+                },
+                into: 0.0,
+                wipes: 0,
+            };
+            on(
+                &mut views,
+                Event::Seated {
+                    view: draw.view,
+                    position: pinned,
+                    used: draw.by,
+                    caret: None,
+                    thumb: Some(THUMB),
+                },
+            );
+        }
+    }
+    hover(&mut views, NONE, 10.0, true, false);
+    let effects = on(
+        &mut views,
+        Event::Glided {
+            view: V,
+            v: 400.0,
+            at: ms(2),
+        },
+    );
+    assert!(asks_under(&effects));
+    let effects = under(&mut views, true, false);
+    assert_eq!(hovered(&effects), Some(Hover::default()), "the link goes");
+    assert!(draw_of(&effects).highlights.is_empty());
+    let effects = on(&mut views, Event::Halted { view: V, at: ms(3) });
+    assert!(asks_under(&effects));
+    let effects = under(&mut views, true, false);
+    assert_eq!(
+        hovered(&effects),
+        Some(Hover {
+            cursor: CursorKind::Pointer,
+            link: true,
+        })
+    );
+}
+
+#[test]
+fn a_hidden_view_forgets_the_pointer_over_it() {
+    let mut views = legacy();
+    hover(&mut views, NONE, 10.0, true, false);
+    let effects = on(&mut views, Event::Laid(Vec::new()));
+    assert_eq!(hovered(&effects), Some(Hover::default()));
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    assert!(draw_of(&effects).highlights.is_empty(), "no underline");
+    assert!(!asks_under(&effects));
+}
