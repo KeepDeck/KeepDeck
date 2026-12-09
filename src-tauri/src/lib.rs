@@ -601,15 +601,22 @@ mod tests {
         let src = strip_test_mods(include_str!("lib.rs"));
         let start = src.find("pub fn run()").expect("run");
         let run = &src[start..src.find("fn compose<").expect("compose")];
-        let routed = run.find("quit_signal::route(").expect("run routes the quit signals");
+        let routed = run
+            .find("quit_signal::route(")
+            .expect("run routes the quit signals");
         let quit = &run[routed..];
-        let quit = &quit[quit.find('{').expect("the route's quit") + 1..quit.find("})").expect("its end")];
+        let quit =
+            &quit[quit.find('{').expect("the route's quit") + 1..quit.find("})").expect("its end")];
         let does: Vec<&str> = quit
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with("log::"))
             .collect();
-        assert_eq!(does, ["quitting.exit(0);"], "the quit signals end the app but by its exit:\n{quit}");
+        assert_eq!(
+            does,
+            ["quitting.exit(0);"],
+            "the quit signals end the app but by its exit:\n{quit}"
+        );
     }
 
     /// The names a command is invoked by in `src`: the string literal a call
