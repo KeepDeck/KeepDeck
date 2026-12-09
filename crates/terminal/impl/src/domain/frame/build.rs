@@ -510,7 +510,8 @@ fn frame_cell(
 ///   None under a block cursor: xterm's canvas cursor fills its cell whole
 ///   and draws its character on it bare
 ///   (`CursorRenderLayer._renderBlockCursor`).
-/// - **Else** SGR 4's style.
+/// - **Else** SGR 4's style — under a block cursor too, though xterm's
+///   cursor covers it there.
 fn underline_style(cell: &Cell, under_block_cursor: bool) -> Option<UnderlineStyle> {
     let flags = cell.flags();
     if flags.hidden() {
