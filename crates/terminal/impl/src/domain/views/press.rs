@@ -160,7 +160,7 @@ fn handle(
     match (pointer.action, row.press) {
         (Action::Down, _) => {
             row.press = None;
-            down(row, &mut attempt, cx, pointer, hit, at, over, &mut done);
+            down(row, &mut attempt, cx, pointer, hit, at, &mut done);
         }
         (Action::Move, Some(Press::Select { .. })) | (Action::Up, Some(Press::Select { .. })) => {
             drag(row, &mut attempt, cx, pointer, hit, &mut done);
@@ -219,7 +219,6 @@ fn handle(
 
 /// A press: on the scrollbar, the program's while it hears the mouse, else
 /// a selection's start.
-#[allow(clippy::too_many_arguments)]
 fn down(
     row: &mut Row,
     attempt: &mut impl FnMut() -> Attempt,
@@ -227,10 +226,9 @@ fn down(
     pointer: Pointer,
     hit: &Hit,
     at: Duration,
-    over: bool,
     done: &mut Done,
 ) {
-    if over && pointer.button == Button::Left {
+    if row.over_bar && pointer.button == Button::Left {
         bar(row, attempt, cx, pointer, at, done);
         return;
     }
