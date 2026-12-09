@@ -203,6 +203,11 @@ pub fn run() {
     }, home, terminal_core::window_display)
     .build(context)
     .expect("error while building tauri application")
+    .run(on_run_event);
+}
+
+/// The windowed app's run events: on its way out, what it started goes too.
+fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunEvent) {
     // The app is going — take the agents with it.
     //
     // Nothing ever did this. Dropping the window closes each PTY, which
@@ -216,29 +221,37 @@ pub fn run() {
     // and is all the menu's Quit (NSApp terminate:) sends; `ExitRequested`
     // comes first when the last window closes or the app asks its own exit
     // — a SIGTERM, SIGINT or SIGHUP among them (`quit_signal`, routed in
-    // setup).
-    // `shutdown` empties the table, so whichever comes second finds nothing
-    // to do.
+    // setup). Whichever comes second finds nothing to do ([`stop_children`]).
     //
     // A restart says first, in the settings folder's lock, that this copy is
     // leaving: Tauri starts the replacement before this process is gone, and
     // the replacement waits for a leaving copy where it would yield to a
     // running one.
-    .run(|app, event| {
-        if let tauri::RunEvent::ExitRequested { code, .. } = event {
-            if keepdeck_lifecycle::domain::single::exit_kind(code) == keepdeck_lifecycle::domain::single::ExitKind::Restart {
-                app.state::<lifecycle::Lifecycle>().leaving();
-            }
+    if let tauri::RunEvent::ExitRequested { code, .. } = event {
+        use keepdeck_lifecycle::domain::single::{exit_kind, ExitKind};
+        if exit_kind(code) == ExitKind::Restart {
+            app.state::<lifecycle::Lifecycle>().leaving();
         }
-        if matches!(
-            event,
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-        ) {
-            app.state::<session_machine::SessionMachine>()
-                .table
-                .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
-        }
-    });
+    }
+    if matches!(
+        event,
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+    ) {
+        stop_children(app);
+    }
+}
+
+/// The app is going: what it started goes with it — the agents its session
+/// table holds, and the plugins' rpc servers. Nothing else stops the servers:
+/// the app ends by `process::exit`, which runs no Drop, the pool's among them,
+/// and a server need not end as its stdin closes — codex app-server was seen
+/// alive after the app. Each stop is final and empties what it stops: asked
+/// again, it finds nothing to do.
+fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    app.state::<session_machine::SessionMachine>()
+        .table
+        .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
+    app.state::<rpc_child::RpcChildPool>().shutdown();
 }
 
 /// The app's own composition: the state it manages, what its setup starts
@@ -536,13 +549,60 @@ mod tests {
     #[test]
     fn the_app_composes_on_the_test_runtime() {
         let home = tempfile::tempdir().unwrap();
-        let crate::single::Admission::This(owned) = crate::single::enter(home.path()) else { panic!("a free home") };
+        mock_app(home.path());
+    }
+
+    /// The app as `compose` builds it, on Tauri's test runtime, owning `home`.
+    fn mock_app(home: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let crate::single::Admission::This(owned) = crate::single::enter(home) else {
+            panic!("a free home")
+        };
         let window = |_: &tauri::AppHandle<_>| -> Box<dyn terminal_core::WindowDisplay> {
             Box::new(terminal_core::recording::RecordingWindow::new(|_| ()))
         };
         compose(tauri::test::mock_builder(), |_| Ok(()), owned, window)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .expect("the app builds on the test runtime");
+            .expect("the app builds on the test runtime")
+    }
+
+    /// The app's exit stops the plugins' rpc servers with the rest of what it
+    /// started: on the test runtime, whose last window closing brings
+    /// ExitRequested and then Exit, the run handler leaves the pool the app
+    /// manages stopped, so a server a plugin asks for after it is refused and
+    /// nothing starts. (The pool's own tests stop real children.)
+    #[test]
+    fn the_app_s_exit_stops_the_plugins_rpc_servers() {
+        let home = tempfile::tempdir().unwrap();
+        let app = mock_app(home.path());
+        let handle = app.handle().clone();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("the window");
+
+        app.run(move |app, event| {
+            if let tauri::RunEvent::Ready = event {
+                // Its one window goes: the test runtime's way out.
+                window.destroy().expect("the window goes");
+            }
+            on_run_event(app, event);
+        });
+
+        let server = serde_json::from_value(serde_json::json!({
+            "id": "server",
+            "command": "keepdeck-no-such-server",
+            "args": [],
+            "methods": ["read"],
+        }))
+        .expect("a server as a manifest declares it");
+        let asked = rpc_child::plugin_rpc_request(
+            handle.state(),
+            "plugin".into(),
+            server,
+            "read".into(),
+            None,
+        );
+        let refused = tauri::async_runtime::block_on(asked).unwrap_err();
+        assert!(refused.contains("quitting"), "{refused}");
     }
 
     /// The host harness is the app as `compose` builds it, and must never

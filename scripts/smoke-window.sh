@@ -72,8 +72,8 @@ readonly LOCK="$SMOKE/lock"
 readonly WAIT_SECONDS=90
 readonly STOP_SECONDS=5
 # How long what the app started may take to end on its own after the app:
-# room for a command it ran (a git) to finish, and for a server it started to
-# see its stdin close, which it does when the app exits, and leave.
+# room for a command it ran (a git) to finish. The servers it started, its
+# quit stops before it ends.
 readonly GRACE_SECONDS=5
 # What the log must say, each once at least: the page's first line, then the
 # display's start reports.

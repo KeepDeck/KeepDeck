@@ -22,9 +22,9 @@
 //! Each request enters [`tauri::Webview::on_message`], the same entry a
 //! window's IPC takes, so the app's generated command wrappers run as they
 //! are — argument names, state, errors — and there is no second list of
-//! commands. When the pipe closes, the host stops its sessions and exits.
+//! commands. When the pipe closes, the host stops what the app started — its
+//! sessions, the plugins' rpc servers — and exits.
 
-use crate::session_machine::SessionMachine;
 use crate::terminal_core::recording::{text, RecordingWindow, Told};
 use crate::terminal_core::WindowDisplay;
 use keepdeck_terminal::domain::layout::CssRect;
@@ -35,7 +35,7 @@ use std::io::BufRead;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
-use tauri::{Listener, Manager};
+use tauri::Listener;
 
 /// The host's own log, to stderr — where a test's tape picks it up.
 struct Stderr;
@@ -219,14 +219,12 @@ pub fn serve() {
                 }),
             );
         }
-        // The pipe closed: the test is over, and its agents go with it. The
-        // process ends itself — the test runtime has no exit to ask for —
-        // between two lines: a line another thread is saying holds stdout
-        // until it is whole, and none starts after.
-        handle
-            .state::<SessionMachine>()
-            .table
-            .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
+        // The pipe closed: the test is over, and what the app started goes
+        // with it, as at the app's exit. The process ends itself — the test
+        // runtime has no exit to ask for — between two lines: a line another
+        // thread is saying holds stdout until it is whole, and none starts
+        // after.
+        crate::stop_children(&handle);
         let _between_lines = std::io::stdout().lock();
         std::process::exit(0);
     });
