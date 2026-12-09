@@ -102,6 +102,10 @@ home=""
 log=""
 # Whether this smoke took the lock, and so lets it go.
 locked=""
+# Whether the app still ran when it was to stop, and so was sent SIGTERM.
+stopped=""
+# The app's exit status, once it is gone.
+exited=""
 # How the app's stop was no quit, if it was not.
 unquit=""
 # What the app started that still ran GRACE_SECONDS after it, stopped then:
@@ -168,23 +172,29 @@ running() {
   done <<<"$1"
 }
 
-# The app this script started stops, by SIGTERM, which it takes as a quit;
-# `unquit` says how the stop was none. Then every process it started — found
-# by parent while the app runs, before it stops, each with when it started —
-# has GRACE_SECONDS to end on its own; those still running then are named in
+# The app this script started stops, by SIGTERM, which it takes as a quit,
+# if it still runs: `stopped` says it did, `unquit` how the stop was no quit,
+# `exited` the status the app ended with either way. Then every process it
+# started — found by parent before the stop, each with when it started — has
+# GRACE_SECONDS to end on its own; those still running then are named in
 # `outlived` and stopped. Nothing once it is gone.
 stop() {
   [[ -n $pid ]] || return 0
-  local started child at status=0 tenths=0
+  local started app_since child at status=0 tenths=0
   started="$(descendants "$pid")"
-  if ! end "$pid" "$(since "$pid")"; then
-    unquit="it did not end within ${STOP_SECONDS} s"
+  app_since="$(since "$pid")"
+  if runs "$pid" "$app_since"; then
+    stopped=1
+    if ! end "$pid" "$app_since"; then
+      unquit="it did not end within ${STOP_SECONDS} s"
+    fi
   fi
   wait "$pid" 2>/dev/null || status=$?
   pid=""
-  if [[ -z $unquit ]] && ((status > 128)); then
+  exited=$status
+  if [[ -n $stopped && -z $unquit ]] && ((status > 128)); then
     unquit="it died of signal $((status - 128))"
-  elif [[ -z $unquit ]] && ((status != 0)); then
+  elif [[ -n $stopped && -z $unquit ]] && ((status != 0)); then
     unquit="it exited with status $status"
   fi
   while [[ -n "$(running "$started")" ]] && ((tenths < GRACE_SECONDS * 10)); do
@@ -296,15 +306,29 @@ while ((waited < WAIT_SECONDS)); do
 done
 
 stop
+if [[ -n $stopped ]]; then
+  ending="stopped by SIGTERM: ${unquit:-quit}"
+else
+  ending="it had exited (status $exited)"
+  # Gone before the stop, though it had made every report: no SIGTERM was
+  # sent and no quit checked, so it is a start the app did not survive.
+  if [[ $outcome == started ]]; then
+    outcome="the app exited"
+  fi
+fi
 lacking="$(missing | tr '\n' ' ')"
-echo "smoke: $outcome — pid $started_pid, ${waited} s, home $home (removed)${lacking:+; missing: $lacking}; stopped by SIGTERM: ${unquit:-quit}${outlived:+; still running ${GRACE_SECONDS} s after it, stopped:$outlived}"
+echo "smoke: $outcome — pid $started_pid, ${waited} s, home $home (removed)${lacking:+; missing: $lacking}; $ending${outlived:+; still running ${GRACE_SECONDS} s after it, stopped:$outlived}"
 if [[ -f $log ]]; then
   # The log's own lines (not the shader sources the GPU's log spills), not
   # wgpu's or naga's, cut to a screen's width.
   { grep -E '^\[' "$log" | grep -v -E '\]\[(naga|wgpu)' | cut -c1-200 | head -n 40; } || true
 fi
 [[ $outcome == started ]] || exit 1
-if [[ -n $unquit || -n $outlived ]]; then
-  echo "smoke: the app's stop by SIGTERM was no quit: ${unquit:-it quit}${outlived:+, but what it started outlived it:$outlived}" >&2
+if [[ -n $unquit ]]; then
+  echo "smoke: the app's stop by SIGTERM was no quit: $unquit${outlived:+; and what it started outlived it:$outlived}" >&2
+  exit 5
+fi
+if [[ -n $outlived ]]; then
+  echo "smoke: the app quit on SIGTERM, but what it started outlived it:$outlived" >&2
   exit 5
 fi
