@@ -21,7 +21,7 @@ describe("smoke-window", () => {
       const bin = join(scratch, "bin");
       const ran = join(scratch, "ran");
       mkdirSync(bin);
-      for (const tool of ["pnpm", "cargo", "cp", "mktemp"]) {
+      for (const tool of ["pnpm", "cargo", "cp", "mktemp", "mkdir"]) {
         const stub = join(bin, tool);
         writeFileSync(stub, `#!/bin/sh\necho "${tool} $*" >> "${ran}"\nexit 1\n`);
         chmodSync(stub, 0o755);
