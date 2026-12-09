@@ -26,12 +26,13 @@
 # ended by a signal, leaves running), each only while it is still the process
 # it found; it sends no input; it never runs `tauri dev`.
 #
-# What it does not keep apart: only KeepDeck's own home is a temporary one.
-# The app runs under the person's own HOME, and its start does there what any
-# start of it does: its plugins start their helpers — the codex plugin starts
-# `codex app-server`, the codex CLI's own server, on the person's ~/.codex —
-# read the agent CLIs' histories (~/.claude), and reach the network (the kimi
-# plugin asks api.kimi.com for its usage).
+# The person's own HOME is kept apart too: the app runs with HOME set to the
+# same temporary directory, so what its start does under HOME — its plugins
+# start their helpers (the codex plugin starts `codex app-server`, the codex
+# CLI's own server) and read the agent CLIs' histories — meets an empty home,
+# never the person's ~/.codex or ~/.claude. The build runs under the person's
+# HOME: pnpm and cargo need theirs. What still leaves the machine is the
+# network (the kimi plugin asks api.kimi.com for its usage).
 #
 # One smoke at a time: from the build to the stop it holds /tmp/kdsmoke/lock,
 # its PID in it, so a smoke from another worktree neither builds over the
@@ -219,8 +220,9 @@ if [[ ! -x $TARGET/debug/keepdeck ]]; then
 fi
 
 home="$(mktemp -d "$SMOKE/home.XXXXXX")"
-# Started directly, never through pnpm: its PID is the app's own.
-KEEPDECK_HOME="$home" "$TARGET/debug/keepdeck" >"$SMOKE/run.out" 2>&1 &
+# Started directly, never through pnpm: its PID is the app's own. Its HOME is
+# the temporary home as well, so nothing it starts meets the person's.
+HOME="$home" KEEPDECK_HOME="$home" "$TARGET/debug/keepdeck" >"$SMOKE/run.out" 2>&1 &
 pid=$!
 log="$home/logs/keepdeck-$pid.log"
 started_pid=$pid
