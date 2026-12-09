@@ -215,9 +215,10 @@ pub fn hit(
     let mut word = None;
     screen.scan(line, Toward::Newer, |_, text| {
         word = selection::word_at(text, line, row.start.col + round, row, width as u32);
-        links.extend(links::in_text(line, text));
         ControlFlow::Break(())
     });
+    let cols = screen.view().cols();
+    links.extend(links::around(screen, line, cols));
     let height = metrics.row_pt().map_or(0.0, |row_pt| rows as f64 * row_pt);
     Hit {
         text: Some(TextHit {
@@ -248,10 +249,8 @@ pub fn link(
     let Under {
         cell, mut links, ..
     } = under(screen, width, rows, viewport, metrics, at)?;
-    screen.scan(cell.line, Toward::Newer, |_, text| {
-        links.extend(links::in_text(cell.line, text));
-        ControlFlow::Break(())
-    });
+    let cols = screen.view().cols();
+    links.extend(links::around(screen, cell.line, cols));
     links::link_at(&links, cell, links::PAD).map(|found| found.link.clone())
 }
 

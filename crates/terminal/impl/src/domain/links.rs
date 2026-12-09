@@ -10,12 +10,21 @@
 //!   extension, never in the middle of a word, with no space in it, and
 //!   may end in `:line` or `:line:col` — part of the link, not of where it
 //!   leads ([`Link`]). Plain words and `and/or`, `n/a` are no links.
+//! - **Across a program's own wrap** ([`around`]): a line's text goes on in
+//!   the next line's when the program wrapped a long token itself, as an
+//!   agent wraps a long path with a hanging indent — the line fills its last
+//!   row to the terminal's edge and ends in a link's character, and the next
+//!   line, past the spaces it is indented by, resumes with one ([`seam`]).
+//!   The indent is not the link's. A line too long to store whole goes on in
+//!   the next too. No more than [`SEAMED`] lines are read together.
 //!
 //! The link under a cell is the hyperlink first, then the text's
 //! ([`link_at`]); one under the pointer is exact, one a click opens forgives
 //! a cell either side ([`PAD`]).
 
-use keepdeck_vt::{LineNo, LineText, ShownRow};
+use std::ops::ControlFlow;
+
+use keepdeck_vt::{LineNo, LineText, ShownRow, Toward, VtEmulator};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -63,6 +72,10 @@ pub struct Found {
 /// a link's edge lands on its neighbour as often as on it.
 pub const PAD: u32 = 1;
 
+/// The most lines a link is read across: a line wrapped longer than that
+/// is read in parts.
+pub const SEAMED: usize = 64;
+
 /// The URLs and paths in `text`, in order. A path inside a URL is the
 /// URL's.
 pub fn detect(text: &str) -> Vec<Detected> {
@@ -97,20 +110,153 @@ pub fn target(kind: LinkKind, text: &str) -> String {
     }
 }
 
-/// The URLs and paths in logical line `line`'s text, by cell.
-pub fn in_text(line: LineNo, text: &LineText<'_>) -> Vec<Found> {
-    let point = |byte| TextPoint {
-        line,
-        col: text.cell_at(byte),
+/// A line's text as a seam reads it, and the indent its text goes on from.
+struct Piece {
+    line: LineNo,
+    text: String,
+    /// Its cells up to the end of the last that is not a space.
+    filled: u32,
+    continues: bool,
+    /// The bytes of its text before what goes on from the line before.
+    indent: usize,
+}
+
+impl Piece {
+    fn of(line: LineNo, text: &LineText<'_>) -> Piece {
+        let filled = text.text().trim_end_matches(' ').len();
+        Piece {
+            line,
+            text: text.text().to_owned(),
+            filled: text.cell_at(filled),
+            continues: text.continues(),
+            indent: 0,
+        }
+    }
+}
+
+/// Whether a character may be in a link: what a token a program wrapped
+/// ends and resumes with — no space, no tree's glyph.
+fn linked(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || "._@%+:~/#?&=-".contains(ch)
+}
+
+/// Where `lower`'s text goes on from that of `upper`, the line before it,
+/// on a terminal `cols` wide: from its start when it continues it; from
+/// past its indent when the program wrapped a token itself — `upper` fills
+/// its last row to the edge and ends in a link's character, and `lower`,
+/// past the spaces it is indented by, resumes with one; else it does not.
+fn seam(upper: &Piece, lower: &Piece, cols: usize) -> Option<usize> {
+    if lower.continues {
+        return Some(0);
+    }
+    let cols = u32::try_from(cols).ok().filter(|&cols| cols > 0)?;
+    let full = upper.filled > 0 && upper.filled.is_multiple_of(cols);
+    let ends = upper
+        .text
+        .trim_end_matches(' ')
+        .chars()
+        .next_back()
+        .is_some_and(linked);
+    let indent = lower.text.len() - lower.text.trim_start_matches(' ').len();
+    let resumes = at(&lower.text, indent).is_some_and(linked);
+    (full && ends && resumes).then_some(indent)
+}
+
+/// The URLs and paths in line `line`'s text and in the lines it goes on
+/// from and into across the seams of a terminal `cols` wide ([`seam`]) — no
+/// more than [`SEAMED`] lines, `line` among them — by cell.
+pub fn around(screen: &mut VtEmulator, line: LineNo, cols: usize) -> Vec<Found> {
+    // From the line up, then down from it.
+    let mut pieces: Vec<Piece> = Vec::new();
+    screen.scan(line, Toward::Older, |at, text| {
+        let upper = Piece::of(at, text);
+        let read = pieces.len();
+        let Some(lower) = pieces.last_mut() else {
+            if at != line {
+                return ControlFlow::Break(());
+            }
+            pieces.push(upper);
+            return ControlFlow::Continue(());
+        };
+        match seam(&upper, lower, cols) {
+            Some(indent) if read < SEAMED => {
+                lower.indent = indent;
+                pieces.push(upper);
+                ControlFlow::Continue(())
+            }
+            _ => ControlFlow::Break(()),
+        }
+    });
+    if pieces.is_empty() {
+        return Vec::new();
+    }
+    pieces.reverse();
+    let below = LineNo(line.0 + 1);
+    screen.scan(below, Toward::Newer, |at, text| {
+        let mut lower = Piece::of(at, text);
+        let upper = pieces.last().filter(|upper| upper.line.0 + 1 == at.0);
+        match upper.and_then(|upper| seam(upper, &lower, cols)) {
+            Some(indent) if pieces.len() < SEAMED => {
+                lower.indent = indent;
+                pieces.push(lower);
+                ControlFlow::Continue(())
+            }
+            _ => ControlFlow::Break(()),
+        }
+    });
+    // Their texts joined, each from its indent.
+    let mut joined = String::new();
+    let mut starts = Vec::with_capacity(pieces.len());
+    for piece in &pieces {
+        starts.push(joined.len());
+        joined.push_str(&piece.text[piece.indent..]);
+    }
+    let detected = detect(&joined);
+    if detected.is_empty() {
+        return Vec::new();
+    }
+    // Each link's start and end as a piece and a byte of its text: an end
+    // in the piece of the byte before it.
+    let place = |offset: usize, probe: usize| {
+        let piece = starts
+            .partition_point(|&start| start <= probe)
+            .saturating_sub(1);
+        (piece, offset - starts[piece] + pieces[piece].indent)
     };
-    detect(text.text())
-        .into_iter()
-        .map(|found| Found {
-            start: point(found.start),
-            end: point(found.end),
+    let ends: Vec<(usize, usize)> = detected
+        .iter()
+        .flat_map(|link| [place(link.start, link.start), place(link.end, link.end - 1)])
+        .collect();
+    let mut cells = vec![0; ends.len()];
+    let mut read = 0;
+    screen.scan(pieces[0].line, Toward::Newer, |at, text| {
+        if let Some(piece) = pieces.iter().position(|piece| piece.line == at) {
+            for (cell, &(of, byte)) in cells.iter_mut().zip(&ends) {
+                if of == piece {
+                    *cell = text.cell_at(byte);
+                }
+            }
+        }
+        read += 1;
+        if read < pieces.len() {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    });
+    let point = |end: usize| TextPoint {
+        line: pieces[ends[end].0].line,
+        col: cells[end],
+    };
+    detected
+        .iter()
+        .enumerate()
+        .map(|(index, link)| Found {
+            start: point(2 * index),
+            end: point(2 * index + 1),
             link: Link {
-                kind: found.kind,
-                target: target(found.kind, &text.text()[found.start..found.end]),
+                kind: link.kind,
+                target: target(link.kind, &joined[link.start..link.end]),
             },
         })
         .collect()
@@ -155,13 +301,20 @@ pub fn hyperlinks(row: &ShownRow<'_>) -> Vec<Found> {
 }
 
 /// The link of `links` at `point`: one holding its cell, else — with `pad`
-/// cells of slack — one near it.
+/// cells of slack at its ends — one near it. A link across lines holds
+/// every cell of the lines between.
 pub fn link_at(links: &[Found], point: TextPoint, pad: u32) -> Option<&Found> {
     let near = |pad: u32| {
         move |found: &&Found| {
-            found.start.line == point.line
-                && found.start.col.saturating_sub(pad) <= point.col
-                && point.col < found.end.col.saturating_add(pad)
+            let start = TextPoint {
+                col: found.start.col.saturating_sub(pad),
+                ..found.start
+            };
+            let end = TextPoint {
+                col: found.end.col.saturating_add(pad),
+                ..found.end
+            };
+            (start..end).contains(&point)
         }
     };
     links

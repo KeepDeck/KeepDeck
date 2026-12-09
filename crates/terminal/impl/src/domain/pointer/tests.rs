@@ -133,6 +133,21 @@ fn the_link_on_the_cell_under_the_pointer() {
 }
 
 #[test]
+fn the_link_under_the_pointer_runs_across_a_program_s_own_wrap() {
+    // A path a program 10 wide wrapped itself, indented by two.
+    let mut em = screen(10, 3, b"/aa/bb/ccc\r\n  dd.ts");
+    let path = "/aa/bb/cccdd.ts".to_string();
+    // Over its tail: cell 3 of the second row.
+    let under = hit(&mut em, 10, 3, Viewport::Bottom, METRICS, at(13.0, 6.0)).link;
+    assert_eq!(
+        under.map(|found| (found.start, found.end, found.link.target)),
+        Some((point(0, 0), point(1, 7), path.clone()))
+    );
+    let opened = link(&mut em, 10, 3, Viewport::Bottom, METRICS, at(13.0, 6.0));
+    assert_eq!(opened.map(|link| link.target), Some(path));
+}
+
+#[test]
 fn a_click_opens_the_link_under_it_or_a_cell_from_it() {
     let mut em = three();
     let opens = |em: &mut VtEmulator, x| {
