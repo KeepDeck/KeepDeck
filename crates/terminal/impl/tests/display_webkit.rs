@@ -18,11 +18,11 @@
 //! (WebKit's tree rebuilt, the WebContent process crashed) is played by
 //! removing the marker element.
 //!
-//! First, in the same window, a webview of its own made as the app's is —
-//! Tauri's background colour as its under-page colour, an opaque page
-//! loaded before the display attaches — is checked by what the window
-//! server composites: once the page drops its background, its hole shows
-//! the pane, never that colour.
+//! First, in a window of its own, closed before the checks above begin, a
+//! webview made as the app's is — Tauri's background colour as its
+//! under-page colour, an opaque page loaded before the display attaches — is
+//! checked by what the window server composites: once the page drops its
+//! background, its hole shows the pane, never that colour.
 
 #[cfg(target_os = "macos")]
 #[path = "support/frames.rs"]
@@ -67,7 +67,7 @@ mod checks {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
-    use objc2_app_kit::{NSColor, NSEventTrackingRunLoopMode, NSWindow};
+    use objc2_app_kit::{NSColor, NSEventTrackingRunLoopMode};
     use objc2_core_foundation::{
         kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRetained, CFRunLoop, CFRunLoopActivity,
         CFRunLoopObserver, CGPoint, CGRect, CGSize,
@@ -264,8 +264,8 @@ body { margin: 0; }
                 ns_string!("term"),
             )
         };
+        a_hole_shows_its_pane_never_the_webview_s_under_page_colour(mtm);
         let window = window(mtm, 480.0, 300.0);
-        a_hole_shows_its_pane_never_the_webview_s_under_page_colour(mtm, &window);
         let content = window.contentView().expect("a content view");
         // SAFETY: a web view with the configuration above.
         let webview = unsafe {
@@ -322,11 +322,10 @@ body { margin: 0; }
     /// over a hole. A webview so made paints its under-page colour where the
     /// page draws nothing, over the pane beneath, unless the display cleared
     /// it. Each colour is one nothing else is: the under-page colour magenta,
-    /// the page blue, the pane's background green.
-    fn a_hole_shows_its_pane_never_the_webview_s_under_page_colour(
-        mtm: MainThreadMarker,
-        window: &NSWindow,
-    ) {
+    /// the page blue, the pane's background green. In a window of its own,
+    /// closed at the end, so the other checks' window shows only after their
+    /// display is attached, as before.
+    fn a_hole_shows_its_pane_never_the_webview_s_under_page_colour(mtm: MainThreadMarker) {
         const GREEN: Rgba = Rgba {
             r: 30,
             g: 200,
@@ -344,7 +343,8 @@ body { margin: 0; }
         let blue = |rgb: [u8; 3]| rgb[2] > 140 && rgb[0] < 100 && rgb[1] < 100;
         let green = |rgb: [u8; 3]| rgb[1] > 140 && rgb[0] < 100 && rgb[2] < 100;
         let magenta = |rgb: [u8; 3]| rgb[0] > 140 && rgb[2] > 140 && rgb[1] < 100;
-        let shown = || Shot::of(window).and_then(|shot| shot.rgb(below_the_grid));
+        let window = window(mtm, 480.0, 300.0);
+        let shown = || Shot::of(&window).and_then(|shot| shot.rgb(below_the_grid));
 
         let content = window.contentView().expect("a content view");
         // SAFETY: a fresh configuration, none of its keys set.
@@ -393,7 +393,7 @@ body { margin: 0; }
             Duration::from_secs(2),
             || shown().is_some_and(|rgb| !blue(rgb)),
         );
-        pump_until_shown(window, "the hole shows its pane", |shot| {
+        pump_until_shown(&window, "the hole shows its pane", |shot| {
             let rgb = shot.rgb(below_the_grid)?;
             assert!(
                 !magenta(rgb),
@@ -403,6 +403,7 @@ body { margin: 0; }
         });
         drop(display);
         webview.removeFromSuperview();
+        window.close();
         println!("a hole shows its pane, never the webview's under-page colour: ok");
     }
 
