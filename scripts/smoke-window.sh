@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+#
+# Start-up smoke check of KeepDeck in its real window (macOS). It builds a
+# debug KeepDeck from a worktree, page embedded, into a build directory of its
+# own, starts it in a fresh temporary home, and waits until the page has loaded
+# and the terminal display has made its start reports: the page lets the
+# terminals show through (Transparency(On)), the window's scale and cell
+# (Scale, CellMetrics), and layouts placed in the commit that shows their
+# marker (CommitSync(Exact)). Then it stops the app, and every process the app
+# started, and removes the home.
+# Tests stand in for the window and the webview; this is the one check that
+# the display attaches below the real webview and that the app does not hang
+# on the way.
+#
+# When to run it:
+#   - on every update of tauri, tauri-runtime-wry, wry or tao in Cargo.lock,
+#     or of @tauri-apps/cli or @tauri-apps/api in pnpm-lock.yaml: the window,
+#     the webview and the threads the display's attach runs on are theirs;
+#   - at the end of every change to the terminal engine.
+#
+# What it never does: it never reads or writes a user's KeepDeck home
+# (~/.config/keepdeck*) and never meets a running KeepDeck — every file the
+# app writes, its single-instance lock included, is under KEEPDECK_HOME, a new
+# directory under /tmp/kdsmoke; it stops only the process it started, by its
+# PID, and the processes that one started (a plugin's server, which the app,
+# ended by a signal, leaves running); it sends no input; it never runs
+# `tauri dev`.
+#
+# Where things go: the build in /tmp/kdsmoke/target (seeded once by an APFS
+# clone of the worktree's target), its log in /tmp/kdsmoke/build.log, the
+# app's own output in /tmp/kdsmoke/run.out.
+#
+# Usage: scripts/smoke-window.sh [worktree]
+#   worktree: a KeepDeck checkout (default: the one this script is in).
+#
+# Exit codes:
+#   0  started as expected: the page loaded and all four reports came
+#   1  it did not: the app exited, reported another transparency or commit
+#      sync, or 90 s passed without every report (or the check was stopped)
+#   2  usage: no such directory, or no src-tauri/tauri.conf.json in it
+#   3  the build failed (the tail of its log is printed)
+set -euo pipefail
+
+readonly SMOKE=/tmp/kdsmoke
+readonly TARGET="$SMOKE/target"
+readonly WAIT_SECONDS=90
+readonly STOP_SECONDS=5
+# What the log must say, each once at least: the page's first line, then the
+# display's start reports.
+readonly PAGE="[webview:"
+readonly TRANSPARENT="[terminal-display] Transparency(On)"
+readonly SCALE="[terminal-display] Display(Scale("
+readonly CELL="[terminal-display] Display(CellMetrics("
+readonly EXACT="[terminal-display] Display(CommitSync(Exact))"
+
+usage() {
+  echo "usage: scripts/smoke-window.sh [worktree]" >&2
+  exit 2
+}
+
+(($# <= 1)) || usage
+worktree="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+[[ -d $worktree ]] || usage
+worktree="$(cd "$worktree" && pwd)"
+if [[ ! -f $worktree/src-tauri/tauri.conf.json ]]; then
+  echo "smoke: $worktree is no KeepDeck worktree (no src-tauri/tauri.conf.json)" >&2
+  exit 2
+fi
+
+pid=""
+home=""
+log=""
+# What stopping the app left running, stopped after it: "pid (command)"s.
+stopped_with_it=""
+
+# Whether process `$1` still runs; a zombie does not.
+alive() {
+  local state
+  state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 1
+  [[ -n $state && $state != Z* ]]
+}
+
+# The processes `$1` started, and the ones they started, one per line.
+descendants() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null || true); do
+    printf '%s\n' "$child"
+    descendants "$child"
+  done
+}
+
+# Process `$1` stops: asked (TERM), then made to (KILL) after STOP_SECONDS.
+end() {
+  alive "$1" || return 0
+  kill -TERM "$1" 2>/dev/null || true
+  local tenths=0
+  while alive "$1" && ((tenths < STOP_SECONDS * 10)); do
+    sleep 0.1
+    tenths=$((tenths + 1))
+  done
+  if alive "$1"; then
+    kill -KILL "$1" 2>/dev/null || true
+  fi
+}
+
+# The app this script started stops, then every process it started that
+# still runs: found by parent while the app runs, before it stops. Nothing
+# once it is gone.
+stop() {
+  [[ -n $pid ]] || return 0
+  local started child
+  started="$(descendants "$pid")"
+  end "$pid"
+  wait "$pid" 2>/dev/null || true
+  pid=""
+  for child in $started; do
+    if alive "$child"; then
+      stopped_with_it="$stopped_with_it $child ($(ps -o comm= -p "$child" 2>/dev/null || true))"
+      end "$child"
+    fi
+  done
+}
+
+# However the script ends: the app stopped, its temporary home removed.
+cleanup() {
+  stop
+  if [[ $home == "$SMOKE"/home.* ]]; then
+    rm -rf "$home"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+# Whether the log has a report starting `$1` that is not `$2`.
+other_than() {
+  grep -F -- "$1" "$log" | grep -v -F -- "$2" >/dev/null
+}
+
+# The reports the log still lacks, one per line.
+missing() {
+  local line
+  for line in "$PAGE" "$TRANSPARENT" "$SCALE" "$CELL" "$EXACT"; do
+    grep -q -F -- "$line" "$log" 2>/dev/null || printf '%s\n' "$line"
+  done
+}
+
+mkdir -p "$SMOKE"
+if [[ ! -d $TARGET ]]; then
+  # Cloned, not copied (APFS), so the first build here is incremental; a
+  # clone that fails leaves a build from scratch.
+  if [[ -d $worktree/target ]]; then
+    cp -c -R "$worktree/target" "$TARGET" 2>/dev/null || true
+  fi
+  mkdir -p "$TARGET"
+fi
+
+echo "smoke: building a debug KeepDeck from $worktree into $TARGET"
+if ! CARGO_TARGET_DIR="$TARGET" pnpm --dir "$worktree" tauri build --debug --no-bundle \
+  >"$SMOKE/build.log" 2>&1; then
+  echo "smoke: the build failed ($SMOKE/build.log):" >&2
+  tail -n 20 "$SMOKE/build.log" >&2
+  exit 3
+fi
+if [[ ! -x $TARGET/debug/keepdeck ]]; then
+  echo "smoke: the build left no $TARGET/debug/keepdeck" >&2
+  exit 3
+fi
+
+home="$(mktemp -d "$SMOKE/home.XXXXXX")"
+# Started directly, never through pnpm: its PID is the app's own.
+KEEPDECK_HOME="$home" "$TARGET/debug/keepdeck" >"$SMOKE/run.out" 2>&1 &
+pid=$!
+log="$home/logs/keepdeck-$pid.log"
+started_pid=$pid
+
+outcome="no start in ${WAIT_SECONDS} s"
+waited=0
+while ((waited < WAIT_SECONDS)); do
+  sleep 1
+  waited=$((waited + 1))
+  if ! alive "$pid"; then
+    outcome="the app exited"
+    break
+  fi
+  [[ -f $log ]] || continue
+  if other_than "[terminal-display] Transparency(" "$TRANSPARENT"; then
+    outcome="the page stays opaque"
+    break
+  fi
+  if other_than "[terminal-display] Display(CommitSync(" "$EXACT"; then
+    outcome="layouts are not placed in their marker's commit"
+    break
+  fi
+  if [[ -z "$(missing)" ]]; then
+    outcome="started"
+    break
+  fi
+done
+
+stop
+lacking="$(missing | tr '\n' ' ')"
+echo "smoke: $outcome — pid $started_pid, ${waited} s, home $home (removed)${lacking:+; missing: $lacking}${stopped_with_it:+; stopped with it:$stopped_with_it}"
+if [[ -f $log ]]; then
+  # The log's own lines (not the shader sources the GPU's log spills), not
+  # wgpu's or naga's, cut to a screen's width.
+  { grep -E '^\[' "$log" | grep -v -E '\]\[(naga|wgpu)' | cut -c1-200 | head -n 40; } || true
+fi
+[[ $outcome == started ]]
