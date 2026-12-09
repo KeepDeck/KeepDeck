@@ -11,7 +11,7 @@ import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
-import { createKeyClassifier, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
+import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
 import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
@@ -236,11 +236,12 @@ function copy(session: SessionId, view: ViewId): void {
  * selection when there is one. A
  * composition is sent as it changes, and once it ends — read after the
  * browser has put its text in, as a composition's own end does not say it
- * reliably — it is sent as none, then its text. Text that arrives outside a
- * composition (dictation, the emoji picker) is sent as it comes. The input
- * is emptied of whatever it is sent, so it only ever holds what is not sent
- * yet. A paste reads the pasteboard in the terminal, and the input's focus
- * is the view's — let go with the input.
+ * reliably — it is sent as none, then its text. Text typed outside a
+ * composition (dictation, the emoji picker) is sent as it comes; what any
+ * other input put in (an undo, a drop) is dropped. The input is emptied of
+ * whatever it is sent, so it only ever holds what is not sent yet. A paste
+ * reads the pasteboard in the terminal, and the input's focus is the view's
+ * — let go with the input.
  */
 function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: SessionId, selects: () => boolean): () => void {
   const classifier = createKeyClassifier();
@@ -304,8 +305,10 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
   });
   on("compositionupdate", (event) => send(session, { kind: "compose", view, text: event.data }));
   on("compositionend", () => (ending = setTimeout(endComposition, 0)));
-  on("input", () => {
-    if (!composing) flush();
+  on("input", (event) => {
+    if (composing) return;
+    if (event instanceof InputEvent && typesText(event.inputType)) flush();
+    else textarea.value = "";
   });
   on("paste", (event) => {
     event.preventDefault();

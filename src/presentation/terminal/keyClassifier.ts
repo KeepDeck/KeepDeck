@@ -40,6 +40,18 @@ const AWAIT: KeyVerdict = { kind: "await" };
 const COPY: KeyVerdict = { kind: "copy" };
 const SELECT_ALL: KeyVerdict = { kind: "selectAll" };
 
+/** The kinds of input that put what the person typed in a hole's input,
+ * by the DOM's `inputType`: typing — dictation and the emoji picker too —
+ * an input method's commit, and a word put in a typed one's place. */
+const TYPED: ReadonlySet<string> = new Set(["insertText", "insertReplacementText", "insertFromComposition"]);
+
+/** Whether an input of `inputType` into a hole's input is text the person
+ * typed, to send: an undo putting back text already sent, or a drop, is
+ * none. */
+export function typesText(inputType: string): boolean {
+  return TYPED.has(inputType);
+}
+
 /** The modifiers and physical key a chord is read by. */
 type ChordFields = Pick<KeyEventFields, "code" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey">;
 

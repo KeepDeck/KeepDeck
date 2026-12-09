@@ -77,10 +77,11 @@ function composition(type: string, data: string): Event {
   return Object.defineProperty(new Event(type), "data", { value: data });
 }
 
-/** Type `data` into the input as a browser does: its value, then `input`. */
-function typeInto(input: HTMLTextAreaElement, data: string): void {
+/** Put `data` into the input as a browser does: its value, then `input` of
+ * `inputType` — typing, unless said. */
+function typeInto(input: HTMLTextAreaElement, data: string, inputType = "insertText"): void {
   input.value += data;
-  input.dispatchEvent(new Event("input"));
+  input.dispatchEvent(new InputEvent("input", { inputType, data }));
 }
 
 describe("the terminal surface's holes, their text input", () => {
@@ -127,11 +128,20 @@ describe("the terminal surface's holes, their text input", () => {
   it("sends text that arrives outside a composition as it comes — dictation, the emoji picker", () => {
     typeInto(hole.input, "hello");
     typeInto(hole.input, "😀");
+    typeInto(hole.input, "world", "insertReplacementText");
     expect(sent()).toEqual([
       { kind: "text", text: "hello", submit: false, by: "person" },
       { kind: "text", text: "😀", submit: false, by: "person" },
+      { kind: "text", text: "world", submit: false, by: "person" },
     ]);
     expect(hole.input.value).toBe("");
+  });
+
+  it("drops what an undo or a drop puts in the input, sending none of it", () => {
+    typeInto(hole.input, "你好", "historyUndo");
+    expect(hole.input.value).toBe("");
+    typeInto(hole.input, "/tmp/x", "insertFromDrop");
+    expect([sent(), hole.input.value]).toEqual([[], ""]);
   });
 
   it("sends the keys the classifier sends, held from the page when it says so", () => {
