@@ -14,6 +14,8 @@ const LOCK = join(SMOKE, "lock");
  * call first — each notes in `ran` that it ran and fails, so nothing goes
  * further and nothing is made — and a run of the smoke on `worktree` with
  * them first on the PATH.
+ *
+ * @param {string} scratch
  */
 function stubbed(scratch) {
   const bin = join(scratch, "bin");
@@ -26,7 +28,7 @@ function stubbed(scratch) {
   }
   return {
     ran,
-    smoke: (worktree) => spawnSync(join(REPO, "scripts/smoke-window.sh"), [worktree], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" }),
+    smoke: (/** @type {string} */ worktree) => spawnSync(join(REPO, "scripts/smoke-window.sh"), [worktree], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" }),
   };
 }
 
