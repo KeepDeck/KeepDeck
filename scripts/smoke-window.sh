@@ -26,6 +26,10 @@
 # ended by a signal, leaves running), each only while it is still the process
 # it found; it sends no input; it never runs `tauri dev`.
 #
+# One smoke at a time: from the build to the stop it holds /tmp/kdsmoke/lock,
+# its PID in it, so a smoke from another worktree neither builds over the
+# binary it starts nor writes over its logs.
+#
 # Where things go: the build in /tmp/kdsmoke/target (seeded once by an APFS
 # clone of the worktree's target), its log in /tmp/kdsmoke/build.log, the
 # app's own output in /tmp/kdsmoke/run.out.
@@ -39,10 +43,13 @@
 #      sync, or 90 s passed without every report (or the check was stopped)
 #   2  usage: no such directory, or no src-tauri/tauri.conf.json in it
 #   3  the build failed (the tail of its log is printed)
+#   4  another smoke holds the lock (its PID is printed; a lock whose PID no
+#      longer runs was left by a smoke that was killed: remove it)
 set -euo pipefail
 
 readonly SMOKE=/tmp/kdsmoke
 readonly TARGET="$SMOKE/target"
+readonly LOCK="$SMOKE/lock"
 readonly WAIT_SECONDS=90
 readonly STOP_SECONDS=5
 # What the log must say, each once at least: the page's first line, then the
@@ -70,6 +77,8 @@ fi
 pid=""
 home=""
 log=""
+# Whether this smoke took the lock, and so lets it go.
+locked=""
 # What stopping the app left running, stopped after it: "pid (command)"s.
 stopped_with_it=""
 
@@ -139,11 +148,15 @@ stop() {
   done <<<"$started"
 }
 
-# However the script ends: the app stopped, its temporary home removed.
+# However the script ends: the app stopped, its temporary home removed, the
+# lock let go if this smoke took it.
 cleanup() {
   stop
   if [[ $home == "$SMOKE"/home.* ]]; then
     rm -rf "$home"
+  fi
+  if [[ -n $locked ]]; then
+    rm -f "$LOCK"
   fi
 }
 trap cleanup EXIT
@@ -162,7 +175,21 @@ missing() {
   done
 }
 
-mkdir -p "$SMOKE"
+[[ -d $SMOKE ]] || mkdir -p "$SMOKE"
+# Taken whole or not at all: with noclobber the shell writes the lock only
+# if no lock is there.
+if ! (set -o noclobber && printf '%s\n' "$$" >"$LOCK") 2>/dev/null; then
+  holder=""
+  read -r holder <"$LOCK" 2>/dev/null || true
+  if alive "$holder"; then
+    echo "smoke: another smoke runs (pid $holder); one at a time" >&2
+  else
+    echo "smoke: $LOCK names pid ${holder:-none}, which no longer runs: a smoke that was killed left it; remove it" >&2
+  fi
+  exit 4
+fi
+locked=1
+
 if [[ ! -d $TARGET ]]; then
   # Cloned, not copied (APFS), so the first build here is incremental; a
   # clone that fails leaves a build from scratch.
