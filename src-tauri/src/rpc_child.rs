@@ -6,8 +6,9 @@
 //! process, so it declares the server in its manifest (`exec.servers`) and
 //! the host keeps it: one lazily started child per (plugin, server), the
 //! declared handshake performed by the host once per child generation,
-//! responses routed by id, and the child reaped after an idle grace period
-//! or when the plugin goes away.
+//! responses routed by id, and the child reaped after an idle grace period,
+//! when the plugin goes away, or when the app quits
+//! ([`RpcChildPool::shutdown`]).
 //!
 //! A caller cannot exceed the shape it supplies. Only the spec's declared
 //! methods cross; the handshake is the host's; a request the server sends
