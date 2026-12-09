@@ -22,7 +22,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -113,7 +113,16 @@ pub struct RpcChildPool {
     configure: Arc<dyn Fn(&RpcServerSpec) -> WorkerConfig + Send + Sync>,
 }
 
-type Children = HashMap<(String, String), PoolEntry>;
+#[derive(Default)]
+struct Children {
+    /// The child each (plugin, server) has.
+    entries: HashMap<(String, String), PoolEntry>,
+    /// The worker of every child started here, until its thread is joined:
+    /// an entry's, or one already out of `entries` — still stopping after
+    /// its plugin went or its spec changed, or held by a request — so the
+    /// app's exit reaches each one.
+    workers: Vec<WorkerThread>,
+}
 
 struct PoolEntry {
     spec: RpcServerSpec,
@@ -129,7 +138,7 @@ impl Default for RpcChildPool {
 impl RpcChildPool {
     fn new(configure: Arc<dyn Fn(&RpcServerSpec) -> WorkerConfig + Send + Sync>) -> Self {
         Self {
-            children: Arc::new(Mutex::new(Some(HashMap::new()))),
+            children: Arc::new(Mutex::new(Some(Children::default()))),
             configure,
         }
     }
@@ -162,19 +171,25 @@ impl RpcChildPool {
             let Some(children) = pool.as_mut() else {
                 return Err("refused: the app is quitting".to_string());
             };
-            if children.get(&key).is_some_and(|entry| entry.spec != *spec) {
-                retired = children.remove(&key);
+            if children
+                .entries
+                .get(&key)
+                .is_some_and(|entry| entry.spec != *spec)
+            {
+                retired = children.entries.remove(&key);
             }
-            match children.get(&key) {
+            match children.entries.get(&key) {
                 Some(entry) => entry.child.clone(),
                 None => {
-                    if children.len() >= MAX_CHILDREN {
+                    if children.entries.len() >= MAX_CHILDREN {
                         return Err(format!(
                             "refused: the host already keeps {MAX_CHILDREN} rpc servers"
                         ));
                     }
                     let child = RpcChild::new((self.configure)(spec));
-                    children.insert(
+                    children.workers.retain(|worker| !worker.joined());
+                    children.workers.push(child.inner.worker.clone());
+                    children.entries.insert(
                         key,
                         PoolEntry {
                             spec: spec.clone(),
@@ -197,11 +212,14 @@ impl RpcChildPool {
             Ok(mut pool) => match pool.as_mut() {
                 Some(children) => {
                     let keys: Vec<_> = children
+                        .entries
                         .keys()
                         .filter(|(owner, _)| owner == plugin)
                         .cloned()
                         .collect();
-                    keys.iter().filter_map(|key| children.remove(key)).collect()
+                    keys.iter()
+                        .filter_map(|key| children.entries.remove(key))
+                        .collect()
                 }
                 None => Vec::new(),
             },
@@ -215,28 +233,33 @@ impl RpcChildPool {
     /// gets EOF on its stdin, the grace to exit, then a kill, and is reaped —
     /// all of them at once. The quit waits for them until one deadline, the
     /// grace and as much again, and no longer: a worker still busy then is
-    /// left to the process's end (`ChildInner::wait_until`). A child a
+    /// left to the process's end (`WorkerThread::join_until`). A child a
     /// request still holds is stopped all the same: that caller is told its
-    /// worker stopped. Asked again, it finds nothing to do.
+    /// worker stopped. So is a child already out of the pool, its plugin
+    /// gone or its spec changed, that is still stopping or held by a
+    /// request. Asked again, it finds nothing to do.
     pub fn shutdown(&self) {
-        // A lock a panic poisoned still holds whole entries: a panic in
-        // `child` comes before its insert.
-        let stopped: Vec<PoolEntry> = self
+        // A lock a panic poisoned still holds whole children: a panic in
+        // `child` comes before it keeps the new one.
+        let Some(stopped) = self
             .children
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take()
-            .map(|children| children.into_values().collect())
-            .unwrap_or_default();
+        else {
+            return;
+        };
         // Outside the lock, as above: every worker is told first, then each
         // one is waited for, against the one deadline.
-        for entry in &stopped {
-            entry.child.inner.stop();
+        for worker in &stopped.workers {
+            worker.stop();
         }
         let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT * 2;
-        for entry in &stopped {
-            entry.child.inner.wait_until(deadline);
+        for worker in &stopped.workers {
+            worker.join_until(deadline);
         }
+        // The entries go last: each one's worker is joined or let go by now,
+        // so their drop waits for nothing.
     }
 }
 
@@ -272,63 +295,81 @@ struct RpcChild {
 }
 
 struct ChildInner {
-    commands: Sender<WorkerCommand>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    worker: WorkerThread,
     response_timeout: Duration,
     label: String,
 }
 
-impl ChildInner {
+impl Drop for ChildInner {
+    fn drop(&mut self) {
+        self.worker.stop();
+        self.worker.join();
+    }
+}
+
+/// A worker's thread, as its child and the pool both keep it: told to stop
+/// through its commands, and joined by whichever waits for it first.
+#[derive(Clone)]
+struct WorkerThread {
+    commands: Sender<WorkerCommand>,
+    thread: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+impl WorkerThread {
     /// Tell the worker to stop its server — EOF on its stdin, the grace, a
     /// kill, reaped — and end.
     fn stop(&self) {
         let _ = self.commands.send(WorkerCommand::Shutdown);
     }
 
-    /// Wait for the worker told to stop: its server is reaped by then.
-    fn wait(&self) {
-        if let Some(worker) = self.worker.lock().ok().and_then(|mut worker| worker.take()) {
-            let _ = worker.join();
+    /// Wait for the worker told to stop: its server is reaped by then. It is
+    /// joined under the lock, so the pool's exit, waiting for the same
+    /// thread, waits for this join too.
+    fn join(&self) {
+        if let Ok(mut handle) = self.thread.lock() {
+            if let Some(running) = handle.take() {
+                let _ = running.join();
+            }
         }
     }
 
-    /// As [`Self::wait`], but only until `deadline`; a worker still running
+    /// As [`Self::join`], but only until `deadline`; a worker still running
     /// then is left to the process's end. By then its server has had EOF,
     /// the grace and a kill, and is reaped; what can still hold the worker is
     /// outside the server: a process the server left that keeps its stderr
     /// open. Or the worker never got to its stop, stuck in a write to a server
     /// that stopped reading: that server is left running.
-    fn wait_until(&self, deadline: Instant) {
+    fn join_until(&self, deadline: Instant) {
         loop {
-            let Ok(mut worker) = self.worker.lock() else {
-                return;
-            };
-            match worker.as_ref() {
-                None => return,
-                Some(running) if running.is_finished() => {
-                    if let Some(finished) = worker.take() {
-                        let _ = finished.join();
+            match self.thread.try_lock() {
+                // Someone joins it under the lock — a child's drop: wait for
+                // that join.
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {}
+                Err(_) => return,
+                Ok(mut handle) => match handle.as_ref() {
+                    None => return,
+                    Some(running) if running.is_finished() => {
+                        if let Some(finished) = handle.take() {
+                            let _ = finished.join();
+                        }
+                        return;
                     }
-                    return;
-                }
-                Some(_) if Instant::now() >= deadline => {
-                    // Let go of it, so a later `wait` (the drop) does not
-                    // join what this one gave up on.
-                    drop(worker.take());
-                    return;
-                }
-                Some(_) => {}
+                    Some(_) if Instant::now() >= deadline => {
+                        // Let go of it, so a later join (the drop) does not
+                        // wait for what this one gave up on.
+                        drop(handle.take());
+                        return;
+                    }
+                    Some(_) => {}
+                },
             }
-            drop(worker);
             thread::sleep(SHUTDOWN_POLL_INTERVAL);
         }
     }
-}
 
-impl Drop for ChildInner {
-    fn drop(&mut self) {
-        self.stop();
-        self.wait();
+    /// Whether its thread is joined, or let go at the exit.
+    fn joined(&self) -> bool {
+        self.thread.try_lock().is_ok_and(|handle| handle.is_none())
     }
 }
 
@@ -345,8 +386,10 @@ impl RpcChild {
             .expect("rpc worker thread must start");
         Self {
             inner: Arc::new(ChildInner {
-                commands,
-                worker: Mutex::new(Some(worker)),
+                worker: WorkerThread {
+                    commands,
+                    thread: Arc::new(Mutex::new(Some(worker))),
+                },
                 response_timeout,
                 label,
             }),
@@ -357,6 +400,7 @@ impl RpcChild {
         let label = &self.inner.label;
         let (reply, response) = mpsc::sync_channel(1);
         self.inner
+            .worker
             .commands
             .send(WorkerCommand::Request(ClientRequest {
                 method: method.to_string(),
@@ -1989,5 +2033,69 @@ exec /bin/sleep 60
             "the left process ended first: nothing was proved"
         );
         assert!(!server_left, "the server is killed and reaped all the same");
+    }
+
+    /// The exit reaches a child already out of the pool: its plugin went
+    /// while a request held it, so it runs on. It is not left.
+    #[cfg(unix)]
+    #[test]
+    fn the_exit_stops_a_child_a_request_holds_after_its_plugin_went() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = endings_pool(dir.path());
+        let held = {
+            let pool = pool.clone();
+            thread::spawn(move || pool.request("mute", &ending("mute", "mute"), "read", None))
+        };
+        // Its pid is written once its request has started it.
+        let mute = pid_in(dir.path(), "mute.pid");
+        pool.stop("mute");
+
+        pool.shutdown();
+
+        let left = exists(mute);
+        if left {
+            // SAFETY: kill(2) on the child this test started, still there.
+            unsafe { libc::kill(mute, libc::SIGKILL) };
+        }
+        assert!(!left, "the child a request held is left after the stop");
+        let told = held.join().unwrap().unwrap_err();
+        assert!(told.contains("worker stopped"), "{told}");
+    }
+
+    /// The exit waits for a child out of the pool that is still stopping:
+    /// its plugin went, and its stop waits out the grace. It is not left
+    /// when the exit returns.
+    #[cfg(unix)]
+    #[test]
+    fn the_exit_waits_for_a_child_its_plugin_s_stop_is_still_stopping() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = endings_pool(dir.path());
+        pool.request("deaf", &ending("deaf", "deaf"), "read", None)
+            .unwrap();
+        let deaf = pid_in(dir.path(), "deaf.pid");
+        let stopping = {
+            let pool = pool.clone();
+            thread::spawn(move || pool.stop("deaf"))
+        };
+        // Out of the pool: its stop has begun.
+        let key = ("deaf".to_string(), "server".to_string());
+        loop {
+            let children = pool.children.lock().unwrap();
+            if !children.as_ref().unwrap().entries.contains_key(&key) {
+                break;
+            }
+            drop(children);
+            thread::sleep(SHUTDOWN_POLL_INTERVAL);
+        }
+
+        pool.shutdown();
+
+        let left = exists(deaf);
+        if left {
+            // SAFETY: kill(2) on the child this test started, still there.
+            unsafe { libc::kill(deaf, libc::SIGKILL) };
+        }
+        assert!(!left, "the child still stopping is left after the stop");
+        stopping.join().unwrap();
     }
 }
