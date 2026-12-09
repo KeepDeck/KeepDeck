@@ -267,3 +267,79 @@ fn a_view_says_when_it_selects_and_what_the_pointer_shows_over_it() {
         ]
     );
 }
+
+/// Lines `rows` of the view whole, top row first: a drag from the first
+/// boundary of the first to the end of the last.
+fn select_rows(terminals: &Terminals, rows: std::ops::RangeInclusive<u16>) {
+    let none = Mods::default();
+    let y = |row: u16| f64::from(row) * 5.0 + 2.5;
+    point(
+        terminals,
+        left(Action::Down, 1, none, 1.0, y(*rows.start())),
+    );
+    point(terminals, left(Action::Move, 1, none, 79.0, y(*rows.end())));
+    point(terminals, left(Action::Up, 1, none, 79.0, y(*rows.end())));
+}
+
+#[test]
+fn a_wipe_of_the_history_whose_lines_are_printed_again_keeps_the_selection() {
+    let (terminals, mut ears) = shown(GRID);
+    // Lines 0 to 7, the cursor on line 8: the view shows lines 4 to 8.
+    terminals.output(A, lines(0..8));
+    let _ = ears.frame(A);
+    select_rows(&terminals, 0..=1);
+    let copied = Copied::Text {
+        lines: 2,
+        bytes: 13,
+    };
+    assert_eq!(copy_view(&terminals, V), copied);
+    // A redraw as kimi's: the screen and the history wiped, it all printed
+    // again.
+    let mut redraw = bytes("\x1b[2J\x1b[H\x1b[3J");
+    redraw.extend(lines(0..8));
+    terminals.output(A, redraw);
+    assert_eq!(copy_view(&terminals, V), copied);
+    assert_eq!(
+        ears.pasteboard.texts(),
+        ["line 4\nline 5", "line 4\nline 5"]
+    );
+}
+
+#[test]
+fn eviction_moves_a_selection_to_the_first_line_held_and_drops_one_it_took_whole() {
+    let (terminals, mut ears) = shown(GRID);
+    terminals.set_history_limit(2);
+    // Lines 0 to 4, the cursor on line 5: the view shows lines 1 to 5.
+    terminals.output(A, lines(0..5));
+    let _ = ears.frame(A);
+    select_rows(&terminals, 0..=2);
+    // Three lines more: the history holds lines 2 and 3, line 1 is gone.
+    terminals.output(A, lines(5..8));
+    let _ = ears.frame(A);
+    assert_eq!(
+        copy_view(&terminals, V),
+        Copied::Text {
+            lines: 2,
+            bytes: 13
+        }
+    );
+    // Two more: lines 2 and 3 are gone too.
+    terminals.output(A, lines(8..10));
+    let _ = ears.frame(A);
+    assert_eq!(copy_view(&terminals, V), Copied::Nothing);
+    assert_eq!(ears.pasteboard.texts(), ["line 2\nline 3"]);
+    let end = Instant::now() + WAIT;
+    while ears.pointed.len() < 2 && Instant::now() < end {
+        let _ = ears.next(A, QUIET);
+    }
+    assert_eq!(
+        ears.pointed,
+        [
+            Out::Selected { view: V, has: true },
+            Out::Selected {
+                view: V,
+                has: false
+            },
+        ]
+    );
+}
