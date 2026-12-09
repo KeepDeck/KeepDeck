@@ -21,8 +21,8 @@ export interface PointerEventFields {
 /** What becomes of a press on a hole:
  * - `send`: `pointer` goes to the view, and when `hint`, a plain click on a
  *   link is told how to open it;
- * - `link`: a Cmd-click asks the view for the link at `at`, to open — the
- *   press goes nowhere, nor do its moves and its release;
+ * - `link`: a Cmd-click on a link asks the view for the link at `at`, to
+ *   open — the press goes nowhere, nor do its moves and its release;
  * - `pass`: a button the terminal takes no press of — back, forward. */
 export type PressVerdict = { kind: "send"; pointer: Pointer; hint: boolean } | { kind: "link"; at: CssPoint } | { kind: "pass" };
 
@@ -72,10 +72,11 @@ function pointerOf(event: PointerEventFields, button: Button, action: Pointer["a
  * A hole's pointer. A press of the left, middle or right button goes to the
  * view with its clicks in a row, which tell a word's and a line's
  * selection; a move goes with the button it holds, none for a hover; a
- * release with the button let go. A left press with Cmd opens the link
- * under it instead, and the view hears nothing of it until every button is
- * up again; a plain left press where the view says a link is says how to
- * open it, and goes to the view all the same.
+ * release with the button let go. A left press with Cmd where the view says
+ * a link is opens the link instead, and the view hears nothing of it until
+ * every button is up again; with no link there it is an ordinary press, so
+ * a Cmd-drag selects. A plain left press where the view says a link is says
+ * how to open it, and goes to the view all the same.
  */
 export function createHolePointer(): HolePointer {
   // A Cmd-click's buttons are still held.
@@ -84,7 +85,7 @@ export function createHolePointer(): HolePointer {
     down(event, onLink) {
       const button = pressed(event.button);
       if (button === null) return PASS;
-      if (button === "left" && event.metaKey) {
+      if (button === "left" && event.metaKey && onLink) {
         linking = true;
         return { kind: "link", at: event.at };
       }

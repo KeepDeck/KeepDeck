@@ -37,7 +37,7 @@ describe("createHolePointer — what a hole's pointer sends its view", () => {
 
   it("opens the link under a Cmd-click, and the view hears nothing of it until every button is up", () => {
     const pointer = createHolePointer();
-    expect(pointer.down(event({ buttons: 1, metaKey: true, detail: 1 }), false)).toEqual({ kind: "link", at: { x: 10, y: 20 } });
+    expect(pointer.down(event({ buttons: 1, metaKey: true, detail: 1 }), true)).toEqual({ kind: "link", at: { x: 10, y: 20 } });
     expect(pointer.move(event({ buttons: 1, metaKey: true }))).toBeNull();
     expect(pointer.up(event({ buttons: 0, metaKey: true }))).toBeNull();
     // Over: the next hover and press are the view's again.
@@ -45,6 +45,17 @@ describe("createHolePointer — what a hole's pointer sends its view", () => {
     expect(pointer.down(event({ buttons: 1, detail: 1 }), false).kind).toBe("send");
     // Cmd with another button is no link's.
     expect(pointer.down(event({ button: 2, metaKey: true, detail: 1 }), true)).toMatchObject({ kind: "send", hint: false });
+  });
+
+  it("sends a Cmd-press with no link under it to the view, as any press, and its drag", () => {
+    const pointer = createHolePointer();
+    expect(pointer.down(event({ buttons: 1, metaKey: true, detail: 1 }), false)).toMatchObject({
+      kind: "send",
+      pointer: { action: "down", button: "left", mods: { meta: true } },
+      hint: false,
+    });
+    expect(pointer.move(event({ buttons: 1, metaKey: true }))).toMatchObject({ action: "move", button: "left" });
+    expect(pointer.up(event({ buttons: 0, metaKey: true }))).toMatchObject({ action: "up", button: "left" });
   });
 
   it("says how to open a link a plain left press falls on, and sends the press all the same", () => {
