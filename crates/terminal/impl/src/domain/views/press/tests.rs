@@ -835,3 +835,44 @@ fn the_strip_over_the_grid_is_the_program_s_while_it_hears_the_mouse() {
     );
     assert!(!reported(&effects), "{effects:?}");
 }
+
+// ---- a press the program heard ----
+
+#[test]
+fn a_press_the_program_heard_is_its_to_the_release_whatever_shift_does() {
+    let mut views = legacy();
+    let tracked = |action, button, mods| {
+        over(
+            press(action, button, 1, mods, 10.0, 10.0),
+            Some(text(3, 2, 0)),
+            true,
+        )
+    };
+    assert!(reported(&on(
+        &mut views,
+        tracked(Action::Down, Button::Left, NONE)
+    )));
+    // Shift held from now on: the drag and the release are still its.
+    assert!(reported(&on(
+        &mut views,
+        tracked(Action::Move, Button::Left, SHIFT)
+    )));
+    let effects = on(&mut views, tracked(Action::Up, Button::Left, SHIFT));
+    assert!(reported(&effects), "{effects:?}");
+    assert_eq!(selection_of(&views), None, "nothing selected");
+    // Then a move with Shift is the view's.
+    assert!(!reported(&on(
+        &mut views,
+        tracked(Action::Move, Button::None, SHIFT)
+    )));
+    // A press with Shift is the view's to its release, Shift or not.
+    on(&mut views, tracked(Action::Down, Button::Left, SHIFT));
+    assert!(!reported(&on(
+        &mut views,
+        tracked(Action::Move, Button::Left, NONE)
+    )));
+    assert!(!reported(&on(
+        &mut views,
+        tracked(Action::Up, Button::Left, NONE)
+    )));
+}

@@ -232,6 +232,8 @@ enum Press {
     Thumb { grab: f64 },
     /// The track: it paged once.
     Track,
+    /// A press the program heard: its moves and its release are its too.
+    Report,
 }
 
 /// A view's glide: from where the view stands, at `segment`'s speed from

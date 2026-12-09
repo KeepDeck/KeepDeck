@@ -6,8 +6,9 @@
 //!   and the view stands as far down the rows above the bottom's as the
 //!   thumb down its track; a press on the track pages toward the pointer.
 //! - **The program hears it** while it tracks the mouse and Shift is not
-//!   held: each press, move and release is reported, and nothing else is
-//!   done with it — the view does not move.
+//!   held as a press goes down, or a move goes with no button: each press
+//!   it hears, its moves and its release are reported, Shift or not, and
+//!   nothing else is done with them — the view does not move.
 //! - **The left button selects**: a click starts at the nearest boundary —
 //!   a rectangle with Option held — a double click takes the word, a
 //!   triple one the line; a drag takes what the pointer is on as it goes,
@@ -191,6 +192,14 @@ fn handle(
             done.redraw = true;
         }
         (Action::Move, Some(Press::Track)) => {}
+        (Action::Move | Action::Up, Some(Press::Report)) => {
+            // The program heard the press: it hears the rest of it, whatever
+            // Shift does meanwhile.
+            done.effects.push(Effect::Report(report(cx, pointer)));
+            if pointer.action == Action::Up {
+                row.press = None;
+            }
+        }
         (Action::Move | Action::Up, None) => {
             if reports(cx, pointer) {
                 done.effects.push(Effect::Report(report(cx, pointer)));
@@ -218,8 +227,8 @@ fn handle(
     done
 }
 
-/// A press: on the scrollbar, the program's while it hears the mouse, else
-/// a selection's start.
+/// A press: on the scrollbar, the program's while it hears the mouse — and
+/// all of it then, kept as such — else a selection's start.
 fn down(
     row: &mut Row,
     attempt: &mut impl FnMut() -> Attempt,
@@ -235,6 +244,7 @@ fn down(
     }
     if reports(cx, pointer) {
         done.effects.push(Effect::Report(report(cx, pointer)));
+        row.press = Some(Press::Report);
         return;
     }
     let Some(text) = hit.text else {
@@ -371,8 +381,8 @@ fn bar(
     done.redraw = true;
 }
 
-/// Whether the program hears the pointer: it tracks the mouse, and Shift
-/// is not held.
+/// Whether the program hears a press or a move that holds nothing: it
+/// tracks the mouse, and Shift is not held.
 fn reports(cx: &Context, pointer: Pointer) -> bool {
     cx.tracking && !pointer.mods.shift
 }
