@@ -118,7 +118,9 @@ html[data-terminals="below"] .pane__body {
 }
 
 /* The hole's input: where the keyboard and the IME are focused. Present, never
-   seen and never in the way — one pixel, out of the hole's flow, invisible. */
+   seen and never in the way — one pixel, out of the hole's flow, invisible,
+   and no target of the pointer: sized to the caret's cell, it would show its
+   own text cursor there over whatever cursor the view says. */
 .terminal-hole__input {
   position: absolute;
   top: 0;
@@ -129,6 +131,7 @@ html[data-terminals="below"] .pane__body {
   border: 0;
   opacity: 0;
   resize: none;
+  pointer-events: none;
 }
 
 /* The epoch marker (terminalSurface.ts): the box the display finds in the

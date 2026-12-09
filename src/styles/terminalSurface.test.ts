@@ -44,12 +44,14 @@ describe("the terminal hole", () => {
     expect(paintsNothing(hole)).toBe(true);
   });
 
-  it("keeps its input out of the hole's flow and out of sight", () => {
+  it("keeps its input out of the hole's flow, out of sight and out of the pointer's way", () => {
     const input = styleOf(".terminal-hole__input");
     expect(input.position).toBe("absolute");
     expect([input.width, input.height]).toEqual(["1px", "1px"]);
     expect(input.opacity).toBe("0");
     expect(input.resize).toBe("none");
+    // Sized to the caret's cell, it would show its own text cursor there.
+    expect(input.pointerEvents).toBe("none");
   });
 });
 
