@@ -51,6 +51,12 @@ fn on(views: &mut Views, event: Event) -> Vec<Effect> {
 /// Every draw asked for answered at the bottom, owing nothing, its thumb
 /// at [`THUMB`].
 fn seat(views: &mut Views, effects: &[Effect]) {
+    seat_with(views, effects, Some(THUMB));
+}
+
+/// Every draw asked for answered at the bottom, owing nothing, its thumb
+/// at `thumb`.
+fn seat_with(views: &mut Views, effects: &[Effect], thumb: Option<Thumb>) {
     for effect in effects {
         if let Effect::Draw(draw) = effect {
             on(
@@ -60,7 +66,7 @@ fn seat(views: &mut Views, effects: &[Effect]) {
                     position: Position::Follow,
                     used: draw.by,
                     caret: None,
-                    thumb: Some(THUMB),
+                    thumb,
                 },
             );
         }
@@ -750,4 +756,82 @@ fn the_thumb_drags_the_view_down_the_rows_held_and_the_track_pages() {
     let effects = on(&mut views, bar_press(Action::Down, 10.0));
     assert_eq!(draw_of(&effects).by, -23.0 * ROW_PT);
     assert_eq!(draw_of(&effects).jump, None);
+}
+
+// ---- the strip a scrollbar over the grid takes ----
+
+/// `V` shown with its scrollbar over the grid, the screen holding no row
+/// above the view's: no thumb.
+fn thumbless() -> Views {
+    let mut views = Views::new(SIZE);
+    on(&mut views, Event::Metrics(METRICS));
+    on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
+    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    seat_with(&mut views, &effects, None);
+    views
+}
+
+/// A left press at `x`, 10 points down, over `text`.
+fn left_at(action: Action, x: f64, tracking: bool) -> Event {
+    over(
+        press(action, Button::Left, 1, NONE, x, 10.0),
+        Some(text(2, 77, 0)),
+        tracking,
+    )
+}
+
+fn reported(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Report(_)))
+}
+
+#[test]
+fn the_strip_over_the_grid_with_no_thumb_is_the_text_s() {
+    // The program hears a press there.
+    let mut views = thumbless();
+    assert!(reported(&on(
+        &mut views,
+        left_at(Action::Down, 310.0, true)
+    )));
+    assert!(reported(&on(&mut views, left_at(Action::Up, 310.0, true))));
+    // Without it, the press starts a selection.
+    let mut views = thumbless();
+    on(&mut views, left_at(Action::Down, 310.0, false));
+    assert_eq!(
+        selection_of(&views).map(|s| s.range().0),
+        Some(point(2, 77))
+    );
+    // The pointer over it shows the text's cursor.
+    let mut views = thumbless();
+    let effects = hover(&mut views, NONE, 310.0, true, false);
+    assert_eq!(
+        hovered(&effects),
+        Some(Hover {
+            cursor: CursorKind::Pointer,
+            link: true,
+        })
+    );
+}
+
+#[test]
+fn the_strip_over_the_grid_is_the_program_s_while_it_hears_the_mouse() {
+    let mut views = shown(ScrollerStyle::Overlay);
+    // On the thumb, the grid's lower half.
+    let effects = on(&mut views, left_at(Action::Down, 310.0, true));
+    assert!(reported(&effects), "{effects:?}");
+    let effects = on(&mut views, left_at(Action::Move, 310.0, true));
+    assert!(reported(&effects), "{effects:?}");
+    assert!(views.rows[&V].jump.is_none(), "no thumb dragged");
+    // Beside the grid the track is the scrollbar's all the same.
+    let mut views = legacy();
+    let effects = on(
+        &mut views,
+        over(
+            press(Action::Down, Button::Left, 1, NONE, 325.0, 70.0),
+            Some(text(3, 2, 0)),
+            true,
+        ),
+    );
+    assert!(!reported(&effects), "{effects:?}");
 }

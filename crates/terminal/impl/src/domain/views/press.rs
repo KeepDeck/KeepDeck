@@ -1,9 +1,10 @@
 //! What the pointer does in a view, as xterm does it today:
 //!
 //! - **Over the scrollbar** — beside the grid, or along its right edge when
-//!   the scrollbar is drawn over it — a press on the thumb drags it, and
-//!   the view stands as far down the rows above the bottom's as the thumb
-//!   down its track; a press on the track pages toward the pointer.
+//!   the scrollbar is drawn over it, there only while it has a thumb and
+//!   the program does not hear the mouse — a press on the thumb drags it,
+//!   and the view stands as far down the rows above the bottom's as the
+//!   thumb down its track; a press on the track pages toward the pointer.
 //! - **The program hears it** while it tracks the mouse and Shift is not
 //!   held: each press, move and release is reported, and nothing else is
 //!   done with it — the view does not move.
@@ -151,7 +152,7 @@ fn handle(
         *last
     };
     let mut done = Done::default();
-    let over = over_bar(cx, row.grid, pointer.at);
+    let over = over_bar(cx, row, pointer.at);
     if row.over_bar != over {
         row.over_bar = over;
         done.redraw |= cx.style == ScrollerStyle::Overlay;
@@ -411,14 +412,16 @@ fn within(cx: &Context, grid: Grid, pointer: Pointer) -> bool {
     (0.0..grid_width(cx, grid)).contains(&x) && (0.0..height).contains(&y)
 }
 
-/// Whether `at` is over the scrollbar of a view of `grid`: its track
-/// beside the grid, or the strip along the grid's right edge it is drawn
-/// over.
-fn over_bar(cx: &Context, grid: Grid, at: crate::domain::gesture::CssPoint) -> bool {
-    let width = grid_width(cx, grid);
-    let height = f64::from(grid.rows) * cx.row_pt;
+/// Whether `at` is over `row`'s scrollbar: its track beside the grid, or
+/// the strip along the grid's right edge it is drawn over — the strip is
+/// the text's while there is no thumb to take, or the program hears the
+/// mouse.
+fn over_bar(cx: &Context, row: &Row, at: crate::domain::gesture::CssPoint) -> bool {
+    let width = grid_width(cx, row.grid);
+    let height = f64::from(row.grid.rows) * cx.row_pt;
     let along = match cx.style {
         ScrollerStyle::Legacy => width..width + cx.style.track(),
+        ScrollerStyle::Overlay if row.thumb.is_none() || cx.tracking => return false,
         ScrollerStyle::Overlay => (width - BAR_ZONE).max(0.0)..width,
     };
     along.contains(&at.x) && (0.0..height).contains(&at.y)
