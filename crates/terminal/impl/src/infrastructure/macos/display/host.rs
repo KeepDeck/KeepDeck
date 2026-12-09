@@ -149,7 +149,8 @@ impl Host {
 
     /// A pane's layers on the canvas, hidden until placed: the metal layer at
     /// `scale`, its drawable sitting in it as `fit` says, showing
-    /// `background` wherever no drawable covers it.
+    /// `background` wherever no drawable covers it. `benches/first_show.rs`
+    /// copies this setup and `still` (its `layers`): change both together.
     pub fn new_pane(&self, background: Rgba, scale: f64, fit: Fit) -> PaneLayers {
         let container = CALayer::new();
         still(&container);

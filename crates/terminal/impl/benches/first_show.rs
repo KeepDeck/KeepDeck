@@ -1,10 +1,18 @@
-//! What the first show of sixteen panes costs the thread that makes them:
-//! the display's steps for a new pane, one thread, in its order — the
-//! pane's layers (a container and a metal layer, configured as the host's
-//! `new_pane` configures them, on a detached root), the painter's pane, its
-//! surface, the first drawable, the first frame drawn into it, and its
-//! present — each timed. A round makes sixteen panes, then lets them all go,
-//! as the releases of a team switched away do.
+//! What the first show of sixteen panes costs: the display's steps for a
+//! new pane, one thread, in its order — the pane's layers, the painter's
+//! pane, its surface, the first drawable, the first frame drawn into it, and
+//! its present — each timed. The layers are a container and a metal layer
+//! on a detached root, configured by a copy of `Host::new_pane` and `still`
+//! in `src/infrastructure/macos/display/host.rs`: change it with them.
+//! The render thread draws a new pane's first frame, so the first three
+//! steps are the main thread's part of a show, and the last three — the
+//! first drawable, the draw, the present — are the render thread's tick
+//! after it: run here on one thread, pane after pane, as that tick runs
+//! them. Then every pane's Frame is drawn once more into its next drawable,
+//! each row kept from the first draw: the draw less the rows populate makes,
+//! which is the most a populate run in parallel could take off that tick. A
+//! round makes sixteen panes, then lets them all go, as the releases of a
+//! team switched away do.
 //!
 //! The Frames are real: sixteen terminals opened through the terminals'
 //! public API at the size, each fed its own agent-like output from the
@@ -14,10 +22,12 @@
 //! At scale 2 with the Overlay scroller, a cell of 16 × 32 px: the panes of
 //! a 4 × 4 grid at KeepDeck's window sizes, and at 120 × 40, the stand's,
 //! for comparison. One painter for the run: its first round, on a cold
-//! atlas, is reported alone; then 25 warm rounds a size. Reported: the
-//! sixteen panes' sum (p50, p95, max), the part of it the layers, the panes
-//! and the surfaces take — what stays on the thread if another draws the
-//! first frame — and each step's p50 and p95 for one pane.
+//! atlas, is reported alone; then 25 warm rounds a size. Reported, as the
+//! sixteen panes' sums (p50, p95, max): all six steps; the layers, the panes
+//! and the surfaces — the main thread's; the render thread's tick — the
+//! first drawable, the draw and the present; that tick with every row kept —
+//! the first drawable, the draw again and the present. And each step's p50
+//! and p95 for one pane.
 //!
 //! Run once by hand, in release:
 //! `cargo bench -p keepdeck-terminal --bench first_show`; no threshold is
@@ -214,7 +224,7 @@ mod measure {
         frames
     }
 
-    /// One pane's first show, step by step.
+    /// One pane's first show, step by step, and its Frame drawn again.
     #[derive(Clone, Copy)]
     struct Steps {
         layers: Duration,
@@ -223,13 +233,17 @@ mod measure {
         acquire: Duration,
         draw: Duration,
         present: Duration,
+        /// The same Frame drawn into the pane's next drawable, every row
+        /// kept from the first draw.
+        redraw: Duration,
     }
 
     impl Steps {
-        const NAMES: [&'static str; 6] =
-            ["layers", "pane", "surface", "acquire", "draw", "present"];
+        const NAMES: [&'static str; 7] = [
+            "layers", "pane", "surface", "acquire", "draw", "present", "redraw",
+        ];
 
-        fn each(&self) -> [Duration; 6] {
+        fn each(&self) -> [Duration; 7] {
             [
                 self.layers,
                 self.pane,
@@ -237,22 +251,37 @@ mod measure {
                 self.acquire,
                 self.draw,
                 self.present,
+                self.redraw,
             ]
         }
 
+        /// The first show's six steps.
         fn all(&self) -> Duration {
-            self.each().iter().sum()
+            self.made() + self.tick()
         }
 
-        /// What stays on the thread if another draws the first frame: the
-        /// layers, the pane and the surface.
+        /// The main thread's part of a show: the layers, the pane and the
+        /// surface.
         fn made(&self) -> Duration {
             self.layers + self.pane + self.surface
+        }
+
+        /// The render thread's part, its tick after the show: the first
+        /// drawable, the draw and the present.
+        fn tick(&self) -> Duration {
+            self.acquire + self.draw + self.present
+        }
+
+        /// That tick with every row kept: what is left of it if populate's
+        /// rows cost it nothing.
+        fn kept(&self) -> Duration {
+            self.acquire + self.redraw + self.present
         }
     }
 
     /// No implicit animation on `layer` for any property the display
-    /// changes, as the host stills each layer it makes.
+    /// changes, as the host stills each layer it makes: a copy of host.rs's
+    /// `still`.
     fn still(layer: &CALayer) {
         let null = NSNull::null();
         let none: &ProtocolObject<dyn CAAction> = ProtocolObject::from_ref(&*null);
@@ -279,7 +308,8 @@ mod measure {
 
     /// A pane's layers on `root`, hidden, as the host makes a hole's: the
     /// container clipping, the metal layer at scale 2 with the drawable at
-    /// its visual top-left, `background` where no drawable covers it.
+    /// its visual top-left, `background` where no drawable covers it — a
+    /// copy of host.rs's `Host::new_pane` for `Fit::Grid`.
     fn layers(root: &CALayer, background: Rgba) -> (Retained<CALayer>, Retained<CAMetalLayer>) {
         let container = CALayer::new();
         still(&container);
@@ -298,9 +328,9 @@ mod measure {
         (container, metal)
     }
 
-    /// One round: a pane made and shown for each Frame, timed, then every
-    /// pane let go, the transaction committed and the tick ended, as the
-    /// render loop ends it.
+    /// One round: a pane made and shown for each Frame, timed; then each
+    /// pane's Frame drawn again, its draw timed; then every pane let go, the
+    /// transaction committed and the tick ended, as the render loop ends it.
     fn round(painter: &mut Painter, root: &CALayer, frames: &[Arc<Frame>]) -> Vec<Steps> {
         let steps = autoreleasepool(|_| {
             let mut made = Vec::with_capacity(frames.len());
@@ -333,8 +363,20 @@ mod measure {
                     acquire: acquired - surfaced,
                     draw: drawn - acquired,
                     present: presented - drawn,
+                    redraw: Duration::ZERO,
                 });
                 made.push((container, surface, pane));
+            }
+            for ((_, surface, pane), (frame, step)) in
+                made.iter_mut().zip(frames.iter().zip(steps.iter_mut()))
+            {
+                let Ok(Acquired::Ready(drawable)) = surface.acquire() else {
+                    panic!("no second drawable for a pane");
+                };
+                let start = Instant::now();
+                painter.draw(pane, drawable.view(), frame);
+                step.redraw = start.elapsed();
+                drawable.present();
             }
             for (container, surface, pane) in made {
                 drop(surface);
@@ -382,12 +424,14 @@ mod measure {
             })
             .collect();
         println!(
-            "cold atlas, {} ({}×{}): 16 panes {:.3} ms; layers + pane + surface {:.3} ms; steps over the 16: {}",
+            "cold atlas, {} ({}×{}): 16 panes {:.3} ms; layers + pane + surface {:.3} ms; render tick (acquire + draw + present) {:.3} ms; with every row kept {:.3} ms; steps over the 16: {}",
             size.what,
             size.grid.cols,
             size.grid.rows,
             sum(Steps::all),
             sum(Steps::made),
+            sum(Steps::tick),
+            sum(Steps::kept),
             each.join(", "),
         );
     }
@@ -414,13 +458,15 @@ mod measure {
             })
             .collect();
         println!(
-            "{} ({}×{}), {} warm rounds: 16 panes {} ms; layers + pane + surface {} ms; per pane p50/p95 ms: {}",
+            "{} ({}×{}), {} warm rounds: 16 panes {} ms; layers + pane + surface {} ms; render tick (acquire + draw + present) {} ms; with every row kept {} ms; per pane p50/p95 ms: {}",
             size.what,
             size.grid.cols,
             size.grid.rows,
             rounds.len(),
             spread(&sums(Steps::all)),
             spread(&sums(Steps::made)),
+            spread(&sums(Steps::tick)),
+            spread(&sums(Steps::kept)),
             each.join(", "),
         );
     }
