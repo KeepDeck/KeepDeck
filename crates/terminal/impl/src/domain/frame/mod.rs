@@ -124,7 +124,8 @@ pub enum CellWidth {
     Single,
     /// Its glyph spans this cell and the next.
     Wide,
-    /// The second column of a wide character: background only.
+    /// The second column of a wide character: no glyph of its own — its
+    /// background and its lines (underline, overline, strike-through).
     WideTail,
 }
 
