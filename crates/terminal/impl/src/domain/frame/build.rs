@@ -467,7 +467,8 @@ fn covered(cursor: Option<FrameCursor>, row: u16) -> Range<u16> {
 /// (`CursorRenderLayer._renderBlockCursor`, `BaseRenderLayer._fillCharTrueColor`:
 /// `_getFont(false, false)` and a bare `fillText`) — no underline of any
 /// style, no link's dashes, no strike-through, no overline, no bold or
-/// italic face.
+/// italic face. Hidden text stays blank under it, though xterm draws its
+/// character there.
 fn frame_cell(
     cell: &Cell,
     colors: &Colors,
