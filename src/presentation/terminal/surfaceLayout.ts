@@ -31,7 +31,8 @@ export interface SurfaceLayout {
  * The layout the page's holes make, as `facts` size them. A hole is shown
  * only while it is visible — a hidden workspace keeps its holes' boxes — and
  * only once the display's cell is known and its box holds at least one
- * cell: a hole with no box (a pane not displayed) holds none. A hole is
+ * cell beside its scrollbar's track: a hole with no box (a pane not
+ * displayed) holds none. A hole is
  * counted in the cell and the scale it was measured at, never in the
  * scale told since: between a new scale and its cell, every size stays
  * what it was. A view not shown is hidden, so its layer and drawables go;
@@ -44,7 +45,7 @@ export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts): S
   const { cell } = facts;
   for (const hole of holes) {
     if (hole.visibility !== "visible" || cell === null) continue;
-    const size = cellsOf(hole.rect, cell.metrics, cell.scale);
+    const size = cellsOf(hole.rect, cell.metrics, cell.scale, facts.track);
     if (size === null) continue;
     shown.push({ view: hole.view, rect: hole.rect, clip: null });
     terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows });

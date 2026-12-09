@@ -1,9 +1,9 @@
 //! The window's display, as the core meets it: how it is attached under the
 //! page ([`WindowDisplay`]), and what it says of itself, routed
-//! ([`WindowFacts`]) — its cell and scale to the terminals' views, and what
-//! the page reads to the page that claimed last, kept so that each later
-//! page life hears it as it stands: the display tells each only once, and
-//! on change. It decides nothing.
+//! ([`WindowFacts`]) — its cell and scale, and the scroller style, to the
+//! terminals' views, and what the page reads to the page that claimed last,
+//! kept so that each later page life hears it as it stands: the display
+//! tells each only once, and on change. It decides nothing.
 
 use std::sync::{Arc, Mutex};
 
@@ -82,9 +82,10 @@ impl WindowFacts {
     }
 
     /// What the display says of itself: its cell, with the scale it was
-    /// measured at, to the terminals' views; its scale, its cell and the
-    /// scroller style to the page. Whether it shows, how layouts are
-    /// placed and a lost device are the display's own, and its log's.
+    /// measured at, and the scroller style to the terminals' views; its
+    /// scale, its cell and the scroller style, with the track it takes, to
+    /// the page. Whether it shows, how layouts are placed and a lost device
+    /// are the display's own, and its log's.
     pub fn display(&self, fact: DisplayFact) {
         let mut kept = lock(&self.kept);
         match fact {
@@ -101,7 +102,8 @@ impl WindowFacts {
             }
             DisplayFact::ScrollerStyle(style) => {
                 kept.scroller = Some(style);
-                self.tell(TerminalFact::ScrollerStyle { style });
+                self.terminals.scroller(style);
+                self.tell(scroller_style(style));
             }
             DisplayFact::Occlusion(_) | DisplayFact::CommitSync(_) | DisplayFact::DeviceLost => {}
         }
@@ -122,7 +124,7 @@ impl WindowFacts {
             transparency.map(|on| TerminalFact::Transparency { on }),
             scale.map(|scale| TerminalFact::Scale { scale }),
             cell.map(|cell| TerminalFact::CellMetrics { cell }),
-            scroller.map(|style| TerminalFact::ScrollerStyle { style }),
+            scroller.map(scroller_style),
         ];
         for fact in facts.into_iter().flatten() {
             self.tell(fact);
@@ -131,5 +133,14 @@ impl WindowFacts {
 
     fn tell(&self, fact: TerminalFact) {
         (lock(&self.facts))(fact);
+    }
+}
+
+/// The scroller style as the page hears it: with the width its scrollbar
+/// takes beside a view's grid.
+fn scroller_style(style: ScrollerStyle) -> TerminalFact {
+    TerminalFact::ScrollerStyle {
+        style,
+        track: style.track(),
     }
 }

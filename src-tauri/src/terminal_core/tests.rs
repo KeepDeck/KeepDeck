@@ -193,6 +193,7 @@ fn attached_facts() -> Vec<TerminalFact> {
         TerminalFact::CellMetrics { cell: CELL },
         TerminalFact::ScrollerStyle {
             style: ScrollerStyle::Overlay,
+            track: 0.0,
         },
     ]
 }
@@ -412,7 +413,8 @@ async fn each_later_claim_is_a_new_page_life_that_hears_the_display_as_it_stands
                 TerminalFact::Scale { scale: 1.0 },
                 TerminalFact::CellMetrics { cell },
                 TerminalFact::ScrollerStyle {
-                    style: ScrollerStyle::Overlay
+                    style: ScrollerStyle::Overlay,
+                    track: 0.0
                 },
             ],
             "the display's facts as they stand, in order"
@@ -1117,6 +1119,31 @@ fn shown_such(told: &Receiver<Told>, view: ViewId, ok: impl Fn(&Frame) -> bool) 
             Err(_) => panic!("{view:?} never showed such a Frame"),
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_scroller_style_reaches_the_page_with_its_track_and_the_views_draw_by_it() {
+    let sessions = SessionMachine::start();
+    let (core, told, facts_of) = recorded(&sessions);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let display = facts_of.try_recv().expect("attached");
+    let (id, _page) = shell(&sessions, &core, 1, "printf shown; sleep 30").await;
+    let view = one_view(&core, id).view;
+    shown_such(&told, view, |frame| frame.bar.track_px == 0);
+    let _attached: Vec<TerminalFact> = heard.try_iter().collect();
+    display.display(DisplayFact::ScrollerStyle(ScrollerStyle::Legacy));
+    hear(
+        &heard,
+        &TerminalFact::ScrollerStyle {
+            style: ScrollerStyle::Legacy,
+            track: 15.0,
+        },
+    );
+    // 15 CSS px beside the grid, at the window's scale.
+    shown_such(&told, view, |frame| frame.bar.track_px == 30);
+    sessions.stop_and_wait(id).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

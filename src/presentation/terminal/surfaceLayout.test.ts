@@ -27,6 +27,12 @@ describe("layoutOf — the layout the page's holes make", () => {
     ]);
   });
 
+  it("sizes each terminal to the cells left beside its scrollbar's track", () => {
+    const legacy = heard(SIZED, { kind: "scrollerStyle", style: "legacy", track: 15 });
+    expect(layoutOf([hole(1)], legacy).terminals).toEqual([{ view: 1, session: 10, cols: 98, rows: 30 }]);
+    expect(layoutOf([hole(1)], legacy).shown).toEqual(layoutOf([hole(1)], SIZED).shown);
+  });
+
   it("does not show a hole that is not visible: a hidden workspace keeps its holes' boxes", () => {
     const layout = layoutOf([hole(1, { visibility: "hidden" }), hole(2, { visibility: "collapse" }), hole(3)], SIZED);
     expect(layout.shown.map((placed) => placed.view)).toEqual([3]);

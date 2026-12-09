@@ -16,7 +16,8 @@ export interface MeasuredCell {
  * channel told it: the display's cell, with the scale it was measured at,
  * which sizes every hole in cells; whether the page shows the display
  * through; how the system shows scrollbars, which a view's scrollbar
- * follows; and each terminal's title, until the terminal is freed.
+ * follows, and the track it takes beside a view's grid; and each terminal's
+ * title, until the terminal is freed.
  */
 export interface SurfaceFacts {
   /** The display's last cell, with the scale it came under: none until the
@@ -28,13 +29,16 @@ export interface SurfaceFacts {
    * none until the display says it. */
   scale: number | null;
   scroller: ScrollerStyle | null;
+  /** The width, in CSS px, a view's scrollbar takes beside its grid in the
+   * style last told: none until one is. */
+  track: number;
   /** Whether the display shows through the page. */
   transparent: boolean;
   titles: ReadonlyMap<SessionId, string>;
 }
 
 /** Before the first fact: nothing known, the page opaque. */
-export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null, transparent: false, titles: new Map() };
+export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null, track: 0, transparent: false, titles: new Map() };
 
 /** What the page knows once it hears `fact`. A cell is kept with the scale
  * last told — the display says a new scale, then the cell it measures at it
@@ -52,7 +56,7 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "transparency":
       return { ...facts, transparent: fact.on };
     case "scrollerStyle":
-      return { ...facts, scroller: fact.style };
+      return { ...facts, scroller: fact.style, track: fact.track };
     case "title":
       return { ...facts, titles: new Map(facts.titles).set(fact.session, fact.title) };
     case "freed": {
@@ -76,9 +80,10 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
 }
 
 /** Whether `fact` can change what a hole holds in cells: the cell and the
- * scale size every hole, so the page measures its holes again. */
+ * scale size every hole, and the scroller style takes its track from each,
+ * so the page measures its holes again. */
 export function resizesHoles(fact: TerminalFact): boolean {
-  return fact.kind === "cellMetrics" || fact.kind === "scale";
+  return fact.kind === "cellMetrics" || fact.kind === "scale" || fact.kind === "scrollerStyle";
 }
 
 /** How the page's root sits over the window's display: `below` — the

@@ -14,7 +14,7 @@ const ATTACHED: TerminalFact[] = [
   { kind: "transparency", on: true },
   { kind: "scale", scale: 2 },
   { kind: "cellMetrics", cell: { width: 16, height: 32 } },
-  { kind: "scrollerStyle", style: "overlay" },
+  { kind: "scrollerStyle", style: "overlay", track: 0 },
 ];
 
 /**

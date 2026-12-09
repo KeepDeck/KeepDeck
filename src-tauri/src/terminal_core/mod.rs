@@ -94,8 +94,9 @@ pub enum TerminalFact {
     /// Whether the page lets the display below it show through: told once
     /// the display is attached, and never when it is not.
     Transparency { on: bool },
-    /// How the system shows scrollbars, as the user set it.
-    ScrollerStyle { style: ScrollerStyle },
+    /// How the system shows scrollbars, as the user set it, and the width
+    /// in CSS px a view's scrollbar takes beside its grid in that style.
+    ScrollerStyle { style: ScrollerStyle, track: f64 },
 }
 
 /// What a release did.

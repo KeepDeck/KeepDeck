@@ -9,12 +9,13 @@ describe("heard — what the page knows of the window's terminals", () => {
     const facts = hear(
       { kind: "scale", scale: 2 },
       { kind: "cellMetrics", cell: { width: 16, height: 32 } },
-      { kind: "scrollerStyle", style: "overlay" },
+      { kind: "scrollerStyle", style: "overlay", track: 0 },
       { kind: "scale", scale: 1 },
       { kind: "cellMetrics", cell: { width: 8, height: 16 } },
-      { kind: "scrollerStyle", style: "legacy" },
+      { kind: "scrollerStyle", style: "legacy", track: 15 },
     );
-    expect(facts).toMatchObject({ cell: { metrics: { width: 8, height: 16 }, scale: 1 }, scale: 1, scroller: "legacy" });
+    expect(facts).toMatchObject({ cell: { metrics: { width: 8, height: 16 }, scale: 1 }, scale: 1, scroller: "legacy", track: 15 });
+    expect(NO_FACTS.track).toBe(0);
   });
 
   it("keeps a cell with the scale it came under, until the cell of a new scale comes", () => {
@@ -68,18 +69,18 @@ describe("heard — what the page knows of the window's terminals", () => {
 });
 
 describe("resizesHoles — which facts send the page measuring its holes again", () => {
-  it("is the cell and the scale, which size every hole", () => {
+  it("is the cell and the scale, which size every hole, and the scroller style, whose track each gives up", () => {
     const facts: TerminalFact[] = [
       { kind: "cellMetrics", cell: { width: 16, height: 32 } },
       { kind: "scale", scale: 2 },
       { kind: "transparency", on: true },
-      { kind: "scrollerStyle", style: "overlay" },
+      { kind: "scrollerStyle", style: "overlay", track: 0 },
       { kind: "title", session: 1, title: "t" },
       { kind: "fell", session: 1 },
       { kind: "freed", session: 1 },
       { kind: "hover", view: 1, cursor: "text", link: false },
     ];
-    expect(facts.filter(resizesHoles).map((fact) => fact.kind)).toEqual(["cellMetrics", "scale"]);
+    expect(facts.filter(resizesHoles).map((fact) => fact.kind)).toEqual(["cellMetrics", "scale", "scrollerStyle"]);
   });
 });
 
