@@ -101,8 +101,8 @@ pub enum Out {
     Freed,
     /// Its program wrote its first bytes: it is launched. Said once.
     Launched,
-    /// The person's input was written to its program: a key, and whether
-    /// it only moved around, or text.
+    /// Input was written to its program: the person's key, and whether it
+    /// only moved around, or text, the person's or the deck's.
     Entered(keys::Entry),
     /// The text input of `view`, the view with the focus, stands at
     /// `caret` now: the cursor's cell, after the text an input method

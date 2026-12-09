@@ -825,6 +825,7 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
     };
     terminals.input(A, deck);
     assert_eq!(ears.expect(A).said, wrote(b"x"), "once its program reads");
+    assert_eq!(ears.expect(A).said, entered_text(), "the deck's text too");
     ears.silent(A);
     terminals.input(A, paste("y", false));
     assert_eq!(ears.expect(A).said, wrote(b"y"));
@@ -1520,9 +1521,12 @@ fn the_decks_input_waits_from_the_open_for_its_program_and_the_persons_goes_at_o
     let one = ears.expect(A);
     assert_eq!(one.said, wrote(b"one"));
     assert!(one.at >= opened + INPUT_SETTLE, "once its program reads");
+    assert_eq!(ears.expect(A).said, entered_text());
     assert_eq!(ears.expect(A).said, wrote(b"two"), "in order");
+    assert_eq!(ears.expect(A).said, entered_text());
     terminals.input(A, decks("three"));
     assert_eq!(ears.expect(A).said, wrote(b"three"), "no wait any more");
+    assert_eq!(ears.expect(A).said, entered_text());
     ears.silent(A);
     assert_eq!(terminals.input(B, decks("x")), Took::NoTerminal);
 }

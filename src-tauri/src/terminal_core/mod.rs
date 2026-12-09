@@ -69,8 +69,8 @@ pub enum TerminalFact {
     /// The terminal's program wrote its first bytes: it is launched. Said
     /// once.
     Launched { session: SessionId },
-    /// The person's input was written to the terminal's program: a key,
-    /// and whether it only moved around, or text.
+    /// Input was written to the terminal's program: the person's key, and
+    /// whether it only moved around, or text, the person's or the deck's.
     Entered { session: SessionId, entry: Entry },
     /// The text input of `view`, the view with the focus, stands at the
     /// cell `col`, `row` of its Frame: the cursor's, after the text an input

@@ -467,8 +467,8 @@ impl Feeder {
         }
     }
 
-    /// `input` written by the screen's modes as they are now, and what the
-    /// person wrote handed out; the views told input went to the program,
+    /// `input` written by the screen's modes as they are now, and what it
+    /// entered handed out; the views told input went to the program,
     /// and by whom — only when bytes went. A fallen screen has no modes to
     /// write it by.
     fn write(&mut self, input: &Input, queue: &mut VecDeque<Step>) {

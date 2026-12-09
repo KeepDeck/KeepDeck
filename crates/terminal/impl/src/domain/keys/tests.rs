@@ -327,7 +327,7 @@ fn what_only_a_view_or_the_pasteboard_hears_writes_nothing() {
 }
 
 #[test]
-fn the_persons_written_input_tells_a_key_that_only_moved_from_text() {
+fn written_input_tells_a_key_that_only_moved_from_text_whoever_wrote_it() {
     let key = |key| Input::Key {
         view: V,
         press: press(key, false),
@@ -350,7 +350,11 @@ fn the_persons_written_input_tells_a_key_that_only_moved_from_text() {
     };
     assert_eq!(entered(person), Some(Entry::Text));
     assert_eq!(entered(dropped(&[("/a", false)])), Some(Entry::Text));
-    assert_eq!(entered(typed("ls", true)), None, "the deck's");
+    assert_eq!(
+        entered(typed("ls", true)),
+        Some(Entry::Text),
+        "the deck's, its submit no key"
+    );
     assert_eq!(entered(paste("", false)), None, "nothing written");
     let unsent = Input::Key {
         view: V,

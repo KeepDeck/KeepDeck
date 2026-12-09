@@ -19,7 +19,8 @@ export interface TerminalWindowDeps {
   /** The session registry, which hears when a session's program spoke and
    * says whose pane a session is. */
   sessions: { launched(session: SessionId): void; paneOf(session: SessionId): string | null };
-  /** The lane that hears what a person entered in a pane. */
+  /** The lane that hears what was entered in a pane: a person's key, or
+   * anyone's text. */
   entered(paneId: string, entry: Entry): void;
 }
 

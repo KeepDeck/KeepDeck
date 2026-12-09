@@ -253,8 +253,9 @@ impl Input {
     }
 }
 
-/// What a written input tells of the person who wrote it: a key — and
-/// whether it only moved around — or text.
+/// What a written input tells: a person's key — and whether it only moved
+/// around — or text, the person's or the deck's, which may have put words
+/// in the program's composer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
@@ -380,11 +381,11 @@ pub fn writes(input: &Input, modes: Modes) -> Vec<Vec<u8>> {
     writes
 }
 
-/// What `input`, written as `written`, tells of the person: a key —
-/// whether it only moved around — or text; nothing for the deck's input,
-/// nor for one that wrote nothing.
+/// What `input`, written as `written`, tells: a key — only a person
+/// presses one — and whether it only moved around; or text, whoever wrote
+/// it; nothing for one that wrote nothing.
 pub fn entry(input: &Input, written: &[Vec<u8>]) -> Option<Entry> {
-    if input.writer() == Writer::Deck || written.is_empty() {
+    if written.is_empty() {
         return None;
     }
     match input {
