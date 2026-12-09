@@ -556,7 +556,7 @@ fn sgr_58_colours_underline() {
     let em = screen(
         10,
         1,
-        b"\x1b[?25l\x1b[4;58;2;1;2;3mA\x1b[58;5;2mB\x1b[1;58;5;2mC\x1b[22;59mD\x1b[2;58;5;2mE",
+        b"\x1b[?25l\x1b[4;58;2;1;2;3mA\x1b[58;5;2mB\x1b[1;58;5;2mC\x1b[22;59mD\x1b[2;58;5;2mE\x1b[59mF",
     );
     let f = frame(&em, Viewport::Bottom, &[]);
     let t = theme();
@@ -569,13 +569,14 @@ fn sgr_58_colours_underline() {
         Some(t.foreground),
         "SGR 59 goes back to the text's"
     );
+    assert_eq!(colour(4), Some(t.ansi[2]), "faint leaves it whole");
     assert_eq!(
-        colour(4),
+        colour(5),
         Some(Rgba {
             a: 128,
-            ..t.ansi[2]
+            ..t.foreground
         }),
-        "faint halves it"
+        "with none, the text's as faint draws it"
     );
 }
 

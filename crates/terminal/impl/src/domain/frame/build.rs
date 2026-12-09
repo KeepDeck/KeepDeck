@@ -514,16 +514,15 @@ fn text(cell: &Cell) -> CellText {
 }
 
 /// An underline's colour as xterm's renderer picks it
-/// (`TextureAtlas.ts:524-535`): SGR 58's colour when the cell has one — an
-/// index made bright by bold like the text's, never swapped by inverse — else
-/// the drawn foreground; faint halves its alpha as it does the glyph's.
+/// (`TextureAtlas.ts:524-537`): SGR 58's colour when the cell has one — an
+/// index made bright by bold like the text's, never swapped by inverse, and
+/// never dimmed by faint, which xterm applies to the glyph's colour alone —
+/// else the drawn foreground, faint already.
 fn underline_colour(cell: &Cell, colors: &Colors, fg: Rgba) -> Rgba {
-    let flags = cell.flags();
-    let color = match cell.underline_color() {
-        None => return fg,
-        Some(color) => resolve(bright(color, flags), fg, colors),
-    };
-    faint(color, flags.faint())
+    match cell.underline_color() {
+        None => fg,
+        Some(color) => resolve(bright(color, cell.flags()), fg, colors),
+    }
 }
 
 /// A cell's foreground and background, in xterm.js's order: inverse swaps the
