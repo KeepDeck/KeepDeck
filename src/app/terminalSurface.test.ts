@@ -317,6 +317,7 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
 
   it("opens the link its view finds under a Cmd-click, which the view hears nothing of", async () => {
     core.link = { kind: "url", target: "https://a.b/c" };
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
     hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
     hole.element.dispatchEvent(pointer("pointermove", { clientX: 140, clientY: 60, buttons: 1, metaKey: true }));
     frame();
@@ -325,12 +326,18 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     expect(opened).toEqual([[{ kind: "url", target: "https://a.b/c" }, { x: 30, y: 10 }]]);
     expect(core.asked).toEqual([["link", SESSION, 1, { x: 30, y: 10 }]]);
     expect(pointed()).toEqual([]);
-    // Nothing there: nothing opens.
+    // Nothing there by the time it asks: nothing opens.
     core.link = null;
     hole.element.dispatchEvent(mouse("mousedown", { clientX: 300, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
     await vi.waitFor(() => expect(core.asked).toHaveLength(2));
     await Promise.resolve();
     expect(opened).toHaveLength(1);
+  });
+
+  it("sends a Cmd-press where its view says no link is to the view, as any press", () => {
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    expect(pointed()).toEqual([{ at: { x: 30, y: 10 }, button: "left", action: "down", clicks: 1, mods: { ...NONE, meta: true } }]);
+    expect(core.asked).toEqual([]);
   });
 
   it("tells a plain click where its view says a link is how to open it, the press its view's all the same", () => {
