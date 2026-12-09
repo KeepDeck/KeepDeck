@@ -168,9 +168,9 @@ pub fn run() {
             log::info!("log gc: removed {collected} old file(s)");
         }
         open_files.log();
-        // A signal that ends the app is a quit: the first SIGTERM or SIGINT
-        // asks Tauri's exit, which reaches the handler in `.run` below as
-        // ExitRequested and Exit — what it cleans up on for every quit.
+        // A signal that ends the app is a quit: the first SIGTERM, SIGINT or
+        // SIGHUP asks Tauri's exit, which reaches the handler in `.run` below
+        // as ExitRequested and Exit — what it cleans up on for every quit.
         #[cfg(target_os = "macos")]
         {
             let quitting = app.handle().clone();
@@ -215,7 +215,8 @@ pub fn run() {
     // Both events, because the ways out differ: `Exit` comes on every one,
     // and is all the menu's Quit (NSApp terminate:) sends; `ExitRequested`
     // comes first when the last window closes or the app asks its own exit
-    // — a SIGTERM or SIGINT among them (`quit_signal`, routed in setup).
+    // — a SIGTERM, SIGINT or SIGHUP among them (`quit_signal`, routed in
+    // setup).
     // `shutdown` empties the table, so whichever comes second finds nothing
     // to do.
     //
@@ -589,13 +590,13 @@ mod tests {
         }
     }
 
-    /// A signal that ends the app is a quit: `run` hands SIGTERM and SIGINT
-    /// (`quit_signal`, whose tests send real ones) to Tauri's `exit`, whose
-    /// ExitRequested and Exit are the events `.run`'s handler cleans up on,
-    /// as for every quit — and nothing else ends the process there: an exit
-    /// of its own would end it before those events reach the handler. Read
-    /// from the source: the windowed app's own composition is the one seam
-    /// no test runs.
+    /// A signal that ends the app is a quit: `run` hands SIGTERM, SIGINT and
+    /// SIGHUP (`quit_signal`, whose tests send real ones) to Tauri's `exit`,
+    /// whose ExitRequested and Exit are the events `.run`'s handler cleans up
+    /// on, as for every quit — and nothing else ends the process there: an
+    /// exit of its own would end it before those events reach the handler.
+    /// Read from the source: the windowed app's own composition is the one
+    /// seam no test runs.
     #[test]
     fn a_quit_signal_asks_the_app_s_exit() {
         let src = strip_test_mods(include_str!("lib.rs"));

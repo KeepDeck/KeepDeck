@@ -1,12 +1,12 @@
 //! A signal that ends the app is a quit.
 //!
-//! SIGTERM (`kill`, or launchd ending a session the app is still in) and
-//! SIGINT (^C in the terminal that started it) end a process at once by
-//! default: none of the app's quit runs — not the session table's shutdown,
-//! which takes the agents and what they own with the app — and what the app
-//! started is left behind. [`route`] hands the first of them to the caller
-//! instead, which asks the app's quit: the app leaves the way it does when a
-//! person quits it.
+//! SIGTERM (`kill`, or launchd ending a session the app is still in), SIGINT
+//! (^C in the terminal that started it) and SIGHUP (that terminal closing)
+//! end a process at once by default: none of the app's quit runs — not the
+//! session table's shutdown, which takes the agents and what they own with
+//! the app — and what the app started is left behind. [`route`] hands the
+//! first of them to the caller instead, which asks the app's quit: the app
+//! leaves the way it does when a person quits it.
 //!
 //! Nothing runs in a signal handler. The handler installed does nothing at
 //! all — it is there only so that the signal no longer ends the process — and
@@ -16,8 +16,8 @@
 //! the default actions.
 //!
 //! Once. The handler is one the kernel takes away as it delivers the signal
-//! (SA_RESETHAND), and the thread gives the other signal its default action
-//! back before the caller hears of the first: a second signal ends the
+//! (SA_RESETHAND), and the thread gives the other signals their default
+//! action back before the caller hears of the first: a second signal ends the
 //! process at once, as any did before — a quit that hangs can still be ended,
 //! and nothing is cleaned up twice. The thread leaves the first signal's
 //! action to the kernel: it hears of a signal when it is sent, which can be
@@ -25,22 +25,22 @@
 //! would end the process by the very signal that asked the quit.
 //!
 //! A signal the app was started with ignored — a script's background `&`
-//! ignores SIGINT — stays ignored, as it was.
+//! ignores SIGINT, `nohup` SIGHUP — stays ignored, as it was.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{mem, ptr, thread};
 
 /// The signals that ask the app's quit.
-const QUIT: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGINT];
+const QUIT: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
 /// The handler: nothing. It only keeps the signal from ending the process;
 /// the kqueue tells the thread.
 extern "C" fn noted(_: libc::c_int) {}
 
-/// From now on, the first of SIGTERM and SIGINT this process gets calls
-/// `quit` with that signal, once, on a thread of its own; after it, both end
-/// the process as they did before. A signal the process was started with
+/// From now on, the first of SIGTERM, SIGINT and SIGHUP this process gets
+/// calls `quit` with that signal, once, on a thread of its own; after it, each
+/// ends the process as it did before. A signal the process was started with
 /// ignored stays ignored and calls nothing. Called once, by the app's start.
 pub(crate) fn route(quit: impl FnOnce(libc::c_int) + Send + 'static) -> io::Result<()> {
     let mut routed = Vec::new();
@@ -189,8 +189,8 @@ mod tests {
 
     /// What a copy of this binary said and how it ended, playing `scenario`:
     /// signals are the whole process's, so each scenario has a process of
-    /// its own. `held`: every thread of the copy starts with SIGTERM and
-    /// SIGINT blocked, so a signal sent to it waits for a thread to let it in.
+    /// its own. `held`: every thread of the copy starts with the quit signals
+    /// blocked, so a signal sent to it waits for a thread to let it in.
     fn play(scenario: &str, held: bool) -> (Vec<String>, ExitStatus) {
         let mut copy = Command::new(std::env::current_exe().expect("this test binary"));
         copy.args([
@@ -266,23 +266,32 @@ mod tests {
         }
     }
 
-    /// The first SIGTERM asks the quit, once, with SIGINT's default action
-    /// already back, and the process lives on to quit; a SIGINT after it
-    /// ends the process, as a signal did before.
+    /// The first SIGTERM asks the quit, once, with SIGINT's and SIGHUP's
+    /// default actions already back, and the process lives on to quit; a
+    /// SIGINT after it ends the process, as a signal did before.
     #[test]
     fn a_sigterm_asks_the_quit_once_and_a_sigint_after_it_ends_the_process() {
         let (said, ended) = play("term, then int", false);
-        assert_eq!(said, ["quit 15, 2 default"], "{ended:?}");
+        assert_eq!(said, ["quit 15, 2 default, 1 default"], "{ended:?}");
         assert_eq!(ended.signal(), Some(libc::SIGINT), "said {said:?}");
     }
 
-    /// The first SIGINT asks the quit, once, with SIGTERM's default action
-    /// already back; a second SIGINT ends the process.
+    /// The first SIGINT asks the quit, once, with SIGTERM's and SIGHUP's
+    /// default actions already back; a second SIGINT ends the process.
     #[test]
     fn a_sigint_asks_the_quit_once_and_a_second_one_ends_the_process() {
         let (said, ended) = play("int, then int", false);
-        assert_eq!(said, ["quit 2, 15 default"], "{ended:?}");
+        assert_eq!(said, ["quit 2, 15 default, 1 default"], "{ended:?}");
         assert_eq!(ended.signal(), Some(libc::SIGINT), "said {said:?}");
+    }
+
+    /// The first SIGHUP asks the quit, once, with SIGTERM's and SIGINT's
+    /// default actions already back; a second SIGHUP ends the process.
+    #[test]
+    fn a_sighup_asks_the_quit_once_and_a_second_one_ends_the_process() {
+        let (said, ended) = play("hup, then hup", false);
+        assert_eq!(said, ["quit 1, 15 default, 2 default"], "{ended:?}");
+        assert_eq!(ended.signal(), Some(libc::SIGHUP), "said {said:?}");
     }
 
     /// A process started with SIGINT ignored goes on ignoring it, before
@@ -290,7 +299,24 @@ mod tests {
     #[test]
     fn a_signal_the_app_was_started_ignoring_stays_ignored() {
         let (said, ended) = play("int ignored", false);
-        assert_eq!(said, ["quit 15, 2 ignored", "outlived 2"], "{ended:?}");
+        assert_eq!(
+            said,
+            ["quit 15, 2 ignored, 1 default", "outlived 2"],
+            "{ended:?}"
+        );
+        assert!(ended.success(), "said {said:?}: {ended:?}");
+    }
+
+    /// A process started with SIGHUP ignored, as `nohup` starts it, goes on
+    /// ignoring it, before the quit and after; SIGTERM still asks the quit.
+    #[test]
+    fn a_sighup_the_app_was_started_ignoring_stays_ignored() {
+        let (said, ended) = play("hup ignored", false);
+        assert_eq!(
+            said,
+            ["quit 15, 2 default, 1 ignored", "outlived 1"],
+            "{ended:?}"
+        );
         assert!(ended.success(), "said {said:?}: {ended:?}");
     }
 
@@ -300,7 +326,11 @@ mod tests {
     #[test]
     fn a_sigterm_taken_only_after_the_quit_does_not_end_the_process() {
         let (said, ended) = play("term held", true);
-        assert_eq!(said, ["quit 15, 2 default", "held 15 handled"], "{ended:?}");
+        assert_eq!(
+            said,
+            ["quit 15, 2 default, 1 default", "held 15 handled"],
+            "{ended:?}"
+        );
         assert!(ended.success(), "said {said:?}: {ended:?}");
     }
 
@@ -310,7 +340,11 @@ mod tests {
     #[test]
     fn a_read_the_sigterm_lands_in_goes_on() {
         let (said, ended) = play("term in a read", true);
-        assert_eq!(said, ["quit 15, 2 default", "read 1 byte"], "{ended:?}");
+        assert_eq!(
+            said,
+            ["quit 15, 2 default, 1 default", "read 1 byte"],
+            "{ended:?}"
+        );
         assert!(ended.success(), "said {said:?}: {ended:?}");
     }
 
@@ -323,7 +357,11 @@ mod tests {
             return;
         };
         // The dispositions the app starts with, whatever this copy inherited.
-        let ignoring = (scenario == "int ignored").then_some(libc::SIGINT);
+        let ignoring = match scenario.as_str() {
+            "int ignored" => Some(libc::SIGINT),
+            "hup ignored" => Some(libc::SIGHUP),
+            _ => None,
+        };
         for signal in QUIT {
             act(
                 signal,
@@ -335,7 +373,7 @@ mod tests {
             )
             .expect("a disposition");
         }
-        // The quit says what the other signal does at the moment it is
+        // The quit says what the other signals do at the moment it is
         // asked, on the thread that asks it.
         let (asked, quits) = mpsc::channel();
         route(move |signal| {
@@ -380,11 +418,22 @@ mod tests {
                 quit();
                 outlive(libc::SIGINT);
             }
+            "hup, then hup" => {
+                send(libc::SIGHUP);
+                quit();
+                outlive(libc::SIGHUP);
+            }
             "int ignored" => {
                 send(libc::SIGINT);
                 send(libc::SIGTERM);
                 quit();
                 outlive(libc::SIGINT);
+            }
+            "hup ignored" => {
+                send(libc::SIGHUP);
+                send(libc::SIGTERM);
+                quit();
+                outlive(libc::SIGHUP);
             }
             "term held" => {
                 // Every thread blocks it: it waits, the quit is asked.
