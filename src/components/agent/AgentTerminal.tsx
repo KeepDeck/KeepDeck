@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
-import { useRuntimePart } from "../../app/runtimeContext";
 import { useTerminalTitle } from "../../app/useTerminalTitle";
-import { usePaneInputFocus, type PaneKeyboard } from "../../presentation/usePaneInputFocus";
 import { TerminalHole } from "../terminal/TerminalHole";
 import { TerminalLaunching } from "../terminal/TerminalLaunching";
+import { useHoleKeyboard } from "./useHoleKeyboard";
 import { usePaneLaunch } from "./usePaneLaunch";
 
 export interface AgentTerminalProps {
@@ -67,20 +66,7 @@ export function AgentTerminal({
   useEffect(() => {
     if (title !== null) named.current(title);
   }, [title]);
-
-  // The hole's input, and a new version of it each time a hole mounts one:
-  // a terminal shown again takes the keyboard again.
-  const input = useRef<HTMLTextAreaElement | null>(null);
-  const [inputVersion, setInputVersion] = useState(0);
-  const holdInput = useCallback((element: HTMLTextAreaElement | null) => {
-    input.current = element;
-    if (element) setInputVersion((version) => version + 1);
-  }, []);
-  const keyboard: PaneKeyboard = {
-    take: () => input.current?.focus({ preventScroll: true }),
-    release: () => input.current?.blur(),
-  };
-  usePaneInputFocus(useRuntimePart("paneInputFocus"), paneId, inputVersion > 0 && visible && selected && keyboardFocusEnabled, inputVersion, keyboard);
+  const holdInput = useHoleKeyboard(paneId, { visible, selected, keyboardFocusEnabled });
 
   return (
     <>

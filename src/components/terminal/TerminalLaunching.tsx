@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatElapsed } from "../../domain/usage/format";
+import { launchingView } from "../../presentation/terminal/paneTerminalView";
 import { LaunchSpinner } from "../../ui/LaunchSpinner";
 
 /**
@@ -18,18 +19,19 @@ export function TerminalLaunching({
   startupSlow?: boolean;
   onForkStalled?: () => void;
 }) {
+  const view = launchingView(startupSlow);
   return (
-    <div className="terminal-pane__launching" role="status" aria-label="Starting session">
+    <div className="terminal-pane__launching" role="status" aria-label={view.status}>
       <LaunchSpinner />
       <span className="terminal-pane__launching-label">
-        Starting…
+        {view.label}
         {startupSince !== undefined && <ElapsedSeconds className="terminal-pane__launching-elapsed" since={startupSince} />}
       </span>
-      {startupSlow && (
+      {view.slow && (
         <>
-          <span className="terminal-pane__launching-slow">Taking longer than usual</span>
+          <span className="terminal-pane__launching-slow">{view.slow.notice}</span>
           <button type="button" className="terminal-pane__launching-fork" onClick={onForkStalled}>
-            Fork
+            {view.slow.fork}
           </button>
         </>
       )}

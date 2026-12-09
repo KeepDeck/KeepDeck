@@ -23,6 +23,7 @@ import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
 import { paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
+import { shownSession } from "../../presentation/terminal/paneTerminalView";
 import { PaneExitStrip } from "./PaneExitStrip";
 import type { AgentGlyphIcon } from "../../ui/AgentGlyph";
 import { ProvisioningBody } from "./bodies/ProvisioningBody";
@@ -375,7 +376,7 @@ export function AgentPane({
         ) : body === "terminal" ? (
           <AgentTerminal
             paneId={paneId}
-            session={session.kind === "live" || session.kind === "exited" ? session.session : null}
+            session={shownSession(session)}
             cwd={cwd}
             visible={visible}
             selected={selected === true}
