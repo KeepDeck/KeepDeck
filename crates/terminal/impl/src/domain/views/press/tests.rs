@@ -876,3 +876,45 @@ fn a_press_the_program_heard_is_its_to_the_release_whatever_shift_does() {
         tracked(Action::Up, Button::Left, NONE)
     )));
 }
+
+// ---- a release lost ----
+
+#[test]
+fn a_move_with_no_button_lets_go_of_a_press_whose_release_was_lost() {
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    on(&mut views, drag(text(26, 0, 3)));
+    assert!(timer(&views, dragging).is_some());
+    let free = over(
+        press(Action::Move, Button::None, 0, NONE, 10.0, 10.0),
+        Some(text(5, 1, 0)),
+        false,
+    );
+    on(&mut views, free);
+    assert_eq!(timer(&views, dragging), None, "no tick");
+    assert_eq!(views.rows[&V].press, None);
+    // What it selected stays, and moves no further.
+    let selected = selection_of(&views);
+    on(&mut views, drag(text(9, 9, 0)));
+    assert_eq!(selection_of(&views), selected);
+    // A thumb let go so fades.
+    let mut views = shown(ScrollerStyle::Overlay);
+    let at = |action, button, x| over(press(action, button, 1, NONE, x, 70.0), None, false);
+    on(&mut views, at(Action::Down, Button::Left, 310.0));
+    on(&mut views, at(Action::Move, Button::None, 100.0));
+    assert_eq!(views.rows[&V].press, None);
+    assert!(timer(&views, faded).is_some(), "a fade owed");
+}
+
+#[test]
+fn a_drag_past_a_hidden_view_scrolls_nothing() {
+    let mut views = legacy();
+    on(&mut views, down(1, NONE, text(3, 5, 0)));
+    on(&mut views, drag(text(26, 0, 3)));
+    let (_, attempt) = timer(&views, dragging).expect("a tick owed");
+    on(&mut views, Event::Laid(Vec::new()));
+    let effects = on(&mut views, Event::Dragging { view: V, attempt });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(views.rows[&V].owed, 0.0);
+    assert_eq!(timer(&views, dragging), None, "no more ticks");
+}

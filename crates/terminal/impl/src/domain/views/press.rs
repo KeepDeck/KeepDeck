@@ -22,7 +22,8 @@
 //!   holds the pointer or the word is spaces — not while the program hears
 //!   the mouse.
 //! - **A move with no button** underlines the link under it; the cursor it
-//!   shows follows ([`pointer::cursor`]).
+//!   shows follows ([`pointer::cursor`]). It also lets go of a press whose
+//!   release was lost.
 
 #[cfg(test)]
 mod tests;
@@ -96,8 +97,8 @@ pub(super) fn pointer(
 }
 
 /// A tick of a drag past `view`: while its selection's pointer stays past
-/// the view, it scrolls by the drag's lines and the pointer is read again
-/// where the view stands then.
+/// the view, shown, it scrolls by the drag's lines and the pointer is read
+/// again where the view stands then — a hidden view owes nothing.
 pub(super) fn tick(state: &Views, view: ViewId, attempt: Attempt) -> Next<Views, Effect> {
     let (Some(row), Some(row_pt)) = (
         state.rows.get(&view),
@@ -119,7 +120,7 @@ pub(super) fn tick(state: &Views, view: ViewId, attempt: Attempt) -> Next<Views,
         return stay();
     }
     let mut next = state.clone();
-    let scrolls = beyond != 0 && row.selection.is_some();
+    let scrolls = beyond != 0 && row.selection.is_some() && state.shown(view);
     let tick = scrolls.then(|| next.attempt());
     let fade = if scrolls { next.fade() } else { None };
     let Some(row) = next.rows.get_mut(&view) else {
@@ -159,6 +160,14 @@ fn handle(
         done.redraw |= cx.style == ScrollerStyle::Overlay;
     }
     let before = (row.selection, row.link);
+    // A move with no button held: a press still held lost its release.
+    if pointer.action == Action::Move && pointer.button == Button::None {
+        if let Some(press) = row.press.take() {
+            if matches!(press, Press::Thumb { .. } | Press::Track) {
+                let_go_bar(row, &mut attempt, cx, &mut done);
+            }
+        }
+    }
     match (pointer.action, row.press) {
         (Action::Down, _) => {
             row.press = None;
@@ -185,11 +194,7 @@ fn handle(
         }
         (Action::Up, Some(Press::Thumb { .. } | Press::Track)) => {
             row.press = None;
-            // A scrollbar over the content fades from now.
-            if cx.style == ScrollerStyle::Overlay {
-                row.fade = Some(attempt());
-            }
-            done.redraw = true;
+            let_go_bar(row, &mut attempt, cx, &mut done);
         }
         (Action::Move, Some(Press::Track)) => {}
         (Action::Move | Action::Up, Some(Press::Report)) => {
@@ -225,6 +230,15 @@ fn handle(
         link: row.link.is_some(),
     };
     done
+}
+
+/// The thumb or the track let go: a scrollbar over the content fades from
+/// now.
+fn let_go_bar(row: &mut Row, attempt: &mut impl FnMut() -> Attempt, cx: &Context, done: &mut Done) {
+    if cx.style == ScrollerStyle::Overlay {
+        row.fade = Some(attempt());
+    }
+    done.redraw = true;
 }
 
 /// A press: on the scrollbar, the program's while it hears the mouse — and
