@@ -441,9 +441,10 @@ fn covers(cursor: &FrameCursor, row: usize, col: usize) -> bool {
     usize::from(cursor.row) == row && col >= first && col < first + usize::from(cursor.columns)
 }
 
-/// One cell as it is drawn. Hidden text keeps only its background; a block
-/// cursor paints its cell in the cursor's colour with the theme's cursor text;
-/// an underline is drawn in its own colour (SGR 58) or the cell's foreground.
+/// One cell as it is drawn. Hidden text keeps only its background — no
+/// underline, strike or overline; a block cursor paints its cell in the
+/// cursor's colour with the theme's cursor text; an underline is drawn in its
+/// own colour (SGR 58) or the cell's foreground.
 fn frame_cell(
     cell: &Cell,
     colors: &Colors,
@@ -492,6 +493,7 @@ fn frame_cell(
                 style,
                 color: underline_color,
             }),
+            overline: flags.overline() && !hidden,
         },
     }
 }

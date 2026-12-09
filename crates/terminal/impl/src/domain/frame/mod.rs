@@ -134,6 +134,8 @@ pub struct CellStyle {
     pub italic: bool,
     pub strike: bool,
     pub underline: Option<Underline>,
+    /// SGR 53: a line along the cell's top, in its foreground.
+    pub overline: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

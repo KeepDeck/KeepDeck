@@ -271,8 +271,9 @@ impl Raster<'_> {
     }
 }
 
-/// A cell's underline and strike-through, across its own width, each a
-/// stroke thick on whole pixel rows.
+/// A cell's underline, overline and strike-through, across its own width,
+/// each a stroke thick on whole pixel rows: the underline in its colour, the
+/// overline along the cell's top and the strike-through in the text's.
 fn decorations(
     cell: &FrameCell,
     [x, y]: [f32; 2],
@@ -301,6 +302,9 @@ fn decorations(
                 }
             }
         }
+    }
+    if cell.style.overline {
+        line(0.0, cell.fg);
     }
     if cell.style.strike {
         line(STRIKE, cell.fg);

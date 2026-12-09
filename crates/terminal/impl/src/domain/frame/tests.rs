@@ -231,12 +231,26 @@ fn faint_halves_the_foreground_alpha_rounding_up() {
 
 #[test]
 fn hidden_text_keeps_only_its_background() {
-    let f = frame(&screen(10, 1, b"\x1b[8;4;9;41mA"), Viewport::Bottom, &[]);
+    let f = frame(&screen(10, 1, b"\x1b[8;4;9;53;41mA"), Viewport::Bottom, &[]);
     let a = cell(&f, 0, 0);
     assert_eq!(a.text, CellText::Blank);
     assert_eq!(a.bg, theme().ansi[1]);
     assert_eq!(a.style.underline, None);
     assert!(!a.style.strike);
+    assert!(!a.style.overline);
+}
+
+#[test]
+fn the_overline_reaches_both_columns_of_a_wide_character() {
+    let f = frame(
+        &screen(10, 1, "\x1b[?25l\x1b[53mA日\x1b[55mB".as_bytes()),
+        Viewport::Bottom,
+        &[],
+    );
+    let overline = |col| cell(&f, 0, col).style.overline;
+    assert!(overline(0));
+    assert!(overline(1) && overline(2), "the head and its tail");
+    assert!(!overline(3), "55 ends it");
 }
 
 #[test]

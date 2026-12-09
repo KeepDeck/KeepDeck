@@ -676,19 +676,25 @@ fn bold_and_italic_draw_other_faces() {
     assert_ne!(italic, regular, "italic is another face");
 }
 
-#[test]
-fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
-    let underline_color = rgb(200, 100, 50);
-    let underlined = |style| FrameCell {
+/// An underline's own colour (SGR 58's, as the Frame gives it).
+const UNDERLINE_COLOR: Rgba = rgb(200, 100, 50);
+
+/// A blank cell underlined in `style`, in [`UNDERLINE_COLOR`].
+fn underlined(style: UnderlineStyle) -> FrameCell {
+    FrameCell {
         style: CellStyle {
             underline: Some(Underline {
                 style,
-                color: underline_color,
+                color: UNDERLINE_COLOR,
             }),
             ..CellStyle::default()
         },
         ..blank()
-    };
+    }
+}
+
+#[test]
+fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
     let mut frame = frame();
     frame.rows[0].cells[2] = underlined(UnderlineStyle::Single);
     frame.rows[0].cells[3] = underlined(UnderlineStyle::Double);
@@ -705,20 +711,20 @@ fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
 
     for (y, color) in [
         (24, BACKGROUND),
-        (25, underline_color),
-        (26, underline_color),
+        (25, UNDERLINE_COLOR),
+        (26, UNDERLINE_COLOR),
         (27, BACKGROUND),
     ] {
         assert!(row_is(2, y, color), "single underline, row {y}");
     }
     for (y, color) in [
         (22, BACKGROUND),
-        (23, underline_color),
-        (24, underline_color),
+        (23, UNDERLINE_COLOR),
+        (24, UNDERLINE_COLOR),
         (25, BACKGROUND),
         (26, BACKGROUND),
-        (27, underline_color),
-        (28, underline_color),
+        (27, UNDERLINE_COLOR),
+        (28, UNDERLINE_COLOR),
         (29, BACKGROUND),
     ] {
         assert!(row_is(3, y, color), "double underline, row {y}");
@@ -769,6 +775,31 @@ fn every_underline_style_draws_a_stroke() {
         ] {
             assert!(row_is(col, y, color), "{style:?} underline, row {y}");
         }
+    }
+}
+
+#[test]
+fn the_overline_is_the_cell_s_top_stroke_in_the_text_s_colour() {
+    let ink = rgb(30, 220, 120);
+    let mut frame = frame();
+    frame.rows[1].cells[2] = FrameCell {
+        fg: ink,
+        style: CellStyle {
+            overline: true,
+            ..underlined(UnderlineStyle::Single).style
+        },
+        ..blank()
+    };
+    let pixels = draw(&frame);
+    for x in 0..CELL_W {
+        for (y, want) in [(0, ink), (1, ink), (2, BACKGROUND), (25, UNDERLINE_COLOR)] {
+            assert_eq!(pixels.in_cell(1, 2, x, y), want, "({x}, {y})");
+        }
+        assert_eq!(
+            pixels.in_cell(0, 2, x, CELL_H - 1),
+            BACKGROUND,
+            "the row above"
+        );
     }
 }
 
