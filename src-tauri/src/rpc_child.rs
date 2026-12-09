@@ -213,9 +213,11 @@ impl RpcChildPool {
 
     /// The app is going: stop every child, and start none after. Each one
     /// gets EOF on its stdin, the grace to exit, then a kill, and is reaped —
-    /// all of them at once, so the quit waits one grace, not one per child.
-    /// A child a request still holds is stopped all the same: that caller is
-    /// told its worker stopped. Asked again, it finds nothing to do.
+    /// all of them at once. The quit waits for them until one deadline, the
+    /// grace and as much again, and no longer: a worker still busy then is
+    /// left to the process's end (`ChildInner::wait_until`). A child a
+    /// request still holds is stopped all the same: that caller is told its
+    /// worker stopped. Asked again, it finds nothing to do.
     pub fn shutdown(&self) {
         // A lock a panic poisoned still holds whole entries: a panic in
         // `child` comes before its insert.
@@ -227,12 +229,13 @@ impl RpcChildPool {
             .map(|children| children.into_values().collect())
             .unwrap_or_default();
         // Outside the lock, as above: every worker is told first, then each
-        // one is waited for.
+        // one is waited for, against the one deadline.
         for entry in &stopped {
             entry.child.inner.stop();
         }
+        let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT * 2;
         for entry in &stopped {
-            entry.child.inner.wait();
+            entry.child.inner.wait_until(deadline);
         }
     }
 }
@@ -286,6 +289,38 @@ impl ChildInner {
     fn wait(&self) {
         if let Some(worker) = self.worker.lock().ok().and_then(|mut worker| worker.take()) {
             let _ = worker.join();
+        }
+    }
+
+    /// As [`Self::wait`], but only until `deadline`; a worker still running
+    /// then is left to the process's end. By then its server has had EOF,
+    /// the grace and a kill, and is reaped; what can still hold the worker is
+    /// outside the server: a process the server left that keeps its stderr
+    /// open. Or the worker never got to its stop, stuck in a write to a server
+    /// that stopped reading: that server is left running.
+    fn wait_until(&self, deadline: Instant) {
+        loop {
+            let Ok(mut worker) = self.worker.lock() else {
+                return;
+            };
+            match worker.as_ref() {
+                None => return,
+                Some(running) if running.is_finished() => {
+                    if let Some(finished) = worker.take() {
+                        let _ = finished.join();
+                    }
+                    return;
+                }
+                Some(_) if Instant::now() >= deadline => {
+                    // Let go of it, so a later `wait` (the drop) does not
+                    // join what this one gave up on.
+                    drop(worker.take());
+                    return;
+                }
+                Some(_) => {}
+            }
+            drop(worker);
+            thread::sleep(SHUTDOWN_POLL_INTERVAL);
         }
     }
 }
@@ -1772,7 +1807,9 @@ printf '%s\n' 'not-json'
 
     /// A server that ends as its first argument says — `eof`: when its stdin
     /// closes, saying so in `<tag>.end`; `deaf`: never by itself; `mute`:
-    /// never, and its request gets no answer — with its pid in `<tag>.pid`.
+    /// never, and its request gets no answer; `heir`: never, and it leaves a
+    /// process holding its stderr open, that process's pid in `<tag>.heir` —
+    /// with its own pid in `<tag>.pid`.
     const ENDINGS: &str = r#"#!/bin/sh
 printf '%s\n' $$ > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.pid"
 IFS= read -r _line && printf '%s\n' '{"id":1,"result":{}}'
@@ -1785,8 +1822,48 @@ if [ "$1" = eof ]; then
   printf '%s' 'clean' > "${0%/*}/$2.end"
   exit 0
 fi
+if [ "$1" = heir ]; then
+  /bin/sleep 5 &
+  printf '%s\n' $! > "${0%/*}/$2.tmp" && /bin/mv "${0%/*}/$2.tmp" "${0%/*}/$2.heir"
+fi
 exec /bin/sleep 60
 "#;
+
+    /// A pool whose servers are [`ENDINGS`], run from `dir`.
+    #[cfg(unix)]
+    fn endings_pool(dir: &std::path::Path) -> RpcChildPool {
+        fixture_server(dir, ENDINGS);
+        let path = dir.as_os_str().to_os_string();
+        RpcChildPool::new(Arc::new(move |declared: &RpcServerSpec| {
+            stdio_config(declared, command_spec(declared, &path))
+        }))
+    }
+
+    /// The [`ENDINGS`] server that ends as `ending` says, its files `tag`.
+    #[cfg(unix)]
+    fn ending(ending: &str, tag: &str) -> RpcServerSpec {
+        RpcServerSpec {
+            id: "server".into(),
+            command: "fixture-server".into(),
+            args: vec![ending.into(), tag.into()],
+            handshake: Some(handshake()),
+            methods: vec!["read".into()],
+        }
+    }
+
+    /// The pid an [`ENDINGS`] server writes to `file` in `dir`, once it has.
+    #[cfg(unix)]
+    fn pid_in(dir: &std::path::Path, file: &str) -> libc::pid_t {
+        let path = dir.join(file);
+        let since = Instant::now();
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(&path) {
+                return pid.trim().parse().unwrap();
+            }
+            assert!(since.elapsed() < STDIO_FIXTURE_TIMEOUT, "no {file}");
+            thread::sleep(SHUTDOWN_POLL_INTERVAL);
+        }
+    }
 
     /// Whether a process has `pid`: a zombie, not yet reaped, has it too.
     #[cfg(unix)]
@@ -1804,45 +1881,18 @@ exec /bin/sleep 60
     #[test]
     fn the_exit_stops_real_children_within_one_grace_and_reaps_them() {
         let dir = tempfile::tempdir().unwrap();
-        fixture_server(dir.path(), ENDINGS);
-        let path = dir.path().as_os_str().to_os_string();
-        let pool = RpcChildPool::new(Arc::new(move |declared: &RpcServerSpec| {
-            stdio_config(declared, command_spec(declared, &path))
-        }));
-        let server = |ending: &str, tag: &str| RpcServerSpec {
-            id: "server".into(),
-            command: "fixture-server".into(),
-            args: vec![ending.into(), tag.into()],
-            handshake: Some(handshake()),
-            methods: vec!["read".into()],
-        };
-        for (ending, tag) in [("eof", "eof"), ("deaf", "deaf-1"), ("deaf", "deaf-2")] {
-            pool.request(tag, &server(ending, tag), "read", None)
-                .unwrap();
+        let pool = endings_pool(dir.path());
+        for (end, tag) in [("eof", "eof"), ("deaf", "deaf-1"), ("deaf", "deaf-2")] {
+            pool.request(tag, &ending(end, tag), "read", None).unwrap();
         }
         let held = {
             let pool = pool.clone();
-            let mute = server("mute", "mute");
-            thread::spawn(move || pool.request("mute", &mute, "read", None))
-        };
-        let pid = |tag: &str| -> libc::pid_t {
-            let file = dir.path().join(format!("{tag}.pid"));
-            let since = Instant::now();
-            loop {
-                if let Ok(pid) = std::fs::read_to_string(&file) {
-                    return pid.trim().parse().unwrap();
-                }
-                assert!(
-                    since.elapsed() < STDIO_FIXTURE_TIMEOUT,
-                    "{tag} never started"
-                );
-                thread::sleep(SHUTDOWN_POLL_INTERVAL);
-            }
+            thread::spawn(move || pool.request("mute", &ending("mute", "mute"), "read", None))
         };
         // The mute one's pid is written once its request has started it.
         let pids: Vec<(&str, libc::pid_t)> = ["eof", "deaf-1", "deaf-2", "mute"]
             .into_iter()
-            .map(|tag| (tag, pid(tag)))
+            .map(|tag| (tag, pid_in(dir.path(), &format!("{tag}.pid"))))
             .collect();
 
         let since = Instant::now();
@@ -1867,5 +1917,43 @@ exec /bin/sleep 60
             "clean",
             "the eof child ends by itself"
         );
+    }
+
+    /// The quit's wait has a bound. A server deaf to EOF that left a process
+    /// holding its stderr open is killed and reaped after the grace, but its
+    /// stderr stays open as long as that process lives: the stop does not
+    /// wait for it.
+    #[cfg(unix)]
+    #[test]
+    fn the_exit_does_not_wait_for_what_a_server_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = endings_pool(dir.path());
+        pool.request("heir", &ending("heir", "heir"), "read", None)
+            .unwrap();
+        let server = pid_in(dir.path(), "heir.pid");
+        let heir = pid_in(dir.path(), "heir.heir");
+
+        let since = Instant::now();
+        pool.shutdown();
+        let took = since.elapsed();
+
+        let heir_outlived = exists(heir);
+        let server_left = exists(server);
+        for (pid, there) in [(heir, heir_outlived), (server, server_left)] {
+            if there {
+                // SAFETY: kill(2) on the server this test started, or the
+                // process it left, still there.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+        assert!(
+            took < GRACEFUL_SHUTDOWN_TIMEOUT * 3,
+            "the stop waited {took:?} for the process its server left"
+        );
+        assert!(
+            heir_outlived,
+            "the left process ended first: nothing was proved"
+        );
+        assert!(!server_left, "the server is killed and reaped all the same");
     }
 }
