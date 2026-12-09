@@ -37,7 +37,7 @@ mod layers;
 mod window;
 
 #[cfg(target_os = "macos")]
-#[path = "display_lifecycle/shot.rs"]
+#[path = "support/shot.rs"]
 mod shot;
 
 #[cfg(not(target_os = "macos"))]

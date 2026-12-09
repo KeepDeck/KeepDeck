@@ -14,7 +14,7 @@ use crate::window::pump_until;
 /// checks wait for is done on the main thread — a layer's place, colour,
 /// opacity or filter, a new pane's first frame — and the image shows it
 /// even while the window is covered; a wait for what the render thread
-/// draws is [`pump_until_drawn`].
+/// draws is display_lifecycle's own `pump_until_drawn`.
 pub fn pump_until_shown(window: &NSWindow, what: &str, holds: impl Fn(&Shot) -> Option<bool>) {
     pump_until(what, Duration::from_millis(120), || {
         Shot::of(window).and_then(|shot| holds(&shot)) == Some(true)
