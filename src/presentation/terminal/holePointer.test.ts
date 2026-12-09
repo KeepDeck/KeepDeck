@@ -77,4 +77,19 @@ describe("createHolePointer — what a hole's pointer sends its view", () => {
     expect(pointer.down(event({ shiftKey: true, altKey: true }), false)).toMatchObject({ pointer: { mods: { shift: true, alt: true, ctrl: false, meta: false } } });
     expect(pointer.move(event({ ctrlKey: true, metaKey: true }))?.mods).toEqual({ shift: false, alt: false, ctrl: true, meta: true });
   });
+
+  it("releases a press whose release is lost where the pointer was last, once, and none after a release", () => {
+    const pointer = createHolePointer();
+    pointer.down(event({ button: 2, buttons: 2, detail: 1 }), false);
+    expect(pointer.lost(event({ button: -1, at: { x: 30, y: 40 } }))).toEqual({ at: { x: 30, y: 40 }, button: "right", action: "up", clicks: 0, mods: NONE });
+    expect(pointer.lost(event({ button: -1 }))).toBeNull();
+    // A press released as usual leaves nothing lost — the capture goes after it.
+    pointer.down(event({ buttons: 1, detail: 1 }), false);
+    pointer.up(event({ buttons: 0 }));
+    expect(pointer.lost(event({ button: -1 }))).toBeNull();
+    // Nor does a Cmd-click that opened a link, which the view never heard.
+    pointer.down(event({ buttons: 1, metaKey: true, detail: 1 }), true);
+    expect(pointer.lost(event({ button: -1 }))).toBeNull();
+    expect(pointer.move(event({ buttons: 1 }))).toMatchObject({ action: "move", button: "left" });
+  });
 });

@@ -350,6 +350,27 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     expect(core.asked).toEqual([]);
   });
 
+  it("releases a press whose pointer was cancelled, or lost its capture, once", () => {
+    const actions = () => pointed().map(({ action, button }) => [action, button]);
+    for (const lost of ["pointercancel", "lostpointercapture"]) {
+      core.sent.splice(0);
+      hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 1 }));
+      hole.element.dispatchEvent(pointer(lost, { clientX: 120, clientY: 70, button: -1, buttons: 0 }));
+      expect(actions(), lost).toEqual([
+        ["down", "left"],
+        ["up", "left"],
+      ]);
+    }
+    // The capture a cancelled pointer loses after it releases nothing more.
+    hole.element.dispatchEvent(pointer("lostpointercapture", { clientX: 120, clientY: 70, button: -1, buttons: 0 }));
+    expect(pointed()).toHaveLength(2);
+    // Nor does the capture a release as usual loses after it.
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 1 }));
+    hole.element.dispatchEvent(pointer("pointerup", { clientX: 110, clientY: 70, button: 0, buttons: 0 }));
+    hole.element.dispatchEvent(pointer("lostpointercapture", { clientX: 110, clientY: 70, button: -1, buttons: 0 }));
+    expect(pointed()).toHaveLength(4);
+  });
+
   it("tells a plain click where its view says a link is how to open it, the press its view's all the same", () => {
     hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1 }));
     told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });

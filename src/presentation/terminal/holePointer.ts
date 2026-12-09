@@ -28,11 +28,13 @@ export type PressVerdict = { kind: "send"; pointer: Pointer; hint: boolean } | {
 
 /** The one owner of what a hole's pointer does: a press — told whether
  * the view says a link is under the pointer — the moves after it or with
- * nothing held, and its release, each as the view reads it, or none. */
+ * nothing held, and its release, each as the view reads it, or none; and
+ * the release of a press the page lost hold of before its button came up. */
 export interface HolePointer {
   down(event: PointerEventFields, onLink: boolean): PressVerdict;
   move(event: PointerEventFields): Pointer | null;
   up(event: PointerEventFields): Pointer | null;
+  lost(event: PointerEventFields): Pointer | null;
 }
 
 const PASS: PressVerdict = { kind: "pass" };
@@ -76,11 +78,15 @@ function pointerOf(event: PointerEventFields, button: Button, action: Pointer["a
  * a link is opens the link instead, and the view hears nothing of it until
  * every button is up again; with no link there it is an ordinary press, so
  * a Cmd-drag selects. A plain left press where the view says a link is says
- * how to open it, and goes to the view all the same.
+ * how to open it, and goes to the view all the same. A press whose release
+ * the page will not see — the pointer cancelled, its capture lost — is
+ * released where the pointer was last.
  */
 export function createHolePointer(): HolePointer {
   // A Cmd-click's buttons are still held.
   let linking = false;
+  // The button of the press the view heard last, until a release.
+  let pressing: Button | null = null;
   return {
     down(event, onLink) {
       const button = pressed(event.button);
@@ -89,6 +95,7 @@ export function createHolePointer(): HolePointer {
         linking = true;
         return { kind: "link", at: event.at };
       }
+      pressing = button;
       return { kind: "send", pointer: pointerOf(event, button, "down", event.detail), hint: button === "left" && onLink };
     },
     move(event) {
@@ -102,6 +109,14 @@ export function createHolePointer(): HolePointer {
         return null;
       }
       const button = pressed(event.button);
+      if (button === null) return null;
+      if (event.buttons === 0) pressing = null;
+      return pointerOf(event, button, "up", 0);
+    },
+    lost(event) {
+      linking = false;
+      const button = pressing;
+      pressing = null;
       return button === null ? null : pointerOf(event, button, "up", 0);
     },
   };

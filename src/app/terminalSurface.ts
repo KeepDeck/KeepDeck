@@ -338,7 +338,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
  * pointer says: to the view, or to ask it for a link to open. Moves are
  * sent at most one a frame, the last of them, and a press or a release
  * sends the move before it first; the pointer leaving the hole moves it
- * out, so the view shows no hover there. Each wheel event is the page's no
+ * out, so the view shows no hover there. A press the page loses hold of —
+ * the pointer cancelled, its capture lost — is released there all the same.
+ * Each wheel event is the page's no
  * more, and claims the window's scroll gesture for the view at most once a
  * frame, at the pointer's last point.
  */
@@ -419,6 +421,12 @@ function takePointer(hole: Hole, view: ViewId): () => void {
     move();
     point(pointer.up(fields(event)));
   });
+  const lose = (event: PointerEvent): void => {
+    move();
+    point(pointer.lost(fields(event)));
+  };
+  on("pointercancel", lose);
+  on("lostpointercapture", lose);
   on(
     "wheel",
     (event) => {
