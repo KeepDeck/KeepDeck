@@ -591,8 +591,10 @@ mod tests {
     /// A signal that ends the app is a quit: `run` hands SIGTERM and SIGINT
     /// (`quit_signal`, whose tests send real ones) to Tauri's `exit`, whose
     /// ExitRequested and Exit are the events `.run`'s handler cleans up on,
-    /// as for every quit. Read from the source: the windowed app's own
-    /// composition is the one seam no test runs.
+    /// as for every quit — and nothing else ends the process there: an exit
+    /// of its own would end it before those events reach the handler. Read
+    /// from the source: the windowed app's own composition is the one seam
+    /// no test runs.
     #[test]
     fn a_quit_signal_asks_the_app_s_exit() {
         let src = strip_test_mods(include_str!("lib.rs"));
@@ -600,8 +602,13 @@ mod tests {
         let run = &src[start..src.find("fn compose<").expect("compose")];
         let routed = run.find("quit_signal::route(").expect("run routes the quit signals");
         let quit = &run[routed..];
-        let quit = &quit[..quit.find("})").expect("the route's quit")];
-        assert!(quit.contains(".exit(0)"), "the quit signals ask something but the app's exit:\n{quit}");
+        let quit = &quit[quit.find('{').expect("the route's quit") + 1..quit.find("})").expect("its end")];
+        let does: Vec<&str> = quit
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("log::"))
+            .collect();
+        assert_eq!(does, ["quitting.exit(0);"], "the quit signals end the app but by its exit:\n{quit}");
     }
 
     /// The names a command is invoked by in `src`: the string literal a call
