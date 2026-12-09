@@ -33,7 +33,7 @@ pub struct Frame {
     /// already in its cells, each a bare glyph on them.
     pub cursor: Option<FrameCursor>,
     /// Highlighted runs, one per frame row they cover, drawn over the text in
-    /// this order.
+    /// this order — none over a Block cursor's cells.
     pub highlights: Vec<FrameSpan>,
     /// What no cell paints: the pane's clear colour (the theme's background).
     pub background: Rgba,

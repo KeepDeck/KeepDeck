@@ -387,6 +387,48 @@ fn a_block_cursor_s_glyph_is_not_italic() {
     }
 }
 
+/// A Frame's spans, each its row and its columns ([`spans_of`]).
+type Spans = Vec<(u16, u16, u16)>;
+
+/// The spans a highlight of `kind` over the first four cells of `bytes`
+/// lays, the cursor on column 1: under a focused block cursor and under
+/// every other cursor ([`under_each_cursor`]).
+fn spans_around_the_cursor(bytes: &str, kind: HighlightKind) -> (Spans, [Spans; 4]) {
+    let laid = [highlight(kind, Shape::Linear, (0, 0), (0, 4))];
+    under_each_cursor(bytes, &laid, spans_of)
+}
+
+#[test]
+fn a_block_cursor_s_cell_shows_no_link_line() {
+    let (block, others) = spans_around_the_cursor("abcd", HighlightKind::Link);
+    assert_eq!(block, [(0, 0, 1), (0, 2, 4)]);
+    for spans in others {
+        assert_eq!(spans, [(0, 0, 4)]);
+    }
+}
+
+#[test]
+fn a_block_cursor_s_cells_show_no_selection_tint() {
+    let (block, others) = spans_around_the_cursor("abcd", HighlightKind::Selection);
+    assert_eq!(block, [(0, 0, 1), (0, 2, 4)]);
+    for spans in others {
+        assert_eq!(spans, [(0, 0, 4)]);
+    }
+    let (block, _) = spans_around_the_cursor("a日d", HighlightKind::Selection);
+    assert_eq!(block, [(0, 0, 1), (0, 3, 4)], "both columns of a wide one");
+}
+
+#[test]
+fn a_block_cursor_s_cell_shows_no_found_tint() {
+    for kind in [HighlightKind::Found, HighlightKind::FoundCurrent] {
+        let (block, others) = spans_around_the_cursor("abcd", kind);
+        assert_eq!(block, [(0, 0, 1), (0, 2, 4)], "{kind:?}");
+        for spans in others {
+            assert_eq!(spans, [(0, 0, 4)], "{kind:?}");
+        }
+    }
+}
+
 #[test]
 fn cursor_shape_follows_decscusr() {
     let t = theme();

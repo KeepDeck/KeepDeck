@@ -97,6 +97,7 @@ pub fn build(
         &starts,
         shown.start,
         theme,
+        block,
     );
     let bar = FrameBar {
         track_px: overlay.bar.track_px,
@@ -627,7 +628,8 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
 }
 
 /// Each highlight as one span per frame row it covers, in its kind's colour
-/// and look, in the order given; an empty one draws nothing.
+/// and look, in the order given, beside a focused `block` cursor's cells
+/// ([`beside`]); an empty one draws nothing.
 ///
 /// - **Linear:** start and end put in reading order, each row clipped to its
 ///   columns. A point's column counts along its whole line: a row of the
@@ -643,6 +645,7 @@ fn spans(
     starts: &[u32],
     first: usize,
     theme: &TerminalTheme,
+    block: Option<FrameCursor>,
 ) -> Vec<FrameSpan> {
     let mut spans = Vec::new();
     for highlight in highlights {
@@ -698,6 +701,37 @@ fn spans(
         }
     }
     spans
+        .into_iter()
+        .flat_map(|span| beside(span, block))
+        .collect()
+}
+
+/// `span` without the cells a focused `block` cursor covers on its row: the
+/// part before them and the part after, each when it is not empty. Today's
+/// canvas xterm draws its cursor layer over its selection and link layers
+/// (`CanvasRenderer.ts`: text 0, selection 1, link 2, cursor 3), and its
+/// block fills the cell whole — so no selection's tint and no line under a
+/// link is drawn on a block cursor's cell, nor the found text's tint, which
+/// goes with the selection's.
+fn beside(span: FrameSpan, block: Option<FrameCursor>) -> impl Iterator<Item = FrameSpan> {
+    let covered = block
+        .filter(|cursor| cursor.row == span.row)
+        .map_or(0..0, |cursor| {
+            cursor.col..cursor.col.saturating_add(cursor.columns)
+        });
+    let part = |start_col: u16, end_col: u16| {
+        (start_col < end_col).then_some(FrameSpan {
+            start_col,
+            end_col,
+            ..span
+        })
+    };
+    [
+        part(span.start_col, span.end_col.min(covered.start)),
+        part(span.start_col.max(covered.end), span.end_col),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// A text point at a view's width: the held row it stands on, and its
