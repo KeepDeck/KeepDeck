@@ -1668,6 +1668,40 @@ mod tests {
         );
     }
 
+    /// A panic poisoned the pool's lock: the exit stops its children all
+    /// the same — a panic in `child` comes before its insert, so what the
+    /// pool holds is whole.
+    #[test]
+    fn the_exit_stops_every_child_even_after_a_panic_poisoned_the_pool() {
+        let counters = Arc::new(Counters::default());
+        let shared = Arc::clone(&counters);
+        let pool = RpcChildPool::new(Arc::new(move |declared: &RpcServerSpec| {
+            if declared.id == "broken" {
+                panic!("a configuration that panics");
+            }
+            fake_config(
+                FakeMode::Normal,
+                &shared,
+                Duration::from_secs(10),
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            )
+        }));
+        pool.request("a", &spec(&[]), "read", None).unwrap();
+        let mut broken = spec(&[]);
+        broken.id = "broken".into();
+        let asked = {
+            let pool = pool.clone();
+            thread::spawn(move || pool.request("a", &broken, "read", None)).join()
+        };
+        assert!(asked.is_err(), "the configuration panicked");
+        assert!(pool.children.lock().is_err(), "and poisoned the pool");
+
+        pool.shutdown();
+
+        assert_eq!(counters.stops.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn the_pool_refuses_a_child_past_the_host_wide_limit() {
         let (pool, counters) = fake_pool(FakeMode::Normal);
