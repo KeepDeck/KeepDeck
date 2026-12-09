@@ -14,8 +14,9 @@
 //!   at attach that the page shows it through, at scale 2, with a cell of
 //!   16 × 32 and overlay scrollers: `{"display": "attached", "text"}`,
 //!   `{"display": "connect"}`, `{"display": "place", "epoch", "shown":
-//!   [{"view", "rect"}]}`, `{"display": "show", "view", "text"}` (the
-//!   Frame's rows as text), `{"display": "release", "view"}`.
+//!   [{"view", "rect"}], "blur"}` (`blur` only when the layout blurs),
+//!   `{"display": "show", "view", "text"}` (the Frame's rows as text),
+//!   `{"display": "release", "view"}`.
 //!
 //! Each request enters [`tauri::Webview::on_message`], the same entry a
 //! window's IPC takes, so the app's generated command wrappers run as they
@@ -112,7 +113,11 @@ fn displayed(told: Told) {
                 .iter()
                 .map(|placed| json!({ "view": placed.view.0, "rect": rect(placed.rect) }))
                 .collect();
-            json!({ "display": "place", "epoch": layout.epoch.0, "shown": shown })
+            let mut place = json!({ "display": "place", "epoch": layout.epoch.0, "shown": shown });
+            if let Some(blur) = layout.blurred() {
+                place["blur"] = json!(blur);
+            }
+            place
         }
         Told::Show(view, frame) => {
             json!({ "display": "show", "view": view.0, "text": text(&frame) })

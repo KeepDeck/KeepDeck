@@ -27,8 +27,8 @@
   justify-content: center;
   overflow: auto;
   background-color: var(--kd-scrim);
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(var(--kd-scrim-blur));
+  backdrop-filter: blur(var(--kd-scrim-blur));
   /* The backdrop is tabindex=-1 and takes the keyboard itself when the dialog
      autofocuses nothing, so without this a focus ring can be drawn around the
      whole viewport. Same kill as .peek__body, which is where that focus

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { heard, NO_FACTS, type SurfaceFacts } from "./surfaceFacts";
-import { layoutOf, markerTransform, type MeasuredHole } from "./surfaceLayout";
+import { layoutOf, markerTransform, type Covers, type MeasuredHole } from "./surfaceLayout";
 
 /** The facts the window's display tells as it attaches, sizing every hole:
  * its scale, then the cell it measures at it. */
@@ -14,9 +14,15 @@ const hole = (view: number, over: Partial<MeasuredHole> = {}): MeasuredHole => (
   ...over,
 });
 
+/** Nothing over the holes: no scrim. */
+const BARE: Covers = { blur: 0 };
+
+/** The layout of `holes` with nothing over them. */
+const bare = (holes: readonly MeasuredHole[], facts: SurfaceFacts) => layoutOf(holes, facts, BARE);
+
 describe("layoutOf — the layout the page's holes make", () => {
   it("shows each visible hole at its box, its terminal sized in cells", () => {
-    const layout = layoutOf([hole(1), hole(2, { rect: { x: 820, y: 40, width: 400.5, height: 240 } })], SIZED);
+    const layout = bare([hole(1), hole(2, { rect: { x: 820, y: 40, width: 400.5, height: 240 } })], SIZED);
     expect(layout.shown).toEqual([
       { view: 1, rect: { x: 12, y: 40, width: 800, height: 480 }, clip: null },
       { view: 2, rect: { x: 820, y: 40, width: 400.5, height: 240 }, clip: null },
@@ -29,12 +35,12 @@ describe("layoutOf — the layout the page's holes make", () => {
 
   it("sizes each terminal to the cells left beside its scrollbar's track", () => {
     const legacy = heard(SIZED, { kind: "scrollerStyle", style: "legacy", track: 15 });
-    expect(layoutOf([hole(1)], legacy).terminals).toEqual([{ view: 1, session: 10, cols: 98, rows: 30 }]);
-    expect(layoutOf([hole(1)], legacy).shown).toEqual(layoutOf([hole(1)], SIZED).shown);
+    expect(bare([hole(1)], legacy).terminals).toEqual([{ view: 1, session: 10, cols: 98, rows: 30 }]);
+    expect(bare([hole(1)], legacy).shown).toEqual(bare([hole(1)], SIZED).shown);
   });
 
   it("does not show a hole that is not visible: a hidden workspace keeps its holes' boxes", () => {
-    const layout = layoutOf([hole(1, { visibility: "hidden" }), hole(2, { visibility: "collapse" }), hole(3)], SIZED);
+    const layout = bare([hole(1, { visibility: "hidden" }), hole(2, { visibility: "collapse" }), hole(3)], SIZED);
     expect(layout.shown.map((placed) => placed.view)).toEqual([3]);
     expect(layout.terminals.map((terminal) => terminal.view)).toEqual([3]);
   });
@@ -42,13 +48,13 @@ describe("layoutOf — the layout the page's holes make", () => {
   it("does not show a hole with no box, or one too small for a cell", () => {
     const empty = hole(1, { rect: { x: 0, y: 0, width: 0, height: 0 } });
     const sliver = hole(2, { rect: { x: 12, y: 40, width: 800, height: 15 } });
-    expect(layoutOf([empty, sliver, hole(3)], SIZED).shown.map((placed) => placed.view)).toEqual([3]);
+    expect(bare([empty, sliver, hole(3)], SIZED).shown.map((placed) => placed.view)).toEqual([3]);
   });
 
   it("shows nothing until the display's cell is known with the scale it was measured at", () => {
-    expect(layoutOf([hole(1)], NO_FACTS).shown).toEqual([]);
-    expect(layoutOf([hole(1)], heard(NO_FACTS, { kind: "scale", scale: 2 })).shown).toEqual([]);
-    expect(layoutOf([hole(1)], heard(NO_FACTS, { kind: "cellMetrics", cell: { width: 16, height: 32 } })).shown).toEqual([]);
+    expect(bare([hole(1)], NO_FACTS).shown).toEqual([]);
+    expect(bare([hole(1)], heard(NO_FACTS, { kind: "scale", scale: 2 })).shown).toEqual([]);
+    expect(bare([hole(1)], heard(NO_FACTS, { kind: "cellMetrics", cell: { width: 16, height: 32 } })).shown).toEqual([]);
   });
 
   it("counts a hole in the cell of the scale it was measured at, never in a newer scale", () => {
@@ -56,23 +62,33 @@ describe("layoutOf — the layout the page's holes make", () => {
     // cell it measures at it. A frame between the two sizes every hole as it
     // was — not in a 2x cell at 1x, half of it.
     const rescaled = heard(SIZED, { kind: "scale", scale: 1 });
-    expect(layoutOf([hole(1)], rescaled).terminals).toEqual([{ view: 1, session: 10, cols: 100, rows: 30 }]);
-    expect(layoutOf([hole(1)], rescaled).key).toBe(layoutOf([hole(1)], SIZED).key);
+    expect(bare([hole(1)], rescaled).terminals).toEqual([{ view: 1, session: 10, cols: 100, rows: 30 }]);
+    expect(bare([hole(1)], rescaled).key).toBe(bare([hole(1)], SIZED).key);
     // Its own cell come, the hole is counted in it.
     const measured = heard(rescaled, { kind: "cellMetrics", cell: { width: 9, height: 17 } });
-    expect(layoutOf([hole(1)], measured).terminals).toEqual([{ view: 1, session: 10, cols: 88, rows: 28 }]);
+    expect(bare([hole(1)], measured).terminals).toEqual([{ view: 1, session: 10, cols: 88, rows: 28 }]);
   });
 
   it("has one key for one layout, and another for any change of a box, a size or a terminal", () => {
-    const key = layoutOf([hole(1)], SIZED).key;
-    expect(layoutOf([hole(1)], SIZED).key).toBe(key);
+    const key = bare([hole(1)], SIZED).key;
+    expect(bare([hole(1)], SIZED).key).toBe(key);
     // Hidden holes are no part of it.
-    expect(layoutOf([hole(1), hole(2, { visibility: "hidden" })], SIZED).key).toBe(key);
-    expect(layoutOf([hole(1, { rect: { x: 13, y: 40, width: 800, height: 480 } })], SIZED).key).not.toBe(key);
-    expect(layoutOf([hole(1, { session: 11 })], SIZED).key).not.toBe(key);
-    expect(layoutOf([hole(1)], heard(heard(SIZED, { kind: "scale", scale: 1 }), { kind: "cellMetrics", cell: { width: 16, height: 32 } })).key).not.toBe(key);
-    expect(layoutOf([], SIZED).key).not.toBe(key);
+    expect(bare([hole(1), hole(2, { visibility: "hidden" })], SIZED).key).toBe(key);
+    expect(bare([hole(1, { rect: { x: 13, y: 40, width: 800, height: 480 } })], SIZED).key).not.toBe(key);
+    expect(bare([hole(1, { session: 11 })], SIZED).key).not.toBe(key);
+    expect(bare([hole(1)], heard(heard(SIZED, { kind: "scale", scale: 1 }), { kind: "cellMetrics", cell: { width: 16, height: 32 } })).key).not.toBe(key);
+    expect(bare([], SIZED).key).not.toBe(key);
   });
+
+  it("carries the blur over every terminal, and a change of blur alone is a new layout", () => {
+    const sharp = bare([hole(1)], SIZED);
+    const blurred = layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 });
+    expect([sharp.blur, blurred.blur]).toEqual([0, 2]);
+    expect(blurred.shown).toEqual(sharp.shown);
+    expect(blurred.key).not.toBe(sharp.key);
+    expect(layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 }).key).toBe(blurred.key);
+  });
+
 });
 
 describe("markerTransform — where the epoch marker stands", () => {

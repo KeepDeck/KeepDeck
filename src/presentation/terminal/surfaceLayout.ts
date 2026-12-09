@@ -18,31 +18,39 @@ export interface MeasuredHole {
   visibility: string;
 }
 
+/** What covers the page's holes in the same frame: the blur, in CSS px,
+ * the scrims shown put over every terminal. */
+export interface Covers {
+  blur: number;
+}
+
 /** One frame's layout of the page's terminal views: each view shown at its
- * hole, the terminal each shows and its size in cells — and `key`, the two
- * as one value, the same for the same layout. */
+ * hole, the terminal each shows and its size in cells, the blur over them
+ * all — and `key`, the three as one value, the same for the same layout. */
 export interface SurfaceLayout {
   shown: Placed[];
   terminals: ViewTerminal[];
+  blur: number;
   key: string;
 }
 
 /**
- * The layout the page's holes make, as `facts` size them. A hole is shown
- * only while it is visible — a hidden workspace keeps its holes' boxes — and
- * only once the display's cell is known and its box holds at least one
- * cell beside its scrollbar's track: a hole with no box (a pane not
- * displayed) holds none. A hole is
+ * The layout the page's holes make, as `facts` size them and `covers`
+ * covers them. A hole is shown only while it is visible — a hidden
+ * workspace keeps its holes' boxes — and only once the display's cell is
+ * known and its box holds at least one cell beside its scrollbar's track:
+ * a hole with no box (a pane not displayed) holds none. A hole is
  * counted in the cell and the scale it was measured at, never in the
  * scale told since: between a new scale and its cell, every size stays
  * what it was. A view not shown is hidden, so its layer and drawables go;
  * listed again, it is drawn anew. The whole hole shows: nothing covers part
- * of one yet.
+ * of one yet. A change of blur alone is a new layout too.
  */
-export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts): SurfaceLayout {
+export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, covers: Covers): SurfaceLayout {
   const shown: Placed[] = [];
   const terminals: ViewTerminal[] = [];
   const { cell } = facts;
+  const { blur } = covers;
   for (const hole of holes) {
     if (hole.visibility !== "visible" || cell === null) continue;
     const size = cellsOf(hole.rect, cell.metrics, cell.scale, facts.track);
@@ -50,7 +58,7 @@ export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts): S
     shown.push({ view: hole.view, rect: hole.rect, clip: null });
     terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows });
   }
-  return { shown, terminals, key: JSON.stringify([shown, terminals]) };
+  return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]) };
 }
 
 /** Where the epoch marker stands for `epoch`: moved right one marker width

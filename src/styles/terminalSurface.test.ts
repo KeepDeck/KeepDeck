@@ -175,6 +175,30 @@ describe("the page over the terminals", () => {
   });
 });
 
+describe("the scrims over the terminals", () => {
+  // The surface blurs the terminals by the radius each scrim shown computes
+  // its backdrop filter at (presentation/terminal/covers.ts): one token both
+  // scrims blur the page by, so the terminals blur as the page does.
+  it("blur the page by one token", () => {
+    expect(token("--kd-scrim-blur")).toBe("2px");
+    for (const [file, selector] of [
+      ["overlay.css", ".modal-overlay"],
+      ["peek.css", ".peek"],
+    ] as const) {
+      const rule = ruleBody(readStyles(file), selector);
+      expect(rule["backdrop-filter"], selector).toBe("blur(var(--kd-scrim-blur))");
+      expect(rule["-webkit-backdrop-filter"], selector).toBe("blur(var(--kd-scrim-blur))");
+    }
+  });
+
+  it("each compute the token's blur, as the surface reads it", () => {
+    document.body.innerHTML = `<div class="modal-overlay"></div><div class="peek"></div>`;
+    for (const selector of [".modal-overlay", ".peek"]) {
+      for (const filter of ["-webkit-backdrop-filter", "backdrop-filter"]) expect(styleOf(selector).getPropertyValue(filter), `${selector} ${filter}`).toBe("blur(2px)");
+    }
+  });
+});
+
 describe("the pane's rim over the terminals", () => {
   it("glows toward the tile, its own base, not toward what shows under it", () => {
     // A trough mixed toward transparent shows what is under the rim: the

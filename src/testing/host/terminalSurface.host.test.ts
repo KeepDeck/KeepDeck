@@ -8,9 +8,10 @@ import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { openSession } from "../../ipc/session";
 import { TERMINAL_TEXT, terminalTheme } from "../../presentation/terminal/terminalTheme";
+import { appCss } from "../../styles/testSupport";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost, type Host } from "./host";
-import { displayed, paneShell } from "./terminals";
+import { displayed, paneShell, type Displayed } from "./terminals";
 
 /** Holes whose links go nowhere: no case here clicks one. */
 const NO_LINKS: HoleLinks = { open() {}, hint() {} };
@@ -48,6 +49,11 @@ function titlesFrom(host: Host, session: SessionId, mark = 0): string[] {
     if (fact.title !== titles[titles.length - 1]) titles.push(fact.title);
   }
   return titles;
+}
+
+/** The place the display was told for `epoch`, from `mark` on, if it was. */
+function placed(host: Host, mark: number, epoch: number): Displayed | undefined {
+  return displayed(host, mark).find((call) => call.display === "place" && call.epoch === epoch);
 }
 
 /** After the frame the page has asked for by now. */
@@ -110,16 +116,19 @@ function watchers() {
 describe("the page's terminal surface, on the app itself", () => {
   const host = useHost();
   let deck: Deck | null = null;
+  let sheet: HTMLStyleElement | null = null;
 
   afterEach(() => {
     deck?.dispose();
     deck = null;
+    sheet?.remove();
+    sheet = null;
     vi.unstubAllGlobals();
   });
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  it("places every hole of the runtime's claim in its frame once per change, and hears what the terminals tell it", async () => {
+  it("places every hole of the runtime's claim in its frame once per change, blurred as the page is, and hears what the terminals tell it", async () => {
     // The display's cell is held on its way: until the page knows it, no
     // hole is sized, and so none is shown.
     const cell = host().hold({ heard: '"kind":"cellMetrics"' });
@@ -220,7 +229,7 @@ while :; do sleep 0.05; done`),
 
     // Each thing that may move a hole, alone, asks for the frame that sends
     // its new layout — one layout, in the next frame.
-    const oneLayout = async (label: string, change: () => void): Promise<ViewTerminal[]> => {
+    const oneLaid = async (label: string, change: () => void): Promise<Laid> => {
       // Whatever was asked before is sent first.
       await nextFrame();
       await nextFrame();
@@ -231,8 +240,12 @@ while :; do sleep 0.05; done`),
       await nextFrame();
       await nextFrame();
       expect(laid(host(), mark), label).toHaveLength(1);
-      return laid(host(), mark)[0].terminals;
+      const [sent] = laid(host(), mark);
+      // The display is told it as the page sent it.
+      await until(`${label}, placed`, () => placed(host(), mark, sent.layout.epoch) !== undefined);
+      return sent;
     };
+    const oneLayout = async (label: string, change: () => void): Promise<ViewTerminal[]> => (await oneLaid(label, change)).terminals;
     const one = (cols: number, rows: number) => [{ view: 1, session: session.id, cols, rows }];
     // Its box resized, as the hole's own watcher says.
     expect(
@@ -269,6 +282,24 @@ while :; do sleep 0.05; done`),
       }),
     ).toEqual(one(88, 20));
 
+    // The app's own stylesheet, for the scrims to blur as they ship.
+    sheet = document.head.appendChild(document.createElement("style"));
+    sheet.textContent = appCss;
+
+    // A dialog's backdrop over the page: the terminals blur by the radius it
+    // blurs the page by, in the layout and on the display, the holes as they
+    // were — and are sharp again once it goes.
+    const scrim = document.createElement("div");
+    scrim.className = "modal-overlay";
+    let mark = host().tape.length;
+    const blurred = await oneLaid("blurred under a dialog's backdrop", () => document.body.append(scrim));
+    expect(blurred).toEqual({ layout: { epoch: blurred.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2 }, terminals: one(88, 20) });
+    expect(placed(host(), mark, blurred.layout.epoch)).toEqual({ display: "place", epoch: blurred.layout.epoch, shown: [{ view: 1, rect }], blur: 2 });
+    mark = host().tape.length;
+    const sharp = await oneLaid("sharp once the backdrop goes", () => scrim.remove());
+    expect(sharp.layout.blur).toBe(0);
+    expect(placed(host(), mark, sharp.layout.epoch)).toEqual({ display: "place", epoch: sharp.layout.epoch, shown: [{ view: 1, rect }] });
+
     // Let go and released: the page hears its last word.
     letGo();
     expect(await session.release()).toBe("freed");
@@ -277,7 +308,7 @@ while :; do sleep 0.05; done`),
     // One epoch per layout sent, and a layout sent only when it changed.
     const sent = laid(host(), start);
     expect(sent.map(({ layout }) => layout.epoch)).toEqual(sent.map((_, i) => i + 1));
-    const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals]));
+    const keys = sent.map(({ layout, terminals }) => JSON.stringify([layout.shown, terminals, layout.blur]));
     keys.slice(1).forEach((key, i) => expect(key).not.toBe(keys[i]));
     expect(sent[sent.length - 1]).toEqual({ layout: { epoch: sent.length, shown: [], ghost: null, blur: 0 }, terminals: [] });
   });

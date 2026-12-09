@@ -10,6 +10,7 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
+import { blurOf, SCRIM_FILTERS, SCRIMS } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
@@ -45,6 +46,17 @@ interface Claimed {
   marker: HTMLElement;
 }
 
+/** The filters each scrim shown now blurs the page under it by, as it
+ * computes them: a scrim with no box (in a hidden overlay) shows nothing. */
+function scrimFilters(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(SCRIMS))
+    .filter((scrim) => scrim.getClientRects().length > 0)
+    .flatMap((scrim) => {
+      const style = getComputedStyle(scrim);
+      return SCRIM_FILTERS.map((filter) => style.getPropertyValue(filter));
+    });
+}
+
 /** A hole as the surface holds it: its box, the terminal it shows, its
  * text input, if it has one, what it does with links, and whether its view
  * selects anything and has a link under the pointer, as the view last
@@ -64,11 +76,13 @@ interface Hole {
  * the display placing each view under its hole. Whatever may have moved a
  * hole (a hole registered or let go, a hole resized, the window resized,
  * the screen's resolution, anything on the page that changed, a fact that
- * resizes holes) asks for one frame. That frame measures every hole, and
- * when the layout differs from the last one sent — the first always does,
- * so the display's start check has a layout to wait on — it is a new epoch:
- * the marker moved to it, and the layout sent unawaited, in the same frame,
- * so the display places it in the commit that shows the marker there.
+ * resizes holes) asks for one frame. That frame measures every hole and
+ * the scrims shown — a dialog's backdrop, a peek — and when the layout —
+ * the holes, and the blur the scrims put over them — differs from the last
+ * one sent — the first always does, so the display's start check has a
+ * layout to wait on — it is a new epoch: the marker moved to it, and the
+ * layout sent unawaited, in the same frame, so the display places it,
+ * blurred as the page is, in the commit that shows the marker there.
  *
  * Each hole's text input is the terminal's: its keys as the classifier
  * sorts them, a composition while it lasts and the text it ends in, text an
@@ -108,12 +122,12 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
       return { view, session, rect, visibility: getComputedStyle(element).visibility };
     });
-    const layout = layoutOf(measured, terminals.facts());
+    const layout = layoutOf(measured, terminals.facts(), { blur: blurOf(scrimFilters()) });
     if (layout.key === sent) return;
     sent = layout.key;
     epoch += 1;
     claimed.marker.style.transform = markerTransform(epoch, claimed.format);
-    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: 0 }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
+    layoutTerminals({ epoch, shown: layout.shown, ghost: null, blur: layout.blur }, layout.terminals).catch((thrown: unknown) => log.warn("web:terminal", `layout: ${errorMessage(thrown)}`));
   }
 
   function showThrough(facts: SurfaceFacts): void {
