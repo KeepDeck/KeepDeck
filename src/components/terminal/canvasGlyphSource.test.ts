@@ -12,7 +12,7 @@
  * non-Safari user agent (happy-dom's, like Tauri's), and fails if the patch
  * is ever lost — an addon upgrade, a dropped patchedDependencies entry.
  *
- * The second half is what makes clearing the atlas (glyphAtlas.ts) give
+ * The second half is what makes clearing an atlas page give
  * memory back: upstream's page clear wipes the pixels but keeps the page's
  * list of every glyph ever placed on it, so each clear would leave a page's
  * worth of glyph records behind for good. That list is internal and nothing

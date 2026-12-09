@@ -7,7 +7,7 @@ import { log } from "../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /**
- * The owner of every live PTY session, keyed by pane id. A `TerminalPane` is
+ * The owner of every live PTY session, keyed by pane id. A pane's view is
  * only a view: it attaches to its pane's session on mount and detaches on
  * unmount — the process itself lives here and dies only through an explicit
  * [`closePane`] from a deck action (close agent / close workspace).
@@ -38,7 +38,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * settles any visual artifact.
  */
 
-/** What a pane runs — mirrors the `TerminalPane` props / Rust `SpawnSpec`. */
+/** What a pane runs — mirrors the Rust `SpawnSpec`. */
 export interface PaneSpawnSpec {
   /** Program to run; omitted/null spawns the user's shell. */
   command?: string | null;

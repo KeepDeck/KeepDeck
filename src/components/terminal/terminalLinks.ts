@@ -1,9 +1,7 @@
-import type { Terminal } from "@xterm/xterm";
 import {
   HINT_MS,
   linkHint,
   openLink,
-  registerTerminalLinks as registerKitLinks,
   useTransient,
   type PaneHint,
   type TerminalLinkTarget as KitLinkTarget,
@@ -16,9 +14,9 @@ import type {
 } from "../../app/fileOpenManager";
 
 /** Where link activation lands: cwd for relative paths, hints for feedback.
- * The kit's provider takes URL opening on the target; the app binds that
- * capability before this wrapper sees it. */
-export interface TerminalLinkTarget {
+ * The kit opens a URL through the target; the app binds that capability
+ * before the hole's links see it. */
+interface TerminalLinkTarget {
   /** Working dir resolving relative path links; null resolves against the
    * app's cwd (the backend's default). */
   cwd: string | null;
@@ -39,25 +37,6 @@ function withFileOpen(
     ...target,
     openPath: async (path) => linkOpenNotice(await fileOpen.open({ path })),
   };
-}
-
-/**
- * Cmd+click a URL or file path in the output to open it ([F14]/[F10]) —
- * shared by every host xterm surface (agent panes, the Run log). The
- * behaviour lives in @keepdeck/terminal-kit; this thin adapter is the host
- * call site that binds URLs to the browser and file paths to the
- * app runtime's file-open chain (plugin handlers first, the OS default app as the
- * floor). When a handler declined and the system opener took the file, the
- * click gets a hint saying so — routing never silently contradicts an
- * enabled in-app opener.
- */
-export function registerTerminalLinks(
-  term: Terminal,
-  host: HTMLElement,
-  target: TerminalLinkTarget,
-  fileOpen: FileOpenManager,
-): { dispose(): void } {
-  return registerKitLinks(term, host, withFileOpen(target, fileOpen));
 }
 
 /**

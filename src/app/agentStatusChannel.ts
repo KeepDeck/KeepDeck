@@ -59,7 +59,7 @@ export interface PaneKeyPort {
  *   edge, in both directions (ingest gate + death sweep), so no render
  *   surface has to re-derive liveness its own way. The registry flips to
  *   `exited` before any terminal sink hears about it, so the sweep also
- *   catches an exit whose TerminalPane happens to be unmounted. The same
+ *   catches an exit whose pane's view happens to be unmounted. The same
  *   sweep tells the tracker a process is up, which a pane whose agent has
  *   said nothing yet reads as `started`.
  */

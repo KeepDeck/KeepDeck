@@ -19,7 +19,7 @@ const PLUGINS_DIR = join(REPO_ROOT, "plugins");
  *
  * Vendor CSS is deliberately out of scope and cannot be brought in: xterm
  * ships `.xterm { cursor: text; user-select: none }` and manages the
- * terminal's selection itself (see src/domain/terminal/clipboard.ts). So the
+ * terminal's selection itself. So the
  * rule this file enforces is "nothing WE write states these properties outside
  * base.css" — not "nothing in the bundle does".
  */

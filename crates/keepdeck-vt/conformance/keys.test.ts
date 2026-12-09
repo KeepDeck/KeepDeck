@@ -4,9 +4,9 @@
 // both ways for the arrows, Home and End), the event WebKit gives the page
 // (`webkit.ts`), and three columns:
 // - `xterm`: what xterm sends (`xterm/keyPath.ts`);
-// - `today`: what KeepDeck sends today: its key handler,
-//   `src/domain/terminal/keymap.ts`, on the keydown, and xterm's bytes
-//   where it lets the event through (Cmd+C is modelled with no selection);
+// - `today`: what KeepDeck sends today: its xterm pane's key handler on the
+//   keydown (Shift+Enter alone as CSI 13;2u), and xterm's bytes where it
+//   lets the event through (Cmd+C is modelled with no selection);
 // - `press`: the key press the page's classifier must hand keepdeck-vt.
 //   With Ctrl or Cmd held the page sends it from the keydown, so it types
 //   nothing.
@@ -16,7 +16,6 @@
 
 import { describe, expect, it } from "vitest";
 
-import { keyAction } from "../../../src/domain/terminal/keymap";
 import { XTERM, check, fixture, hex, table } from "./fixture";
 import { CHARACTER_KEYS, LAYOUTS } from "./layouts";
 import { NAMED_KEYS, pageKey } from "./webkit";
@@ -32,11 +31,12 @@ function bytes(text: string | null): string | null {
   return text === null || text === "" ? null : hex(text);
 }
 
-/** KeepDeck's handler on the keydown: its own bytes where it takes the key,
- * else xterm's. */
+/** KeepDeck's xterm pane's handler on the keydown: Shift+Enter, nothing
+ * else held, it took and sent as CSI 13;2u — the bytes the terminal core
+ * sends for it now; every other key it left to xterm. */
 function today(page: PageKey, xterm: string | null): string | null {
-  const action = keyAction(page.keydown);
-  return action.block ? action.send : xterm;
+  const { key, shiftKey, altKey, ctrlKey, metaKey } = page.keydown;
+  return key === "Enter" && shiftKey && !altKey && !ctrlKey && !metaKey ? "\x1b[13;2u" : xterm;
 }
 
 /** The `KeyPress` keepdeck-vt reads: the key's class from its `keyCode`,

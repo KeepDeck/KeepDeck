@@ -20,7 +20,7 @@ export function writeText(text: string): Promise<void> {
 
 /**
  * Read the OS clipboard's text. Rejects when the clipboard holds no text —
- * callers decide what an empty read means (see `createPasteHandler`).
+ * callers decide what an empty read means.
  */
 export function readText(): Promise<string> {
   return pluginReadText();
