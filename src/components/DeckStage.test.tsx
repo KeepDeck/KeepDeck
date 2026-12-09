@@ -301,6 +301,12 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(terminalProps("pane-2").keyboardFocusEnabled).toBe(false);
   });
 
+  it("gives each terminal pane its working directory, which its path links open relative to", () => {
+    render();
+
+    expect(terminalProps("pane-1").cwd).toBe("/repo");
+  });
+
   it("keeps an exit while minimized, resumes it when revealed, then remounts by epoch", async () => {
     render({ viewByWs: { "ws-1": { minimized: ["pane-1"] } } });
     const hidden = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");

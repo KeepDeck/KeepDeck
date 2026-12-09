@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ILink, ILinkProvider } from "@xterm/xterm";
-import { registerTerminalLinks, type LinkHost, type LinkTerminal } from "./terminalLinks";
+import { linkHint, openLink, registerTerminalLinks, type LinkHost, type LinkTerminal } from "./terminalLinks";
 import type { PaneHint } from "./PaneHint";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -368,5 +368,33 @@ describe("registerTerminalLinks — arming-independent ⌘-click", () => {
     expect(count("mousedown")).toBe(1);
     links.dispose();
     expect(count("mousedown")).toBe(0);
+  });
+});
+
+describe("openLink — a link found elsewhere, opened as the linker opens one", () => {
+  let showHint: ReturnType<typeof vi.fn<(hint: PaneHint) => void>>;
+  const target = (cwd: string | null) => ({ cwd, showHint, ...opener });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    showHint = vi.fn();
+  });
+
+  it("opens a URL as it is and a relative path against the surface's cwd", () => {
+    openLink({ kind: "url", text: "https://a.b/c" }, { x: 1, y: 2 }, target("/wt"));
+    openLink({ kind: "path", text: "src/a.ts" }, { x: 1, y: 2 }, target("/wt"));
+    expect(opener.openUrl).toHaveBeenCalledWith("https://a.b/c");
+    expect(opener.openPath).toHaveBeenCalledWith("/wt/src/a.ts");
+  });
+
+  it("says at the point clicked why an open failed", async () => {
+    opener.openPath.mockRejectedValueOnce({ kind: "notFound", path: "/wt/gone.md" });
+    openLink({ kind: "path", text: "gone.md" }, { x: 5, y: 6 }, target("/wt"));
+    await flush();
+    expect(showHint).toHaveBeenCalledWith({ text: "File not found: /wt/gone.md", x: 5, y: 6 });
+  });
+
+  it("has a plain click on a link say how to open it", () => {
+    expect(linkHint({ x: 3, y: 4 })).toEqual({ text: "⌘-click to open", x: 3, y: 4 });
   });
 });

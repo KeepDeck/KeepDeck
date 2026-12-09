@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSink } from "../../app/usePaneTerminal";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
-import { TerminalSurfaceProvider } from "../../app/testing";
+import { createFileOpenManager, TerminalSurfaceProvider } from "../../app/testing";
 import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 
 // The pane's session as the registry tells it: the view the terminal
@@ -44,6 +44,9 @@ const surface = {
   },
 };
 const paneInputFocus = createPaneInputFocusController();
+// Its hole's link openers, which no case clicks.
+const fileOpen = createFileOpenManager(() => [], () => Promise.resolve(), () => {});
+const shell = { openUrl: async () => {}, listApplications: async () => [] };
 
 let root: Root;
 beforeEach(() => {
@@ -71,7 +74,7 @@ const props = (over: Partial<AgentTerminalProps> = {}): AgentTerminalProps => ({
 function mount(over: Partial<AgentTerminalProps> = {}): void {
   act(() =>
     root.render(
-      createElement(AppRuntimeProvider, { runtime: { paneInputFocus } }, createElement(TerminalSurfaceProvider, { surface }, createElement(AgentTerminal, props(over)))),
+      createElement(AppRuntimeProvider, { runtime: { paneInputFocus, fileOpen, shell } }, createElement(TerminalSurfaceProvider, { surface }, createElement(AgentTerminal, props(over)))),
     ),
   );
 }

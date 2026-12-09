@@ -12,6 +12,9 @@ export interface AgentTerminalProps {
   /** The session the pane's program runs in, or ran in while its terminal is
    * kept: none before the spawn's answer, or when it failed. */
   session: SessionId | null;
+  /** The pane's working directory, which a path link in its terminal opens
+   * relative to: none for the app's. */
+  cwd?: string | null;
   /** Whether this pane is currently on screen (active workspace, not hidden). */
   visible: boolean;
   /** The highlighted pane — its terminal takes the keyboard while on screen. */
@@ -46,6 +49,7 @@ export interface AgentTerminalProps {
 export function AgentTerminal({
   paneId,
   session,
+  cwd = null,
   visible,
   selected,
   keyboardFocusEnabled,
@@ -80,7 +84,7 @@ export function AgentTerminal({
 
   return (
     <>
-      {session !== null && <TerminalHole session={session} input={holdInput} />}
+      {session !== null && <TerminalHole session={session} input={holdInput} cwd={cwd} />}
       {launching && <TerminalLaunching startupSince={startupSince} startupSlow={startupSlow} onForkStalled={onForkStalled} />}
     </>
   );

@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { Input } from "../ipc/generated/terminal/Input";
+import type { Link } from "../ipc/generated/terminal/Link";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
 
 // The terminal core's doors: what the surface sends each terminal, in order,
 // and what else it asks of them.
-const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][] }));
+const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], link: null as Link | null }));
 vi.mock("../ipc/terminal", () => ({
   inputTerminal: (session: number, input: Input) => {
     core.sent.push({ session, input });
@@ -26,9 +28,13 @@ vi.mock("../ipc/terminal", () => ({
     core.asked.push(["wheel", ...args]);
     return Promise.resolve();
   },
+  terminalLink: (...args: unknown[]) => {
+    core.asked.push(["link", ...args]);
+    return Promise.resolve(core.link);
+  },
 }));
 
-import { startTerminalSurface } from "./terminalSurface";
+import { startTerminalSurface, type HoleLinks } from "./terminalSurface";
 import type { TerminalWindow } from "./terminalWindow";
 
 /** A page life's terminals as the surface reads them, their facts told by
@@ -89,7 +95,7 @@ describe("the terminal surface's holes, their text input", () => {
     document.body.innerHTML = "";
     told = windowTold();
     hole = holeElement();
-    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION);
+    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { open() {}, hint() {} });
   });
 
   afterEach(() => {
@@ -212,6 +218,8 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
   let letGo: () => void;
   let frames: Map<number, FrameRequestCallback>;
   let captured: number[];
+  let opened: [Link, CssPoint][];
+  let hinted: CssPoint[];
 
   /** Run the frames asked for so far. */
   const frame = () => {
@@ -245,7 +253,11 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
     captured = [];
     hole.element.setPointerCapture = (id: number) => void captured.push(id);
-    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION);
+    opened = [];
+    hinted = [];
+    const links: HoleLinks = { open: (link, at) => opened.push([link, at]), hint: (at) => hinted.push(at) };
+    core.link = null;
+    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, links);
   });
 
   afterEach(() => {
@@ -301,6 +313,35 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     told.tell({ kind: "hover", view: 2, cursor: "crosshair", link: false });
     told.tell({ kind: "hover", view: 1, cursor: "text", link: false });
     expect(hole.element.style.cursor).toBe("text");
+  });
+
+  it("opens the link its view finds under a Cmd-click, which the view hears nothing of", async () => {
+    core.link = { kind: "url", target: "https://a.b/c" };
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 140, clientY: 60, buttons: 1, metaKey: true }));
+    frame();
+    hole.element.dispatchEvent(pointer("pointerup", { clientX: 140, clientY: 60, button: 0, buttons: 0, metaKey: true }));
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    expect(opened).toEqual([[{ kind: "url", target: "https://a.b/c" }, { x: 30, y: 10 }]]);
+    expect(core.asked).toEqual([["link", SESSION, 1, { x: 30, y: 10 }]]);
+    expect(pointed()).toEqual([]);
+    // Nothing there: nothing opens.
+    core.link = null;
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 300, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    await vi.waitFor(() => expect(core.asked).toHaveLength(2));
+    await Promise.resolve();
+    expect(opened).toHaveLength(1);
+  });
+
+  it("tells a plain click where its view says a link is how to open it, the press its view's all the same", () => {
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1 }));
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 135, clientY: 62, button: 0, buttons: 1, detail: 1 }));
+    expect(hinted).toEqual([{ x: 35, y: 12 }]);
+    expect(pointed().map(({ action }) => action)).toEqual(["down", "down"]);
+    told.tell({ kind: "hover", view: 1, cursor: "text", link: false });
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 135, clientY: 62, button: 0, buttons: 1, detail: 1 }));
+    expect(hinted).toHaveLength(1);
   });
 
   it("claims the window's scroll gesture for the view at most once a frame, at the pointer's last point, and keeps the wheel from the page", () => {

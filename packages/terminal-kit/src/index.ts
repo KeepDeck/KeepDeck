@@ -46,6 +46,8 @@ export {
   type WrappedLineLike,
 } from "./wrappedLines";
 export {
+  linkHint,
+  openLink,
   registerTerminalLinks,
   type LinkHost,
   type LinkTerminal,

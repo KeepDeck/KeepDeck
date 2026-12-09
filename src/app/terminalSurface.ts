@@ -2,12 +2,13 @@ import { errorMessage } from "@keepdeck/plugin-api";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { Input } from "../ipc/generated/terminal/Input";
+import type { Link } from "../ipc/generated/terminal/Link";
 import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
 import type { Pointer } from "../ipc/generated/terminal/Pointer";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
-import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal } from "../ipc/terminal";
+import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
@@ -21,9 +22,17 @@ export interface TerminalSurface {
   /** Show `session`'s terminal through `element`, as a view of its own,
    * measured every frame something may have moved it, its input — the
    * hole's text input, where the keyboard and the IME are focused — and the
-   * pointer and the wheel over it handed to the terminal, until the answer
-   * is called. */
-  hole(element: HTMLElement, session: SessionId): () => void;
+   * pointer and the wheel over it handed to the terminal, its links to
+   * `links`, until the answer is called. */
+  hole(element: HTMLElement, session: SessionId, links: HoleLinks): () => void;
+}
+
+/** What a hole does with its terminal's links, each at the point clicked
+ * (CSS px from the hole's top-left): opens the one a Cmd-click found there,
+ * and tells a plain click on one how to open it. */
+export interface HoleLinks {
+  open(link: Link, at: CssPoint): void;
+  hint(at: CssPoint): void;
 }
 
 /** The root's attribute that says how the page sits over the display
@@ -37,13 +46,16 @@ interface Claimed {
 }
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
- * text input, if it has one, and whether its view selects anything, as the
- * view last said. */
+ * text input, if it has one, what it does with links, and whether its view
+ * selects anything and has a link under the pointer, as the view last
+ * said. */
 interface Hole {
   element: HTMLElement;
   session: SessionId;
   input: HTMLTextAreaElement | null;
+  links: HoleLinks;
   selects: boolean;
+  link: boolean;
 }
 
 /**
@@ -69,8 +81,10 @@ interface Hole {
  * The pointer over each hole is its view's too: a press, the moves of a
  * drag — inside the hole or out of it — and of a hover, at most one a
  * frame, and the release, in order; the hole shows the cursor its view says
- * it shows. The wheel over a hole claims the window's scroll gesture for
- * its view, at most once a frame, at the pointer's point.
+ * it shows. A Cmd-click opens the link its view finds under it; a plain
+ * click on a link is told how to open it. The wheel over a hole claims the
+ * window's scroll gesture for its view, at most once a frame, at the
+ * pointer's point.
  */
 export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
   const holes = new Map<ViewId, Hole>();
@@ -130,7 +144,9 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     }
     if (fact.kind === "hover") {
       const hole = holes.get(fact.view);
-      if (hole) hole.element.style.cursor = pointerCursor(fact.cursor);
+      if (!hole) return;
+      hole.element.style.cursor = pointerCursor(fact.cursor);
+      hole.link = fact.link;
     }
   }
 
@@ -166,10 +182,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   });
 
   return {
-    hole(element, session) {
+    hole(element, session, links) {
       const view = nextView++;
       const input = element.querySelector("textarea");
-      const hole: Hole = { element, session, input, selects: false };
+      const hole: Hole = { element, session, input, links, selects: false, link: false };
       holes.set(view, hole);
       resized.observe(element);
       const letInputGo = input ? takeInput(input, view, session, () => hole.selects) : () => {};
@@ -315,12 +331,13 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
  * until the answer is called. A press focuses the hole's input and holds the
  * pointer, so a drag out of the hole still moves, and leaves nothing to the
  * page: no page selection begins in a hole. It is read off the mouse's own
- * press, the one that counts the clicks in a row. Moves are sent at most
- * one a frame, the last of them, and a press or a release sends the move
- * before it first; the pointer leaving the hole moves it out, so the view
- * shows no hover there. Each wheel event is the page's no more, and claims
- * the window's scroll gesture for the view at most once a frame, at the
- * pointer's last point.
+ * press, the one that counts the clicks in a row, and goes as the hole's
+ * pointer says: to the view, or to ask it for a link to open. Moves are
+ * sent at most one a frame, the last of them, and a press or a release
+ * sends the move before it first; the pointer leaving the hole moves it
+ * out, so the view shows no hover there. Each wheel event is the page's no
+ * more, and claims the window's scroll gesture for the view at most once a
+ * frame, at the pointer's last point.
  */
 function takePointer(hole: Hole, view: ViewId): () => void {
   const { element, session } = hole;
@@ -365,13 +382,33 @@ function takePointer(hole: Hole, view: ViewId): () => void {
     if (last !== null) claimTerminalWheel(view, last).catch((thrown: unknown) => log.warn("web:terminal", `wheel: ${errorMessage(thrown)}`));
   }
 
+  function open(at: CssPoint): void {
+    terminalLink(session, view, at).then(
+      (link) => {
+        if (link !== null) hole.links.open(link, at);
+      },
+      (thrown: unknown) => log.warn("web:terminal", `link: ${errorMessage(thrown)}`),
+    );
+  }
+
   const { on, removeAll } = listeners(element);
   on("pointerdown", (event) => element.setPointerCapture(event.pointerId));
   on("mousedown", (event) => {
     event.preventDefault();
     hole.input?.focus({ preventScroll: true });
     move();
-    point(pointer.down(fields(event)));
+    const verdict = pointer.down(fields(event), hole.link);
+    switch (verdict.kind) {
+      case "pass":
+        return;
+      case "send":
+        point(verdict.pointer);
+        if (verdict.hint) hole.links.hint(verdict.pointer.at);
+        return;
+      case "link":
+        open(verdict.at);
+        return;
+    }
   });
   on("pointermove", moveLater);
   on("pointerleave", moveLater);

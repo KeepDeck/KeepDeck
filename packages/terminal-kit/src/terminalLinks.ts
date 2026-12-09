@@ -130,9 +130,44 @@ function linkAtCell(
   );
 }
 
-/** Open a detected link (or, without ⌘, show the affordance) and surface a
- *  failed open next to the click. Shared by the raw ⌘-click handler and the
- *  xterm provider's own activate, so both paths behave identically. */
+/** A surface-local point a hint is anchored at. */
+type HintPoint = Pick<PaneHint, "x" | "y">;
+
+/** The hint a plain (or wrong-modifier) click on a link gets at `at`: how
+ *  to open it — the ⌘ affordance is undiscoverable otherwise ([U8]). */
+export function linkHint(at: HintPoint): PaneHint {
+  return { text: "⌘-click to open", ...at };
+}
+
+/** Open a link — a URL in the browser, a path, relative to the surface's
+ *  cwd, by `target`'s opener — and say at `at`, the surface-local point
+ *  clicked, what came of it: a notice the opener gives, or why it failed.
+ *  Every terminal surface opens its links through here. */
+export function openLink(
+  link: Pick<DetectedLink, "kind" | "text">,
+  at: HintPoint,
+  target: TerminalLinkTarget,
+): void {
+  const dest =
+    link.kind === "url"
+      ? link.text
+      : resolvePathTarget(link.text, target.cwd ?? "");
+  const open =
+    link.kind === "url" ? target.openUrl(dest) : target.openPath(dest);
+  // Surface the failure — a deleted file, a bad URL — next to the link that
+  // was clicked instead of swallowing it ([F16]); a successful open may still
+  // carry a notice worth saying at the click (an opener routing fallback).
+  open.then(
+    (result) => {
+      if (result && result.notice) target.showHint({ text: result.notice, ...at });
+    },
+    (err: unknown) => target.showHint({ text: openErrorHint(err, dest), ...at }),
+  );
+}
+
+/** Open a detected link (or, without ⌘, show the affordance). Shared by the
+ *  raw ⌘-click handler and the xterm provider's own activate, so both paths
+ *  behave identically. */
 function openOrHint(
   d: DetectedLink,
   event: MouseEvent,
@@ -143,24 +178,11 @@ function openOrHint(
   // rejection lands later.
   const rect = host.getBoundingClientRect();
   const at = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-  // The ⌘ affordance is undiscoverable — answer a plain (or wrong-modifier)
-  // click on a link with how to open it ([U8]).
   if (!event.metaKey) {
-    target.showHint({ text: "⌘-click to open", ...at });
+    target.showHint(linkHint(at));
     return;
   }
-  const dest =
-    d.kind === "url" ? d.text : resolvePathTarget(d.text, target.cwd ?? "");
-  const open = d.kind === "url" ? target.openUrl(dest) : target.openPath(dest);
-  // Surface the failure — a deleted file, a bad URL — next to the link that
-  // was clicked instead of swallowing it ([F16]); a successful open may still
-  // carry a notice worth saying at the click (an opener routing fallback).
-  open.then(
-    (result) => {
-      if (result && result.notice) target.showHint({ text: result.notice, ...at });
-    },
-    (err: unknown) => target.showHint({ text: openErrorHint(err, dest), ...at }),
-  );
+  openLink(d, at, target);
 }
 
 /**

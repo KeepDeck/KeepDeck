@@ -1,8 +1,15 @@
 import type { Terminal } from "@xterm/xterm";
 import {
+  HINT_MS,
+  linkHint,
+  openLink,
   registerTerminalLinks as registerKitLinks,
+  useTransient,
   type PaneHint,
+  type TerminalLinkTarget as KitLinkTarget,
 } from "@keepdeck/terminal-kit";
+import { useRuntimePart } from "../../app/runtimeContext";
+import type { HoleLinks } from "../../app/terminalSurface";
 import type {
   FileOpenManager,
   FileOpenOutcome,
@@ -21,6 +28,19 @@ export interface TerminalLinkTarget {
   openUrl(url: string): Promise<void>;
 }
 
+/** `target` with file paths opened by the app runtime's file-open chain
+ * (plugin handlers first, the OS default app as the floor), its notice
+ * said at the click. */
+function withFileOpen(
+  target: TerminalLinkTarget,
+  fileOpen: FileOpenManager,
+): KitLinkTarget {
+  return {
+    ...target,
+    openPath: async (path) => linkOpenNotice(await fileOpen.open({ path })),
+  };
+}
+
 /**
  * Cmd+click a URL or file path in the output to open it ([F14]/[F10]) —
  * shared by every host xterm surface (agent panes, the Run log). The
@@ -37,10 +57,32 @@ export function registerTerminalLinks(
   target: TerminalLinkTarget,
   fileOpen: FileOpenManager,
 ): { dispose(): void } {
-  return registerKitLinks(term, host, {
-    ...target,
-    openPath: async (path) => linkOpenNotice(await fileOpen.open({ path })),
-  });
+  return registerKitLinks(term, host, withFileOpen(target, fileOpen));
+}
+
+/**
+ * The links of a terminal's hole, opened as an xterm surface opens its own:
+ * the link a Cmd-click found — a URL in the browser, a path, relative to
+ * `cwd`, through the app runtime's file-open chain — and a plain click on
+ * one told how to open it. What comes of either is said in `hint`, the
+ * hint the hole shows, for its while.
+ */
+export function useHoleLinks(cwd: string | null): {
+  links: HoleLinks;
+  hint: PaneHint | null;
+} {
+  const fileOpen = useRuntimePart("fileOpen");
+  const { openUrl } = useRuntimePart("shell");
+  const [hint, showHint] = useTransient<PaneHint>(HINT_MS);
+  const target = withFileOpen({ cwd, showHint, openUrl }, fileOpen);
+  return {
+    hint,
+    links: {
+      open: (link, at) =>
+        openLink({ kind: link.kind, text: link.target }, at, target),
+      hint: (at) => showHint(linkHint(at)),
+    },
+  };
 }
 
 /** What the click should say for a chain outcome: an in-app handler declined

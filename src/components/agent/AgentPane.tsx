@@ -45,6 +45,9 @@ export interface AgentPaneProps {
   failureLabels?: Readonly<Record<string, string>>;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
+  /** The pane's working directory, which a path link in its terminal opens
+   * relative to. */
+  cwd?: string | null;
   /** How the pane was launched and asked to run — with the agent's own word
    * on its mode, what decides the header's standing YOLO chip, so the
    * disabled-prompts state is visible exactly while it holds. */
@@ -178,6 +181,7 @@ export function AgentPane({
   agentLabel,
   failureLabels,
   unconnected,
+  cwd,
   yolo,
   team,
   showTeamName,
@@ -372,6 +376,7 @@ export function AgentPane({
           <AgentTerminal
             paneId={paneId}
             session={session.kind === "live" || session.kind === "exited" ? session.session : null}
+            cwd={cwd}
             visible={visible}
             selected={selected === true}
             keyboardFocusEnabled={keyboardFocusEnabled ?? true}

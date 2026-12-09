@@ -19,16 +19,39 @@ const event = (over: Partial<PointerEventFields> = {}): PointerEventFields => ({
 describe("createHolePointer — what a hole's pointer sends its view", () => {
   it("sends a press of each button with its clicks in a row, and its release", () => {
     const pointer = createHolePointer();
-    expect(pointer.down(event({ button: 0, buttons: 1, detail: 2 }))).toEqual({ at: { x: 10, y: 20 }, button: "left", action: "down", clicks: 2, mods: NONE });
-    expect(pointer.down(event({ button: 1, detail: 1 }))).toMatchObject({ button: "middle", action: "down", clicks: 1 });
-    expect(pointer.down(event({ button: 2, detail: 1 }))).toMatchObject({ button: "right", action: "down", clicks: 1 });
+    expect(pointer.down(event({ button: 0, buttons: 1, detail: 2 }), false)).toEqual({
+      kind: "send",
+      pointer: { at: { x: 10, y: 20 }, button: "left", action: "down", clicks: 2, mods: NONE },
+      hint: false,
+    });
+    expect(pointer.down(event({ button: 1, detail: 1 }), false)).toMatchObject({ pointer: { button: "middle", action: "down", clicks: 1 } });
+    expect(pointer.down(event({ button: 2, detail: 1 }), false)).toMatchObject({ pointer: { button: "right", action: "down", clicks: 1 } });
     expect(pointer.up(event({ button: 2, detail: 1 }))).toMatchObject({ button: "right", action: "up", clicks: 0 });
   });
 
   it("sends nothing of a button the terminal takes no press of: back, forward", () => {
     const pointer = createHolePointer();
-    expect(pointer.down(event({ button: 3 }))).toBeNull();
+    expect(pointer.down(event({ button: 3 }), false)).toEqual({ kind: "pass" });
     expect(pointer.up(event({ button: 4 }))).toBeNull();
+  });
+
+  it("opens the link under a Cmd-click, and the view hears nothing of it until every button is up", () => {
+    const pointer = createHolePointer();
+    expect(pointer.down(event({ buttons: 1, metaKey: true, detail: 1 }), false)).toEqual({ kind: "link", at: { x: 10, y: 20 } });
+    expect(pointer.move(event({ buttons: 1, metaKey: true }))).toBeNull();
+    expect(pointer.up(event({ buttons: 0, metaKey: true }))).toBeNull();
+    // Over: the next hover and press are the view's again.
+    expect(pointer.move(event())).toMatchObject({ action: "move", button: "none" });
+    expect(pointer.down(event({ buttons: 1, detail: 1 }), false).kind).toBe("send");
+    // Cmd with another button is no link's.
+    expect(pointer.down(event({ button: 2, metaKey: true, detail: 1 }), true)).toMatchObject({ kind: "send", hint: false });
+  });
+
+  it("says how to open a link a plain left press falls on, and sends the press all the same", () => {
+    const pointer = createHolePointer();
+    expect(pointer.down(event({ buttons: 1, detail: 1 }), true)).toMatchObject({ kind: "send", pointer: { action: "down" }, hint: true });
+    expect(pointer.down(event({ buttons: 1, detail: 1, shiftKey: true }), true)).toMatchObject({ kind: "send", hint: true });
+    expect(pointer.down(event({ buttons: 1, detail: 1 }), false)).toMatchObject({ hint: false });
   });
 
   it("sends a move with the button it holds, the left first, and none for a hover", () => {
@@ -40,7 +63,7 @@ describe("createHolePointer — what a hole's pointer sends its view", () => {
 
   it("names the modifiers held, Cmd as meta and Option as alt", () => {
     const pointer = createHolePointer();
-    expect(pointer.down(event({ shiftKey: true, altKey: true }))?.mods).toEqual({ shift: true, alt: true, ctrl: false, meta: false });
+    expect(pointer.down(event({ shiftKey: true, altKey: true }), false)).toMatchObject({ pointer: { mods: { shift: true, alt: true, ctrl: false, meta: false } } });
     expect(pointer.move(event({ ctrlKey: true, metaKey: true }))?.mods).toEqual({ shift: false, alt: false, ctrl: true, meta: true });
   });
 });

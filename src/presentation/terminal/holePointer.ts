@@ -18,14 +18,24 @@ export interface PointerEventFields {
   metaKey: boolean;
 }
 
-/** The one owner of what a hole's pointer sends its view: a press, the
- * moves after it or with nothing held, and its release, each as the view
- * reads it — none for a button the terminal takes no press of. */
+/** What becomes of a press on a hole:
+ * - `send`: `pointer` goes to the view, and when `hint`, a plain click on a
+ *   link is told how to open it;
+ * - `link`: a Cmd-click asks the view for the link at `at`, to open — the
+ *   press goes nowhere, nor do its moves and its release;
+ * - `pass`: a button the terminal takes no press of — back, forward. */
+export type PressVerdict = { kind: "send"; pointer: Pointer; hint: boolean } | { kind: "link"; at: CssPoint } | { kind: "pass" };
+
+/** The one owner of what a hole's pointer does: a press — told whether
+ * the view says a link is under the pointer — the moves after it or with
+ * nothing held, and its release, each as the view reads it, or none. */
 export interface HolePointer {
-  down(event: PointerEventFields): Pointer | null;
+  down(event: PointerEventFields, onLink: boolean): PressVerdict;
   move(event: PointerEventFields): Pointer | null;
   up(event: PointerEventFields): Pointer | null;
 }
+
+const PASS: PressVerdict = { kind: "pass" };
 
 /** The button a press or a release names, by the DOM's `button`: none for
  * back, forward and the rest. */
@@ -62,18 +72,34 @@ function pointerOf(event: PointerEventFields, button: Button, action: Pointer["a
  * A hole's pointer. A press of the left, middle or right button goes to the
  * view with its clicks in a row, which tell a word's and a line's
  * selection; a move goes with the button it holds, none for a hover; a
- * release with the button let go.
+ * release with the button let go. A left press with Cmd opens the link
+ * under it instead, and the view hears nothing of it until every button is
+ * up again; a plain left press where the view says a link is says how to
+ * open it, and goes to the view all the same.
  */
 export function createHolePointer(): HolePointer {
+  // A Cmd-click's buttons are still held.
+  let linking = false;
   return {
-    down(event) {
+    down(event, onLink) {
       const button = pressed(event.button);
-      return button === null ? null : pointerOf(event, button, "down", event.detail);
+      if (button === null) return PASS;
+      if (button === "left" && event.metaKey) {
+        linking = true;
+        return { kind: "link", at: event.at };
+      }
+      return { kind: "send", pointer: pointerOf(event, button, "down", event.detail), hint: button === "left" && onLink };
     },
     move(event) {
+      if (linking && event.buttons !== 0) return null;
+      linking = false;
       return pointerOf(event, held(event.buttons), "move", 0);
     },
     up(event) {
+      if (linking) {
+        linking = event.buttons !== 0;
+        return null;
+      }
       const button = pressed(event.button);
       return button === null ? null : pointerOf(event, button, "up", 0);
     },

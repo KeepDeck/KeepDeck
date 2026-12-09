@@ -455,6 +455,7 @@ export function DeckStage({
               agentLabel={agentInfo?.label ?? agentType}
               failureLabels={agentInfo?.failureLabels}
               unconnected={spec?.unconnected}
+              cwd={paneExecutionCwd(ws, pane)}
               body={body}
               onRetryPlan={() => onRetryPlanBuild(pane.id)}
               yolo={paneYoloStart(pane.yolo, spec)}
