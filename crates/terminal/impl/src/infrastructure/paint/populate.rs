@@ -12,6 +12,7 @@
 //! the text and glyphs are made from the row's own top — or kept from the
 //! last draw (`rows`) — and moved down to the row's place.
 
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, Style, SwashCache, Weight};
@@ -27,12 +28,17 @@ use crate::domain::frame::{
 };
 use crate::domain::theme::Rgba;
 
-/// Where a single underline lies on the cell, as a fraction of its height.
+/// Where a single underline lies on the cell, as a fraction of its height:
+/// the curly, dotted and dashed ones lie on its line too.
 const UNDERLINE: f32 = 0.78;
 /// Where the two lines of a double underline lie.
 const DOUBLE_UNDERLINE: [f32; 2] = [0.72, 0.84];
 /// Where a strike-through lies.
 const STRIKE: f32 = 0.42;
+/// A dashed underline's dash and the gap after it, as fractions of the
+/// cell's width (xterm's); what is left of the cell is the next dash's start.
+const DASH: f32 = 0.6;
+const DASH_GAP: f32 = 0.3;
 
 /// What one pane draws for one Frame. Kept with the pane, so its lists are
 /// not allocated anew for every frame.
@@ -272,8 +278,13 @@ impl Raster<'_> {
 }
 
 /// A cell's underline, overline and strike-through, across its own width,
-/// each a stroke thick on whole pixel rows: the underline in its colour, the
-/// overline along the cell's top and the strike-through in the text's.
+/// each a stroke thick on whole pixel rows, as today's xterm draws them: every
+/// underline style but the double on the single one's line — the curly one
+/// wave a cell, down then up, meeting the next cell on that line; the dotted
+/// a stroke on, a stroke off along the row's pixels, so it runs on over cells;
+/// the dashed a dash, a gap and the next dash's start, from each cell's left
+/// edge — in the underline's colour; the overline along the cell's top and
+/// the strike-through in the text's.
 fn decorations(
     cell: &FrameCell,
     [x, y]: [f32; 2],
@@ -281,33 +292,75 @@ fn decorations(
     rects: &mut Vec<RectInstance>,
 ) {
     let (w, h) = layout.size_px();
-    let mut line = |fraction: f32, color: Rgba| {
+    let stroke = layout.stroke;
+    let mut line = |from: f32, top: f32, width: f32, color: Rgba| {
         rects.push(RectInstance {
-            pos: [x, y + (fraction * h).round()],
-            size: [w, layout.stroke],
+            pos: [x + from, y + top],
+            size: [width, stroke],
             color: rgba(color),
         });
     };
+    let row = |fraction: f32| (fraction * h).round();
     if let Some(underline) = cell.style.underline {
+        let (under, color) = (row(UNDERLINE), underline.color);
         match underline.style {
-            // Curly, dotted and dashed draw as a single stroke until the
-            // renderer draws their own shapes.
-            UnderlineStyle::Single
-            | UnderlineStyle::Curly
-            | UnderlineStyle::Dotted
-            | UnderlineStyle::Dashed => line(UNDERLINE, underline.color),
+            UnderlineStyle::Single => line(0.0, under, w, color),
             UnderlineStyle::Double => {
                 for fraction in DOUBLE_UNDERLINE {
-                    line(fraction, underline.color);
+                    line(0.0, row(fraction), w, color);
                 }
+            }
+            UnderlineStyle::Curly => runs(
+                w as u32,
+                |i| Some(under + wave(i, w, stroke)),
+                |from, width, top| line(from, top, width, color),
+            ),
+            UnderlineStyle::Dotted => {
+                let (left, dot) = (x as u32, stroke as u32);
+                runs(
+                    w as u32,
+                    |i| ((left + i) / dot % 2 == 0).then_some(under),
+                    |from, width, top| line(from, top, width, color),
+                );
+            }
+            UnderlineStyle::Dashed => {
+                let (dash, gap) = ((DASH * w).floor(), (DASH_GAP * w).floor());
+                line(0.0, under, dash, color);
+                line(dash + gap, under, w - dash - gap, color);
             }
         }
     }
     if cell.style.overline {
-        line(0.0, cell.fg);
+        line(0.0, 0.0, w, cell.fg);
     }
     if cell.style.strike {
-        line(STRIKE, cell.fg);
+        line(0.0, row(STRIKE), w, cell.fg);
+    }
+}
+
+/// How far a curly underline stands below its line (above, when negative) in
+/// pixel column `i` of a cell `width` px wide, whole pixels: one sine period
+/// a cell, `stroke` deep, sampled at the column's middle — down in the cell's
+/// first half, up in its second, and on its line again where one cell meets
+/// the next.
+fn wave(i: u32, width: f32, stroke: f32) -> f32 {
+    (stroke * (TAU * (i as f32 + 0.5) / width).sin()).round()
+}
+
+/// Pixel columns `0..width` of a cell as strokes: each run of columns whose
+/// stroke tops at the same row, `top(i)`, is one — `stroke(from, width, top)`;
+/// a column with none is a gap.
+fn runs(width: u32, top: impl Fn(u32) -> Option<f32>, mut stroke: impl FnMut(f32, f32, f32)) {
+    let mut run: Option<(u32, f32)> = None;
+    for i in 0..=width {
+        let here = if i < width { top(i) } else { None };
+        if let Some((from, at)) = run {
+            if here == Some(at) {
+                continue;
+            }
+            stroke(from as f32, (i - from) as f32, at);
+        }
+        run = here.map(|at| (i, at));
     }
 }
 

@@ -80,12 +80,16 @@ fn frame() -> Frame {
     }
 }
 
-/// What a target shows after `frame` is drawn into it.
-struct Pixels(Vec<Rgba>);
+/// What a target of `size` shows after a Frame is drawn into it, rows top to
+/// bottom.
+struct Pixels {
+    size: PixelSize,
+    pixels: Vec<Rgba>,
+}
 
 impl Pixels {
     fn at(&self, x: u32, y: u32) -> Rgba {
-        self.0[(y * SIZE.width + x) as usize]
+        self.pixels[(y * self.size.width + x) as usize]
     }
 
     /// The pixel `x, y` of cell `row, col`, from its top left.
@@ -105,13 +109,24 @@ impl Pixels {
     }
 }
 
+/// `frame` drawn at 2× in SF Mono 13.
 fn draw(frame: &Frame) -> Pixels {
+    draw_at(frame, SCALE, TEXT)
+}
+
+/// `frame` drawn by a pane of `text` at `scale` into a target of the size the
+/// pane asks for.
+fn draw_at(frame: &Frame, scale: f32, text: TextSize) -> Pixels {
     let mut painter = painter();
-    let mut pane = painter.pane(SCALE, TEXT);
-    let target = Target::new(&painter, SIZE);
+    let mut pane = painter.pane(scale, text);
+    let size = pane.size_for(frame);
+    let target = Target::new(&painter, size);
     painter.draw(&mut pane, &target.view, &Arc::new(frame.clone()));
     assert!(pane.shows().is_some(), "drawn whole");
-    Pixels(target.read(&painter))
+    Pixels {
+        size,
+        pixels: target.read(&painter),
+    }
 }
 
 /// `over` with alpha `a` blended onto `under`, as the GPU blends in gamma
@@ -219,7 +234,7 @@ fn the_background_is_the_frame_s_exactly() {
         }
         let pixels = draw(&frame);
         assert!(
-            pixels.0.iter().all(|&pixel| pixel == background),
+            pixels.pixels.iter().all(|&pixel| pixel == background),
             "{background:?}"
         );
     }
@@ -464,18 +479,13 @@ fn barred(track_px: u32, shown: bool) -> impl Fn(u32, u32) -> Rgba {
             color: THUMB_COLOR,
         }),
     };
-    let mut painter = painter();
-    let mut pane = painter.pane(SCALE, TEXT);
-    let size = pane.size_for(&frame);
+    let pixels = draw(&frame);
     assert_eq!(
-        size.width,
+        pixels.size.width,
         SIZE.width + track_px,
         "the drawable takes the track"
     );
-    let target = Target::new(&painter, size);
-    painter.draw(&mut pane, &target.view, &Arc::new(frame));
-    let pixels = target.read(&painter);
-    move |x, y| pixels[(y * size.width + x) as usize]
+    move |x, y| pixels.at(x, y)
 }
 
 #[test]
@@ -604,7 +614,10 @@ fn a_sub_pixel_offset_is_drawn_on_whole_pixels() {
         frame.offset_px = whole;
         let on_the_grid = draw(&frame);
         frame.offset_px = fraction;
-        assert!(draw(&frame).0 == on_the_grid.0, "offset {fraction}");
+        assert!(
+            draw(&frame).pixels == on_the_grid.pixels,
+            "offset {fraction}"
+        );
     }
 }
 
@@ -739,41 +752,74 @@ fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
     }
 }
 
+/// The top row of a curly underline's stroke, 2 px, in each pixel column of
+/// a cell 16 px wide: its line is rows 25-26.
+const CURLY_2X: [u32; 16] = [
+    25, 26, 27, 27, 27, 27, 26, 25, 25, 24, 23, 23, 23, 23, 24, 25,
+];
+
 #[test]
-fn every_underline_style_draws_a_stroke() {
-    // Curly, dotted and dashed draw as the single stroke until the renderer
-    // draws their own shapes.
-    let underline_color = rgb(200, 100, 50);
-    let styles = [
-        UnderlineStyle::Single,
-        UnderlineStyle::Curly,
-        UnderlineStyle::Dotted,
-        UnderlineStyle::Dashed,
-    ];
+fn a_curly_underline_is_one_wave_a_cell_down_then_up_in_its_colour() {
     let mut frame = frame();
-    for (col, style) in styles.into_iter().enumerate() {
-        frame.rows[0].cells[col + 2] = FrameCell {
-            style: CellStyle {
-                underline: Some(Underline {
-                    style,
-                    color: underline_color,
-                }),
-                ..CellStyle::default()
-            },
-            ..blank()
-        };
-    }
+    frame.rows[0].cells[2] = underlined(UnderlineStyle::Curly);
+    frame.rows[0].cells[3] = underlined(UnderlineStyle::Curly);
     let pixels = draw(&frame);
-    let row_is =
-        |col: u32, y: u32, color: Rgba| (0..CELL_W).all(|x| pixels.in_cell(0, col, x, y) == color);
-    for (col, style) in (2..).zip(styles) {
-        for (y, color) in [
-            (24, BACKGROUND),
-            (25, underline_color),
-            (26, underline_color),
-            (27, BACKGROUND),
-        ] {
-            assert!(row_is(col, y, color), "{style:?} underline, row {y}");
+    for col in [2, 3] {
+        for (x, y, pixel) in pixels.cell(0, col) {
+            let top = CURLY_2X[x as usize];
+            let want = if (top..top + 2).contains(&y) {
+                UNDERLINE_COLOR
+            } else {
+                BACKGROUND
+            };
+            assert_eq!(pixel, want, "cell {col} at ({x}, {y})");
+        }
+    }
+    // Both edges of a cell on the line: one cell's wave meets the next's.
+    assert_eq!(pixels.in_cell(0, 2, CELL_W - 1, 25), UNDERLINE_COLOR);
+    assert_eq!(pixels.in_cell(0, 3, 0, 25), UNDERLINE_COLOR);
+}
+
+#[test]
+fn a_dotted_underline_is_two_on_two_off_along_the_row() {
+    let mut frame = frame();
+    frame.rows[0].cells[2] = underlined(UnderlineStyle::Dotted);
+    frame.rows[0].cells[3] = underlined(UnderlineStyle::Dotted);
+    let pixels = draw(&frame);
+    for x in 0..2 * CELL_W {
+        for y in 24..=27 {
+            let want = if x % 4 < 2 && (25..=26).contains(&y) {
+                UNDERLINE_COLOR
+            } else {
+                BACKGROUND
+            };
+            assert_eq!(pixels.at(2 * CELL_W + x, y), want, "pixel {x}, row {y}");
+        }
+    }
+}
+
+#[test]
+fn a_dashed_underline_is_a_dash_a_gap_and_a_dash_s_start_in_each_cell() {
+    let mut frame = frame();
+    frame.rows[0].cells[2] = underlined(UnderlineStyle::Dashed);
+    frame.rows[0].cells[3] = underlined(UnderlineStyle::Dashed);
+    let pixels = draw(&frame);
+    for col in [2, 3] {
+        for x in 0..CELL_W {
+            // 9 on, 4 off, 3 on.
+            let on = !(9..13).contains(&x);
+            for y in 24..=27 {
+                let want = if on && (25..=26).contains(&y) {
+                    UNDERLINE_COLOR
+                } else {
+                    BACKGROUND
+                };
+                assert_eq!(
+                    pixels.in_cell(0, col, x, y),
+                    want,
+                    "cell {col} at ({x}, {y})"
+                );
+            }
         }
     }
 }
@@ -800,6 +846,50 @@ fn the_overline_is_the_cell_s_top_stroke_in_the_text_s_colour() {
             BACKGROUND,
             "the row above"
         );
+    }
+}
+
+#[test]
+fn at_1x_a_curly_underline_lies_on_rows_11_to_13() {
+    // Cells of 8 × 16: the line is row 12, the stroke 1 px.
+    const CURLY_1X: [u32; 8] = [12, 13, 13, 12, 12, 11, 11, 12];
+    let mut frame = frame();
+    frame.rows[0].cells[0] = underlined(UnderlineStyle::Curly);
+    frame.rows[0].cells[1] = underlined(UnderlineStyle::Curly);
+    let pixels = draw_at(&frame, 1.0, TEXT);
+    for x in 0..16 {
+        for y in 0..16 {
+            let want = if y == CURLY_1X[x as usize % 8] {
+                UNDERLINE_COLOR
+            } else {
+                BACKGROUND
+            };
+            assert_eq!(pixels.at(x, y), want, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn at_1x_a_dotted_underline_is_one_on_one_off_on_over_cells() {
+    // 12 px text: cells 7 px wide, so every other cell starts on a gap —
+    // the dots run on along the row, not anew from each cell's edge.
+    let text = TextSize {
+        size: 12.0,
+        line_height: 16.0,
+    };
+    let mut frame = frame();
+    frame.rows[0].cells[..3].fill(underlined(UnderlineStyle::Dotted));
+    let pixels = draw_at(&frame, 1.0, text);
+    assert_eq!(pixels.size.width, 7 * COLS as u32, "cells 7 px wide");
+    for x in 0..21 {
+        let want = if x % 2 == 0 {
+            UNDERLINE_COLOR
+        } else {
+            BACKGROUND
+        };
+        assert_eq!(pixels.at(x, 12), want, "pixel {x}");
+        assert_eq!(pixels.at(x, 11), BACKGROUND, "above, pixel {x}");
+        assert_eq!(pixels.at(x, 13), BACKGROUND, "below, pixel {x}");
     }
 }
 
@@ -859,7 +949,11 @@ fn a_glyph_the_full_atlas_has_no_room_for_is_missing_until_the_tick_ends() {
     fill_atlas(&mut painter);
     painter.draw(&mut pane, &target.view, &frame);
     assert!(pane.shows().is_none(), "a glyph left out: no Frame shows");
-    assert!(Pixels(target.read(&painter)).cell_is(0, 0, BACKGROUND));
+    let shown = Pixels {
+        size: SIZE,
+        pixels: target.read(&painter),
+    };
+    assert!(shown.cell_is(0, 0, BACKGROUND));
 
     painter.end_tick();
     painter.draw(&mut pane, &target.view, &frame);
@@ -867,5 +961,8 @@ fn a_glyph_the_full_atlas_has_no_room_for_is_missing_until_the_tick_ends() {
         pane.shows().is_some_and(|shown| Arc::ptr_eq(shown, &frame)),
         "drawn again after the tick, it shows its Frame"
     );
-    assert!(target.read(&painter) == whole.0, "drawn again, it is whole");
+    assert!(
+        target.read(&painter) == whole.pixels,
+        "drawn again, it is whole"
+    );
 }
