@@ -7,6 +7,7 @@ import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { openSession } from "../../ipc/session";
+import { markerTransform } from "../../presentation/terminal/surfaceLayout";
 import { TERMINAL_TEXT, terminalTheme } from "../../presentation/terminal/terminalTheme";
 import { appCss } from "../../styles/testSupport";
 import { startDeck, type Deck } from "./deck";
@@ -128,7 +129,7 @@ describe("the page's terminal surface, on the app itself", () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  it("places every hole of the runtime's claim in its frame once per change, blurred as the page is, and hears what the terminals tell it", async () => {
+  it("places every hole of the runtime's claim in its frame once per change, blurred and cut as the page is, and hears what the terminals tell it", async () => {
     // The display's cell is held on its way: until the page knows it, no
     // hole is sized, and so none is shown.
     const cell = host().hold({ heard: '"kind":"cellMetrics"' });
@@ -299,6 +300,57 @@ while :; do sleep 0.05; done`),
     const sharp = await oneLaid("sharp once the backdrop goes", () => scrim.remove());
     expect(sharp.layout.blur).toBe(0);
     expect(placed(host(), mark, sharp.layout.epoch)).toEqual({ display: "place", epoch: sharp.layout.epoch, shown: [{ view: 1, rect }] });
+
+    // The pane's workspace on the stage, and the dock floating over the
+    // stage's right 340 px. Every change to the stage and the marker, as
+    // one task wrote them: what one frame wrote.
+    const stage = document.body.appendChild(document.createElement("div"));
+    stage.className = "deck__stage";
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800);
+    stage.append(workspace);
+    const dock = document.createElement("aside");
+    dock.className = "dock dock--floating";
+    dock.getBoundingClientRect = () => new DOMRect(860, 0, 340, 800);
+    const frames: Set<string>[] = [];
+    const written = new MutationObserver((records) => {
+      const targets = new Set(records.flatMap(({ target }) => (target === stage ? ["stage"] : target === marker ? ["marker"] : [])));
+      if (targets.size > 0) frames.push(targets);
+    });
+    written.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
+    // The hole across the dock's edge: it shows the part the dock leaves,
+    // in the layout and on the display, its terminal at the hole's size —
+    // and the stage is cut where the dock covers it, in the frame that
+    // moved the marker to that layout.
+    mark = host().tape.length;
+    const cut = await oneLaid("cut under the dock", () => {
+      rect = { x: 540, y: 40, width: 640, height: 320 };
+      stage.after(dock);
+    });
+    const clip = { x: 540, y: 40, width: 320, height: 320 };
+    expect(cut).toEqual({ layout: { epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }], ghost: null, blur: 0 }, terminals: one(80, 20) });
+    expect(placed(host(), mark, cut.layout.epoch)).toEqual({ display: "place", epoch: cut.layout.epoch, shown: [{ view: 1, rect, clip }] });
+    const claim = await d.runtime.terminals.claimed();
+    if (claim?.kind !== "claimed") throw new Error("the surface lays out only on a claim");
+    expect([stage.style.clipPath, marker?.style.transform]).toEqual(["inset(0px 340px 0px 0px)", markerTransform(cut.layout.epoch, claim.marker)]);
+    expect(frames.filter((targets) => targets.has("stage"))).toEqual([new Set(["stage", "marker"])]);
+    written.disconnect();
+    // Wholly under the dock: not shown.
+    const under = await oneLaid("not shown under the dock", () => {
+      rect = { ...rect, x: 900, width: 240 };
+      watched.resized(element);
+    });
+    expect([under.layout.shown, under.terminals]).toEqual([[], []]);
+    // The dock gone: the stage whole, the hole shown whole again, and its
+    // terminal shown in its view anew.
+    mark = host().tape.length;
+    dock.remove();
+    await until("shown again as the dock goes", () => {
+      const calls = displayed(host(), mark);
+      const again = calls.findIndex((call) => call.display === "place" && call.shown.some((hole) => hole.view === 1));
+      return again >= 0 && calls.slice(again + 1).some((call) => call.display === "show" && call.view === 1);
+    });
+    expect(laid(host(), mark).map(({ layout }) => layout.shown)).toEqual([[{ view: 1, rect, clip: null }]]);
+    expect(stage.style.clipPath).toBe("");
 
     // Let go and released: the page hears its last word.
     letGo();

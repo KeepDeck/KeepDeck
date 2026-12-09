@@ -6,22 +6,26 @@ import type { Placed } from "../../ipc/generated/terminal/Placed";
 import type { ViewId } from "../../ipc/generated/terminal/ViewId";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { cellsOf } from "../arrangement/geometry";
+import { holeCut, type StageCut } from "./covers";
 import type { SurfaceFacts } from "./surfaceFacts";
 
 /** A terminal's hole as the page measured it in one frame: its view, the
- * terminal it shows, its box from the viewport's top-left, and its computed
- * `visibility`. */
+ * terminal it shows, its box from the viewport's top-left, its computed
+ * `visibility`, and whether it lies on the stage. */
 export interface MeasuredHole {
   view: ViewId;
   session: SessionId;
   rect: CssRect;
   visibility: string;
+  staged: boolean;
 }
 
 /** What covers the page's holes in the same frame: the blur, in CSS px,
- * the scrims shown put over every terminal. */
+ * the scrims shown put over every terminal, and what the floating dock
+ * leaves of the stage — none while the page has no stage. */
 export interface Covers {
   blur: number;
+  cut: StageCut | null;
 }
 
 /** One frame's layout of the page's terminal views: each view shown at its
@@ -42,20 +46,24 @@ export interface SurfaceLayout {
  * a hole with no box (a pane not displayed) holds none. A hole is
  * counted in the cell and the scale it was measured at, never in the
  * scale told since: between a new scale and its cell, every size stays
- * what it was. A view not shown is hidden, so its layer and drawables go;
- * listed again, it is drawn anew. The whole hole shows: nothing covers part
- * of one yet. A change of blur alone is a new layout too.
+ * what it was. A hole on the stage shows the part of it the floating dock
+ * leaves, and none of it — not shown — under the dock; its terminal keeps
+ * the hole's size. A hole off the stage is never cut. A view not shown is
+ * hidden, so its layer and drawables go; listed again, it is drawn anew.
+ * A change of blur alone is a new layout too.
  */
 export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, covers: Covers): SurfaceLayout {
   const shown: Placed[] = [];
   const terminals: ViewTerminal[] = [];
   const { cell } = facts;
-  const { blur } = covers;
+  const { blur, cut } = covers;
   for (const hole of holes) {
     if (hole.visibility !== "visible" || cell === null) continue;
     const size = cellsOf(hole.rect, cell.metrics, cell.scale, facts.track);
     if (size === null) continue;
-    shown.push({ view: hole.view, rect: hole.rect, clip: null });
+    const clip = hole.staged && cut !== null ? holeCut(hole.rect, cut) : null;
+    if (clip === "hidden") continue;
+    shown.push({ view: hole.view, rect: hole.rect, clip });
     terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows });
   }
   return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]) };

@@ -73,14 +73,15 @@ export async function claimTerminals(theme: TerminalTheme = hostTheme, text: Tex
 
 /** A call the window's display was told, as the host says it on its pipe:
  * attached at a claim's text, a new page life, a layout placed — each view
- * it shows at its hole, and the blur over them when there is one — a
- * view's Frame shown, as its rows' text, a view let go. The host's display attaches at the first claim
+ * it shows at its hole, and the part of it that shows when it is clipped,
+ * and the blur over them when there is one — a view's Frame shown, as its
+ * rows' text, a view let go. The host's display attaches at the first claim
  * and says then that the page shows it through, at scale 2, with a cell of
  * 16 × 32 and overlay scrollers. */
 export type Displayed =
   | { display: "attached"; text: TextSize }
   | { display: "connect" }
-  | { display: "place"; epoch: number; shown: { view: number; rect: CssRect }[]; blur?: number }
+  | { display: "place"; epoch: number; shown: { view: number; rect: CssRect; clip?: CssRect }[]; blur?: number }
   | { display: "show"; view: number; text: string }
   | { display: "release"; view: number };
 

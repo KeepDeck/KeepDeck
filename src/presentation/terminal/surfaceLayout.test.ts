@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { stageCut } from "./covers";
 import { heard, NO_FACTS, type SurfaceFacts } from "./surfaceFacts";
 import { layoutOf, markerTransform, type Covers, type MeasuredHole } from "./surfaceLayout";
 
@@ -11,11 +12,12 @@ const hole = (view: number, over: Partial<MeasuredHole> = {}): MeasuredHole => (
   session: view * 10,
   rect: { x: 12, y: 40, width: 800, height: 480 },
   visibility: "visible",
+  staged: false,
   ...over,
 });
 
-/** Nothing over the holes: no scrim. */
-const BARE: Covers = { blur: 0 };
+/** Nothing over the holes: no scrim, no stage. */
+const BARE: Covers = { blur: 0, cut: null };
 
 /** The layout of `holes` with nothing over them. */
 const bare = (holes: readonly MeasuredHole[], facts: SurfaceFacts) => layoutOf(holes, facts, BARE);
@@ -89,6 +91,40 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 }).key).toBe(blurred.key);
   });
 
+  describe("under the floating dock", () => {
+    // The stage, and the dock over its right 340 px.
+    const covers: Covers = { blur: 0, cut: stageCut({ x: 0, y: 0, width: 1200, height: 800 }, { x: 860, y: 0, width: 340, height: 800 }) };
+
+    it("shows the part of a hole on the stage the dock leaves, its terminal at the hole's size", () => {
+      const across = hole(1, { rect: { x: 540, y: 40, width: 640, height: 352 }, staged: true });
+      const layout = layoutOf([across, hole(2, { staged: true })], SIZED, covers);
+      expect(layout.shown).toEqual([
+        { view: 1, rect: across.rect, clip: { x: 540, y: 40, width: 320, height: 352 } },
+        { view: 2, rect: hole(2).rect, clip: null },
+      ]);
+      expect(layout.terminals.map(({ cols, rows }) => [cols, rows])).toEqual([
+        [80, 22],
+        [100, 30],
+      ]);
+    });
+
+    it("does not show a hole on the stage wholly under the dock", () => {
+      const under = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 }, staged: true });
+      const layout = layoutOf([under, hole(2, { staged: true })], SIZED, covers);
+      expect(layout.shown.map((placed) => placed.view)).toEqual([2]);
+      expect(layout.terminals.map((terminal) => terminal.view)).toEqual([2]);
+    });
+
+    it("never cuts a hole off the stage", () => {
+      const off = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 } });
+      expect(layoutOf([off], SIZED, covers).shown).toEqual([{ view: 1, rect: off.rect, clip: null }]);
+    });
+
+    it("cuts nothing while the page has no stage", () => {
+      const under = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 }, staged: true });
+      expect(layoutOf([under], SIZED, BARE).shown).toEqual([{ view: 1, rect: under.rect, clip: null }]);
+    });
+  });
 });
 
 describe("markerTransform — where the epoch marker stands", () => {

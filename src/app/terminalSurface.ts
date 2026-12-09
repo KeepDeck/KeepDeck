@@ -1,6 +1,7 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
+import type { CssRect } from "../ipc/generated/terminal/CssRect";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
@@ -10,7 +11,7 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
-import { blurOf, SCRIM_FILTERS, SCRIMS } from "../presentation/terminal/covers";
+import { blurOf, FLOATING, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
@@ -46,6 +47,18 @@ interface Claimed {
   marker: HTMLElement;
 }
 
+/** The stage as the surface last cut it: the element, and its clip-path. */
+interface Cut {
+  stage: HTMLElement;
+  clipPath: string;
+}
+
+/** A box as the page measured it, from the viewport's top-left. */
+function rectOf(element: Element): CssRect {
+  const box = element.getBoundingClientRect();
+  return { x: box.x, y: box.y, width: box.width, height: box.height };
+}
+
 /** The filters each scrim shown now blurs the page under it by, as it
  * computes them: a scrim with no box (in a hidden overlay) shows nothing. */
 function scrimFilters(): string[] {
@@ -76,13 +89,15 @@ interface Hole {
  * the display placing each view under its hole. Whatever may have moved a
  * hole (a hole registered or let go, a hole resized, the window resized,
  * the screen's resolution, anything on the page that changed, a fact that
- * resizes holes) asks for one frame. That frame measures every hole and
- * the scrims shown — a dialog's backdrop, a peek — and when the layout —
- * the holes, and the blur the scrims put over them — differs from the last
- * one sent — the first always does, so the display's start check has a
- * layout to wait on — it is a new epoch: the marker moved to it, and the
- * layout sent unawaited, in the same frame, so the display places it,
- * blurred as the page is, in the commit that shows the marker there.
+ * resizes holes) asks for one frame. That frame measures every hole, the
+ * scrims shown — a dialog's backdrop, a peek — and the stage and the dock
+ * floating over it, and cuts the stage where the dock covers it; when the
+ * layout — the holes, each as the dock cuts it, and the blur the scrims put
+ * over them — differs from the last one sent — the first always does, so
+ * the display's start check has a layout to wait on — it is a new epoch:
+ * the marker moved to it, and the layout sent unawaited, in the same frame,
+ * so the display places it, blurred and cut as the page is, in the commit
+ * that shows the marker there.
  *
  * Each hole's text input is the terminal's: its keys as the classifier
  * sorts them, a composition while it lasts and the text it ends in, text an
@@ -107,6 +122,9 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   let epoch = 0;
   let sent: string | null = null;
   let requested = false;
+  // The stage as the surface last cut it. Only the surface cuts the
+  // stage: one it has not cut is whole.
+  let lastCut: Cut | null = null;
 
   function request(): void {
     if (claimed === null || requested) return;
@@ -114,15 +132,34 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     requestAnimationFrame(frame);
   }
 
+  /** `stage` cut by `clipPath`, written only when it changes: the write is
+   * a change on the page, and asks for a frame of its own. */
+  function cutStage(stage: HTMLElement, clipPath: string): void {
+    const there = lastCut?.stage === stage ? lastCut.clipPath : "";
+    if (clipPath === there) return;
+    stage.style.clipPath = clipPath;
+    lastCut = { stage, clipPath };
+  }
+
   function frame(): void {
     requested = false;
     if (claimed === null) return;
-    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session }]) => {
-      const box = element.getBoundingClientRect();
-      const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
-      return { view, session, rect, visibility: getComputedStyle(element).visibility };
-    });
-    const layout = layoutOf(measured, terminals.facts(), { blur: blurOf(scrimFilters()) });
+    const stage = document.querySelector<HTMLElement>(STAGE);
+    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session }]) => ({
+      view,
+      session,
+      rect: rectOf(element),
+      visibility: getComputedStyle(element).visibility,
+      staged: stage?.contains(element) ?? false,
+    }));
+    const blur = blurOf(scrimFilters());
+    let cut: StageCut | null = null;
+    if (stage !== null) {
+      const dock = document.querySelector(FLOATING);
+      cut = stageCut(rectOf(stage), dock === null ? null : rectOf(dock));
+      cutStage(stage, cut.clipPath);
+    }
+    const layout = layoutOf(measured, terminals.facts(), { blur, cut });
     if (layout.key === sent) return;
     sent = layout.key;
     epoch += 1;
