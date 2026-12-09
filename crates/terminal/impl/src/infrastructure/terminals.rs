@@ -175,6 +175,18 @@ struct Table {
     style: Option<ScrollerStyle>,
 }
 
+impl Table {
+    /// `entry`, out of the table already, let go and told so by `event`:
+    /// an output waiting to be let in returns, and its feeder — kept until
+    /// it ends — reads what came before, then hears `event`.
+    fn let_go(&mut self, entry: Entry, event: Event) {
+        entry.credit.close();
+        let _ = entry.inbox.send(Inbound::Event(event));
+        self.released.retain(|entry| !entry.thread.is_finished());
+        self.released.push(entry);
+    }
+}
+
 /// One terminal's feeder: its inbox, its output in flight, and its thread.
 struct Entry {
     inbox: Sender<Inbound>,
@@ -361,13 +373,19 @@ impl Terminals {
         self.common.shown.attach(display);
     }
 
-    /// A new page life: its views are its own. No view is routed any more,
-    /// the display forgets its own, and every terminal forgets its views
-    /// and lets none go.
-    pub fn connect(&self) {
+    /// The page life every open terminal was opened in has ended — a new
+    /// one begins, or none: no view is routed any more, the display forgets
+    /// its own, and every terminal is let go as [`Terminals::release`] lets
+    /// one go, told so as [`Event::PageGone`]: it leaves the table at once,
+    /// an output waiting to be let in returns, and its feeder reads what
+    /// came before, frees it — no view left routed to let go — and hands
+    /// out [`Out::Freed`] last. What its end means is the terminal's
+    /// machine's.
+    pub fn page_gone(&self) {
         self.common.shown.connect(|| {
-            for entry in lock(&self.table).feeders.values() {
-                let _ = entry.inbox.send(Inbound::View(views::Event::Forget));
+            let mut table = lock(&self.table);
+            for entry in std::mem::take(&mut table.feeders).into_values() {
+                table.let_go(entry, Event::PageGone);
             }
         });
     }
@@ -421,21 +439,20 @@ impl Terminals {
         self.send(session, Inbound::Event(Event::Exited));
     }
 
-    /// The lifecycle's command for `session` is done: its terminal leaves
-    /// the table at once, an output waiting to be let in returns, and its
-    /// feeder reads what came before — showing and handing out what that
-    /// shows, so the outlet may still hear of `session` — then lets go of
-    /// every view that shows it, frees the screen, hands out
-    /// [`Out::Freed`], and ends. Whether `session` had a terminal open.
+    /// The lifecycle's command for `session` is done — one of the two ways
+    /// a terminal goes, the end of its page life ([`Terminals::page_gone`])
+    /// the other: its terminal leaves the table at once, an output waiting
+    /// to be let in returns, and its feeder reads what came before —
+    /// showing and handing out what that shows, so the outlet may still
+    /// hear of `session` — then lets go of every view that shows it, frees
+    /// the screen, hands out [`Out::Freed`], and ends. Whether `session`
+    /// had a terminal open.
     pub fn release(&self, session: SessionId) -> bool {
         let mut table = lock(&self.table);
         let Some(entry) = table.feeders.remove(&session) else {
             return false;
         };
-        entry.credit.close();
-        let _ = entry.inbox.send(Inbound::Event(Event::Release));
-        table.released.retain(|entry| !entry.thread.is_finished());
-        table.released.push(entry);
+        table.let_go(entry, Event::Release);
         true
     }
 

@@ -688,15 +688,6 @@ fn a_wheel_over_a_hidden_view_or_with_no_metrics_turns_nothing() {
 }
 
 #[test]
-fn a_new_page_life_forgets_the_views_and_releases_none() {
-    let mut views = showing(&[V, W]);
-    assert!(on(&mut views, Event::Forget).is_empty());
-    assert!(on(&mut views, changed()).is_empty());
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
-    assert_eq!(draw_of(&effects, V).position, Position::Follow);
-}
-
-#[test]
 fn a_freed_terminal_releases_every_view_shown_or_hidden() {
     let mut views = showing(&[W, V]);
     on(&mut views, Event::Laid(vec![(W, SIZE)]));
@@ -1400,14 +1391,4 @@ fn where_the_text_input_stands_is_told_for_the_view_with_the_focus_as_it_moves()
             caret: caret(1, 0)
         }]
     );
-}
-
-#[test]
-fn a_new_page_life_takes_the_focus_its_views_had_with_them() {
-    let mut views = showing(&[V]);
-    assert!(!on(&mut views, Event::Forget).contains(&Effect::Focused(false)));
-    let mut views = showing(&[V]);
-    on(&mut views, Event::Focus { view: V, on: true });
-    assert_eq!(on(&mut views, Event::Forget), [Effect::Focused(false)]);
-    assert_eq!(blink_timer(&views), None);
 }

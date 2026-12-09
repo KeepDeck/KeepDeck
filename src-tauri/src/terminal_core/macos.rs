@@ -196,8 +196,9 @@ pub(super) fn route(fact: Fact, told: &WindowFacts) {
     }
 }
 
-/// The page's web content process died: its views go as a new page life's
-/// would — no marker is left to hide them in a commit — and the page is
+/// The page's web content process died: its sessions stop and its
+/// terminals are freed, their views gone, as at a new page life's claim —
+/// no marker is left to hide them in a commit — and the page is
 /// loaded again. Nothing else would load it: the webview's navigation
 /// delegate answers every such death, so WebKit's own reload never runs.
 /// This one has no limit: a page whose web content dies each time it loads

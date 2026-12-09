@@ -169,12 +169,13 @@ impl TerminalCore {
     /// the page's first layout; what the display says of itself as it
     /// attaches goes to `facts`. Its failure is logged, and final: the
     /// terminals run with no display. Every claim after it is a new page
-    /// life, whose views are its own, so the terminals and their display
-    /// forget the views of the one before, and it hears what the display
-    /// said as it stands; its theme and text are the first's, which no page
-    /// life changes. The page life before it is gone with its sessions: the
-    /// new page starts its own, so every live one is stopped. Answers the
-    /// epoch marker's format.
+    /// life, whose views are its own, and it hears what the display said
+    /// as it stands; its theme and text are the first's, which no page life
+    /// changes. The page life before it is gone with its sessions and its
+    /// terminals: the new page starts its own, so every live session is
+    /// stopped, and every terminal is freed — the display forgetting the
+    /// views of the one before — its last word heard on the new channel.
+    /// Answers the epoch marker's format.
     pub fn claim(
         &self,
         theme: TerminalTheme,
@@ -186,7 +187,7 @@ impl TerminalCore {
             Some(window) => {
                 self.sessions.page_gone();
                 *lock(&window.facts) = facts;
-                window.terminals.connect();
+                window.terminals.page_gone();
                 window.told.replay();
             }
             None => {
@@ -224,12 +225,12 @@ impl TerminalCore {
     }
 
     /// The page's web content process died: its sessions are stopped and
-    /// its views go, as a new page life's claim would, before the page
-    /// loaded again claims.
+    /// its terminals freed, their views gone, as a new page life's claim
+    /// would, before the page loaded again claims.
     pub fn page_gone(&self) {
         self.sessions.page_gone();
         if let Some(terminals) = self.terminals() {
-            terminals.connect();
+            terminals.page_gone();
         }
     }
 
@@ -243,7 +244,7 @@ impl TerminalCore {
     }
 
     /// The lifecycle's command for `session` is done: its terminal, if it
-    /// has one, is freed.
+    /// has one still — the end of its page life frees it too — is freed.
     pub fn release(&self, session: SessionId) -> Released {
         match self.terminals() {
             Some(terminals) if terminals.release(session) => Released::Freed,
@@ -464,7 +465,8 @@ pub fn term_history_limit(core: tauri::State<'_, TerminalCore>, rows: usize) {
 }
 
 /// The lifecycle's command for a session is done: its terminal is freed.
-/// The only way a terminal's history goes.
+/// One of the two ways a terminal's history goes, the end of the page life
+/// it was opened in the other.
 #[tauri::command]
 pub fn pty_release(core: tauri::State<'_, TerminalCore>, session: SessionId) -> Released {
     core.release(session)

@@ -3,9 +3,9 @@
 //!
 //! - **Shown or hidden.** The page's layout lists the views that show the
 //!   terminal ([`Event::Laid`]); a view it no longer lists is hidden and
-//!   keeps its place until a new page life forgets it or the terminal is
-//!   freed. A view is drawn only while it is shown, so a terminal no view
-//!   shows hands out no Frame — its program is still read and answered.
+//!   keeps its place until the terminal is freed. A view is drawn only
+//!   while it is shown, so a terminal no view shows hands out no Frame —
+//!   its program is still read and answered.
 //! - **An open update.** While the terminal holds an update open
 //!   ([`Event::Held`]) its screen is half built and its history may be set
 //!   aside: no view is drawn, nor seated against it. What moves a view
@@ -344,8 +344,6 @@ pub enum Event {
     Lapsed { view: ViewId, attempt: Attempt },
     /// `view`'s scrollbar over the content fades.
     Faded { view: ViewId, attempt: Attempt },
-    /// A new page life: its views are its own.
-    Forget,
     /// The terminal is freed.
     Free,
 }
@@ -1008,21 +1006,6 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             Some(row) if row.fade == Some(attempt) => state.changed(view, |row| row.fade = None),
             _ => stay(),
         },
-        Event::Forget => {
-            // The page life its views were of is gone, its focus with it.
-            let next = Views {
-                rows: BTreeMap::new(),
-                listed: Vec::new(),
-                focused: None,
-                caret: None,
-                ..state.clone()
-            };
-            if state.focused.is_some() {
-                to(next).run(Effect::Focused(false))
-            } else {
-                to(next)
-            }
-        }
         Event::Free => {
             let released: Vec<Effect> = state.rows.keys().copied().map(Effect::Release).collect();
             let freed = Views {

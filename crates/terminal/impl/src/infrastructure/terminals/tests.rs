@@ -670,21 +670,63 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     assert_eq!(after.rows[0].id, top, "the same row at its top");
 }
 
+/// Everything `session` says until it falls silent, Frames aside — none
+/// of which may come last.
+fn said_but_frames(ears: &mut Ears, session: SessionId) -> Vec<Said> {
+    let said: Vec<Said> =
+        std::iter::from_fn(|| ears.next(session, QUIET).map(|heard| heard.said)).collect();
+    assert!(
+        !matches!(said.last(), Some(Said::Shown(_))),
+        "a Frame after the rest: {said:?}"
+    );
+    said.into_iter()
+        .filter(|said| !matches!(said, Said::Shown(_)))
+        .collect()
+}
+
 #[test]
-fn a_new_page_life_forgets_every_view_and_draws_it_anew_once_laid_out() {
+fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opened_after() {
+    const C: SessionId = SessionId(3);
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    laid_out(&terminals, &mut ears, &[A]);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    terminals.exited(B);
+    laid_out(&terminals, &mut ears, &[A, B]);
     let _placed = ears.expect(PAGE);
-    terminals.connect();
-    assert_eq!(ears.expect(PAGE).said, Said::Connected, "the display's too");
-    terminals.output(A, bytes("unseen"));
+    terminals.output(A, bytes("last\x1b]2;named\x07"));
+    terminals.page_gone();
+    assert_eq!(
+        ears.expect(PAGE).said,
+        Said::Connected,
+        "the display forgets its own"
+    );
+    // Each reads what came before — whether its Frame still shows is the
+    // race with the end — and its last word is that it is freed: no view
+    // of it is routed any more to be let go.
+    let said = said_but_frames(&mut ears, A);
+    assert!(
+        matches!(
+            &said[..],
+            [Said::Out(Out::Fact(Fact::Title(title))), Said::Out(Out::Freed)] if title == "named"
+        ),
+        "the live one: {said:?}"
+    );
+    assert_eq!(
+        said_but_frames(&mut ears, B),
+        [Said::Out(Out::Freed)],
+        "the exited one"
+    );
+    assert!(!terminals.release(A), "A is gone");
+    assert!(!terminals.release(B), "B is gone");
+    assert_eq!(terminals.input(A, decks("x")), Took::NoTerminal);
+    terminals.output(A, bytes("late"));
     ears.silent(A);
-    // The new page's layout names the same view: the display forgot its
-    // Frame, so it is drawn whole.
-    lay(&terminals, &[view(A, GRID)]);
-    assert_eq!(text(&ears.frame(A).0), "unseen");
-    ears.silent(A);
+    // One opened after is the new life's.
+    terminals.open(C, GRID, ears.pty(C)).expect("C opens");
+    laid_out(&terminals, &mut ears, &[C]);
+    terminals.output(C, bytes("new"));
+    assert_eq!(text(&ears.frame(C).0), "new");
+    assert!(terminals.release(C), "C is open");
 }
 
 #[test]
@@ -1362,14 +1404,15 @@ fn a_release_answers_whether_a_terminal_was_open() {
     assert!(!terminals.release(B), "B never opened");
 }
 
-/// Terminals whose display holds A's first Frame until the gate opens (or
-/// [`WAIT`] passes): A's feeder reads nothing meanwhile. The gate, the
-/// terminals, and what they hand out.
-fn terminals_with_a_gate() -> (Sender<()>, Terminals, Ears) {
+/// Terminals that hold the first thing A says that `at` picks — a Frame
+/// on the display, bytes to its PTY — until the gate opens (or [`WAIT`]
+/// passes): A's feeder reads nothing meanwhile. The gate, the terminals,
+/// and what they hand out.
+fn terminals_with_a_gate(at: fn(&Said) -> bool) -> (Sender<()>, Terminals, Ears) {
     let (open, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(Some(gate));
     let (terminals, ears) = terminals_with(move |session, said| {
-        if session == A && matches!(said, Said::Shown(_)) {
+        if session == A && at(said) {
             let first = lock(&gate).take();
             if let Some(gate) = first {
                 let _ = gate.recv_timeout(WAIT);
@@ -1383,7 +1426,7 @@ fn terminals_with_a_gate() -> (Sender<()>, Terminals, Ears) {
 /// the gate, drawing its view as first laid out: a piece, and the bound's
 /// worth after it.
 fn a_held_at_the_bound() -> (Sender<()>, Arc<Terminals>, Ears) {
-    let (open, terminals, ears) = terminals_with_a_gate();
+    let (open, terminals, ears) = terminals_with_a_gate(|said| matches!(said, Said::Shown(_)));
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     lay(&terminals, &[view(A, GRID)]);
     terminals.output(A, bytes("x"));
@@ -1452,6 +1495,33 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     assert_eq!(text(&ears.frame(A).0), "x");
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
     assert_eq!(ears.expect(A).said, Said::Released);
+    assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
+    ears.silent(A);
+}
+
+#[test]
+fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
+    // A shows in no view: its feeder is held writing its answer to a query,
+    // outside the display's lock the end takes.
+    let (open, terminals, mut ears) = terminals_with_a_gate(|said| matches!(said, Said::Wrote(_)));
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.output(A, bytes("\x1b[c"));
+    terminals.output(A, vec![b'y'; OUTPUT_IN_FLIGHT]);
+    let terminals = Arc::new(terminals);
+    let returned = output_aside(&terminals, "z");
+    assert_eq!(
+        returned.recv_timeout(QUIET),
+        Err(RecvTimeoutError::Timeout),
+        "it waits while the bound is unread"
+    );
+    terminals.page_gone();
+    assert_eq!(
+        returned.recv_timeout(QUIET),
+        Ok(()),
+        "the end lets it go, the feeder still held"
+    );
+    open.send(()).expect("the gate");
+    assert_eq!(ears.expect(A).said, wrote(DA1), "what came before is read");
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     ears.silent(A);
 }

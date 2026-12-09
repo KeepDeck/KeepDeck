@@ -2,7 +2,8 @@
 //! sessions, and a window whose display records what it is told: a screen
 //! needs the page's claim, the first claim attaches the display, a
 //! program's title reaches the page that claimed last, a later claim is a
-//! new page life that hears the display as it stands, the layout reaches
+//! new page life that hears the display as it stands and frees the
+//! terminals of the one before, the layout reaches
 //! the display and its sizes the program, a release answers what it did
 //! and a released terminal's last word is the page's last of it — and a
 //! flood reaches the screen whole and in order.
@@ -470,19 +471,28 @@ async fn ended(sessions: &SessionMachine, session: SessionId) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_later_claim_and_the_pages_death_stop_the_sessions_of_the_page_life_before() {
+async fn a_later_claim_and_the_pages_death_stop_the_sessions_and_free_the_terminals_of_the_page_life_before(
+) {
     let sessions = SessionMachine::start();
     let (core, _told, _) = recorded(&sessions);
     let (facts, _heard) = sink();
     core.claim(theme(), TEXT, facts)
         .expect("the terminals start");
     let (first, _page) = shell(&sessions, &core, 1, "sleep 30").await;
-    let (facts, _heard) = sink();
+    let (facts, later) = sink();
     core.claim(theme(), TEXT, facts).expect("claimed again");
+    // Its terminal is gone at once; its last word reaches the page that
+    // claimed, which never knew it.
+    assert_eq!(core.release(first), Released::Nothing, "freed already");
+    assert_eq!(core.input(first, enter()), Took::NoTerminal);
+    hear(&later, &TerminalFact::Freed { session: first });
     ended(&sessions, first).await;
 
     let (second, _page) = shell(&sessions, &core, 2, "sleep 30").await;
     core.page_gone();
+    assert_eq!(core.release(second), Released::Nothing, "freed already");
+    assert_eq!(core.input(second, enter()), Took::NoTerminal);
+    hear(&later, &TerminalFact::Freed { session: second });
     ended(&sessions, second).await;
 }
 

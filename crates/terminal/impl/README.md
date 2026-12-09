@@ -53,8 +53,11 @@ At most 256 KiB of a terminal's output (`OUTPUT_IN_FLIGHT`) is handed to
 its feeder and not read yet. `Terminals::output` waits past that, so a
 flood fills the PTY side's queue — where the PTY feature decides, by the
 session's mode, whether the program waits — and not the feeder's inbox. A
-release lets an output waiting there go, its bytes dropped; a release
-answers whether a terminal was open. The released terminal's feeder still
+terminal is released two ways: by the lifecycle's command
+(`Terminals::release`, which answers whether a terminal was open), or —
+all of them at once — by the end of the page life they were opened in
+(`Terminals::page_gone`); an exit frees nothing. A release lets an output
+waiting there go, its bytes dropped. The released terminal's feeder still
 reads what came before the release, draws it and hands out its facts, then
 lets go of every view that shows it — its last word, after which nothing
 of it comes.
@@ -97,9 +100,9 @@ is hidden. Which Frame each view is shown, and when, is the views machine's
 Each terminal's feeder runs its views next to its own machine, and draws a
 view only when the views ask: its place seated against the history, its
 Frame built at its height and shown on the display while the view shows
-that terminal. `Terminals` take the page's layout (`layout`), a new page
-life (`connect`), the display's cell (`metrics`) and the display itself
-(`attach`); before a display is attached a Frame goes nowhere. The
+that terminal. `Terminals` take the page's layout (`layout`), the end of
+a page life (`page_gone`), the display's cell (`metrics`) and the display
+itself (`attach`); before a display is attached a Frame goes nowhere. The
 window's scroll gesture runs on a thread of its own: it takes the scroll
 source's events (`scroll`) and the page's claim of a gesture for a view
 (`claim`), and what it asks of a view — a scroll, a glide, a halt — goes
@@ -118,17 +121,18 @@ the page's first claim, in the page's theme, each screen keeping
   around it.
 - **The page's doors**: `term_claim` — a page life's theme and the window's
   one facts channel, answered with the epoch marker's format; a claim after
-  the first is a new page life, and the terminals forget the views of the
-  one before (`connect`); `term_layout` — which terminal each shown view
-  shows, at what size, for the views to decide what each terminal takes
-  and draws; `term_input` — «paste and send»; `term_copy` — the
-  terminal's whole shown buffer copied from the core straight to the
-  clipboard, answered with its lines and bytes once it is (`Copied`);
-  `term_history_limit` — the rows of history every terminal keeps, from
-  then on and in each one opened after (the page sets it once it has
-  claimed the terminals); `pty_release` — the terminal and its history
-  freed, answered `Freed` or `Nothing`. A release is the only way a
-  history goes: a program's exit frees nothing.
+  the first is a new page life, and every terminal of the one before is
+  freed (`page_gone`), as it is when the page goes; `term_layout` — which
+  terminal each shown view shows, at what size, for the views to decide
+  what each terminal takes and draws; `term_input` — «paste and send»;
+  `term_copy` — the terminal's whole shown buffer copied from the core
+  straight to the clipboard, answered with its lines and bytes once it is
+  (`Copied`); `term_history_limit` — the rows of history every terminal
+  keeps, from then on and in each one opened after (the page sets it once
+  it has claimed the terminals); `pty_release` — the terminal and its
+  history freed, answered `Freed` or `Nothing`. A release and the end of
+  the page life the terminal was opened in are the two ways a history goes:
+  a program's exit frees nothing.
 - **The clipboard** is written through the app's clipboard plugin, by one
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.

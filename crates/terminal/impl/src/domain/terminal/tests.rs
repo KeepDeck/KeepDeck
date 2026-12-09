@@ -367,15 +367,17 @@ fn a_second_exit_changes_nothing() {
 }
 
 #[test]
-fn release_is_the_only_way_out() {
-    for exited in [false, true] {
-        let mut terminal = held();
-        on(&mut terminal, Event::Resized(WIDE));
-        if exited {
-            on(&mut terminal, Event::Exited);
+fn the_lifecycle_s_release_and_its_page_life_s_end_are_the_two_ways_out() {
+    for way in [Event::Release, Event::PageGone] {
+        for exited in [false, true] {
+            let mut terminal = held();
+            on(&mut terminal, Event::Resized(WIDE));
+            if exited {
+                on(&mut terminal, Event::Exited);
+            }
+            assert_eq!(on(&mut terminal, way), [Effect::Free], "{way:?}");
+            assert_eq!(terminal, Terminal::Released, "{way:?}");
         }
-        assert_eq!(on(&mut terminal, Event::Release), [Effect::Free]);
-        assert_eq!(terminal, Terminal::Released);
     }
 }
 
@@ -394,6 +396,7 @@ fn a_released_terminal_takes_no_event() {
         Event::Settled(open),
         Event::Exited,
         Event::Release,
+        Event::PageGone,
         Event::Copy,
     ] {
         assert_eq!(on(&mut terminal, event), [], "{event:?}");

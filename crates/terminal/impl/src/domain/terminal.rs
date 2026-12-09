@@ -2,9 +2,10 @@
 //! hears its size.
 //!
 //! - **Life.** Alive while its program runs, exited once it ends, released
-//!   only on [`Event::Release`] — when the lifecycle's command for it is done.
-//!   An exit frees nothing: the screen and its history stay until the
-//!   release.
+//!   two ways only: on [`Event::Release`] — when the lifecycle's command for
+//!   it is done — or on [`Event::PageGone`] — when the page life it was
+//!   opened in ends. An exit frees nothing: the screen and its history stay
+//!   until one of the two.
 //! - **Synchronized output (DEC 2026).** No Frame while the program holds an
 //!   update open. Output that came before the update's `?2026h` is shown at
 //!   once; the update is shown whole when it closes. One the program leaves
@@ -140,6 +141,8 @@ pub enum Event {
     Exited,
     /// The lifecycle's command for the terminal is done.
     Release,
+    /// The page life the terminal was opened in has ended.
+    PageGone,
     /// Copy the screen as it is shown.
     Copy,
     /// Input for the program, written by the person or the deck.
@@ -401,8 +404,9 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             spoke,
             ready,
         }),
-        // The only way out: an exit frees nothing.
-        Event::Release => to(Terminal::Released).run(Effect::Free),
+        // The two ways out — the lifecycle's command, or the end of the
+        // page life it was opened in; an exit frees nothing.
+        Event::Release | Event::PageGone => to(Terminal::Released).run(Effect::Free),
         // Never half an update: the copy waits for it to be shown.
         Event::Copy if hold.is_some() => to(Terminal::Running {
             exited,

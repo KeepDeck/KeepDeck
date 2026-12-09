@@ -57,8 +57,9 @@ export interface Session {
   /** Stop this exact session; answers once it is over. */
   stop(): Promise<Stopped>;
   /** Free this session's terminal — its screen and its history — once the
-   * pane that held it is let go; answers what was freed. The only way a
-   * terminal's history goes: its program's exit frees nothing. */
+   * pane that held it is let go; answers what was freed. One of the two ways
+   * a terminal's history goes, the end of the page life that opened it the
+   * other: its program's exit frees nothing. */
   release(): Promise<Released>;
 }
 
