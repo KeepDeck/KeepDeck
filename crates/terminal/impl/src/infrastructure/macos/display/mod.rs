@@ -563,9 +563,14 @@ impl Stage {
     /// host, and — while there is a painter — its pane and its surface, for
     /// the frame as it shows at the latest refresh (a gliding one, its cut
     /// then), handed to the render thread, which draws its first frame on its
-    /// next tick. Until that frame shows, the pane shows its background, for
-    /// at most a frame: drawing sixteen first frames here cost the main
-    /// thread more than the 4 ms an epoch may take it.
+    /// next tick: drawing sixteen first frames here cost the main thread more
+    /// than the 4 ms an epoch may take it. Until that frame shows, the pane
+    /// shows its background, as long as the tick takes to reach it — each
+    /// pane shows as it is drawn. Measured offscreen (`benches/first_show.rs`)
+    /// for sixteen panes at KeepDeck's sizes: on a warm atlas the tick takes
+    /// 3.7-4.8 ms p95, within a frame; on a cold one — the first show after
+    /// launch, its glyphs rasterised and the process's first drawables made —
+    /// about 21 ms, two to three frames at 120 Hz.
     fn prepare(&self, slot: Slot, frame: Arc<Frame>, scale: f64) -> PaneLayers {
         let frame = shown_at(&frame, self.ticks.latest());
         let (host, fit) = match slot {
