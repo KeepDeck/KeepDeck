@@ -23,8 +23,8 @@
 # app writes, its single-instance lock included, is under KEEPDECK_HOME, a new
 # directory under /tmp/kdsmoke; it stops only the process it started, by its
 # PID, and the processes that one started (a plugin's server, which the app,
-# ended by a signal, leaves running); it sends no input; it never runs
-# `tauri dev`.
+# ended by a signal, leaves running), each only while it is still the process
+# it found; it sends no input; it never runs `tauri dev`.
 #
 # Where things go: the build in /tmp/kdsmoke/target (seeded once by an APFS
 # clone of the worktree's target), its log in /tmp/kdsmoke/build.log, the
@@ -80,45 +80,63 @@ alive() {
   [[ -n $state && $state != Z* ]]
 }
 
-# The processes `$1` started, and the ones they started, one per line.
+# When process `$1` started, as ps says it, if it runs: what tells it from a
+# process that takes its PID once it is gone. An exec keeps it, unlike the
+# command.
+since() {
+  local at=""
+  read -r at < <(ps -o lstart= -p "$1" 2>/dev/null) || true
+  printf '%s' "$at"
+}
+
+# Whether process `$1`, which started at `$2`, still runs: neither a zombie
+# nor another process that has taken its PID since.
+runs() {
+  alive "$1" && [[ "$(since "$1")" == "$2" ]]
+}
+
+# The processes `$1` started, and the ones they started, one per line: each
+# one's PID and when it started.
 descendants() {
   local child
   for child in $(pgrep -P "$1" 2>/dev/null || true); do
-    printf '%s\n' "$child"
+    printf '%s %s\n' "$child" "$(since "$child")"
     descendants "$child"
   done
 }
 
-# Process `$1` stops: asked (TERM), then made to (KILL) after STOP_SECONDS.
+# Process `$1`, which started at `$2`, stops: asked (TERM), then made to
+# (KILL) after STOP_SECONDS — each only while it is still that process.
 end() {
-  alive "$1" || return 0
+  runs "$1" "$2" || return 0
   kill -TERM "$1" 2>/dev/null || true
   local tenths=0
-  while alive "$1" && ((tenths < STOP_SECONDS * 10)); do
+  while runs "$1" "$2" && ((tenths < STOP_SECONDS * 10)); do
     sleep 0.1
     tenths=$((tenths + 1))
   done
-  if alive "$1"; then
+  if runs "$1" "$2"; then
     kill -KILL "$1" 2>/dev/null || true
   fi
 }
 
 # The app this script started stops, then every process it started that
-# still runs: found by parent while the app runs, before it stops. Nothing
-# once it is gone.
+# still runs: found by parent while the app runs, before it stops, each
+# with when it started. Nothing once it is gone.
 stop() {
   [[ -n $pid ]] || return 0
-  local started child
+  local started child at
   started="$(descendants "$pid")"
-  end "$pid"
+  end "$pid" "$(since "$pid")"
   wait "$pid" 2>/dev/null || true
   pid=""
-  for child in $started; do
-    if alive "$child"; then
+  while read -r child at; do
+    [[ -n $child ]] || continue
+    if runs "$child" "$at"; then
       stopped_with_it="$stopped_with_it $child ($(ps -o comm= -p "$child" 2>/dev/null || true))"
-      end "$child"
+      end "$child" "$at"
     fi
-  done
+  done <<<"$started"
 }
 
 # However the script ends: the app stopped, its temporary home removed.
