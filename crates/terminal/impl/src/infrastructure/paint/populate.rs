@@ -29,7 +29,8 @@ use crate::domain::frame::{
 use crate::domain::theme::Rgba;
 
 /// Where a single underline lies on the cell, as a fraction of its height:
-/// the curly, dotted and dashed ones lie on its line too.
+/// the dotted and dashed ones lie on its line too, the curly one hangs from
+/// it.
 const UNDERLINE: f32 = 0.78;
 /// Where the two lines of a double underline lie.
 const DOUBLE_UNDERLINE: [f32; 2] = [0.72, 0.84];
@@ -278,9 +279,10 @@ impl Raster<'_> {
 }
 
 /// A cell's underline, overline and strike-through, across its own width,
-/// each a stroke thick on whole pixel rows, as today's xterm draws them: every
-/// underline style but the double on the single one's line — the curly one
-/// wave a cell, down then up, meeting the next cell on that line; the dotted
+/// each a stroke thick on whole pixel rows, as today's xterm draws them: the
+/// dotted and dashed underlines on the single one's line; the curly one wave a
+/// cell, down then up, around a stroke below that line — so it rises no higher
+/// than the line — meeting the next cell there, and kept in the cell; the dotted
 /// a stroke on, a stroke off along the row's pixels, so it runs on over cells;
 /// the dashed a dash, a gap and the next dash's start, from each cell's left
 /// edge — in the underline's colour; the overline along the cell's top and
@@ -312,7 +314,7 @@ fn decorations(
             }
             UnderlineStyle::Curly => runs(
                 w as u32,
-                |i| Some(under + wave(i, w, stroke)),
+                |i| Some((under + stroke + wave(i, w, stroke)).min(h - stroke)),
                 |from, width, top| line(from, top, width, color),
             ),
             UnderlineStyle::Dotted => {
@@ -338,11 +340,11 @@ fn decorations(
     }
 }
 
-/// How far a curly underline stands below its line (above, when negative) in
-/// pixel column `i` of a cell `width` px wide, whole pixels: one sine period
-/// a cell, `stroke` deep, sampled at the column's middle — down in the cell's
-/// first half, up in its second, and on its line again where one cell meets
-/// the next.
+/// How far a curly underline stands below its middle (above, when negative)
+/// in pixel column `i` of a cell `width` px wide, whole pixels: one sine
+/// period a cell, `stroke` deep, sampled at the column's middle — down in the
+/// cell's first half, up in its second, and on its middle again where one
+/// cell meets the next.
 fn wave(i: u32, width: f32, stroke: f32) -> f32 {
     (stroke * (TAU * (i as f32 + 0.5) / width).sin()).round()
 }

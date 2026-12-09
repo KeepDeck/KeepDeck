@@ -753,9 +753,11 @@ fn decorations_draw_in_their_colour_on_whole_pixel_rows() {
 }
 
 /// The top row of a curly underline's stroke, 2 px, in each pixel column of
-/// a cell 16 px wide: its line is rows 25-26.
+/// a cell 16 px wide: the single underline's line is rows 25-26, and the wave
+/// swings around a stroke below it — rows 25-30, never above the line, so
+/// never into the glyphs' last row (24).
 const CURLY_2X: [u32; 16] = [
-    25, 26, 27, 27, 27, 27, 26, 25, 25, 24, 23, 23, 23, 23, 24, 25,
+    27, 28, 29, 29, 29, 29, 28, 27, 27, 26, 25, 25, 25, 25, 26, 27,
 ];
 
 #[test]
@@ -775,9 +777,10 @@ fn a_curly_underline_is_one_wave_a_cell_down_then_up_in_its_colour() {
             assert_eq!(pixel, want, "cell {col} at ({x}, {y})");
         }
     }
-    // Both edges of a cell on the line: one cell's wave meets the next's.
-    assert_eq!(pixels.in_cell(0, 2, CELL_W - 1, 25), UNDERLINE_COLOR);
-    assert_eq!(pixels.in_cell(0, 3, 0, 25), UNDERLINE_COLOR);
+    // Both edges of a cell at the wave's middle: one cell's wave meets the
+    // next's.
+    assert_eq!(pixels.in_cell(0, 2, CELL_W - 1, 27), UNDERLINE_COLOR);
+    assert_eq!(pixels.in_cell(0, 3, 0, 27), UNDERLINE_COLOR);
 }
 
 #[test]
@@ -850,9 +853,10 @@ fn the_overline_is_the_cell_s_top_stroke_in_the_text_s_colour() {
 }
 
 #[test]
-fn at_1x_a_curly_underline_lies_on_rows_11_to_13() {
-    // Cells of 8 × 16: the line is row 12, the stroke 1 px.
-    const CURLY_1X: [u32; 8] = [12, 13, 13, 12, 12, 11, 11, 12];
+fn at_1x_a_curly_underline_lies_on_rows_12_to_14() {
+    // Cells of 8 × 16: the line is row 12, the stroke 1 px; the wave swings
+    // around row 13 and never rises above the line.
+    const CURLY_1X: [u32; 8] = [13, 14, 14, 13, 13, 12, 12, 13];
     let mut frame = frame();
     frame.rows[0].cells[0] = underlined(UnderlineStyle::Curly);
     frame.rows[0].cells[1] = underlined(UnderlineStyle::Curly);
@@ -866,6 +870,31 @@ fn at_1x_a_curly_underline_lies_on_rows_11_to_13() {
             };
             assert_eq!(pixels.at(x, y), want, "({x}, {y})");
         }
+    }
+}
+
+#[test]
+fn a_curly_underline_stays_in_a_cell_too_short_for_its_wave() {
+    // 9 px text on an 11 px line at 1×: cells 5 × 11, the line row 9, the
+    // wave's middle row 10 — its trough would be row 11, the next row's top.
+    let text = TextSize {
+        size: 9.0,
+        line_height: 11.0,
+    };
+    let mut frame = frame();
+    frame.rows[0].cells[..2].fill(underlined(UnderlineStyle::Curly));
+    let pixels = draw_at(&frame, 1.0, text);
+    assert_eq!(pixels.size.width, 5 * COLS as u32, "cells 5 px wide");
+    for x in 0..10 {
+        let inked = (0..22)
+            .filter(|&y| pixels.at(x, y) == UNDERLINE_COLOR)
+            .collect::<Vec<_>>();
+        assert_eq!(inked.len(), 1, "one stroke in column {x}: rows {inked:?}");
+        assert!(
+            (9..11).contains(&inked[0]),
+            "column {x} at row {}: between the line and the cell's bottom",
+            inked[0]
+        );
     }
 }
 
