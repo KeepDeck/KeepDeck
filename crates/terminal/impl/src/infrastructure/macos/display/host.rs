@@ -280,16 +280,16 @@ impl Drop for PaneLayers {
     }
 }
 
-/// Make the page transparent where it draws nothing, as wry does: the
-/// webview's `drawsBackground` turned off, and its under-page colour made
+/// Make the page transparent where it draws nothing: the webview's
+/// `drawsBackground` turned off, as wry does, and its under-page colour made
 /// clear. A webview made with a background colour — Tauri's window
 /// `backgroundColor`, which wry gives it as its under-page colour — paints
 /// that colour behind a page that draws nothing once `drawsBackground` is
 /// turned off after its first load: over the terminals below, as if the page
 /// were opaque. Only a webview that has the key is asked, and only one that
-/// has an under-page colour (macOS 12 on) is asked to clear it — setting a
-/// key a class does not have raises, and an Objective-C exception through
-/// Rust aborts.
+/// answers `setUnderPageBackgroundColor:` (macOS 12 on) is asked to clear its
+/// colour — a key or a message a class does not have raises, and an
+/// Objective-C exception through Rust aborts.
 pub(super) fn make_transparent(webview: &NSView) -> Transparency {
     let has_key = webview.respondsToSelector(sel!(_setDrawsBackground:))
         || webview.respondsToSelector(sel!(setDrawsBackground:));
