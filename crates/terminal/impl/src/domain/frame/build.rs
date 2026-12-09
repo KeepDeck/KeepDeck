@@ -448,10 +448,18 @@ fn covers(cursor: &FrameCursor, row: usize, col: usize) -> bool {
 }
 
 /// One cell as it is drawn. Hidden text keeps only its background — no
-/// underline, strike or overline; a block cursor paints its cell in the
-/// cursor's colour with the theme's cursor text; an underline is drawn in
-/// the style [`underline_style`] gives it, in its own colour (SGR 58) or the
-/// cell's foreground.
+/// underline, strike or overline; an underline is drawn in the style
+/// [`underline_style`] gives it, in its own colour (SGR 58) or the cell's
+/// foreground.
+///
+/// Under a focused block cursor in its blink's on phase the cell is bare,
+/// as today's canvas xterm draws it: its cursor layer fills the cell in the
+/// cursor's colour and draws the character on it in the cursor's text
+/// colour, upright and regular, with nothing else
+/// (`CursorRenderLayer._renderBlockCursor`, `BaseRenderLayer._fillCharTrueColor`:
+/// `_getFont(false, false)` and a bare `fillText`) — no underline of any
+/// style, no link's dashes, no strike-through, no overline, no bold or
+/// italic face.
 fn frame_cell(
     cell: &Cell,
     colors: &Colors,
@@ -472,12 +480,17 @@ fn frame_cell(
     } else {
         text(cell)
     };
-    let (fg, bg) = if under_block_cursor {
-        (theme.cursor_text, rgba(colors.cursor()))
-    } else {
-        colours(cell, colors)
-    };
-    let underline = underline_style(cell, under_block_cursor);
+    if under_block_cursor {
+        return FrameCell {
+            text,
+            width,
+            fg: theme.cursor_text,
+            bg: rgba(colors.cursor()),
+            style: CellStyle::default(),
+        };
+    }
+    let (fg, bg) = colours(cell, colors);
+    let underline = underline_style(cell);
     let underline_color = underline_colour(cell, colors, fg);
     FrameCell {
         text,
@@ -507,18 +520,16 @@ fn frame_cell(
 ///   (`ExtendedAttrs.underlineStyle`), which makes it underlined
 ///   (`AttributeData.isUnderline`; `AttributeData.ts:38-43, 152-158`). The
 ///   link under the pointer is underlined again, over it (a [`FrameSpan`]).
-///   None under a block cursor: xterm's canvas cursor fills its cell whole
-///   and draws its character on it bare
-///   (`CursorRenderLayer._renderBlockCursor`).
-/// - **Else** SGR 4's style — under a block cursor too, though xterm's
-///   cursor covers it there.
-fn underline_style(cell: &Cell, under_block_cursor: bool) -> Option<UnderlineStyle> {
+/// - **Else** SGR 4's style.
+///
+/// A cell under a focused block cursor has none ([`frame_cell`]).
+fn underline_style(cell: &Cell) -> Option<UnderlineStyle> {
     let flags = cell.flags();
     if flags.hidden() {
         return None;
     }
     if cell.hyperlink().is_some() {
-        return (!under_block_cursor).then_some(UnderlineStyle::Dashed);
+        return Some(UnderlineStyle::Dashed);
     }
     match flags.underline_style() {
         VtUnderline::None => None,

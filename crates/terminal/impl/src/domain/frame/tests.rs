@@ -305,18 +305,86 @@ fn a_block_cursor_paints_its_cell_in_cursor_colours() {
     );
 }
 
+/// What `read` finds in the Frame of `bytes` written on a 6 × 2 screen, the
+/// cursor moved onto column 1 of its first row, `highlights` laid over:
+/// under a focused block cursor in its blink's on phase, then under every
+/// other cursor — the block's off phase, a hollow one, an underline and a
+/// bar.
+fn under_each_cursor<T>(
+    bytes: &str,
+    highlights: &[Highlight],
+    read: impl Fn(&Frame) -> T,
+) -> (T, [T; 4]) {
+    let drawn = |decscusr: u8, cursor: CursorLook| {
+        let bytes = format!("{bytes}\x1b[1;2H\x1b[{decscusr} q");
+        let em = screen(6, 2, bytes.as_bytes());
+        let overlay = Overlay {
+            highlights,
+            cursor,
+            preedit: None,
+            bar: Bar::default(),
+        };
+        read(&build(em.view(), Viewport::Bottom, 2, &theme(), &overlay).frame)
+    };
+    let on = CursorLook::Focused { on: true };
+    (
+        drawn(2, on),
+        [
+            drawn(2, CursorLook::Focused { on: false }),
+            drawn(2, CursorLook::Unfocused),
+            drawn(4, on),
+            drawn(6, on),
+        ],
+    )
+}
+
 #[test]
-fn an_underline_under_a_block_cursor_takes_the_cursor_s_text_colour() {
-    let f = frame(&screen(4, 2, b"\x1b[4mab\x1b[D"), Viewport::Bottom, &[]);
-    let t = theme();
-    assert_eq!(
-        cell(&f, 0, 1).style.underline.map(|u| u.color),
-        Some(t.cursor_text)
-    );
-    assert_eq!(
-        cell(&f, 0, 0).style.underline.map(|u| u.color),
-        Some(t.foreground)
-    );
+fn a_block_cursor_s_cells_show_no_sgr_underline_of_any_style() {
+    // On a wide character, so on both its columns.
+    for sgr in ["4", "4:2", "4:3", "4:4", "4:5"] {
+        let bytes = format!("a\x1b[{sgr}m日");
+        let (block, others) = under_each_cursor(&bytes, &[], |f| {
+            [1, 2].map(|col| cell(f, 0, col).style.underline.is_some())
+        });
+        assert_eq!(block, [false; 2], "SGR {sgr} under the block");
+        assert_eq!(others, [[true; 2]; 4], "SGR {sgr} under any other cursor");
+    }
+}
+
+#[test]
+fn a_block_cursor_s_cell_shows_no_strike_through() {
+    let (block, others) = under_each_cursor("a\x1b[9mb", &[], |f| cell(f, 0, 1).style.strike);
+    assert!(!block);
+    assert_eq!(others, [true; 4]);
+}
+
+#[test]
+fn a_block_cursor_s_cell_shows_no_overline() {
+    let (block, others) = under_each_cursor("a\x1b[53mb", &[], |f| cell(f, 0, 1).style.overline);
+    assert!(!block);
+    assert_eq!(others, [true; 4]);
+}
+
+#[test]
+fn a_block_cursor_s_glyph_is_not_bold() {
+    let (block, others) = under_each_cursor("a\x1b[1mb", &[], |f| {
+        (cell(f, 0, 1).text.clone(), cell(f, 0, 1).style.bold)
+    });
+    assert_eq!(block, (CellText::Char('b'), false), "the glyph, regular");
+    for other in others {
+        assert_eq!(other, (CellText::Char('b'), true));
+    }
+}
+
+#[test]
+fn a_block_cursor_s_glyph_is_not_italic() {
+    let (block, others) = under_each_cursor("a\x1b[3mb", &[], |f| {
+        (cell(f, 0, 1).text.clone(), cell(f, 0, 1).style.italic)
+    });
+    assert_eq!(block, (CellText::Char('b'), false), "the glyph, upright");
+    for other in others {
+        assert_eq!(other, (CellText::Char('b'), true));
+    }
 }
 
 #[test]

@@ -30,7 +30,7 @@ pub struct Frame {
     /// viewport's offset is, see [`Viewport::At`]).
     pub offset_px: f32,
     /// Where the cursor stands and how it looks; a Block cursor's colours are
-    /// already in its cells.
+    /// already in its cells, each a bare glyph on them.
     pub cursor: Option<FrameCursor>,
     /// Highlighted runs, one per frame row they cover, drawn over the text in
     /// this order.
