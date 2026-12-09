@@ -83,3 +83,10 @@ harness = false
 [[bench]]
 name = "feeder"
 harness = false
+
+# What the first show of sixteen panes costs the thread that makes them, at
+# KeepDeck's pane sizes (`cargo bench -p keepdeck-terminal --bench
+# first_show`), run by hand.
+[[bench]]
+name = "first_show"
+harness = false

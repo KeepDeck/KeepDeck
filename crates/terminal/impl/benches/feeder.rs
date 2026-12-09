@@ -14,12 +14,18 @@
 //!    packing.
 //!
 //! Each terminal writes to a PTY that drops everything, and is shown in one
-//! view of its size on a display that only counts its Frames.
+//! view of its size on a display that only counts its Frames. The output,
+//! the colours and the PTY are `support/agent.rs`'s, which the first show's
+//! bench is fed by too.
 //!
 //! The CPU is the whole process's (`getrusage`): the feeder, the history's
 //! packer, and this thread, which only hands the pieces over and waits.
 //! Run once by hand, `cargo bench -p keepdeck-terminal --bench feeder`; no
 //! threshold is checked.
+
+#[cfg(target_os = "macos")]
+#[path = "support/agent.rs"]
+mod agent;
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -39,14 +45,14 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::clipboard::{Clipboard, Reply};
     use keepdeck_terminal::domain::display::TerminalDisplay;
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
-    use keepdeck_terminal::domain::terminal::{setup, Grid, PtyWriter};
-    use keepdeck_terminal::domain::theme::{Rgba, TerminalTheme};
+    use keepdeck_terminal::domain::terminal::{setup, Grid};
     use keepdeck_terminal::infrastructure::terminals::Terminals;
     use keepdeck_vt::VtEmulator;
+
+    use crate::agent::{stream, theme, Discard};
 
     const GRID: Grid = Grid {
         cols: 120,
@@ -60,6 +66,8 @@ mod measure {
     const SMALL: usize = 4 << 10;
     const LARGE: usize = 64 << 10;
     const MB: f64 = 1e6;
+    /// The output's seed.
+    const SEED: u64 = 0x6b65_6570_6465_636b;
 
     /// The process's CPU time so far, user and system.
     fn cpu() -> Duration {
@@ -71,159 +79,6 @@ mod measure {
         let usage = unsafe { usage.assume_init() };
         let time = |at: libc::timeval| Duration::new(at.tv_sec as u64, at.tv_usec as u32 * 1000);
         time(usage.ru_utime) + time(usage.ru_stime)
-    }
-
-    /// A seeded linear congruential generator (Knuth's MMIX constants): bench
-    /// tooling that makes the input, kept here as keepdeck-vt's benches keep
-    /// theirs. Benches of two crates share code only through a crate or an
-    /// API made for them, and a few lines that make test input earn neither.
-    struct Lcg(u64);
-
-    impl Lcg {
-        fn next(&mut self) -> u64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            self.0 >> 33
-        }
-
-        /// In `low..=high`.
-        fn int(&mut self, low: usize, high: usize) -> usize {
-            low + (self.next() % (high - low + 1) as u64) as usize
-        }
-
-        fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
-            items[self.int(0, items.len() - 1)]
-        }
-    }
-
-    const WORDS: &[&str] = &[
-        "the",
-        "a",
-        "to",
-        "of",
-        "and",
-        "is",
-        "for",
-        "file",
-        "test",
-        "src",
-        "fn",
-        "let",
-        "impl",
-        "match",
-        "Ok",
-        "Err",
-        "Some",
-        "None",
-        "cargo",
-        "build",
-        "passed",
-        "failed",
-        "Reading",
-        "Editing",
-        "Bash",
-        "Grep",
-        "tokens",
-        "agent",
-        "pane",
-        "terminal",
-        "render",
-        "row",
-        "src/app/ptyManager.ts",
-        "crates/terminal/impl/src/lib.rs",
-        "=>",
-        "::",
-        "{}",
-        "42",
-        "1024",
-    ];
-
-    /// What a word may be drawn in: the basic colours, bold and dim, the
-    /// 256-colour and the truecolor forms.
-    const STYLES: &[&str] = &[
-        "\x1b[31m",
-        "\x1b[32m",
-        "\x1b[33m",
-        "\x1b[36m",
-        "\x1b[1m",
-        "\x1b[2m",
-        "\x1b[38;5;208m",
-        "\x1b[38;2;120;160;240m",
-    ];
-
-    /// One line of an agent's output: words up to a random width, about one
-    /// in four styled, some lines led by a dim marker.
-    fn line(rng: &mut Lcg, out: &mut String) {
-        let width = rng.int(16, GRID.cols as usize - 2);
-        let mut cols = 0;
-        if rng.int(0, 3) == 0 {
-            out.push_str("\x1b[90m•\x1b[0m ");
-            cols += 2;
-        }
-        loop {
-            let word = rng.pick(WORDS);
-            if cols + word.len() + 1 > width {
-                break;
-            }
-            if rng.int(0, 3) == 0 {
-                out.push_str(rng.pick(STYLES));
-                out.push_str(word);
-                out.push_str("\x1b[0m");
-            } else {
-                out.push_str(word);
-            }
-            out.push(' ');
-            cols += word.len() + 1;
-        }
-        out.push_str("\r\n");
-    }
-
-    /// At least `bytes` of agent-like output.
-    fn stream(bytes: usize) -> Vec<u8> {
-        let mut rng = Lcg(0x6b65_6570_6465_636b);
-        let mut out = String::with_capacity(bytes + 256);
-        while out.len() < bytes {
-            line(&mut rng, &mut out);
-        }
-        out.into_bytes()
-    }
-
-    fn theme() -> TerminalTheme {
-        let rgb = |r, g, b| Rgba { r, g, b, a: 255 };
-        TerminalTheme {
-            foreground: rgb(212, 212, 216),
-            background: rgb(18, 18, 20),
-            cursor: rgb(236, 236, 239),
-            cursor_text: rgb(18, 18, 20),
-            selection: rgb(114, 165, 243),
-            found: rgb(255, 254, 61),
-            found_current: rgb(238, 146, 59),
-            scrollbar: rgb(255, 255, 255),
-            ansi: std::array::from_fn(|i| {
-                let i = 15 * i as u8;
-                rgb(i, 255 - i, i / 2)
-            }),
-        }
-    }
-
-    /// The PTY each terminal writes to, and the clipboard: they drop
-    /// everything.
-    struct Discard;
-
-    impl PtyWriter for Discard {
-        fn write(&self, _: Vec<u8>) {}
-
-        fn resize(&self, _: Grid) {}
-    }
-
-    impl Clipboard for Discard {
-        fn write(&self, _: String) {}
-
-        fn text(&self, _: Reply) {}
-
-        fn image_file(&self, _: Reply) {}
     }
 
     /// The display the terminals are shown on: a word for every Frame.
@@ -301,7 +156,7 @@ mod measure {
 
     /// 1: a heavy agent's pace.
     fn heavy(terminals: &Terminals, frames: &Receiver<()>) {
-        let bytes = stream((HEAVY * PACED.as_secs_f64()) as usize + SMALL);
+        let bytes = stream(SEED, (HEAVY * PACED.as_secs_f64()) as usize + SMALL, GRID);
         let every = Duration::from_secs_f64(SMALL as f64 / HEAVY);
         let (wall, used, count) = fed(terminals, frames, SessionId(1), |output| {
             let start = Instant::now();
@@ -379,7 +234,7 @@ mod measure {
     pub fn run() {
         let (terminals, frames) = terminals();
         heavy(&terminals, &frames);
-        let bytes = stream(FLOOD);
+        let bytes = stream(SEED, FLOOD, GRID);
         flood(&terminals, &frames, &bytes, SMALL, SessionId(2));
         flood(&terminals, &frames, &bytes, LARGE, SessionId(3));
     }
