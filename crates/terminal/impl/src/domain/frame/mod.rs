@@ -205,7 +205,7 @@ pub struct FrameSpan {
 
 /// How a span is drawn over its cells: a tint over the whole cell, or a
 /// line along its bottom (the link under the pointer, as xterm draws it —
-/// over the dashes an OSC 8 link's cells carry).
+/// on an OSC 8 link, over its cells' dashes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpanLook {
     Tint,
