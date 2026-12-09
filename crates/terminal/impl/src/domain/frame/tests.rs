@@ -419,6 +419,21 @@ fn a_block_cursor_s_cells_show_no_selection_tint() {
 }
 
 #[test]
+fn a_block_cursor_cuts_only_its_own_row_s_spans() {
+    let laid = [highlight(
+        HighlightKind::Selection,
+        Shape::Linear,
+        (0, 0),
+        (1, 4),
+    )];
+    let (block, others) = under_each_cursor("abcd\r\nefgh", &laid, spans_of);
+    assert_eq!(block, [(0, 0, 1), (0, 2, 6), (1, 0, 4)]);
+    for spans in others {
+        assert_eq!(spans, [(0, 0, 6), (1, 0, 4)]);
+    }
+}
+
+#[test]
 fn a_block_cursor_s_cell_shows_no_found_tint() {
     for kind in [HighlightKind::Found, HighlightKind::FoundCurrent] {
         let (block, others) = spans_around_the_cursor("abcd", kind);
