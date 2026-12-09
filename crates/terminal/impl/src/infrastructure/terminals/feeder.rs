@@ -83,8 +83,6 @@ pub(super) enum Inbound {
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
     /// tell what was handed to it.
     Copy(Copying, Answer),
-    /// The pointer over a view.
-    Pointer { view: ViewId, pointer: Pointer },
     /// Select all of a view's buffer.
     Select { view: ViewId, select: Select },
     /// The link a click at `point` of `view` opens, to `answer`.
@@ -341,13 +339,6 @@ impl Feeder {
                 self.copies.push_back((copying, done));
                 self.steps(Step::Terminal(Event::Copy))
             }
-            Inbound::Pointer { view, pointer } => {
-                let at = crate::infrastructure::now();
-                match self.hit(view, pointer, at) {
-                    Some(event) => self.steps(Step::Views(event)),
-                    None => Flow::On,
-                }
-            }
             Inbound::Select {
                 view,
                 select: Select::All,
@@ -434,8 +425,8 @@ impl Feeder {
 
     /// `input` where the keys' route says: what goes to the program handed
     /// to the terminal's machine, which says whether it is written now or
-    /// kept; what a view hears to the views; a paste of the pasteboard
-    /// read from it.
+    /// kept; what a view hears to the views — the pointer with what lies
+    /// under it; a paste of the pasteboard read from it.
     fn input(&mut self, input: Input) -> Flow {
         let at = crate::infrastructure::now();
         match keys::route(input) {
@@ -460,6 +451,10 @@ impl Feeder {
                 }));
                 Flow::On
             }
+            Route::Pointer { view, pointer } => match self.hit(view, pointer, at) {
+                Some(event) => self.steps(Step::Views(event)),
+                None => Flow::On,
+            },
         }
     }
 
@@ -742,9 +737,12 @@ impl Feeder {
                     queue.push_back(Step::Views(event));
                 }
             }
-            // Kept in the views' state; the page hears them through the
-            // facts' doors, which do not reach it yet.
-            views::Effect::Selected { .. } | views::Effect::Hovered { .. } => {}
+            views::Effect::Selected { view, has } => {
+                (self.out)(self.session, Out::Selected { view, has });
+            }
+            views::Effect::Hovered { view, hover } => {
+                (self.out)(self.session, Out::Hovered { view, hover });
+            }
         }
     }
 

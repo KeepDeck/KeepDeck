@@ -16,11 +16,15 @@
 //! a cell either side ([`PAD`]).
 
 use keepdeck_vt::{LineNo, LineText, ShownRow};
+use serde::Serialize;
+use ts_rs::TS;
 
 use super::frame::TextPoint;
 
 /// What a link leads to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum LinkKind {
     /// A web page: its URL.
     Url,
@@ -30,7 +34,8 @@ pub enum LinkKind {
 }
 
 /// A link to open.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Link {
     pub kind: LinkKind,
     /// The URL, or the path without its `:line(:col)`.

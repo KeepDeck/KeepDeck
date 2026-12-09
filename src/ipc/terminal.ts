@@ -1,21 +1,27 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { SessionId } from "./generated/lifecycle/SessionId";
 import type { Copied } from "./generated/terminal/Copied";
+import type { CssPoint } from "./generated/terminal/CssPoint";
 import type { Input } from "./generated/terminal/Input";
 import type { Layout } from "./generated/terminal/Layout";
+import type { Link } from "./generated/terminal/Link";
 import type { MarkerFormat } from "./generated/terminal/MarkerFormat";
+import type { Select } from "./generated/terminal/Select";
 import type { TerminalFact } from "./generated/terminal/TerminalFact";
 import type { TerminalTheme } from "./generated/terminal/TerminalTheme";
 import type { TextSize } from "./generated/terminal/TextSize";
 import type { Took } from "./generated/terminal/Took";
 import type { Unclaimed } from "./generated/terminal/Unclaimed";
+import type { ViewId } from "./generated/terminal/ViewId";
 import type { ViewTerminal } from "./generated/terminal/ViewTerminal";
 
 /**
  * The window's terminal core as the page meets it: a page life's claim of
  * the window's terminals, the layout of its terminal views, the input to a
- * terminal, the copy of its buffer and the history's limit. Their wire
- * types are generated from Rust (./generated/terminal).
+ * terminal, a view's selection, the copy of its buffer or of a view's
+ * selection, the link under a point of a view, the wheel's claim of the
+ * window's scroll gesture and the history's limit. Their wire types are
+ * generated from Rust (./generated/terminal).
  */
 
 /** What a claim came to: the window's terminals are this page life's, its
@@ -52,16 +58,36 @@ export function layoutTerminals(layout: Layout, terminals: ViewTerminal[]): Prom
 }
 
 /** `input` for `session`'s terminal — a key, text, a paste, a composition,
- * the focus, dropped paths, a paste of the pasteboard — in the order sent:
- * answers whether the session has a terminal to take it. */
+ * the focus, dropped paths, a paste of the pasteboard, the pointer over a
+ * view — in the order sent: answers whether the session has a terminal to
+ * take it. */
 export function inputTerminal(session: SessionId, input: Input): Promise<Took> {
   return invoke<Took>("term_input", { session, input });
 }
 
-/** `session`'s whole shown buffer — its history and its screen — put on
- * the clipboard: answers what its terminal handed there. */
-export function copyTerminal(session: SessionId): Promise<Copied> {
-  return invoke<Copied>("term_copy", { session });
+/** `session`'s whole shown buffer — its history and its screen — or, with
+ * a `view`, that view's selection, put on the clipboard: answers what its
+ * terminal handed there. */
+export function copyTerminal(session: SessionId, view: ViewId | null = null): Promise<Copied> {
+  return invoke<Copied>("term_copy", { session, view });
+}
+
+/** `select` in `view` of `session`'s terminal, in the order of its input:
+ * answers whether the session has a terminal to take it. */
+export function selectTerminal(session: SessionId, view: ViewId, select: Select): Promise<Took> {
+  return invoke<Took>("term_select", { session, view, select });
+}
+
+/** The link a click at `point` (CSS px from the view's top-left) of `view`
+ * of `session`'s terminal opens: none when nothing is there. */
+export function terminalLink(session: SessionId, view: ViewId, point: CssPoint): Promise<Link | null> {
+  return invoke<Link | null>("term_link", { session, view, point });
+}
+
+/** The page claims the window's scroll gesture for `view`, the pointer at
+ * `point` over it: the wheel turns it from now on. */
+export function claimTerminalWheel(view: ViewId, point: CssPoint): Promise<void> {
+  return invoke("term_wheel", { view, point });
 }
 
 /** How many rows of history every terminal keeps: the page's setting. */

@@ -35,10 +35,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
 use keepdeck_terminal::domain::display::ScrollerStyle;
+use keepdeck_terminal::domain::gesture::CssPoint;
 use keepdeck_terminal::domain::keys::{Entry, Input};
 use keepdeck_terminal::domain::layout::{Layout, ViewId, ViewTerminal};
+use keepdeck_terminal::domain::links::Link;
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
+use keepdeck_terminal::domain::pointer::CursorKind;
+use keepdeck_terminal::domain::selection::Select;
 use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
@@ -72,6 +76,16 @@ pub enum TerminalFact {
     /// cell `col`, `row` of its Frame: the cursor's, after the text an input
     /// method composes.
     Caret { view: ViewId, col: u16, row: u16 },
+    /// Whether `view` has a selection changed: what a copy of the view
+    /// reads.
+    Selected { view: ViewId, has: bool },
+    /// What the pointer over `view` shows changed: the cursor it shows, and
+    /// whether a link is under it.
+    Hover {
+        view: ViewId,
+        cursor: CursorKind,
+        link: bool,
+    },
     /// The display's cell, in physical px at the window's scale: what a
     /// hole's size is counted in.
     CellMetrics { cell: CellMetrics },
@@ -236,21 +250,54 @@ impl TerminalCore {
         }
     }
 
-    /// `session`'s whole shown buffer — its history and its screen — copied
-    /// from its terminal straight to the clipboard, after everything given
-    /// the terminal before and once an update its program holds open is
-    /// shown: answers what was handed to the clipboard, once it is — not
-    /// whether the system's clipboard took it. Nothing for a session with no
-    /// terminal, and when the app closes or the terminal is released first.
-    pub async fn copy(&self, session: SessionId) -> Copied {
+    /// `session`'s whole shown buffer — its history and its screen — or,
+    /// with a `view`, that view's selection, copied from its terminal
+    /// straight to the clipboard, after everything given the terminal
+    /// before and once an update its program holds open is shown: answers
+    /// what was handed to the clipboard, once it is — not whether the
+    /// system's clipboard took it. Nothing for a session with no terminal,
+    /// a view that selects nothing, and when the app closes or the terminal
+    /// is released first.
+    pub async fn copy(&self, session: SessionId, view: Option<ViewId>) -> Copied {
         let (answer, answered) = oneshot::channel();
-        match self.terminals() {
-            Some(terminals) => terminals.copy(session, move |copied| {
-                let _ = answer.send(copied);
-            }),
-            None => return Copied::Nothing,
+        let done = move |copied| {
+            let _ = answer.send(copied);
+        };
+        match (self.terminals(), view) {
+            (Some(terminals), None) => terminals.copy(session, done),
+            (Some(terminals), Some(view)) => terminals.copy_view(session, view, done),
+            (None, _) => return Copied::Nothing,
         }
         answered.await.unwrap_or(Copied::Nothing)
+    }
+
+    /// `select` in `view` of `session`'s terminal, in the order its input
+    /// comes: whether it has one to take it — none before the first claim.
+    pub fn select(&self, session: SessionId, view: ViewId, select: Select) -> Took {
+        match self.terminals() {
+            Some(terminals) => terminals.select(session, view, select),
+            None => Took::NoTerminal,
+        }
+    }
+
+    /// The link a click at `point` of `view` of `session`'s terminal opens,
+    /// once the terminal has read what was given it before: none for a
+    /// session with no terminal, and when the app closes or the terminal is
+    /// released first.
+    pub async fn link(&self, session: SessionId, view: ViewId, point: CssPoint) -> Option<Link> {
+        let (answer, answered) = oneshot::channel();
+        self.terminals()?.link(session, view, point, move |link| {
+            let _ = answer.send(link);
+        });
+        answered.await.ok().flatten()
+    }
+
+    /// The page claims the window's scroll gesture for `view`, the pointer
+    /// at `point` over it. Nothing before the first claim.
+    pub fn wheel(&self, view: ViewId, point: CssPoint) {
+        if let Some(terminals) = self.terminals() {
+            terminals.claim(view, point);
+        }
     }
 
     /// Every terminal of the window keeps `rows` rows of history from now
@@ -272,8 +319,10 @@ impl TerminalCore {
     }
 }
 
-/// What the window's terminals hand out, routed: a title, a fall and a
-/// terminal's last word go to the page. The clipboard is the Clipboard
+/// What the window's terminals hand out, routed: a title, a fall, a
+/// terminal's last word, its launch, the person's entry, and what its views
+/// say — where the caret stands, whether one selects, what the pointer
+/// shows over one — go to the page. The clipboard is the Clipboard
 /// port's, and no request for it comes out; the directory, a prompt's marks
 /// and the icon name have no reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
@@ -288,6 +337,12 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
                 view,
                 col: caret.col,
                 row: caret.row,
+            },
+            Out::Selected { view, has } => TerminalFact::Selected { view, has },
+            Out::Hovered { view, hover } => TerminalFact::Hover {
+                view,
+                cursor: hover.cursor,
+                link: hover.link,
             },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
@@ -356,15 +411,49 @@ pub fn term_input(core: tauri::State<'_, TerminalCore>, session: SessionId, inpu
     core.input(session, input)
 }
 
-/// A terminal's whole shown buffer copied to the clipboard, answered with
-/// what its terminal handed to the clipboard once it has. Never an error: an
-/// async door that borrows the app's state answers a `Result`.
+/// A terminal's whole shown buffer, or a view's selection, copied to the
+/// clipboard, answered with what its terminal handed to the clipboard once
+/// it has. Never an error: an async door that borrows the app's state
+/// answers a `Result`.
 #[tauri::command]
 pub async fn term_copy(
     core: tauri::State<'_, TerminalCore>,
     session: SessionId,
+    view: Option<ViewId>,
 ) -> Result<Copied, String> {
-    Ok(core.copy(session).await)
+    Ok(core.copy(session, view).await)
+}
+
+/// A selection the page asks of a terminal's view: all of it. A plain
+/// command, in the order of the terminal's input. Answers whether the
+/// session has a terminal to take it.
+#[tauri::command]
+pub fn term_select(
+    core: tauri::State<'_, TerminalCore>,
+    session: SessionId,
+    view: ViewId,
+    select: Select,
+) -> Took {
+    core.select(session, view, select)
+}
+
+/// The link a click at a point of a terminal's view opens, if any. Never an
+/// error: an async door that borrows the app's state answers a `Result`.
+#[tauri::command]
+pub async fn term_link(
+    core: tauri::State<'_, TerminalCore>,
+    session: SessionId,
+    view: ViewId,
+    point: CssPoint,
+) -> Result<Option<Link>, String> {
+    Ok(core.link(session, view, point).await)
+}
+
+/// The page claims the window's scroll gesture for a view, the pointer at a
+/// point over it: the wheel's door.
+#[tauri::command]
+pub fn term_wheel(core: tauri::State<'_, TerminalCore>, view: ViewId, point: CssPoint) {
+    core.wheel(view, point);
 }
 
 /// How many rows of history each terminal keeps: the page's setting.

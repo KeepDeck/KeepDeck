@@ -208,12 +208,16 @@ impl Pasteboard {
 }
 
 /// Everything the terminals hand out, write and show, kept by session until
-/// a test asks — but that a terminal is launched, which is kept apart.
+/// a test asks — but that a terminal is launched, and what its views say
+/// of the pointer, which are kept apart.
 struct Ears {
     heard: Receiver<Heard>,
     kept: Vec<Heard>,
     /// Each word that a terminal is launched, by its session.
     launched: Vec<SessionId>,
+    /// Each word of a view's selection or of what the pointer shows over
+    /// it, in order.
+    pointed: Vec<Out>,
     /// What each PTY made here says through.
     line: Line,
     /// What went on the clipboard.
@@ -238,9 +242,16 @@ impl Ears {
         loop {
             let left = end.checked_duration_since(Instant::now())?;
             let heard = self.heard.recv_timeout(left).ok()?;
-            if heard.said == Said::Out(Out::Launched) {
-                self.launched.push(heard.session);
-                continue;
+            match heard.said {
+                Said::Out(Out::Launched) => {
+                    self.launched.push(heard.session);
+                    continue;
+                }
+                Said::Out(out @ (Out::Selected { .. } | Out::Hovered { .. })) => {
+                    self.pointed.push(out);
+                    continue;
+                }
+                _ => {}
             }
             if heard.session == session {
                 return Some(heard);
@@ -297,6 +308,7 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
             heard,
             kept: Vec::new(),
             launched: Vec::new(),
+            pointed: Vec::new(),
             line,
             pasteboard,
         },

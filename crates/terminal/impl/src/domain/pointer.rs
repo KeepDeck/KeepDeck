@@ -22,6 +22,8 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use keepdeck_vt::{Mods, Toward, VtEmulator};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::frame::{self, TextPoint, Viewport};
 use super::gesture::CssPoint;
@@ -31,7 +33,9 @@ use super::views::Metrics;
 
 /// The buttons a pointer event names: the one pressed or released, or the
 /// one held as it moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Button {
     Left,
     Middle,
@@ -41,7 +45,9 @@ pub enum Button {
 }
 
 /// What the pointer did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Action {
     Down,
     Move,
@@ -51,17 +57,54 @@ pub enum Action {
 /// A pointer event over a view: where — CSS px from the view's top-left
 /// corner, outside it while a drag goes on — which button did what, the
 /// clicks in a row (the DOM's `detail`), and the modifiers held.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Pointer {
     pub at: CssPoint,
     pub button: Button,
     pub action: Action,
     pub clicks: u32,
+    #[serde(with = "held")]
+    #[ts(as = "Held")]
     pub mods: Mods,
 }
 
+/// The modifiers held, as the page names them: Cmd is `meta`, Option
+/// `alt`.
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
+struct Held {
+    shift: bool,
+    alt: bool,
+    ctrl: bool,
+    meta: bool,
+}
+
+/// The modifiers the page sends, read as keepdeck-vt's.
+mod held {
+    use keepdeck_vt::Mods;
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(page: D) -> Result<Mods, D::Error> {
+        let super::Held {
+            shift,
+            alt,
+            ctrl,
+            meta,
+        } = super::Held::deserialize(page)?;
+        Ok(Mods {
+            shift,
+            alt,
+            ctrl,
+            meta,
+        })
+    }
+}
+
 /// The cursor the pointer shows over a view, a code the page maps to CSS.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum CursorKind {
     #[default]
     Text,

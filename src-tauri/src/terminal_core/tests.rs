@@ -18,11 +18,14 @@ use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_terminal::domain::clipboard::Reply;
 use keepdeck_terminal::domain::display::{DisplayFact, TerminalDisplay};
 use keepdeck_terminal::domain::frame::Frame;
+use keepdeck_terminal::domain::gesture::{Phase, ScrollInput};
 use keepdeck_terminal::domain::keys::{Entry, Writer};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Placed, ViewId};
+use keepdeck_terminal::domain::links::LinkKind;
+use keepdeck_terminal::domain::pointer::{Action, Button, Pointer};
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_terminal::infrastructure::terminals::{Terminals, Took};
-use keepdeck_vt::{LineNo, PromptMark};
+use keepdeck_vt::{LineNo, Mods, PromptMark};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Condvar;
 use std::time::{Duration, Instant};
@@ -785,7 +788,7 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
     let window = Box::new(RecordingWindow::new(|_| ()));
     let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
     assert_eq!(
-        core.copy(SessionId(1)).await,
+        core.copy(SessionId(1), None).await,
         Copied::Nothing,
         "no claim, no terminal"
     );
@@ -797,7 +800,7 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
     hear(&heard, &title(id, "printed"));
     let text = numbers(1, 30);
     assert_eq!(
-        core.copy(id).await,
+        core.copy(id, None).await,
         Copied::Text {
             lines: 30,
             bytes: text.len() as u32
@@ -805,7 +808,7 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
     );
     assert_eq!(pasteboard.texts(), [text], "on the core's clipboard");
     assert_eq!(
-        core.copy(SessionId(99)).await,
+        core.copy(SessionId(99), None).await,
         Copied::Nothing,
         "a session with no terminal"
     );
@@ -827,7 +830,7 @@ async fn the_history_limit_the_page_sets_is_what_its_terminals_keep() {
     let script = r"seq 1 40; printf '\033]2;printed\007'; sleep 30";
     let (id, _page) = shell(&sessions, &core, 1, script).await;
     hear(&heard, &title(id, "printed"));
-    let copied = core.copy(id).await;
+    let copied = core.copy(id, None).await;
     assert_eq!(pasteboard.texts(), [numbers(13, 40)]);
     assert!(matches!(copied, Copied::Text { lines: 28, .. }));
     sessions.stop_and_wait(id).await;
@@ -1088,5 +1091,180 @@ async fn a_paste_of_the_pasteboard_reads_the_cores_clipboard() {
     );
     core.input(id, enter());
     hear(&heard, &title(id, "/tmp/shot.png"));
+    sessions.stop_and_wait(id).await;
+}
+
+/// The pointer at `x`, `y` CSS px of a view: `button` did `action`, once,
+/// nothing held.
+fn pointer(action: Action, button: Button, x: f64, y: f64) -> Pointer {
+    Pointer {
+        at: CssPoint { x, y },
+        button,
+        action,
+        clicks: 1,
+        mods: Mods::default(),
+    }
+}
+
+/// Waits for `view` to be shown a Frame `ok` takes, passing over the rest.
+fn shown_such(told: &Receiver<Told>, view: ViewId, ok: impl Fn(&Frame) -> bool) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match told.recv_timeout(left) {
+            Ok(Told::Show(shown, frame)) if shown == view && ok(&frame) => return,
+            Ok(_) => {}
+            Err(_) => panic!("{view:?} never showed such a Frame"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pointers_doors_select_copy_and_find_a_link_and_the_page_hears_of_it() {
+    let sessions = SessionMachine::start();
+    let pasteboard = Arc::new(Pasteboard::default());
+    let (tell, told) = channel();
+    let window = Box::new(RecordingWindow::new(move |told| {
+        let _ = tell.send(told);
+    }));
+    let core = TerminalCore::new(sessions.clone(), Arc::clone(&pasteboard) as _, window);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let (id, _page) = shell(
+        &sessions,
+        &core,
+        1,
+        "printf 'hello https://a.b/c'; sleep 30",
+    )
+    .await;
+    let view = one_view(&core, id).view;
+    shown_in(&told, view, "hello https://a.b/c");
+    // A cell is 8 × 16 CSS px. Over the URL's second cell, no button held.
+    let over = pointer(Action::Move, Button::None, 60.0, 8.0);
+    assert_eq!(
+        core.input(
+            id,
+            Input::Pointer {
+                view,
+                pointer: over
+            }
+        ),
+        Took::Taken
+    );
+    hear(
+        &heard,
+        &TerminalFact::Hover {
+            view,
+            cursor: CursorKind::Pointer,
+            link: true,
+        },
+    );
+    let url = Link {
+        kind: LinkKind::Url,
+        target: "https://a.b/c".into(),
+    };
+    assert_eq!(
+        core.link(id, view, CssPoint { x: 60.0, y: 8.0 }).await,
+        Some(url)
+    );
+    assert_eq!(core.link(SessionId(99), view, over.at).await, None);
+    // A drag over `hello`, to the boundary after its last cell.
+    for (action, x) in [
+        (Action::Down, 1.0),
+        (Action::Move, 39.0),
+        (Action::Up, 39.0),
+    ] {
+        let pointer = pointer(action, Button::Left, x, 8.0);
+        core.input(id, Input::Pointer { view, pointer });
+    }
+    hear(&heard, &TerminalFact::Selected { view, has: true });
+    assert_eq!(
+        core.copy(id, Some(view)).await,
+        Copied::Text { lines: 1, bytes: 5 }
+    );
+    assert_eq!(core.select(id, view, Select::All), Took::Taken);
+    core.copy(id, Some(view)).await;
+    assert_eq!(pasteboard.texts(), ["hello", "hello https://a.b/c"]);
+    assert_eq!(
+        core.copy(id, Some(ViewId(9))).await,
+        Copied::Nothing,
+        "a view that selects nothing"
+    );
+    assert_eq!(
+        core.select(SessionId(99), view, Select::All),
+        Took::NoTerminal
+    );
+    sessions.stop_and_wait(id).await;
+}
+
+/// A window whose display records, and which hands on the terminals the
+/// window's scroll events go to: for a test to scroll, as the window's
+/// scroll source does.
+struct Scrolled {
+    recording: RecordingWindow,
+    terminals: Sender<Arc<Terminals>>,
+}
+
+impl WindowDisplay for Scrolled {
+    fn attach(
+        &self,
+        text: TextSize,
+        told: WindowFacts,
+        terminals: &Arc<Terminals>,
+    ) -> Option<Arc<dyn TerminalDisplay>> {
+        let _ = self.terminals.send(Arc::clone(terminals));
+        self.recording.attach(text, told, terminals)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wheels_claim_gives_the_held_gesture_to_its_view() {
+    let sessions = SessionMachine::start();
+    let (tell, told) = channel();
+    let (hand, handed) = channel();
+    let window = Scrolled {
+        recording: RecordingWindow::new(move |told| {
+            let _ = tell.send(told);
+        }),
+        terminals: hand,
+    };
+    let core = TerminalCore::new(sessions.clone(), Arc::new(NoClipboard), Box::new(window));
+    let (facts, _heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let terminals = handed.try_recv().expect("attached");
+    let (id, _page) = shell(
+        &sessions,
+        &core,
+        1,
+        "i=0; while [ $i -lt 40 ]; do echo \"n $i\"; i=$((i+1)); done; printf end; sleep 30",
+    )
+    .await;
+    let view = one_view(&core, id).view;
+    shown_such(&told, view, |frame| recording::text(frame).ends_with("end"));
+    // Two rows of 16 CSS px toward older output: held, no view claimed.
+    let touch = |delta_px, phase, ms| ScrollInput {
+        delta_px,
+        precise: true,
+        phase,
+        momentum_phase: Phase::None,
+        at: Duration::from_millis(ms),
+        mods: Mods::default(),
+    };
+    terminals.scroll(touch(0.0, Phase::Began, 1000));
+    terminals.scroll(touch(32.0, Phase::Changed, 1100));
+    std::thread::sleep(QUIET);
+    assert!(
+        !told
+            .try_iter()
+            .any(|told| matches!(told, Told::Show(shown, _) if shown == view)),
+        "nothing scrolled before the claim"
+    );
+    core.wheel(view, CssPoint { x: 8.0, y: 8.0 });
+    // The screen shows rows 17 to 40; two rows above it, row 15: n 15.
+    shown_such(&told, view, |frame| {
+        recording::text(frame).lines().next() == Some("n 15")
+    });
     sessions.stop_and_wait(id).await;
 }

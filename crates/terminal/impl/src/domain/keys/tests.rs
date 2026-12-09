@@ -4,7 +4,9 @@ use super::{
     entry, key_bytes, navigation, route, writes, Dropped, Entry, Input, Page, Press, PressKey,
     Route, Writer,
 };
+use crate::domain::gesture::CssPoint;
 use crate::domain::layout::ViewId;
+use crate::domain::pointer::{Action, Button, Pointer};
 
 #[path = "../../../../../keepdeck-vt/tests/conformance/keys_rows.rs"]
 mod keys_rows;
@@ -428,4 +430,28 @@ fn a_press_reads_as_the_page_writes_it_its_absent_fields_none() {
         [b"\x1b[13;2u".to_vec()],
         "Shift+Enter"
     );
+}
+
+#[test]
+fn the_pointer_reads_as_the_page_writes_it_and_goes_to_its_view_writing_nothing() {
+    let input: Input = serde_json::from_str(
+        r#"{"kind":"pointer","view":1,"pointer":{"at":{"x":10.5,"y":-3},"button":"left","action":"down","clicks":2,"mods":{"shift":false,"alt":true,"ctrl":false,"meta":true}}}"#,
+    )
+    .expect("a pointer");
+    let pointer = Pointer {
+        at: CssPoint { x: 10.5, y: -3.0 },
+        button: Button::Left,
+        action: Action::Down,
+        clicks: 2,
+        mods: Mods {
+            shift: false,
+            alt: true,
+            ctrl: false,
+            meta: true,
+        },
+    };
+    assert_eq!(input, Input::Pointer { view: V, pointer });
+    assert_eq!(route(input.clone()), Route::Pointer { view: V, pointer });
+    assert!(writes(&input, bracketed(false)).is_empty());
+    assert_eq!(entry(&input, &[b"x".to_vec()]), None, "no entry of its own");
 }

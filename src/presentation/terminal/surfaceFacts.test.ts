@@ -48,12 +48,14 @@ describe("heard — what the page knows of the window's terminals", () => {
     expect(heard(facts, { kind: "freed", session: 3 })).toBe(facts);
   });
 
-  it("changes nothing it keeps when a terminal falls, launches, is entered or moves its caret", () => {
+  it("changes nothing it keeps when a terminal falls, launches, is entered, moves its caret, selects or is hovered", () => {
     const facts = hear({ kind: "title", session: 1, title: "one" });
     expect(heard(facts, { kind: "fell", session: 1 })).toBe(facts);
     expect(heard(facts, { kind: "launched", session: 1 })).toBe(facts);
     expect(heard(facts, { kind: "entered", session: 1, entry: { kind: "text" } })).toBe(facts);
     expect(heard(facts, { kind: "caret", view: 1, col: 2, row: 0 })).toBe(facts);
+    expect(heard(facts, { kind: "selected", view: 1, has: true })).toBe(facts);
+    expect(heard(facts, { kind: "hover", view: 1, cursor: "pointer", link: true })).toBe(facts);
   });
 
   it("leaves what it was given as it was", () => {
@@ -75,6 +77,7 @@ describe("resizesHoles — which facts send the page measuring its holes again",
       { kind: "title", session: 1, title: "t" },
       { kind: "fell", session: 1 },
       { kind: "freed", session: 1 },
+      { kind: "hover", view: 1, cursor: "text", link: false },
     ];
     expect(facts.filter(resizesHoles).map((fact) => fact.kind)).toEqual(["cellMetrics", "scale"]);
   });

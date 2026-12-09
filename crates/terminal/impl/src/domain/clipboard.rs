@@ -57,7 +57,7 @@ pub enum PasteboardRead {
 }
 
 /// What a paste of the pasteboard does next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PasteboardNext {
     /// Paste this.
     Paste(Input),

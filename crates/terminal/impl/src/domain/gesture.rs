@@ -40,6 +40,8 @@ use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_vt::Mods;
+use serde::Deserialize;
+use ts_rs::TS;
 
 use super::layout::ViewId;
 use super::scroll::{self, Sample, GESTURE_END_TIMEOUT};
@@ -76,7 +78,8 @@ pub struct ScrollInput {
 }
 
 /// The pointer over a view, in CSS px from the view's top-left corner.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct CssPoint {
     pub x: f64,
     pub y: f64,

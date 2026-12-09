@@ -2,8 +2,9 @@
 //! id. Each entry is a feeder — a thread that owns the terminal's screen
 //! (keepdeck-vt) and runs its two machines ([`crate::domain::terminal`],
 //! [`crate::domain::views`]) directly, fed through one ordered inbox: the
-//! program's output, its exit, the input for its program, its views' layout
-//! and the display's cell, and its release, in the order they came. Every
+//! program's output, its exit, the input for its program and the pointer
+//! over its views, its views' layout and the display's cell, and its
+//! release, in the order they came. Every
 //! piece of output is read and decided as it comes, with no wait for more,
 //! and each Frame is built on that thread — for a view that shows the
 //! terminal, when its views ask: a terminal no view shows hands out no
@@ -70,7 +71,7 @@ use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::links::Link;
 use crate::domain::metrics::CellMetrics;
-use crate::domain::pointer::Pointer;
+use crate::domain::pointer::Hover;
 use crate::domain::selection::Select;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
@@ -107,6 +108,11 @@ pub enum Out {
     /// `caret` now: the cursor's cell, after the text an input method
     /// composes.
     Caret { view: ViewId, caret: Caret },
+    /// Whether `view` has a selection changed: what a copy of it reads.
+    Selected { view: ViewId, has: bool },
+    /// What the pointer over `view` shows changed: its cursor, and whether
+    /// a link is under it.
+    Hovered { view: ViewId, hover: Hover },
 }
 
 /// What became of an input: a terminal took it — written, or kept to be
@@ -462,13 +468,6 @@ impl Terminals {
             }
             None => done(Copied::Nothing),
         }
-    }
-
-    /// The pointer over `view` of `session`'s terminal, in the order it
-    /// comes: what it does there is the view's. Whether the session has a
-    /// terminal to take it.
-    pub fn pointer(&self, session: SessionId, view: ViewId, pointer: Pointer) -> Took {
-        self.take(session, Inbound::Pointer { view, pointer })
     }
 
     /// `select` in `view` of `session`'s terminal.

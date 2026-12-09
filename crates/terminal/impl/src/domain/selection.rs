@@ -26,6 +26,8 @@ mod tests;
 use std::ops::ControlFlow;
 
 use keepdeck_vt::{clusters, LineNo, LineText, RowId, Toward, VtEmulator};
+use serde::Deserialize;
+use ts_rs::TS;
 
 use super::clipboard::{Clip, Text};
 use super::frame::{self, Highlight, HighlightKind, Shape, TextPoint};
@@ -38,7 +40,9 @@ pub const LINE_END: u32 = u32::MAX;
 pub const SEPARATORS: &str = " ()[]{}',\"`";
 
 /// A selection the page asks of a view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Select {
     /// The whole buffer ([`Selection::all`]).
     All,

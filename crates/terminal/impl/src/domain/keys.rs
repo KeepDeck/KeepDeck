@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::layout::ViewId;
+use super::pointer::Pointer;
 
 /// Shift+Enter, as KeepDeck sends it.
 const SHIFT_ENTER: &[u8] = b"\x1b[13;2u";
@@ -200,7 +201,7 @@ pub struct Dropped {
 }
 
 /// Input for a terminal, in the order the page sends it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
 pub enum Input {
@@ -233,6 +234,8 @@ pub enum Input {
     /// The person pastes what the pasteboard holds: its text, or else the
     /// path of its image.
     Pasteboard,
+    /// The person's pointer over `view`.
+    Pointer { view: ViewId, pointer: Pointer },
 }
 
 impl Input {
@@ -244,7 +247,8 @@ impl Input {
             | Input::Compose { .. }
             | Input::Focus { .. }
             | Input::Drop { .. }
-            | Input::Pasteboard => Writer::Person,
+            | Input::Pasteboard
+            | Input::Pointer { .. } => Writer::Person,
         }
     }
 }
@@ -276,7 +280,7 @@ pub fn key_bytes(key: &KeyPress, modes: Modes) -> Option<Vec<u8>> {
 }
 
 /// Where an input goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Route {
     /// To the program: what bytes it writes is [`writes`]'s.
     Program(Input),
@@ -288,11 +292,14 @@ pub enum Route {
     Focus { view: ViewId, on: bool },
     /// The pasteboard is read for a paste.
     Pasteboard,
+    /// The pointer over `view`: what it does there is the view's.
+    Pointer { view: ViewId, pointer: Pointer },
 }
 
 /// Where `input` goes. Shift+PageUp and Shift+PageDown page the view they
 /// were pressed in, whatever else is held, as xterm does; every other key,
-/// a text, a paste and dropped paths go to the program.
+/// a text, a paste and dropped paths go to the program; the pointer goes
+/// to the view it is over, which says what the program hears of it.
 pub fn route(input: Input) -> Route {
     match input {
         Input::Key { view, press } => match (press.key, press.shift) {
@@ -309,6 +316,7 @@ pub fn route(input: Input) -> Route {
         Input::Compose { view, text } => Route::Compose { view, text },
         Input::Focus { view, on } => Route::Focus { view, on },
         Input::Pasteboard => Route::Pasteboard,
+        Input::Pointer { view, pointer } => Route::Pointer { view, pointer },
         input @ (Input::Text { .. } | Input::Paste { .. } | Input::Drop { .. }) => {
             Route::Program(input)
         }
@@ -366,7 +374,8 @@ pub fn writes(input: &Input, modes: Modes) -> Vec<Vec<u8>> {
                 writes.push(dropped.into_bytes());
             }
         }
-        Input::Compose { .. } | Input::Focus { .. } | Input::Pasteboard => {}
+        Input::Compose { .. } | Input::Focus { .. } | Input::Pasteboard | Input::Pointer { .. } => {
+        }
     }
     writes
 }
@@ -383,7 +392,9 @@ pub fn entry(input: &Input, written: &[Vec<u8>]) -> Option<Entry> {
             navigation: navigation(&written.concat()),
         }),
         Input::Text { .. } | Input::Paste { .. } | Input::Drop { .. } => Some(Entry::Text),
-        Input::Compose { .. } | Input::Focus { .. } | Input::Pasteboard => None,
+        Input::Compose { .. } | Input::Focus { .. } | Input::Pasteboard | Input::Pointer { .. } => {
+            None
+        }
     }
 }
 

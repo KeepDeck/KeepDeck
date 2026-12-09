@@ -64,10 +64,13 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "fell":
       return facts;
     // Facts other readers hear as they come: a launch, the person's entry,
-    // where the text input stands. Nothing of them is kept here.
+    // and what a view says — where its text input stands, whether it
+    // selects, what the pointer shows over it. Nothing of them is kept here.
     case "launched":
     case "entered":
     case "caret":
+    case "selected":
+    case "hover":
       return facts;
   }
 }

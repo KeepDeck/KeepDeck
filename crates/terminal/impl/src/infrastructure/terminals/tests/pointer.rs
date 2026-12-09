@@ -5,7 +5,7 @@
 use super::*;
 use crate::domain::display::ScrollerStyle;
 use crate::domain::links::{Link, LinkKind};
-use crate::domain::pointer::{Action, Button, Pointer};
+use crate::domain::pointer::{Action, Button, CursorKind, Hover, Pointer};
 use crate::domain::selection::Select;
 
 const V: ViewId = ViewId(A.0);
@@ -24,6 +24,11 @@ fn pointer(action: Action, button: Button, clicks: u32, mods: Mods, x: f64, y: f
 
 fn left(action: Action, clicks: u32, mods: Mods, x: f64, y: f64) -> Pointer {
     pointer(action, Button::Left, clicks, mods, x, y)
+}
+
+/// `pointer` over view V of A, as the page sends it: through A's input.
+fn point(terminals: &Terminals, pointer: Pointer) -> Took {
+    terminals.input(A, Input::Pointer { view: V, pointer })
 }
 
 /// What a copy of `view`'s selection answers.
@@ -62,35 +67,35 @@ fn the_program_hears_the_pointer_by_its_protocol_unless_shift_is_held() {
     let _ = ears.frame(A);
     let none = Mods::default();
     // Cell 2 of row 1.
-    let took = terminals.pointer(A, V, left(Action::Down, 1, none, 10.0, 7.5));
+    let took = point(&terminals, left(Action::Down, 1, none, 10.0, 7.5));
     assert_eq!(took, Took::Taken);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;3;2M"));
     let free = pointer(Action::Move, Button::None, 0, none, 14.0, 7.5);
-    terminals.pointer(A, V, free);
-    terminals.pointer(A, V, left(Action::Up, 1, none, 10.0, 7.5));
+    point(&terminals, free);
+    point(&terminals, left(Action::Up, 1, none, 10.0, 7.5));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;3;2m"), "no move");
     // Moves with a button held too (1002).
     terminals.output(A, bytes("w\x1b[?1002h"));
     let _ = ears.frame(A);
-    terminals.pointer(A, V, free);
-    terminals.pointer(A, V, left(Action::Down, 1, none, 10.0, 7.5));
+    point(&terminals, free);
+    point(&terminals, left(Action::Down, 1, none, 10.0, 7.5));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;3;2M"), "no free move");
-    terminals.pointer(A, V, left(Action::Move, 1, none, 14.0, 7.5));
+    point(&terminals, left(Action::Move, 1, none, 14.0, 7.5));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<32;4;2M"));
-    terminals.pointer(A, V, left(Action::Up, 1, none, 14.0, 7.5));
+    point(&terminals, left(Action::Up, 1, none, 14.0, 7.5));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;4;2m"));
     // Every move (1003).
     terminals.output(A, bytes("y\x1b[?1003h"));
     let _ = ears.frame(A);
-    terminals.pointer(A, V, free);
+    point(&terminals, free);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<35;4;2M"));
     // Shift held: the view's, not the program's.
     let shift = Mods {
         shift: true,
         ..none
     };
-    terminals.pointer(A, V, left(Action::Down, 1, shift, 10.0, 7.5));
-    terminals.pointer(A, V, left(Action::Up, 1, shift, 10.0, 7.5));
+    point(&terminals, left(Action::Down, 1, shift, 10.0, 7.5));
+    point(&terminals, left(Action::Up, 1, shift, 10.0, 7.5));
     assert!(
         matches!(ears.expect(A).said, Said::Shown(_)),
         "its selection drawn"
@@ -105,7 +110,7 @@ fn a_report_past_the_ascii_columns_is_written_as_its_raw_bytes() {
     let _ = ears.frame(A);
     // Cell 100 of row 0: 32 + 101, past ASCII and not UTF-8.
     let down = left(Action::Down, 1, Mods::default(), 402.0, 2.0);
-    terminals.pointer(A, V, down);
+    point(&terminals, down);
     assert_eq!(ears.expect(A).said, wrote(&[0x1b, b'[', b'M', 32, 133, 33]));
 }
 
@@ -121,17 +126,17 @@ fn a_drag_selects_and_a_copy_of_the_view_reads_it() {
     );
     let none = Mods::default();
     // From the first boundary to the one after `o`, past its cell's middle.
-    terminals.pointer(A, V, left(Action::Down, 1, none, 1.0, 2.0));
-    terminals.pointer(A, V, left(Action::Move, 1, none, 19.0, 2.0));
-    terminals.pointer(A, V, left(Action::Up, 1, none, 19.0, 2.0));
+    point(&terminals, left(Action::Down, 1, none, 1.0, 2.0));
+    point(&terminals, left(Action::Move, 1, none, 19.0, 2.0));
+    point(&terminals, left(Action::Up, 1, none, 19.0, 2.0));
     assert_eq!(
         copy_view(&terminals, V),
         Copied::Text { lines: 1, bytes: 5 }
     );
     // A double click takes the word.
-    terminals.pointer(A, V, left(Action::Down, 1, none, 30.0, 2.0));
-    terminals.pointer(A, V, left(Action::Down, 2, none, 30.0, 2.0));
-    terminals.pointer(A, V, left(Action::Up, 2, none, 30.0, 2.0));
+    point(&terminals, left(Action::Down, 1, none, 30.0, 2.0));
+    point(&terminals, left(Action::Down, 2, none, 30.0, 2.0));
+    point(&terminals, left(Action::Up, 2, none, 30.0, 2.0));
     copy_view(&terminals, V);
     // All of it.
     assert_eq!(terminals.select(A, V, Select::All), Took::Taken);
@@ -175,8 +180,8 @@ fn an_option_click_walks_the_cursor_to_its_cell_with_arrows() {
         ..Mods::default()
     };
     // Cell 0 of row 0, the cursor three cells after it.
-    terminals.pointer(A, V, left(Action::Down, 1, option, 1.0, 2.0));
-    terminals.pointer(A, V, left(Action::Up, 1, option, 1.0, 2.0));
+    point(&terminals, left(Action::Down, 1, option, 1.0, 2.0));
+    point(&terminals, left(Action::Up, 1, option, 1.0, 2.0));
     let arrows = loop {
         match ears.expect(A).said {
             Said::Shown(_) => continue,
@@ -200,8 +205,8 @@ fn the_thumb_beside_the_grid_drags_the_view_and_one_over_it_hides() {
     assert!((thumb.top - 0.2).abs() < 1e-6, "{thumb:?}");
     // Grabbed beside the grid and dragged to the top: the first rows held.
     let none = Mods::default();
-    terminals.pointer(A, V, left(Action::Down, 1, none, 85.0, 20.0));
-    terminals.pointer(A, V, left(Action::Move, 1, none, 85.0, -40.0));
+    point(&terminals, left(Action::Down, 1, none, 85.0, 20.0));
+    point(&terminals, left(Action::Move, 1, none, 85.0, -40.0));
     let top = loop {
         let (frame, _) = ears.frame(A);
         if frame.rows[0].id.line == LineNo(0) {
@@ -209,7 +214,7 @@ fn the_thumb_beside_the_grid_drags_the_view_and_one_over_it_hides() {
         }
     };
     assert_eq!(text(&top), "line 0\nline 1\nline 2\nline 3\nline 4");
-    terminals.pointer(A, V, left(Action::Up, 1, none, 85.0, -40.0));
+    point(&terminals, left(Action::Up, 1, none, 85.0, -40.0));
     // Over the grid, it takes no track and shows only a while.
     terminals.scroller(ScrollerStyle::Overlay);
     let overlay = loop {
@@ -219,4 +224,46 @@ fn the_thumb_beside_the_grid_drags_the_view_and_one_over_it_hides() {
         }
     };
     assert_eq!(overlay.bar.thumb.map(|thumb| thumb.shown), Some(false));
+}
+
+#[test]
+fn a_view_says_when_it_selects_and_what_the_pointer_shows_over_it() {
+    let (terminals, mut ears) = shown(GRID);
+    terminals.output(A, bytes("see https://a.b/c"));
+    let _ = ears.frame(A);
+    let none = Mods::default();
+    // Over the URL with no button held, then off it.
+    point(
+        &terminals,
+        pointer(Action::Move, Button::None, 0, none, 18.0, 2.0),
+    );
+    point(
+        &terminals,
+        pointer(Action::Move, Button::None, 0, none, 2.0, 2.0),
+    );
+    // A drag selects; the person's input clears it.
+    point(&terminals, left(Action::Down, 1, none, 1.0, 2.0));
+    point(&terminals, left(Action::Move, 1, none, 9.0, 2.0));
+    point(&terminals, left(Action::Up, 1, none, 9.0, 2.0));
+    terminals.input(A, paste("z", false));
+    let end = Instant::now() + WAIT;
+    while ears.pointed.len() < 4 && Instant::now() < end {
+        let _ = ears.next(A, QUIET);
+    }
+    let hovered = |cursor, link| Out::Hovered {
+        view: V,
+        hover: Hover { cursor, link },
+    };
+    assert_eq!(
+        ears.pointed,
+        [
+            hovered(CursorKind::Pointer, true),
+            hovered(CursorKind::Text, false),
+            Out::Selected { view: V, has: true },
+            Out::Selected {
+                view: V,
+                has: false
+            },
+        ]
+    );
 }
