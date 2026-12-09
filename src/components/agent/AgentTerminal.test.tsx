@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PaneSink } from "../../app/usePaneTerminal";
+import type { PaneSink } from "../../app/usePaneRun";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createFileOpenManager, TerminalSurfaceProvider } from "../../app/testing";
 import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
@@ -13,15 +13,15 @@ const registry = vi.hoisted(() => ({
   launched: false,
   sinks: [] as PaneSink[],
 }));
-vi.mock("../../app/usePaneTerminal", () => {
-  const port = {
+vi.mock("../../app/usePaneRun", () => {
+  const run = {
     isLaunched: () => registry.launched,
     attach: (_paneId: string, sink: PaneSink) => {
       registry.sinks.push(sink);
       return () => registry.sinks.splice(registry.sinks.indexOf(sink), 1);
     },
   };
-  return { usePaneTerminal: () => port };
+  return { usePaneRun: () => run };
 });
 // The title the terminal was last given, as the case sets it.
 const titles = vi.hoisted(() => ({ current: null as string | null, listeners: new Set<() => void>() }));

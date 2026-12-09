@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
-import { usePaneTerminal } from "../../app/usePaneTerminal";
+import { usePaneRun } from "../../app/usePaneRun";
 
 /** What a pane hears of its program's run, as the session registry tells
  * it. `replayed` is true for the registry's re-announce to a view mounted
@@ -18,14 +18,14 @@ export interface PaneRunListener {
  * that ends, or never started, is not launching any more either.
  */
 export function usePaneLaunch(paneId: string, session: SessionId | null, listener: PaneRunListener): boolean {
-  const terminal = usePaneTerminal();
-  const [launching, setLaunching] = useState(() => !terminal.isLaunched(paneId));
+  const run = usePaneRun();
+  const [launching, setLaunching] = useState(() => !run.isLaunched(paneId));
   // Latched: the effect is the pane's and its session's, not the callbacks'.
   const heard = useRef(listener);
   heard.current = listener;
   useEffect(() => {
-    setLaunching(!terminal.isLaunched(paneId));
-    return terminal.attach(paneId, {
+    setLaunching(!run.isLaunched(paneId));
+    return run.attach(paneId, {
       // A pane's terminal reads its program's bytes in the window's core;
       // none come to the page.
       onOutput: () => {},
@@ -40,6 +40,6 @@ export function usePaneLaunch(paneId: string, session: SessionId | null, listene
       onLaunched: () => setLaunching(false),
       onReady: () => {},
     });
-  }, [terminal, paneId, session]);
+  }, [run, paneId, session]);
   return launching;
 }
