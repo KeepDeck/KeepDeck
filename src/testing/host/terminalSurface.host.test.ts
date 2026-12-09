@@ -247,6 +247,13 @@ while :; do sleep 0.05; done`),
       return sent;
     };
     const oneLayout = async (label: string, change: () => void): Promise<ViewTerminal[]> => (await oneLaid(label, change)).terminals;
+    // A change, and the frame it asks for over — what it sent, if anything,
+    // is sent before whatever the next change sends.
+    const settle = async (change: () => void): Promise<void> => {
+      change();
+      await nextFrame();
+      await nextFrame();
+    };
     const one = (cols: number, rows: number) => [{ view: 1, session: session.id, cols, rows }];
     // Its box resized, as the hole's own watcher says.
     expect(
@@ -300,6 +307,30 @@ while :; do sleep 0.05; done`),
     const sharp = await oneLaid("sharp once the backdrop goes", () => scrim.remove());
     expect(sharp.layout.blur).toBe(0);
     expect(placed(host(), mark, sharp.layout.epoch)).toEqual({ display: "place", epoch: sharp.layout.epoch, shown: [{ view: 1, rect }] });
+    // A peek, in an overlay of its own: blurred by its radius too. A
+    // dialog's backdrop that joins it and goes again changes nothing — one
+    // radius for every terminal — and so sends no layout. The overlay
+    // hidden, as a resident one is, keeps its peek on the page with no box:
+    // the terminals are sharp, and that is the one layout sent since.
+    const overlay = document.body.appendChild(document.createElement("div"));
+    const peek = document.createElement("div");
+    peek.className = "peek";
+    const peeked = await oneLaid("blurred under a peek", () => overlay.append(peek));
+    expect(peeked.layout).toEqual({ epoch: peeked.layout.epoch, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 2 });
+    mark = host().tape.length;
+    await settle(() => document.body.append(scrim));
+    await settle(() => scrim.remove());
+    const boxless = await oneLaid("sharp under a peek with no box", () => {
+      // The test's page lays nothing out: that a hidden overlay's peek has
+      // no box is said here.
+      const none: DOMRect[] = [];
+      const noBoxes: DOMRectList = { length: 0, item: () => null, [Symbol.iterator]: () => none.values() };
+      peek.getClientRects = () => noBoxes;
+      overlay.hidden = true;
+    });
+    expect(boxless.layout.blur).toBe(0);
+    expect(laid(host(), mark).map(({ layout }) => layout.blur)).toEqual([0]);
+    await settle(() => overlay.remove());
 
     // The pane's workspace on the stage, and the dock floating over the
     // stage's right 340 px. Every change to the stage and the marker, as
@@ -351,6 +382,35 @@ while :; do sleep 0.05; done`),
     });
     expect(laid(host(), mark).map(({ layout }) => layout.shown)).toEqual([[{ view: 1, rect, clip: null }]]);
     expect(stage.style.clipPath).toBe("");
+    // The hole left of where the dock floats: the dock cuts the stage — the
+    // page — and no hole, so it sends no layout, and the stage is cut all
+    // the same; gone, it leaves the stage whole, again with no layout.
+    await oneLayout("the hole left of the dock", () => {
+      rect = { x: 12, y: 40, width: 640, height: 320 };
+      watched.resized(element);
+    });
+    mark = host().tape.length;
+    await settle(() => stage.after(dock));
+    expect(stage.style.clipPath).toBe("inset(0px 340px 0px 0px)");
+    // A hole off the stage, in the dock's box — as the dock's own terminal
+    // will be: never cut, listed whole.
+    const offStage = document.body.appendChild(document.createElement("div"));
+    offStage.style.visibility = "visible";
+    const inDock = { x: 870, y: 40, width: 320, height: 320 };
+    offStage.getBoundingClientRect = () => new DOMRect(inDock.x, inDock.y, inDock.width, inDock.height);
+    let letGoOffStage = () => {};
+    const both = await oneLaid("a hole off the stage, in the dock's box, listed whole", () => {
+      letGoOffStage = surface.hole(offStage, session.id, NO_LINKS);
+    });
+    expect(both.layout.shown).toEqual([
+      { view: 1, rect, clip: null },
+      { view: 3, rect: inDock, clip: null },
+    ]);
+    await settle(() => dock.remove());
+    expect(stage.style.clipPath).toBe("");
+    await oneLaid("the hole off the stage let go", () => letGoOffStage());
+    expect(laid(host(), mark).map(({ layout }) => layout.shown.map(({ view }) => view))).toEqual([[1, 3], [1]]);
+    offStage.remove();
 
     // Let go and released: the page hears its last word.
     letGo();
