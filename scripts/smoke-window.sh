@@ -26,6 +26,13 @@
 # ended by a signal, leaves running), each only while it is still the process
 # it found; it sends no input; it never runs `tauri dev`.
 #
+# What it does not keep apart: only KeepDeck's own home is a temporary one.
+# The app runs under the person's own HOME, and its start does there what any
+# start of it does: its plugins start their helpers — the codex plugin starts
+# `codex app-server`, the codex CLI's own server, on the person's ~/.codex —
+# read the agent CLIs' histories (~/.claude), and reach the network (the kimi
+# plugin asks api.kimi.com for its usage).
+#
 # One smoke at a time: from the build to the stop it holds /tmp/kdsmoke/lock,
 # its PID in it, so a smoke from another worktree neither builds over the
 # binary it starts nor writes over its logs.
