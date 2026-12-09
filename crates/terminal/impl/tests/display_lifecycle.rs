@@ -121,12 +121,17 @@ mod checks {
         // What the display says of its window, apart from how it places and
         // draws.
         let (window_sink, window_facts) = mpsc::channel();
+        // What making panes cost the main thread.
+        let (made_sink, made) = mpsc::channel();
         let display = Display::attach(mtm, &webview, TEXT, move |fact| match fact {
             Fact::Display(DisplayFact::Scale(_))
             | Fact::Display(DisplayFact::CellMetrics(_))
             | Fact::Display(DisplayFact::Occlusion(_))
             | Fact::Display(DisplayFact::ScrollerStyle(_)) => {
                 let _ = window_sink.send(fact);
+            }
+            Fact::PanesMade { .. } => {
+                let _ = made_sink.send(fact);
             }
             fact => {
                 let _ = sink.send((Instant::now(), fact));
@@ -147,6 +152,9 @@ mod checks {
         the_host_is_directly_below_the_webview(&webview);
         a_layout_without_a_marker_is_placed_on_arrival_after_a_wait(&*port, &webview, &facts);
         a_pane_appears_when_it_has_both_a_place_and_a_frame(&*port, &webview);
+        the_panes_a_pass_makes_are_reported_once_with_what_they_took_and_none_made_says_nothing(
+            &*port, &webview, &made,
+        );
         a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
             &*port, &webview, &facts,
         );
@@ -358,6 +366,47 @@ mod checks {
         turn();
         assert_eq!(containers(webview).len(), 1, "a released view goes");
         println!("a pane appears when it has both a place and a frame: ok");
+    }
+
+    /// The main thread's cost of a first show, which a person reads in the
+    /// real window's log: a layout that shows two views with Frames and no
+    /// panes yet makes both in its pass, said once, with the time it took;
+    /// a pass that makes none — the same views placed again, a next Frame —
+    /// says nothing.
+    fn the_panes_a_pass_makes_are_reported_once_with_what_they_took_and_none_made_says_nothing(
+        port: &dyn TerminalDisplay,
+        webview: &NSView,
+        made: &Receiver<Fact>,
+    ) {
+        const P: ViewId = ViewId(3);
+        const Q: ViewId = ViewId(4);
+        let _before: Vec<Fact> = made.try_iter().collect();
+        port.show(P, Arc::new(screen(80, 24, 'p')));
+        port.show(Q, Arc::new(screen(80, 24, 'q')));
+        port.place(layout(3, &[P, Q]));
+        turn();
+        assert_eq!(visible(webview).len(), 2, "P and Q show");
+        let reported: Vec<Fact> = made.try_iter().collect();
+        assert!(
+            matches!(
+                reported[..],
+                [Fact::PanesMade { count: 2, took }] if took > Duration::ZERO
+            ),
+            "{reported:?}"
+        );
+
+        port.place(layout(4, &[P, Q]));
+        port.show(P, Arc::new(screen(80, 24, 'P')));
+        turn();
+        let reported: Vec<Fact> = made.try_iter().collect();
+        assert!(reported.is_empty(), "no pane made: {reported:?}");
+        port.release(P);
+        port.release(Q);
+        turn();
+        assert!(containers(webview).is_empty(), "P and Q go");
+        println!(
+            "the panes a pass makes are reported once with what they took, and none made says nothing: ok"
+        );
     }
 
     /// Once the window is quiet, nothing but the deadline's timer wakes the

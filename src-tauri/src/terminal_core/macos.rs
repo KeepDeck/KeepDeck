@@ -186,13 +186,14 @@ fn below(
 /// of it told to `told`: the page shows the display through only when it
 /// is on — off for any reason, the page stays opaque, as a page over an
 /// opaque webview must — and the display's own facts as they come. What the
-/// GPU and the render loop say is the log's alone.
+/// GPU and the render loop say, and what making panes cost the main thread,
+/// are the log's alone.
 pub(super) fn route(fact: Fact, told: &WindowFacts) {
     log::info!(target: LOG, "{fact:?}");
     match fact {
         Fact::Transparency(transparency) => told.transparency(transparency == Transparency::On),
         Fact::Display(fact) => told.display(fact),
-        Fact::Gpu(_) | Fact::RenderStopped => {}
+        Fact::Gpu(_) | Fact::RenderStopped | Fact::PanesMade { .. } => {}
     }
 }
 

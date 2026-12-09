@@ -608,7 +608,7 @@ async fn the_displays_cell_and_scale_reach_the_views_of_the_terminals() {
 /// What the window's display says on macOS reaches the page as the page
 /// reads it: transparency off — for any reason — is off, and the page stays
 /// opaque; on is on; the display's own facts as they come; what the GPU and
-/// the render loop say, not at all.
+/// the render loop say, and what making panes cost, not at all.
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_displays_word_reaches_the_page_as_it_reads_it() {
@@ -627,6 +627,10 @@ async fn the_displays_word_reaches_the_page_as_it_reads_it() {
         Fact::Display(DisplayFact::Scale(1.0)),
         Fact::Gpu(GpuFact::Rebuilt),
         Fact::RenderStopped,
+        Fact::PanesMade {
+            count: 16,
+            took: std::time::Duration::from_micros(800),
+        },
     ] {
         super::macos::route(fact, &display);
     }

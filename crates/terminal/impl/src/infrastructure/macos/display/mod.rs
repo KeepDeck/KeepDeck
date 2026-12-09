@@ -29,7 +29,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use keepdeck_fsm::Next;
 use objc2::rc::Retained;
@@ -73,6 +73,11 @@ pub enum Fact {
     /// The render thread panicked: final for this display, whose panes keep
     /// the last frame they showed.
     RenderStopped,
+    /// The stage made `count` panes at once — each one's layers, pane and
+    /// surface, hidden, for the render thread to draw — and that took the
+    /// main thread `took`: what a first show costs it. Told only when it
+    /// made one.
+    PanesMade { count: usize, took: Duration },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -521,8 +526,11 @@ impl Stage {
     /// A pane, hidden and made at `scale`, for every slot that shows a view
     /// with a Frame — in the layout on the stage or in one that waits for its
     /// commit — so the render thread draws its first frame from its next tick,
-    /// before the commit that shows it if the layout waits that long.
+    /// before the commit that shows it if the layout waits that long. Panes
+    /// made are reported, how many and what making them took.
     fn ensure_panes(&mut self, scale: f64) {
+        let started = Instant::now();
+        let mut count = 0;
         for slot in self.epochs.listed() {
             if self.panes.contains_key(&slot) {
                 continue;
@@ -531,7 +539,14 @@ impl Stage {
             if let Some(frame) = frame {
                 let pane = self.prepare(slot, frame, scale);
                 self.panes.insert(slot, pane);
+                count += 1;
             }
+        }
+        if count > 0 {
+            (self.facts)(Fact::PanesMade {
+                count,
+                took: started.elapsed(),
+            });
         }
         self.follow_ghosts();
     }
