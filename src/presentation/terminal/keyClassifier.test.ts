@@ -84,13 +84,22 @@ describe("the hole's key classifier", () => {
     }
   });
 
-  it("sends a character key with Ctrl from its keydown, cancelled, and one with Cmd alone uncancelled", () => {
-    const ctrl = rows.filter((row) => row.press.key === "Char" && row.ctrl);
-    const cmd = rows.filter((row) => row.press.key === "Char" && row.meta && !row.ctrl && !selectsAll(row));
+  it("sends a character key with Ctrl and no Cmd from its keydown, cancelled, and one with Cmd uncancelled, Ctrl or not", () => {
+    const ctrl = rows.filter((row) => row.press.key === "Char" && row.ctrl && !row.meta);
+    const cmd = rows.filter((row) => row.press.key === "Char" && row.meta && !selectsAll(row));
     expect(ctrl.length).toBeGreaterThan(0);
-    expect(cmd.length).toBeGreaterThan(0);
+    expect(cmd.filter((row) => row.ctrl).length).toBeGreaterThan(0);
     for (const row of ctrl) expect(pressed(row).keydown, place(row)).toEqual({ kind: "send", press: row.press, cancel: true });
     for (const row of cmd) expect(pressed(row).keydown, place(row)).toEqual({ kind: "send", press: row.press, cancel: false });
+  });
+
+  it("leaves ⌃⌘F and ⌃⌘Space to the menu: Enter Full Screen, Emoji & Symbols", () => {
+    const chord = (code: string) => rows.find((row) => row.layout === "abc" && row.code === code && row.ctrl && row.meta && !row.shift && !row.alt);
+    for (const code of ["KeyF", "Space"]) {
+      const row = chord(code);
+      expect(row, code).toBeDefined();
+      if (row) expect(pressed(row).keydown, place(row)).toMatchObject({ kind: "send", cancel: false });
+    }
   });
 
   it("leaves any other character key's keydown alone and sends what its keypress types, cancelling the keypress", () => {

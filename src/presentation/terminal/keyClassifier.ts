@@ -119,11 +119,12 @@ function held(event: KeyEventFields): Pick<Press, "shift" | "alt" | "ctrl" | "me
  * A hole's key classifier. A keydown that composes, or a modifier alone,
  * passes to the composition. A named key is sent from its keydown, which is
  * cancelled: nothing lands in the hole's input and no shortcut of the app
- * sees it. A character key with Ctrl is sent from its keydown too, cancelled,
- * typing nothing — the encoder reads its key, not its keypress. Cmd+C while
- * the view selects copies the selection, and Cmd+A selects all, each
- * cancelled; any other character key with Cmd and no Ctrl is sent and left
- * alone, so the app's and the system's chords keep working. Any other character key — none held, Shift, Option — waits
+ * sees it. Cmd+C while the view selects copies the selection, and Cmd+A
+ * selects all, each cancelled; any other character key with Cmd, Ctrl held
+ * or not, is sent from its keydown and left alone, so the app's and the
+ * system's chords keep working (⌃⌘F, ⌃⌘Space too). A character key with
+ * Ctrl and no Cmd is sent from its keydown too, cancelled, typing nothing —
+ * the encoder reads its key, not its keypress. Any other character key — none held, Shift, Option — waits
  * for its keypress, which carries what it types (Space, Option's third
  * level): the keypress is sent and cancelled, so the character stays out of
  * the input. A keypress no keydown of the hole awaits — a dialog's Escape
@@ -138,10 +139,10 @@ export function createKeyClassifier(): KeyClassifier {
       const named = NAMED[event.key];
       if (named !== undefined) return { kind: "send", press: { key: named, ...held(event) }, cancel: true };
       const press = characterPress(event);
-      if (event.ctrlKey) return { kind: "send", press, cancel: true };
       if (isCopyChord(event) && selects) return COPY;
       if (isSelectAllChord(event)) return SELECT_ALL;
       if (event.metaKey) return { kind: "send", press, cancel: false };
+      if (event.ctrlKey) return { kind: "send", press, cancel: true };
       awaited = press;
       return AWAIT;
     },
