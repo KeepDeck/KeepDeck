@@ -449,8 +449,9 @@ fn covers(cursor: &FrameCursor, row: usize, col: usize) -> bool {
 
 /// One cell as it is drawn. Hidden text keeps only its background — no
 /// underline, strike or overline; a block cursor paints its cell in the
-/// cursor's colour with the theme's cursor text; an underline is drawn in its
-/// own colour (SGR 58) or the cell's foreground.
+/// cursor's colour with the theme's cursor text; an underline is drawn in
+/// the style [`underline_style`] gives it, in its own colour (SGR 58) or the
+/// cell's foreground.
 fn frame_cell(
     cell: &Cell,
     colors: &Colors,
@@ -476,15 +477,7 @@ fn frame_cell(
     } else {
         colours(cell, colors)
     };
-    let underline = match flags.underline_style() {
-        _ if hidden => None,
-        VtUnderline::None => None,
-        VtUnderline::Single => Some(UnderlineStyle::Single),
-        VtUnderline::Double => Some(UnderlineStyle::Double),
-        VtUnderline::Curly => Some(UnderlineStyle::Curly),
-        VtUnderline::Dotted => Some(UnderlineStyle::Dotted),
-        VtUnderline::Dashed => Some(UnderlineStyle::Dashed),
-    };
+    let underline = underline_style(cell, under_block_cursor);
     let underline_color = underline_colour(cell, colors, fg);
     FrameCell {
         text,
@@ -501,6 +494,38 @@ fn frame_cell(
             }),
             overline: flags.overline() && !hidden,
         },
+    }
+}
+
+/// The style a cell's underline is drawn in, as today's xterm draws it:
+///
+/// - **Hidden text** (SGR 8): none — xterm draws no glyph for it
+///   (`TextureAtlas.ts:449-451`).
+/// - **A cell written under an OSC 8 link**, whatever its URI: dashed,
+///   always — with SGR 4 in any style or without it, under the pointer or
+///   not. xterm gives a cell with a link the dashed style
+///   (`ExtendedAttrs.underlineStyle`), which makes it underlined
+///   (`AttributeData.isUnderline`; `AttributeData.ts:38-43, 152-158`). The
+///   link under the pointer is underlined again, over it (a [`FrameSpan`]).
+///   None under a block cursor: xterm's canvas cursor fills its cell whole
+///   and draws its character on it bare
+///   (`CursorRenderLayer._renderBlockCursor`).
+/// - **Else** SGR 4's style.
+fn underline_style(cell: &Cell, under_block_cursor: bool) -> Option<UnderlineStyle> {
+    let flags = cell.flags();
+    if flags.hidden() {
+        return None;
+    }
+    if cell.hyperlink().is_some() {
+        return (!under_block_cursor).then_some(UnderlineStyle::Dashed);
+    }
+    match flags.underline_style() {
+        VtUnderline::None => None,
+        VtUnderline::Single => Some(UnderlineStyle::Single),
+        VtUnderline::Double => Some(UnderlineStyle::Double),
+        VtUnderline::Curly => Some(UnderlineStyle::Curly),
+        VtUnderline::Dotted => Some(UnderlineStyle::Dotted),
+        VtUnderline::Dashed => Some(UnderlineStyle::Dashed),
     }
 }
 

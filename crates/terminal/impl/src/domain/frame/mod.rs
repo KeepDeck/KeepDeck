@@ -145,7 +145,7 @@ pub struct Underline {
 }
 
 /// SGR 4's styles: 4:1 single (and plain 4), 4:2 double (and 21), 4:3 curly,
-/// 4:4 dotted, 4:5 dashed.
+/// 4:4 dotted, 4:5 dashed — and dashed for every cell of an OSC 8 link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnderlineStyle {
     Single,
@@ -204,7 +204,8 @@ pub struct FrameSpan {
 }
 
 /// How a span is drawn over its cells: a tint over the whole cell, or a
-/// line along its bottom (the link under the pointer, as xterm draws it).
+/// line along its bottom (the link under the pointer, as xterm draws it —
+/// over the dashes an OSC 8 link's cells carry).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpanLook {
     Tint,

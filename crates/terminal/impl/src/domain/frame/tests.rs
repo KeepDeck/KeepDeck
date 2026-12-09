@@ -621,6 +621,122 @@ fn curly_underline_reaches_frame() {
     assert_eq!(style(3), None);
 }
 
+/// `text` written under an OSC 8 link to `uri`, the link closed after it.
+fn linked(uri: &str, text: &str) -> String {
+    format!("\x1b]8;;{uri}\x1b\\{text}\x1b]8;;\x1b\\")
+}
+
+#[test]
+fn every_cell_of_an_osc_8_link_is_dashed_without_sgr_4_or_the_pointer() {
+    // Any URI, not only one a click opens; the space in its text too.
+    let bytes = format!("\x1b[?25lx{}y", linked("file:///a", "a b"));
+    let em = screen(10, 1, bytes.as_bytes());
+    let dashed = Some(Underline {
+        style: UnderlineStyle::Dashed,
+        color: theme().foreground,
+    });
+    let underline = |f: &Frame, col| cell(f, 0, col).style.underline;
+    let f = frame(&em, Viewport::Bottom, &[]);
+    assert_eq!(underline(&f, 0), None, "before it");
+    for col in 1..4 {
+        assert_eq!(underline(&f, col), dashed, "column {col}");
+    }
+    assert_eq!(underline(&f, 4), None, "after it");
+    // Under the pointer: the same dashes, its line over them.
+    let hovered = [highlight(
+        HighlightKind::Link,
+        Shape::Linear,
+        (0, 1),
+        (0, 4),
+    )];
+    let f = frame(&em, Viewport::Bottom, &hovered);
+    for col in 1..4 {
+        assert_eq!(underline(&f, col), dashed, "hovered, column {col}");
+    }
+    let looks: Vec<_> = f
+        .highlights
+        .iter()
+        .map(|span| (span.start_col, span.end_col, span.look))
+        .collect();
+    assert_eq!(looks, [(1, 4, SpanLook::Underline)]);
+}
+
+#[test]
+fn a_link_s_dash_takes_the_place_of_any_sgr_4_style_in_the_underline_s_colour() {
+    let t = theme();
+    let inside =
+        "\x1b[4mA\x1b[4:2mB\x1b[4:3mC\x1b[4:4mD\x1b[24mE\x1b[58;5;2mF\x1b[0;7;31mG\x1b[0;2mH";
+    let bytes = format!("\x1b[?25l{}\x1b[4:3mI", linked("https://k.d", inside));
+    let f = frame(&screen(12, 1, bytes.as_bytes()), Viewport::Bottom, &[]);
+    let underline = |col| cell(&f, 0, col).style.underline;
+    let dashed = |color| {
+        Some(Underline {
+            style: UnderlineStyle::Dashed,
+            color,
+        })
+    };
+    for (col, sgr) in ["4", "4:2", "4:3", "4:4", "24"].into_iter().enumerate() {
+        assert_eq!(underline(col), dashed(t.foreground), "SGR {sgr}");
+    }
+    assert_eq!(underline(5), dashed(t.ansi[2]), "SGR 58's colour");
+    assert_eq!(
+        underline(6),
+        dashed(t.background),
+        "inverse: the drawn foreground"
+    );
+    assert_eq!(
+        underline(7),
+        dashed(Rgba {
+            a: 128,
+            ..t.foreground
+        }),
+        "faint: the text's as faint draws it"
+    );
+    assert_eq!(
+        underline(8).map(|u| u.style),
+        Some(UnderlineStyle::Curly),
+        "past the link, SGR 4's again"
+    );
+}
+
+#[test]
+fn a_link_s_dash_reaches_both_columns_of_a_wide_character() {
+    let bytes = format!("\x1b[?25l{}x", linked("https://k.d", "日"));
+    let f = frame(&screen(10, 1, bytes.as_bytes()), Viewport::Bottom, &[]);
+    let style = |col| cell(&f, 0, col).style.underline.map(|u| u.style);
+    assert_eq!(style(0), Some(UnderlineStyle::Dashed));
+    assert_eq!(style(1), Some(UnderlineStyle::Dashed), "its tail");
+    assert_eq!(style(2), None);
+}
+
+#[test]
+fn hidden_link_text_and_a_link_s_cell_under_a_block_cursor_show_no_dash() {
+    let hidden = format!("\x1b[?25l\x1b[8m{}", linked("https://k.d", "ab"));
+    let f = frame(&screen(10, 1, hidden.as_bytes()), Viewport::Bottom, &[]);
+    assert_eq!(cell(&f, 0, 0).style.underline, None, "hidden text");
+    // The cursor on the link's middle cell, its text underlined by SGR 4 too.
+    let bytes = format!("\x1b[4m{}\x1b[2D", linked("https://k.d", "abc"));
+    let em = screen(10, 2, bytes.as_bytes());
+    let style = |look| {
+        let f = overlaid(&em, look, None).frame;
+        (0..3)
+            .map(|col| cell(&f, 0, col).style.underline.map(|u| u.style))
+            .collect::<Vec<_>>()
+    };
+    let dashed = Some(UnderlineStyle::Dashed);
+    assert_eq!(
+        style(CursorLook::Focused { on: true }),
+        [dashed, None, dashed],
+        "a block cursor covers its cell's"
+    );
+    assert_eq!(
+        style(CursorLook::Focused { on: false }),
+        [dashed; 3],
+        "the blink's off phase"
+    );
+    assert_eq!(style(CursorLook::Unfocused), [dashed; 3], "a hollow cursor");
+}
+
 #[test]
 fn cursor_bar_becomes_beam() {
     let f = frame(&screen(4, 2, b"\x1b[6 q"), Viewport::Bottom, &[]);
