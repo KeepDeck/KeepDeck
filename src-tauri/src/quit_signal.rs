@@ -44,7 +44,7 @@ extern "C" fn noted(_: libc::c_int) {}
 pub(crate) fn route(quit: impl FnOnce(libc::c_int) + Send + 'static) -> io::Result<()> {
     let mut routed = Vec::new();
     for signal in QUIT {
-        if !ignored(signal)? {
+        if disposition(signal)? != libc::SIG_IGN {
             routed.push(signal);
         }
     }
@@ -118,15 +118,15 @@ pub(crate) fn route(quit: impl FnOnce(libc::c_int) + Send + 'static) -> io::Resu
     Ok(())
 }
 
-/// Whether the process ignores `signal` now.
-fn ignored(signal: libc::c_int) -> io::Result<bool> {
+/// What `signal` does now: a function, or SIG_DFL or SIG_IGN.
+fn disposition(signal: libc::c_int) -> io::Result<libc::sighandler_t> {
     // SAFETY: an all-zero sigaction is a valid value to be written over.
     let mut now: libc::sigaction = unsafe { mem::zeroed() };
     // SAFETY: no new action; `now` is valid for the call.
     if unsafe { libc::sigaction(signal, ptr::null(), &mut now) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(now.sa_sigaction == libc::SIG_IGN)
+    Ok(now.sa_sigaction)
 }
 
 /// `signal`'s action becomes `handler`: a function, or SIG_DFL or SIG_IGN.
@@ -176,7 +176,7 @@ fn first(queue: &OwnedFd) -> io::Result<libc::c_int> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::process::ExitStatusExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, ExitStatus};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -187,18 +187,33 @@ mod tests {
 
     /// What a copy of this binary said and how it ended, playing `scenario`:
     /// signals are the whole process's, so each scenario has a process of
-    /// its own.
-    fn play(scenario: &str) -> (Vec<String>, ExitStatus) {
-        let out = Command::new(std::env::current_exe().expect("this test binary"))
-            .args([
-                "quit_signal::tests::copy_plays_its_scenario",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(SCENARIO, scenario)
-            .output()
-            .expect("a copy of this test binary runs");
+    /// its own. `held`: every thread of the copy starts with SIGTERM and
+    /// SIGINT blocked, so a signal sent to it waits for a thread to let it in.
+    fn play(scenario: &str, held: bool) -> (Vec<String>, ExitStatus) {
+        let mut copy = Command::new(std::env::current_exe().expect("this test binary"));
+        copy.args([
+            "quit_signal::tests::copy_plays_its_scenario",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(SCENARIO, scenario);
+        if held {
+            let quit = set(&QUIT);
+            // SAFETY: between fork and exec, only pthread_sigmask(2), which
+            // is async-signal-safe. std clears the child's mask before this
+            // runs, and exec keeps the one set here: every thread of the copy
+            // starts with it.
+            unsafe {
+                copy.pre_exec(move || {
+                    match libc::pthread_sigmask(libc::SIG_BLOCK, &quit, ptr::null_mut()) {
+                        0 => Ok(()),
+                        error => Err(io::Error::from_raw_os_error(error)),
+                    }
+                });
+            }
+        }
+        let out = copy.output().expect("a copy of this test binary runs");
         let said = String::from_utf8_lossy(&out.stdout)
             .lines()
             // The harness may have begun the line with the test's name.
@@ -207,21 +222,44 @@ mod tests {
         (said, out.status)
     }
 
-    /// The first SIGTERM asks the quit, once, and the process lives on to
-    /// quit; a SIGINT after it ends the process, as a signal did before.
+    /// The set of `signals`.
+    fn set(signals: &[libc::c_int]) -> libc::sigset_t {
+        // SAFETY: an all-zero sigset_t is a valid value; sigemptyset sets it.
+        let mut set: libc::sigset_t = unsafe { mem::zeroed() };
+        // SAFETY: `set` is valid for each call.
+        unsafe { libc::sigemptyset(&mut set) };
+        for &signal in signals {
+            // SAFETY: as above.
+            unsafe { libc::sigaddset(&mut set, signal) };
+        }
+        set
+    }
+
+    /// What `signal` does now, in the copy's words.
+    fn does(signal: libc::c_int) -> &'static str {
+        match disposition(signal).expect("a disposition") {
+            libc::SIG_DFL => "default",
+            libc::SIG_IGN => "ignored",
+            _ => "handled",
+        }
+    }
+
+    /// The first SIGTERM asks the quit, once, with SIGINT's default action
+    /// already back, and the process lives on to quit; a SIGINT after it
+    /// ends the process, as a signal did before.
     #[test]
     fn a_sigterm_asks_the_quit_once_and_a_sigint_after_it_ends_the_process() {
-        let (said, ended) = play("term, then int");
-        assert_eq!(said, ["quit 15"], "{ended:?}");
+        let (said, ended) = play("term, then int", false);
+        assert_eq!(said, ["quit 15, 2 default"], "{ended:?}");
         assert_eq!(ended.signal(), Some(libc::SIGINT), "said {said:?}");
     }
 
-    /// The first SIGINT asks the quit, once; a second SIGINT ends the
-    /// process.
+    /// The first SIGINT asks the quit, once, with SIGTERM's default action
+    /// already back; a second SIGINT ends the process.
     #[test]
     fn a_sigint_asks_the_quit_once_and_a_second_one_ends_the_process() {
-        let (said, ended) = play("int, then int");
-        assert_eq!(said, ["quit 2"], "{ended:?}");
+        let (said, ended) = play("int, then int", false);
+        assert_eq!(said, ["quit 2, 15 default"], "{ended:?}");
         assert_eq!(ended.signal(), Some(libc::SIGINT), "said {said:?}");
     }
 
@@ -229,8 +267,18 @@ mod tests {
     /// the quit and after; SIGTERM still asks the quit.
     #[test]
     fn a_signal_the_app_was_started_ignoring_stays_ignored() {
-        let (said, ended) = play("int ignored");
-        assert_eq!(said, ["quit 15", "outlived 2"], "{ended:?}");
+        let (said, ended) = play("int ignored", false);
+        assert_eq!(said, ["quit 15, 2 ignored", "outlived 2"], "{ended:?}");
+        assert!(ended.success(), "said {said:?}: {ended:?}");
+    }
+
+    /// A SIGTERM no thread takes until the quit has been asked is still the
+    /// handler's then, and does not end the process: the thread that heard
+    /// it left its action alone.
+    #[test]
+    fn a_sigterm_taken_only_after_the_quit_does_not_end_the_process() {
+        let (said, ended) = play("term held", true);
+        assert_eq!(said, ["quit 15, 2 default", "held 15 handled"], "{ended:?}");
         assert!(ended.success(), "said {said:?}: {ended:?}");
     }
 
@@ -242,20 +290,8 @@ mod tests {
         let Ok(scenario) = std::env::var(SCENARIO) else {
             return;
         };
-        // What the process starts ignoring, the signals sent to it before
-        // the quit, and the one sent after.
-        let (ignoring, before, after): (Option<libc::c_int>, &[libc::c_int], libc::c_int) =
-            match scenario.as_str() {
-                "term, then int" => (None, &[libc::SIGTERM], libc::SIGINT),
-                "int, then int" => (None, &[libc::SIGINT], libc::SIGINT),
-                "int ignored" => (
-                    Some(libc::SIGINT),
-                    &[libc::SIGINT, libc::SIGTERM],
-                    libc::SIGINT,
-                ),
-                other => panic!("no scenario {other}"),
-            };
         // The dispositions the app starts with, whatever this copy inherited.
+        let ignoring = (scenario == "int ignored").then_some(libc::SIGINT);
         for signal in QUIT {
             act(
                 signal,
@@ -267,23 +303,74 @@ mod tests {
             )
             .expect("a disposition");
         }
+        // The quit says what the other signal does at the moment it is
+        // asked, on the thread that asks it.
         let (asked, quits) = mpsc::channel();
-        route(move |signal| asked.send(signal).expect("the copy listens")).expect("routed");
-        for &signal in before {
+        route(move |signal| {
+            let others: Vec<String> = QUIT
+                .into_iter()
+                .filter(|&other| other != signal)
+                .map(|other| format!("{other} {}", does(other)))
+                .collect();
+            asked
+                .send(format!("quit {signal}, {}", others.join(", ")))
+                .expect("the copy listens")
+        })
+        .expect("routed");
+        let send = |signal| {
             // SAFETY: kill(2) on this process: sent to the process, as
             // `kill` and launchd send theirs.
             assert_eq!(unsafe { libc::kill(libc::getpid(), signal) }, 0);
+        };
+        let quit = || {
+            let quit = quits
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a quit asked");
+            println!("copy: {quit}");
+        };
+        let outlive = |after| {
+            // SAFETY: raise(3) on this thread, which takes it before raise
+            // returns — apart from any signal before it still on its way.
+            assert_eq!(unsafe { libc::raise(after) }, 0);
+            // Ended by now when the signal after the quit has its default
+            // action, and so has the one before it, if still on its way.
+            thread::sleep(Duration::from_secs(1));
+            println!("copy: outlived {after}");
+        };
+        match scenario.as_str() {
+            "term, then int" => {
+                send(libc::SIGTERM);
+                quit();
+                outlive(libc::SIGINT);
+            }
+            "int, then int" => {
+                send(libc::SIGINT);
+                quit();
+                outlive(libc::SIGINT);
+            }
+            "int ignored" => {
+                send(libc::SIGINT);
+                send(libc::SIGTERM);
+                quit();
+                outlive(libc::SIGINT);
+            }
+            "term held" => {
+                // Every thread blocks it: it waits, the quit is asked.
+                send(libc::SIGTERM);
+                quit();
+                println!("copy: held 15 {}", does(libc::SIGTERM));
+                // sigprocmask(2) on macOS lets it into every thread; the one
+                // it waits on takes it the next time it runs, before the
+                // copy exits.
+                let term = set(&[libc::SIGTERM]);
+                // SAFETY: `term` is valid for the call; the old mask is not
+                // asked for.
+                assert_eq!(
+                    unsafe { libc::sigprocmask(libc::SIG_UNBLOCK, &term, ptr::null_mut()) },
+                    0
+                );
+            }
+            other => panic!("no scenario {other}"),
         }
-        let quit = quits
-            .recv_timeout(Duration::from_secs(10))
-            .expect("a quit asked");
-        println!("copy: quit {quit}");
-        // SAFETY: raise(3) on this thread, which takes it before raise
-        // returns — apart from any signal before it still on its way.
-        assert_eq!(unsafe { libc::raise(after) }, 0);
-        // Ended by now when the signal after the quit has its default
-        // action, and so has the one before it, if still on its way.
-        thread::sleep(Duration::from_secs(1));
-        println!("copy: outlived {after}");
     }
 }
