@@ -4,9 +4,9 @@
 //! ghost, in a host view directly above it. The main thread owns the layers
 //! and places each layout in the Core Animation commit that shows its
 //! epoch's marker, so a hole and its pane move in one frame; a newly shown
-//! pane's first frame is drawn on the main thread, into its new, still
-//! hidden layer; from then on the render thread draws it, on the display's
-//! ticks, whenever its view's Frame changes.
+//! pane's layers and surface are made on the main thread, still hidden, and
+//! the render thread draws it from its next tick on — its first frame too —
+//! on the display's ticks, whenever its view's Frame changes.
 //!
 //! The glue builds a [`Display`] per window on the main thread from the
 //! webview it gets from Tauri, and shows terminals there through its port
@@ -52,11 +52,9 @@ use crate::domain::marker::MARKER;
 use crate::domain::metrics::TextSize;
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
 use crate::infrastructure::macos::fonts::sf_mono;
-use crate::infrastructure::paint::{Acquired, PaintError, Painter};
+use crate::infrastructure::paint::{PaintError, Painter};
 pub use crate::infrastructure::render_loop::GpuFact;
-use crate::infrastructure::render_loop::{
-    lock, shown_at, Adopted, Input, Painting, RenderLoop, Shared,
-};
+use crate::infrastructure::render_loop::{lock, shown_at, Adopted, Input, RenderLoop, Shared};
 
 /// What the display reports, as codes.
 #[derive(Debug)]
@@ -155,8 +153,8 @@ struct Stage {
     mailbox: Arc<Mailbox>,
     /// Held for its life: the display link stops when it goes.
     _display_link: DisplayLink,
-    /// The display link's refreshes: a pane's first frame is drawn for the
-    /// latest.
+    /// The display link's refreshes: a new pane's surface is made for its
+    /// Frame as it shows at the latest.
     ticks: Arc<TickQueue>,
     /// The window's backing scale changed, and the stage has not read it.
     rescaled: Rc<Cell<bool>>,
@@ -355,8 +353,9 @@ impl Stage {
     /// The page's layout: every listed view shown at its hole, the holes
     /// blurred as it says, and its ghost's view above the page, every other
     /// pane hidden — in the commit that shows its epoch, which it waits for
-    /// with every newly shown pane's first frame drawn into its hidden
-    /// layers; or now, on arrival, or when that commit already happened.
+    /// with every newly shown pane's layers made hidden and handed to the
+    /// render thread to draw; or now, on arrival, or when that commit already
+    /// happened.
     fn arrive(&mut self, layout: Layout) {
         let placement = self.placement_now();
         self.handle(Event::Arrive { layout, placement });
@@ -365,9 +364,8 @@ impl Stage {
     /// `view`'s latest Frame came with something for the main thread: each
     /// of the view's panes shows its background, and a slot of the view a
     /// layout lists that has no pane yet gets one — shown now if the layout
-    /// on the stage shows it, drawn hidden for one that waits for its
-    /// commit. The render thread draws the Frame into each pane on its next
-    /// tick.
+    /// on the stage shows it, hidden for one that waits for its commit. The
+    /// render thread draws the Frame into each pane on its next tick.
     fn follow_frame(&mut self, view: ViewId) {
         let Some(frame) = lock(&self.shared.latest).get(&view).cloned() else {
             return;
@@ -522,7 +520,8 @@ impl Stage {
 
     /// A pane, hidden and made at `scale`, for every slot that shows a view
     /// with a Frame — in the layout on the stage or in one that waits for its
-    /// commit — so its first frame is drawn before the commit that shows it.
+    /// commit — so the render thread draws its first frame from its next tick,
+    /// before the commit that shows it if the layout waits that long.
     fn ensure_panes(&mut self, scale: f64) {
         for slot in self.epochs.listed() {
             if self.panes.contains_key(&slot) {
@@ -546,10 +545,12 @@ impl Stage {
     }
 
     /// A pane for `slot` showing `frame`: its layers, hidden, on the slot's
-    /// host, and — while there is a painter — its surface and its first
-    /// frame, drawn and presented here, before the commit that shows it, as
-    /// the frame shows at the latest refresh (a gliding one, its cut then);
-    /// then the render thread takes it over.
+    /// host, and — while there is a painter — its pane and its surface, for
+    /// the frame as it shows at the latest refresh (a gliding one, its cut
+    /// then), handed to the render thread, which draws its first frame on its
+    /// next tick. Until that frame shows, the pane shows its background, for
+    /// at most a frame: drawing sixteen first frames here cost the main
+    /// thread more than the 4 ms an epoch may take it.
     fn prepare(&self, slot: Slot, frame: Arc<Frame>, scale: f64) -> PaneLayers {
         let frame = shown_at(&frame, self.ticks.latest());
         let (host, fit) = match slot {
@@ -570,48 +571,17 @@ impl Stage {
             let surface = unsafe { painter.surface(target, pane.size_for(&frame)) };
             (painting.generation, surface.map(|surface| (surface, pane)))
         };
-        let (mut surface, mut pane) = match made {
-            Ok(made) => made,
-            Err(error) => {
-                (self.facts)(Fact::Gpu(GpuFact::Surface(slot, error)));
-                return layers;
+        match made {
+            Ok((surface, pane)) => {
+                let _ = self.input.send(Input::Adopt(Box::new(Adopted {
+                    slot,
+                    generation,
+                    surface,
+                    pane,
+                })));
             }
-        };
-        match surface.acquire() {
-            Ok(Acquired::Ready(drawable)) => {
-                let drew = {
-                    let mut painting = lock(&self.shared.painting);
-                    let Painting {
-                        generation: now,
-                        painter,
-                    } = &mut *painting;
-                    match painter.as_mut() {
-                        Some(painter) if *now == generation => {
-                            painter.draw(&mut pane, drawable.view(), &frame);
-                            true
-                        }
-                        // A painter rebuilt since the pane was made: the
-                        // render loop drops this pane, and it is prepared
-                        // again.
-                        _ => false,
-                    }
-                };
-                if drew {
-                    drawable.present();
-                }
-            }
-            Ok(Acquired::Occluded | Acquired::TimedOut) => {}
-            Err(error) => {
-                (self.facts)(Fact::Gpu(GpuFact::Surface(slot, error)));
-                return layers;
-            }
+            Err(error) => (self.facts)(Fact::Gpu(GpuFact::Surface(slot, error))),
         }
-        let _ = self.input.send(Input::Adopt(Box::new(Adopted {
-            slot,
-            generation,
-            surface,
-            pane,
-        })));
         layers
     }
 

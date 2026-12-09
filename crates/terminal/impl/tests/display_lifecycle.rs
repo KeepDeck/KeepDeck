@@ -88,6 +88,14 @@ mod checks {
     /// up to one drawable the system holds for seconds after its pane went
     /// (3.8 MB at 81 × 24), which this leaves room for.
     const TOLERANCE: u64 = 8 << 20;
+    /// A cell's colour no background is: where a shot reads it, a pane's
+    /// frame is drawn.
+    const RED: Rgba = Rgba {
+        r: 230,
+        g: 30,
+        b: 30,
+        a: 255,
+    };
     /// The stand-in webview's frame in the content view (y up): its top-left
     /// on the stage (y down) is (20, 180 − 160) = (20, 20).
     const WEBVIEW: CGRect = CGRect {
@@ -142,8 +150,8 @@ mod checks {
         a_new_page_life_waits_for_its_marker_and_wakes_the_idle_loop_to_give_up(
             &*port, &webview, &facts,
         );
-        a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
-            &*port, &webview, &facts,
+        a_frame_that_comes_while_its_layout_waits_makes_its_pane_hidden_and_the_render_thread_draws_it(
+            &*port, &webview, &window, &facts,
         );
         the_screen_shows_a_pane_from_its_hole_s_top_its_background_below_and_moved_at_once(
             &*port, &webview, &window,
@@ -393,14 +401,22 @@ mod checks {
     }
 
     /// A view listed by a layout that waits for its commit, whose first
-    /// Frame comes before that commit, has its pane drawn then, hidden — not
-    /// in the commit that shows it.
-    fn a_frame_that_comes_while_its_layout_waits_is_drawn_before_the_layout_shows(
+    /// Frame comes before that commit, has its pane made then, hidden — not
+    /// in the commit that shows it — and handed to the render thread, which
+    /// draws its first frame: no other Frame comes to draw it. Until that
+    /// frame shows, the pane shows its background; only a drawn frame shows
+    /// the first row's red.
+    fn a_frame_that_comes_while_its_layout_waits_makes_its_pane_hidden_and_the_render_thread_draws_it(
         port: &dyn TerminalDisplay,
         webview: &NSView,
+        window: &NSWindow,
         facts: &Receiver<(Instant, Fact)>,
     ) {
         const X: ViewId = ViewId(5);
+        let mut frame = screen(80, 24, ' ');
+        for cell in &mut frame.rows[0].cells {
+            cell.bg = RED;
+        }
         port.connect();
         pump_until(
             "the page before's panes go",
@@ -410,12 +426,12 @@ mod checks {
         port.place(layout(1, &[X]));
         turn();
         assert!(containers(webview).is_empty(), "no Frame for X: no pane");
-        port.show(X, Arc::new(screen(80, 24, 'x')));
+        port.show(X, Arc::new(frame));
         turn();
         assert_eq!(
             containers(webview).len(),
             1,
-            "X's first frame is drawn as its Frame comes"
+            "X's pane is made as its Frame comes"
         );
         assert!(visible(webview).is_empty(), "hidden until its commit");
         pump_until("the wait ends", Duration::from_secs(1), || {
@@ -427,8 +443,14 @@ mod checks {
             })
         });
         assert_eq!(visible(webview).len(), 1, "X shows");
+        // The hole at (10, 10) of the webview is (30, 30) on the canvas.
+        pump_until_shown(window, "the render thread draws X's first frame", |shot| {
+            shot.rgb(CGPoint::new(33.0, 31.0)).map(red)
+        });
         port.release(X);
-        println!("a frame that comes while its layout waits is drawn before the layout shows: ok");
+        println!(
+            "a frame that comes while its layout waits makes its pane hidden, and the render thread draws it: ok"
+        );
     }
 
     /// What the window shows, captured: a pane whose grid is smaller than
@@ -442,19 +464,12 @@ mod checks {
         window: &NSWindow,
     ) {
         const G: ViewId = ViewId(7);
-        const RED: Rgba = Rgba {
-            r: 230,
-            g: 30,
-            b: 30,
-            a: 255,
-        };
         const GREEN: Rgba = Rgba {
             r: 30,
             g: 200,
             b: 30,
             a: 255,
         };
-        let red = |rgb: [u8; 3]| rgb[0] > 150 && rgb[1] < 100 && rgb[2] < 100;
         let green = |rgb: [u8; 3]| rgb[1] > 140 && rgb[0] < 100 && rgb[2] < 100;
         // Ten columns, two rows: the first row red, under a 200 × 100 hole.
         let first_row_red = |background: Rgba| {
@@ -520,12 +535,7 @@ mod checks {
         let mut frame = screen(10, 2, ' ');
         for row in &mut frame.rows {
             for cell in &mut row.cells[..5] {
-                cell.bg = Rgba {
-                    r: 230,
-                    g: 30,
-                    b: 30,
-                    a: 255,
-                };
+                cell.bg = RED;
             }
         }
         let blurred = |epoch, blur| Layout {
@@ -842,8 +852,8 @@ mod checks {
         println!("a frame from another thread makes its pane at once and the next is drawn: ok");
     }
 
-    /// Each cycle shows V (its first frame drawn on the main thread), has the
-    /// render thread draw it at a new grid, and hides it: its metal layer is
+    /// Each cycle shows V (its first frame drawn by the render thread), has
+    /// the render thread draw it at a new grid, and hides it: its metal layer is
     /// freed, and the footprint stays at its warm baseline. Returns the last
     /// shown layer, still shown.
     fn a_hundred_and_fifty_shows_free_every_layer(
@@ -1003,6 +1013,11 @@ mod checks {
             .firstObject()
             .and_then(|layer| layer.downcast::<CAMetalLayer>().ok())
             .expect("a CAMetalLayer")
+    }
+
+    /// Whether a pixel shows [`RED`].
+    fn red(rgb: [u8; 3]) -> bool {
+        rgb[0] > 150 && rgb[1] < 100 && rgb[2] < 100
     }
 
     fn grid(cell: CellMetrics, columns: usize, rows: u32) -> CGSize {

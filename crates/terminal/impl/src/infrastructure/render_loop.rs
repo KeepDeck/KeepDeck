@@ -96,9 +96,8 @@ pub(crate) enum Input {
     Stop,
 }
 
-/// A pane handed over to be drawn: its first frame was drawn where it was
-/// made — or, when that draw left glyphs out or got no drawable, the pane
-/// shows no Frame and is drawn on the next tick.
+/// A pane handed over to be drawn, made where it is shown and not drawn
+/// yet: it shows no Frame, so the next tick draws its first.
 pub(crate) struct Adopted {
     pub slot: Slot,
     /// The painter generation the surface and pane were made with.
