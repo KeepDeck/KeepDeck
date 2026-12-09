@@ -176,10 +176,11 @@ fn first(queue: &OwnedFd) -> io::Result<libc::c_int> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, ExitStatus};
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// The scenario a copy of this test binary plays in [`copy_plays_its_scenario`];
     /// unset in the run itself, where that test does nothing.
@@ -235,6 +236,26 @@ mod tests {
         set
     }
 
+    /// Whether `thread`, of this process, waits in the kernel now.
+    fn waits(thread: libc::mach_port_t) -> bool {
+        // SAFETY: an all-zero thread_basic_info is a valid value to be
+        // written over.
+        let mut info: libc::thread_basic_info = unsafe { mem::zeroed() };
+        let mut words = libc::THREAD_BASIC_INFO_COUNT;
+        // SAFETY: `info` has room for `words` words; `thread` names a thread
+        // that runs.
+        let got = unsafe {
+            libc::thread_info(
+                thread,
+                libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
+                (&mut info as *mut libc::thread_basic_info).cast(),
+                &mut words,
+            )
+        };
+        assert_eq!(got, libc::KERN_SUCCESS, "the thread's state");
+        info.run_state == libc::TH_STATE_WAITING
+    }
+
     /// What `signal` does now, in the copy's words.
     fn does(signal: libc::c_int) -> &'static str {
         match disposition(signal).expect("a disposition") {
@@ -279,6 +300,16 @@ mod tests {
     fn a_sigterm_taken_only_after_the_quit_does_not_end_the_process() {
         let (said, ended) = play("term held", true);
         assert_eq!(said, ["quit 15, 2 default", "held 15 handled"], "{ended:?}");
+        assert!(ended.success(), "said {said:?}: {ended:?}");
+    }
+
+    /// A read the SIGTERM lands in goes on after the handler, rather than
+    /// fail with EINTR: the handler asks the system calls it interrupts to
+    /// start again.
+    #[test]
+    fn a_read_the_sigterm_lands_in_goes_on() {
+        let (said, ended) = play("term in a read", true);
+        assert_eq!(said, ["quit 15, 2 default", "read 1 byte"], "{ended:?}");
         assert!(ended.success(), "said {said:?}: {ended:?}");
     }
 
@@ -369,6 +400,51 @@ mod tests {
                     unsafe { libc::sigprocmask(libc::SIG_UNBLOCK, &term, ptr::null_mut()) },
                     0
                 );
+            }
+            "term in a read" => {
+                // The read end stays here, open whatever the reader's read
+                // does, so the byte for it is always written.
+                let (from, mut into) = io::pipe().expect("a pipe");
+                let from_fd = from.as_raw_fd();
+                let (reads, reading) = mpsc::channel();
+                let reader = thread::spawn(move || {
+                    // The one thread SIGTERM may land in.
+                    let term = set(&[libc::SIGTERM]);
+                    // SAFETY: `term` is valid for the call; the old mask is
+                    // not asked for.
+                    assert_eq!(
+                        unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &term, ptr::null_mut()) },
+                        0
+                    );
+                    // SAFETY: pthread_self is this thread, which runs.
+                    reads
+                        .send(unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) })
+                        .expect("the copy listens");
+                    let mut byte = 0u8;
+                    // SAFETY: room for one byte, valid for the call. read(2)
+                    // itself, which hands an EINTR back as it is.
+                    let read = unsafe { libc::read(from_fd, (&mut byte as *mut u8).cast(), 1) };
+                    match read {
+                        1 => "read 1 byte".to_string(),
+                        _ => format!("read failed: {}", io::Error::last_os_error()),
+                    }
+                });
+                let reader_thread = reading.recv().expect("the reader runs");
+                // Sent once the reader waits in its read: nothing else it
+                // does after it has said it runs waits.
+                let since = Instant::now();
+                while !waits(reader_thread) {
+                    assert!(
+                        since.elapsed() < Duration::from_secs(10),
+                        "the reader never waits"
+                    );
+                    thread::sleep(Duration::from_millis(1));
+                }
+                send(libc::SIGTERM);
+                quit();
+                into.write_all(b"x").expect("a byte for the reader");
+                println!("copy: {}", reader.join().expect("the reader ends"));
+                drop(from);
             }
             other => panic!("no scenario {other}"),
         }
