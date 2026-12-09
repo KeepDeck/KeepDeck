@@ -3,7 +3,7 @@
  *
  * What lives here: the Cmd-click link provider (`registerTerminalLinks`), the
  * transient in-pane hint surface (`PaneHintView` + `useTransient`), and the
- * pure helpers behind link detection (`detectLinks`, `resolvePathTarget`,
+ * pure helpers behind link detection (`detectLinks`, `linkTarget`, `resolvePath`,
  * `openErrorHint`, `logicalLineAt`, `mapRange`). Every xterm host in the app —
  * the agent panes, the Run log — draws from the same kit.
  *
@@ -31,8 +31,9 @@
  */
 export {
   detectLinks,
+  linkTarget,
   openErrorHint,
-  resolvePathTarget,
+  resolvePath,
   type DetectedLink,
   type LinkKind,
 } from "./links";

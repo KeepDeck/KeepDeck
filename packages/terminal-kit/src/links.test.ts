@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectLinks, openErrorHint, resolvePathTarget } from "./links";
+import { detectLinks, linkTarget, openErrorHint, resolvePath } from "./links";
 
 const kinds = (line: string) =>
   detectLinks(line).map((l) => `${l.kind}:${l.text}`);
@@ -64,25 +64,38 @@ describe("detectLinks — paths", () => {
   });
 });
 
-describe("resolvePathTarget", () => {
+describe("linkTarget", () => {
+  it("leads a path to its file without its :line(:col)", () => {
+    expect(linkTarget({ kind: "path", text: "/a/b/x.ts:9:2" })).toBe("/a/b/x.ts");
+    expect(linkTarget({ kind: "path", text: "src/foo.ts:42" })).toBe("src/foo.ts");
+  });
+
+  it("leads a URL where it says", () => {
+    expect(linkTarget({ kind: "url", text: "https://x.dev:8080" })).toBe("https://x.dev:8080");
+  });
+});
+
+describe("resolvePath", () => {
   const cwd = "/Users/me/proj";
 
-  it("returns an absolute path unchanged (minus :line:col)", () => {
-    expect(resolvePathTarget("/a/b/x.ts:9:2", cwd)).toBe("/a/b/x.ts");
+  it("returns an absolute path unchanged", () => {
+    expect(resolvePath("/a/b/x.ts", cwd)).toBe("/a/b/x.ts");
   });
 
   it("resolves a relative path against the pane cwd", () => {
-    expect(resolvePathTarget("src/foo.ts:42", cwd)).toBe(
-      "/Users/me/proj/src/foo.ts",
-    );
+    expect(resolvePath("src/foo.ts", cwd)).toBe("/Users/me/proj/src/foo.ts");
   });
 
   it("leaves a ~ path for the backend to expand", () => {
-    expect(resolvePathTarget("~/notes.md", cwd)).toBe("~/notes.md");
+    expect(resolvePath("~/notes.md", cwd)).toBe("~/notes.md");
   });
 
   it("tolerates a trailing slash on cwd", () => {
-    expect(resolvePathTarget("a/b.ts", "/c/")).toBe("/c/a/b.ts");
+    expect(resolvePath("a/b.ts", "/c/")).toBe("/c/a/b.ts");
+  });
+
+  it("strips nothing: a :line(:col) is the link's, cut where it is found", () => {
+    expect(resolvePath("notes:12", cwd)).toBe("/Users/me/proj/notes:12");
   });
 });
 

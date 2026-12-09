@@ -78,8 +78,7 @@ export function useHoleLinks(cwd: string | null): {
   return {
     hint,
     links: {
-      open: (link, at) =>
-        openLink({ kind: link.kind, text: link.target }, at, target),
+      open: (link, at) => openLink(link, at, target),
       hint: (at) => showHint(linkHint(at)),
     },
   };

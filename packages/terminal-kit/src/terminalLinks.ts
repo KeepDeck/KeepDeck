@@ -1,9 +1,11 @@
 import type { IDisposable, ILinkProvider } from "@xterm/xterm";
 import {
   detectLinks,
+  linkTarget,
   openErrorHint,
-  resolvePathTarget,
+  resolvePath,
   type DetectedLink,
+  type LinkKind,
 } from "./links";
 import {
   logicalLineAt,
@@ -139,19 +141,19 @@ export function linkHint(at: HintPoint): PaneHint {
   return { text: "⌘-click to open", ...at };
 }
 
-/** Open a link — a URL in the browser, a path, relative to the surface's
- *  cwd, by `target`'s opener — and say at `at`, the surface-local point
- *  clicked, what came of it: a notice the opener gives, or why it failed.
- *  Every terminal surface opens its links through here. */
+/** Open a link where it leads — a URL in the browser, a file's path,
+ *  relative to the surface's cwd, by `target`'s opener — and say at `at`, the
+ *  surface-local point clicked, what came of it: a notice the opener gives,
+ *  or why it failed. Every terminal surface opens its links through here. */
 export function openLink(
-  link: Pick<DetectedLink, "kind" | "text">,
+  link: { kind: LinkKind; target: string },
   at: HintPoint,
   target: TerminalLinkTarget,
 ): void {
   const dest =
     link.kind === "url"
-      ? link.text
-      : resolvePathTarget(link.text, target.cwd ?? "");
+      ? link.target
+      : resolvePath(link.target, target.cwd ?? "");
   const open =
     link.kind === "url" ? target.openUrl(dest) : target.openPath(dest);
   // Surface the failure — a deleted file, a bad URL — next to the link that
@@ -182,7 +184,7 @@ function openOrHint(
     target.showHint(linkHint(at));
     return;
   }
-  openLink(d, at, target);
+  openLink({ kind: d.kind, target: linkTarget(d) }, at, target);
 }
 
 /**

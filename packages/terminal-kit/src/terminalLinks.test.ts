@@ -381,15 +381,20 @@ describe("openLink — a link found elsewhere, opened as the linker opens one", 
   });
 
   it("opens a URL as it is and a relative path against the surface's cwd", () => {
-    openLink({ kind: "url", text: "https://a.b/c" }, { x: 1, y: 2 }, target("/wt"));
-    openLink({ kind: "path", text: "src/a.ts" }, { x: 1, y: 2 }, target("/wt"));
+    openLink({ kind: "url", target: "https://a.b/c" }, { x: 1, y: 2 }, target("/wt"));
+    openLink({ kind: "path", target: "src/a.ts" }, { x: 1, y: 2 }, target("/wt"));
     expect(opener.openUrl).toHaveBeenCalledWith("https://a.b/c");
     expect(opener.openPath).toHaveBeenCalledWith("/wt/src/a.ts");
   });
 
+  it("opens a path where it leads, cutting no :line(:col) off it again", () => {
+    openLink({ kind: "path", target: "notes:12" }, { x: 1, y: 2 }, target("/wt"));
+    expect(opener.openPath).toHaveBeenCalledWith("/wt/notes:12");
+  });
+
   it("says at the point clicked why an open failed", async () => {
     opener.openPath.mockRejectedValueOnce({ kind: "notFound", path: "/wt/gone.md" });
-    openLink({ kind: "path", text: "gone.md" }, { x: 5, y: 6 }, target("/wt"));
+    openLink({ kind: "path", target: "gone.md" }, { x: 5, y: 6 }, target("/wt"));
     await flush();
     expect(showHint).toHaveBeenCalledWith({ text: "File not found: /wt/gone.md", x: 5, y: 6 });
   });

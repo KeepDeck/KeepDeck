@@ -61,13 +61,17 @@ export function detectLinks(line: string): DetectedLink[] {
   return links.sort((a, b) => a.start - b.start);
 }
 
+/** Where a detected link leads: a URL itself, a path without its trailing
+ * `:line(:col)`. */
+export function linkTarget(link: Pick<DetectedLink, "kind" | "text">): string {
+  return link.kind === "url" ? link.text : link.text.replace(/:\d+(?::\d+)?$/, "");
+}
+
 /**
- * Turn a matched path link into an absolute path to open: strip a trailing
- * `:line(:col)`, and resolve a relative path against the pane's `cwd`. Absolute
- * and `~`-paths are returned as-is (the backend expands `~`).
+ * A link's file path as a path to open: a relative one resolved against the
+ * pane's `cwd`; absolute and `~`-paths as they are (the backend expands `~`).
  */
-export function resolvePathTarget(text: string, cwd: string): string {
-  const path = text.replace(/:\d+(?::\d+)?$/, "");
+export function resolvePath(path: string, cwd: string): string {
   if (path.startsWith("/") || path.startsWith("~")) return path;
   return `${cwd.replace(/\/+$/, "")}/${path}`;
 }
