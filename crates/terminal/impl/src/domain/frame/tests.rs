@@ -710,10 +710,14 @@ fn a_link_s_dash_reaches_both_columns_of_a_wide_character() {
 }
 
 #[test]
-fn hidden_link_text_and_a_link_s_cell_under_a_block_cursor_show_no_dash() {
+fn hidden_link_text_shows_no_dash() {
     let hidden = format!("\x1b[?25l\x1b[8m{}", linked("https://k.d", "ab"));
     let f = frame(&screen(10, 1, hidden.as_bytes()), Viewport::Bottom, &[]);
     assert_eq!(cell(&f, 0, 0).style.underline, None, "hidden text");
+}
+
+#[test]
+fn a_link_s_cell_under_a_block_cursor_shows_no_dash_but_shows_it_off_phase_and_hollow() {
     // The cursor on the link's middle cell, its text underlined by SGR 4 too.
     let bytes = format!("\x1b[4m{}\x1b[2D", linked("https://k.d", "abc"));
     let em = screen(10, 2, bytes.as_bytes());
