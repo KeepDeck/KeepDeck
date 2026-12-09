@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { blurOf, holeCut, stageCut } from "./covers";
 
+/** A scrim shown — it has a box — that computes `filters`. */
+const shown = (...filters: string[]) => ({ boxes: 1, filters });
+
 describe("blurOf — the blur the terminals show under the scrims", () => {
   it("is sharp while no scrim shows", () => {
     expect(blurOf([])).toBe(0);
@@ -8,23 +11,31 @@ describe("blurOf — the blur the terminals show under the scrims", () => {
 
   it("is the radius the one scrim shown blurs the page by", () => {
     // Each scrim computes both its declarations, the same.
-    expect(blurOf(["blur(2px)", "blur(2px)"])).toBe(2);
-    expect(blurOf(["blur(0.5px)"])).toBe(0.5);
+    expect(blurOf([shown("blur(2px)", "blur(2px)")])).toBe(2);
+    expect(blurOf([shown("blur(0.5px)")])).toBe(0.5);
     // Among other filters, and in a WebKit that computes no standard one.
-    expect(blurOf(["saturate(1.2) blur(3px)", ""])).toBe(3);
+    expect(blurOf([shown("saturate(1.2) blur(3px)", "")])).toBe(3);
   });
 
   it("is the largest radius of two scrims shown: one radius for every terminal", () => {
-    expect(blurOf(["blur(2px)", "blur(6px)"])).toBe(6);
-    expect(blurOf(["blur(6px)", "blur(2px)"])).toBe(6);
+    expect(blurOf([shown("blur(2px)"), shown("blur(6px)")])).toBe(6);
+    expect(blurOf([shown("blur(6px)"), shown("blur(2px)")])).toBe(6);
   });
 
   it("reads a scrim that blurs by no length as no blur", () => {
-    expect(blurOf(["none"])).toBe(0);
-    expect(blurOf([""])).toBe(0);
-    expect(blurOf(["blur(var(--kd-scrim-blur))"])).toBe(0);
-    expect(blurOf(["saturate(2)"])).toBe(0);
-    expect(blurOf(["none", "blur(3px)"])).toBe(3);
+    expect(blurOf([shown("none")])).toBe(0);
+    expect(blurOf([shown("")])).toBe(0);
+    expect(blurOf([shown("blur(var(--kd-scrim-blur))")])).toBe(0);
+    expect(blurOf([shown("saturate(2)")])).toBe(0);
+    expect(blurOf([shown("none", "blur(3px)")])).toBe(3);
+  });
+
+  it("counts no scrim with no box — a peek in a hidden overlay shows nothing, and blurs nothing", () => {
+    expect(blurOf([{ boxes: 0, filters: ["blur(2px)", "blur(2px)"] }])).toBe(0);
+    // Beside a scrim shown, only the shown one's radius counts.
+    expect(blurOf([{ boxes: 0, filters: ["blur(6px)"] }, shown("blur(2px)")])).toBe(2);
+    // A box split over lines is a box all the same.
+    expect(blurOf([{ boxes: 2, filters: ["blur(2px)"] }])).toBe(2);
   });
 });
 

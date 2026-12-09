@@ -11,7 +11,7 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
-import { blurOf, FLOATING, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type StageCut } from "../presentation/terminal/covers";
+import { blurOf, FLOATING, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
@@ -59,15 +59,13 @@ function rectOf(element: Element): CssRect {
   return { x: box.x, y: box.y, width: box.width, height: box.height };
 }
 
-/** The filters each scrim shown now blurs the page under it by, as it
- * computes them: a scrim with no box (in a hidden overlay) shows nothing. */
-function scrimFilters(): string[] {
-  return Array.from(document.querySelectorAll<HTMLElement>(SCRIMS))
-    .filter((scrim) => scrim.getClientRects().length > 0)
-    .flatMap((scrim) => {
-      const style = getComputedStyle(scrim);
-      return SCRIM_FILTERS.map((filter) => style.getPropertyValue(filter));
-    });
+/** Every scrim on the page as it is now: its boxes, and the filters it
+ * blurs the page under it by, as it computes them. */
+function measureScrims(): MeasuredScrim[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(SCRIMS), (scrim) => {
+    const style = getComputedStyle(scrim);
+    return { boxes: scrim.getClientRects().length, filters: SCRIM_FILTERS.map((filter) => style.getPropertyValue(filter)) };
+  });
 }
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
@@ -152,7 +150,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       visibility: getComputedStyle(element).visibility,
       staged: stage?.contains(element) ?? false,
     }));
-    const blur = blurOf(scrimFilters());
+    const blur = blurOf(measureScrims());
     let cut: StageCut | null = null;
     if (stage !== null) {
       const dock = document.querySelector(FLOATING);

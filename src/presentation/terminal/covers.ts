@@ -17,16 +17,27 @@ export const FLOATING = ".dock--floating";
 /** A blur in a computed filter list, its radius a length in px. */
 const BLUR = /\bblur\(\s*(\d+(?:\.\d+)?|\.\d+)px\s*\)/g;
 
+/** A scrim as the page measured it in one frame: how many boxes it has —
+ * none while it, or an overlay it is in, is hidden — and the filters it
+ * blurs the page under it by, as it computes them. */
+export interface MeasuredScrim {
+  boxes: number;
+  filters: readonly string[];
+}
+
 /**
- * The blur, in CSS px, the terminals show under the scrims shown now, from
- * the filters each scrim blurs the page by, as it computes them: the
- * largest radius — the display blurs every terminal by one — and 0, sharp,
- * while none shows or none blurs by a length.
+ * The blur, in CSS px, the terminals show under the scrims as the page
+ * measured them: the largest radius a scrim shown blurs the page by — the
+ * display blurs every terminal by one — and 0, sharp, while none shows or
+ * none blurs by a length. A scrim with no box shows nothing.
  */
-export function blurOf(filters: readonly string[]): number {
+export function blurOf(scrims: readonly MeasuredScrim[]): number {
   let blur = 0;
-  for (const filter of filters) {
-    for (const [, radius] of filter.matchAll(BLUR)) blur = Math.max(blur, Number(radius));
+  for (const { boxes, filters } of scrims) {
+    if (boxes === 0) continue;
+    for (const filter of filters) {
+      for (const [, radius] of filter.matchAll(BLUR)) blur = Math.max(blur, Number(radius));
+    }
   }
   return blur;
 }
