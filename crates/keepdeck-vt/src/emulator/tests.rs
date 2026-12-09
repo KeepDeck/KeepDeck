@@ -46,12 +46,12 @@ fn decscusr_sets_blink_by_parity() {
     assert!(!emulator(b"\x1b[4 q").state.cursor.blink);
 }
 
-/// SGR 5/25 and 53/55: flags only the crate reads.
+/// SGR 5/25: a flag only the crate reads.
 #[test]
-fn sgr_sets_blink_and_overline() {
-    let em = emulator(b"\x1b[5;53ma\x1b[25;55mb\x1b[5;53;0mc");
+fn sgr_sets_blink() {
+    let em = emulator(b"\x1b[5ma\x1b[25mb\x1b[5;0mc");
     let flags = |col: usize| em.view().row(em.view().visible_start()).cells()[col].flags();
-    assert!(flags(0).contains(CellFlags::BLINK) && flags(0).contains(CellFlags::OVERLINE));
-    assert!(!flags(1).contains(CellFlags::BLINK) && !flags(1).contains(CellFlags::OVERLINE));
-    assert_eq!(flags(2), CellFlags::default(), "SGR 0 clears both");
+    assert!(flags(0).contains(CellFlags::BLINK));
+    assert!(!flags(1).contains(CellFlags::BLINK));
+    assert_eq!(flags(2), CellFlags::default(), "SGR 0 clears it");
 }

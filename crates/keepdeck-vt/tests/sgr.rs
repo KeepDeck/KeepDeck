@@ -99,6 +99,16 @@ fn sgr_58_sets_underline_colour_and_59_resets() {
 }
 
 #[test]
+fn sgr_53_overlines_until_55_or_0_and_a_wide_cluster_s_spacer_too() {
+    let em = screen(10, 2, 0, "\x1b[53ma日\x1b[55mb\x1b[53;0mc".as_bytes());
+    let overline = |col| cell(&em, 0, col).flags().overline();
+    assert!(overline(0), "53");
+    assert!(overline(1) && overline(2), "the head and its spacer");
+    assert!(!overline(3), "55 clears it");
+    assert!(!overline(4), "0 clears it");
+}
+
+#[test]
 fn sgr_6_is_ignored() {
     assert_eq!(styled("6").flags(), styled("").flags());
 }

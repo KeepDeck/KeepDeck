@@ -116,6 +116,10 @@ impl CellFlags {
     pub fn underline_style(self) -> UnderlineStyle {
         UnderlineStyle::from_code((self.0 & Self::UNDERLINE_MASK) >> Self::UNDERLINE_SHIFT)
     }
+    /// SGR 53, cleared by 55.
+    pub fn overline(self) -> bool {
+        self.contains(Self::OVERLINE)
+    }
 }
 
 #[cfg(test)]

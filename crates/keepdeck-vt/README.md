@@ -46,11 +46,12 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   caller that never takes.
 - `Cell`, `Row`, `CellFlags`, `UnderlineStyle`, `TermColor` — what a cell
   holds: its grapheme cluster, its width (a wide cluster's head and spacer),
-  colours as codes (`Default`, an index or a 24-bit value), its attributes,
-  the underline's style and colour (SGR 4:x and 58) and its hyperlink
-  (OSC 8; `Cell::hyperlink` is for the pane's link handling, and until that
-  reads it only the diff-run does, against xterm's link). Blink and overline
-  are kept but not offered: nothing outside the crate reads them yet.
+  colours as codes (`Default`, an index or a 24-bit value), its attributes
+  (the overline, SGR 53, among them), the underline's style and colour
+  (SGR 4:x and 58) and its hyperlink (OSC 8; `Cell::hyperlink` is for the
+  pane's link handling, and until that reads it only the diff-run does,
+  against xterm's link). Blink is kept but not offered: nothing outside the
+  crate reads it yet.
   `Colors` resolves a code to RGB: the base palette for 0–15, the
   xterm standard for 16–255, as the program last set them (OSC 4/10/11/12).
 - `encode_key`, `encode_paste`, `VtEmulator::report_mouse`,
