@@ -244,8 +244,9 @@ export interface PtyManager {
   /**
    * Let a pane's session go: its entry, its buffer, — when the process is
    * still there — a stop of that exact session, and then the release of its
-   * terminal, the one way a terminal's screen and history go (its exit frees
-   * nothing; a session with no terminal has nothing to free). A close the
+   * terminal, one of the two ways a terminal's screen and history go, the end
+   * of the page life that opened it the other (its exit frees nothing; a
+   * session with no terminal has nothing to free). A close the
    * lifecycle runs has already stopped it through the sessions machine; this
    * drops what the page held and lets the terminal go. Every end of a pane
    * comes here. Safe on unknown/already-closed panes.
