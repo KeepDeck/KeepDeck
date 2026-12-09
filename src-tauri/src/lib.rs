@@ -212,11 +212,12 @@ pub fn run() {
     // writer" on the rollout it wants to resume — the writer being the
     // codex the last run left behind.
     //
-    // Both events, because either can be the last one this process sees:
-    // `ExitRequested` on the ordinary quit path, `Exit` when the run loop
-    // is torn down under us. `shutdown` empties the table, so whichever
-    // comes second finds nothing to do. A SIGTERM or SIGINT comes here too,
-    // through both (`quit_signal`, routed in setup).
+    // Both events, because the ways out differ: `Exit` comes on every one,
+    // and is all the menu's Quit (NSApp terminate:) sends; `ExitRequested`
+    // comes first when the last window closes or the app asks its own exit
+    // — a SIGTERM or SIGINT among them (`quit_signal`, routed in setup).
+    // `shutdown` empties the table, so whichever comes second finds nothing
+    // to do.
     //
     // A restart says first, in the settings folder's lock, that this copy is
     // leaving: Tauri starts the replacement before this process is gone, and

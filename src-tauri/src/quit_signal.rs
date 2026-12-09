@@ -1,11 +1,12 @@
 //! A signal that ends the app is a quit.
 //!
-//! SIGTERM (`kill`, launchd at logout) and SIGINT (^C in the terminal that
-//! started it) end a process at once by default: none of the app's quit runs
-//! — not the session table's shutdown, which takes the agents and what they
-//! own with the app — and what the app started is left behind. [`route`]
-//! hands the first of them to the caller instead, which asks the app's quit:
-//! the app leaves the way it does when a person quits it.
+//! SIGTERM (`kill`, or launchd ending a session the app is still in) and
+//! SIGINT (^C in the terminal that started it) end a process at once by
+//! default: none of the app's quit runs — not the session table's shutdown,
+//! which takes the agents and what they own with the app — and what the app
+//! started is left behind. [`route`] hands the first of them to the caller
+//! instead, which asks the app's quit: the app leaves the way it does when a
+//! person quits it.
 //!
 //! Nothing runs in a signal handler. The handler installed does nothing at
 //! all — it is there only so that the signal no longer ends the process — and
@@ -24,7 +25,7 @@
 //! would end the process by the very signal that asked the quit.
 //!
 //! A signal the app was started with ignored — a script's background `&`
-//! ignores SIGINT, `nohup` SIGHUP — stays ignored, as it was.
+//! ignores SIGINT — stays ignored, as it was.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
