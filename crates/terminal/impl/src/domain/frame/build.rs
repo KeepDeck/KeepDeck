@@ -5,6 +5,7 @@
 //! scrollbar's thumb stands.
 
 use std::iter;
+use std::ops::Range;
 use std::time::Duration;
 
 use keepdeck_vt::{
@@ -70,6 +71,7 @@ pub fn build(
         .enumerate()
         .map(|(index, shown)| {
             starts.push(shown.start);
+            let under_block = covered(block, to_u16(index));
             FrameRow {
                 id: shown.id,
                 cells: shown
@@ -78,8 +80,7 @@ pub fn build(
                     .iter()
                     .enumerate()
                     .map(|(col, cell)| {
-                        let under_block = block.is_some_and(|cursor| covers(&cursor, index, col));
-                        frame_cell(cell, colors, theme, under_block)
+                        frame_cell(cell, colors, theme, under_block.contains(&to_u16(col)))
                     })
                     .collect(),
             }
@@ -442,10 +443,16 @@ fn shape(shape: VtCursorShape) -> CursorShape {
     }
 }
 
-/// Whether `cursor` stands on column `col` of frame row `row`.
-fn covers(cursor: &FrameCursor, row: usize, col: usize) -> bool {
-    let first = usize::from(cursor.col);
-    usize::from(cursor.row) == row && col >= first && col < first + usize::from(cursor.columns)
+/// The columns of frame row `row` that `cursor` stands on: its own and, on
+/// a wide character, the next one; none on another row or with no cursor.
+/// The cells a focused block leaves bare ([`frame_cell`]) and the ones it
+/// cuts out of each span ([`beside`]) are these, so the two always agree.
+fn covered(cursor: Option<FrameCursor>, row: u16) -> Range<u16> {
+    cursor
+        .filter(|cursor| cursor.row == row)
+        .map_or(0..0, |cursor| {
+            cursor.col..cursor.col.saturating_add(cursor.columns)
+        })
 }
 
 /// One cell as it is drawn. Hidden text keeps only its background — no
@@ -714,11 +721,7 @@ fn spans(
 /// link is drawn on a block cursor's cell, nor the found text's tint, which
 /// goes with the selection's.
 fn beside(span: FrameSpan, block: Option<FrameCursor>) -> impl Iterator<Item = FrameSpan> {
-    let covered = block
-        .filter(|cursor| cursor.row == span.row)
-        .map_or(0..0, |cursor| {
-            cursor.col..cursor.col.saturating_add(cursor.columns)
-        });
+    let under_block = covered(block, span.row);
     let part = |start_col: u16, end_col: u16| {
         (start_col < end_col).then_some(FrameSpan {
             start_col,
@@ -727,8 +730,8 @@ fn beside(span: FrameSpan, block: Option<FrameCursor>) -> impl Iterator<Item = F
         })
     };
     [
-        part(span.start_col, span.end_col.min(covered.start)),
-        part(span.start_col.max(covered.end), span.end_col),
+        part(span.start_col, span.end_col.min(under_block.start)),
+        part(span.start_col.max(under_block.end), span.end_col),
     ]
     .into_iter()
     .flatten()
