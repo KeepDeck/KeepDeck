@@ -21,8 +21,10 @@ use crate::domain::scroll::{offset_at, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 /// A Frame, and where the text input stands in it: the cell after the text
-/// composed at the cursor — the cursor's own when none is; none while the
-/// program hides its cursor (DECTCEM) or the cursor's line is not shown.
+/// composed at the cursor — the cursor's own when none is — whether the
+/// program shows its cursor or hides it (DECTCEM), as xterm moves its
+/// textarea; none while the cursor's line is not shown or it stands past
+/// the view's width.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Built {
     pub frame: Frame,
@@ -56,8 +58,11 @@ pub fn build(
     let after = composed
         .as_ref()
         .map_or(at, |composed| Some(composed.caret));
-    let caret = after.filter(|_| screen.cursor().visible);
-    let cursor = cursor(&screen, &shown, caret, overlay.cursor);
+    // The text input follows the cursor's cell, hidden or not; only a
+    // cursor the program shows is drawn.
+    let caret = after;
+    let drawn = after.filter(|_| screen.cursor().visible);
+    let cursor = cursor(&screen, &shown, drawn, overlay.cursor);
     let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
     let mut starts = Vec::with_capacity(shown.end - shown.start);
     let mut rows: Vec<FrameRow> = screen
@@ -315,7 +320,8 @@ fn cursor_at(screen: &RenderView<'_>, shown: &Shown) -> Option<Caret> {
 }
 
 /// The cursor drawn at `at` (its cell, or the cell after the text
-/// composed; none while the program hides it) when `look` draws it: in
+/// composed; none while the program hides it, though the caret still
+/// stands there) when `look` draws it: in
 /// the program's shape in a view with the focus — not in the blink's off
 /// phase — and hollow in a view without; two columns wide on a wide
 /// character, in the screen's cursor colour.

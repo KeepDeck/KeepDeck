@@ -1103,20 +1103,26 @@ fn the_blinks_hidden_phase_draws_no_cursor_and_the_caret_stays() {
 }
 
 #[test]
-fn the_caret_is_the_cursor_s_cell_and_none_while_it_is_hidden_or_off_the_view() {
+fn the_caret_is_the_cursor_s_cell_hidden_or_not_and_none_off_the_view() {
     let shown = screen(4, 2, b"ab");
     assert_eq!(
         overlaid(&shown, CursorLook::Unfocused, None).caret,
         caret(0, 2)
     );
+    // The program hides its cursor: none is drawn, and the text input
+    // stands at its cell all the same, as xterm moves its textarea.
     let hidden = screen(4, 2, b"ab\x1b[?25l");
-    let built = overlaid(&hidden, CursorLook::Unfocused, Some("x"));
-    assert_eq!(built.caret, None, "the program hides it");
+    let built = overlaid(&hidden, CursorLook::Focused { on: true }, None);
+    assert_eq!(built.caret, caret(0, 2), "the program hides it");
+    assert_eq!(built.frame.cursor, None, "and it is not drawn");
+    let built = overlaid(&hidden, CursorLook::Focused { on: true }, Some("x"));
     assert_eq!(
         cell(&built.frame, 0, 2).text,
         CellText::Char('x'),
-        "what is composed is laid at it all the same"
+        "what is composed is laid at it"
     );
+    assert_eq!(built.caret, caret(0, 3), "and the caret after it");
+    assert_eq!(built.frame.cursor, None);
     let pending = screen(4, 2, b"abcd");
     assert_eq!(
         overlaid(&pending, CursorLook::Unfocused, None).caret,

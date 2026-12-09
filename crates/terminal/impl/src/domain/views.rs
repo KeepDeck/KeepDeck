@@ -48,10 +48,10 @@
 //!   cursor in the program's shape, blinking every [`BLINK`] — shown anew
 //!   when the focus comes, the person writes or composes — and every other
 //!   view draws it hollow. Where the text input stands in the view with the
-//!   focus — the cursor's cell, after the text an input method composes —
-//!   is told when it changes ([`Effect::Caret`]), as the view is drawn;
-//!   while the program hides its cursor or its line is not shown, where it
-//!   was told last stands.
+//!   focus — the cursor's cell, after the text an input method composes,
+//!   whether the program shows its cursor or hides it — is told when it
+//!   changes ([`Effect::Caret`]), as the view is drawn; while the cursor's
+//!   line is not shown, where it was told last stands.
 //! - **Composition.** An input method's text not committed yet is kept in
 //!   its view's row and drawn at the cursor; the grid is untouched.
 //!
@@ -925,8 +925,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             }
             match caret {
                 // Where the text input stands, told when it moved — only in
-                // the view with the focus, and kept while the cursor is
-                // hidden or its line is not shown.
+                // the view with the focus, and kept while the cursor's line
+                // is not shown.
                 Some(caret)
                     if state.focused == Some(view) && state.caret != Some((view, caret)) =>
                 {
