@@ -1,13 +1,17 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
+import type { Pointer } from "../ipc/generated/terminal/Pointer";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
-import { copyTerminal, inputTerminal, layoutTerminals, selectTerminal } from "../ipc/terminal";
+import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
+import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
+import { pointerCursor } from "../presentation/terminal/pointerCursor";
 import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
 import { layoutOf, markerTransform, type MeasuredHole } from "../presentation/terminal/surfaceLayout";
 import type { TerminalWindow } from "./terminalWindow";
@@ -16,8 +20,9 @@ import type { TerminalWindow } from "./terminalWindow";
 export interface TerminalSurface {
   /** Show `session`'s terminal through `element`, as a view of its own,
    * measured every frame something may have moved it, its input — the
-   * hole's text input, where the keyboard and the IME are focused — handed
-   * to the terminal, until the answer is called. */
+   * hole's text input, where the keyboard and the IME are focused — and the
+   * pointer and the wheel over it handed to the terminal, until the answer
+   * is called. */
   hole(element: HTMLElement, session: SessionId): () => void;
 }
 
@@ -60,6 +65,12 @@ interface Hole {
  * terminal says its caret stands, the input stands too, so an input
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection.
+ *
+ * The pointer over each hole is its view's too: a press, the moves of a
+ * drag — inside the hole or out of it — and of a hover, at most one a
+ * frame, and the release, in order; the hole shows the cursor its view says
+ * it shows. The wheel over a hole claims the window's scroll gesture for
+ * its view, at most once a frame, at the pointer's point.
  */
 export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
   const holes = new Map<ViewId, Hole>();
@@ -117,6 +128,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       const hole = holes.get(fact.view);
       if (hole) hole.selects = fact.has;
     }
+    if (fact.kind === "hover") {
+      const hole = holes.get(fact.view);
+      if (hole) hole.element.style.cursor = pointerCursor(fact.cursor);
+    }
   }
 
   const resized = new ResizeObserver(request);
@@ -158,10 +173,14 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       holes.set(view, hole);
       resized.observe(element);
       const letInputGo = input ? takeInput(input, view, session, () => hole.selects) : () => {};
+      // A view's pointer shows text until the view says otherwise.
+      element.style.cursor = pointerCursor("text");
+      const letPointerGo = takePointer(hole, view);
       request();
       return () => {
         if (!holes.delete(view)) return;
         letInputGo();
+        letPointerGo();
         resized.unobserve(element);
         request();
       };
@@ -172,6 +191,20 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
 /** Send `input` to `session`'s terminal: in the order sent, nothing awaited. */
 function send(session: SessionId, input: Input): void {
   inputTerminal(session, input).catch((thrown: unknown) => log.warn("web:terminal", `input: ${errorMessage(thrown)}`));
+}
+
+/** Listeners on `target`, until they are all removed. */
+function listeners(target: HTMLElement) {
+  const removers: (() => void)[] = [];
+  return {
+    on<K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions): void {
+      target.addEventListener(type, listener, options);
+      removers.push(() => target.removeEventListener(type, listener, options));
+    },
+    removeAll(): void {
+      for (const remove of removers.splice(0)) remove();
+    },
+  };
 }
 
 /** Put `view`'s selection on the clipboard, nothing awaited. */
@@ -243,11 +276,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
     flush();
   }
 
-  const removers: (() => void)[] = [];
-  function on<K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void): void {
-    textarea.addEventListener(type, listener);
-    removers.push(() => textarea.removeEventListener(type, listener));
-  }
+  const { on, removeAll } = listeners(textarea);
   on("keydown", (event) => carry(classifier.keydown(fieldsOf(event), selects()), event));
   on("keypress", (event) => carry(classifier.keypress(fieldsOf(event)), event));
   on("compositionstart", (event) => {
@@ -275,9 +304,94 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
   on("blur", () => focus(false));
   return () => {
     if (ending !== null) clearTimeout(ending);
-    for (const remove of removers) remove();
+    removeAll();
     // A hole taken out while it holds the keyboard says no blur of its own.
     if (focused) focus(false);
+  };
+}
+
+/**
+ * Hand the pointer and the wheel over `hole` to its terminal, as `view`'s:
+ * until the answer is called. A press focuses the hole's input and holds the
+ * pointer, so a drag out of the hole still moves, and leaves nothing to the
+ * page: no page selection begins in a hole. It is read off the mouse's own
+ * press, the one that counts the clicks in a row. Moves are sent at most
+ * one a frame, the last of them, and a press or a release sends the move
+ * before it first; the pointer leaving the hole moves it out, so the view
+ * shows no hover there. Each wheel event is the page's no more, and claims
+ * the window's scroll gesture for the view at most once a frame, at the
+ * pointer's last point.
+ */
+function takePointer(hole: Hole, view: ViewId): () => void {
+  const { element, session } = hole;
+  const pointer = createHolePointer();
+  let moved: PointerEvent | null = null;
+  let moving = 0;
+  let wheeled: CssPoint | null = null;
+  let wheeling = 0;
+
+  function at(event: MouseEvent): CssPoint {
+    const box = element.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  }
+
+  function fields(event: MouseEvent): PointerEventFields {
+    const { button, buttons, detail, shiftKey, altKey, ctrlKey, metaKey } = event;
+    return { at: at(event), button, buttons, detail, shiftKey, altKey, ctrlKey, metaKey };
+  }
+
+  function point(sent: Pointer | null): void {
+    if (sent !== null) send(session, { kind: "pointer", view, pointer: sent });
+  }
+
+  function move(): void {
+    cancelAnimationFrame(moving);
+    moving = 0;
+    if (moved === null) return;
+    const event = moved;
+    moved = null;
+    point(pointer.move(fields(event)));
+  }
+
+  function moveLater(event: PointerEvent): void {
+    moved = event;
+    if (moving === 0) moving = requestAnimationFrame(move);
+  }
+
+  function claim(): void {
+    wheeling = 0;
+    const last = wheeled;
+    wheeled = null;
+    if (last !== null) claimTerminalWheel(view, last).catch((thrown: unknown) => log.warn("web:terminal", `wheel: ${errorMessage(thrown)}`));
+  }
+
+  const { on, removeAll } = listeners(element);
+  on("pointerdown", (event) => element.setPointerCapture(event.pointerId));
+  on("mousedown", (event) => {
+    event.preventDefault();
+    hole.input?.focus({ preventScroll: true });
+    move();
+    point(pointer.down(fields(event)));
+  });
+  on("pointermove", moveLater);
+  on("pointerleave", moveLater);
+  on("pointerup", (event) => {
+    move();
+    point(pointer.up(fields(event)));
+  });
+  on(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      wheeled = at(event);
+      if (wheeling === 0) wheeling = requestAnimationFrame(claim);
+    },
+    { passive: false },
+  );
+  return () => {
+    removeAll();
+    cancelAnimationFrame(moving);
+    cancelAnimationFrame(wheeling);
   };
 }
 

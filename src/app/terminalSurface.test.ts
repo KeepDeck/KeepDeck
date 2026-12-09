@@ -22,6 +22,10 @@ vi.mock("../ipc/terminal", () => ({
     core.asked.push(["select", ...args]);
     return Promise.resolve("taken");
   },
+  claimTerminalWheel: (...args: unknown[]) => {
+    core.asked.push(["wheel", ...args]);
+    return Promise.resolve();
+  },
 }));
 
 import { startTerminalSurface } from "./terminalSurface";
@@ -199,5 +203,127 @@ describe("the terminal surface's holes, their text input", () => {
     // Another view's caret moves nothing here.
     told.tell({ kind: "caret", view: 2, col: 0, row: 0 });
     expect(hole.input.style.left).toBe("80px");
+  });
+});
+
+describe("the terminal surface's holes, the pointer and the wheel over them", () => {
+  let told: ReturnType<typeof windowTold>;
+  let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let letGo: () => void;
+  let frames: Map<number, FrameRequestCallback>;
+  let captured: number[];
+
+  /** Run the frames asked for so far. */
+  const frame = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    for (const run of due) run(0);
+  };
+  const pointed = () => sent().flatMap((input) => (input.kind === "pointer" ? [input.pointer] : []));
+  const mouse = (type: string, init: MouseEventInit) => new MouseEvent(type, { cancelable: true, ...init });
+  const pointer = (type: string, init: PointerEventInit) => new PointerEvent(type, { pointerId: 1, ...init });
+  const NONE = { shift: false, alt: false, ctrl: false, meta: false };
+  /** A wheel event at a point, as WebKit gives it: happy-dom's WheelEvent
+   * is no MouseEvent and has no point. */
+  const wheel = (clientX: number, clientY: number) =>
+    Object.defineProperties(new WheelEvent("wheel", { deltaY: 4, cancelable: true }), { clientX: { value: clientX }, clientY: { value: clientY } });
+
+  beforeEach(() => {
+    core.sent.splice(0);
+    core.asked.splice(0);
+    document.body.innerHTML = "";
+    frames = new Map();
+    let next = 1;
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+      frames.set(next, run);
+      return next++;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    told = windowTold();
+    hole = holeElement();
+    // The hole's box stands at (100, 50) on the page.
+    hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
+    captured = [];
+    hole.element.setPointerCapture = (id: number) => void captured.push(id);
+    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION);
+  });
+
+  afterEach(() => {
+    letGo();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends a press at once, from the hole's corner, with its clicks — the hole's input focused and nothing left to the page", () => {
+    hole.element.dispatchEvent(pointer("pointerdown", { clientX: 110, clientY: 70, button: 0, buttons: 1 }));
+    const press = mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 2, shiftKey: true });
+    hole.element.dispatchEvent(press);
+    expect(pointed()).toEqual([{ at: { x: 10, y: 20 }, button: "left", action: "down", clicks: 2, mods: { ...NONE, shift: true } }]);
+    expect(press.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(hole.input);
+    expect(captured).toEqual([1]);
+  });
+
+  it("sends at most one move a frame, the last, out of the hole too, and the move before a release first", () => {
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, buttons: 1, detail: 1 }));
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 120, clientY: 70, buttons: 1 }));
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 130, clientY: 70, buttons: 1 }));
+    expect(pointed()).toHaveLength(1);
+    frame();
+    // Held, the pointer moves out of the hole and still reaches its view.
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 90, clientY: 300, buttons: 1 }));
+    hole.element.dispatchEvent(pointer("pointerup", { clientX: 90, clientY: 300, button: 0, buttons: 0 }));
+    expect(pointed().map(({ at, button, action }) => [action, button, at.x, at.y])).toEqual([
+      ["down", "left", 10, 20],
+      ["move", "left", 30, 20],
+      ["move", "left", -10, 250],
+      ["up", "left", -10, 250],
+    ]);
+    // The move sent with the release is owed no frame.
+    frame();
+    expect(pointed()).toHaveLength(4);
+  });
+
+  it("moves a hover, and moves the pointer out of the hole as it leaves", () => {
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 150, clientY: 60 }));
+    frame();
+    hole.element.dispatchEvent(pointer("pointerleave", { clientX: 520, clientY: 60 }));
+    frame();
+    expect(pointed().map(({ at, button, action }) => [action, button, at.x])).toEqual([
+      ["move", "none", 50],
+      ["move", "none", 420],
+    ]);
+  });
+
+  it("shows the cursor its view says the pointer shows there, text until it says one", () => {
+    expect(hole.element.style.cursor).toBe("text");
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
+    expect(hole.element.style.cursor).toBe("pointer");
+    told.tell({ kind: "hover", view: 2, cursor: "crosshair", link: false });
+    told.tell({ kind: "hover", view: 1, cursor: "text", link: false });
+    expect(hole.element.style.cursor).toBe("text");
+  });
+
+  it("claims the window's scroll gesture for the view at most once a frame, at the pointer's last point, and keeps the wheel from the page", () => {
+    const first = wheel(110, 70);
+    hole.element.dispatchEvent(first);
+    hole.element.dispatchEvent(wheel(140, 90));
+    expect(core.asked).toEqual([]);
+    frame();
+    hole.element.dispatchEvent(wheel(150, 95));
+    frame();
+    expect(core.asked).toEqual([
+      ["wheel", 1, { x: 40, y: 40 }],
+      ["wheel", 1, { x: 50, y: 45 }],
+    ]);
+    expect(first.defaultPrevented).toBe(true);
+  });
+
+  it("sends nothing more once the hole is let go", () => {
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 150, clientY: 60 }));
+    hole.element.dispatchEvent(wheel(110, 70));
+    letGo();
+    frame();
+    hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, detail: 1 }));
+    expect([pointed(), core.asked]).toEqual([[], []]);
   });
 });
