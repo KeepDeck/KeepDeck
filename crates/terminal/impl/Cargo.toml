@@ -34,8 +34,9 @@ bytemuck = { version = "1", features = ["derive"] }
 futures-executor = "0.3"
 
 # The display on macOS: the host view below the page, its layers, the display
-# link, the window's notifications and the system's scroller style (read
-# from NSScroller, a control); the window's scroll events, read by a local
+# link, the window's notifications, the system's scroller style (read from
+# NSScroller, a control) and the clear colour the webview's under-page colour
+# is set to (NSColor); the window's scroll events, read by a local
 # monitor of NSEvent's (a block); and the uptime clock they are timed by. The objc2 family at the 0.3 line
 # already in the lock through wgpu, tao and wry: one version of each, only
 # the parts the display and the scroll source call.
@@ -43,7 +44,7 @@ futures-executor = "0.3"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSNull", "NSObjCRuntime", "NSOperation", "NSRunLoop", "NSString", "NSThread", "NSValue"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "block2", "NSApplication", "NSControl", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSScroller", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "block2", "NSApplication", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSScroller", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CABase", "CADisplayLink", "CALayer", "CAMetalLayer", "CATransaction"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "CFCGTypes", "CFDate", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }

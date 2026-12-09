@@ -8,7 +8,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSColor, NSView, NSWindowOrderingMode};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColor;
 use objc2_core_image::{kCIInputRadiusKey, CIFilter};
@@ -281,9 +281,15 @@ impl Drop for PaneLayers {
 }
 
 /// Make the page transparent where it draws nothing, as wry does: the
-/// webview's `drawsBackground` turned off. Only a webview that has the key is
-/// asked — setting a key a class does not have raises, and an Objective-C
-/// exception through Rust aborts.
+/// webview's `drawsBackground` turned off, and its under-page colour made
+/// clear. A webview made with a background colour — Tauri's window
+/// `backgroundColor`, which wry gives it as its under-page colour — paints
+/// that colour behind a page that draws nothing once `drawsBackground` is
+/// turned off after its first load: over the terminals below, as if the page
+/// were opaque. Only a webview that has the key is asked, and only one that
+/// has an under-page colour (macOS 12 on) is asked to clear it — setting a
+/// key a class does not have raises, and an Objective-C exception through
+/// Rust aborts.
 pub(super) fn make_transparent(webview: &NSView) -> Transparency {
     let has_key = webview.respondsToSelector(sel!(_setDrawsBackground:))
         || webview.respondsToSelector(sel!(setDrawsBackground:));
@@ -296,6 +302,12 @@ pub(super) fn make_transparent(webview: &NSView) -> Transparency {
             Some(&NSNumber::new_bool(false)),
             ns_string!("drawsBackground"),
         );
+    }
+    if webview.respondsToSelector(sel!(setUnderPageBackgroundColor:)) {
+        // SAFETY: the webview has the setter, which takes an NSColor and
+        // returns nothing.
+        let () =
+            unsafe { msg_send![webview, setUnderPageBackgroundColor: &*NSColor::clearColor()] };
     }
     if webview.isOpaque() {
         Transparency::Off(Opaque::StillOpaque)

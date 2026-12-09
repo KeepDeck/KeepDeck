@@ -64,9 +64,11 @@
    every box from the root to a hole paints no background — one painted box
    anywhere on that path would cover the terminals beneath the whole page.
    What they painted is still there: the canvas is the window's own
-   background (tauri.conf.json, held to --kd-canvas by tokens.test.ts), and
-   everything that is not a hole paints its own — the pane's header and rim,
-   its cards and the xterm terminal, the strip, the dock, the dialogs. Without
+   background (tauri.conf.json, held to --kd-canvas by tokens.test.ts; the
+   webview gets that colour too, as its under-page colour, which the display
+   clears, or the webview would paint it over the holes), and everything
+   that is not a hole paints its own — the pane's header and rim, its cards
+   and the xterm terminal, the strip, the dock, the dialogs. Without
    the attribute — no display, or not heard from yet — the page stays opaque,
    as a WKWebView that does not show through must be. The root's and the
    body's own backgrounds (base.css, index.html) lose on specificity. */

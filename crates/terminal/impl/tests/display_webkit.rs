@@ -17,6 +17,12 @@
 //! commit that takes that page away. A marker gone from a living page
 //! (WebKit's tree rebuilt, the WebContent process crashed) is played by
 //! removing the marker element.
+//!
+//! First, in the same window, a webview of its own made as the app's is —
+//! Tauri's background colour as its under-page colour, an opaque page
+//! loaded before the display attaches — is checked by what the window
+//! server composites: once the page drops its background, its hole shows
+//! the pane, never that colour.
 
 #[cfg(target_os = "macos")]
 #[path = "support/frames.rs"]
@@ -29,6 +35,10 @@ mod layers;
 #[cfg(target_os = "macos")]
 #[path = "support/window.rs"]
 mod window;
+
+#[cfg(target_os = "macos")]
+#[path = "display_lifecycle/shot.rs"]
+mod shot;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -52,11 +62,12 @@ mod checks {
     use keepdeck_terminal::domain::epochs::CommitSync;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Ghost, Layout, Placed, ViewId};
     use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
+    use keepdeck_terminal::domain::theme::Rgba;
     use keepdeck_terminal::infrastructure::macos::display::{Display, Fact, Transparency};
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
-    use objc2_app_kit::NSEventTrackingRunLoopMode;
+    use objc2_app_kit::{NSColor, NSEventTrackingRunLoopMode, NSWindow};
     use objc2_core_foundation::{
         kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRetained, CFRunLoop, CFRunLoopActivity,
         CFRunLoopObserver, CGPoint, CGRect, CGSize,
@@ -71,6 +82,7 @@ mod checks {
 
     use super::frames::{screen, TEXT};
     use super::layers::{above, blurs, canvas, containers, ghosts, visible};
+    use super::shot::{pump_until_shown, Shot};
     use super::window::{app, pump_until, window};
 
     const V: ViewId = ViewId(1);
@@ -117,6 +129,16 @@ function begin(format) {
 }
 post({ kind: 'connect' });
 </script></body></html>"#;
+
+    /// The app's page before the display is heard from: opaque, its root
+    /// painting the canvas (blue here); `data-terminals="below"` drops that
+    /// background, as terminal.css does.
+    const OPAQUE_PAGE: &str = r#"<!doctype html>
+<html><head><style>
+html { background: rgb(30, 30, 230); }
+html[data-terminals="below"] { background: none; }
+body { margin: 0; }
+</style></head><body></body></html>"#;
 
     /// What the page says.
     #[derive(Deserialize)]
@@ -243,6 +265,7 @@ post({ kind: 'connect' });
             )
         };
         let window = window(mtm, 480.0, 300.0);
+        a_hole_shows_its_pane_never_the_webview_s_under_page_colour(mtm, &window);
         let content = window.contentView().expect("a content view");
         // SAFETY: a web view with the configuration above.
         let webview = unsafe {
@@ -289,6 +312,98 @@ post({ kind: 'connect' });
         unsafe { controller.removeScriptMessageHandlerForName(ns_string!("term")) };
         doors.webview.borrow_mut().take();
         window.close();
+    }
+
+    /// The webview made and loaded as the app's is, in the app's order: wry
+    /// without its `transparent` feature puts no `drawsBackground` key in its
+    /// configuration and gives it Tauri's background colour as its
+    /// under-page colour; the page loads opaque; then the display attaches
+    /// and turns `drawsBackground` off; then the page drops its background
+    /// over a hole. A webview so made paints its under-page colour where the
+    /// page draws nothing, over the pane beneath, unless the display cleared
+    /// it. Each colour is one nothing else is: the under-page colour magenta,
+    /// the page blue, the pane's background green.
+    fn a_hole_shows_its_pane_never_the_webview_s_under_page_colour(
+        mtm: MainThreadMarker,
+        window: &NSWindow,
+    ) {
+        const GREEN: Rgba = Rgba {
+            r: 30,
+            g: 200,
+            b: 30,
+            a: 255,
+        };
+        let hole = CssRect {
+            x: 40.0,
+            y: 40.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        // Below the pane's two rows, where only its background shows.
+        let below_the_grid = CGPoint::new(hole.x + 100.0, hole.y + 80.0);
+        let blue = |rgb: [u8; 3]| rgb[2] > 140 && rgb[0] < 100 && rgb[1] < 100;
+        let green = |rgb: [u8; 3]| rgb[1] > 140 && rgb[0] < 100 && rgb[2] < 100;
+        let magenta = |rgb: [u8; 3]| rgb[0] > 140 && rgb[2] > 140 && rgb[1] < 100;
+        let shown = || Shot::of(window).and_then(|shot| shot.rgb(below_the_grid));
+
+        let content = window.contentView().expect("a content view");
+        // SAFETY: a fresh configuration, none of its keys set.
+        let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+        // SAFETY: a web view with that configuration.
+        let webview = unsafe {
+            WKWebView::initWithFrame_configuration(mtm.alloc(), content.bounds(), &configuration)
+        };
+        let under_page = NSColor::colorWithSRGBRed_green_blue_alpha(0.9, 0.1, 0.9, 1.0);
+        // SAFETY: a colour, which the webview copies, set as wry sets Tauri's.
+        unsafe { webview.setUnderPageBackgroundColor(Some(&under_page)) };
+        content.addSubview(&webview);
+        window.orderFrontRegardless();
+        // SAFETY: a page of its own, with no base URL.
+        unsafe { webview.loadHTMLString_baseURL(&NSString::from_str(OPAQUE_PAGE), None) };
+        pump_until("the opaque page shows", Duration::from_secs(5), || {
+            shown().is_some_and(blue)
+        });
+
+        let display = Display::attach(mtm, &webview, TEXT, |_| {}).expect("a display");
+        let port = display.port();
+        let mut frame = screen(10, 2, ' ');
+        frame.background = GREEN;
+        port.show(V, Arc::new(frame));
+        port.place(Layout {
+            epoch: Epoch(1),
+            shown: vec![Placed {
+                view: V,
+                rect: hole,
+                clip: None,
+            }],
+            ghost: None,
+            blur: 0.0,
+        });
+        pump_until("the pane is placed", Duration::from_secs(1), || {
+            visible(&webview).len() == 1
+        });
+        assert!(shown().is_some_and(blue), "the opaque page over the pane");
+
+        script(
+            &webview,
+            "document.documentElement.dataset.terminals = 'below'",
+        );
+        pump_until(
+            "the page drops its background",
+            Duration::from_secs(2),
+            || shown().is_some_and(|rgb| !blue(rgb)),
+        );
+        pump_until_shown(window, "the hole shows its pane", |shot| {
+            let rgb = shot.rgb(below_the_grid)?;
+            assert!(
+                !magenta(rgb),
+                "the hole shows the webview's under-page colour {rgb:?}, not its pane"
+            );
+            Some(green(rgb))
+        });
+        drop(display);
+        webview.removeFromSuperview();
+        println!("a hole shows its pane, never the webview's under-page colour: ok");
     }
 
     fn the_page_is_transparent(facts: &Receiver<Fact>, reported: &mut Vec<Fact>) {
