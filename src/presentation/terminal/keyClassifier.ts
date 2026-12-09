@@ -3,9 +3,10 @@ import type { Press } from "../../ipc/generated/terminal/Press";
 import type { PressKey } from "../../ipc/generated/terminal/PressKey";
 
 /** The fields of a keyboard event a hole's keys are classified by: plain
- * data, so a DOM event and a fixture's row are read alike. `charCode` is
- * the keypress's; a keydown's is not read. */
+ * data, so a DOM event and a fixture's row are read alike. `code` is the
+ * physical key's; `charCode` is the keypress's — a keydown's is not read. */
 export interface KeyEventFields {
+  code: string;
   key: string;
   keyCode: number;
   charCode: number;
@@ -21,18 +22,37 @@ export interface KeyEventFields {
  *   owns it, or it is not a key of the terminal's;
  * - `send`: the press goes to the terminal now, the event cancelled
  *   (`preventDefault` and `stopPropagation`) when `cancel`;
- * - `await`: the keydown is left alone and its keypress carries the press. */
-export type KeyVerdict = { kind: "pass" } | { kind: "send"; press: Press; cancel: boolean } | { kind: "await" };
+ * - `await`: the keydown is left alone and its keypress carries the press;
+ * - `copy`: the hole's view's selection is copied, and `selectAll`: the
+ *   view selects all its text — the event cancelled either way. */
+export type KeyVerdict = { kind: "pass" } | { kind: "send"; press: Press; cancel: boolean } | { kind: "await" } | { kind: "copy" } | { kind: "selectAll" };
 
-/** The one owner of which key goes where on a hole: a keydown and the
- * keypress that may follow it, classified in turn. */
+/** The one owner of which key goes where on a hole: a keydown — told
+ * whether the hole's view `selects` anything — and the keypress that may
+ * follow it, classified in turn. */
 export interface KeyClassifier {
-  keydown(event: KeyEventFields): KeyVerdict;
+  keydown(event: KeyEventFields, selects: boolean): KeyVerdict;
   keypress(event: KeyEventFields): KeyVerdict;
 }
 
 const PASS: KeyVerdict = { kind: "pass" };
 const AWAIT: KeyVerdict = { kind: "await" };
+const COPY: KeyVerdict = { kind: "copy" };
+const SELECT_ALL: KeyVerdict = { kind: "selectAll" };
+
+/** The modifiers and physical key a chord is read by. */
+type ChordFields = Pick<KeyEventFields, "code" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey">;
+
+/** Cmd+C, the copy: by its physical key, so a Cyrillic layout's С copies
+ * too; never Ctrl+C, which a terminal sends as SIGINT, nor with Option. */
+export function isCopyChord(event: ChordFields): boolean {
+  return event.metaKey && !event.ctrlKey && !event.altKey && event.code === "KeyC";
+}
+
+/** Cmd+A, with nothing else held, by its physical key: xterm's select all. */
+function isSelectAllChord(event: ChordFields): boolean {
+  return event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.code === "KeyA";
+}
 
 /** The keys that type no character, by their DOM `key`: no keypress
  * follows any of them that the terminal sends. */
@@ -100,9 +120,10 @@ function held(event: KeyEventFields): Pick<Press, "shift" | "alt" | "ctrl" | "me
  * passes to the composition. A named key is sent from its keydown, which is
  * cancelled: nothing lands in the hole's input and no shortcut of the app
  * sees it. A character key with Ctrl is sent from its keydown too, cancelled,
- * typing nothing — the encoder reads its key, not its keypress; with Cmd and
- * no Ctrl it is sent and left alone, so the app's and the system's chords
- * keep working. Any other character key — none held, Shift, Option — waits
+ * typing nothing — the encoder reads its key, not its keypress. Cmd+C while
+ * the view selects copies the selection, and Cmd+A selects all, each
+ * cancelled; any other character key with Cmd and no Ctrl is sent and left
+ * alone, so the app's and the system's chords keep working. Any other character key — none held, Shift, Option — waits
  * for its keypress, which carries what it types (Space, Option's third
  * level): the keypress is sent and cancelled, so the character stays out of
  * the input. A keypress no keydown of the hole awaits — a dialog's Escape
@@ -111,13 +132,15 @@ function held(event: KeyEventFields): Pick<Press, "shift" | "alt" | "ctrl" | "me
 export function createKeyClassifier(): KeyClassifier {
   let awaited: Press | null = null;
   return {
-    keydown(event) {
+    keydown(event, selects) {
       awaited = null;
       if (composes(event) || MODIFIERS.has(event.key)) return PASS;
       const named = NAMED[event.key];
       if (named !== undefined) return { kind: "send", press: { key: named, ...held(event) }, cancel: true };
       const press = characterPress(event);
       if (event.ctrlKey) return { kind: "send", press, cancel: true };
+      if (isCopyChord(event) && selects) return COPY;
+      if (isSelectAllChord(event)) return SELECT_ALL;
       if (event.metaKey) return { kind: "send", press, cancel: false };
       awaited = press;
       return AWAIT;

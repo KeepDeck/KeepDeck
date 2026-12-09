@@ -12,7 +12,6 @@ import { DEFAULT_SETTINGS } from "../../domain/settings";
 import {
   createPasteHandler,
   createRefitPump,
-  isCopyChord,
   keyAction,
   normalizeSelection,
   osc52Text,
@@ -27,6 +26,7 @@ import {
   TERMINAL_THEME,
 } from "@keepdeck/terminal-kit";
 import { registerTerminalLinks } from "./terminalLinks";
+import { isCopyChord } from "../../presentation/terminal/keyClassifier";
 import { capGlyphAtlas } from "./glyphAtlas";
 import { syncScrollArea } from "./xtermViewport";
 import { registerRedrawScroll } from "./redrawScrollBinding";
@@ -240,7 +240,7 @@ export function TerminalPane({
     // Override select keys before xterm encodes them — Cmd+C → copy the selection
     // ourselves; Shift+Enter → newline ([F3]); everything else falls through.
     term.attachCustomKeyEventHandler((e) => {
-      if (isCopyChord(e) && term.hasSelection()) {
+      if (e.type === "keydown" && isCopyChord(e) && term.hasSelection()) {
         copySelection();
         e.preventDefault();
         return false; // owned — don't let WKWebView copy the (garbage) textarea

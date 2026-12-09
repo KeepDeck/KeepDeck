@@ -5,7 +5,7 @@ import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
-import { inputTerminal, layoutTerminals } from "../ipc/terminal";
+import { copyTerminal, inputTerminal, layoutTerminals, selectTerminal } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
 import { createKeyClassifier, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { resizesHoles, rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
@@ -31,12 +31,14 @@ interface Claimed {
   marker: HTMLElement;
 }
 
-/** A hole as the surface holds it: its box, the terminal it shows, and its
- * text input, if it has one. */
+/** A hole as the surface holds it: its box, the terminal it shows, its
+ * text input, if it has one, and whether its view selects anything, as the
+ * view last said. */
 interface Hole {
   element: HTMLElement;
   session: SessionId;
   input: HTMLTextAreaElement | null;
+  selects: boolean;
 }
 
 /**
@@ -56,7 +58,8 @@ interface Hole {
  * input method or dictation puts in, a paste of the pasteboard, its focus —
  * each sent to the terminal in order, the input left empty. Where the
  * terminal says its caret stands, the input stands too, so an input
- * method's candidates show at the cursor.
+ * method's candidates show at the cursor. While its view says it selects,
+ * the copy chord and a copy copy the selection.
  */
 export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
   const holes = new Map<ViewId, Hole>();
@@ -110,6 +113,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     showThrough(terminals.facts());
     if (resizesHoles(fact)) request();
     if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
+    if (fact.kind === "selected") {
+      const hole = holes.get(fact.view);
+      if (hole) hole.selects = fact.has;
+    }
   }
 
   const resized = new ResizeObserver(request);
@@ -147,9 +154,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     hole(element, session) {
       const view = nextView++;
       const input = element.querySelector("textarea");
-      holes.set(view, { element, session, input });
+      const hole: Hole = { element, session, input, selects: false };
+      holes.set(view, hole);
       resized.observe(element);
-      const letInputGo = input ? takeInput(input, view, session) : () => {};
+      const letInputGo = input ? takeInput(input, view, session, () => hole.selects) : () => {};
       request();
       return () => {
         if (!holes.delete(view)) return;
@@ -166,9 +174,17 @@ function send(session: SessionId, input: Input): void {
   inputTerminal(session, input).catch((thrown: unknown) => log.warn("web:terminal", `input: ${errorMessage(thrown)}`));
 }
 
+/** Put `view`'s selection on the clipboard, nothing awaited. */
+function copy(session: SessionId, view: ViewId): void {
+  copyTerminal(session, view).catch((thrown: unknown) => log.warn("web:terminal", `copy: ${errorMessage(thrown)}`));
+}
+
 /**
  * Hand a hole's text input `textarea` to `session`'s terminal, as `view`'s:
- * until the answer is called. Its keys go as the classifier says. A
+ * until the answer is called. Its keys go as the classifier says, told
+ * whether the view `selects`: a copy chord copies the view's selection, and
+ * select all selects in it — as a copy from the Edit menu copies the
+ * selection when there is one. A
  * composition is sent as it changes, and once it ends — read after the
  * browser has put its text in, as a composition's own end does not say it
  * reliably — it is sent as none, then its text. Text that arrives outside a
@@ -177,7 +193,7 @@ function send(session: SessionId, input: Input): void {
  * yet. A paste reads the pasteboard in the terminal, and the input's focus
  * is the view's — let go with the input.
  */
-function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: SessionId): () => void {
+function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: SessionId, selects: () => boolean): () => void {
   const classifier = createKeyClassifier();
   let composing = false;
   let ending: ReturnType<typeof setTimeout> | null = null;
@@ -188,13 +204,29 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
     send(session, { kind: "focus", view, on });
   }
 
+  function cancel(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   function carry(verdict: KeyVerdict, event: KeyboardEvent): void {
-    if (verdict.kind !== "send") return;
-    if (verdict.cancel) {
-      event.preventDefault();
-      event.stopPropagation();
+    switch (verdict.kind) {
+      case "pass":
+      case "await":
+        return;
+      case "send":
+        if (verdict.cancel) cancel(event);
+        send(session, { kind: "key", view, press: verdict.press });
+        return;
+      case "copy":
+        cancel(event);
+        copy(session, view);
+        return;
+      case "selectAll":
+        cancel(event);
+        selectTerminal(session, view, "all").catch((thrown: unknown) => log.warn("web:terminal", `select: ${errorMessage(thrown)}`));
+        return;
     }
-    send(session, { kind: "key", view, press: verdict.press });
   }
 
   function flush(): void {
@@ -216,7 +248,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
     textarea.addEventListener(type, listener);
     removers.push(() => textarea.removeEventListener(type, listener));
   }
-  on("keydown", (event) => carry(classifier.keydown(fieldsOf(event)), event));
+  on("keydown", (event) => carry(classifier.keydown(fieldsOf(event), selects()), event));
   on("keypress", (event) => carry(classifier.keypress(fieldsOf(event)), event));
   on("compositionstart", (event) => {
     // A composition begun before the last one's text was read ends that
@@ -234,6 +266,11 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
     event.preventDefault();
     send(session, { kind: "pasteboard" });
   });
+  on("copy", (event) => {
+    if (!selects()) return;
+    event.preventDefault();
+    copy(session, view);
+  });
   on("focus", () => focus(true));
   on("blur", () => focus(false));
   return () => {
@@ -246,6 +283,6 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
 
 /** The fields of a keyboard event the classifier reads. */
 function fieldsOf(event: KeyboardEvent): KeyEventFields {
-  const { key, keyCode, charCode, shiftKey, altKey, ctrlKey, metaKey, isComposing } = event;
-  return { key, keyCode, charCode, shiftKey, altKey, ctrlKey, metaKey, isComposing };
+  const { code, key, keyCode, charCode, shiftKey, altKey, ctrlKey, metaKey, isComposing } = event;
+  return { code, key, keyCode, charCode, shiftKey, altKey, ctrlKey, metaKey, isComposing };
 }

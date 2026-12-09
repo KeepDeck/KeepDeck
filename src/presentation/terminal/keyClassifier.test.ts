@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Press } from "../../ipc/generated/terminal/Press";
-import { createKeyClassifier, type KeyEventFields, type KeyVerdict } from "./keyClassifier";
+import { createKeyClassifier, isCopyChord, type KeyEventFields, type KeyVerdict } from "./keyClassifier";
 
 /** A row of keepdeck-vt's key table: a physical key with the modifiers
  * held, the keydown WebKit gives the page and the `charCode` of the
@@ -32,6 +32,7 @@ const rows = tableRows();
 
 function event(row: Row, fields: Partial<KeyEventFields> = {}): KeyEventFields {
   return {
+    code: row.code,
     key: row.event.key,
     keyCode: row.event.keyCode,
     charCode: 0,
@@ -44,15 +45,18 @@ function event(row: Row, fields: Partial<KeyEventFields> = {}): KeyEventFields {
   };
 }
 
-/** What a row's key does on a hole: its keydown, and its keypress when the
- * keydown waits for one and WebKit sends one. */
+/** What a row's key does on a hole whose view selects nothing: its keydown,
+ * and its keypress when the keydown waits for one and WebKit sends one. */
 function pressed(row: Row): { keydown: KeyVerdict; keypress: KeyVerdict | null } {
   const classifier = createKeyClassifier();
-  const keydown = classifier.keydown(event(row));
+  const keydown = classifier.keydown(event(row), false);
   const charCode = row.event.charCode;
   const keypress = keydown.kind === "await" && charCode !== null ? classifier.keypress(event(row, { charCode })) : null;
   return { keydown, keypress };
 }
+
+/** Cmd+A with nothing else held, the select all. */
+const selectsAll = (row: Row) => row.code === "KeyA" && row.meta && !row.shift && !row.alt && !row.ctrl;
 
 const place = (row: Row) => `${row.layout} ${row.code}${row.shift ? " shift" : ""}${row.alt ? " alt" : ""}${row.ctrl ? " ctrl" : ""}${row.meta ? " meta" : ""}`;
 
@@ -82,7 +86,7 @@ describe("the hole's key classifier", () => {
 
   it("sends a character key with Ctrl from its keydown, cancelled, and one with Cmd alone uncancelled", () => {
     const ctrl = rows.filter((row) => row.press.key === "Char" && row.ctrl);
-    const cmd = rows.filter((row) => row.press.key === "Char" && row.meta && !row.ctrl);
+    const cmd = rows.filter((row) => row.press.key === "Char" && row.meta && !row.ctrl && !selectsAll(row));
     expect(ctrl.length).toBeGreaterThan(0);
     expect(cmd.length).toBeGreaterThan(0);
     for (const row of ctrl) expect(pressed(row).keydown, place(row)).toEqual({ kind: "send", press: row.press, cancel: true });
@@ -97,17 +101,17 @@ describe("the hole's key classifier", () => {
     }
     // What it types is the keypress's character, whatever its key says.
     const classifier = createKeyClassifier();
-    classifier.keydown(event(a));
+    classifier.keydown(event(a), false);
     expect(classifier.keypress(event(a, { charCode: 0xe5 }))).toMatchObject({ press: { char: "a", text: "å" } });
   });
 
   it("passes a keydown that composes — an input method's, a dead key's — and a modifier alone", () => {
     const classifier = createKeyClassifier();
-    expect(classifier.keydown(event(a, { isComposing: true }))).toEqual({ kind: "pass" });
-    expect(classifier.keydown(event(a, { keyCode: 229 }))).toEqual({ kind: "pass" });
-    expect(classifier.keydown(event(a, { key: "Dead" }))).toEqual({ kind: "pass" });
-    expect(classifier.keydown(event(a, { key: "Shift", keyCode: 16, shiftKey: true }))).toEqual({ kind: "pass" });
-    expect(classifier.keydown(event(a, { key: "Meta", keyCode: 91, metaKey: true }))).toEqual({ kind: "pass" });
+    expect(classifier.keydown(event(a, { isComposing: true }), false)).toEqual({ kind: "pass" });
+    expect(classifier.keydown(event(a, { keyCode: 229 }), false)).toEqual({ kind: "pass" });
+    expect(classifier.keydown(event(a, { key: "Dead" }), false)).toEqual({ kind: "pass" });
+    expect(classifier.keydown(event(a, { key: "Shift", keyCode: 16, shiftKey: true }), false)).toEqual({ kind: "pass" });
+    expect(classifier.keydown(event(a, { key: "Meta", keyCode: 91, metaKey: true }), false)).toEqual({ kind: "pass" });
     // None of them leaves a keypress awaited.
     expect(classifier.keypress(event(a, { charCode: 97 }))).toEqual({ kind: "pass" });
   });
@@ -116,12 +120,48 @@ describe("the hole's key classifier", () => {
     const classifier = createKeyClassifier();
     expect(classifier.keypress(event(a, { key: "Escape", keyCode: 27, charCode: 27 }))).toEqual({ kind: "pass" });
     // A keydown's keypress is its own: the next keydown forgets the last.
-    expect(classifier.keydown(event(a))).toEqual({ kind: "await" });
-    expect(classifier.keydown(event(a, { key: "Escape", keyCode: 27 })).kind).toBe("send");
+    expect(classifier.keydown(event(a), false)).toEqual({ kind: "await" });
+    expect(classifier.keydown(event(a, { key: "Escape", keyCode: 27 }), false).kind).toBe("send");
     expect(classifier.keypress(event(a, { charCode: 97 }))).toEqual({ kind: "pass" });
     // And a keypress is sent once.
-    expect(classifier.keydown(event(a))).toEqual({ kind: "await" });
+    expect(classifier.keydown(event(a), false)).toEqual({ kind: "await" });
     expect(classifier.keypress(event(a, { charCode: 97 })).kind).toBe("send");
     expect(classifier.keypress(event(a, { charCode: 97 }))).toEqual({ kind: "pass" });
+  });
+
+  it("copies the view's selection on Cmd+C, by its physical key on either layout, and selects all on Cmd+A, cancelling both", () => {
+    const chord = (code: string, held: (row: Row) => boolean) => rows.filter((row) => row.code === code && row.meta && held(row));
+    const copies = chord("KeyC", (row) => !row.ctrl && !row.alt);
+    expect(new Set(copies.map((row) => row.layout))).toEqual(new Set(["abc", "russian"]));
+    for (const row of copies) {
+      expect(createKeyClassifier().keydown(event(row), true), place(row)).toEqual({ kind: "copy" });
+      // With nothing selected it is any Cmd chord: sent, and left to the app.
+      expect(createKeyClassifier().keydown(event(row), false), place(row)).toEqual({ kind: "send", press: row.press, cancel: false });
+    }
+    // Ctrl+C is the program's, and Cmd+Option+C no copy.
+    for (const row of chord("KeyC", (r) => r.ctrl || r.alt)) expect(createKeyClassifier().keydown(event(row), true).kind, place(row)).toBe("send");
+    const all = rows.filter(selectsAll);
+    expect(new Set(all.map((row) => row.layout))).toEqual(new Set(["abc", "russian"]));
+    for (const row of all) {
+      expect(createKeyClassifier().keydown(event(row), false), place(row)).toEqual({ kind: "selectAll" });
+      expect(createKeyClassifier().keydown(event(row), true), place(row)).toEqual({ kind: "selectAll" });
+    }
+    for (const row of chord("KeyA", (r) => !selectsAll(r))) expect(createKeyClassifier().keydown(event(row), false).kind, place(row)).toBe("send");
+  });
+});
+
+describe("isCopyChord — the copy, by the physical key", () => {
+  const cmdC = { code: "KeyC", shiftKey: false, altKey: false, ctrlKey: false, metaKey: true };
+
+  it("is Cmd+C, Shift or not, and no other key", () => {
+    expect(isCopyChord(cmdC)).toBe(true);
+    expect(isCopyChord({ ...cmdC, shiftKey: true })).toBe(true);
+    expect(isCopyChord({ ...cmdC, code: "KeyV" })).toBe(false);
+  });
+
+  it("leaves Ctrl+C for SIGINT, and is no copy with Option or Ctrl held", () => {
+    expect(isCopyChord({ ...cmdC, metaKey: false, ctrlKey: true })).toBe(false);
+    expect(isCopyChord({ ...cmdC, altKey: true })).toBe(false);
+    expect(isCopyChord({ ...cmdC, ctrlKey: true })).toBe(false);
   });
 });
