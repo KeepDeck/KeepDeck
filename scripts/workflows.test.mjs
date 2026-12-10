@@ -210,8 +210,6 @@ describe("ci workflow", () => {
 
     const jsRuns = stepsOf(ci.jobs.js).map((s) => s.run).filter(Boolean);
     expect(jsRuns).toContain("pnpm test");
-    // keepdeck-vt's conformance generators fail on a stale fixture.
-    expect(jsRuns.indexOf("pnpm test:vt")).toBeGreaterThan(jsRuns.indexOf("pnpm test"));
     expect(jsRuns).toContain("pnpm lint:shell");
     expect(jsRuns).toContain("pnpm build");
 

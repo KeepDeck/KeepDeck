@@ -1,5 +1,5 @@
 {
-  "header": {"xterm":"@xterm/xterm 5.5.0","isMac":true,"macOptionIsMeta":false,"layouts":["com.apple.keylayout.ABC","com.apple.keylayout.RussianWin"]},
+  "header": {"xterm":"xterm.js 5.5.0","isMac":true,"macOptionIsMeta":false,"layouts":["com.apple.keylayout.ABC","com.apple.keylayout.RussianWin"]},
   "rows": [
     {"layout":"abc","code":"Backquote","shift":false,"alt":false,"ctrl":false,"meta":false,"decckm":false,"event":{"key":"`","keyCode":192,"charCode":96},"press":{"key":"Char","code":"Other","char":"`","text":"`","shift":false,"alt":false,"ctrl":false,"meta":false},"xterm":"60","today":"60"},
     {"layout":"abc","code":"Backquote","shift":true,"alt":false,"ctrl":false,"meta":false,"decckm":false,"event":{"key":"~","keyCode":192,"charCode":126},"press":{"key":"Char","code":"Other","char":"~","text":"~","shift":true,"alt":false,"ctrl":false,"meta":false},"xterm":"7e","today":"7e"},

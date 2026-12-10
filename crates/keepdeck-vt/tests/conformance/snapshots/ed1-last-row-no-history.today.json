@@ -1,5 +1,5 @@
 {
-  "xterm": "@xterm/xterm 5.5.0",
+  "xterm": "xterm.js 5.5.0",
   "reference": "today",
   "stream": "ed1-last-row-no-history",
   "referenceError": {"step":2,"message":"TypeError: Cannot set properties of undefined (setting 'isWrapped')"},

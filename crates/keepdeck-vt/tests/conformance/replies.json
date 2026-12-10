@@ -1,5 +1,5 @@
 {
-  "header": {"xterm":"@xterm/xterm 5.5.0","cols":80,"rows":24,"scrollback":10000,"convertEol":true,"cursorBlink":true,"foreground":"d4d4d8","background":"121214","cursor":"ececef","ansi":["2a2a2f","ef6f6f","4fbf7a","e9ae48","72a5f3","c38be8","5ec4d1","c9c9cf","6e6e78","f58f8f","6fd695","eec070","92bbf7","d4a8f0","85d6e0","ececef"]},
+  "header": {"xterm":"xterm.js 5.5.0","cols":80,"rows":24,"scrollback":10000,"convertEol":true,"cursorBlink":true,"foreground":"d4d4d8","background":"121214","cursor":"ececef","ansi":["2a2a2f","ef6f6f","4fbf7a","e9ae48","72a5f3","c38be8","5ec4d1","c9c9cf","6e6e78","f58f8f","6fd695","eec070","92bbf7","d4a8f0","85d6e0","ececef"]},
   "rows": [
     {"id":"da1 ","setup":"","focused":false,"query":"1b5b63","focus":[],"reply":"1b5b3f313b3263"},
     {"id":"da2 ","setup":"","focused":false,"query":"1b5b3e63","focus":[],"reply":"1b5b3e303b3237363b3063"},

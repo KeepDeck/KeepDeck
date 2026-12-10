@@ -1,5 +1,5 @@
 {
-  "xterm": "@xterm/xterm 5.5.0",
+  "xterm": "xterm.js 5.5.0",
   "reference": "unicode11",
   "stream": "fuzz-0035",
   "referenceError": null,

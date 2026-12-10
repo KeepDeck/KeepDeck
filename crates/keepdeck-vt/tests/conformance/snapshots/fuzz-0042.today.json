@@ -1,5 +1,5 @@
 {
-  "xterm": "@xterm/xterm 5.5.0",
+  "xterm": "xterm.js 5.5.0",
   "reference": "today",
   "stream": "fuzz-0042",
   "referenceError": null,

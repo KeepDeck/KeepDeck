@@ -1,5 +1,5 @@
 {
-  "header": {"xterm":"@xterm/xterm 5.5.0"},
+  "header": {"xterm":"xterm.js 5.5.0"},
   "rows": [
     {"text":"plain","bracketed":false,"bytes":"706c61696e"},
     {"text":"plain","bracketed":true,"bytes":"1b5b3230307e706c61696e1b5b3230317e"},

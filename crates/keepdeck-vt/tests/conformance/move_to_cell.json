@@ -1,5 +1,5 @@
 {
-  "header": {"xterm":"@xterm/xterm 5.5.0","convertEol":false},
+  "header": {"xterm":"xterm.js 5.5.0","convertEol":false},
   "rows": [
     {"cols":10,"rows":5,"scrollback":0,"setup":"","target":[0,0],"bytes":null},
     {"cols":10,"rows":5,"scrollback":0,"setup":"","target":[1,0],"bytes":"1b5b43"},
