@@ -640,8 +640,9 @@ impl Feeder {
     }
 
     /// The frame of output closed, the views told which buffer the screen
-    /// shows and what its history holds, then that the screen changed now,
-    /// and the history packed once they drew.
+    /// shows and what its history holds, and whether the program asks the
+    /// cursor to blink, then that the screen changed now, and the history
+    /// packed once they drew.
     fn show(&mut self, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
@@ -651,10 +652,16 @@ impl Feeder {
             alt: screen.modes().alt_screen,
             first: screen.view().first(),
         };
+        let blinks = views::Event::Blinks(screen.view().cursor().blink);
         let changed = views::Event::Changed {
             at: crate::infrastructure::now(),
         };
-        queue.extend([Step::Views(buffer), Step::Views(changed), Step::Pack]);
+        queue.extend([
+            Step::Views(buffer),
+            Step::Views(blinks),
+            Step::Views(changed),
+            Step::Pack,
+        ]);
     }
 
     /// Every block of the history the emulator has to pack sent to the

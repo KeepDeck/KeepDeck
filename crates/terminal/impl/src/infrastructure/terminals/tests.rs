@@ -1735,6 +1735,28 @@ fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks()
 }
 
 #[test]
+fn a_steady_cursor_the_program_asks_for_shows_at_once_in_the_view_with_the_focus() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, bytes("x"));
+    let shape = |frame: &Frame| frame.cursor.map(|cursor| cursor.shape);
+    let _hollow = ears.frame(A);
+    terminals.input(
+        A,
+        Input::Focus {
+            view: ViewId(A.0),
+            on: true,
+        },
+    );
+    let _shown = ears.frame(A);
+    let _caret = ears.expect(A);
+    assert_eq!(shape(&ears.frame(A).0), None, "the blink's hidden phase");
+    terminals.output(A, bytes("\x1b[2 q"));
+    assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Block));
+}
+
+#[test]
 fn a_paste_of_the_pasteboard_pastes_its_text_else_its_images_path_else_nothing() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");

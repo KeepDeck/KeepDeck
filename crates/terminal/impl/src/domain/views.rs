@@ -46,12 +46,14 @@
 //!   terminal's program hears whether any of its views has it — when that
 //!   changes ([`Effect::Focused`]). The view with the focus draws the
 //!   cursor in the program's shape, blinking every [`BLINK`] — shown anew
-//!   when the focus comes, the person writes or composes — and every other
-//!   view draws it hollow. Where the text input stands in the view with the
-//!   focus — the cursor's cell, after the text an input method composes,
-//!   whether the program shows its cursor or hides it — is told when it
-//!   changes ([`Effect::Caret`]), as the view is drawn; while the cursor's
-//!   line is not shown, where it was told last stands.
+//!   when the focus comes, the person writes or composes — or, while the
+//!   program asks for a steady cursor ([`Event::Blinks`]), always shown,
+//!   with no timer; every other view draws it hollow. Where the text input
+//!   stands in the view with the focus — the cursor's cell, after the text
+//!   an input method composes, whether the program shows its cursor or
+//!   hides it — is told when it changes ([`Effect::Caret`]), as the view is
+//!   drawn; while the cursor's line is not shown, where it was told last
+//!   stands.
 //! - **Composition.** An input method's text not committed yet is kept in
 //!   its view's row and drawn at the cursor; the grid is untouched.
 //!
@@ -173,11 +175,24 @@ pub struct Views {
     last: Attempt,
 }
 
-/// The cursor's blink: shown or not, and the attempt its timer names.
+/// The cursor's blink, as the program asks.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Blink {
-    on: bool,
-    attempt: Attempt,
+enum Blink {
+    /// It asks for a steady cursor: always shown, with no timer.
+    Steady,
+    /// It asks for a blinking one, or asks nothing: shown or not, and the
+    /// attempt its timer names.
+    Blinking { on: bool, attempt: Attempt },
+}
+
+impl Blink {
+    /// Whether the cursor shows now.
+    fn on(self) -> bool {
+        match self {
+            Blink::Steady => true,
+            Blink::Blinking { on, .. } => on,
+        }
+    }
 }
 
 /// One view of the terminal.
@@ -299,6 +314,9 @@ pub enum Event {
     Focus { view: ViewId, on: bool },
     /// The blink's timer.
     Blinked(Attempt),
+    /// The program asks for a blinking cursor, or for a steady one: told
+    /// before each change of the screen.
+    Blinks(bool),
     /// `view` was drawn standing at `position`, `used` points of what it
     /// owed seated, the text input at `caret` in it, its thumb at `thumb`:
     /// the answer to its [`Effect::Draw`], before its next one.
@@ -437,7 +455,7 @@ impl Views {
             metrics: None,
             held: false,
             focused: None,
-            blink: Blink {
+            blink: Blink::Blinking {
                 on: true,
                 attempt: Attempt::default(),
             },
@@ -457,7 +475,9 @@ impl Views {
     /// How `row`, `view`'s, is drawn.
     fn draw_of(&self, view: ViewId, row: &Row) -> Draw {
         let cursor = if self.focused == Some(view) {
-            CursorLook::Focused { on: self.blink.on }
+            CursorLook::Focused {
+                on: self.blink.on(),
+            }
         } else {
             CursorLook::Unfocused
         };
@@ -539,13 +559,20 @@ impl Views {
         })
     }
 
-    /// The blink started anew, shown: its timer counts from now.
+    /// The blink started anew, shown — its timer counts from now — if the
+    /// cursor blinks: a steady one is shown already.
     fn shown_anew(&mut self) {
-        self.last = self.last.next();
-        self.blink = Blink {
+        if let Blink::Blinking { .. } = self.blink {
+            self.blink = self.blinking();
+        }
+    }
+
+    /// A blink that starts now, shown: its timer counts from now.
+    fn blinking(&mut self) -> Blink {
+        Blink::Blinking {
             on: true,
-            attempt: self.last,
-        };
+            attempt: self.attempt(),
+        }
     }
 
     fn shown(&self, view: ViewId) -> bool {
@@ -889,17 +916,33 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let redrawn = state.focused.into_iter().chain(focused);
             told.into_iter().fold(next.drawn(redrawn), Next::run)
         }
-        Event::Blinked(attempt) if attempt != state.blink.attempt => stay(),
-        Event::Blinked(_) => {
-            let mut next = state.clone();
-            next.last = next.last.next();
-            next.blink = Blink {
-                on: !state.blink.on,
-                attempt: next.last,
-            };
-            let focused = next.focused;
-            next.drawn(focused)
-        }
+        Event::Blinked(attempt) => match state.blink {
+            Blink::Blinking { on, attempt: owed } if owed == attempt => {
+                let mut next = state.clone();
+                next.blink = Blink::Blinking {
+                    on: !on,
+                    attempt: next.attempt(),
+                };
+                let focused = next.focused;
+                next.drawn(focused)
+            }
+            // A late timer, of a blink started anew or of a cursor steady
+            // since.
+            _ => stay(),
+        },
+        Event::Blinks(blinks) => match (blinks, state.blink) {
+            (true, Blink::Blinking { .. }) | (false, Blink::Steady) => stay(),
+            // Drawn by the screen's change that comes next.
+            (true, Blink::Steady) => {
+                let mut next = state.clone();
+                next.blink = next.blinking();
+                to(next)
+            }
+            (false, Blink::Blinking { .. }) => to(Views {
+                blink: Blink::Steady,
+                ..state.clone()
+            }),
+        },
         Event::Seated {
             view,
             position,
@@ -1056,9 +1099,10 @@ fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
 }
 
 /// The timers the views need: each gliding view's stop, the blink of the
-/// view with the focus while it is shown, each drag past a view's tick,
-/// the end of each Option+click's time, and each scrollbar's fade; each
-/// named by its attempt, so a late one changes nothing.
+/// view with the focus while it is shown and its cursor blinks, each drag
+/// past a view's tick, the end of each Option+click's time, and each
+/// scrollbar's fade; each named by its attempt, so a late one changes
+/// nothing.
 pub fn work(state: &Views) -> Owed<Effect, Event> {
     let owed = state
         .rows
@@ -1086,8 +1130,10 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
             }
             owed
         });
-    match state.focused {
-        Some(view) if state.shown(view) => owed.after(BLINK, Event::Blinked(state.blink.attempt)),
+    match (state.focused, state.blink) {
+        (Some(view), Blink::Blinking { attempt, .. }) if state.shown(view) => {
+            owed.after(BLINK, Event::Blinked(attempt))
+        }
         _ => owed,
     }
 }

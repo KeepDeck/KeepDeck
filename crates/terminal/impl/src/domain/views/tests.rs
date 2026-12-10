@@ -1316,6 +1316,59 @@ fn the_cursor_shows_anew_as_the_person_writes_or_composes_and_not_for_the_deck()
 }
 
 #[test]
+fn a_steady_cursor_the_program_asks_for_shows_in_the_view_with_the_focus_and_owes_no_timer() {
+    let mut views = showing(&[V, W]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let blink = blink_timer(&views).expect("it blinks");
+    on(&mut views, Event::Blinked(blink));
+    let late = blink_timer(&views).expect("hidden until its timer");
+    // Asked in the blink's hidden phase: shown as the screen changes.
+    assert!(
+        on(&mut views, Event::Blinks(false)).is_empty(),
+        "drawn by the screen's change"
+    );
+    assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, SHOWN);
+    assert_eq!(blink_timer(&views), None, "a steady cursor owes no timer");
+    assert!(
+        on(&mut views, Event::Blinked(late)).is_empty(),
+        "a late timer"
+    );
+    assert!(on(&mut views, Event::Blinks(false)).is_empty());
+    // The person writes and composes, the focus moves: it stays steady.
+    let wrote = on(&mut views, Event::Wrote(Writer::Person));
+    assert_eq!(draw_of(&wrote, V).cursor, SHOWN);
+    let compose = Event::Preedit {
+        view: V,
+        text: "に".into(),
+    };
+    assert_eq!(draw_of(&on(&mut views, compose), V).cursor, SHOWN);
+    let effects = on(&mut views, Event::Focus { view: W, on: true });
+    assert_eq!(draw_of(&effects, V).cursor, CursorLook::Unfocused);
+    assert_eq!(draw_of(&effects, W).cursor, SHOWN);
+    assert_eq!(blink_timer(&views), None);
+}
+
+#[test]
+fn a_cursor_the_program_asks_to_blink_again_blinks_at_once_from_shown() {
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let before = blink_timer(&views).expect("it blinks");
+    on(&mut views, Event::Blinks(false));
+    on(&mut views, Event::Blinks(true));
+    let blink = blink_timer(&views).expect("it blinks again");
+    assert_ne!(blink, before, "counted from now");
+    assert!(
+        on(&mut views, Event::Blinked(before)).is_empty(),
+        "the timer of the blink before"
+    );
+    assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, SHOWN);
+    assert_eq!(
+        draw_of(&on(&mut views, Event::Blinked(blink)), V).cursor,
+        HIDDEN
+    );
+}
+
+#[test]
 fn what_an_input_method_composes_is_drawn_in_its_view_until_it_is_empty() {
     let mut views = showing(&[V, W]);
     let compose = |view, text: &str| Event::Preedit {
