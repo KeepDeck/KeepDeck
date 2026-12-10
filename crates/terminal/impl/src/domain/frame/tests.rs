@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
 
+use super::contrast::readable;
 use super::*;
 use crate::domain::scroll::{stops_after, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -295,10 +296,7 @@ fn a_block_cursor_paints_its_cell_in_cursor_colours() {
             color: t.cursor
         })
     );
-    assert_eq!(
-        (cell(&f, 0, 1).fg, cell(&f, 0, 1).bg),
-        (t.cursor_text, t.cursor)
-    );
+    assert_eq!(cell(&f, 0, 1).bg, t.cursor);
     assert_eq!(
         (cell(&f, 0, 0).fg, cell(&f, 0, 0).bg),
         (t.foreground, t.background)
@@ -366,25 +364,50 @@ fn a_block_cursor_s_cell_shows_no_overline() {
 }
 
 #[test]
-fn a_block_cursor_s_glyph_is_not_bold() {
+fn a_block_cursor_s_glyph_keeps_its_bold_face() {
     let (block, others) = under_each_cursor("a\x1b[1mb", &[], |f| {
         (cell(f, 0, 1).text.clone(), cell(f, 0, 1).style.bold)
     });
-    assert_eq!(block, (CellText::Char('b'), false), "the glyph, regular");
+    assert_eq!(block, (CellText::Char('b'), true));
     for other in others {
         assert_eq!(other, (CellText::Char('b'), true));
     }
 }
 
 #[test]
-fn a_block_cursor_s_glyph_is_not_italic() {
+fn a_block_cursor_s_glyph_keeps_its_italic_face() {
     let (block, others) = under_each_cursor("a\x1b[3mb", &[], |f| {
         (cell(f, 0, 1).text.clone(), cell(f, 0, 1).style.italic)
     });
-    assert_eq!(block, (CellText::Char('b'), false), "the glyph, upright");
+    assert_eq!(block, (CellText::Char('b'), true));
     for other in others {
         assert_eq!(other, (CellText::Char('b'), true));
     }
+}
+
+#[test]
+fn a_block_cursor_s_glyph_keeps_its_own_colour_where_it_reads_on_the_cursor() {
+    let t = theme();
+    // ANSI 1 is dark here, and so is the background an inverse cell's
+    // glyph takes: both read on the light cursor.
+    for (bytes, own) in [("a\x1b[31mb", t.ansi[1]), ("a\x1b[7mb", t.background)] {
+        let (block, others) = under_each_cursor(bytes, &[], |f| cell(f, 0, 1).fg);
+        assert_eq!(block, own, "{bytes:?} under the block");
+        assert_eq!(others, [own; 4], "{bytes:?} under any other cursor");
+    }
+}
+
+#[test]
+fn a_block_cursor_s_glyph_too_close_to_the_cursor_moves_until_it_reads() {
+    let t = theme();
+    let (block, others) = under_each_cursor("ab", &[], |f| cell(f, 0, 1).fg);
+    let moved = readable(t.foreground, t.cursor);
+    assert_ne!(
+        moved, t.foreground,
+        "the foreground is too close to the cursor"
+    );
+    assert_eq!(block, moved);
+    assert_eq!(others, [t.foreground; 4]);
 }
 
 /// A Frame's spans, each its row and its columns ([`spans_of`]).

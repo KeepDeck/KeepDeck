@@ -1,8 +1,8 @@
 //! The rules that turn keepdeck-vt's screen into a Frame, each as xterm.js
-//! draws it today: which rows are shown, every cell's text, width, colours and
-//! style, the cursor, and the highlights laid over — and the text an input
-//! method composes, laid over the cells at the cursor, and where the
-//! scrollbar's thumb stands.
+//! draws it today but a focused block cursor's cells ([`frame_cell`]): which
+//! rows are shown, every cell's text, width, colours and style, the cursor,
+//! and the highlights laid over — and the text an input method composes,
+//! laid over the cells at the cursor, and where the scrollbar's thumb stands.
 
 use std::iter;
 use std::ops::Range;
@@ -13,6 +13,7 @@ use keepdeck_vt::{
     UnderlineStyle as VtUnderline,
 };
 
+use super::contrast::readable;
 use super::{
     Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
     FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
@@ -79,9 +80,7 @@ pub fn build(
                     .cells()
                     .iter()
                     .enumerate()
-                    .map(|(col, cell)| {
-                        frame_cell(cell, colors, theme, under_block.contains(&to_u16(col)))
-                    })
+                    .map(|(col, cell)| frame_cell(cell, colors, under_block.contains(&to_u16(col))))
                     .collect(),
             }
         })
@@ -460,21 +459,13 @@ fn covered(cursor: Option<FrameCursor>, row: u16) -> Range<u16> {
 /// [`underline_style`] gives it, in its own colour (SGR 58) or the cell's
 /// foreground.
 ///
-/// Under a focused block cursor in its blink's on phase the cell is bare,
-/// as today's canvas xterm draws it: its cursor layer fills the cell in the
-/// cursor's colour and draws the character on it in the cursor's text
-/// colour, upright and regular, with nothing else
-/// (`CursorRenderLayer._renderBlockCursor`, `BaseRenderLayer._fillCharTrueColor`:
-/// `_getFont(false, false)` and a bare `fillText`) — no underline of any
-/// style, no link's dashes, no strike-through, no overline, no bold or
-/// italic face. Hidden text stays blank under it, though xterm draws its
-/// character there.
-fn frame_cell(
-    cell: &Cell,
-    colors: &Colors,
-    theme: &TerminalTheme,
-    under_block_cursor: bool,
-) -> FrameCell {
+/// Under a focused block cursor in its blink's on phase the block is a
+/// rectangle under the glyph: the cell is in the cursor's colour, and its
+/// glyph keeps its face and its own colour — moved until it reads on the
+/// cursor's ([`readable`]). The block hides the cell's lines: no underline
+/// of any style, no link's dashes, no strike-through, no overline. Hidden
+/// text stays blank under it.
+fn frame_cell(cell: &Cell, colors: &Colors, under_block_cursor: bool) -> FrameCell {
     let flags = cell.flags();
     let hidden = flags.hidden();
     let width = if flags.wide_char_spacer() {
@@ -489,16 +480,22 @@ fn frame_cell(
     } else {
         text(cell)
     };
+    let (fg, bg) = colours(cell, colors);
+    let face = CellStyle {
+        bold: flags.bold(),
+        italic: flags.italic(),
+        ..CellStyle::default()
+    };
     if under_block_cursor {
+        let cursor = rgba(colors.cursor());
         return FrameCell {
             text,
             width,
-            fg: theme.cursor_text,
-            bg: rgba(colors.cursor()),
-            style: CellStyle::default(),
+            fg: readable(fg, cursor),
+            bg: cursor,
+            style: face,
         };
     }
-    let (fg, bg) = colours(cell, colors);
     let underline = underline_style(cell);
     let underline_color = underline_colour(cell, colors, fg);
     FrameCell {
@@ -507,14 +504,13 @@ fn frame_cell(
         fg,
         bg,
         style: CellStyle {
-            bold: flags.bold(),
-            italic: flags.italic(),
             strike: flags.strike() && !hidden,
             underline: underline.map(|style| Underline {
                 style,
                 color: underline_color,
             }),
             overline: flags.overline() && !hidden,
+            ..face
         },
     }
 }

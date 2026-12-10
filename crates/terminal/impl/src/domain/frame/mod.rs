@@ -4,6 +4,7 @@
 //! glide ([`glide_at()`]).
 
 mod build;
+mod contrast;
 mod glide;
 
 pub use build::{build, locate, origin, window, Built, Located};
@@ -30,8 +31,8 @@ pub struct Frame {
     /// viewport's offset is, see [`Viewport::At`]).
     pub offset_px: f32,
     /// Where the cursor stands and how it looks. A Block cursor is already in
-    /// its cells: they carry its colours and no style, so each shows a bare
-    /// glyph.
+    /// its cells: they carry its colour, no lines, and their glyph in its own
+    /// face and a colour that reads on it.
     pub cursor: Option<FrameCursor>,
     /// Highlighted runs, one per frame row they cover, drawn over the text in
     /// this order — none over a Block cursor's cells.
