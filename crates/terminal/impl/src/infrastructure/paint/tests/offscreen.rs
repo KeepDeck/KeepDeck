@@ -28,7 +28,6 @@ const SIZE: PixelSize = PixelSize {
 const FOREGROUND: Rgba = rgb(212, 212, 216);
 const BACKGROUND: Rgba = rgb(18, 18, 20);
 const CURSOR: Rgba = rgb(236, 236, 239);
-const CURSOR_TEXT: Rgba = rgb(1, 2, 3);
 const SELECTION: Rgba = Rgba {
     r: 114,
     g: 165,
@@ -313,18 +312,18 @@ fn the_cursor_draws_in_its_shape_and_colour() {
     let mut block = frame();
     block.cursor = Some(cursor(2, 1, CursorShape::Block));
     block.rows[2].cells[1] = FrameCell {
-        fg: CURSOR_TEXT,
+        fg: ANSI_1,
         bg: CURSOR,
         ..blank()
     };
     let pixels = draw(&block);
     assert!(pixels.cell_is(2, 1, CURSOR));
     assert!(pixels.cell_is(2, 2, BACKGROUND));
-    // Its text shows through in the cursor's text colour.
+    // Its glyph is drawn over it in the colour the cell carries.
     block.rows[2].cells[1].text = CellText::Char('M');
     let pixels = draw(&block);
     assert!(
-        pixels.cell(2, 1).any(|(_, _, pixel)| pixel == CURSOR_TEXT),
+        pixels.cell(2, 1).any(|(_, _, pixel)| pixel == ANSI_1),
         "the text under a block cursor is drawn over it"
     );
 
