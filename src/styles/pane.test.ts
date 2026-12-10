@@ -175,7 +175,7 @@ describe("pane layout", () => {
         createElement(
           "div",
           { className: "pane__body" },
-          createElement("div", { className: "terminal-pane" }),
+          createElement("div", { className: "terminal-hole" }),
           createElement(PaneExitStrip, {
             view: {
               title: "Agent exited",
@@ -190,7 +190,7 @@ describe("pane layout", () => {
     );
 
     expect(styleOf(".pane__body").flexDirection).toBe("column");
-    expect(styleOf(".terminal-pane").flexGrow).toBe("1");
+    expect(styleOf(".terminal-hole").flexGrow).toBe("1");
     const strip = styleOf(".pane__exit");
     // Unset reads "" here: the strip is not lifted out of the body's flow.
     expect(["", "static"]).toContain(strip.position);

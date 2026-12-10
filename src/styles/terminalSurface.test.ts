@@ -110,7 +110,7 @@ const DECK = `
                   </section>
                   <section class="pane pane--frame-selected" id="selected">
                     <header class="pane__bar"></header>
-                    <div class="pane__body"><div class="terminal-pane"></div></div>
+                    <div class="pane__body"></div>
                   </section>
                   <section class="pane pane--idle" id="stopped">
                     <header class="pane__bar">
@@ -184,7 +184,6 @@ describe("the page over the terminals", () => {
     // Bodies that are not holes, the exit strip under a hole, and the chrome
     // around the stage.
     expect(at(".pane__exit").backgroundColor).toBe(tile);
-    expect(at(".terminal-pane").backgroundColor).toBe(tile);
     expect(at(".pane__card").backgroundColor).toBe(tile);
     expect(at(".deck__bar").backgroundColor).toBe(token("--kd-canvas"));
     expect(at(".strip").backgroundColor).toBe(token("--kd-strip"));
