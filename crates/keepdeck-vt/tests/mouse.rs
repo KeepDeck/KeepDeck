@@ -154,7 +154,7 @@ fn alt_wheel_under_decckm_sends_ss3() {
 
 #[test]
 fn x10_wheel_in_alt_sends_arrows() {
-    let mut em = after(80, 24, 1000, b"\x1b[?1049h\x1b[?9h");
+    let mut em = after(80, 24, 1000, b"\x1b[?1049h\x1b[?9h\x1b[?1006h");
     assert_eq!(
         em.wheel(&wheel_up(0, 0), 1),
         Wheel::Send(b"\x1b[A".to_vec())
@@ -193,7 +193,7 @@ fn a_wheel_tracked_without_sgr_does_what_an_untracked_one_does() {
 fn main_wheel_scrolls_the_view() {
     let mut em = after(80, 24, 1000, b"");
     assert_eq!(em.wheel(&wheel_up(0, 0), 3), Wheel::ScrollView);
-    let mut em = after(80, 24, 1000, b"\x1b[?9h");
+    let mut em = after(80, 24, 1000, b"\x1b[?9h\x1b[?1006h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 3), Wheel::ScrollView);
 }
 
