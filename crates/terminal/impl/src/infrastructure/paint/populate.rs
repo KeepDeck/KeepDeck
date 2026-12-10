@@ -7,11 +7,12 @@
 //! drawn over the text.
 //!
 //! The instances one pane draws for one Frame, in drawing order: the rects
-//! under the text (cell backgrounds, block elements, decorations, then the
-//! highlights laid under the glyphs), the glyphs, the rects over the text
-//! (the other highlights, a bar cursor). Each row's rects under the text and
-//! glyphs are made from the row's own top — or kept from the last draw
-//! (`rows`) — and moved down to the row's place.
+//! under the text (cell backgrounds and decorations, the highlights laid
+//! under the glyphs, then the block elements, drawn as rects but laid as
+//! glyphs are), the glyphs, the rects over the text (the other highlights, a
+//! bar cursor). Each row's rects under the text and glyphs are made from the
+//! row's own top — or kept from the last draw (`rows`) — and moved down to
+//! the row's place.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -100,12 +101,7 @@ pub(super) fn populate(
     drawn.glyphs.clear();
     for (index, row) in rows.iter().enumerate() {
         let down = index as f32 * h;
-        drawn
-            .rects
-            .extend(row.rects.iter().map(|rect| RectInstance {
-                pos: [rect.pos[0], rect.pos[1] + down],
-                ..*rect
-            }));
+        drawn.rects.extend(moved_down(&row.rects, down));
         drawn
             .glyphs
             .extend(row.glyphs.iter().map(|glyph| GlyphInstance {
@@ -117,12 +113,26 @@ pub(super) fn populate(
     drawn
         .rects
         .extend(under_glyphs.map(|span| span_rect(span, cell)));
+    for (index, row) in rows.iter().enumerate() {
+        drawn
+            .rects
+            .extend(moved_down(&row.glyph_rects, index as f32 * h));
+    }
     drawn.under = drawn.rects.len();
     over(frame, cell, &mut drawn.rects);
 }
 
-/// The rects under the text and the glyphs of `row`, from its top, into
-/// `out`: a cell of `background` draws no rect.
+/// `rects`, made from a row's top, moved `down` to the row's place.
+fn moved_down(rects: &[RectInstance], down: f32) -> impl Iterator<Item = RectInstance> + '_ {
+    rects.iter().map(move |rect| RectInstance {
+        pos: [rect.pos[0], rect.pos[1] + down],
+        ..*rect
+    })
+}
+
+/// The instances of `row`, from its top, into `out`: its cells' backgrounds
+/// and lines, the characters it draws as rects, and its glyphs. A cell of
+/// `background` draws no background.
 fn make_row(
     row: &FrameRow,
     background: Rgba,
@@ -152,7 +162,7 @@ fn make_row(
         }
         match &frame_cell.text {
             CellText::Blank => {}
-            CellText::Char(ch) if block_rects(*ch, x, 0.0, w, h, fg, &mut out.rects) => {}
+            CellText::Char(ch) if block_rects(*ch, x, 0.0, w, h, fg, &mut out.glyph_rects) => {}
             text => {
                 let pen = Pen {
                     x,

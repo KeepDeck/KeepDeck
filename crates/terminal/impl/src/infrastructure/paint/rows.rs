@@ -57,7 +57,11 @@ pub(super) struct Made {
 /// One row's instances, positioned from the row's own top (y = 0).
 #[derive(Default)]
 pub(super) struct RowInstances {
+    /// The cells' backgrounds and lines.
     pub rects: Vec<RectInstance>,
+    /// The characters drawn as rectangles rather than glyphs (block
+    /// elements): drawn as glyphs are, over what is laid under them.
+    pub glyph_rects: Vec<RectInstance>,
     pub glyphs: Vec<GlyphInstance>,
     /// The glyphs the row draws: used again on every reuse, so the atlas
     /// keeps them.
@@ -74,6 +78,7 @@ impl RowInstances {
     /// Empty and complete, its lists' room kept: ready to be made anew.
     fn clear(&mut self) {
         self.rects.clear();
+        self.glyph_rects.clear();
         self.glyphs.clear();
         self.keys.clear();
         self.unique = false;
