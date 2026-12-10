@@ -1,7 +1,7 @@
 //! The app's terminal core: the window's terminals, which a Pane session's
 //! output is read into, the window's display they are shown on, and its
 //! doors for the page — the claim of a page life, the layout, the input,
-//! the copy, the history's limit, the release. One for the app, managed;
+//! the copy, a view's search, the history's limit, the release. One for the app, managed;
 //! the spawn door hands it to the PTY feature as its `Screens`
 //! (`screens.rs`), the terminals write the clipboard through the clipboard
 //! plugin (`clipboard.rs`), and the display is attached below the window's
@@ -42,6 +42,7 @@ use keepdeck_terminal::domain::links::Link;
 use keepdeck_terminal::domain::marker::{MarkerFormat, MARKER};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::pointer::CursorKind;
+use keepdeck_terminal::domain::search::{Findings, Search};
 use keepdeck_terminal::domain::selection::Select;
 use keepdeck_terminal::domain::terminal::HISTORY_ROWS;
 use keepdeck_terminal::domain::theme::TerminalTheme;
@@ -86,6 +87,9 @@ pub enum TerminalFact {
         cursor: CursorKind,
         link: bool,
     },
+    /// What `view`'s search tells changed: its count and the hit it stands
+    /// on, its query refused, or its end.
+    Found { view: ViewId, findings: Findings },
     /// The display's cell, in physical px at the window's scale: what a
     /// hole's size is counted in.
     CellMetrics { cell: CellMetrics },
@@ -282,6 +286,17 @@ impl TerminalCore {
         }
     }
 
+    /// `search` asked of `view`'s search in `session`'s terminal, in the
+    /// order its input comes: whether it has one to take it — none before
+    /// the first claim. What the search finds comes back as the view's
+    /// [`TerminalFact::Found`].
+    pub fn search(&self, session: SessionId, view: ViewId, search: Search) -> Took {
+        match self.terminals() {
+            Some(terminals) => terminals.search(session, view, search),
+            None => Took::NoTerminal,
+        }
+    }
+
     /// The link a click at `point` of `view` of `session`'s terminal opens,
     /// once the terminal has read what was given it before: none for a
     /// session with no terminal, and when the app closes or the terminal is
@@ -324,7 +339,8 @@ impl TerminalCore {
 /// What the window's terminals hand out, routed: a title, a fall, a
 /// terminal's last word, its launch, the person's entry, and what its views
 /// say — where the caret stands, whether one selects, what the pointer
-/// shows over one — go to the page. The clipboard is the Clipboard
+/// shows over one, what its search finds — go to the page, from the
+/// terminal's feeder thread. The clipboard is the Clipboard
 /// port's, and no request for it comes out; the directory, a prompt's marks
 /// and the icon name have no reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
@@ -346,6 +362,7 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
                 cursor: hover.cursor,
                 link: hover.link,
             },
+            Out::Found { view, findings } => TerminalFact::Found { view, findings },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,
@@ -437,6 +454,21 @@ pub fn term_select(
     select: Select,
 ) -> Took {
     core.select(session, view, select)
+}
+
+/// A search the page asks of a terminal's view: a Find, a step to an older
+/// or a newer hit, its end. A plain command, in the order of the terminal's
+/// input, as each edit of the query is a Find. Answers whether the session
+/// has a terminal to take it; what the search finds comes back on the
+/// window's facts channel.
+#[tauri::command]
+pub fn term_search(
+    core: tauri::State<'_, TerminalCore>,
+    session: SessionId,
+    view: ViewId,
+    search: Search,
+) -> Took {
+    core.search(session, view, search)
 }
 
 /// The link a click at a point of a terminal's view opens, if any. Never an

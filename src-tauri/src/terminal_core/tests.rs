@@ -24,6 +24,7 @@ use keepdeck_terminal::domain::keys::{Entry, Writer};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Placed, ViewId};
 use keepdeck_terminal::domain::links::LinkKind;
 use keepdeck_terminal::domain::pointer::{Action, Button, Pointer};
+use keepdeck_terminal::domain::search::SearchOptions;
 use keepdeck_terminal::domain::theme::Rgba;
 use keepdeck_terminal::infrastructure::terminals::{Terminals, Took};
 use keepdeck_vt::{LineNo, Mods, PromptMark};
@@ -1233,6 +1234,72 @@ async fn the_pointers_doors_select_copy_and_find_a_link_and_the_page_hears_of_it
     );
     assert_eq!(
         core.select(SessionId(99), view, Select::All),
+        Took::NoTerminal
+    );
+    sessions.stop_and_wait(id).await;
+}
+
+/// What `view`'s search of the `asked`th Find of `query` tells the page:
+/// `count` hits, standing on the `current`th, the screen read whole.
+fn counted(view: ViewId, asked: u32, query: &str, count: u32, current: u32) -> TerminalFact {
+    TerminalFact::Found {
+        view,
+        findings: Findings::Counted {
+            asked,
+            query: query.into(),
+            count,
+            current: Some(current),
+            scanning: false,
+            capped: false,
+        },
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_views_search_is_asked_through_the_core_and_what_it_finds_reaches_the_page() {
+    let sessions = SessionMachine::start();
+    let (core, told, _) = recorded(&sessions);
+    let find = |query: &str, asked| Search::Find {
+        query: query.into(),
+        options: SearchOptions {
+            whole_word: true,
+            ..SearchOptions::default()
+        },
+        offered: false,
+        asked,
+    };
+    assert_eq!(
+        core.search(SessionId(1), ViewId(1), find("файл", 1)),
+        Took::NoTerminal,
+        "no claim"
+    );
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts)
+        .expect("the terminals start");
+    let (id, _page) = shell(
+        &sessions,
+        &core,
+        1,
+        "printf 'файлы мой файл.\\r\\n(файл) файл_1'; sleep 30",
+    )
+    .await;
+    let view = one_view(&core, id).view;
+    shown_in(&told, view, "файлы мой файл.\n(файл) файл_1");
+    // Whole words: «мой файл.» and «(файл)», not «файлы» nor «файл_1».
+    assert_eq!(core.search(id, view, find("файл", 1)), Took::Taken);
+    hear(&heard, &counted(view, 1, "файл", 2, 1));
+    assert_eq!(core.search(id, view, Search::Older), Took::Taken);
+    hear(&heard, &counted(view, 1, "файл", 2, 2));
+    assert_eq!(core.search(id, view, Search::End), Took::Taken);
+    hear(
+        &heard,
+        &TerminalFact::Found {
+            view,
+            findings: Findings::Ended,
+        },
+    );
+    assert_eq!(
+        core.search(SessionId(99), view, Search::End),
         Took::NoTerminal
     );
     sessions.stop_and_wait(id).await;

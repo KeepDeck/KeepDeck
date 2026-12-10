@@ -408,6 +408,7 @@ fn compose<R: tauri::Runtime>(
             terminal_core::term_input,
             terminal_core::term_copy,
             terminal_core::term_select,
+            terminal_core::term_search,
             terminal_core::term_link,
             terminal_core::term_wheel,
             terminal_core::term_history_limit,

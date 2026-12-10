@@ -3,6 +3,7 @@ import type { SessionId } from "../lifecycle/SessionId";
 import type { CellMetrics } from "./CellMetrics";
 import type { CursorKind } from "./CursorKind";
 import type { Entry } from "./Entry";
+import type { Findings } from "./Findings";
 import type { ScrollerStyle } from "./ScrollerStyle";
 import type { ViewId } from "./ViewId";
 
@@ -10,4 +11,4 @@ import type { ViewId } from "./ViewId";
  * What a terminal or the window's display tells the page, on the window's
  * facts channel.
  */
-export type TerminalFact = { "kind": "title", session: SessionId, title: string, } | { "kind": "fell", session: SessionId, } | { "kind": "freed", session: SessionId, } | { "kind": "launched", session: SessionId, } | { "kind": "entered", session: SessionId, entry: Entry, } | { "kind": "caret", view: ViewId, col: number, row: number, } | { "kind": "selected", view: ViewId, has: boolean, } | { "kind": "hover", view: ViewId, cursor: CursorKind, link: boolean, } | { "kind": "cellMetrics", cell: CellMetrics, } | { "kind": "scale", scale: number, } | { "kind": "transparency", on: boolean, } | { "kind": "scrollerStyle", style: ScrollerStyle, track: number, };
+export type TerminalFact = { "kind": "title", session: SessionId, title: string, } | { "kind": "fell", session: SessionId, } | { "kind": "freed", session: SessionId, } | { "kind": "launched", session: SessionId, } | { "kind": "entered", session: SessionId, entry: Entry, } | { "kind": "caret", view: ViewId, col: number, row: number, } | { "kind": "selected", view: ViewId, has: boolean, } | { "kind": "hover", view: ViewId, cursor: CursorKind, link: boolean, } | { "kind": "found", view: ViewId, findings: Findings, } | { "kind": "cellMetrics", cell: CellMetrics, } | { "kind": "scale", scale: number, } | { "kind": "transparency", on: boolean, } | { "kind": "scrollerStyle", style: ScrollerStyle, track: number, };

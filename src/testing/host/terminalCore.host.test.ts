@@ -4,13 +4,15 @@ import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { Copied } from "../../ipc/generated/terminal/Copied";
+import type { Findings } from "../../ipc/generated/terminal/Findings";
 import type { Input } from "../../ipc/generated/terminal/Input";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
 import type { Press } from "../../ipc/generated/terminal/Press";
+import type { Search } from "../../ipc/generated/terminal/Search";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import type { ViewTerminal } from "../../ipc/generated/terminal/ViewTerminal";
 import { openSession, type SessionEvent } from "../../ipc/session";
-import { inputTerminal } from "../../ipc/terminal";
+import { inputTerminal, searchTerminal } from "../../ipc/terminal";
 import { terminalTheme } from "../../presentation/terminal/terminalTheme";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost } from "./host";
@@ -37,8 +39,8 @@ describe("the window's terminal core, through its doors", () => {
 
   /** A page whose runtime claimed the window's terminals at its start — and
    * did `claimed` once its claim was in — and `script` running in a Pane
-   * session it opened: the titles its program set, and what its session's
-   * channel told the page. */
+   * session it opened: the titles its program set, what its session's
+   * channel told the page, and every fact the terminals told it. */
   async function program(script: string, claimed: () => Promise<unknown> = async () => {}) {
     const d = (deck = await startDeck(host()));
     await d.workspaceUp();
@@ -53,7 +55,7 @@ describe("the window's terminal core, through its doors", () => {
     const events: SessionEvent[] = [];
     const session = await openSession(paneShell(script), launch.permit, launch.owner, (event) => events.push(event));
     const titles = () => heard.flatMap((fact) => (fact.kind === "title" && fact.session === session.id ? [fact.title] : []));
-    return { session: session.id, events, titles, titled: (prefix: string) => titles().some((title) => title.startsWith(prefix)) };
+    return { session: session.id, events, heard, titles, titled: (prefix: string) => titles().some((title) => title.startsWith(prefix)) };
   }
 
   /** A paste for `session`'s program, as the page's input door sends it. */
@@ -166,6 +168,31 @@ while :; do sleep 0.05; done`);
     await until("it read the deck's paste", () => p.titled("then "));
     expect(Date.now() - opened).toBeGreaterThanOrEqual(1_500);
     expect(p.titles()).toEqual(["ready", `first ${hex("x")}`, `then ${hex("deck")}`]);
+  });
+
+  it("searches a view's lines for whole words in Cyrillic and CJK, steps to an older hit, refuses a broken pattern, and ends", async () => {
+    const p = await program(String.raw`printf '%s
+' 'файлы мой файл.' '(файл) файл_1' '这是中文测试' 'コンピュータプログラム'; title printed; while :; do sleep 0.05; done`);
+    await until("it printed its lines", () => p.titled("printed"));
+    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
+    await invoke("term_layout", { layout, terminals: [{ view: 1, session: p.session, cols: 80, rows: 24 }] satisfies ViewTerminal[] });
+    const findings = () => p.heard.flatMap((fact) => (fact.kind === "found" && fact.view === 1 ? [fact.findings] : []));
+    const search = async (search: Search, told: number) => {
+      expect(await searchTerminal(p.session, 1, search)).toBe("taken");
+      await until(`the view told its search ${told} times`, () => findings().length >= told);
+    };
+    const wholeWord = (query: string, asked: number): Search => ({ kind: "find", query, options: { matchCase: false, regex: false, wholeWord: true }, offered: false, asked });
+    const counted = (asked: number, query: string, count: number, current: number): Findings => ({ kind: "counted", asked, query, count, current, scanning: false, capped: false });
+
+    // «мой файл.» and «(файл)»; neither «файлы» nor «файл_1».
+    await search(wholeWord("файл", 1), 1);
+    await search({ kind: "older" }, 2);
+    // A CJK character joins no neighbour: a word inside a run of them.
+    await search(wholeWord("中文", 2), 3);
+    await search(wholeWord("プログラム", 3), 4);
+    await search({ kind: "find", query: "(", options: { matchCase: false, regex: true, wholeWord: false }, offered: false, asked: 4 }, 5);
+    await search({ kind: "end" }, 6);
+    expect(findings()).toEqual([counted(1, "файл", 2, 1), counted(1, "файл", 2, 2), counted(2, "中文", 1, 1), counted(3, "プログラム", 1, 1), { kind: "refused", asked: 4, refusal: "syntax" }, { kind: "ended" }] satisfies Findings[]);
   });
 
   it("brackets a dropped image's path whatever the program asked, and leaves another path raw", async () => {
