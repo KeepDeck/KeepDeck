@@ -49,7 +49,9 @@ fn a_colour_too_close_to_a_light_cursor_darkens_until_it_reads() {
 
 #[test]
 fn a_colour_too_close_to_a_dark_cursor_lightens_until_it_reads() {
-    for text in [rgb(40, 40, 44), DARK] {
+    // Mid grey stands farther from black than from white on its own; on
+    // the dark cursor it must lighten all the same.
+    for text in [rgb(40, 40, 44), DARK, rgb(120, 120, 120)] {
         let moved = readable(text, DARK);
         assert!(
             moved_the_least_way(text, WHITE, moved, DARK),
