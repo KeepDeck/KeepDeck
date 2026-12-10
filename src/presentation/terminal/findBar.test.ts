@@ -156,33 +156,44 @@ describe("the find bar as it shows", () => {
   });
 });
 
-describe("findBarKey — the keys of the bar's field", () => {
+describe("findBarKey — the keys of the bar, in its field or on its buttons", () => {
   const key = (over: Partial<FindBarKeyFields>): FindBarKeyFields => ({ code: "", key: "", keyCode: 0, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...over });
   const enter = key({ code: "Enter", key: "Enter", keyCode: 13 });
   const cmdG = key({ code: "KeyG", key: "g", keyCode: 71, metaKey: true });
+  const escape = key({ code: "Escape", key: "Escape", keyCode: 27 });
+  const cmdF = key({ code: "KeyF", key: "f", keyCode: 70, metaKey: true });
 
-  it("steps older on Enter and Cmd+G, newer on Shift+Enter and Shift+Cmd+G, by Cmd+G's physical key", () => {
-    expect(findBarKey(enter)).toBe("older");
-    expect(findBarKey({ ...enter, shiftKey: true })).toBe("newer");
-    expect(findBarKey(cmdG)).toBe("older");
-    expect(findBarKey({ ...cmdG, shiftKey: true, key: "G" })).toBe("newer");
+  it("steps older on Enter and Cmd+G, newer on Shift+Enter, Alt+Enter and Shift+Cmd+G, by Cmd+G's physical key", () => {
+    expect(findBarKey(enter, true)).toBe("older");
+    expect(findBarKey({ ...enter, shiftKey: true }, true)).toBe("newer");
+    expect(findBarKey({ ...enter, altKey: true }, true)).toBe("newer");
+    expect(findBarKey(cmdG, true)).toBe("older");
+    expect(findBarKey({ ...cmdG, shiftKey: true, key: "G" }, true)).toBe("newer");
     // The Russian layout's П is G's key.
-    expect(findBarKey({ ...cmdG, key: "п" })).toBe("older");
+    expect(findBarKey({ ...cmdG, key: "п" }, true)).toBe("older");
   });
 
   it("closes on Escape and opens again on Cmd+F, not on ⌃⌘F", () => {
-    expect(findBarKey(key({ code: "Escape", key: "Escape", keyCode: 27 }))).toBe("close");
-    const cmdF = key({ code: "KeyF", key: "f", keyCode: 70, metaKey: true });
-    expect(findBarKey(cmdF)).toBe("reopen");
-    expect(findBarKey({ ...cmdF, ctrlKey: true })).toBe("none");
+    expect(findBarKey(escape, true)).toBe("close");
+    expect(findBarKey(cmdF, true)).toBe("reopen");
+    expect(findBarKey({ ...cmdF, ctrlKey: true }, true)).toBe("none");
+  });
+
+  it("on a button, closes on Escape and steps on Cmd+G, and leaves Enter to press it", () => {
+    expect(findBarKey(escape, false)).toBe("close");
+    expect(findBarKey(cmdG, false)).toBe("older");
+    expect(findBarKey(cmdF, false)).toBe("reopen");
+    expect(findBarKey(enter, false)).toBe("none");
+    expect(findBarKey({ ...enter, shiftKey: true }, false)).toBe("none");
   });
 
   it("leaves a composing input method's Enter, a dead key and every other key to the field", () => {
-    expect(findBarKey({ ...enter, isComposing: true })).toBe("none");
-    expect(findBarKey({ ...enter, keyCode: 229 })).toBe("none");
-    expect(findBarKey({ ...cmdG, ctrlKey: true })).toBe("none");
-    expect(findBarKey({ ...enter, metaKey: true })).toBe("none");
-    expect(findBarKey(key({ code: "KeyA", key: "a", keyCode: 65 }))).toBe("none");
-    expect(findBarKey(key({ code: "KeyA", key: "a", keyCode: 65, metaKey: true }))).toBe("none");
+    expect(findBarKey({ ...enter, isComposing: true }, true)).toBe("none");
+    expect(findBarKey({ ...enter, altKey: true, isComposing: true }, true)).toBe("none");
+    expect(findBarKey({ ...enter, keyCode: 229 }, true)).toBe("none");
+    expect(findBarKey({ ...cmdG, ctrlKey: true }, true)).toBe("none");
+    expect(findBarKey({ ...enter, metaKey: true }, true)).toBe("none");
+    expect(findBarKey(key({ code: "KeyA", key: "a", keyCode: 65 }), true)).toBe("none");
+    expect(findBarKey(key({ code: "KeyA", key: "a", keyCode: 65, metaKey: true }), true)).toBe("none");
   });
 });

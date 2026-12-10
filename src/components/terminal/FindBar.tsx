@@ -13,7 +13,8 @@ export interface FindBarProps {
   onToggle(option: FindOption): void;
   onStep(toward: "older" | "newer"): void;
   onClose(): void;
-  onKey(event: KeyboardEvent<HTMLInputElement>): void;
+  /** A key anywhere in the bar: its field or one of its buttons. */
+  onKey(event: KeyboardEvent<HTMLDivElement>): void;
   /** A press anywhere on the bar. */
   onPress(event: MouseEvent<HTMLDivElement>): void;
 }
@@ -27,7 +28,7 @@ const ARROWS = { down: ChevronDownIcon, up: ChevronUpIcon };
  */
 export function FindBar({ view, field, onType, onToggle, onStep, onClose, onKey, onPress }: FindBarProps) {
   return (
-    <div className="find-bar" role="search" onMouseDown={onPress}>
+    <div className="find-bar" role="search" onMouseDown={onPress} onKeyDown={onKey}>
       <div className="find-bar__field">
         <input
           ref={field}
@@ -37,7 +38,6 @@ export function FindBar({ view, field, onType, onToggle, onStep, onClose, onKey,
           placeholder={view.words.placeholder}
           aria-label={view.words.field}
           onChange={(event) => onType(event.target.value)}
-          onKeyDown={onKey}
           {...noAutoCorrect}
         />
         {view.toggles.map((toggle) => (

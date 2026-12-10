@@ -63,7 +63,7 @@ describe("FindBar — maps its view and emits what the person does", () => {
     expect([button("Older match").disabled, button("Newer match").disabled]).toEqual([true, true]);
   });
 
-  it("emits a typed query, a toggle, each step, the close, a key in its field and a press on it", () => {
+  it("emits a typed query, a toggle, each step, the close, a key anywhere in it and a press on it", () => {
     render();
     const field = present(document.querySelector<HTMLInputElement>(".find-bar__input"), "the field");
     act(() => {
@@ -75,12 +75,13 @@ describe("FindBar — maps its view and emits what the person does", () => {
     act(() => button("Newer match").click());
     act(() => button("Close find").click());
     act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    act(() => void button("Match case").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     act(() => void button("Match case").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     expect(props.onType).toHaveBeenCalledExactlyOnceWith("файлы");
     expect(props.onToggle).toHaveBeenCalledExactlyOnceWith("matchCase");
     expect(vi.mocked(props.onStep).mock.calls).toEqual([["older"], ["newer"]]);
     expect(props.onClose).toHaveBeenCalledOnce();
-    expect(vi.mocked(props.onKey).mock.calls[0]?.[0].key).toBe("Enter");
+    expect(vi.mocked(props.onKey).mock.calls.map(([event]) => event.key)).toEqual(["Enter", "Escape"]);
     expect(vi.mocked(props.onPress).mock.calls[0]?.[0].target).toBe(button("Match case"));
   });
 });

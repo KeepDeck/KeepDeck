@@ -190,21 +190,26 @@ export function findBarView(bar: FindBar): FindBarView | null {
   };
 }
 
-/** What a key in the bar's field does. */
+/** What a key in the bar does. */
 export type FindBarKey = "older" | "newer" | "close" | "reopen" | "none";
 
-/** The fields of a key event the bar's field reads. */
+/** The fields of a key event the bar reads. */
 export type FindBarKeyFields = Pick<KeyEventFields, "code" | "key" | "keyCode" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "isComposing">;
 
 /**
- * A key in the bar's field: Enter and Cmd+G step older, Shift+Enter and
- * Shift+Cmd+G newer, Escape closes, Cmd+F opens again; anything else — and
- * any key while an input method or a dead key composes, whose Enter picks
- * a candidate — is the field's own.
+ * A key in the bar, in its field (`inField`) or on one of its buttons:
+ * Enter in the field and Cmd+G step older, Shift+Enter or Alt+Enter in the
+ * field and Shift+Cmd+G newer, Escape closes, Cmd+F opens again; anything
+ * else — Enter on a button, which presses it, and any key while an input
+ * method or a dead key composes, whose Enter picks a candidate — is left
+ * to what has the keyboard.
  */
-export function findBarKey(event: FindBarKeyFields): FindBarKey {
+export function findBarKey(event: FindBarKeyFields, inField: boolean): FindBarKey {
   if (composes(event)) return "none";
-  if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) return event.shiftKey ? "newer" : "older";
+  if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
+    if (!inField) return "none";
+    return event.shiftKey || event.altKey ? "newer" : "older";
+  }
   if (isCmdChord(event, "KeyG")) return event.shiftKey ? "newer" : "older";
   if (event.key === "Escape") return "close";
   if (isFindChord(event)) return "reopen";

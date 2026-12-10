@@ -167,9 +167,26 @@ describe("TerminalHole", () => {
       told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false, capped: false });
       expect(counter()).toBe("2/5");
       const newer = press({ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true });
+      const alt = press({ key: "Enter", code: "Enter", keyCode: 13, altKey: true });
       const letter = press({ key: "c", code: "KeyC", keyCode: 67 });
-      expect(searched.slice(3)).toEqual([{ kind: "older" }, { kind: "newer" }]);
-      expect([older.defaultPrevented, newer.defaultPrevented, letter.defaultPrevented]).toEqual([true, true, false]);
+      expect(searched.slice(3)).toEqual([{ kind: "older" }, { kind: "newer" }, { kind: "newer" }]);
+      expect([older.defaultPrevented, newer.defaultPrevented, alt.defaultPrevented, letter.defaultPrevented]).toEqual([true, true, true, false]);
+    });
+
+    it("on a button, closes on Escape and gives the pane its keyboard back, and leaves Enter to press the button", () => {
+      const { surface, calls, searched } = recordingSurface();
+      render(surface, 7);
+      act(() => calls[0]?.find());
+      type("ab");
+      const toggle = present(host.querySelector<HTMLButtonElement>(".find-bar__toggle"), "a toggle");
+      act(() => toggle.focus());
+      const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+      act(() => void toggle.dispatchEvent(enter));
+      expect([enter.defaultPrevented, searched.length]).toEqual([false, 2]);
+      const escape = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true });
+      act(() => void toggle.dispatchEvent(escape));
+      expect([bar(), escape.defaultPrevented, givenBack]).toEqual([null, true, 1]);
+      expect(searched[searched.length - 1]).toEqual({ kind: "end" });
     });
 
     it("keeps the keyboard where it is on a press on its buttons, and leaves a press in the field to the field", () => {

@@ -4,16 +4,16 @@ import type { Search } from "../../ipc/generated/terminal/Search";
 import { closed, FIND_BAR, findBarKey, findBarView, heard, opened, stepped, toggled, typed, type FindBarStep, type FindBarView, type FindOption } from "../../presentation/terminal/findBar";
 
 /** A hole's find bar, held: what it shows — none while closed — the acts
- * its field and buttons emit, a key in its field, a press on it, and the
- * hole's two calls on it: Cmd+F in the hole, and what the hole's view tells
- * of its search. */
+ * its field and buttons emit, a key in it, a press on it, and the hole's
+ * two calls on it: Cmd+F in the hole, and what the hole's view tells of its
+ * search. */
 export interface FindBarHold {
   view: FindBarView | null;
   type(query: string): void;
   toggle(option: FindOption): void;
   step(toward: "older" | "newer"): void;
   close(): void;
-  key(event: KeyboardEvent<HTMLInputElement>): void;
+  key(event: KeyboardEvent<HTMLElement>): void;
   press(event: MouseEvent<HTMLElement>): void;
   find(): void;
   found(findings: Findings): void;
@@ -65,7 +65,7 @@ export function useFindBar(search: (search: Search) => void, field: RefObject<HT
     step,
     close,
     key(event) {
-      const verb = findBarKey(event.nativeEvent);
+      const verb = findBarKey(event.nativeEvent, event.target === field.current);
       if (verb === "none") return;
       event.preventDefault();
       event.stopPropagation();
