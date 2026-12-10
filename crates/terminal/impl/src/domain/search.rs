@@ -30,9 +30,10 @@
 //!   the screen's top line — the past, which only eviction and a wipe
 //!   change — apart from those at and after it, read again at every change
 //!   of the screen ([`Rescan`]). The past is read once, from the screen's
-//!   top toward the oldest line, [`CHUNK`] lines at a time ([`Chunk`]); a
-//!   newer query is a new attempt, and a late chunk of an older one
-//!   changes nothing.
+//!   top toward the oldest line, a chunk at a time ([`Chunk`]) — [`CHUNK`]
+//!   lines and [`CHUNK_TEXT`] bytes of their text at most, as a line may
+//!   be long and a query tried at its every char; a newer query is a new
+//!   attempt, and a late chunk of an older one changes nothing.
 //! - **The current hit** is held as itself, never by its place: new output
 //!   grows the count and leaves it where it is. With hits and none
 //!   current, the newest is; the first one the Find's own reading brings
@@ -66,9 +67,18 @@ use super::attempt::Attempt;
 use super::frame::{Highlight, HighlightKind, Shape, TextPoint};
 use super::selection::{self, Selection};
 
-/// The lines a chunk of a pass reads: what a keystroke or the program's
-/// output waits for at most.
+/// The lines a chunk of a pass reads at most: with [`CHUNK_TEXT`], what a
+/// keystroke or the program's output waits for at most.
 pub const CHUNK: usize = 4096;
+
+/// The bytes of text a chunk of a pass reads at most — 4096 lines of 128
+/// columns — a match tried counting [`TRY`] bytes: one line may hold 256
+/// rows, and a query that matches nothing (`a*`) is tried at every char.
+const CHUNK_TEXT: usize = 512 * 1024;
+
+/// What a match tried costs a chunk, in bytes of text: trying a query
+/// that matches nothing takes about as long as reading that much.
+const TRY: usize = 16;
 
 /// The hits a view keeps at most: a query like `.` would hold millions.
 pub const CAP: usize = 100_000;
@@ -194,19 +204,20 @@ impl Needle {
     }
 
     /// Line `line`'s hits, left to right, onto `hits`; `clusters` is the
-    /// line's, read only once a match is found.
+    /// line's, read only once a match is found. How many matches it tried.
     fn hits(
         &self,
         line: LineNo,
         text: &LineText<'_>,
         clusters: &mut Vec<Cluster>,
         hits: &mut Vec<Hit>,
-    ) {
+    ) -> usize {
         let all = text.text();
         let body = all.trim_end_matches(' ');
         clusters.clear();
-        let mut at = 0;
+        let (mut at, mut tried) = (0, 0);
         while at <= body.len() {
+            tried += 1;
             let Some(found) = self.regex.find_at(body, at) else {
                 break;
             };
@@ -227,6 +238,7 @@ impl Needle {
                 }
             }
         }
+        tried
     }
 
     /// The cells the match `bytes` of `text`, whose `clusters` these are,
@@ -316,24 +328,44 @@ pub struct Scanned {
     pub next: Option<LineNo>,
 }
 
+/// How far a read of the lines goes: `lines` lines and `text` bytes of
+/// their text at most — a match tried counting [`TRY`] bytes — and `room`
+/// hits; it stops after the line that reached one of them.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+    lines: usize,
+    text: usize,
+    room: usize,
+}
+
+impl Reach {
+    /// No end but the lines'.
+    const ALL: Reach = Reach {
+        lines: usize::MAX,
+        text: usize::MAX,
+        room: usize::MAX,
+    };
+}
+
 /// The hits of `needle` on the screen's lines from `from` toward
-/// `toward`: `lines` lines at most, stopping after the one that took the
-/// hits past `room`.
+/// `toward`, as far as `reach`.
 fn scan(
     screen: &mut VtEmulator,
     needle: &Needle,
     from: LineNo,
     toward: Toward,
-    lines: usize,
-    room: usize,
+    reach: Reach,
 ) -> Scanned {
     let mut hits = Vec::new();
     let mut clusters = Vec::new();
-    let (mut read, mut stopped) = (0, None);
-    screen.scan(from, toward, |line, text| {
-        needle.hits(line, text, &mut clusters, &mut hits);
-        read += 1;
-        if read < lines && hits.len() <= room {
+    let (mut lines, mut text, mut stopped) = (0, 0_usize, None);
+    screen.scan(from, toward, |line, read| {
+        let tried = needle.hits(line, read, &mut clusters, &mut hits);
+        lines += 1;
+        text = text
+            .saturating_add(read.text().len())
+            .saturating_add(tried.saturating_mul(TRY));
+        if lines < reach.lines && text < reach.text && hits.len() <= reach.room {
             return ControlFlow::Continue(());
         }
         stopped = Some(line);
@@ -350,8 +382,9 @@ fn scan(
     }
 }
 
-/// A chunk of a pass: [`CHUNK`] lines at most from `from` toward older
-/// ones, keeping `room` hits — one more says the cap is reached.
+/// A chunk of a pass: [`CHUNK`] lines and [`CHUNK_TEXT`] bytes of their
+/// text at most from `from` toward older ones, keeping `room` hits — one
+/// more says the cap is reached.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chunk {
     pub attempt: Attempt,
@@ -363,14 +396,12 @@ pub struct Chunk {
 impl Chunk {
     /// What the chunk finds on `screen`.
     pub fn read(&self, screen: &mut VtEmulator) -> Scanned {
-        scan(
-            screen,
-            &self.needle,
-            self.from,
-            Toward::Older,
-            CHUNK,
-            self.room,
-        )
+        let reach = Reach {
+            lines: CHUNK,
+            text: CHUNK_TEXT,
+            room: self.room,
+        };
+        scan(screen, &self.needle, self.from, Toward::Older, reach)
     }
 }
 
@@ -385,14 +416,7 @@ pub struct Rescan {
 impl Rescan {
     /// What the rescan finds on `screen`.
     pub fn read(&self, screen: &mut VtEmulator) -> Scanned {
-        scan(
-            screen,
-            &self.needle,
-            self.from,
-            Toward::Newer,
-            usize::MAX,
-            usize::MAX,
-        )
+        scan(screen, &self.needle, self.from, Toward::Newer, Reach::ALL)
     }
 }
 

@@ -36,14 +36,7 @@ fn hits(em: &mut VtEmulator, query: &str, options: SearchOptions) -> Vec<(u64, u
     let needle = Needle::new(query, options)
         .expect("a query")
         .expect("a needle");
-    let all = scan(
-        em,
-        &needle,
-        LineNo(u64::MAX),
-        Toward::Older,
-        usize::MAX,
-        usize::MAX,
-    );
+    let all = scan(em, &needle, LineNo(u64::MAX), Toward::Older, Reach::ALL);
     all.hits
         .iter()
         .map(|hit| (hit.line.0, hit.start, hit.end))
@@ -294,6 +287,29 @@ fn a_find_that_offers_the_selection_searches_it_when_it_lies_within_one_line() {
     assert_eq!(query(offer(find(true), &mut em, lines)), "typed");
     assert_eq!(query(offer(find(true), &mut em, None)), "typed");
     assert_eq!(offer(Search::Older, &mut em, None), Search::Older);
+}
+
+#[test]
+fn a_chunk_stops_past_its_text_and_a_query_tried_at_every_char_costs_its_tries() {
+    // Three lines of 256 rows of 1100 columns, 281 600 bytes each, then a
+    // short one.
+    let mut em = emulator(1100, 2);
+    let long = "x".repeat(1100 * 256);
+    feed(&mut em, lines(&[&long, &long, &long, "end"]).as_slice());
+    let chunk = |query: &str, options| Chunk {
+        attempt: Attempt::default(),
+        needle: Needle::new(query, options)
+            .expect("a query")
+            .expect("a needle"),
+        from: LineNo(2),
+        room: CAP,
+    };
+    let read = chunk("y", PLAIN).read(&mut em);
+    assert_eq!(read.next, Some(LineNo(0)), "two lines read: past its text");
+    // `y*` matches nothing at every char of a line, each one a try.
+    let tried = chunk("y*", REGEX).read(&mut em);
+    assert_eq!(tried.next, Some(LineNo(1)), "one line read");
+    assert_eq!(tried.hits, []);
 }
 
 // --- Runs ----------------------------------------------------------------------
