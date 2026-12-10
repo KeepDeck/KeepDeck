@@ -31,11 +31,8 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * funnel's question, asked before this is reached, and the door's admission
  * answers it again at the system spawn.
  *
- * Output is mirrored into a bounded per-pane ring buffer at all times, so a
- * re-attaching view (remount) replays recent history into its fresh xterm
- * instead of starting blank. Replay may begin mid-escape-sequence after the
- * ring trims — the first full TUI repaint (the attach-time resize SIGWINCH)
- * settles any visual artifact.
+ * A pane's output is its terminal's, in the window's core, which keeps its
+ * screen and history across a remount; none of it is kept here.
  */
 
 /** What a pane runs — mirrors the Rust `SpawnSpec`. */
@@ -67,7 +64,6 @@ export interface PaneLaunch {
 
 /** A view's ears: everything a session reports back to its pane. */
 export interface PaneSink {
-  onOutput(bytes: Uint8Array): void;
   /** The PTY process ended (session stays inspectable until [`closePane`]).
    * `replayed` distinguishes the live event from [`attachPane`]'s re-announce
    * to a remounting view: the view needs both (the exit card must survive a
@@ -84,22 +80,11 @@ export interface PaneSink {
   /** The program produced its first output — it has painted its first frame,
    * i.e. the CLI has actually launched (distinct from `onReady`, which only
    * means the PTY process exists). Fires once per session; a later attach to an
-   * already-launched session is told immediately, after the replay. A Pane
-   * session's output reaches the window's terminals, never the page: its
-   * terminal says it spoke ([`PtyManager.launched`]). */
+   * already-launched session is told immediately. A Pane session's output
+   * reaches the window's terminals, never the page: its terminal says it
+   * spoke ([`PtyManager.launched`]). */
   onLaunched(): void;
 }
-
-/**
- * Replay budget per pane; oldest chunks fall off first.
- *
- * Deliberately unrelated to the delivery cap in `keepdeck-pty-sessions`. That one
- * bounds output nobody has seen yet, on the far side of the IPC; this one
- * bounds how much history a remounting terminal can repaint. The two never
- * meet at real volumes, so tying them together would invent a relationship
- * that does not exist — they are free to move independently.
- */
-const MAX_BUFFER_BYTES = 1024 * 1024;
 
 interface Entry {
   paneId: string;
@@ -110,8 +95,6 @@ interface Entry {
    * until the close lets its terminal go — an exit frees nothing. Driven
    * only while live ([`live`]). */
   session: Session | null;
-  chunks: Uint8Array[];
-  buffered: number;
   exited: { code: number | null } | null;
   /** A sink actually HEARD the exit (live or first re-announce). An exit can
    * land in the detached window between an effect's cleanup and the next
@@ -180,8 +163,8 @@ export interface PtyManager {
    */
   acquire(paneId: string, spec: PaneSpawnSpec, launch: PaneLaunch): void;
   /**
-   * Point the pane's view at its session: recent output replays first, then
-   * the session's current state (ready / exited / failed) is announced.
+   * Point the pane's view at its session: the session's current state
+   * (ready / exited / failed, and whether it launched) is announced.
    * Returns the detach fn for the view's cleanup — detaching leaves the
    * session running.
    *
@@ -242,7 +225,7 @@ export interface PtyManager {
   /** Sync the PTY grid to the view. Same no-op semantics as `write`. */
   resize(paneId: string, cols: number, rows: number): void;
   /**
-   * Let a pane's session go: its entry, its buffer, — when the process is
+   * Let a pane's session go: its entry, — when the process is
    * still there — a stop of that exact session, and then the release of its
    * terminal, one of the two ways a terminal's screen and history go, the end
    * of the page life that opened it the other (its exit frees nothing; a
@@ -276,15 +259,6 @@ function release(paneId: string, session: Session): Promise<void> {
     (released) => log.debug("web:pty", `${paneId}: release (${released})`),
     (e: unknown) => log.debug("web:pty", `${paneId}: release failed: ${errorMessage(e)}`),
   );
-}
-
-function remember(entry: Entry, bytes: Uint8Array): void {
-  entry.chunks.push(bytes);
-  entry.buffered += bytes.byteLength;
-  while (entry.buffered > MAX_BUFFER_BYTES && entry.chunks.length > 1) {
-    entry.buffered -= entry.chunks[0].byteLength;
-    entry.chunks.shift();
-  }
 }
 
 /** A session registry opening its processes through `open`. */
@@ -348,8 +322,6 @@ export function createPtyManager(open: OpenSession): PtyManager {
       paneId,
       key: identity(spec),
       session: null,
-      chunks: [],
-      buffered: 0,
       exited: null,
       exitAnnounced: false,
       failed: null,
@@ -386,29 +358,15 @@ export function createPtyManager(open: OpenSession): PtyManager {
       (event) => {
         if (entry.closed) return;
         if (event.type === "output") {
-          const { bytes } = event;
-          // First byte from the terminal: the CLI has painted. It counts the
+          // A Bytes session's first byte: the CLI has painted. It counts the
           // terminal's bytes, not who wrote them — into a process silent so
           // far, the echo of what was typed is that first byte, and the pane
-          // shows something all the same. The flag is set
-          // BEFORE the view is touched — a sink that throws must not be able
-          // to leave the pane "not launched" forever while its process is
-          // alive and printing, nor to swallow the chunk the replay buffer
-          // owes a remount.
-          const firstOutput = !entry.launched;
-          if (firstOutput) {
-            entry.launched = true;
+          // shows something all the same. The bytes themselves are no
+          // pane's: a pane's terminal reads them in the window's core.
+          if (!entry.launched) {
             log.info("web:pty", `${paneId}: first output`);
+            tellLaunched(entry);
           }
-          try {
-            sinks.get(paneId)?.onOutput(bytes);
-          } catch (err) {
-            log.error("web:pty", `${paneId}: onOutput threw: ${errorMessage(err)}`);
-          }
-          // Announced after the output, matching `attach`'s replay order:
-          // the view paints its first frame, then drops the launch overlay.
-          if (firstOutput) tellLaunched(entry);
-          remember(entry, bytes);
         } else {
           entry.exited = { code: event.code };
           setSessionState(paneId, { kind: "exited", code: event.code, session: entry.session?.id ?? null });
@@ -469,7 +427,6 @@ export function createPtyManager(open: OpenSession): PtyManager {
     };
     const entry = entries.get(paneId);
     if (!entry) return detach;
-    for (const chunk of entry.chunks) sink.onOutput(chunk);
     if (entry.failed !== null) {
       // Same once-per-failure contract as exits below: a failure nobody heard
       // is live for its first listener, history for every later one.
@@ -484,9 +441,8 @@ export function createPtyManager(open: OpenSession): PtyManager {
       sink.onExit(entry.exited.code, replayed);
     }
     else if (entry.session) sink.onReady();
-    // Already-launched session (re-attach): tell the view now, after the
-    // replay, so it opens without the launch overlay instead of flashing it
-    // again.
+    // Already-launched session (re-attach): tell the view now, so it opens
+    // without the launch overlay instead of flashing it again.
     if (entry.launched) sink.onLaunched();
     return detach;
   }
@@ -557,8 +513,6 @@ export function createPtyManager(open: OpenSession): PtyManager {
     entry.closed = true;
     // The listener is NOT dropped: the view outlives the session it was
     // showing, and a restart hands the same terminal the next process.
-    entry.chunks = [];
-    entry.buffered = 0;
     const session = entry.session;
     const running = live(entry);
     entry.session = null;

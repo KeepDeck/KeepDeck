@@ -90,20 +90,19 @@ describe("the host harness — the page's IPC against the app itself", () => {
     const lease = await askLease({ kind: "launch", workspace: "ws-1", owner, dir: host().work });
     if (lease.kind !== "answered" || lease.answer.kind !== "leased") throw new Error(`no lease: ${JSON.stringify(lease)}`);
     const registry = createPtyManager(openSession);
-    let output = "";
+    let spoke = false;
     registry.attach("pane-1", {
-      onOutput: (bytes) => (output += new TextDecoder().decode(bytes)),
       onExit: () => {},
       onSpawnError: () => {},
       onReady: () => {},
-      onLaunched: () => {},
+      onLaunched: () => (spoke = true),
     });
     registry.acquire(
       "pane-1",
       { command: "/bin/sh", args: ["-c", "echo READY from a real process; exec sleep 30"], cwd: host().work, cols: 80, rows: 24, mode: "bytes" },
       { permit: lease.answer.permit, owner },
     );
-    await host().until("the process is live and has spoken", () => registry.state("pane-1").kind === "live" && output.includes("READY"));
+    await host().until("the process is live and has spoken", () => registry.state("pane-1").kind === "live" && spoke);
     await registry.close("pane-1");
     expect(registry.state("pane-1").kind).toBe("none");
   });

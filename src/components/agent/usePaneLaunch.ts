@@ -26,9 +26,6 @@ export function usePaneLaunch(paneId: string, session: SessionId | null, listene
   useEffect(() => {
     setLaunching(!run.isLaunched(paneId));
     return run.attach(paneId, {
-      // A pane's terminal reads its program's bytes in the window's core;
-      // none come to the page.
-      onOutput: () => {},
       onExit: (code, replayed) => {
         setLaunching(false);
         heard.current.onExit(code, replayed);

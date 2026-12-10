@@ -10,7 +10,6 @@ const PANE: PaneSpawnSpec = { command: "claude", cols: 80, rows: 24, mode: "pane
 function ears() {
   const heard: string[] = [];
   const sink: PaneSink = {
-    onOutput: () => heard.push("output"),
     onExit: (code) => heard.push(`exit ${String(code)}`),
     onSpawnError: () => heard.push("spawn error"),
     onReady: () => heard.push("ready"),
