@@ -40,6 +40,20 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
+/// The layout lists `listed`, each view at its size, taking input.
+fn laid(listed: Vec<(ViewId, Grid)>) -> Event {
+    Event::Laid(
+        listed
+            .into_iter()
+            .map(|(view, grid)| Listed {
+                view,
+                grid,
+                input: true,
+            })
+            .collect(),
+    )
+}
+
 fn on(views: &mut Views, event: Event) -> Vec<Effect> {
     let Next { state, effects } = update(views, event);
     if let Some(state) = state {
@@ -78,7 +92,7 @@ fn shown(style: ScrollerStyle) -> Views {
     let mut views = Views::new(SIZE);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(style));
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
     seat(&mut views, &effects);
     views
 }
@@ -443,7 +457,7 @@ fn the_person_s_input_clears_the_selection_and_the_deck_s_does_not() {
 fn a_resize_keeps_the_selection_and_a_copy_reads_it_at_the_new_width() {
     let mut views = selecting();
     let narrow = Grid { cols: 40, rows: 24 };
-    on(&mut views, Event::Laid(vec![(V, narrow)]));
+    on(&mut views, laid(vec![(V, narrow)]));
     assert_eq!(
         selection_of(&views).map(|s| s.range()),
         Some((point(3, 0), point(5, 2)))
@@ -770,7 +784,7 @@ fn thumbless() -> Views {
     let mut views = Views::new(SIZE);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
     seat_with(&mut views, &effects, None);
     views
 }
@@ -916,7 +930,7 @@ fn a_drag_past_a_hidden_view_scrolls_nothing() {
     on(&mut views, down(1, NONE, text(3, 5, 0)));
     on(&mut views, drag(text(26, 0, 3)));
     let (_, attempt) = timer(&views, dragging).expect("a tick owed");
-    on(&mut views, Event::Laid(Vec::new()));
+    on(&mut views, laid(Vec::new()));
     let effects = on(&mut views, Event::Dragging { view: V, attempt });
     assert!(effects.is_empty(), "{effects:?}");
     assert_eq!(views.rows[&V].owed, 0.0);
@@ -1077,9 +1091,67 @@ fn a_gliding_view_underlines_no_link_until_it_stops() {
 fn a_hidden_view_forgets_the_pointer_over_it() {
     let mut views = legacy();
     hover(&mut views, NONE, 10.0, true, false);
-    let effects = on(&mut views, Event::Laid(Vec::new()));
+    let effects = on(&mut views, laid(Vec::new()));
     assert_eq!(hovered(&effects), Some(Hover::default()));
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
     assert!(draw_of(&effects).highlights.is_empty(), "no underline");
     assert!(!asks_under(&effects));
+}
+
+// ---- a view without input ----
+
+/// `V` shown with its scrollbar beside the grid, taking no input.
+fn without_input() -> Views {
+    let mut views = legacy();
+    let listed = Listed {
+        view: V,
+        grid: SIZE,
+        input: false,
+    };
+    on(&mut views, Event::Laid(vec![listed]));
+    views
+}
+
+#[test]
+fn a_view_without_input_selects_as_if_the_program_did_not_hear_the_mouse() {
+    let mut views = without_input();
+    let tracked =
+        |action, button, at| over(press(action, button, 1, NONE, 10.0, 10.0), Some(at), true);
+    let effects = on(
+        &mut views,
+        tracked(Action::Down, Button::Left, text(3, 2, 0)),
+    );
+    assert!(!reported(&effects), "{effects:?}");
+    assert_eq!(hovered(&effects), None, "the text's cursor stays");
+    let effects = on(
+        &mut views,
+        tracked(Action::Move, Button::Left, text(4, 7, 0)),
+    );
+    assert!(!reported(&effects), "{effects:?}");
+    assert_eq!(selected(&effects), Some(true), "it selects");
+    let effects = on(&mut views, tracked(Action::Up, Button::Left, text(4, 7, 0)));
+    assert!(!reported(&effects), "{effects:?}");
+    let effects = on(
+        &mut views,
+        tracked(Action::Move, Button::None, text(4, 7, 0)),
+    );
+    assert!(!reported(&effects), "{effects:?}");
+    // The right button takes the word, as it does untracked.
+    let mut views = without_input();
+    on(
+        &mut views,
+        tracked(Action::Down, Button::Right, text(3, 5, 0)),
+    );
+    assert_eq!(
+        selection_of(&views).map(|s| s.range()),
+        Some((point(3, 5), point(3, 8)))
+    );
+}
+
+#[test]
+fn an_option_click_in_a_view_without_input_walks_no_cursor() {
+    let mut views = without_input();
+    on(&mut views, down(1, ALT, text(3, 2, 0)));
+    assert_eq!(timer(&views, lapsed), None, "no time to walk it in");
+    assert!(!cursor_moved(&on(&mut views, up(ALT, text(3, 2, 0)))));
 }

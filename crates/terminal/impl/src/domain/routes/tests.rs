@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::terminal::Grid;
 
 fn shows(view: u64, session: u64, cols: u16, rows: u16) -> ViewTerminal {
     ViewTerminal {
@@ -6,6 +7,16 @@ fn shows(view: u64, session: u64, cols: u16, rows: u16) -> ViewTerminal {
         session: SessionId(session),
         cols,
         rows,
+        input: true,
+    }
+}
+
+/// View `view` as its terminal is told of it: at `grid`, taking input.
+fn at(view: u64, grid: Grid) -> Listed {
+    Listed {
+        view: ViewId(view),
+        grid,
+        input: true,
     }
 }
 
@@ -49,12 +60,12 @@ fn a_view_is_routed_to_the_terminal_it_is_listed_with_first() {
         BTreeMap::from([
             (
                 SessionId(10),
-                vec![(ViewId(1), GRID), (ViewId(3), Grid { cols: 60, rows: 20 })]
+                vec![at(1, GRID), at(3, Grid { cols: 60, rows: 20 })]
             ),
             (
                 SessionId(20),
-                vec![(
-                    ViewId(2),
+                vec![at(
+                    2,
                     Grid {
                         cols: 100,
                         rows: 30
@@ -119,7 +130,7 @@ fn a_terminals_views_are_kept_as_the_last_layout_listed_them() {
         laid[&SessionId(10)],
         "kept as handed on"
     );
-    assert_eq!(routes.listed(SessionId(20)), [(ViewId(2), GRID)]);
+    assert_eq!(routes.listed(SessionId(20)), [at(2, GRID)]);
     assert_eq!(routes.listed(SessionId(30)), [], "listed with no view");
     lay(&mut routes, &[shows(2, 20, 100, 30)]);
     assert_eq!(
@@ -129,8 +140,8 @@ fn a_terminals_views_are_kept_as_the_last_layout_listed_them() {
     );
     assert_eq!(
         routes.listed(SessionId(20)),
-        [(
-            ViewId(2),
+        [at(
+            2,
             Grid {
                 cols: 100,
                 rows: 30
@@ -146,7 +157,28 @@ fn a_forgotten_terminal_and_a_new_page_life_list_no_views() {
     lay(&mut routes, &[shows(1, 10, 80, 24), shows(2, 20, 80, 24)]);
     on(&mut routes, Event::Forgot(SessionId(10)));
     assert_eq!(routes.listed(SessionId(10)), []);
-    assert_eq!(routes.listed(SessionId(20)), [(ViewId(2), GRID)]);
+    assert_eq!(routes.listed(SessionId(20)), [at(2, GRID)]);
     on(&mut routes, Event::NewLife);
     assert_eq!(routes.listed(SessionId(20)), []);
+}
+
+#[test]
+fn each_view_is_handed_on_taking_input_as_the_layout_says() {
+    let mut routes = Routes::default();
+    let without = ViewTerminal {
+        input: false,
+        ..shows(2, 10, 80, 24)
+    };
+    let laid = lay(&mut routes, &[shows(1, 10, 80, 24), without]);
+    assert_eq!(
+        laid[&SessionId(10)],
+        [
+            at(1, GRID),
+            Listed {
+                input: false,
+                ..at(2, GRID)
+            }
+        ]
+    );
+    assert_eq!(routes.listed(SessionId(10)), laid[&SessionId(10)]);
 }

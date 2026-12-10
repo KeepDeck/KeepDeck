@@ -457,7 +457,7 @@ export async function startDeck(host: Host, told: Partial<StubAgentControl> = {}
     laidOut = key;
     epoch += 1;
     const rects = shown.map(([, view], i) => ({ view, rect: { x: 0, y: i * 3200, width: 960, height: 3200 }, clip: null }));
-    void layoutTerminals({ epoch, shown: rects, ghost: null, blur: 0 }, shown.map(([session, view]) => ({ view, session, ...VIEW })));
+    void layoutTerminals({ epoch, shown: rects, ghost: null, blur: 0 }, shown.map(([session, view]) => ({ view, session, ...VIEW, input: true })));
   };
   const stopLayingOut = [sessions.subscribeSessions(layOut), runtime.deckStore.subscribe(layOut)];
   /** The last text each view was shown, read off the tape as it grows. */

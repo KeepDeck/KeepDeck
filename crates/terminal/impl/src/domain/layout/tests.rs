@@ -173,7 +173,7 @@ fn a_layout_s_slots_are_its_holes_and_its_ghost_s() {
 #[test]
 fn a_view_s_terminal_reads_as_the_page_writes_it() {
     let read: ViewTerminal =
-        serde_json::from_str(r#"{"view":4,"session":17,"cols":120,"rows":40}"#)
+        serde_json::from_str(r#"{"view":4,"session":17,"cols":120,"rows":40,"input":false}"#)
             .expect("the page's row");
     assert_eq!(
         read,
@@ -182,6 +182,7 @@ fn a_view_s_terminal_reads_as_the_page_writes_it() {
             session: SessionId(17),
             cols: 120,
             rows: 40,
+            input: false,
         }
     );
     assert_eq!(
@@ -191,4 +192,20 @@ fn a_view_s_terminal_reads_as_the_page_writes_it() {
             rows: 40
         }
     );
+    assert_eq!(
+        read.listed(),
+        Listed {
+            view: ViewId(4),
+            grid: read.grid(),
+            input: false,
+        }
+    );
+}
+
+#[test]
+fn a_view_written_before_its_input_takes_input() {
+    let read: ViewTerminal =
+        serde_json::from_str(r#"{"view":4,"session":17,"cols":120,"rows":40}"#)
+            .expect("an older row");
+    assert!(read.input, "every view took input then");
 }

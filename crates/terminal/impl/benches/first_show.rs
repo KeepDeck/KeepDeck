@@ -196,6 +196,7 @@ mod measure {
                 session,
                 cols: grid.cols,
                 rows: grid.rows,
+                input: true,
             });
         }
         let layout = Layout {

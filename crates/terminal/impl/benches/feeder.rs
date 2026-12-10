@@ -141,6 +141,7 @@ mod measure {
                 session,
                 cols: GRID.cols,
                 rows: GRID.rows,
+                input: true,
             }],
         );
         frames.recv().expect("the view's first Frame");

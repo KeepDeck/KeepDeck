@@ -40,6 +40,20 @@ fn pinned(line: u64, into: f64) -> Position {
     }
 }
 
+/// The layout lists `listed`, each view at its size, taking input.
+fn laid(listed: Vec<(ViewId, Grid)>) -> Event {
+    Event::Laid(
+        listed
+            .into_iter()
+            .map(|(view, grid)| Listed {
+                view,
+                grid,
+                input: true,
+            })
+            .collect(),
+    )
+}
+
 /// `event` handled as the feeder handles it: the state moves on, and the
 /// effects asked for are returned.
 fn on(views: &mut Views, event: Event) -> Vec<Effect> {
@@ -99,7 +113,7 @@ fn showing(views: &[ViewId]) -> Views {
     on(&mut state, Event::Scroller(ScrollerStyle::Legacy));
     on(
         &mut state,
-        Event::Laid(views.iter().map(|&view| (view, SIZE)).collect()),
+        laid(views.iter().map(|&view| (view, SIZE)).collect()),
     );
     state
 }
@@ -143,7 +157,7 @@ fn scrolled_v() -> Views {
 #[test]
 fn a_new_view_follows_the_newest_output() {
     let mut views = Views::new(SIZE);
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
     assert_eq!(
         effects,
         [Effect::Draw(Draw {
@@ -170,7 +184,7 @@ fn a_terminal_no_view_shows_draws_nothing() {
     let mut views = Views::new(SIZE);
     assert!(on(&mut views, changed()).is_empty(), "no view yet");
     let mut views = showing(&[V]);
-    assert!(on(&mut views, Event::Laid(Vec::new())).is_empty());
+    assert!(on(&mut views, laid(Vec::new())).is_empty());
     assert!(on(&mut views, changed()).is_empty(), "V hidden: no Frame");
     assert!(on(
         &mut views,
@@ -181,7 +195,7 @@ fn a_terminal_no_view_shows_draws_nothing() {
     )
     .is_empty());
     assert_eq!(
-        drawn(&on(&mut views, Event::Laid(vec![(V, SIZE)]))),
+        drawn(&on(&mut views, laid(vec![(V, SIZE)]))),
         [V],
         "shown again, drawn from the terminal"
     );
@@ -191,38 +205,38 @@ fn a_terminal_no_view_shows_draws_nothing() {
 fn every_shown_view_is_drawn_when_the_screen_changes_in_the_layout_s_order() {
     let mut views = showing(&[W, V]);
     assert_eq!(drawn(&on(&mut views, changed())), [W, V]);
-    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    on(&mut views, laid(vec![(V, SIZE)]));
     assert_eq!(drawn(&on(&mut views, changed())), [V], "W hidden");
 }
 
 #[test]
 fn the_first_listed_view_sizes_the_terminal_and_the_resize_draws_the_views() {
     let mut views = Views::new(SIZE);
-    let effects = on(&mut views, Event::Laid(vec![(V, TALL), (W, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, TALL), (W, SIZE)]));
     assert_eq!(
         effects,
         [Effect::Size(TALL)],
         "the terminal's change draws them"
     );
     // The second listed sizes nothing.
-    let effects = on(&mut views, Event::Laid(vec![(V, TALL), (W, TALL)]));
+    let effects = on(&mut views, laid(vec![(V, TALL), (W, TALL)]));
     assert_eq!(drawn(&effects), [W], "a new size: drawn, and nothing sized");
-    let effects = on(&mut views, Event::Laid(vec![(W, SIZE), (V, TALL)]));
+    let effects = on(&mut views, laid(vec![(W, SIZE), (V, TALL)]));
     assert_eq!(effects, [Effect::Size(SIZE)]);
     // Hidden views never size it: with V and W hidden, X's size stands.
-    let effects = on(&mut views, Event::Laid(vec![(X, SIZE)]));
+    let effects = on(&mut views, laid(vec![(X, SIZE)]));
     assert_eq!(drawn(&effects), [X]);
 }
 
 #[test]
 fn a_view_newly_shown_or_of_a_new_size_is_drawn_and_no_other() {
     let mut views = showing(&[V]);
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, TALL)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, TALL)]));
     assert_eq!(drawn(&effects), [W]);
     assert_eq!(draw_of(&effects, W).rows, 40, "drawn at its own height");
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
     assert_eq!(drawn(&effects), [W], "a new size");
-    assert!(on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)])).is_empty());
+    assert!(on(&mut views, laid(vec![(V, SIZE), (W, SIZE)])).is_empty());
 }
 
 #[test]
@@ -231,7 +245,7 @@ fn each_view_is_drawn_at_its_own_width() {
     let mut views = Views::new(first);
     let effects = on(
         &mut views,
-        Event::Laid(vec![(V, first), (W, Grid { cols: 8, rows: 3 })]),
+        laid(vec![(V, first), (W, Grid { cols: 8, rows: 3 })]),
     );
     assert_eq!(drawn(&effects), [V, W], "the terminal is V's size already");
     assert_eq!(
@@ -240,7 +254,7 @@ fn each_view_is_drawn_at_its_own_width() {
     );
     let effects = on(
         &mut views,
-        Event::Laid(vec![(V, first), (W, Grid { cols: 12, rows: 3 })]),
+        laid(vec![(V, first), (W, Grid { cols: 12, rows: 3 })]),
     );
     assert_eq!(drawn(&effects), [W], "only the view of a new width");
     assert_eq!(draw_of(&effects, W).cols, 12);
@@ -255,7 +269,7 @@ fn each_view_is_drawn_at_its_own_width() {
 #[test]
 fn new_metrics_draw_the_shown_views_and_the_same_draw_nothing() {
     let mut views = Views::new(SIZE);
-    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    on(&mut views, laid(vec![(V, SIZE)]));
     let effects = on(&mut views, Event::Metrics(METRICS));
     assert_eq!(draw_of(&effects, V).metrics, Some(METRICS));
     assert!(on(&mut views, Event::Metrics(METRICS)).is_empty());
@@ -264,8 +278,8 @@ fn new_metrics_draw_the_shown_views_and_the_same_draw_nothing() {
 #[test]
 fn a_hidden_view_keeps_its_place() {
     let mut views = pinned_v();
-    on(&mut views, Event::Laid(Vec::new()));
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    on(&mut views, laid(Vec::new()));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
     assert_eq!(draw_of(&effects, V).position, pinned(10, 0.0));
 }
 
@@ -291,7 +305,7 @@ fn a_scroll_is_owed_down_and_drawn() {
 #[test]
 fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand() {
     let (mut views, attempt) = gliding_v();
-    on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
+    on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
     assert_eq!(on(&mut views, Event::Held(true)), []);
     let held = [
         Event::Scrolled {
@@ -301,7 +315,7 @@ fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand
         },
         Event::Stopped { view: V, attempt },
         Event::Wrote(Writer::Person),
-        Event::Laid(vec![(V, SIZE), (W, TALL)]),
+        laid(vec![(V, SIZE), (W, TALL)]),
         Event::Metrics(Metrics {
             scale: 1.0,
             ..METRICS
@@ -347,7 +361,7 @@ fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
     let mut views = showing(&[V, W]);
     let effects = on(&mut views, changed());
     seated(&mut views, &effects, pinned(10, 0.0));
-    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    on(&mut views, laid(vec![(V, SIZE)]));
     assert!(on(&mut views, Event::Wrote(Writer::Deck)).is_empty());
     let effects = on(&mut views, changed());
     assert_eq!(
@@ -359,7 +373,7 @@ fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
     let effects = on(&mut views, Event::Wrote(Writer::Person));
     assert_eq!(drawn(&effects), [V], "W moved too, hidden");
     assert_eq!(draw_of(&effects, V).position, Position::Follow);
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE), (W, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
     assert_eq!(draw_of(&effects, W).position, Position::Follow);
     assert!(
         on(&mut views, Event::Wrote(Writer::Person)).is_empty(),
@@ -492,9 +506,9 @@ fn a_glide_s_stop_adds_its_whole_distance_and_a_late_one_nothing() {
 #[test]
 fn a_hidden_view_s_glide_stops_undrawn_and_is_drawn_where_it_stopped() {
     let (mut views, attempt) = gliding_v();
-    on(&mut views, Event::Laid(Vec::new()));
+    on(&mut views, laid(Vec::new()));
     assert!(on(&mut views, Event::Stopped { view: V, attempt }).is_empty());
-    let effects = on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    let effects = on(&mut views, laid(vec![(V, SIZE)]));
     let draw = draw_of(&effects, V);
     assert_eq!(draw.glide, None);
     assert!(draw.by < -240.0, "the whole glide owed: {}", draw.by);
@@ -683,17 +697,17 @@ fn a_wheel_over_a_hidden_view_or_with_no_metrics_turns_nothing() {
         at: ms(1),
     };
     let mut views = Views::new(SIZE);
-    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    on(&mut views, laid(vec![(V, SIZE)]));
     assert!(on(&mut views, wheel.clone()).is_empty(), "no metrics");
     let mut views = showing(&[V]);
-    on(&mut views, Event::Laid(Vec::new()));
+    on(&mut views, laid(Vec::new()));
     assert!(on(&mut views, wheel).is_empty(), "hidden");
 }
 
 #[test]
 fn a_freed_terminal_releases_every_view_shown_or_hidden() {
     let mut views = showing(&[W, V]);
-    on(&mut views, Event::Laid(vec![(W, SIZE)]));
+    on(&mut views, laid(vec![(W, SIZE)]));
     let effects = on(&mut views, Event::Free);
     assert_eq!(effects, [Effect::Release(V), Effect::Release(W)]);
     assert!(on(&mut views, changed()).is_empty());
@@ -890,7 +904,7 @@ fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
     let mut em = twenty(30);
     let mut views = Views::new(SMALL);
     on(&mut views, Event::Metrics(METRICS));
-    let effects = on(&mut views, Event::Laid(vec![(V, SMALL)]));
+    let effects = on(&mut views, laid(vec![(V, SMALL)]));
     seated(&mut views, &effects, pinned(10, 0.0));
     let effects = on(
         &mut views,
@@ -1235,7 +1249,7 @@ fn shift_page_keys_page_a_view_by_its_rows_less_one() {
     assert_eq!(draw_of(&effects, V).by, 23.0 * ROW_PT);
     // No cell known yet: no row to page by.
     let mut views = Views::new(SIZE);
-    on(&mut views, Event::Laid(vec![(V, SIZE)]));
+    on(&mut views, laid(vec![(V, SIZE)]));
     assert!(on(&mut views, page(Page::Up)).is_empty());
 }
 
@@ -1927,4 +1941,114 @@ fn a_hit_moved_to_stops_the_glide_and_a_screen_with_no_history_follows() {
     print(&mut short, 0..1);
     short.close_frame();
     assert_eq!(revealing(&short, Position::Follow, 0), Position::Follow);
+}
+
+/// The layout lists `shown` again at [`SIZE`], `without` taking no input
+/// and every other view taking it.
+fn without_input(views: &mut Views, shown: &[ViewId], without: ViewId) -> Vec<Effect> {
+    let listed = shown
+        .iter()
+        .map(|&view| Listed {
+            view,
+            grid: SIZE,
+            input: view != without,
+        })
+        .collect();
+    on(views, Event::Laid(listed))
+}
+
+fn turns(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Turn { .. }))
+}
+
+#[test]
+fn the_wheel_over_a_view_without_input_scrolls_the_main_screen_and_never_turns() {
+    let mut views = showing(&[V]);
+    without_input(&mut views, &[V], V);
+    let effects = on(&mut views, wheel(12.0, Mods::default(), 5));
+    assert!(!turns(&effects), "never the program's: {effects:?}");
+    assert_eq!(draw_of(&effects, V).by, -12.0, "up the history");
+    seated(&mut views, &effects, pinned(10, 0.0));
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    assert_eq!(
+        drawn(&on(&mut views, glided)),
+        [V],
+        "it glides on, as a turn the screen scrolled"
+    );
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    assert!(
+        on(&mut views, wheel(12.0, shift, 20)).is_empty(),
+        "a turn the screen does not read"
+    );
+    on(&mut views, alternate());
+    assert!(
+        on(&mut views, wheel(12.0, Mods::default(), 30)).is_empty(),
+        "the alternate screen has no history to scroll"
+    );
+    // With input again, the turn is the screen's to place.
+    on(&mut views, laid(vec![(V, SIZE)]));
+    assert!(turns(&on(&mut views, wheel(12.0, Mods::default(), 40))));
+}
+
+#[test]
+fn the_program_hears_only_the_focus_of_a_view_that_takes_input() {
+    let mut views = showing(&[V, W]);
+    without_input(&mut views, &[V, W], V);
+    let effects = on(&mut views, Event::Focus { view: V, on: true });
+    assert_eq!(draw_of(&effects, V).cursor, SHOWN, "drawn focused");
+    assert!(
+        !effects.contains(&Effect::Focused(true)),
+        "the program hears nothing: {effects:?}"
+    );
+    // Its input on: the program hears the focus it has now, and off again,
+    // that it lost it.
+    let effects = on(&mut views, laid(vec![(V, SIZE), (W, SIZE)]));
+    assert_eq!(effects, [Effect::Focused(true)]);
+    let effects = without_input(&mut views, &[V, W], V);
+    assert_eq!(effects, [Effect::Focused(false)]);
+    // The focus moves to W, which takes input: the program hears it.
+    let effects = on(&mut views, Event::Focus { view: W, on: true });
+    assert!(effects.contains(&Effect::Focused(true)), "{effects:?}");
+    let effects = on(&mut views, Event::Focus { view: V, on: true });
+    assert!(effects.contains(&Effect::Focused(false)), "{effects:?}");
+}
+
+#[test]
+fn nothing_is_composed_in_a_view_without_input() {
+    let mut views = showing(&[V]);
+    let compose = |text: &str| Event::Preedit {
+        view: V,
+        text: text.into(),
+    };
+    on(&mut views, compose("に"));
+    // Its input goes: what it composed goes with it.
+    let effects = without_input(&mut views, &[V], V);
+    assert_eq!(draw_of(&effects, V).preedit, None);
+    assert!(on(&mut views, compose("ほ")).is_empty());
+    assert_eq!(draw_of(&on(&mut views, changed()), V).preedit, None);
+}
+
+#[test]
+fn what_the_person_writes_through_a_view_is_written_as_its_input_says() {
+    let mut views = showing(&[V, W]);
+    without_input(&mut views, &[V, W], V);
+    assert!(
+        writes(&views, None),
+        "through no view: the deck's, or a drop"
+    );
+    assert!(writes(&views, Some(X)), "a view not laid yet");
+    assert!(!writes(&views, Some(V)));
+    assert!(writes(&views, Some(W)));
+    // Hidden, it keeps what it was laid with.
+    on(&mut views, laid(vec![(W, SIZE)]));
+    assert!(!writes(&views, Some(V)));
 }

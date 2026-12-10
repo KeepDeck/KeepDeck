@@ -76,8 +76,12 @@ pub struct Layout {
 }
 
 /// One shown view, as the page's layout sends it: the terminal it shows,
-/// and its size in cells, which the page measures from its hole — the
-/// geometry facts a view's terminal is sized by.
+/// its size in cells, which the page measures from its hole — the geometry
+/// facts a view's terminal is sized by — and whether the person's input
+/// through it reaches the program. A view without input still selects,
+/// copies, finds, scrolls and opens links: what reaches the program through
+/// it is the views' to say. A row written without `input` takes input, as
+/// every view did before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
 #[ts(export, export_to = "terminal/")]
 pub struct ViewTerminal {
@@ -85,6 +89,13 @@ pub struct ViewTerminal {
     pub session: SessionId,
     pub cols: u16,
     pub rows: u16,
+    #[serde(default = "takes_input")]
+    pub input: bool,
+}
+
+/// What a view's `input` reads when the page did not write it.
+fn takes_input() -> bool {
+    true
 }
 
 impl ViewTerminal {
@@ -95,6 +106,25 @@ impl ViewTerminal {
             rows: self.rows,
         }
     }
+
+    /// The view as its terminal is told of it.
+    pub fn listed(&self) -> Listed {
+        Listed {
+            view: self.view,
+            grid: self.grid(),
+            input: self.input,
+        }
+    }
+}
+
+/// One view of a terminal, as the layout lists it to that terminal: the
+/// size it shows at, and whether the person's input through it reaches the
+/// program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub view: ViewId,
+    pub grid: Grid,
+    pub input: bool,
 }
 
 /// Where a view shows: in its hole below the page, or as the ghost above it.

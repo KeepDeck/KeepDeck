@@ -16,7 +16,7 @@ import { inputTerminal, searchTerminal } from "../../ipc/terminal";
 import { terminalTheme } from "../../presentation/terminal/terminalTheme";
 import { startDeck, type Deck } from "./deck";
 import { callsOf, useHost } from "./host";
-import { hex, paneShell } from "./terminals";
+import { displayed, hex, paneShell } from "./terminals";
 
 /**
  * The window's terminal core through its doors, on the app itself, with no
@@ -114,7 +114,7 @@ trap 'title "size $(stty size)"' WINCH
 while :; do sleep 0.05; done`);
     await until("it said its first size", () => p.titled("size "));
     const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
-    const terminals: ViewTerminal[] = [{ view: 1, session: p.session, cols: 100, rows: 30 }];
+    const terminals: ViewTerminal[] = [{ view: 1, session: p.session, cols: 100, rows: 30, input: true }];
     await invoke("term_layout", { layout, terminals });
     await until("the new size reached it", () => p.titles().includes("size 30 100"));
     expect(p.titles()).toEqual(["size 24 80", "size 30 100"]);
@@ -126,8 +126,8 @@ trap 'title "size $(stty size)"' WINCH
 while :; do sleep 0.05; done`);
     await until("it said its first size", () => p.titled("size "));
     const hole = (view: number) => ({ view, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null });
-    const wide: ViewTerminal = { view: 1, session: p.session, cols: 100, rows: 30 };
-    const narrow: ViewTerminal = { view: 2, session: p.session, cols: 60, rows: 20 };
+    const wide: ViewTerminal = { view: 1, session: p.session, cols: 100, rows: 30, input: true };
+    const narrow: ViewTerminal = { view: 2, session: p.session, cols: 60, rows: 20, input: true };
     const first: Layout = { epoch: 1, shown: [hole(1), hole(2)], ghost: null, blur: 0 };
     await invoke("term_layout", { layout: first, terminals: [wide, narrow] });
     await until("the wide view's size reached it", () => p.titles().includes("size 30 100"));
@@ -157,6 +157,25 @@ while :; do sleep 0.05; done`);
     expect(p.titles()).toEqual(["ready", `key ${hex("\x1b[13;2u")}`]);
   });
 
+  it("writes nothing the person types through a view without input, pages it, and reads the key once the view takes input", async () => {
+    // Sixty lines, then the first byte it reads, whoever sent it.
+    const p = await program(String.raw`i=1; while [ $i -le 60 ]; do printf 'line %d\r\n' $i; i=$((i+1)); done; title ready; title "read $(bytes 1)"; while :; do sleep 0.05; done`);
+    await until("it reads", () => p.titled("ready"));
+    const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 1280, height: 768 }, clip: null }], ghost: null, blur: 0 };
+    const view = (input: boolean): ViewTerminal[] => [{ view: 1, session: p.session, cols: 80, rows: 24, input }];
+    await invoke("term_layout", { layout, terminals: view(false) });
+    const mark = host().tape.length;
+    expect(await inputTerminal(p.session, press("Char", { code: "Letter", value: 88, char: "x", text: "x" }))).toBe("taken");
+    expect(await inputTerminal(p.session, { kind: "text", text: "y", submit: true, by: "person", view: 1 })).toBe("taken");
+    // Its page keys page it: line 20 shows only a page up from the bottom.
+    await inputTerminal(p.session, press("PageUp", { shift: true }));
+    await until("it paged", () => displayed(host(), mark).some((call) => call.display === "show" && call.view === 1 && call.text.includes("line 20\n")));
+    await invoke("term_layout", { layout: { ...layout, epoch: 2 }, terminals: view(true) });
+    await inputTerminal(p.session, press("Char", { code: "Letter", value: 90, char: "z", text: "z" }));
+    await until("it read a key", () => p.titled("read "));
+    expect(p.titles()).toEqual(["ready", `read ${hex("z")}`]);
+  });
+
   it("holds the deck's paste until 1.5 s after the open, and writes the person's key at once", async () => {
     const opened = Date.now();
     const p = await program(String.raw`title ready; title "first $(bytes 1)"; title "then $(bytes 4)"`);
@@ -174,7 +193,7 @@ while :; do sleep 0.05; done`);
     const p = await program(String.raw`printf '%s\r\n' 'файлы мой файл.' '(файл) файл_1' '这是中文测试' 'コンピュータプログラム'; title printed; while :; do sleep 0.05; done`);
     await until("it printed its lines", () => p.titled("printed"));
     const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
-    await invoke("term_layout", { layout, terminals: [{ view: 1, session: p.session, cols: 80, rows: 24 }] satisfies ViewTerminal[] });
+    await invoke("term_layout", { layout, terminals: [{ view: 1, session: p.session, cols: 80, rows: 24, input: true }] satisfies ViewTerminal[] });
     const findings = () => p.heard.flatMap((fact) => (fact.kind === "found" && fact.view === 1 ? [fact.findings] : []));
     const search = async (search: Search, told: number) => {
       expect(await searchTerminal(p.session, 1, search)).toBe("taken");

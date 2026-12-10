@@ -20,8 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use keepdeck_fsm::{to, Next};
 use keepdeck_lifecycle_api::SessionId;
 
-use super::layout::{ViewId, ViewTerminal};
-use super::terminal::Grid;
+use super::layout::{Listed, ViewId, ViewTerminal};
 
 /// The terminal each routed view shows, and each terminal's views as the
 /// last layout listed them.
@@ -35,7 +34,7 @@ pub struct Routes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// The page's layout of its terminals: these views, in its order, each
-    /// with the terminal it shows and its size.
+    /// with the terminal it shows, its size and whether it takes input.
     Laid(Vec<ViewTerminal>),
     /// `session`'s terminal is gone.
     Forgot(SessionId),
@@ -44,8 +43,8 @@ pub enum Event {
 }
 
 /// Each terminal's listed views, in the layout's order, at the size each is
-/// to show.
-pub type Laid = BTreeMap<SessionId, Vec<(ViewId, Grid)>>;
+/// to show, each taking input or not.
+pub type Laid = BTreeMap<SessionId, Vec<Listed>>;
 
 /// What the routes ask.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +68,7 @@ impl Routes {
     /// `session`'s views as the last layout listed them, in its order, at
     /// the size each is to show: none if it listed none, or `session`'s
     /// terminal was forgotten or a new page life started since.
-    pub fn listed(&self, session: SessionId) -> &[(ViewId, Grid)] {
+    pub fn listed(&self, session: SessionId) -> &[Listed] {
         self.laid.get(&session).map_or(&[], Vec::as_slice)
     }
 }
@@ -83,9 +82,7 @@ pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
             let mut seen = BTreeSet::new();
             for view in listed.iter().filter(|view| seen.insert(view.view)) {
                 next.by_view.insert(view.view, view.session);
-                laid.entry(view.session)
-                    .or_default()
-                    .push((view.view, view.grid()));
+                laid.entry(view.session).or_default().push(view.listed());
             }
             next.laid = laid.clone();
             to(next).run(Effect::Lay(laid))

@@ -338,6 +338,7 @@ fn view(session: SessionId, grid: Grid) -> ViewTerminal {
         session,
         cols: grid.cols,
         rows: grid.rows,
+        input: true,
     }
 }
 
@@ -1565,6 +1566,7 @@ fn decks(text: &str) -> Input {
         text: text.into(),
         submit: false,
         by: Writer::Deck,
+        view: None,
     }
 }
 
@@ -1635,6 +1637,54 @@ fn shift_page_up_pages_the_view_it_was_pressed_in_and_sends_nothing() {
         "four rows up: the view's rows less one"
     );
     ears.silent(A);
+}
+
+#[test]
+fn what_the_person_writes_through_a_view_without_input_reaches_nothing_but_its_page_keys_page() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.metrics(CELL, SCALE);
+    terminals.output(A, lines(0..30));
+    let without = ViewTerminal {
+        input: false,
+        ..view(A, GRID)
+    };
+    lay(&terminals, &[without]);
+    let _ = ears.frame(A);
+    ears.pasteboard.holds(Some("ls"), None);
+    let through = Some(without.view);
+    terminals.input(A, key(A, PressKey::Down));
+    terminals.input(
+        A,
+        Input::Text {
+            text: "x".into(),
+            submit: true,
+            by: Writer::Person,
+            view: through,
+        },
+    );
+    terminals.input(A, Input::Pasteboard { view: through });
+    ears.silent(A);
+    let Input::Key { view, mut press } = key(A, PressKey::PageUp) else {
+        unreachable!()
+    };
+    press.shift = true;
+    terminals.input(A, Input::Key { view, press });
+    assert_eq!(
+        text(&ears.frame(A).0),
+        "line 22\nline 23\nline 24\nline 25\nline 26",
+        "its page keys page it"
+    );
+    // A view no layout listed yet: written, as before the layout said.
+    let Input::Key { press, .. } = key(A, PressKey::Down) else {
+        unreachable!()
+    };
+    let unknown = Input::Key {
+        view: ViewId(9),
+        press,
+    };
+    terminals.input(A, unknown);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[B"));
 }
 
 #[test]
@@ -1761,15 +1811,15 @@ fn a_paste_of_the_pasteboard_pastes_its_text_else_its_images_path_else_nothing()
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     ears.pasteboard.holds(Some("ls"), Some("/tmp/shot.png"));
-    terminals.input(A, Input::Pasteboard);
+    terminals.input(A, Input::Pasteboard { view: None });
     assert_eq!(ears.expect(A).said, wrote(b"ls"), "its text first");
     assert_eq!(ears.expect(A).said, entered_text());
     ears.pasteboard.holds(Some(""), Some("/tmp/shot.png"));
-    terminals.input(A, Input::Pasteboard);
+    terminals.input(A, Input::Pasteboard { view: None });
     assert_eq!(ears.expect(A).said, wrote(b"/tmp/shot.png"));
     assert_eq!(ears.expect(A).said, entered_text());
     ears.pasteboard.holds(None, None);
-    terminals.input(A, Input::Pasteboard);
+    terminals.input(A, Input::Pasteboard { view: None });
     ears.silent(A);
 }
 

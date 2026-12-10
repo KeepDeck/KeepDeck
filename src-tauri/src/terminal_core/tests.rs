@@ -453,6 +453,7 @@ async fn the_layout_is_placed_on_the_display_and_a_page_gone_is_a_new_page_life(
         session: SessionId(7),
         cols: 80,
         rows: 24,
+        input: true,
     };
     lay(&core, &[view]);
     assert_eq!(calls(&told), [Call::Place(holes(&[view]))]);
@@ -565,6 +566,7 @@ fn one_view(core: &TerminalCore, session: SessionId) -> ViewTerminal {
         session,
         cols: 80,
         rows: 24,
+        input: true,
     };
     lay(core, &[view]);
     view
@@ -753,6 +755,7 @@ async fn the_layouts_size_reaches_the_terminals_program() {
             session: id,
             cols: 100,
             rows: 30,
+            input: true,
         }],
     );
     // The program hears a size once the resize has settled: asked until it
@@ -1035,6 +1038,7 @@ async fn an_input_is_taken_by_a_sessions_terminal_and_answered_no_terminal_witho
         text: "typed".into(),
         submit: true,
         by: Writer::Deck,
+        view: None,
     };
     assert_eq!(core.input(id, deck), Took::Taken);
     hear(&heard, &title(id, "typed"));
@@ -1059,6 +1063,7 @@ async fn launched_entered_and_the_caret_reach_the_page() {
             session: id,
             cols: 80,
             rows: 24,
+            input: true,
         }],
     );
     core.input(id, Input::Focus { view, on: true });
@@ -1095,7 +1100,7 @@ async fn a_paste_of_the_pasteboard_reads_the_cores_clipboard() {
         r#"printf '\033]2;ready\007'; read line; printf '\033]2;%s\007' "$line"; sleep 30"#;
     let (id, _page) = shell(&sessions, &core, 1, script).await;
     hear(&heard, &title(id, "ready"));
-    core.input(id, Input::Pasteboard);
+    core.input(id, Input::Pasteboard { view: None });
     // What it pasted comes back through the terminal's inbox: the Enter
     // after it must wait for it to be written.
     hear(

@@ -456,10 +456,14 @@ impl Feeder {
     /// `input` where the keys' route says: what goes to the program handed
     /// to the terminal's machine, which says whether it is written now or
     /// kept; what a view hears to the views — the pointer with what lies
-    /// under it; a paste of the pasteboard read from it.
+    /// under it; a paste of the pasteboard read from it. What the person
+    /// wrote through a view the views say writes nothing is dropped
+    /// ([`views::writes`]).
     fn input(&mut self, input: Input) -> Flow {
         let at = crate::infrastructure::now();
         match keys::route(input) {
+            Route::Program(input) if !views::writes(&self.views, input.view()) => Flow::On,
+            Route::Pasteboard { view } if !views::writes(&self.views, view) => Flow::On,
             Route::Program(input) => {
                 let writer = input.writer();
                 self.handed = Some(input);
@@ -474,7 +478,7 @@ impl Feeder {
                 self.steps(Step::Views(views::Event::Preedit { view, text }))
             }
             Route::Focus { view, on } => self.steps(Step::Views(views::Event::Focus { view, on })),
-            Route::Pasteboard => {
+            Route::Pasteboard { .. } => {
                 let (port, inbox) = (Arc::clone(&self.clipboard), self.inbox.clone());
                 self.clipboard.text(Box::new(move |text| {
                     paste(port, inbox, PasteboardRead::Text(text));

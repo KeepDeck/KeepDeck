@@ -8,4 +8,4 @@ import type { Writer } from "./Writer";
 /**
  * Input for a terminal, in the order the page sends it.
  */
-export type Input = { "kind": "key", view: ViewId, press: Press, } | { "kind": "text", text: string, submit: boolean, by: Writer, } | { "kind": "paste", text: string, submit: boolean, by: Writer, } | { "kind": "compose", view: ViewId, text: string, } | { "kind": "focus", view: ViewId, on: boolean, } | { "kind": "drop", paths: Array<Dropped>, } | { "kind": "pasteboard" } | { "kind": "pointer", view: ViewId, pointer: Pointer, };
+export type Input = { "kind": "key", view: ViewId, press: Press, } | { "kind": "text", text: string, submit: boolean, by: Writer, view?: ViewId, } | { "kind": "paste", text: string, submit: boolean, by: Writer, } | { "kind": "compose", view: ViewId, text: string, } | { "kind": "focus", view: ViewId, on: boolean, } | { "kind": "drop", paths: Array<Dropped>, } | { "kind": "pasteboard", view?: ViewId, } | { "kind": "pointer", view: ViewId, pointer: Pointer, };

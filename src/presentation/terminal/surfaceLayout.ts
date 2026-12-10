@@ -64,7 +64,7 @@ export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, co
     const clip = hole.staged && cut !== null ? holeCut(hole.rect, cut) : null;
     if (clip === "hidden") continue;
     shown.push({ view: hole.view, rect: hole.rect, clip });
-    terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows });
+    terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows, input: true });
   }
   return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]) };
 }

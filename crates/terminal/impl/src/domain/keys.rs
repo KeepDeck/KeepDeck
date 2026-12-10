@@ -209,12 +209,16 @@ pub enum Input {
     Key { view: ViewId, press: Press },
     /// `text` typed — dictation, an input method's commit, the deck's
     /// typing — its line breaks as LF, then — when `submit` — Enter,
-    /// written `by` the person or the deck.
+    /// written `by` the person or the deck, in `view` when the person typed
+    /// it there.
     Text {
         text: String,
         submit: bool,
         #[serde(default)]
         by: Writer,
+        #[serde(default)]
+        #[ts(optional)]
+        view: Option<ViewId>,
     },
     /// `text` pasted, then — when `submit` — Enter: «paste and send»,
     /// written `by` the person or the deck.
@@ -231,9 +235,13 @@ pub enum Input {
     Focus { view: ViewId, on: bool },
     /// Paths the person dropped on the pane.
     Drop { paths: Vec<Dropped> },
-    /// The person pastes what the pasteboard holds: its text, or else the
-    /// path of its image.
-    Pasteboard,
+    /// The person pastes what the pasteboard holds — its text, or else the
+    /// path of its image — in `view` when they paste there.
+    Pasteboard {
+        #[serde(default)]
+        #[ts(optional)]
+        view: Option<ViewId>,
+    },
     /// The person's pointer over `view`.
     Pointer { view: ViewId, pointer: Pointer },
 }
@@ -247,8 +255,23 @@ impl Input {
             | Input::Compose { .. }
             | Input::Focus { .. }
             | Input::Drop { .. }
-            | Input::Pasteboard
+            | Input::Pasteboard { .. }
             | Input::Pointer { .. } => Writer::Person,
+        }
+    }
+
+    /// The view the person wrote it through: a key's, typed text's or a
+    /// paste of the pasteboard's, when it names one; none for the rest,
+    /// which writes through no view.
+    pub fn view(&self) -> Option<ViewId> {
+        match self {
+            Input::Key { view, .. } => Some(*view),
+            Input::Text { view, .. } | Input::Pasteboard { view } => *view,
+            Input::Paste { .. }
+            | Input::Compose { .. }
+            | Input::Focus { .. }
+            | Input::Drop { .. }
+            | Input::Pointer { .. } => None,
         }
     }
 }
@@ -291,8 +314,9 @@ pub enum Route {
     Compose { view: ViewId, text: String },
     /// `view` gained or lost the focus.
     Focus { view: ViewId, on: bool },
-    /// The pasteboard is read for a paste.
-    Pasteboard,
+    /// The pasteboard is read for a paste the person made in `view`, if
+    /// they made it in one.
+    Pasteboard { view: Option<ViewId> },
     /// The pointer over `view`: what it does there is the view's.
     Pointer { view: ViewId, pointer: Pointer },
 }
@@ -316,7 +340,7 @@ pub fn route(input: Input) -> Route {
         },
         Input::Compose { view, text } => Route::Compose { view, text },
         Input::Focus { view, on } => Route::Focus { view, on },
-        Input::Pasteboard => Route::Pasteboard,
+        Input::Pasteboard { view } => Route::Pasteboard { view },
         Input::Pointer { view, pointer } => Route::Pointer { view, pointer },
         input @ (Input::Text { .. } | Input::Paste { .. } | Input::Drop { .. }) => {
             Route::Program(input)
@@ -375,8 +399,10 @@ pub fn writes(input: &Input, modes: Modes) -> Vec<Vec<u8>> {
                 writes.push(dropped.into_bytes());
             }
         }
-        Input::Compose { .. } | Input::Focus { .. } | Input::Pasteboard | Input::Pointer { .. } => {
-        }
+        Input::Compose { .. }
+        | Input::Focus { .. }
+        | Input::Pasteboard { .. }
+        | Input::Pointer { .. } => {}
     }
     writes
 }
@@ -393,9 +419,10 @@ pub fn entry(input: &Input, written: &[Vec<u8>]) -> Option<Entry> {
             navigation: navigation(&written.concat()),
         }),
         Input::Text { .. } | Input::Paste { .. } | Input::Drop { .. } => Some(Entry::Text),
-        Input::Compose { .. } | Input::Focus { .. } | Input::Pasteboard | Input::Pointer { .. } => {
-            None
-        }
+        Input::Compose { .. }
+        | Input::Focus { .. }
+        | Input::Pasteboard { .. }
+        | Input::Pointer { .. } => None,
     }
 }
 

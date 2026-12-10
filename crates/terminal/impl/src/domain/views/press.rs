@@ -5,10 +5,12 @@
 //!   the program does not hear the mouse — a press on the thumb drags it,
 //!   and the view stands as far down the rows above the bottom's as the
 //!   thumb down its track; a press on the track pages toward the pointer.
-//! - **The program hears it** while it tracks the mouse in SGR and Shift is
-//!   not held as a press goes down, or a move goes with no button: each press
-//!   it hears, its moves and its release are reported, Shift or not, and
-//!   nothing else is done with them — the view does not move.
+//! - **The program hears it** while it tracks the mouse in SGR, Shift is
+//!   not held as a press goes down, or a move goes with no button, and the
+//!   view takes input: each press it hears, its moves and its release are
+//!   reported, Shift or not, and nothing else is done with them — the view
+//!   does not move. A view without input reads the pointer as if the
+//!   program did not track it.
 //! - **The left button selects**: a click starts at the nearest boundary —
 //!   a rectangle with Option held — a double click takes the word, a
 //!   triple one the line; a drag takes what the pointer is on as it goes,
@@ -16,8 +18,8 @@
 //!   [`DRAG_TICK`] and takes the edge row to its end or start (a
 //!   rectangle keeps the column). With Shift, a click moves the selection's
 //!   end to the pointer. A release of an Option+click within
-//!   [`ALT_CLICK`] — no more than a cell selected, the view at the bottom —
-//!   walks the shell's cursor to the cell.
+//!   [`ALT_CLICK`] — no more than a cell selected, the view at the bottom,
+//!   the view taking input — walks the shell's cursor to the cell.
 //! - **The right button** takes the word under it, unless the selection
 //!   holds the pointer or the word is spaces — not while the program hears
 //!   the mouse.
@@ -48,7 +50,11 @@ struct Context {
     size: Grid,
     style: ScrollerStyle,
     focused: bool,
+    /// The program hears the mouse through the view: it tracks it, and the
+    /// view takes input.
     tracking: bool,
+    /// The person's input through the view reaches the program.
+    input: bool,
 }
 
 /// What a pointer event did to a view's row: the effects it asks for, and
@@ -59,18 +65,20 @@ struct Done {
     redraw: bool,
 }
 
-/// What a pointer event over `view`, shown, is read against; none before
-/// the display's cell is known.
+/// What a pointer event over `view`, shown, is read against, the program
+/// tracking the mouse or not; none before the display's cell is known.
 fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
     let metrics = state.metrics?;
     let row_pt = metrics.row_pt().filter(|_| state.shown(view))?;
+    let input = state.takes_input(view);
     Some(Context {
         metrics,
         row_pt,
         size: state.size,
         style: state.style,
         focused: state.focused == Some(view),
-        tracking,
+        tracking: tracking && input,
+        input,
     })
 }
 
@@ -344,7 +352,9 @@ fn down(
                     _ => Some(Selection::new(text.line, Kind::Lines, false)),
                 },
             };
-            let alt = (pointer.mods.alt && !cx.tracking).then(&mut *attempt);
+            // The time an Option+click walks the cursor in: never through a
+            // view without input.
+            let alt = (pointer.mods.alt && !cx.tracking && cx.input).then(&mut *attempt);
             row.press = Some(Press::Select {
                 pointer,
                 beyond: 0,
@@ -457,7 +467,8 @@ fn bar(
 }
 
 /// Whether the program hears a press or a move that holds nothing: it
-/// tracks the mouse in SGR, and Shift is not held.
+/// tracks the mouse in SGR through a view that takes input, and Shift is
+/// not held.
 fn reports(cx: &Context, pointer: Pointer) -> bool {
     cx.tracking && !pointer.mods.shift
 }

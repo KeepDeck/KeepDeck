@@ -4,7 +4,11 @@ import type { ViewId } from "./ViewId";
 
 /**
  * One shown view, as the page's layout sends it: the terminal it shows,
- * and its size in cells, which the page measures from its hole — the
- * geometry facts a view's terminal is sized by.
+ * its size in cells, which the page measures from its hole — the geometry
+ * facts a view's terminal is sized by — and whether the person's input
+ * through it reaches the program. A view without input still selects,
+ * copies, finds, scrolls and opens links: what reaches the program through
+ * it is the views' to say. A row written without `input` takes input, as
+ * every view did before.
  */
-export type ViewTerminal = { view: ViewId, session: SessionId, cols: number, rows: number, };
+export type ViewTerminal = { view: ViewId, session: SessionId, cols: number, rows: number, input: boolean, };

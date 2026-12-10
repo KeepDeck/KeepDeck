@@ -16,9 +16,8 @@ use keepdeck_lifecycle_api::SessionId;
 
 use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::Frame;
-use crate::domain::layout::{Layout, ViewId, ViewTerminal};
+use crate::domain::layout::{Layout, Listed, ViewId, ViewTerminal};
 use crate::domain::routes::{self, Effect, Event, Laid, Routes};
-use crate::domain::terminal::Grid;
 use crate::infrastructure::render_loop::lock;
 
 /// The routes and the display, under one lock.
@@ -73,7 +72,7 @@ impl Shown {
     /// layout listed them — none if it listed none — before any layout can
     /// come between, so the terminal misses none. As in [`Shown::lay`],
     /// whatever `then` locks is locked inside this lock, never around it.
-    pub fn opened<R>(&self, session: SessionId, then: impl FnOnce(Vec<(ViewId, Grid)>) -> R) -> R {
+    pub fn opened<R>(&self, session: SessionId, then: impl FnOnce(Vec<Listed>) -> R) -> R {
         let gate = lock(&self.0);
         then(gate.routes.listed(session).to_vec())
     }

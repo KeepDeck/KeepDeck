@@ -30,14 +30,14 @@ describe("layoutOf — the layout the page's holes make", () => {
       { view: 2, rect: { x: 820, y: 40, width: 400.5, height: 240 }, clip: null },
     ]);
     expect(layout.terminals).toEqual([
-      { view: 1, session: 10, cols: 100, rows: 30 },
-      { view: 2, session: 20, cols: 50, rows: 15 },
+      { view: 1, session: 10, cols: 100, rows: 30, input: true },
+      { view: 2, session: 20, cols: 50, rows: 15, input: true },
     ]);
   });
 
   it("sizes each terminal to the cells left beside its scrollbar's track", () => {
     const legacy = heard(SIZED, { kind: "scrollerStyle", style: "legacy", track: 15 });
-    expect(bare([hole(1)], legacy).terminals).toEqual([{ view: 1, session: 10, cols: 98, rows: 30 }]);
+    expect(bare([hole(1)], legacy).terminals).toEqual([{ view: 1, session: 10, cols: 98, rows: 30, input: true }]);
     expect(bare([hole(1)], legacy).shown).toEqual(bare([hole(1)], SIZED).shown);
   });
 
@@ -64,11 +64,11 @@ describe("layoutOf — the layout the page's holes make", () => {
     // cell it measures at it. A frame between the two sizes every hole as it
     // was — not in a 2x cell at 1x, half of it.
     const rescaled = heard(SIZED, { kind: "scale", scale: 1 });
-    expect(bare([hole(1)], rescaled).terminals).toEqual([{ view: 1, session: 10, cols: 100, rows: 30 }]);
+    expect(bare([hole(1)], rescaled).terminals).toEqual([{ view: 1, session: 10, cols: 100, rows: 30, input: true }]);
     expect(bare([hole(1)], rescaled).key).toBe(bare([hole(1)], SIZED).key);
     // Its own cell come, the hole is counted in it.
     const measured = heard(rescaled, { kind: "cellMetrics", cell: { width: 9, height: 17 } });
-    expect(bare([hole(1)], measured).terminals).toEqual([{ view: 1, session: 10, cols: 88, rows: 28 }]);
+    expect(bare([hole(1)], measured).terminals).toEqual([{ view: 1, session: 10, cols: 88, rows: 28, input: true }]);
   });
 
   it("has one key for one layout, and another for any change of a box, a size or a terminal", () => {

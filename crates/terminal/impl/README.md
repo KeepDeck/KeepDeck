@@ -96,6 +96,20 @@ is hidden. Which Frame each view is shown, and when, is the views machine's
   the program printed it again.
 - A wheel turn goes to the program or scrolls the view, as the screen
   says; after a gesture a pinned view glides on, its glide in its Frame.
+- A view takes the person's input to the program, or not, as the layout
+  lists it (`ViewTerminal.input`; a row written without it takes input).
+  A view without input — a built-in plugin's log, read-only until its
+  owner arms it — still selects, copies, finds, scrolls and opens links;
+  what the person does in it reaches the program as follows:
+
+  | The person does, in a view without input | The core does |
+  |---|---|
+  | a press or a drag, the program tracking the mouse too | selects, as with tracking off: no report, the pointer shaped as untracked |
+  | Option+click | walks no cursor |
+  | the wheel | never goes to the program: on the main screen it scrolls the view, on the alternate one nothing |
+  | the focus | the view draws focused; the program hears only the focus of a view with input, told anew when the focused view's input changes |
+  | an input method's composition | ignored |
+  | a key, typed text, a paste of the pasteboard | not written (`views::writes`, asked by the feeder); Shift+PageUp and Shift+PageDown still page the view |
 
 Each terminal's feeder runs its views next to its own machine, and draws a
 view only when the views ask: its place seated against the history, its

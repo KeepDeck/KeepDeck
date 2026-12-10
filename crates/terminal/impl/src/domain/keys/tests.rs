@@ -246,9 +246,13 @@ fn shift_page_up_and_down_page_the_view_and_every_other_key_goes_to_the_program(
         text: "x".into(),
         submit: false,
         by: Writer::Person,
+        view: Some(V),
     };
     assert_eq!(route(typed.clone()), Route::Program(typed));
-    assert_eq!(route(Input::Pasteboard), Route::Pasteboard);
+    assert_eq!(
+        route(Input::Pasteboard { view: Some(V) }),
+        Route::Pasteboard { view: Some(V) }
+    );
     let compose = Input::Compose {
         view: V,
         text: "に".into(),
@@ -269,6 +273,7 @@ fn typed(text: &str, submit: bool) -> Input {
         text: text.to_string(),
         submit,
         by: Writer::Deck,
+        view: None,
     }
 }
 
@@ -320,7 +325,7 @@ fn what_only_a_view_or_the_pasteboard_hears_writes_nothing() {
             text: "x".into(),
         },
         Input::Focus { view: V, on: true },
-        Input::Pasteboard,
+        Input::Pasteboard { view: Some(V) },
     ] {
         assert!(writes(&input, bracketed(false)).is_empty(), "{input:?}");
     }
@@ -347,6 +352,7 @@ fn written_input_tells_a_key_that_only_moved_from_text_whoever_wrote_it() {
         text: "ls".into(),
         submit: false,
         by: Writer::Person,
+        view: Some(V),
     };
     assert_eq!(entered(person), Some(Entry::Text));
     assert_eq!(entered(dropped(&[("/a", false)])), Some(Entry::Text));
@@ -458,4 +464,52 @@ fn the_pointer_reads_as_the_page_writes_it_and_goes_to_its_view_writing_nothing(
     assert_eq!(route(input.clone()), Route::Pointer { view: V, pointer });
     assert!(writes(&input, bracketed(false)).is_empty());
     assert_eq!(entry(&input, &[b"x".to_vec()]), None, "no entry of its own");
+}
+
+#[test]
+fn input_names_the_view_the_person_wrote_it_through() {
+    let pressed = Input::Key {
+        view: V,
+        press: press(PressKey::Enter, false),
+    };
+    assert_eq!(pressed.view(), Some(V));
+    let typed = |view| Input::Text {
+        text: "x".into(),
+        submit: false,
+        by: Writer::Person,
+        view,
+    };
+    assert_eq!(typed(Some(V)).view(), Some(V));
+    assert_eq!(typed(None).view(), None, "the deck types through no view");
+    assert_eq!(Input::Pasteboard { view: Some(V) }.view(), Some(V));
+    assert_eq!(Input::Pasteboard { view: None }.view(), None);
+    for through_none in [
+        paste("x", false),
+        dropped(&[("/a", false)]),
+        Input::Compose {
+            view: V,
+            text: "x".into(),
+        },
+        Input::Focus { view: V, on: true },
+    ] {
+        assert_eq!(through_none.view(), None, "{through_none:?}");
+    }
+}
+
+#[test]
+fn text_and_a_paste_of_the_pasteboard_written_before_their_view_read() {
+    let typed: Input =
+        serde_json::from_str(r#"{"kind":"text","text":"ls","submit":false,"by":"deck"}"#)
+            .expect("typed text");
+    assert_eq!(typed.view(), None);
+    let pasted: Input = serde_json::from_str(r#"{"kind":"pasteboard"}"#).expect("a paste");
+    assert_eq!(pasted, Input::Pasteboard { view: None });
+    let typed: Input = serde_json::from_str(
+        r#"{"kind":"text","text":"ls","submit":false,"by":"person","view":3}"#,
+    )
+    .expect("typed in a view");
+    assert_eq!(typed.view(), Some(ViewId(3)));
+    let pasted: Input =
+        serde_json::from_str(r#"{"kind":"pasteboard","view":3}"#).expect("pasted in a view");
+    assert_eq!(pasted.view(), Some(ViewId(3)));
 }

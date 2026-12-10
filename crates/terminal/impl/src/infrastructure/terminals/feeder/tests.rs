@@ -44,6 +44,7 @@ fn listed(session: SessionId) -> [ViewTerminal; 1] {
         session,
         cols: GRID.cols,
         rows: GRID.rows,
+        input: true,
     }]
 }
 
@@ -71,7 +72,9 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
         },
     );
     feeder.build(terminal::setup(GRID, 10_000, &theme()));
-    feeder.handle(Inbound::View(views::Event::Laid(vec![(VIEW, GRID)])));
+    feeder.handle(Inbound::View(views::Event::Laid(vec![
+        listed(A)[0].listed()
+    ])));
     assert!(
         matches!(said(&heard)[..], [Said::Shown(_)]),
         "the view's first Frame"
@@ -211,13 +214,13 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
             session: A,
             cols: second.cols,
             rows: second.rows,
+            input: true,
         },
     ];
     feeder.shown.lay(holes(&both), &both, |_| ());
-    feeder.handle(Inbound::View(views::Event::Laid(vec![
-        (VIEW, GRID),
-        (SECOND, second),
-    ])));
+    feeder.handle(Inbound::View(views::Event::Laid(
+        both.iter().map(ViewTerminal::listed).collect(),
+    )));
     // Blocks 0 and 1 close: the first view shows block 0, so the packer
     // gets block 1 alone.
     feeder.handle(Inbound::Output(lines(100..600)));

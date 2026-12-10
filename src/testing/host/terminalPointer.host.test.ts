@@ -41,7 +41,7 @@ describe("the pointer over a terminal's view, through the core's doors", () => {
     await until("it is ready", () => facts.titles(session.id).includes("ready"));
     const mark = host().tape.length;
     const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 640, height: 384 }, clip: null }], ghost: null, blur: 0 };
-    await layoutTerminals(layout, [{ view: 1, session: session.id, cols: 80, rows: 24 }]);
+    await layoutTerminals(layout, [{ view: 1, session: session.id, cols: 80, rows: 24, input: true }]);
     await until("its view shown", () => displayed(host(), mark).some((call) => call.display === "show" && call.view === 1));
     return { session: session.id, facts };
   }

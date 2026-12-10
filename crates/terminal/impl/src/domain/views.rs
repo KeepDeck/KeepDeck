@@ -56,6 +56,16 @@
 //!   stands.
 //! - **Composition.** An input method's text not committed yet is kept in
 //!   its view's row and drawn at the cursor; the grid is untouched.
+//! - **Input.** The layout says whether the person's input through a view
+//!   reaches the program. Through a view without it, nothing does: a press
+//!   or a drag selects as if the program did not hear the mouse, and shows
+//!   the pointer so; an Option+click walks no cursor; the wheel never goes
+//!   to the program — on the main screen it scrolls the view, on the
+//!   alternate one it does nothing; the view draws the focus, but the
+//!   program hears only the focus of a view with input — told anew when
+//!   the focused view's input changes; nothing is composed in it; and a
+//!   key, typed text or a paste of the pasteboard it names is not written
+//!   ([`writes`]). The page keys still page it.
 //!
 //! Distances are points (the page's CSS px), and a view's place counts
 //! down: positive toward newer output. A scroll or a glide speed arrives
@@ -107,7 +117,7 @@ use super::frame::{
 };
 use super::gesture::CssPoint;
 use super::keys::{Page, Writer};
-use super::layout::ViewId;
+use super::layout::{Listed, ViewId};
 use super::metrics::CellMetrics;
 use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
@@ -235,6 +245,8 @@ impl Blink {
 struct Row {
     /// Its size in cells.
     grid: Grid,
+    /// The person's input through it reaches the program, as last laid.
+    input: bool,
     /// Where it stood when it was last drawn.
     position: Position,
     /// The points it has moved since, down: not seated yet.
@@ -311,8 +323,8 @@ struct Glide {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// The page's layout lists these views of the terminal, in its order,
-    /// each at its size; every other view is hidden.
-    Laid(Vec<(ViewId, Grid)>),
+    /// each at its size, taking input or not; every other view is hidden.
+    Laid(Vec<Listed>),
     /// The display's cell and scale.
     Metrics(Metrics),
     /// The terminal's screen changed at `at` — shown whole, an update held
@@ -447,8 +459,8 @@ pub enum Effect {
     },
     /// The view is gone with its terminal: let it go.
     Release(ViewId),
-    /// Whether any view of the terminal has the focus changed: its program
-    /// hears it.
+    /// Whether a view of the terminal that takes input has the focus
+    /// changed: its program hears it.
     Focused(bool),
     /// The text input of the view with the focus stands at `caret` now.
     Caret { view: ViewId, caret: Caret },
@@ -637,6 +649,17 @@ impl Views {
         })
     }
 
+    /// `view` scrolled by `by` points, positive toward older output, at
+    /// `at`, as the screen says a turn scrolls it: what it glided by then
+    /// owed, and a glide may follow.
+    fn scrolled_by(&self, view: ViewId, by: f64, at: Duration) -> Next<Views, Effect> {
+        self.scrolled(view, |row| {
+            row.fold(at);
+            row.owed -= by;
+            row.scrolled = true;
+        })
+    }
+
     /// The blink started anew, shown — its timer counts from now — if the
     /// cursor blinks: a steady one is shown already.
     fn shown_anew(&mut self) {
@@ -655,6 +678,29 @@ impl Views {
 
     fn shown(&self, view: ViewId) -> bool {
         self.listed.contains(&view)
+    }
+
+    /// Whether the person's input through `view` reaches the program: as
+    /// the layout last said — and for a view no layout listed yet, as
+    /// through every view before the layout said.
+    fn takes_input(&self, view: ViewId) -> bool {
+        self.rows.get(&view).is_none_or(|row| row.input)
+    }
+
+    /// Whether the program hears its terminal has the focus: a view that
+    /// takes input has it.
+    fn heard_focus(&self) -> bool {
+        self.focused.is_some_and(|view| self.takes_input(view))
+    }
+
+    /// `next` with the program told of the focus it hears now, when that
+    /// differs from what it heard in `self`.
+    fn focus_told(&self, next: Next<Views, Effect>) -> Next<Views, Effect> {
+        let heard = next.state.as_ref().unwrap_or(self).heard_focus();
+        if heard == self.heard_focus() {
+            return next;
+        }
+        next.run(Effect::Focused(heard))
     }
 
     /// `views` drawn, the shown ones of them, in order — none while the
@@ -727,10 +773,11 @@ impl Views {
 }
 
 impl Row {
-    /// A view newly listed at `grid`: at the bottom.
-    fn new(grid: Grid) -> Row {
+    /// A view newly listed as `listed`: at the bottom.
+    fn new(listed: Listed) -> Row {
         Row {
-            grid,
+            grid: listed.grid,
+            input: listed.input,
             position: Position::Follow,
             owed: 0.0,
             partial: 0.0,
@@ -888,6 +935,16 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let Some(row_pt) = metrics.row_pt().filter(|_| state.shown(view)) else {
                 return stay();
             };
+            if !row.input {
+                // Never the program's: the main screen's history scrolls,
+                // as the screen scrolls a view; the alternate screen has
+                // none, and a turn the screen does not read does nothing.
+                let alt = state.buffer.is_some_and(|(alt, _)| alt);
+                if alt || !mods.reads_wheel() {
+                    return stay();
+                }
+                return state.scrolled_by(view, by, at);
+            }
             // A turn the screen does not read carries no part of a line.
             let (lines, partial) = if mods.reads_wheel() {
                 scroll::lines(row.partial, by, row_pt)
@@ -922,11 +979,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 at,
             })
         }
-        Event::Scrolled { view, by, at } => state.scrolled(view, |row| {
-            row.fold(at);
-            row.owed -= by;
-            row.scrolled = true;
-        }),
+        Event::Scrolled { view, by, at } => state.scrolled_by(view, by, at),
         Event::Glided { view, v, at } => {
             let glides = state
                 .rows
@@ -1014,6 +1067,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.owed -= by;
             })
         }
+        // Nothing is composed in a view without input.
+        Event::Preedit { view, .. } if !state.takes_input(view) => stay(),
         Event::Preedit { view, text } => {
             let mut next = state.clone();
             if next.focused == Some(view) {
@@ -1041,16 +1096,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             if focused.is_some() {
                 next.shown_anew();
             }
-            let any = focused.is_some();
-            let told = if any != state.focused.is_some() {
-                Some(Effect::Focused(any))
-            } else {
-                None
-            };
             // The view that had it and the one that has it draw the cursor
             // anew.
             let redrawn = state.focused.into_iter().chain(focused);
-            told.into_iter().fold(next.drawn(redrawn), Next::run)
+            state.focus_told(next.drawn(redrawn))
         }
         Event::Blinked(attempt) => match state.blink {
             Blink::Blinking { on, attempt: owed } if owed == attempt => {
@@ -1266,40 +1315,46 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
 }
 
 /// The views `listed` shown, in order — as the routes lay them out, none
-/// twice — the others hidden, under no pointer. The first sizes the
-/// terminal: at another size than the terminal's, the terminal takes it,
-/// and its screen's change draws every shown view. Else each view newly
-/// shown or of a new size is drawn.
-fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
+/// twice — the others hidden, under no pointer, each taking input or not:
+/// one that takes none any more composes nothing, and the program is told
+/// of the focus anew when the focused view's input changes. The first
+/// sizes the terminal: at another size than the terminal's, the terminal
+/// takes it, and its screen's change draws every shown view. Else each
+/// view newly shown, of a new size or whose composition went is drawn.
+fn laid(state: &Views, listed: &[Listed]) -> Next<Views, Effect> {
     let mut next = state.clone();
     let mut order = Vec::new();
     let mut fresh = Vec::new();
     // A view hidden is under no pointer: shown again, it takes none until
     // the pointer moves over it.
     for (view, row) in &mut next.rows {
-        if !listed.iter().any(|&(listed, _)| listed == *view) {
+        if !listed.iter().any(|listed| listed.view == *view) {
             row.hovering = None;
             row.link = None;
             row.hover = Hover::default();
         }
     }
-    for &(view, grid) in listed {
+    for &listed in listed {
+        let Listed { view, grid, input } = listed;
         order.push(view);
-        let row = next.rows.entry(view).or_insert_with(|| Row::new(grid));
-        if !state.shown(view) || row.grid != grid {
+        let row = next.rows.entry(view).or_insert_with(|| Row::new(listed));
+        let composed = !input && row.preedit.take().is_some();
+        if !state.shown(view) || row.grid != grid || composed {
             fresh.push(view);
         }
         row.grid = grid;
+        row.input = input;
     }
     next.listed = order;
-    match next.listed.first().and_then(|first| next.rows.get(first)) {
+    let sized = match next.listed.first().and_then(|first| next.rows.get(first)) {
         Some(first) if first.grid != next.size => {
             let size = first.grid;
             next.size = size;
             to(next).run(Effect::Size(size))
         }
         _ => next.drawn(fresh),
-    }
+    };
+    state.focus_told(sized)
 }
 
 /// What the page asks of `view`'s search: a Find replaces it — a new one,
@@ -1407,6 +1462,14 @@ pub fn selection(views: &Views, view: ViewId) -> Option<(Selection, usize)> {
     let row = views.rows.get(&view)?;
     let selection = row.selection.filter(Selection::has)?;
     Some((selection, usize::from(row.grid.cols)))
+}
+
+/// Whether what the person wrote through `view` — a key, typed text, a
+/// paste of the pasteboard — is written to the program: through a view
+/// that takes input, through one the views do not know yet, and when it
+/// names no view.
+pub fn writes(views: &Views, view: Option<ViewId>) -> bool {
+    view.is_none_or(|view| views.takes_input(view))
 }
 
 /// How `view` would be drawn at `at`, the distance its glide went by then

@@ -188,7 +188,7 @@ while :; do sleep 0.05; done`),
     expect(laid(host(), holed)).toEqual([
       {
         layout: { epoch: 2, shown: [{ view: 1, rect, clip: null }], ghost: null, blur: 0 },
-        terminals: [{ view: 1, session: session.id, cols: 100, rows: 30 }],
+        terminals: [{ view: 1, session: session.id, cols: 100, rows: 30, input: true }],
       },
     ]);
     expect(displayed(host(), holed)[0]).toEqual({ display: "place", epoch: 2, shown: [{ view: 1, rect }] });
@@ -209,7 +209,7 @@ while :; do sleep 0.05; done`),
       const placed = calls.findIndex((call) => call.display === "place" && call.shown.some((hole) => hole.view === 1));
       return placed >= 0 && calls.slice(placed + 1).some((call) => call.display === "show" && call.view === 1);
     });
-    expect(laid(host(), shown).map(({ terminals }) => terminals)).toEqual([[{ view: 1, session: session.id, cols: 100, rows: 30 }]]);
+    expect(laid(host(), shown).map(({ terminals }) => terminals)).toEqual([[{ view: 1, session: session.id, cols: 100, rows: 30, input: true }]]);
 
     // Three sizes, a frame each, in a burst: three layouts, and the program
     // hears one size, the last, once the burst is over.
@@ -254,7 +254,7 @@ while :; do sleep 0.05; done`),
       await nextFrame();
       await nextFrame();
     };
-    const one = (cols: number, rows: number) => [{ view: 1, session: session.id, cols, rows }];
+    const one = (cols: number, rows: number) => [{ view: 1, session: session.id, cols, rows, input: true }];
     // Its box resized, as the hole's own watcher says.
     expect(
       await oneLayout("a resized hole laid out", () => {
@@ -279,7 +279,7 @@ while :; do sleep 0.05; done`),
       await oneLayout("a registered hole laid out", () => {
         letGoSecond = surface.hole(second, session.id, NO_CALLS).release;
       }),
-    ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10 }]);
+    ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10, input: true }]);
     expect(await oneLayout("a let-go hole laid out", () => letGoSecond())).toEqual(one(88, 24));
     // A word on the page changed in place — as React rewrites a lone text —
     // and moved the hole: laid out in the same frame, not one late.
