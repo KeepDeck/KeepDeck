@@ -193,7 +193,8 @@ export function createAppRuntime(
       lease: askLease,
       workspace: () => {
         const { activeId, workspaces } = deckStore.getSnapshot();
-        return workspaces.some((ws) => ws.id === activeId) ? activeId : null;
+        const active = workspaces.find((ws) => ws.id === activeId);
+        return active ? { id: active.id, instance: active.instance } : null;
       },
       claimed: () => terminals.claimed(),
     },

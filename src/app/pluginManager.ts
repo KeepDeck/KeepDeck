@@ -334,7 +334,7 @@ export function createPluginManager(
    * workspace it was started in, whatever the plugin does. */
   const pluginSessions = createPluginSessions({ ...launches, open: openSession });
   workspaceClosed.on(({ workspace }) => {
-    pluginSessions.workspaceClosed(workspace.id).catch((thrown: unknown) => log.warn("web:plugin", `releasing the terminals of ${workspace.id}: ${errorMessage(thrown)}`));
+    pluginSessions.workspaceClosed(workspace).catch((thrown: unknown) => log.warn("web:plugin", `releasing the terminals of ${workspace.id}: ${errorMessage(thrown)}`));
   });
   const paneSelected = channel<{
     workspace: PluginWorkspaceRef;

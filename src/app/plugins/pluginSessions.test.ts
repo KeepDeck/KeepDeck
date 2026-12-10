@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import type { WorkspaceRef } from "@keepdeck/plugin-api";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Session } from "../../ipc/session";
 import { refusalText } from "../../presentation/lifecycleWords";
 import { createPluginSessions, type PluginSessionsDeps } from "./pluginSessions";
 
 const OPTS = { command: "make", args: ["run"], cwd: "/repo", cols: 80, rows: 24 };
+
+/** Two workspaces on the deck, each in its lifetime. */
+const WS_A: WorkspaceRef = { id: "ws-a", instance: "lifetime-a" };
+const WS_B: WorkspaceRef = { id: "ws-b", instance: "lifetime-b" };
 
 /** What the sessions a rig opened were told, in order. */
 type Said = string[];
@@ -25,7 +30,7 @@ function sessionOf(id: number, said: Said = []): Session {
   };
 }
 
-function rig(reply: Reply, workspace: string | null = "ws-a") {
+function rig(reply: Reply, workspace: WorkspaceRef | null = WS_A) {
   const said: Said = [];
   // The first session opened is 12, each next one the next id.
   const session = sessionOf(12, said);
@@ -139,15 +144,39 @@ describe("a plugin's terminal", () => {
   it("is released when the workspace it was started in closes, and only that workspace's are", async () => {
     const r = rig(LEASED);
     const here = await started(r);
-    r.on.workspace = "ws-b";
+    r.on.workspace = WS_B;
     const there = await started(r);
-    await r.sessions.workspaceClosed("ws-a");
+    await r.sessions.workspaceClosed(WS_A);
     expect(r.said).toEqual(["stop 12", "release 12"]);
     expect(r.sessions.terminalOf("p.run", here.id)).toBeNull();
     expect(r.sessions.terminalOf("p.run", there.id)).toBe(13);
     // Its handle's close after that is spent.
     await here.close();
     expect(r.said).toEqual(["stop 12", "release 12"]);
+  });
+
+  it("is released at once when the workspace it was started in closed while it opened", async () => {
+    const r = rig(LEASED);
+    const spawning = r.sessions.spawnTerminal("p.run", OPTS, () => {});
+    await r.sessions.workspaceClosed(WS_A);
+    r.claimIn();
+    const handle = await spawning;
+    expect(r.said).toEqual(["stop 12", "release 12"]);
+    expect(r.sessions.terminalOf("p.run", handle.id)).toBeNull();
+    // Its handle is spent.
+    await handle.close();
+    expect(r.said).toEqual(["stop 12", "release 12"]);
+  });
+
+  it("goes with its workspace's lifetime alone, never with another lifetime of the same workspace", async () => {
+    const r = rig(LEASED);
+    await r.sessions.workspaceClosed(WS_A);
+    // The workspace is opened again: a new lifetime of the same id.
+    r.on.workspace = { id: WS_A.id, instance: "lifetime-a-again" };
+    const handle = await started(r);
+    await r.sessions.workspaceClosed(WS_A);
+    expect(r.said).toEqual([]);
+    expect(r.sessions.terminalOf("p.run", handle.id)).toBe(12);
   });
 
   it("is shown to the plugin that opened it alone, until it is closed", async () => {
