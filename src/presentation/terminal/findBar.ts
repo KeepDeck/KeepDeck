@@ -1,0 +1,203 @@
+import type { Findings } from "../../ipc/generated/terminal/Findings";
+import type { Refusal } from "../../ipc/generated/terminal/Refusal";
+import type { Search } from "../../ipc/generated/terminal/Search";
+import type { SearchOptions } from "../../ipc/generated/terminal/SearchOptions";
+import { composes, isCmdChord, isFindChord, type KeyEventFields } from "./keyClassifier";
+
+/**
+ * A terminal hole's find bar, the one owner of its decisions and its words:
+ * when it opens and closes, which search each of its acts asks of the
+ * hole's view, which of the view's findings it hears, what its field holds,
+ * and what its counter says. Every act answers the bar it leaves and the
+ * search to send, if any; the view's findings answer the bar alone.
+ */
+
+/** One of a search's toggles. */
+export type FindOption = keyof SearchOptions;
+
+/** What the view said of one of the bar's Finds: its count, or its
+ * refusal. */
+type Answer = Extract<Findings, { asked: number }>;
+
+/** A find bar as it stands. */
+export interface FindBar {
+  open: boolean;
+  /** What the field holds: what the person typed, or — until they type
+   * after it opens — what the view searched, the selection it offered. */
+  query: string;
+  options: SearchOptions;
+  /** What the view said of the bar's latest Find — or of one before it,
+   * until the latest is answered; none while it is closed. */
+  findings: Answer | null;
+  /** The person typed since it opened. */
+  touched: boolean;
+  /** How many Finds it asked: the latest's number. */
+  asked: number;
+  /** How many times its field's text was put before the person whole — at
+   * each opening, and each query the view searched in its place — for the
+   * field to select. */
+  selects: number;
+}
+
+/** A bar after an act: the bar, and the search the act asks of the view. */
+export interface FindBarStep {
+  bar: FindBar;
+  search: Search | null;
+}
+
+/** A bar that never opened: an empty field, every toggle off. */
+export const FIND_BAR: FindBar = {
+  open: false,
+  query: "",
+  options: { matchCase: false, regex: false, wholeWord: false },
+  findings: null,
+  touched: false,
+  asked: 0,
+  selects: 0,
+};
+
+/** `bar`'s next Find, of what its field holds — for the selection's text
+ * instead, when it is `offered`. */
+function find(bar: FindBar, offered: boolean): FindBarStep {
+  const asked = bar.asked + 1;
+  return { bar: { ...bar, asked }, search: { kind: "find", query: bar.query, options: bar.options, offered, asked } };
+}
+
+/** Whether the view answered `bar`'s latest Find. */
+function answered(bar: FindBar): boolean {
+  return bar.findings !== null && bar.findings.asked === bar.asked;
+}
+
+/** Whether `bar` has a hit to move to. */
+function canStep(bar: FindBar): boolean {
+  return bar.open && bar.findings?.kind === "counted" && bar.findings.count > 0;
+}
+
+/** Cmd+F: the bar opens — or, open, opens again — untouched, its field's
+ * text selected, and searches what it holds, or the view's selection in its
+ * place, with its toggles as they were. */
+export function opened(bar: FindBar): FindBarStep {
+  return find({ ...bar, open: true, touched: false, selects: bar.selects + 1 }, true);
+}
+
+/** The person typed `query`: it is searched as typed, each edit at once. */
+export function typed(bar: FindBar, query: string): FindBarStep {
+  return find({ ...bar, query, touched: true }, false);
+}
+
+/** A toggle flipped: the field's query is searched again with it. */
+export function toggled(bar: FindBar, option: FindOption): FindBarStep {
+  return find({ ...bar, options: { ...bar.options, [option]: !bar.options[option] } }, false);
+}
+
+/** A step to the next hit `toward` older or newer: asked only when there is
+ * a hit to move to. */
+export function stepped(bar: FindBar, toward: "older" | "newer"): FindBarStep {
+  return { bar, search: canStep(bar) ? { kind: toward } : null };
+}
+
+/** The bar closes, and its search ends — its query and toggles kept for the
+ * next opening. */
+export function closed(bar: FindBar): FindBarStep {
+  if (!bar.open) return { bar, search: null };
+  return { bar: { ...bar, open: false, findings: null }, search: { kind: "end" } };
+}
+
+/**
+ * What the view told of its search. Findings of an earlier Find are past.
+ * Untouched, the field shows the query the view searched — the selection
+ * it offered — selected. The search ended by the view (its screen switched)
+ * closes the bar; one heard before the bar's latest Find was answered was
+ * said before that Find began a search, and is past too.
+ */
+export function heard(bar: FindBar, findings: Findings): FindBar {
+  if (!bar.open) return bar;
+  if (findings.kind === "ended") return answered(bar) ? { ...bar, open: false, findings: null } : bar;
+  if (findings.asked !== bar.asked) return bar;
+  if (bar.touched || findings.kind !== "counted" || findings.query === bar.query) return { ...bar, findings };
+  return { ...bar, findings, query: findings.query, selects: bar.selects + 1 };
+}
+
+/** How the counter reads: a count, a quiet word, or a refusal. */
+export type FindCounterTone = "count" | "quiet" | "refused";
+
+/** One of the field's toggles, as the bar shows it. */
+export interface FindToggle {
+  option: FindOption;
+  glyph: string;
+  label: string;
+  pressed: boolean;
+}
+
+/** An open bar, as it shows: its field, its toggles, its counter — none
+ * for an empty field or before the view answers — whether a step has a hit
+ * to move to, and its words. */
+export interface FindBarView {
+  query: string;
+  toggles: FindToggle[];
+  counter: { text: string; tone: FindCounterTone } | null;
+  canStep: boolean;
+  words: typeof WORDS;
+}
+
+const WORDS = {
+  placeholder: "Find",
+  field: "Find in terminal",
+  older: "Previous match",
+  newer: "Next match",
+  close: "Close find",
+};
+
+const TOGGLES: readonly Omit<FindToggle, "pressed">[] = [
+  { option: "matchCase", glyph: "Aa", label: "Match case" },
+  { option: "wholeWord", glyph: "ab", label: "Whole word" },
+  { option: "regex", glyph: ".*", label: "Regular expression" },
+];
+
+const REFUSED: Record<Refusal, string> = { syntax: "Invalid pattern", tooBig: "Pattern too large" };
+
+/** The counter: the current hit's place, 1 the newest, of the count — 0
+ * while none is current — and "+" while the history is still read or the
+ * oldest went past what a view keeps; a quiet word while nothing is found
+ * yet, or at all; the refusal of a query the view cannot search. */
+function counter(bar: FindBar): FindBarView["counter"] {
+  const { findings } = bar;
+  if (bar.query === "" || findings === null) return null;
+  if (findings.kind === "refused") return { text: REFUSED[findings.refusal], tone: "refused" };
+  const { count, current, scanning, capped } = findings;
+  if (count === 0) return { text: scanning ? "Searching…" : "No results", tone: "quiet" };
+  return { text: `${current ?? 0}/${count}${scanning || capped ? "+" : ""}`, tone: "count" };
+}
+
+/** `bar` as it shows: none while it is closed. */
+export function findBarView(bar: FindBar): FindBarView | null {
+  if (!bar.open) return null;
+  return {
+    query: bar.query,
+    toggles: TOGGLES.map((toggle) => ({ ...toggle, pressed: bar.options[toggle.option] })),
+    counter: counter(bar),
+    canStep: canStep(bar),
+    words: WORDS,
+  };
+}
+
+/** What a key in the bar's field does. */
+export type FindBarKey = "older" | "newer" | "close" | "reopen" | "none";
+
+/** The fields of a key event the bar's field reads. */
+export type FindBarKeyFields = Pick<KeyEventFields, "code" | "key" | "keyCode" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "isComposing">;
+
+/**
+ * A key in the bar's field: Enter and Cmd+G step older, Shift+Enter and
+ * Shift+Cmd+G newer, Escape closes, Cmd+F opens again; anything else — and
+ * any key while an input method or a dead key composes, whose Enter picks
+ * a candidate — is the field's own.
+ */
+export function findBarKey(event: FindBarKeyFields): FindBarKey {
+  if (composes(event)) return "none";
+  if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) return event.shiftKey ? "newer" : "older";
+  if (isCmdChord(event, "KeyG")) return event.shiftKey ? "newer" : "older";
+  if (event.key === "Escape") return "close";
+  if (isFindChord(event)) return "reopen";
+  return "none";
+}

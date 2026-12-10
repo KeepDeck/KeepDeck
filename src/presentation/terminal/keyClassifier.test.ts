@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Press } from "../../ipc/generated/terminal/Press";
-import { createKeyClassifier, isCopyChord, type KeyEventFields, type KeyVerdict } from "./keyClassifier";
+import { createKeyClassifier, isCopyChord, isFindChord, type KeyEventFields, type KeyVerdict } from "./keyClassifier";
 
 /** A row of keepdeck-vt's key table: a physical key with the modifiers
  * held, the keydown WebKit gives the page and the `charCode` of the
@@ -172,5 +172,21 @@ describe("isCopyChord — the copy, by the physical key", () => {
     expect(isCopyChord({ ...cmdC, metaKey: false, ctrlKey: true })).toBe(false);
     expect(isCopyChord({ ...cmdC, altKey: true })).toBe(false);
     expect(isCopyChord({ ...cmdC, ctrlKey: true })).toBe(false);
+  });
+});
+
+describe("isFindChord — the find, by the physical key", () => {
+  const cmdF = { code: "KeyF", shiftKey: false, altKey: false, ctrlKey: false, metaKey: true };
+
+  it("is Cmd+F with nothing else held, whatever the layout types", () => {
+    expect(isFindChord(cmdF)).toBe(true);
+    expect(isFindChord({ ...cmdF, code: "KeyG" })).toBe(false);
+    expect(isFindChord({ ...cmdF, metaKey: false })).toBe(false);
+  });
+
+  it("leaves ⌃⌘F to the system, and is no find with Shift or Option", () => {
+    expect(isFindChord({ ...cmdF, ctrlKey: true })).toBe(false);
+    expect(isFindChord({ ...cmdF, shiftKey: true })).toBe(false);
+    expect(isFindChord({ ...cmdF, altKey: true })).toBe(false);
   });
 });
