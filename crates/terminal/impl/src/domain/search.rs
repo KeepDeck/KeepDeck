@@ -667,6 +667,23 @@ pub struct History {
     pub wipes: u64,
 }
 
+impl History {
+    /// The lines `screen`'s shown buffer holds now, as a search reads them.
+    pub fn of(screen: &VtEmulator) -> History {
+        let view = screen.view();
+        let top = view.visible_start();
+        let live = view
+            .rows(top..top + 1)
+            .next()
+            .map_or(view.first(), |row| row.id.line);
+        History {
+            first: view.first(),
+            live,
+            wipes: screen.wipes(),
+        }
+    }
+}
+
 /// A change of a view's search: the search it is now, the hit the view
 /// moves to show, and the live lines to read again.
 #[derive(Clone, Debug, PartialEq)]

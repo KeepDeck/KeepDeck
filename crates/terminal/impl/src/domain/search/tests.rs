@@ -268,21 +268,6 @@ fn runs_share_their_hits_split_by_line_and_merge_past_their_most() {
 
 // --- A view's search -------------------------------------------------------------
 
-/// The lines `em` holds as a search reads them.
-fn history(em: &VtEmulator) -> History {
-    let view = em.view();
-    let top = view.visible_start();
-    let live = view
-        .rows(top..top + 1)
-        .next()
-        .map_or(view.first(), |row| row.id.line);
-    History {
-        first: view.first(),
-        live,
-        wipes: em.wipes(),
-    }
-}
-
 /// A view's search on a screen, driven as the views and its feeder drive
 /// it: every rescan and chunk it asks for read at once, every hit it
 /// reveals kept.
@@ -296,7 +281,7 @@ struct Driven {
 impl Driven {
     fn find(em: VtEmulator, query: &str, options: SearchOptions) -> Driven {
         let attempt = Attempt::default().next();
-        let change = Finding::find(1, query, options, attempt, history(&em));
+        let change = Finding::find(1, query, options, attempt, History::of(&em));
         let mut driven = Driven {
             em,
             finding: change.finding.clone(),
@@ -354,7 +339,7 @@ impl Driven {
         feed(&mut self.em, bytes);
         self.em.close_frame();
         self.last = self.last.next();
-        self.finding.moved(history(&self.em), self.last)
+        self.finding.moved(History::of(&self.em), self.last)
     }
 
     fn step(&mut self, toward: Toward) {
@@ -446,7 +431,7 @@ fn eviction_drops_the_hits_it_takes_and_a_current_one_gives_way_to_the_next() {
     let em = screen(20, 4, &lines(&["alpha 0", "alpha 1", "x", "x", "x", "x"]));
     let mut search = Driven::find(em, "alpha", PLAIN);
     assert!(
-        history(&search.em).live > LineNo(1),
+        History::of(&search.em).live > LineNo(1),
         "the hits are history's"
     );
     search.step(Toward::Older);
@@ -498,7 +483,7 @@ fn fifty_wipes_and_reprints_keep_the_query_and_the_current_hit_and_read_the_hist
         search.step(Toward::Older);
     }
     let current = search.current();
-    let top = history(&search.em).live;
+    let top = History::of(&search.em).live;
     assert!(current.is_some_and(|hit| hit.line < top), "in the history");
     let place = search.counted().1;
     for reprint in 1..=50 {
@@ -534,7 +519,7 @@ fn a_chunk_read_before_an_eviction_keeps_none_of_the_lines_it_took() {
     let mut em = emulator(20, 4);
     feed(&mut em, vec!["alpha"; 1000].join("\r\n").as_bytes());
     let attempt = Attempt::default().next();
-    let find = Finding::find(1, "alpha", PLAIN, attempt, history(&em));
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
     let mut search = Driven {
         em,
         finding: find.finding.clone(),
@@ -574,7 +559,7 @@ fn a_chunk_read_before_lines_came_back_to_the_screen_keeps_none_of_them() {
     let mut em = emulator(20, 4);
     feed(&mut em, vec!["alpha"; 20].join("\r\n").as_bytes());
     let attempt = Attempt::default().next();
-    let find = Finding::find(1, "alpha", PLAIN, attempt, history(&em));
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
     let mut search = Driven {
         em,
         finding: find.finding.clone(),
@@ -613,7 +598,7 @@ fn past_the_cap_the_newest_hits_stay_and_the_reading_stops() {
 fn a_late_chunk_or_rescan_of_another_attempt_changes_nothing() {
     let mut em = screen(20, 4, &lines(&["alpha 1", "alpha 2", "x", "x", "x", "x"]));
     let (late, attempt) = (Attempt::default(), Attempt::default().next());
-    let find = Finding::find(1, "alpha", PLAIN, attempt, history(&em));
+    let find = Finding::find(1, "alpha", PLAIN, attempt, History::of(&em));
     let (finding, chunk) = find.finding.chunk().expect("the history's first chunk");
     let scanned = chunk.read(&mut em);
     assert_eq!(finding.scanned(late, &scanned), None);
