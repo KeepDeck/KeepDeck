@@ -26,13 +26,21 @@ export interface PointerEventFields {
  * - `pass`: a button the terminal takes no press of — back, forward. */
 export type PressVerdict = { kind: "send"; pointer: Pointer; hint: boolean } | { kind: "link"; at: CssPoint } | { kind: "pass" };
 
+/** A hole's box, in CSS px. */
+export interface HoleSize {
+  width: number;
+  height: number;
+}
+
 /** The one owner of what a hole's pointer does: a press — told whether
  * the view says a link is under the pointer — the moves after it or with
- * nothing held, and its release, each as the view reads it, or none; and
- * the release of a press the page lost hold of before its button came up. */
+ * nothing held, its leave of the hole — its box `size` — and its release,
+ * each as the view reads it, or none; and the release of a press the page
+ * lost hold of before its button came up. */
 export interface HolePointer {
   down(event: PointerEventFields, onLink: boolean): PressVerdict;
   move(event: PointerEventFields): Pointer | null;
+  leave(event: PointerEventFields, size: HoleSize): Pointer | null;
   up(event: PointerEventFields): Pointer | null;
   lost(event: PointerEventFields): Pointer | null;
 }
@@ -70,6 +78,21 @@ function pointerOf(event: PointerEventFields, button: Button, action: Pointer["a
   return { at: event.at, button, action, clicks, mods };
 }
 
+/** Where a pointer that left a hole of `size` at `at` is: there, when it
+ * is out of the box; inside it — something over the hole, a find bar, took
+ * the pointer — a pixel past the box's nearest edge. */
+function outside(at: CssPoint, { width, height }: HoleSize): CssPoint {
+  const { x, y } = at;
+  if (x < 0 || y < 0 || x >= width || y >= height) return at;
+  const edges: [number, CssPoint][] = [
+    [x, { x: -1, y }],
+    [width - x, { x: width + 1, y }],
+    [y, { x, y: -1 }],
+    [height - y, { x, y: height + 1 }],
+  ];
+  return edges.reduce((nearest, edge) => (edge[0] < nearest[0] ? edge : nearest))[1];
+}
+
 /**
  * A hole's pointer. A press of the left, middle or right button goes to the
  * view with its clicks in a row, which tell a word's and a line's
@@ -78,7 +101,8 @@ function pointerOf(event: PointerEventFields, button: Button, action: Pointer["a
  * a link is opens the link instead, and the view hears nothing of it until
  * every button is up again; with no link there it is an ordinary press, so
  * a Cmd-drag selects. A plain left press where the view says a link is says
- * how to open it, and goes to the view all the same. A press whose release
+ * how to open it, and goes to the view all the same. A leave is a move out
+ * of the hole, so the view's hover ends there. A press whose release
  * the page will not see — the pointer cancelled, its capture lost — is
  * released where the pointer was last.
  */
@@ -87,7 +111,7 @@ export function createHolePointer(): HolePointer {
   let linking = false;
   // The button of the press the view heard last, until a release.
   let pressing: Button | null = null;
-  return {
+  const pointer: HolePointer = {
     down(event, onLink) {
       const button = pressed(event.button);
       if (button === null) return PASS;
@@ -102,6 +126,9 @@ export function createHolePointer(): HolePointer {
       if (linking && event.buttons !== 0) return null;
       linking = false;
       return pointerOf(event, held(event.buttons), "move", 0);
+    },
+    leave(event, size) {
+      return pointer.move({ ...event, at: outside(event.at, size) });
     },
     up(event) {
       if (linking) {
@@ -120,4 +147,5 @@ export function createHolePointer(): HolePointer {
       return button === null ? null : pointerOf(event, button, "up", 0);
     },
   };
+  return pointer;
 }

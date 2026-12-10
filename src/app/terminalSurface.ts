@@ -410,8 +410,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
  * press, the one that counts the clicks in a row, and goes as the hole's
  * pointer says: to the view, or to ask it for a link to open. Moves are
  * sent at most one a frame, the last of them, and a press or a release
- * sends the move before it first; the pointer leaving the hole moves it
- * out, so the view shows no hover there. A press the page loses hold of —
+ * sends the move before it first; the pointer leaving the hole — for what
+ * covers it too — moves it out at once, so the view shows no hover there.
+ * A press the page loses hold of —
  * the pointer cancelled, its capture lost — is released there all the same.
  * Each wheel event is the page's no
  * more, and claims the window's scroll gesture for the view at most once a
@@ -489,7 +490,11 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
     }
   });
   on("pointermove", moveLater);
-  on("pointerleave", moveLater);
+  on("pointerleave", (event) => {
+    move();
+    const { width, height } = element.getBoundingClientRect();
+    point(pointer.leave(fields(event), { width, height }));
+  });
   on("pointerup", (event) => {
     move();
     point(pointer.up(fields(event)));

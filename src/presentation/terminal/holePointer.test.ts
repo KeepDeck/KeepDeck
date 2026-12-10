@@ -72,6 +72,20 @@ describe("createHolePointer — what a hole's pointer sends its view", () => {
     expect(pointer.move(event({ at: { x: -4, y: 300 } }))).toEqual({ at: { x: -4, y: 300 }, button: "none", action: "move", clicks: 0, mods: NONE });
   });
 
+  it("moves a pointer that left the hole out of it — past the nearest edge of its box when the point is still inside, over what covers the hole", () => {
+    const pointer = createHolePointer();
+    const box = { width: 400, height: 200 };
+    const left = (x: number, y: number) => pointer.leave(event({ at: { x, y } }), box)?.at;
+    expect(left(420, 60)).toEqual({ x: 420, y: 60 });
+    expect(left(-3, 60)).toEqual({ x: -3, y: 60 });
+    // Onto a bar over the hole's top right: out by the nearest edge.
+    expect(left(380, 30)).toEqual({ x: 401, y: 30 });
+    expect(left(200, 12)).toEqual({ x: 200, y: -1 });
+    expect(left(5, 100)).toEqual({ x: -1, y: 100 });
+    expect(left(200, 190)).toEqual({ x: 200, y: 201 });
+    expect(pointer.leave(event({ at: { x: 380, y: 30 }, buttons: 1 }), box)).toMatchObject({ action: "move", button: "left" });
+  });
+
   it("names the modifiers held, Cmd as meta and Option as alt", () => {
     const pointer = createHolePointer();
     expect(pointer.down(event({ shiftKey: true, altKey: true }), false)).toMatchObject({ pointer: { mods: { shift: true, alt: true, ctrl: false, meta: false } } });

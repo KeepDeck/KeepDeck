@@ -350,15 +350,21 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     expect(pointed()).toHaveLength(4);
   });
 
-  it("moves a hover, and moves the pointer out of the hole as it leaves", () => {
+  it("moves a hover, and moves the pointer out of the hole as it leaves, at once — onto what covers the hole too", () => {
     hole.element.dispatchEvent(pointer("pointermove", { clientX: 150, clientY: 60 }));
     frame();
     hole.element.dispatchEvent(pointer("pointerleave", { clientX: 520, clientY: 60 }));
-    frame();
-    expect(pointed().map(({ at, button, action }) => [action, button, at.x])).toEqual([
-      ["move", "none", 50],
-      ["move", "none", 420],
+    // Onto a bar over the hole's top right: its point is still in the box.
+    hole.element.dispatchEvent(pointer("pointermove", { clientX: 470, clientY: 100 }));
+    hole.element.dispatchEvent(pointer("pointerleave", { clientX: 480, clientY: 80 }));
+    expect(pointed().map(({ at, button, action }) => [action, button, at.x, at.y])).toEqual([
+      ["move", "none", 50, 10],
+      ["move", "none", 420, 10],
+      ["move", "none", 370, 50],
+      ["move", "none", 401, 30],
     ]);
+    frame();
+    expect(pointed()).toHaveLength(4);
   });
 
   it("shows the cursor its view says the pointer shows there, text until it says one", () => {
