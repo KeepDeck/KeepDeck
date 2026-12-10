@@ -25,6 +25,7 @@ import type {
   PluginPorts,
   PluginServices,
   PluginSessions,
+  PluginSpawnOptions,
   PluginSpeech,
   RpcAnswer,
   RpcServerDeclaration,
@@ -113,8 +114,13 @@ export interface GitBackend {
  * scope-free contracts the plugin calls. */
 export interface ServiceBackends {
   /** A plugin's PTY sessions, started for the plugin the gate is for: the
-   * host launches them under that plugin's own lease. */
-  sessions: { spawn(pluginId: string, ...args: Parameters<PluginSessions["spawn"]>): ReturnType<PluginSessions["spawn"]> };
+   * host launches them under that plugin's own lease — their bytes the
+   * plugin's (`spawn`), or a terminal the host keeps and draws
+   * (`spawnTerminal`). */
+  sessions: {
+    spawn(pluginId: string, ...args: Parameters<PluginSessions["spawn"]>): ReturnType<PluginSessions["spawn"]>;
+    spawnTerminal(pluginId: string, ...args: Parameters<NonNullable<PluginSessions["spawnTerminal"]>>): ReturnType<NonNullable<PluginSessions["spawnTerminal"]>>;
+  };
   /** The host's bounded, terminal-less run. Admitted by the SAME rule as
    * `sessions.spawn` — a plugin that may run a command in a pane may run it
    * without one; nothing here widens what may be run. */
@@ -259,17 +265,27 @@ export function createCapabilityGate(
     },
   };
 
+  /** Whether a session may run what `spawnOpts` names, by one rule for
+   * either kind of session. No command means the user's shell; a manifest
+   * that wants to spawn it declares the literal entry "$SHELL" (see
+   * `PluginSpawnOptions`). */
+  function admitSession(door: string, spawnOpts: PluginSpawnOptions): void {
+    const subject = spawnOpts.command ?? "$SHELL";
+    admit(
+      execCovers(manifest.capabilities, subject),
+      `${door}: "${subject}" requires an "exec" capability covering it, which the manifest does not declare`,
+    );
+  }
+
   return {
     sessions: {
       spawn(spawnOpts, onEvent) {
-        // No command means the user's shell; a manifest that wants to spawn
-        // it declares the literal entry "$SHELL" (see `PluginSpawnOptions`).
-        const subject = spawnOpts.command ?? "$SHELL";
-        admit(
-          execCovers(manifest.capabilities, subject),
-          `sessions.spawn: "${subject}" requires an "exec" capability covering it, which the manifest does not declare`,
-        );
+        admitSession("sessions.spawn", spawnOpts);
         return backend.sessions.spawn(manifest.id, spawnOpts, onEvent);
+      },
+      spawnTerminal(spawnOpts, onExit) {
+        admitSession("sessions.spawnTerminal", spawnOpts);
+        return backend.sessions.spawnTerminal(manifest.id, spawnOpts, onExit);
       },
     },
     exec: {

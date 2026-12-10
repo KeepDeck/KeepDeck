@@ -38,6 +38,26 @@ export interface PluginUi {
    * SURFACE: wired through the contract and RPC but not yet rendered by the
    * host — a plausible pane-header contribution awaiting its first consumer. */
   registerPaneAction(action: PaneActionContribution): Disposable;
+  /** The host's terminal view: shows one of this plugin's terminals
+   * (`sessions.spawnTerminal`) where it is rendered, as the host shows an
+   * agent's — selection, copy, find, links, scrolling are the host's. The
+   * host draws the terminal below the page, through the view's box: nothing
+   * between the view and the dock (its ancestors in the tab) may paint a
+   * background over it. Built-in plugins only (absent in an iframe). */
+  TerminalView?: ComponentType<TerminalViewProps>;
+}
+
+/** What a `TerminalView` shows, and how. */
+export interface TerminalViewProps {
+  /** One of this plugin's terminals (`PluginTerminalHandle.id`); another id
+   * shows nothing. */
+  terminal: string;
+  /** The person's input through the view reaches the program. Off: the view
+   * still selects, copies, finds, scrolls and opens links; nothing the
+   * person does in it reaches the program. */
+  input: boolean;
+  /** Where a relative path in the terminal opens from. */
+  cwd: string;
 }
 
 /** A dock tab, in one of two forms — by TIER, not by author choice:

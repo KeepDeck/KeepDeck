@@ -3,14 +3,22 @@
  * launches them: under a lease the lifecycle grants the plugin in the
  * workspace it was started from — no pane, no folder of ours. The
  * workspace's close stops them; a handle's close stops that exact session.
- * The plugin API is unchanged: the plugin names neither the lease nor the
- * workspace.
+ * The plugin names neither the lease nor the workspace.
+ *
+ * A process's bytes go to the plugin (`spawn`), or to a terminal the host
+ * keeps and draws (`spawnTerminal`). Such a terminal is the plugin's, and
+ * its history stays after the program exits: it is released when the
+ * plugin closes its handle or when the workspace it was started in closes,
+ * and by no other path but the end of the page life.
  */
-import type { PluginSessionEvent, PluginSessionHandle, PluginSpawnOptions } from "@keepdeck/plugin-api";
+import { errorMessage, type PluginSessionEvent, type PluginSessionHandle, type PluginSpawnOptions, type PluginTerminalHandle } from "@keepdeck/plugin-api";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { SessionMode } from "../../ipc/generated/pty/SessionMode";
+import { log } from "../../ipc/log";
 import type { Session, SessionEvent, SpawnOptions } from "../../ipc/session";
 import { noAnswerText, refusalText } from "../../presentation/lifecycleWords";
 
@@ -19,11 +27,30 @@ export interface PluginSessionsDeps {
   /** The workspace a plugin's process now belongs to — the one on screen —
    * or null with none open. */
   workspace(): string | null;
+  /** The window's claim of its terminals, once it is in: a terminal opened
+   * before it would have no screen, for good. */
+  claimed(): Promise<unknown>;
   open(opts: SpawnOptions, permit: PermitId, owner: LaunchOwner, onEvent: (event: SessionEvent) => void): Promise<Session>;
 }
 
 export interface PluginSessionsBackend {
   spawn(pluginId: string, opts: PluginSpawnOptions, onEvent: (event: PluginSessionEvent) => void): Promise<PluginSessionHandle>;
+  spawnTerminal(pluginId: string, opts: PluginSpawnOptions, onExit: (code: number | null) => void): Promise<PluginTerminalHandle>;
+  /** `workspace` closed: every terminal a plugin started in it is closed —
+   * stopped if it runs, and released. */
+  workspaceClosed(workspace: string): Promise<void>;
+  /** The session of `pluginId`'s terminal `terminal`, until it is closed;
+   * none for another plugin's. */
+  terminalOf(pluginId: string, terminal: string): SessionId | null;
+}
+
+/** A terminal the host keeps for a plugin: whose, started in which
+ * workspace, in which session, and how it closes. */
+interface PluginTerminal {
+  pluginId: string;
+  workspace: string;
+  session: SessionId;
+  close(): Promise<void>;
 }
 
 /** The launch a plugin's own process is leased as: the plugin's, in the
@@ -35,33 +62,40 @@ export function pluginLaunch(pluginId: string, workspace: string, cwd: string | 
 }
 
 export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBackend {
+  /** The plugins' terminals that are not closed, by terminal id. */
+  const terminals = new Map<string, PluginTerminal>();
+
+  /** The workspace on screen, which a plugin's process is started in. */
+  function workspaceOnScreen(): string {
+    const workspace = deps.workspace();
+    if (workspace === null) throw new Error("no workspace is open to run a plugin's process in");
+    return workspace;
+  }
+
+  /** Open `pluginId`'s process in `workspace` under the plugin's lease, its
+   * output going where `mode` says. */
+  async function launch(pluginId: string, workspace: string, opts: PluginSpawnOptions, mode: SessionMode, onEvent: (event: SessionEvent) => void): Promise<Session> {
+    // One folder for the lease and the spawn: the door admits the process
+    // only into the folder its lease names.
+    const cwd = opts.cwd ?? null;
+    const ask = pluginLaunch(pluginId, workspace, cwd);
+    const reply = await deps.lease(ask);
+    if (reply.kind !== "answered") throw new Error(noAnswerText(reply));
+    if (reply.answer.kind === "refused") throw new Error(refusalText(reply.answer.refusal));
+    if (reply.answer.kind !== "leased") throw new Error(`the lifecycle answered a launch lease with "${reply.answer.kind}"`);
+    return deps.open(
+      { command: opts.command ?? null, args: opts.args ?? [], env: opts.env ?? [], cwd, cols: opts.cols, rows: opts.rows, mode },
+      reply.answer.permit,
+      ask.owner,
+      onEvent,
+    );
+  }
+
   return {
     async spawn(pluginId, opts, onEvent) {
-      const workspace = deps.workspace();
-      if (workspace === null) throw new Error("no workspace is open to run a plugin's process in");
-      // One folder for the lease and the spawn: the door admits the process
-      // only into the folder its lease names.
-      const cwd = opts.cwd ?? null;
-      const ask = pluginLaunch(pluginId, workspace, cwd);
-      const owner = ask.owner;
-      const reply = await deps.lease(ask);
-      if (reply.kind !== "answered") throw new Error(noAnswerText(reply));
-      if (reply.answer.kind === "refused") throw new Error(refusalText(reply.answer.refusal));
-      if (reply.answer.kind !== "leased") throw new Error(`the lifecycle answered a launch lease with "${reply.answer.kind}"`);
-      const session = await deps.open(
-        {
-          command: opts.command ?? null,
-          args: opts.args ?? [],
-          env: opts.env ?? [],
-          cwd,
-          cols: opts.cols,
-          rows: opts.rows,
-          // A plugin renders its process itself: the raw bytes come to it.
-          mode: "bytes",
-        },
-        reply.answer.permit,
-        owner,
-        (event) => onEvent(event.type === "output" ? { type: "output", bytes: event.bytes } : { type: "exit", code: event.code }),
+      // A plugin that renders its process itself: the raw bytes come to it.
+      const session = await launch(pluginId, workspaceOnScreen(), opts, "bytes", (event) =>
+        onEvent(event.type === "output" ? { type: "output", bytes: event.bytes } : { type: "exit", code: event.code }),
       );
       return {
         id: String(session.id),
@@ -69,6 +103,35 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
         resize: session.resize,
         close: () => session.stop().then(() => {}),
       };
+    },
+    async spawnTerminal(pluginId, opts, onExit) {
+      const workspace = workspaceOnScreen();
+      await deps.claimed();
+      // The output goes to the window's terminals, never to the page: what
+      // the session's channel tells is its exit alone.
+      const session = await launch(pluginId, workspace, opts, "pane", (event) => {
+        if (event.type === "exit") onExit(event.code);
+      });
+      const id = String(session.id);
+      let closing: Promise<void> | null = null;
+      const close = (): Promise<void> =>
+        (closing ??= (async () => {
+          terminals.delete(id);
+          await session.stop().catch((thrown: unknown) => {
+            // Usually "already gone": nothing is left to stop.
+            log.debug("web:plugin", `${pluginId}: stopping terminal ${id} failed: ${errorMessage(thrown)}`);
+          });
+          await session.release();
+        })());
+      terminals.set(id, { pluginId, workspace, session: session.id, close });
+      return { id, stop: () => session.stop().then(() => {}), close };
+    },
+    async workspaceClosed(workspace) {
+      await Promise.all([...terminals.values()].filter((terminal) => terminal.workspace === workspace).map((terminal) => terminal.close()));
+    },
+    terminalOf(pluginId, terminal) {
+      const kept = terminals.get(terminal);
+      return kept?.pluginId === pluginId ? kept.session : null;
     },
   };
 }

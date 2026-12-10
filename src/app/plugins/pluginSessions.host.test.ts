@@ -3,6 +3,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginSessions } from "@keepdeck/plugin-api";
+import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import { callsOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
@@ -23,10 +26,10 @@ describe("a plugin's own processes, on the host", () => {
 
   async function opened() {
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    const ws = await d.workspaceUp();
     const sessions: PluginSessions | null = d.stub.sessions;
     if (!sessions) throw new Error("the stub plugin was handed no process door");
-    return { d, sessions };
+    return { d, ws, sessions };
   }
 
   /** Start the stub program through the plugin's door, in `cwd`; what it
@@ -62,5 +65,54 @@ describe("a plugin's own processes, on the host", () => {
     await host().until("it answers", () => said().includes("\nfrom nowhere\r"), 15_000);
     expect(callsOf(host(), "lifecycle_lease")).toEqual([{ lease: expect.objectContaining({ dir: null }) }]);
     await handle.close();
+  });
+
+  describe("a terminal the host keeps for it", () => {
+    /** The stub program started through the terminal door a built-in is
+     * handed: what the window's terminals tell from then on, and the exits
+     * the plugin is told. */
+    async function kept(d: Deck, sessions: PluginSessions) {
+      const heard: TerminalFact[] = [];
+      d.runtime.terminals.subscribe((fact) => heard.push(fact));
+      const spawnTerminal = sessions.spawnTerminal;
+      if (!spawnTerminal) throw new Error("the stub plugin was handed no terminal door");
+      const { command, args } = d.stubProcess();
+      const exits: (number | null)[] = [];
+      const handle = await spawnTerminal({ command: command ?? undefined, args, cols: 80, rows: 24 }, (code) => exits.push(code));
+      const session: SessionId = Number(handle.id);
+      const freed = () => heard.some((fact) => fact.kind === "freed" && fact.session === session);
+      return { handle, session, heard, exits, freed };
+    }
+
+    /** Close `ws` as a person does who agreed to what the close stops. */
+    async function closeWorkspace(d: Deck, ws: WorkspaceRef) {
+      const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+      expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
+    }
+
+    it("runs its program for the window's terminals, telling the plugin its exit alone; the exit frees nothing, its close does", async () => {
+      const { d, sessions } = await opened();
+      const t = await kept(d, sessions);
+      expect(callsOf(host(), "pty_open")).toEqual([expect.objectContaining({ spec: expect.objectContaining({ mode: "pane" }) })]);
+      await host().until("its program spoke to its terminal", () => t.heard.some((fact) => fact.kind === "launched" && fact.session === t.session), 15_000);
+      await t.handle.stop();
+      await host().until("the plugin is told it exited", () => t.exits.length === 1, 15_000);
+      // None of its output came to the page; its terminal and history stay.
+      expect(host().tape.some(({ way, line }) => way === "← host" && line.includes('"type":"output"'))).toBe(false);
+      expect(callsOf(host(), "pty_release")).toEqual([]);
+      expect(t.freed()).toBe(false);
+      await t.handle.close();
+      expect(callsOf(host(), "pty_release")).toEqual([{ session: t.session }]);
+      await host().until("its terminal is freed", t.freed, 15_000);
+    });
+
+    it("is freed with the workspace it was started in, though the plugin closes nothing", async () => {
+      const { d, ws, sessions } = await opened();
+      const t = await kept(d, sessions);
+      await host().until("its program spoke to its terminal", () => t.heard.some((fact) => fact.kind === "launched" && fact.session === t.session), 15_000);
+      await closeWorkspace(d, ws);
+      await host().until("its terminal is freed", t.freed, 15_000);
+      expect(callsOf(host(), "pty_release")).toEqual([{ session: t.session }]);
+    });
   });
 });

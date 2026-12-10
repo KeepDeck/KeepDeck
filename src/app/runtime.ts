@@ -185,7 +185,8 @@ export function createAppRuntime(
 ) {
   const downloads = new DownloadManager(downloadBackend);
   // A plugin's own process belongs to the workspace on screen when it is
-  // started; the deck store is built below, and read only at a launch.
+  // started; the deck store is built below, and read only at a launch. A
+  // terminal a plugin keeps waits for the window's claim, built below too.
   const plugins = createPluginManager(
     downloads,
     {
@@ -194,6 +195,7 @@ export function createAppRuntime(
         const { activeId, workspaces } = deckStore.getSnapshot();
         return workspaces.some((ws) => ws.id === activeId) ? activeId : null;
       },
+      claimed: () => terminals.claimed(),
     },
     registry,
     builtins,

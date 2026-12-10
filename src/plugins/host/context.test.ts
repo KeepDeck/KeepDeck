@@ -73,7 +73,7 @@ function fakeDeps() {
     rpc: { request: vi.fn() },
     http: { get: vi.fn() },
     env: { get: vi.fn() },
-    sessions: { spawn: vi.fn() },
+    sessions: { spawn: vi.fn(), spawnTerminal: vi.fn() },
     ports: { allocate: vi.fn() },
     opener: { openUrl: vi.fn(), openPath: vi.fn(), openPathWith: vi.fn() },
     fs: { readDir: vi.fn(), readFile: vi.fn(), watch: vi.fn(() => ({ ready: Promise.resolve(), dispose: vi.fn() })) },
@@ -120,6 +120,11 @@ function fakeDeps() {
     processes: { stop: vi.fn(async () => {}) },
     commands: vi.fn(() => commandsPort),
     resources: vi.fn(() => ({ path: vi.fn(async () => null) })),
+    terminalView: vi.fn((pluginId: string) => {
+      const View = () => null;
+      View.displayName = `TerminalView of ${pluginId}`;
+      return View;
+    }),
     ui,
     notifications: vi.fn(() => vi.fn()),
     log: vi.fn(() => logger),
@@ -127,6 +132,35 @@ function fakeDeps() {
   };
   return { deps, logger, events, settingsView, storage, services, ui, commandsPort };
 }
+
+describe("buildPluginContext — the host's terminals, by tier", () => {
+  it("gives a built-in the terminal view made for it, once per activation, and the terminal door", async () => {
+    const { deps, services } = fakeDeps();
+    const { ctx } = buildPluginContext(manifest("p"), "builtin", createContributionRegistries(), deps);
+    expect(deps.terminalView).toHaveBeenCalledTimes(1);
+    expect(deps.terminalView).toHaveBeenCalledWith("p");
+    const view = ctx.ui.TerminalView;
+    expect(view?.displayName).toBe("TerminalView of p");
+    // Read again, it is the same component: a new one would remount its hole.
+    expect(ctx.ui.TerminalView).toBe(view);
+    expect(deps.terminalView).toHaveBeenCalledTimes(1);
+    const onExit = vi.fn();
+    await ctx.services.sessions.spawnTerminal?.({ cols: 80, rows: 24 }, onExit);
+    expect(services.sessions.spawnTerminal).toHaveBeenCalledWith({ cols: 80, rows: 24 }, onExit);
+  });
+
+  it("gives an external plugin neither: its processes' bytes stay its own", async () => {
+    const { deps, services } = fakeDeps();
+    const { ctx } = buildPluginContext(manifest("p"), "external", createContributionRegistries(), deps);
+    expect(ctx.ui.TerminalView).toBeUndefined();
+    expect("TerminalView" in ctx.ui).toBe(false);
+    expect(ctx.services.sessions.spawnTerminal).toBeUndefined();
+    expect(deps.terminalView).not.toHaveBeenCalled();
+    const onEvent = vi.fn();
+    await ctx.services.sessions.spawn({ cols: 80, rows: 24 }, onEvent);
+    expect(services.sessions.spawn).toHaveBeenCalledWith({ cols: 80, rows: 24 }, onEvent);
+  });
+});
 
 describe("buildPluginContext", () => {
   it("routes UI and settings registrations into the matching registries, tagged by plugin", () => {

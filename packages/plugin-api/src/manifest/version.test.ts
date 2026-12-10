@@ -60,4 +60,8 @@ describe("satisfiesApiFloor", () => {
     expect(satisfiesApiFloor(85)).toBe(false);
     expect(MIN_COMPATIBLE_API_VERSION).toBe(86);
   });
+
+  it("loads a plugin built against the host's terminal (88) and still every one built since the floor: the terminal is additive", () => {
+    for (const floor of [86, 87, 88]) expect(satisfiesApiFloor(floor)).toBe(true);
+  });
 });

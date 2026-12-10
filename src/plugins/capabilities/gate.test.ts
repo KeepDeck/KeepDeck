@@ -5,10 +5,11 @@ import type {
   PluginManifest,
   PluginSessionHandle,
   PluginSpawnOptions,
+  PluginTerminalHandle,
 } from "@keepdeck/plugin-api";
 import { createCapabilityGate, type ServiceBackends } from "./gate";
 import { NO_PERMISSIONS, type ResolvedPermissions } from "./permissions";
-import { speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
+import { present, speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
 import { recordOf, stringOf } from "../../testing/values.test-support";
 
 const manifest = (capabilities: Capability[]): PluginManifest => ({
@@ -34,6 +35,7 @@ function fakeBackend() {
     resize: vi.fn(),
     close: vi.fn(),
   };
+  const terminal: PluginTerminalHandle = { id: "t1", stop: vi.fn(), close: vi.fn() };
   const backend: ServiceBackends = {
     downloads: {
       start: vi.fn(async function* () {}),
@@ -58,7 +60,7 @@ function fakeBackend() {
       request: vi.fn(async () => ({ result: "{}", sentAt: 1 })),
       stop: vi.fn(async () => {}),
     },
-    sessions: { spawn: vi.fn(async () => handle) },
+    sessions: { spawn: vi.fn(async () => handle), spawnTerminal: vi.fn(async () => terminal) },
     opener: {
       openUrl: vi.fn(async () => {}),
       openPath: vi.fn(async () => {}),
@@ -110,7 +112,7 @@ function fakeBackend() {
       watch: vi.fn(() => ({ ready: Promise.resolve(), dispose: vi.fn() })),
     },
   };
-  return { backend, handle };
+  return { backend, handle, terminal };
 }
 
 function fakeLog() {
@@ -246,6 +248,35 @@ describe("createCapabilityGate — sessions.spawn", () => {
     );
     expect(backend.sessions.spawn).not.toHaveBeenCalled();
     expect(log.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("createCapabilityGate — sessions.spawnTerminal", () => {
+  // One rule for both kinds of session: a plugin that may run a command with
+  // its bytes may run it in a terminal the host keeps, and no other.
+  const gateOf = (capabilities: Capability[], diagnostics: "log" | "silent" = "silent") => {
+    const fake = fakeBackend();
+    const log = fakeLog();
+    const gate = createCapabilityGate(manifest(capabilities), fake.backend, { diagnostics, log, permissions: NO_PERMISSIONS });
+    return { ...fake, log, gate };
+  };
+
+  it("admits what spawn admits, as this plugin's, and hands back the backend's own handle", async () => {
+    const { backend, terminal, gate } = gateOf([{ kind: "exec", commands: ["$SHELL", "git"] }]);
+    const onExit = vi.fn();
+    expect(await present(gate.sessions.spawnTerminal, "the terminal door")(spawnOpts(undefined), onExit)).toBe(terminal);
+    await present(gate.sessions.spawnTerminal, "the terminal door")(spawnOpts("/usr/bin/git"), onExit);
+    expect(backend.sessions.spawnTerminal).toHaveBeenCalledWith("p", spawnOpts(undefined), onExit);
+    expect(backend.sessions.spawnTerminal).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses what spawn refuses, never reaching the backend, and says which door", () => {
+    const { backend, log, gate } = gateOf([{ kind: "exec", commands: ["git"] }], "log");
+    const spawnTerminal = present(gate.sessions.spawnTerminal, "the terminal door");
+    expect(() => spawnTerminal(spawnOpts(undefined), vi.fn())).toThrow(/\$SHELL.*exec/);
+    expect(() => spawnTerminal(spawnOpts("curl"), vi.fn())).toThrow(/curl.*exec/);
+    expect(backend.sessions.spawnTerminal).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("sessions.spawnTerminal"));
   });
 });
 

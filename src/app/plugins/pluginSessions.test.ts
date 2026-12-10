@@ -6,21 +6,46 @@ import { createPluginSessions, type PluginSessionsDeps } from "./pluginSessions"
 
 const OPTS = { command: "make", args: ["run"], cwd: "/repo", cols: 80, rows: 24 };
 
-function rig(reply: Reply, workspace: string | null = "ws-a") {
-  const session: Session = {
-    id: 12,
+/** What the sessions a rig opened were told, in order. */
+type Said = string[];
+
+function sessionOf(id: number, said: Said = []): Session {
+  return {
+    id,
     write: vi.fn(async () => {}),
     resize: vi.fn(async () => {}),
-    stop: vi.fn(async () => "exited" as const),
-    release: vi.fn(async () => "nothing" as const),
+    stop: vi.fn(async () => {
+      said.push(`stop ${id}`);
+      return "exited" as const;
+    }),
+    release: vi.fn(async () => {
+      said.push(`release ${id}`);
+      return "freed" as const;
+    }),
   };
+}
+
+function rig(reply: Reply, workspace: string | null = "ws-a") {
+  const said: Said = [];
+  // The first session opened is 12, each next one the next id.
+  const session = sessionOf(12, said);
+  let opened = 0;
+  let screen: () => void = () => {};
+  const claim = new Promise<void>((resolve) => (screen = resolve));
+  const on = { workspace };
   const deps = {
     lease: vi.fn(async () => reply),
-    workspace: () => workspace,
-    open: vi.fn<PluginSessionsDeps["open"]>(async () => session),
+    workspace: () => on.workspace,
+    claimed: vi.fn(() => claim),
+    open: vi.fn<PluginSessionsDeps["open"]>(async () => {
+      opened += 1;
+      return opened === 1 ? session : sessionOf(11 + opened, said);
+    }),
   };
-  return { deps, session, sessions: createPluginSessions(deps) };
+  return { deps, session, said, on, claimIn: () => screen(), sessions: createPluginSessions(deps) };
 }
+
+const LEASED: Reply = { kind: "answered", answer: { kind: "leased", permit: 3 } };
 
 describe("createPluginSessions", () => {
   it("launches a plugin's process under the plugin's lease in the workspace on screen, in the folder it starts in, its bytes its own", async () => {
@@ -63,5 +88,84 @@ describe("createPluginSessions", () => {
       { type: "output", bytes: Uint8Array.from([104]) },
       { type: "exit", code: 2 },
     ]);
+  });
+});
+
+describe("a plugin's terminal", () => {
+  /** A terminal of `pluginId`'s, started with the window's claim in. */
+  async function started(r: ReturnType<typeof rig>, pluginId = "p.run", onExit: (code: number | null) => void = () => {}) {
+    r.claimIn();
+    return r.sessions.spawnTerminal(pluginId, OPTS, onExit);
+  }
+
+  it("waits for the window's claim before it asks for a lease: a terminal opened before it has no screen", async () => {
+    const r = rig(LEASED);
+    const spawning = r.sessions.spawnTerminal("p.run", OPTS, () => {});
+    await Promise.resolve();
+    expect(r.deps.lease).not.toHaveBeenCalled();
+    r.claimIn();
+    const handle = await spawning;
+    expect(r.deps.lease).toHaveBeenCalledWith({ kind: "launch", workspace: "ws-a", owner: { kind: "plugin", plugin: "p.run", workspace: "ws-a" }, dir: "/repo" });
+    expect(handle.id).toBe("12");
+  });
+
+  it("is opened for the window's terminals, its exit alone told to the plugin", async () => {
+    const r = rig(LEASED);
+    const exits: (number | null)[] = [];
+    await started(r, "p.run", (code) => exits.push(code));
+    expect(r.deps.open).toHaveBeenCalledWith(expect.objectContaining({ command: "make", cwd: "/repo", mode: "pane" }), 3, { kind: "plugin", plugin: "p.run", workspace: "ws-a" }, expect.any(Function));
+    const deliver = r.deps.open.mock.calls[0][3];
+    deliver({ type: "exit", success: false, code: 2 });
+    expect(exits).toEqual([2]);
+  });
+
+  it("closes by stopping its program, then releasing it — once, however often it is closed", async () => {
+    const r = rig(LEASED);
+    const handle = await started(r);
+    await Promise.all([handle.close(), handle.close()]);
+    await handle.close();
+    expect(r.said).toEqual(["stop 12", "release 12"]);
+  });
+
+  it("releases nothing on a stop or on its program's exit: the terminal and its history stay", async () => {
+    const r = rig(LEASED);
+    const handle = await started(r);
+    await handle.stop();
+    r.deps.open.mock.calls[0][3]({ type: "exit", success: true, code: 0 });
+    expect(r.said).toEqual(["stop 12"]);
+    expect(r.sessions.terminalOf("p.run", handle.id)).toBe(12);
+  });
+
+  it("is released when the workspace it was started in closes, and only that workspace's are", async () => {
+    const r = rig(LEASED);
+    const here = await started(r);
+    r.on.workspace = "ws-b";
+    const there = await started(r);
+    await r.sessions.workspaceClosed("ws-a");
+    expect(r.said).toEqual(["stop 12", "release 12"]);
+    expect(r.sessions.terminalOf("p.run", here.id)).toBeNull();
+    expect(r.sessions.terminalOf("p.run", there.id)).toBe(13);
+    // Its handle's close after that is spent.
+    await here.close();
+    expect(r.said).toEqual(["stop 12", "release 12"]);
+  });
+
+  it("is shown to the plugin that opened it alone, until it is closed", async () => {
+    const r = rig(LEASED);
+    const handle = await started(r, "p.run");
+    expect(r.sessions.terminalOf("p.run", handle.id)).toBe(12);
+    expect(r.sessions.terminalOf("p.other", handle.id)).toBeNull();
+    expect(r.sessions.terminalOf("p.run", "99")).toBeNull();
+    await handle.close();
+    expect(r.sessions.terminalOf("p.run", handle.id)).toBeNull();
+  });
+
+  it("starts nothing the machine will not lease, nor with no workspace open", async () => {
+    const refused = rig({ kind: "answered", answer: { kind: "refused", refusal: { kind: "archived" } } });
+    await expect(started(refused)).rejects.toThrow(refusalText({ kind: "archived" }));
+    const nowhere = rig(LEASED, null);
+    await expect(started(nowhere)).rejects.toThrow(/no workspace is open/);
+    expect(refused.deps.open).not.toHaveBeenCalled();
+    expect(nowhere.deps.lease).not.toHaveBeenCalled();
   });
 });
