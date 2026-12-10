@@ -3,8 +3,8 @@
 //! block cursor's cells already coloured, the highlights already split per row
 //! — where term_gpu read term_core's grid through a palette and colour
 //! constants; it lays cells out in the pane's physical pixels; both glyph
-//! paths set glyphs on the cell's baseline; highlights and bar cursors are
-//! drawn over the text.
+//! paths set glyphs on the cell's baseline; highlights — but a tint the
+//! Frame lays under the glyphs — and bar cursors are drawn over the text.
 //!
 //! The instances one pane draws for one Frame, in drawing order: the rects
 //! under the text (cell backgrounds and decorations, the highlights laid
