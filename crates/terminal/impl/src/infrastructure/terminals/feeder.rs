@@ -789,6 +789,7 @@ impl Feeder {
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(draw.view.0, cols, top, count);
         let overlay = Overlay {
+            found: None,
             highlights: &draw.highlights,
             cursor: draw.cursor,
             preedit: draw.preedit.as_deref(),

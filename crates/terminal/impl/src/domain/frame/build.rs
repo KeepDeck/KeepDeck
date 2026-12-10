@@ -38,8 +38,10 @@ pub struct Built {
 /// rows are known by the ids keepdeck-vt gives the screen's; its columns
 /// are the view's: the history laid out at the view's width, the screen cut
 /// to it (`RenderView::width`). The text composed is laid over the cells
-/// from the cursor on, and the cursor is drawn after it. The thumb stands
-/// where the view does among the rows held ([`thumb_at`]).
+/// from the cursor on, and the cursor is drawn after it. The search's hits
+/// on the lines of the Frame's rows are laid first, the found text and the
+/// one the search stands on, under the overlay's own highlights. The thumb
+/// stands where the view does among the rows held ([`thumb_at`]).
 pub fn build(
     screen: RenderView<'_>,
     viewport: Viewport,
@@ -90,9 +92,15 @@ pub fn build(
             *slot = cell;
         }
     }
+    let found: Vec<Highlight> = match (overlay.found, rows.first(), rows.last()) {
+        (Some(found), Some(first), Some(last)) => {
+            found.highlights(first.id.line..=last.id.line).collect()
+        }
+        _ => Vec::new(),
+    };
     let highlights = spans(
         &screen,
-        overlay.highlights,
+        found.iter().chain(overlay.highlights),
         &rows,
         &starts,
         shown.start,
@@ -637,14 +645,15 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
 ///
 /// - **Linear:** start and end put in reading order, each row clipped to its
 ///   columns. A point's column counts along its whole line: a row of the
-///   line shows the cells from its own start (`starts`, by row).
+///   line shows the cells from its own start (`starts`, by row). The rows
+///   go in line order: the first the run covers is found by halving them.
 /// - **Rect:** each point stands on the row of its line that holds its cell
 ///   at the view's width ([`locate`]); every row from the upper one to the
 ///   lower one spans the same columns, from the left point's to the right
 ///   one's. The Frame's first row is held row `first`.
-fn spans(
+fn spans<'h>(
     screen: &RenderView<'_>,
-    highlights: &[Highlight],
+    highlights: impl IntoIterator<Item = &'h Highlight>,
     rows: &[FrameRow],
     starts: &[u32],
     first: usize,
@@ -679,12 +688,13 @@ fn spans(
             Shape::Linear => {
                 let start = highlight.start.min(highlight.end);
                 let end = highlight.start.max(highlight.end);
-                let covered = rows.iter().zip(starts).enumerate();
+                let at = rows.partition_point(|row| row.id.line < start.line);
+                let covered = rows[at..].iter().zip(&starts[at..]);
+                let covered = (at..)
+                    .zip(covered)
+                    .take_while(|(_, (row, _))| row.id.line <= end.line);
                 spans.extend(covered.filter_map(|(index, (row, &row_start))| {
                     let line = row.id.line;
-                    if line < start.line || line > end.line {
-                        return None;
-                    }
                     let cols = row.cells.len() as u32;
                     let from = if line == start.line { start.col } else { 0 };
                     let to = if line == end.line { end.col } else { u32::MAX };

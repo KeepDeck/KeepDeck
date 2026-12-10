@@ -15,6 +15,7 @@ use std::time::Duration;
 use keepdeck_vt::{LineNo, RowId};
 
 use crate::domain::scroll::Segment;
+use crate::domain::search::Found;
 use crate::domain::theme::Rgba;
 
 /// What one pane shows at one moment: everything the painter draws, nothing it
@@ -222,11 +223,12 @@ pub enum SpanLook {
 
 // ---- the builder's inputs ----
 
-/// What a view lays over the screen it shows: the highlighted runs, the
-/// cursor's look, the text an input method composes at the cursor and
-/// has not committed, and its scrollbar.
+/// What a view lays over the screen it shows: its search's hits, then the
+/// highlighted runs, the cursor's look, the text an input method composes
+/// at the cursor and has not committed, and its scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay<'a> {
+    pub found: Option<&'a Found>,
     pub highlights: &'a [Highlight],
     pub cursor: CursorLook,
     pub preedit: Option<&'a str>,

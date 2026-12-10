@@ -6,7 +6,9 @@ use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
 
 use super::contrast::readable;
 use super::*;
+use crate::domain::attempt::Attempt;
 use crate::domain::scroll::{stops_after, Segment};
+use crate::domain::search::{Finding, Found, History, SearchOptions};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
@@ -64,6 +66,7 @@ fn history() -> VtEmulator {
 /// `highlights`, and no composition.
 fn focused(highlights: &[Highlight]) -> Overlay<'_> {
     Overlay {
+        found: None,
         highlights,
         cursor: CursorLook::Focused { on: true },
         preedit: None,
@@ -316,6 +319,7 @@ fn under_each_cursor<T>(
         let bytes = format!("{bytes}\x1b[1;2H\x1b[{decscusr} q");
         let em = screen(6, 2, bytes.as_bytes());
         let overlay = Overlay {
+            found: None,
             highlights,
             cursor,
             preedit: None,
@@ -707,6 +711,73 @@ fn highlights_keep_the_order_given() {
     assert_eq!(
         f.highlights.iter().map(|s| s.row).collect::<Vec<_>>(),
         [1, 0]
+    );
+}
+
+/// The hits of `query` on `em`'s lines, as a view's search finds them:
+/// its live lines read, then its history, chunk by chunk.
+fn found_on(em: &mut VtEmulator, query: &str) -> Found {
+    let attempt = Attempt::default().next();
+    let change = Finding::find(1, query, SearchOptions::default(), attempt, History::of(em));
+    let mut finding = change.finding;
+    if let Some(rescan) = change.rescan {
+        let hits = rescan.read(em).hits;
+        finding = finding
+            .rescanned(rescan.attempt, rescan.from, &hits)
+            .expect("its own rescan")
+            .finding;
+    }
+    while let Some((out, chunk)) = finding.chunk() {
+        let scanned = chunk.read(em);
+        finding = out
+            .scanned(chunk.attempt, &scanned)
+            .expect("its own chunk")
+            .finding;
+    }
+    finding.found().clone()
+}
+
+#[test]
+fn a_search_s_hits_are_tinted_on_the_shown_rows_alone_under_the_selection_and_the_link() {
+    // `ab` and `ab ab` in the history, `cd ab` and `zz` on the screen.
+    let mut em = screen(6, 2, b"ab\r\nab ab\r\ncd ab\r\nzz");
+    let found = found_on(&mut em, "ab");
+    assert_eq!(found.count(), 4);
+    let link = Highlight {
+        kind: HighlightKind::Link,
+        ..selection((1, 0), (1, 2))
+    };
+    let laid = [selection((2, 0), (2, 5)), link];
+    let overlay = Overlay {
+        found: Some(&found),
+        ..focused(&laid)
+    };
+    let f = build(em.view(), at(1, 0.0), 2, &theme(), &overlay).frame;
+    assert_eq!(lines(&f), [1, 2]);
+    let t = theme();
+    let spans: Vec<_> = f
+        .highlights
+        .iter()
+        .map(|span| {
+            (
+                span.row,
+                span.start_col,
+                span.end_col,
+                span.color,
+                span.look,
+            )
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            (0, 0, 2, t.found, SpanLook::Tint),
+            (0, 3, 5, t.found, SpanLook::Tint),
+            (1, 3, 5, t.found_current, SpanLook::Tint),
+            (1, 0, 5, t.selection, SpanLook::Tint),
+            (0, 0, 2, t.foreground, SpanLook::Underline),
+        ],
+        "line 0's hit is not shown; the newest is the current one"
     );
 }
 
@@ -1338,6 +1409,7 @@ fn the_cursor_past_a_narrower_view_s_cut_is_not_drawn_and_a_pending_wrap_stays_o
 /// look and `preedit` composed in it.
 fn overlaid(em: &VtEmulator, cursor: CursorLook, preedit: Option<&str>) -> Built {
     let overlay = Overlay {
+        found: None,
         highlights: &[],
         cursor,
         preedit,
@@ -1419,6 +1491,7 @@ fn the_caret_is_the_cursor_s_cell_hidden_or_not_and_none_off_the_view() {
     );
     let off = history();
     let overlay = Overlay {
+        found: None,
         highlights: &[],
         cursor: CursorLook::Unfocused,
         preedit: Some("x"),
