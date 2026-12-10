@@ -43,7 +43,8 @@ export interface AgentTerminalProps {
  * through, once there is a session, and the launch overlay over it until
  * the program speaks. The hole's input holds the keyboard while the pane is
  * the selected one on screen and nothing covers it; the terminal's title
- * names the pane.
+ * names the pane. A hole is one session's view, its find bar with it: a new
+ * session is shown through a new hole.
  */
 export function AgentTerminal({
   paneId,
@@ -66,11 +67,11 @@ export function AgentTerminal({
   useEffect(() => {
     if (title !== null) named.current(title);
   }, [title]);
-  const holdInput = useHoleKeyboard(paneId, { visible, selected, keyboardFocusEnabled });
+  const keyboard = useHoleKeyboard(paneId, { visible, selected, keyboardFocusEnabled });
 
   return (
     <>
-      {session !== null && <TerminalHole session={session} input={holdInput} cwd={cwd} />}
+      {session !== null && <TerminalHole key={session} session={session} keyboard={keyboard} cwd={cwd} />}
       {launching && <TerminalLaunching startupSince={startupSince} startupSlow={startupSlow} onForkStalled={onForkStalled} />}
     </>
   );

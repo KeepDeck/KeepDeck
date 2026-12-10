@@ -3,7 +3,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSink } from "../../app/usePaneRun";
+import { present } from "@keepdeck/plugin-api/testing";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
+import type { HoleCalls, TerminalSurface } from "../../app/terminalSurface";
 import { createFileOpenManager, TerminalSurfaceProvider } from "../../app/testing";
 import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 
@@ -37,10 +39,13 @@ vi.mock("../../app/useTerminalTitle", async () => {
 import { AgentTerminal, type AgentTerminalProps } from "./AgentTerminal";
 
 const holes: number[] = [];
-const surface = {
-  hole: (_element: HTMLElement, session: number) => {
+// What each hole calls on, the latest last: its Cmd+F opens its find bar.
+const calls: HoleCalls[] = [];
+const surface: TerminalSurface = {
+  hole: (_element, session, handed) => {
     holes.push(session);
-    return () => {};
+    calls.push(handed);
+    return { search() {}, release() {} };
   },
 };
 const paneInputFocus = createPaneInputFocusController();
@@ -54,6 +59,7 @@ beforeEach(() => {
   registry.sinks.splice(0);
   titles.current = null;
   holes.splice(0);
+  calls.splice(0);
   document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
@@ -140,5 +146,40 @@ describe("AgentTerminal — an agent's terminal in its pane", () => {
     expect(document.activeElement).toBe(input);
     mount({ selected: true, keyboardFocusEnabled: false });
     expect(document.activeElement).not.toBe(input);
+  });
+
+  describe("with its find bar open", () => {
+    const field = () => present(document.querySelector<HTMLInputElement>(".find-bar__input"), "the find field");
+    const input = () => present(document.querySelector("textarea"), "the hole's input");
+    const open = () => act(() => calls[calls.length - 1]?.find());
+
+    it("leaves the keyboard in the field when the pane takes it — a click into the bar of a pane not selected yet", () => {
+      mount();
+      open();
+      act(() => field().focus());
+      mount({ selected: true });
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("blurs the field too when the pane lets the keyboard go, and gives the hole the keyboard back on Escape", () => {
+      mount({ selected: true });
+      open();
+      expect(document.activeElement).toBe(field());
+      mount({ selected: true, keyboardFocusEnabled: false });
+      expect(document.activeElement).not.toBe(field());
+      mount({ selected: true });
+      act(() => field().focus());
+      act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })));
+      expect(document.querySelector(".find-bar")).toBeNull();
+      expect(document.activeElement).toBe(input());
+    });
+
+    it("goes with the session's hole: a new session shows through a new hole, its bar closed", () => {
+      mount({ session: 4 });
+      open();
+      mount({ session: 5 });
+      expect(holes).toEqual([4, 5]);
+      expect(document.querySelector(".find-bar")).toBeNull();
+    });
   });
 });

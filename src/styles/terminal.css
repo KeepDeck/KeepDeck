@@ -118,6 +118,82 @@ html[data-terminals="below"] .pane__body {
   pointer-events: none;
 }
 
+/* A terminal's find bar (FindBar.tsx): it floats over the terminal's top
+   right, a sibling of the hole in the pane's body — outside the hole, so the
+   hole's pointer, wheel and focus never reach it, and out of the body's flow,
+   so it takes no rows: in flow, each opening and closing would resize the
+   terminal, and every program in it would redraw. Opaque, in the float
+   shell (float.css); the display's layer is below the page, so the bar
+   paints over the terminal and cuts nothing of it. */
+.find-bar {
+  position: absolute;
+  top: 10px;
+  right: 20px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: min(500px, calc(100% - 40px));
+  padding: 4px;
+  border-radius: var(--kd-radius-pop);
+}
+
+/* The field, with its toggles inside it at its end. */
+.find-bar__field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 2px 1px 8px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  background-color: var(--kd-tile);
+}
+
+.find-bar__field:focus-within {
+  border-color: var(--kd-seam-strong);
+}
+
+.find-bar__input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--kd-text);
+  font: inherit;
+  font-size: var(--kd-font-normal);
+}
+
+/* A toggle's glyph is its mark ("Aa", "ab", ".*"), in a box as wide for
+   each, so the three stand as one even row of marks inside the field. */
+.find-bar__toggle {
+  min-width: 22px;
+  line-height: 1;
+}
+
+/* The counter ticks as the history is read: tabular figures, so it does not
+   jitter sideways. */
+.find-bar__counter {
+  flex: none;
+  padding: 0 6px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-bar__counter--quiet {
+  color: var(--kd-text-3);
+}
+
+.find-bar__counter--refused {
+  color: var(--kd-err-strong);
+}
+
 /* The epoch marker (terminalSurface.ts): the box the display finds in the
    page's committed layer tree to know which layout a frame shows. Its size is
    the display's (the marker format, set inline), its offset the epoch, set as

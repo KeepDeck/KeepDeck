@@ -2,14 +2,16 @@ import { errorMessage } from "@keepdeck/plugin-api";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { CssRect } from "../ipc/generated/terminal/CssRect";
+import type { Findings } from "../ipc/generated/terminal/Findings";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { MarkerFormat } from "../ipc/generated/terminal/MarkerFormat";
 import type { Pointer } from "../ipc/generated/terminal/Pointer";
+import type { Search } from "../ipc/generated/terminal/Search";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
 import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
-import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, selectTerminal, terminalLink } from "../ipc/terminal";
+import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
 import { blurOf, FLOATING, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
@@ -24,17 +26,26 @@ export interface TerminalSurface {
   /** Show `session`'s terminal through `element`, as a view of its own,
    * measured every frame something may have moved it, its input — the
    * hole's text input, where the keyboard and the IME are focused — and the
-   * pointer and the wheel over it handed to the terminal, its links to
-   * `links`, until the answer is called. */
-  hole(element: HTMLElement, session: SessionId, links: HoleLinks): () => void;
+   * pointer and the wheel over it handed to the terminal, its links and its
+   * find to `calls`, until the answer's `release`. */
+  hole(element: HTMLElement, session: SessionId, calls: HoleCalls): Hole;
 }
 
-/** What a hole does with its terminal's links, each at the point clicked
- * (CSS px from the hole's top-left): opens the one a Cmd-click found there,
- * and tells a plain click on one how to open it. */
-export interface HoleLinks {
+/** What a hole calls on: its terminal's links, each at the point clicked
+ * (CSS px from the hole's top-left) — opens the one a Cmd-click found
+ * there, and tells a plain click on one how to open it — the find the
+ * hole's Cmd+F asks for, and what its view tells of its search. */
+export interface HoleCalls {
   open(link: Link, at: CssPoint): void;
   hint(at: CssPoint): void;
+  find(): void;
+  found(findings: Findings): void;
+}
+
+/** A hole as its view's: `search` in it, until `release` lets it go. */
+export interface Hole {
+  search(search: Search): void;
+  release(): void;
 }
 
 /** The root's attribute that says how the page sits over the display
@@ -69,14 +80,14 @@ function measureScrims(): MeasuredScrim[] {
 }
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
- * text input, if it has one, what it does with links, and whether its view
+ * text input, if it has one, what it calls on, and whether its view
  * selects anything and has a link under the pointer, as the view last
  * said. */
-interface Hole {
+interface HeldHole {
   element: HTMLElement;
   session: SessionId;
   input: HTMLTextAreaElement | null;
-  links: HoleLinks;
+  calls: HoleCalls;
   selects: boolean;
   link: boolean;
 }
@@ -103,7 +114,8 @@ interface Hole {
  * each sent to the terminal in order, the input left empty. Where the
  * terminal says its caret stands, the input stands too, so an input
  * method's candidates show at the cursor. While its view says it selects,
- * the copy chord and a copy copy the selection.
+ * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
+ * its searches go to its view in the order of its input.
  *
  * The pointer over each hole is its view's too: a press, the moves of a
  * drag — inside the hole or out of it — and of a hover, at most one a
@@ -114,7 +126,7 @@ interface Hole {
  * pointer's point.
  */
 export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface {
-  const holes = new Map<ViewId, Hole>();
+  const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
   let epoch = 0;
@@ -231,23 +243,28 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   });
 
   return {
-    hole(element, session, links) {
+    hole(element, session, calls) {
       const view = nextView++;
       const input = element.querySelector("textarea");
-      const hole: Hole = { element, session, input, links, selects: false, link: false };
+      const hole: HeldHole = { element, session, input, calls, selects: false, link: false };
       holes.set(view, hole);
       resized.observe(element);
-      const letInputGo = input ? takeInput(input, view, session, () => hole.selects) : () => {};
+      const letInputGo = input ? takeInput(input, view, hole) : () => {};
       // A view's pointer shows text until the view says otherwise.
       element.style.cursor = pointerCursor("text");
       const letPointerGo = takePointer(hole, view);
       request();
-      return () => {
-        if (!holes.delete(view)) return;
-        letInputGo();
-        letPointerGo();
-        resized.unobserve(element);
-        request();
+      return {
+        search(search) {
+          if (holes.has(view)) searchTerminal(session, view, search).catch((thrown: unknown) => log.warn("web:terminal", `search: ${errorMessage(thrown)}`));
+        },
+        release() {
+          if (!holes.delete(view)) return;
+          letInputGo();
+          letPointerGo();
+          resized.unobserve(element);
+          request();
+        },
       };
     },
   };
@@ -278,11 +295,11 @@ function copy(session: SessionId, view: ViewId): void {
 }
 
 /**
- * Hand a hole's text input `textarea` to `session`'s terminal, as `view`'s:
- * until the answer is called. Its keys go as the classifier says, told
- * whether the view `selects`: a copy chord copies the view's selection, and
+ * Hand a hole's text input `textarea` to the terminal of `hole`, as
+ * `view`'s: until the answer is called. Its keys go as the classifier says,
+ * told whether the view selects: a copy chord copies the view's selection,
  * select all selects in it — as a copy from the Edit menu copies the
- * selection when there is one. A
+ * selection when there is one — and the find calls the hole's. A
  * composition is sent as it changes, and once it ends — read after the
  * browser has put its text in, as a composition's own end does not say it
  * reliably — it is sent as none, then its text. Text typed outside a
@@ -292,7 +309,8 @@ function copy(session: SessionId, view: ViewId): void {
  * reads the pasteboard in the terminal, and the input's focus is the view's
  * — let go with the input.
  */
-function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: SessionId, selects: () => boolean): () => void {
+function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole): () => void {
+  const { session } = hole;
   const classifier = createKeyClassifier();
   let composing = false;
   let ending: ReturnType<typeof setTimeout> | null = null;
@@ -325,6 +343,10 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
         cancel(event);
         selectTerminal(session, view, "all").catch((thrown: unknown) => log.warn("web:terminal", `select: ${errorMessage(thrown)}`));
         return;
+      case "find":
+        cancel(event);
+        hole.calls.find();
+        return;
     }
   }
 
@@ -343,7 +365,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
   }
 
   const { on, removeAll } = listeners(textarea);
-  on("keydown", (event) => carry(classifier.keydown(fieldsOf(event), selects()), event));
+  on("keydown", (event) => carry(classifier.keydown(fieldsOf(event), hole.selects), event));
   on("keypress", (event) => carry(classifier.keypress(fieldsOf(event)), event));
   on("compositionstart", (event) => {
     // A composition begun before the last one's text was read ends that
@@ -364,7 +386,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
     send(session, { kind: "pasteboard" });
   });
   on("copy", (event) => {
-    if (!selects()) return;
+    if (!hole.selects) return;
     event.preventDefault();
     copy(session, view);
   });
@@ -393,7 +415,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, session: Session
  * more, and claims the window's scroll gesture for the view at most once a
  * frame, at the pointer's last point.
  */
-function takePointer(hole: Hole, view: ViewId): () => void {
+function takePointer(hole: HeldHole, view: ViewId): () => void {
   const { element, session } = hole;
   const pointer = createHolePointer();
   let moved: PointerEvent | null = null;
@@ -439,7 +461,7 @@ function takePointer(hole: Hole, view: ViewId): () => void {
   function open(at: CssPoint): void {
     terminalLink(session, view, at).then(
       (link) => {
-        if (link !== null) hole.links.open(link, at);
+        if (link !== null) hole.calls.open(link, at);
       },
       (thrown: unknown) => log.warn("web:terminal", `link: ${errorMessage(thrown)}`),
     );
@@ -457,7 +479,7 @@ function takePointer(hole: Hole, view: ViewId): () => void {
         return;
       case "send":
         point(verdict.pointer);
-        if (verdict.hint) hole.links.hint(verdict.pointer.at);
+        if (verdict.hint) hole.calls.hint(verdict.pointer.at);
         return;
       case "link":
         open(verdict.at);

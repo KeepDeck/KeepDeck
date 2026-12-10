@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startTerminalSurface, type HoleLinks } from "../../app/terminalSurface";
+import { startTerminalSurface, type HoleCalls } from "../../app/terminalSurface";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { Layout } from "../../ipc/generated/terminal/Layout";
@@ -15,7 +15,7 @@ import { callsOf, useHost, type Host } from "./host";
 import { displayed, paneShell, type Displayed } from "./terminals";
 
 /** Holes whose links go nowhere: no case here clicks one. */
-const NO_LINKS: HoleLinks = { open() {}, hint() {} };
+const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
 
 /** One term_layout call as the page made it. */
 interface Laid {
@@ -180,7 +180,7 @@ while :; do sleep 0.05; done`),
     let rect: CssRect = { x: 12, y: 40, width: 800, height: 480 };
     element.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
     const holed = host().tape.length;
-    const letGo = surface.hole(element, session.id, NO_LINKS);
+    const letGo = surface.hole(element, session.id, NO_CALLS).release;
     await nextFrame();
     expect(laid(host(), holed)).toEqual([]);
     cell.release();
@@ -277,7 +277,7 @@ while :; do sleep 0.05; done`),
     let letGoSecond = () => {};
     expect(
       await oneLayout("a registered hole laid out", () => {
-        letGoSecond = surface.hole(second, session.id, NO_LINKS);
+        letGoSecond = surface.hole(second, session.id, NO_CALLS).release;
       }),
     ).toEqual([...one(88, 24), { view: 2, session: session.id, cols: 40, rows: 10 }]);
     expect(await oneLayout("a let-go hole laid out", () => letGoSecond())).toEqual(one(88, 24));
@@ -400,7 +400,7 @@ while :; do sleep 0.05; done`),
     offStage.getBoundingClientRect = () => new DOMRect(inDock.x, inDock.y, inDock.width, inDock.height);
     let letGoOffStage = () => {};
     const both = await oneLaid("a hole off the stage, in the dock's box, listed whole", () => {
-      letGoOffStage = surface.hole(offStage, session.id, NO_LINKS);
+      letGoOffStage = surface.hole(offStage, session.id, NO_CALLS).release;
     });
     expect(both.layout.shown).toEqual([
       { view: 1, rect, clip: null },

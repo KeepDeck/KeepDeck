@@ -55,6 +55,23 @@ describe("the terminal hole", () => {
   });
 });
 
+describe("the find bar", () => {
+  it("floats over the terminal's top right, out of the pane body's flow, so it takes no rows from the hole", () => {
+    // In flow, each opening and closing would resize the terminal.
+    document.body.innerHTML = `
+      <div class="pane__body">
+        <div class="terminal-hole"></div>
+        <div class="find-bar"></div>
+      </div>
+    `;
+    const bar = styleOf(".find-bar");
+    expect(bar.position).toBe("absolute");
+    expect([bar.top, bar.right]).toEqual(["10px", "20px"]);
+    expect(ruleBody(readStyles("terminal.css"), ".find-bar").width).toBe("min(500px, calc(100% - 40px))");
+    expect(styleOf(".pane__body").position).toBe("relative");
+  });
+});
+
 describe("the epoch marker", () => {
   it("sits at the viewport's origin on a layer of its own, and takes no pointer", () => {
     // The display looks for it at the origin and reads the epoch off its

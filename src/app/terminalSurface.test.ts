@@ -32,9 +32,13 @@ vi.mock("../ipc/terminal", () => ({
     core.asked.push(["link", ...args]);
     return Promise.resolve(core.link);
   },
+  searchTerminal: (...args: unknown[]) => {
+    core.asked.push(["search", ...args]);
+    return Promise.resolve("taken");
+  },
 }));
 
-import { startTerminalSurface, type HoleLinks } from "./terminalSurface";
+import { startTerminalSurface, type Hole, type HoleCalls } from "./terminalSurface";
 import type { TerminalWindow } from "./terminalWindow";
 
 /** A page life's terminals as the surface reads them, their facts told by
@@ -60,6 +64,9 @@ function windowTold() {
     },
   };
 }
+
+/** What a hole calls on, none of which a case asks for. */
+const NO_CALLS: HoleCalls = { open() {}, hint() {}, find() {}, found() {} };
 
 /** A hole as TerminalHole renders it: its box, its text input in it. */
 function holeElement(): { element: HTMLElement; input: HTMLTextAreaElement } {
@@ -87,6 +94,8 @@ function typeInto(input: HTMLTextAreaElement, data: string, inputType = "insertT
 describe("the terminal surface's holes, their text input", () => {
   let told: ReturnType<typeof windowTold>;
   let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let found: number;
+  let held: Hole;
   let letGo: () => void;
 
   beforeEach(() => {
@@ -96,7 +105,9 @@ describe("the terminal surface's holes, their text input", () => {
     document.body.innerHTML = "";
     told = windowTold();
     hole = holeElement();
-    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { open() {}, hint() {} });
+    found = 0;
+    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1) });
+    letGo = held.release;
   });
 
   afterEach(() => {
@@ -189,6 +200,28 @@ describe("the terminal surface's holes, their text input", () => {
     expect(all.defaultPrevented).toBe(true);
   });
 
+  it("opens the hole's find on Cmd+F, by its physical key, sending the terminal nothing", () => {
+    const chord = (key: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { code: "KeyF", key, keyCode: 70, metaKey: true, cancelable: true, ...init });
+    const find = chord("а");
+    hole.input.dispatchEvent(find);
+    expect([found, find.defaultPrevented, sent()]).toEqual([1, true, []]);
+    // ⌃⌘F is the system's full screen: sent, and left to it.
+    const fullScreen = chord("f", { ctrlKey: true });
+    hole.input.dispatchEvent(fullScreen);
+    expect([found, fullScreen.defaultPrevented, sent()]).toEqual([1, false, [{ kind: "key", view: 1, press: expect.objectContaining({ ctrl: true, meta: true }) }]]);
+  });
+
+  it("searches in the hole's view, in order, and nowhere once the hole is let go", () => {
+    held.search({ kind: "find", query: "файл", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 });
+    held.search({ kind: "older" });
+    letGo();
+    held.search({ kind: "end" });
+    expect(core.asked).toEqual([
+      ["search", SESSION, 1, { kind: "find", query: "файл", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 }],
+      ["search", SESSION, 1, { kind: "older" }],
+    ]);
+  });
+
   it("reads a paste in the terminal, from the pasteboard, and not in the input", () => {
     const paste = new Event("paste", { cancelable: true });
     hole.input.dispatchEvent(paste);
@@ -265,9 +298,9 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     hole.element.setPointerCapture = (id: number) => void captured.push(id);
     opened = [];
     hinted = [];
-    const links: HoleLinks = { open: (link, at) => opened.push([link, at]), hint: (at) => hinted.push(at) };
+    const calls: HoleCalls = { ...NO_CALLS, open: (link, at) => opened.push([link, at]), hint: (at) => hinted.push(at) };
     core.link = null;
-    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, links);
+    letGo = startTerminalSurface(told.terminals).hole(hole.element, SESSION, calls).release;
   });
 
   afterEach(() => {

@@ -23,9 +23,10 @@ export interface KeyEventFields {
  * - `send`: the press goes to the terminal now, the event cancelled
  *   (`preventDefault` and `stopPropagation`) when `cancel`;
  * - `await`: the keydown is left alone and its keypress carries the press;
- * - `copy`: the hole's view's selection is copied, and `selectAll`: the
- *   view selects all its text — the event cancelled either way. */
-export type KeyVerdict = { kind: "pass" } | { kind: "send"; press: Press; cancel: boolean } | { kind: "await" } | { kind: "copy" } | { kind: "selectAll" };
+ * - `copy`: the hole's view's selection is copied, `selectAll`: the view
+ *   selects all its text, and `find`: the hole's find bar opens — the event
+ *   cancelled each time. */
+export type KeyVerdict = { kind: "pass" } | { kind: "send"; press: Press; cancel: boolean } | { kind: "await" } | { kind: "copy" } | { kind: "selectAll" } | { kind: "find" };
 
 /** The one owner of which key goes where on a hole: a keydown — told
  * whether the hole's view `selects` anything — and the keypress that may
@@ -39,6 +40,7 @@ const PASS: KeyVerdict = { kind: "pass" };
 const AWAIT: KeyVerdict = { kind: "await" };
 const COPY: KeyVerdict = { kind: "copy" };
 const SELECT_ALL: KeyVerdict = { kind: "selectAll" };
+const FIND: KeyVerdict = { kind: "find" };
 
 /** The kinds of input that put what the person typed in a hole's input,
  * by the DOM's `inputType`: typing — dictation and the emoji picker too —
@@ -154,7 +156,8 @@ function held(event: KeyEventFields): Pick<Press, "shift" | "alt" | "ctrl" | "me
  * for its keypress, which carries what it types (Space, Option's third
  * level): the keypress is sent and cancelled, so the character stays out of
  * the input. A keypress no keydown of the hole awaits — a dialog's Escape
- * handing the keyboard back mid-event — sends nothing.
+ * handing the keyboard back mid-event — sends nothing. Cmd+F opens the
+ * hole's find bar, cancelled: the terminal sends nothing for it.
  */
 export function createKeyClassifier(): KeyClassifier {
   let awaited: Press | null = null;
@@ -167,6 +170,7 @@ export function createKeyClassifier(): KeyClassifier {
       const press = characterPress(event);
       if (isCopyChord(event) && selects) return COPY;
       if (isSelectAllChord(event)) return SELECT_ALL;
+      if (isFindChord(event)) return FIND;
       if (event.metaKey) return { kind: "send", press, cancel: false };
       if (event.ctrlKey) return { kind: "send", press, cancel: true };
       awaited = press;

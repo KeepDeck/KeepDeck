@@ -7,7 +7,7 @@ import {
   type TerminalLinkTarget as KitLinkTarget,
 } from "@keepdeck/terminal-kit";
 import { useRuntimePart } from "../../app/runtimeContext";
-import type { HoleLinks } from "../../app/terminalSurface";
+import type { HoleCalls } from "../../app/terminalSurface";
 import type {
   FileOpenManager,
   FileOpenOutcome,
@@ -47,7 +47,7 @@ function withFileOpen(
  * hint the hole shows, for its while.
  */
 export function useHoleLinks(cwd: string | null): {
-  links: HoleLinks;
+  links: Pick<HoleCalls, "open" | "hint">;
   hint: PaneHint | null;
 } {
   const fileOpen = useRuntimePart("fileOpen");

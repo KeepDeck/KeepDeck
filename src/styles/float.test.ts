@@ -56,6 +56,11 @@ describe("the float shell", () => {
     expect(copies).toEqual([]);
   });
 
+  it("is worn by the find bar floating over a terminal", () => {
+    const head = present(/([^{}]+)\{[^{}]*box-shadow:\s*var\(--kd-shadow-float\)/.exec(readStyles("float.css")), "the float shell rule");
+    expect(head[1].split(",").map((selector) => selector.trim())).toContain(".find-bar");
+  });
+
   it("is not restated by any of its wearers — surface, edge or shadow", () => {
     // The drift this shell ended was RESTATED parts: tooltips on tile, edges
     // on seam-strong. A rule for a shell selector anywhere else that sets

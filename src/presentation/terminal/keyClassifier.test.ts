@@ -57,6 +57,8 @@ function pressed(row: Row): { keydown: KeyVerdict; keypress: KeyVerdict | null }
 
 /** Cmd+A with nothing else held, the select all. */
 const selectsAll = (row: Row) => row.code === "KeyA" && row.meta && !row.shift && !row.alt && !row.ctrl;
+/** Cmd+F with nothing else held, the find. */
+const finds = (row: Row) => row.code === "KeyF" && row.meta && !row.shift && !row.alt && !row.ctrl;
 
 const place = (row: Row) => `${row.layout} ${row.code}${row.shift ? " shift" : ""}${row.alt ? " alt" : ""}${row.ctrl ? " ctrl" : ""}${row.meta ? " meta" : ""}`;
 
@@ -86,7 +88,7 @@ describe("the hole's key classifier", () => {
 
   it("sends a character key with Ctrl and no Cmd from its keydown, cancelled, and one with Cmd uncancelled, Ctrl or not", () => {
     const ctrl = rows.filter((row) => row.press.key === "Char" && row.ctrl && !row.meta);
-    const cmd = rows.filter((row) => row.press.key === "Char" && row.meta && !selectsAll(row));
+    const cmd = rows.filter((row) => row.press.key === "Char" && row.meta && !selectsAll(row) && !finds(row));
     expect(ctrl.length).toBeGreaterThan(0);
     expect(cmd.filter((row) => row.ctrl).length).toBeGreaterThan(0);
     for (const row of ctrl) expect(pressed(row).keydown, place(row)).toEqual({ kind: "send", press: row.press, cancel: true });
@@ -156,6 +158,19 @@ describe("the hole's key classifier", () => {
       expect(createKeyClassifier().keydown(event(row), true), place(row)).toEqual({ kind: "selectAll" });
     }
     for (const row of chord("KeyA", (r) => !selectsAll(r))) expect(createKeyClassifier().keydown(event(row), false).kind, place(row)).toBe("send");
+  });
+
+  it("opens the find on Cmd+F, by its physical key on either layout, cancelled, and on no other chord of F", () => {
+    const find = rows.filter(finds);
+    expect(new Set(find.map((row) => row.layout))).toEqual(new Set(["abc", "russian"]));
+    for (const row of find) {
+      expect(createKeyClassifier().keydown(event(row), false), place(row)).toEqual({ kind: "find" });
+      expect(createKeyClassifier().keydown(event(row), true), place(row)).toEqual({ kind: "find" });
+    }
+    // ⌃⌘F is the system's full screen, ⇧⌘F and ⌥⌘F any Cmd chord.
+    const others = rows.filter((row) => row.code === "KeyF" && row.meta && !finds(row));
+    expect(others.length).toBeGreaterThan(0);
+    for (const row of others) expect(createKeyClassifier().keydown(event(row), false), place(row)).toMatchObject({ kind: "send", cancel: false });
   });
 });
 

@@ -6,6 +6,7 @@ import type { Input } from "./generated/terminal/Input";
 import type { Layout } from "./generated/terminal/Layout";
 import type { Link } from "./generated/terminal/Link";
 import type { MarkerFormat } from "./generated/terminal/MarkerFormat";
+import type { Search } from "./generated/terminal/Search";
 import type { Select } from "./generated/terminal/Select";
 import type { TerminalFact } from "./generated/terminal/TerminalFact";
 import type { TerminalTheme } from "./generated/terminal/TerminalTheme";
@@ -18,10 +19,10 @@ import type { ViewTerminal } from "./generated/terminal/ViewTerminal";
 /**
  * The window's terminal core as the page meets it: a page life's claim of
  * the window's terminals, the layout of its terminal views, the input to a
- * terminal, a view's selection, the copy of its buffer or of a view's
- * selection, the link under a point of a view, the wheel's claim of the
- * window's scroll gesture and the history's limit. Their wire types are
- * generated from Rust (./generated/terminal).
+ * terminal, a view's selection and its search, the copy of its buffer or
+ * of a view's selection, the link under a point of a view, the wheel's
+ * claim of the window's scroll gesture and the history's limit. Their wire
+ * types are generated from Rust (./generated/terminal).
  */
 
 /** What a claim came to: the window's terminals are this page life's, its
@@ -76,6 +77,14 @@ export function copyTerminal(session: SessionId, view: ViewId | null = null): Pr
  * answers whether the session has a terminal to take it. */
 export function selectTerminal(session: SessionId, view: ViewId, select: Select): Promise<Took> {
   return invoke<Took>("term_select", { session, view, select });
+}
+
+/** `search` in `view` of `session`'s terminal, in the order of its input —
+ * a Find per edit of the query keeps its order: answers whether the
+ * session has a terminal to take it. What the search finds comes back as
+ * the view's facts. */
+export function searchTerminal(session: SessionId, view: ViewId, search: Search): Promise<Took> {
+  return invoke<Took>("term_search", { session, view, search });
 }
 
 /** The link a click at `point` (CSS px from the view's top-left) of `view`
