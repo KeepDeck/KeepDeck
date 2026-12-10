@@ -67,6 +67,14 @@ describe("what the find bar hears of its view's search", () => {
     expect(heard(bar, { kind: "refused", asked: 2, query: "a", refusal: "syntax" })).toBe(bar);
   });
 
+  it("follows its latest Find's findings as they change — output read, the history read, a step taken", () => {
+    const answered = searching("x", 3);
+    const streaming = heard(answered, counted(answered.asked, 5, { query: "x", current: 2, scanning: true }));
+    expect(findBarView(streaming)?.counter).toEqual({ text: "2/5+", tone: "count" });
+    const read = heard(streaming, counted(answered.asked, 5, { query: "x", current: 2 }));
+    expect(findBarView(read)?.counter).toEqual({ text: "2/5", tone: "count" });
+  });
+
   it("shows, untouched, the query the view searched or refused — the selection it offered — selected; touched, what was typed", () => {
     const { bar } = opened(FIND_BAR);
     const offered = heard(bar, counted(1, 2, { query: "selected text" }));
@@ -106,16 +114,16 @@ describe("what the find bar hears of its view's search", () => {
 describe("the find bar as it shows", () => {
   const counter = (bar: FindBar) => findBarView(bar)?.counter ?? null;
 
-  it("counts the current hit, 1 the newest, of all — 0 while none is current — with + while the history is read or past the cap", () => {
+  it("counts the current hit, 1 the newest, of all — 0 while none is current, 0/0 with none — with + while the history is read or past the cap", () => {
     expect(counter(searching("x", 12, { current: 3 }))).toEqual({ text: "3/12", tone: "count" });
     expect(counter(searching("x", 12, { current: null }))).toEqual({ text: "0/12", tone: "count" });
     expect(counter(searching("x", 12, { current: 1, scanning: true }))).toEqual({ text: "1/12+", tone: "count" });
     expect(counter(searching("x", 100_000, { current: 1, capped: true }))).toEqual({ text: "1/100000+", tone: "count" });
+    expect(counter(searching("x", 0))).toEqual({ text: "0/0", tone: "count" });
   });
 
-  it("says Searching… while nothing is found yet, No results once nothing is", () => {
-    expect(counter(searching("x", 0, { scanning: true }))).toEqual({ text: "Searching…", tone: "quiet" });
-    expect(counter(searching("x", 0))).toEqual({ text: "No results", tone: "quiet" });
+  it("says Scanning… while nothing is found yet", () => {
+    expect(counter(searching("x", 0, { scanning: true }))).toEqual({ text: "Scanning…", tone: "quiet" });
   });
 
   it("says why a query cannot be searched", () => {

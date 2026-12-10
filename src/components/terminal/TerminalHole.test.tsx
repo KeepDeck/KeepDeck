@@ -163,6 +163,9 @@ describe("TerminalHole", () => {
       expect(host.querySelector('.find-bar__toggle[title="Whole word"]')?.getAttribute("aria-pressed")).toBe("true");
       told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 1, scanning: false, capped: false });
       const older = press({ key: "Enter", code: "Enter", keyCode: 13 });
+      // The view moved to the older hit: the counter follows it.
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false, capped: false });
+      expect(counter()).toBe("2/5");
       const newer = press({ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true });
       const letter = press({ key: "c", code: "KeyC", keyCode: 67 });
       expect(searched.slice(3)).toEqual([{ kind: "older" }, { kind: "newer" }]);

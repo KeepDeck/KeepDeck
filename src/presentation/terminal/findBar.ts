@@ -101,9 +101,10 @@ export function closed(bar: FindBar): FindBarStep {
 /**
  * What the view told of its search. Findings of an earlier Find are past.
  * Untouched, the field shows the query the view searched or refused — the
- * selection it offered — selected. The end of the latest Find's search — the view
- * ended it as its screen switched, answered or not — closes the bar; the
- * end of an earlier Find's is past: the latest replaced that search.
+ * selection it offered — selected. The end of the latest Find's search —
+ * the view ended it as its screen switched, answered or not — closes the
+ * bar; the end of an earlier Find's is past: the latest replaced that
+ * search.
  */
 export function heard(bar: FindBar, findings: Findings): FindBar {
   if (!bar.open) return bar;
@@ -152,15 +153,15 @@ const TOGGLES: readonly Omit<FindToggle, "pressed">[] = [
 const REFUSED: Record<Refusal, string> = { syntax: "Invalid pattern", tooBig: "Pattern too large" };
 
 /** The counter: the current hit's place, 1 the newest, of the count — 0
- * while none is current — and "+" while the history is still read or the
- * oldest went past what a view keeps; a quiet word while nothing is found
- * yet, or at all; the refusal of a query the view cannot search. */
+ * while none is current, "0/0" with no hit — and "+" while the history is
+ * still read or the oldest went past what a view keeps; "Scanning…" while
+ * nothing is found yet; the refusal of a query the view cannot search. */
 function counter(bar: FindBar): FindBarView["counter"] {
   const { findings } = bar;
   if (bar.query === "" || findings === null) return null;
   if (findings.kind === "refused") return { text: REFUSED[findings.refusal], tone: "refused" };
   const { count, current, scanning, capped } = findings;
-  if (count === 0) return { text: scanning ? "Searching…" : "No results", tone: "quiet" };
+  if (count === 0 && scanning) return { text: "Scanning…", tone: "quiet" };
   return { text: `${current ?? 0}/${count}${scanning || capped ? "+" : ""}`, tone: "count" };
 }
 
