@@ -199,6 +199,14 @@ describe("the page over the terminals", () => {
     expect(at(".dock__floor").pointerEvents).toBe("none");
     expect([at(".dock__tabs").position, at(".dock__body").position]).toEqual(["relative", "relative"]);
   });
+
+  it("clips a dock tab's body without making it scrollable, so a terminal's hole in it never moves off the terminal", () => {
+    // `hidden` clips too, but leaves a scroll container: a terminal's input
+    // stands at its caret, and typing there past the body's edge would
+    // scroll the body, and the hole with it. Only `clip` clips without
+    // scrolling.
+    expect(styleOf(".dock__body").overflow).toBe("clip");
+  });
 });
 
 describe("the scrims over the terminals", () => {

@@ -331,7 +331,10 @@
   margin-top: 12px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /* Clipped, never a scroll container: the terminal's input stands at its
+     caret, and typing there past an edge would scroll the box, moving the
+     terminal's hole off the terminal drawn under it. */
+  overflow: clip;
   /* Borderless — the 1px edge stays, transparent, so the armed state below
      can light it. It paints no background: the host draws the terminal
      below the page, through the dock's floor it cuts there, and a box
@@ -359,13 +362,14 @@
 }
 
 /* Holds the host's terminal view, which fills it: no padding — the host
-   sizes the terminal to the view's box — and nothing painted. */
+   sizes the terminal to the view's box — nothing painted, and clipped
+   without scrolling, as the box around it is. */
 .run__log {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* Why the run's spawn failed, where its log would be. */

@@ -20,4 +20,12 @@ describe("the log over the run's terminal", () => {
       expect([selector, painted]).toEqual([selector, []]);
     }
   });
+
+  it("clips the log without making it scrollable, so the terminal's hole never moves off the terminal", () => {
+    // `hidden` clips too, but leaves a scroll container: the terminal's
+    // input stands at its caret, and typing there past an edge would scroll
+    // the box, and the hole with it. Only `clip` clips without scrolling.
+    expect(ruleBody(css, ".run__logbox").overflow).toBe("clip");
+    expect(ruleBody(css, ".run__log").overflow).toBe("clip");
+  });
 });
