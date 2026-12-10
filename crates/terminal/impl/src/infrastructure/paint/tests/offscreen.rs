@@ -548,6 +548,41 @@ fn a_selection_tints_the_glyph_under_it() {
 }
 
 #[test]
+fn a_tint_under_the_glyph_lies_on_its_cell_and_leaves_the_glyph_whole() {
+    // A block cursor's cell: the cursor's colour, a dark glyph on it.
+    let mut plain = frame();
+    plain.rows[1].cells[2] = FrameCell {
+        bg: CURSOR,
+        ..text('M', ANSI_1)
+    };
+    let mut selected = plain.clone();
+    selected.highlights = vec![FrameSpan {
+        row: 1,
+        start_col: 2,
+        end_col: 3,
+        color: SELECTION,
+        look: SpanLook::TintUnderGlyph,
+    }];
+    let (before, after) = (draw(&plain), draw(&selected));
+
+    let tint = blend(SELECTION, CURSOR);
+    let (mut inked, mut bare) = (0, 0);
+    for (x, y, pixel) in before.cell(1, 2) {
+        let now = after.in_cell(1, 2, x, y);
+        if pixel == ANSI_1 {
+            inked += 1;
+            assert_eq!(now, ANSI_1, "the glyph over the tint at ({x}, {y})");
+        } else if pixel == CURSOR {
+            bare += 1;
+            assert!(within_one(now, tint), "({x}, {y}) is {now:?}");
+        }
+    }
+    assert!(inked > 0 && bare > 0, "the cell has glyph and ground");
+    assert!(after.cell_is(1, 1, BACKGROUND));
+    assert!(after.cell_is(1, 3, BACKGROUND));
+}
+
+#[test]
 fn a_wide_glyph_reaches_into_its_tail() {
     // Both cells in a background of their own: the tail's is drawn under the
     // glyph, never over it.

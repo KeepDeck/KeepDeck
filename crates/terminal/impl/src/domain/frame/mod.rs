@@ -34,8 +34,9 @@ pub struct Frame {
     /// its cells: they carry its colour, no lines, and their glyph in its own
     /// face and a colour that reads on it.
     pub cursor: Option<FrameCursor>,
-    /// Highlighted runs, one per frame row they cover, drawn over the text in
-    /// this order — none over a Block cursor's cells.
+    /// Highlighted runs, one per frame row they cover, drawn in this order,
+    /// over the text or under its glyphs as their look says — none over a
+    /// Block cursor's cells.
     pub highlights: Vec<FrameSpan>,
     /// What no cell paints: the pane's clear colour (the theme's background).
     pub background: Rgba,
@@ -206,12 +207,16 @@ pub struct FrameSpan {
     pub look: SpanLook,
 }
 
-/// How a span is drawn over its cells: a tint over the whole cell, or a
-/// line along its bottom (the link under the pointer, as xterm draws it —
-/// on an OSC 8 link, over its cells' dashes).
+/// How a span is drawn on its cells: a tint over the whole cell and its
+/// glyph, a tint over the whole cell under its glyph, or a line along its
+/// bottom (the link under the pointer, as xterm draws it — on an OSC 8
+/// link, over its cells' dashes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpanLook {
     Tint,
+    /// Over the cell's background and lines, under its glyph: the
+    /// selection on a block cursor's cells, laid over the block.
+    TintUnderGlyph,
     Underline,
 }
 

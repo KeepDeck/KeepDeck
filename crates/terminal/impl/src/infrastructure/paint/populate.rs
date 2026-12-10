@@ -7,10 +7,11 @@
 //! drawn over the text.
 //!
 //! The instances one pane draws for one Frame, in drawing order: the rects
-//! under the text (cell backgrounds, block elements, decorations), the glyphs,
-//! the rects over the text (highlights, a bar cursor). Each row's rects under
-//! the text and glyphs are made from the row's own top — or kept from the
-//! last draw (`rows`) — and moved down to the row's place.
+//! under the text (cell backgrounds, block elements, decorations, then the
+//! highlights laid under the glyphs), the glyphs, the rects over the text
+//! (the other highlights, a bar cursor). Each row's rects under the text and
+//! glyphs are made from the row's own top — or kept from the last draw
+//! (`rows`) — and moved down to the row's place.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use super::pane::CellLayout;
 use super::rows::{Made, RowCache, RowInstances};
 use super::text::{rasterize_glyph, TextShapeCache};
 use crate::domain::frame::{
-    CellText, CursorShape, Frame, FrameCell, FrameRow, SpanLook, UnderlineStyle,
+    CellText, CursorShape, Frame, FrameCell, FrameRow, FrameSpan, SpanLook, UnderlineStyle,
 };
 use crate::domain::theme::Rgba;
 
@@ -112,6 +113,10 @@ pub(super) fn populate(
                 ..*glyph
             }));
     }
+    let under_glyphs = frame.highlights.iter().filter(|span| under(span.look));
+    drawn
+        .rects
+        .extend(under_glyphs.map(|span| span_rect(span, cell)));
     drawn.under = drawn.rects.len();
     over(frame, cell, &mut drawn.rects);
 }
@@ -366,28 +371,42 @@ fn runs(width: u32, top: impl Fn(u32) -> Option<f32>, mut stroke: impl FnMut(f32
     }
 }
 
-/// What is drawn over the text: each highlighted run across its row — a
-/// tint over its cells, or a stroke along their bottom — then a beam,
-/// underline or hollow cursor — a hollow one an outline of its cells, a
-/// stroke thick — then the thumb, if it shows. A block cursor draws nothing
-/// here: its cells already carry its colours.
+/// What is drawn over the text: each highlighted run not laid under the
+/// glyphs, across its row ([`span_rect`]), then a beam, underline or hollow
+/// cursor — a hollow one an outline of its cells, a stroke thick — then the
+/// thumb, if it shows. A block cursor draws nothing here: its cells already
+/// carry its colours.
 fn over(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
-    let (w, h) = cell.size_px();
-    for span in &frame.highlights {
-        let (x, y) = (f32::from(span.start_col) * w, f32::from(span.row) * h);
-        let width = f32::from(span.end_col.saturating_sub(span.start_col)) * w;
-        let (pos, size) = match span.look {
-            SpanLook::Tint => ([x, y], [width, h]),
-            SpanLook::Underline => ([x, y + h - cell.stroke], [width, cell.stroke]),
-        };
-        rects.push(RectInstance {
-            pos,
-            size,
-            color: rgba(span.color),
-        });
-    }
+    let over_glyphs = frame.highlights.iter().filter(|span| !under(span.look));
+    rects.extend(over_glyphs.map(|span| span_rect(span, cell)));
     cursor(frame, cell, rects);
     thumb(frame, cell, rects);
+}
+
+/// Whether a highlight of `look` is drawn under the glyphs — over every
+/// cell's background and lines — rather than over them.
+fn under(look: SpanLook) -> bool {
+    match look {
+        SpanLook::TintUnderGlyph => true,
+        SpanLook::Tint | SpanLook::Underline => false,
+    }
+}
+
+/// A highlighted run across its row: a tint over its cells, or a stroke
+/// along their bottom.
+fn span_rect(span: &FrameSpan, cell: &CellLayout) -> RectInstance {
+    let (w, h) = cell.size_px();
+    let (x, y) = (f32::from(span.start_col) * w, f32::from(span.row) * h);
+    let width = f32::from(span.end_col.saturating_sub(span.start_col)) * w;
+    let (pos, size) = match span.look {
+        SpanLook::Tint | SpanLook::TintUnderGlyph => ([x, y], [width, h]),
+        SpanLook::Underline => ([x, y + h - cell.stroke], [width, cell.stroke]),
+    };
+    RectInstance {
+        pos,
+        size,
+        color: rgba(span.color),
+    }
 }
 
 /// The thumb's width, and the gap an overlay thumb leaves to the grid's
