@@ -39,11 +39,14 @@ export interface PluginUi {
    * host — a plausible pane-header contribution awaiting its first consumer. */
   registerPaneAction(action: PaneActionContribution): Disposable;
   /** The host's terminal view: shows one of this plugin's terminals
-   * (`sessions.spawnTerminal`) where it is rendered, as the host shows an
-   * agent's — selection, copy, find, links, scrolling are the host's. The
-   * host draws the terminal below the page, through the view's box: nothing
-   * between the view and the dock (its ancestors in the tab) may paint a
-   * background over it. Built-in plugins only (absent in an iframe). */
+   * (`sessions.spawnTerminal`) where it is rendered in a dock tab, as the
+   * host shows an agent's — selection, copy, find, links, scrolling are the
+   * host's. The host draws the terminal below the page, through the view's
+   * box: nothing between the view and the dock (its ancestors in the tab)
+   * may paint a background over it. The dock is the one floating surface
+   * the host cuts its paint under; rendered in any other (an overlay, a
+   * peek, a settings section), the terminal stays under what that surface
+   * paints. Built-in plugins only (absent in an iframe). */
   TerminalView?: ComponentType<TerminalViewProps>;
 }
 

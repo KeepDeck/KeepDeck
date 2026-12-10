@@ -6,8 +6,9 @@ import type { PluginSpeech } from "./speech.ts";
 
 /**
  * Platform services. Every call is checked against the manifest's
- * capabilities before it runs (the CapabilityGate): `sessions.spawn` needs
- * an `exec` capability covering the command, `ports.allocate` needs `ports`.
+ * capabilities before it runs (the CapabilityGate): `sessions.spawn` and
+ * `sessions.spawnTerminal` need an `exec` capability covering the command,
+ * `ports.allocate` needs `ports`.
  */
 export interface PluginServices {
   readonly sessions: PluginSessions;
