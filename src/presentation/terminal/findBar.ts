@@ -125,13 +125,22 @@ export interface FindToggle {
   pressed: boolean;
 }
 
-/** An open bar, as it shows: its field, its toggles, its counter — none
- * for an empty field or before the view answers — whether a step has a hit
- * to move to, and its words. */
+/** One of the bar's steps, as it shows: the way it moves, its arrow — down
+ * to newer output, up to older — and its label. */
+export interface FindStep {
+  toward: "older" | "newer";
+  arrow: "down" | "up";
+  label: string;
+}
+
+/** An open bar, as it shows: its field, its toggles in order, its counter —
+ * none for an empty field or before the view answers — its steps in order,
+ * whether they have a hit to move to, and its words. */
 export interface FindBarView {
   query: string;
   toggles: FindToggle[];
   counter: { text: string; tone: FindCounterTone } | null;
+  steps: readonly FindStep[];
   canStep: boolean;
   words: typeof WORDS;
 }
@@ -139,15 +148,18 @@ export interface FindBarView {
 const WORDS = {
   placeholder: "Find",
   field: "Find in terminal",
-  older: "Previous match",
-  newer: "Next match",
   close: "Close find",
 };
 
 const TOGGLES: readonly Omit<FindToggle, "pressed">[] = [
+  { option: "regex", glyph: ".*", label: "Regular expression" },
   { option: "matchCase", glyph: "Aa", label: "Match case" },
   { option: "wholeWord", glyph: "ab", label: "Whole word" },
-  { option: "regex", glyph: ".*", label: "Regular expression" },
+];
+
+const STEPS: readonly FindStep[] = [
+  { toward: "newer", arrow: "down", label: "Newer match" },
+  { toward: "older", arrow: "up", label: "Older match" },
 ];
 
 const REFUSED: Record<Refusal, string> = { syntax: "Invalid pattern", tooBig: "Pattern too large" };
@@ -172,6 +184,7 @@ export function findBarView(bar: FindBar): FindBarView | null {
     query: bar.query,
     toggles: TOGGLES.map((toggle) => ({ ...toggle, pressed: bar.options[toggle.option] })),
     counter: counter(bar),
+    steps: STEPS,
     canStep: canStep(bar),
     words: WORDS,
   };

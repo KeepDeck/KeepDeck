@@ -18,10 +18,12 @@ export interface FindBarProps {
   onPress(event: MouseEvent<HTMLDivElement>): void;
 }
 
+const ARROWS = { down: ChevronDownIcon, up: ChevronUpIcon };
+
 /**
  * A terminal's find bar, floating over its top right: the field with its
- * toggles, the counter, the steps to the previous and the next match, and
- * the close. Maps `view` and emits what the person does; decides nothing.
+ * toggles, the counter, the steps and the close. Maps `view` and emits what
+ * the person does; decides nothing.
  */
 export function FindBar({ view, field, onType, onToggle, onStep, onClose, onKey, onPress }: FindBarProps) {
   return (
@@ -49,12 +51,14 @@ export function FindBar({ view, field, onType, onToggle, onStep, onClose, onKey,
           {view.counter.text}
         </span>
       )}
-      <Button variant="ghost" title={view.words.older} disabled={!view.canStep} onClick={() => onStep("older")}>
-        <ChevronUpIcon />
-      </Button>
-      <Button variant="ghost" title={view.words.newer} disabled={!view.canStep} onClick={() => onStep("newer")}>
-        <ChevronDownIcon />
-      </Button>
+      {view.steps.map((step) => {
+        const Arrow = ARROWS[step.arrow];
+        return (
+          <Button key={step.toward} variant="ghost" title={step.label} disabled={!view.canStep} onClick={() => onStep(step.toward)}>
+            <Arrow />
+          </Button>
+        );
+      })}
       <CloseButton label={view.words.close} onClick={onClose} />
     </div>
   );

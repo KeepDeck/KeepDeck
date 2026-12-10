@@ -6,7 +6,8 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { FindBarView } from "../../presentation/terminal/findBar";
 import { FindBar, type FindBarProps } from "./FindBar";
 
-/** A view as presentation hands it: two toggles, one pressed, a counter. */
+/** A view as presentation hands it: two toggles, one pressed, a counter,
+ * two steps. */
 const VIEW: FindBarView = {
   query: "файл",
   toggles: [
@@ -14,8 +15,12 @@ const VIEW: FindBarView = {
     { option: "wholeWord", glyph: "ab", label: "Whole word", pressed: true },
   ],
   counter: { text: "2/7+", tone: "count" },
+  steps: [
+    { toward: "newer", arrow: "down", label: "Newer match" },
+    { toward: "older", arrow: "up", label: "Older match" },
+  ],
   canStep: true,
-  words: { placeholder: "Find", field: "Find in terminal", older: "Previous match", newer: "Next match", close: "Close find" },
+  words: { placeholder: "Find", field: "Find in terminal", close: "Close find" },
 };
 
 describe("FindBar — maps its view and emits what the person does", () => {
@@ -35,11 +40,13 @@ describe("FindBar — maps its view and emits what the person does", () => {
   const render = (over: Partial<FindBarProps> = {}) => act(() => root.render(createElement(FindBar, { ...props, ...over })));
   const button = (title: string) => present(document.querySelector<HTMLButtonElement>(`.find-bar button[title="${title}"]`), title);
 
-  it("shows its field with its query and words, the toggles in order and pressed as told, and the counter in its tone", () => {
+  it("shows its field with its query and words, the toggles in order and pressed as told, the counter in its tone, then its steps in order and the close", () => {
     render();
     const field = present(document.querySelector<HTMLInputElement>(".find-bar__input"), "the field");
     expect([field.value, field.placeholder, field.getAttribute("aria-label")]).toEqual(["файл", "Find", "Find in terminal"]);
     expect(props.field.current).toBe(field);
+    const after = [...present(document.querySelector(".find-bar"), "the bar").children].slice(1).map((child) => child.getAttribute("title") ?? child.getAttribute("aria-label") ?? child.className);
+    expect(after).toEqual(["find-bar__counter find-bar__counter--count", "Newer match", "Older match", "Close find"]);
     const toggles = [...document.querySelectorAll(".find-bar__field .find-bar__toggle")].map((toggle) => [toggle.textContent, toggle.getAttribute("title"), toggle.getAttribute("aria-pressed")]);
     expect(toggles).toEqual([
       ["Aa", "Match case", "false"],
@@ -47,13 +54,13 @@ describe("FindBar — maps its view and emits what the person does", () => {
     ]);
     const counter = present(document.querySelector(".find-bar__counter"), "the counter");
     expect([counter.textContent, counter.className]).toEqual(["2/7+", "find-bar__counter find-bar__counter--count"]);
-    expect([button("Previous match").disabled, button("Next match").disabled]).toEqual([false, false]);
+    expect([button("Older match").disabled, button("Newer match").disabled]).toEqual([false, false]);
   });
 
   it("shows no counter when the view has none, and its steps disabled when it cannot step", () => {
     render({ view: { ...VIEW, counter: null, canStep: false } });
     expect(document.querySelector(".find-bar__counter")).toBeNull();
-    expect([button("Previous match").disabled, button("Next match").disabled]).toEqual([true, true]);
+    expect([button("Older match").disabled, button("Newer match").disabled]).toEqual([true, true]);
   });
 
   it("emits a typed query, a toggle, each step, the close, a key in its field and a press on it", () => {
@@ -64,8 +71,8 @@ describe("FindBar — maps its view and emits what the person does", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => button("Match case").click());
-    act(() => button("Previous match").click());
-    act(() => button("Next match").click());
+    act(() => button("Older match").click());
+    act(() => button("Newer match").click());
     act(() => button("Close find").click());
     act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     act(() => void button("Match case").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));

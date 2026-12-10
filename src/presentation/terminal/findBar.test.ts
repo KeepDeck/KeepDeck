@@ -137,15 +137,20 @@ describe("the find bar as it shows", () => {
     expect(counter(opened(FIND_BAR).bar)).toBeNull();
   });
 
-  it("shows its query, its toggles in order with their state, whether it can step, and its words", () => {
+  it("shows its query, its toggles in order with their state, its steps in order, whether it can step, and its words", () => {
     const view = findBarView(toggled(searching("x", 2), "regex").bar);
     expect(view?.query).toBe("x");
     expect(view?.toggles).toEqual([
+      { option: "regex", glyph: ".*", label: "Regular expression", pressed: true },
       { option: "matchCase", glyph: "Aa", label: "Match case", pressed: false },
       { option: "wholeWord", glyph: "ab", label: "Whole word", pressed: false },
-      { option: "regex", glyph: ".*", label: "Regular expression", pressed: true },
     ]);
-    expect(view?.words).toEqual({ placeholder: "Find", field: "Find in terminal", older: "Previous match", newer: "Next match", close: "Close find" });
+    // Down to newer output, then up to older, each named by its way.
+    expect(view?.steps).toEqual([
+      { toward: "newer", arrow: "down", label: "Newer match" },
+      { toward: "older", arrow: "up", label: "Older match" },
+    ]);
+    expect(view?.words).toEqual({ placeholder: "Find", field: "Find in terminal", close: "Close find" });
     expect(findBarView(searching("x", 2))?.canStep).toBe(true);
     expect(findBarView(searching("x", 0))?.canStep).toBe(false);
   });
