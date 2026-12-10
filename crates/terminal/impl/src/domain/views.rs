@@ -63,7 +63,7 @@
 //! stop, the blink — are fired back as events.
 //!
 //! - **The pointer** ([`press`]) selects in a view, or the program hears
-//!   it while it tracks the mouse and Shift is not held; it drags the
+//!   it while it tracks the mouse in SGR and Shift is not held; it drags the
 //!   scrollbar's thumb, pages from its track, moves the shell's cursor on
 //!   an Option+click and shows the link under it underlined — read again
 //!   each time the view is drawn anew while the pointer stays still over

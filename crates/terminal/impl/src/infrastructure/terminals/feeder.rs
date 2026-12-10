@@ -403,7 +403,7 @@ impl Feeder {
                 link: None,
             },
         };
-        let tracking = screen.modes().mouse.tracking != MouseTracking::Off;
+        let tracking = screen.modes().mouse.reported() != MouseTracking::Off;
         Some((Box::new(hit), tracking))
     }
 
@@ -726,7 +726,6 @@ impl Feeder {
                 let Some(screen) = &mut self.screen else {
                     return;
                 };
-                // Raw: a report need not be UTF-8.
                 if let Some(bytes) = screen.report_mouse(&event) {
                     self.pty.write(bytes);
                 }

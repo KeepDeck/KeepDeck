@@ -131,6 +131,19 @@ fn tracking_and_encoding_compose() {
 }
 
 #[test]
+fn the_program_hears_the_mouse_only_in_sgr() {
+    let cases = [
+        (&b"\x1b[?1000h"[..], MouseTracking::Off),
+        (b"\x1b[?1003h\x1b[?1006h", MouseTracking::AnyEvent),
+        (b"\x1b[?9h\x1b[?1016h", MouseTracking::X10),
+        (b"\x1b[?1002h\x1b[?1006h\x1b[?1006l", MouseTracking::Off),
+    ];
+    for (bytes, heard) in cases {
+        assert_eq!(after(bytes).modes().mouse.reported(), heard, "{bytes:?}");
+    }
+}
+
+#[test]
 fn ris_resets_the_modes_and_the_mouse() {
     let em = after(b"\x1b[?1h\x1b[?2004h\x1b[?1004h\x1b[?1003h\x1b[?1006h\x1bc");
     let modes = em.modes();

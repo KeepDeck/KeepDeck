@@ -59,10 +59,14 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   the bytes xterm 5.5 sends for it in a macOS WebKit pane (Option is the
   third level, not Meta): a key press (`KeyPress`), a paste (line breaks to
   CR, bracketed when asked), a mouse event (`MouseEvent`, in the program's
-  protocol and encoding), a wheel turn (`Wheel`: a report or the arrow keys
+  protocol, in SGR only), a wheel turn (`Wheel`: a report or the arrow keys
   on a screen with no scrollback, for whole lines, or a scroll of the view,
   a part of a line too) and an Option+click
-  (the arrow keys that walk the shell's cursor to the cell).
+  (the arrow keys that walk the shell's cursor to the cell). One departure:
+  a program that tracks the mouse without SGR (`?1006`, or `?1016` in
+  pixels) hears none of it, as one that tracks nothing
+  (`MouseProtocol::reported`) — xterm's DEFAULT encoding, `CSI M` and three
+  bytes, is never sent.
 - `LineNo` — a logical line's number (the rows a line took when it wrapped
   are one line), the one type every layer above keys a line by. Settled
   numbers rise and are never given to another line. After ED3 or RIS the
@@ -153,7 +157,9 @@ writes them anew. The generators are `conformance/*.test.ts`:
 
 The Rust tests (`tests/replies.rs`, `tests/mouse.rs`, `tests/paste.rs`,
 `tests/move_to_cell.rs`, `tests/keys.rs`) read the committed tables and
-hold the crate to them byte for byte.
+hold the crate to them byte for byte — but for the mouse table's DEFAULT
+rows, which `tests/mouse.rs` reads as the program hearing nothing: no
+report, and the wheel turn its row with no tracking has.
 
 ### The diff-run
 

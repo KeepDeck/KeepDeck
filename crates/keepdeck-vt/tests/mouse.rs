@@ -1,4 +1,6 @@
-//! Mouse reports and wheel turns, as xterm 5.5 decides them.
+//! Mouse reports and wheel turns, as xterm 5.5 decides them, in SGR only.
+
+use std::collections::HashMap;
 
 use keepdeck_vt::{Mods, MouseAction, MouseButton, MouseEvent, VtEmulator, Wheel};
 
@@ -31,26 +33,21 @@ fn after(cols: usize, rows: usize, scrollback: usize, bytes: &[u8]) -> VtEmulato
 }
 
 #[test]
-fn default_encoding_drops_coordinates_over_223() {
-    let mut em = after(300, 10, 0, b"\x1b[?1000h");
+fn without_sgr_the_program_hears_no_mouse() {
+    // Not xterm's DEFAULT (`CSI M` and three bytes): nothing at all.
+    let release = event(150, 0, MouseButton::Left, MouseAction::Up);
+    let moved = event(150, 0, MouseButton::None, MouseAction::Move);
+    for tracking in ["9", "1000", "1002", "1003"] {
+        let mut em = after(300, 10, 0, format!("\x1b[?{tracking}h").as_bytes());
+        for heard in [press(150, 0), release, moved] {
+            assert_eq!(em.report_mouse(&heard), None, "{tracking}: {heard:?}");
+        }
+    }
+    // SGR's column is not a byte: past 223 too.
+    let mut em = after(300, 10, 0, b"\x1b[?1000h\x1b[?1006h");
     assert_eq!(
-        em.report_mouse(&press(222, 0)),
-        Some(b"\x1b[M \xff!".to_vec())
-    );
-    assert_eq!(
-        em.report_mouse(&press(223, 0)),
-        None,
-        "224 + 32 is past a byte"
-    );
-}
-
-#[test]
-fn default_encoding_is_raw_bytes() {
-    let mut em = after(200, 10, 0, b"\x1b[?1000h");
-    // Column 150 is 151 + 32 = 0xB7: one byte, not UTF-8's C2 B7.
-    assert_eq!(
-        em.report_mouse(&press(150, 2)),
-        Some(b"\x1b[M \xb7#".to_vec())
+        em.report_mouse(&press(250, 0)),
+        Some(b"\x1b[<0;251;1M".to_vec())
     );
 }
 
@@ -73,14 +70,13 @@ fn move_is_deduplicated() {
 }
 
 #[test]
-fn a_move_dropped_by_default_s_range_is_still_remembered() {
-    // xterm keeps the last event once the protocol passes it, even when
-    // DEFAULT then drops the report.
-    let mut em = after(300, 10, 0, b"\x1b[?1003h");
-    let far = event(250, 0, MouseButton::None, MouseAction::Move);
-    assert_eq!(em.report_mouse(&far), None);
+fn a_move_unheard_without_sgr_is_not_remembered() {
+    // As with no tracking: SGR then reports the same move.
+    let mut em = after(80, 24, 0, b"\x1b[?1003h");
+    let moved = event(5, 5, MouseButton::None, MouseAction::Move);
+    assert_eq!(em.report_mouse(&moved), None);
     feed(&mut em, b"\x1b[?1006h");
-    assert_eq!(em.report_mouse(&far), None, "the same move as the last");
+    assert_eq!(em.report_mouse(&moved), Some(b"\x1b[<35;6;6M".to_vec()));
 }
 
 #[test]
@@ -96,7 +92,7 @@ fn out_of_range_is_dropped() {
 
 #[test]
 fn x10_reports_only_presses() {
-    let mut em = after(80, 24, 0, b"\x1b[?9h");
+    let mut em = after(80, 24, 0, b"\x1b[?9h\x1b[?1006h");
     let ctrl_press = MouseEvent {
         mods: Mods {
             ctrl: true,
@@ -106,7 +102,7 @@ fn x10_reports_only_presses() {
     };
     assert_eq!(
         em.report_mouse(&ctrl_press),
-        Some(b"\x1b[M !!".to_vec()),
+        Some(b"\x1b[<0;1;1M".to_vec()),
         "no modifiers"
     );
     let release = event(0, 0, MouseButton::Left, MouseAction::Up);
@@ -122,11 +118,7 @@ fn sgr_release_uses_m() {
     let release = event(2, 3, MouseButton::Right, MouseAction::Up);
     assert_eq!(em.report_mouse(&release), Some(b"\x1b[<2;3;4m".to_vec()));
     feed(&mut em, b"\x1b[?1006l");
-    assert_eq!(
-        em.report_mouse(&release),
-        Some(b"\x1b[M##$".to_vec()),
-        "DEFAULT reports a release as button 3"
-    );
+    assert_eq!(em.report_mouse(&release), None, "no SGR, no report");
 }
 
 #[test]
@@ -186,6 +178,18 @@ fn tracking_wheel_sends_one_report() {
 }
 
 #[test]
+fn a_wheel_tracked_without_sgr_does_what_an_untracked_one_does() {
+    // Arrows on the alternate screen, a scroll of the view over a history.
+    let mut em = after(80, 24, 1000, b"\x1b[?1049h\x1b[?1000h");
+    assert_eq!(
+        em.wheel(&wheel_up(4, 2), 2),
+        Wheel::Send(b"\x1b[A\x1b[A".to_vec())
+    );
+    let mut em = after(80, 24, 1000, b"\x1b[?1003h");
+    assert_eq!(em.wheel(&wheel_up(4, 2), 2), Wheel::ScrollView);
+}
+
+#[test]
 fn main_wheel_scrolls_the_view() {
     let mut em = after(80, 24, 1000, b"");
     assert_eq!(em.wheel(&wheel_up(0, 0), 3), Wheel::ScrollView);
@@ -227,7 +231,7 @@ fn shift_wheel_does_nothing() {
 fn a_turn_of_no_whole_line_reports_nothing_and_sends_no_arrows() {
     let mut em = after(80, 24, 0, b"\x1b[?1049h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
-    let mut em = after(80, 24, 0, b"\x1b[?1000h");
+    let mut em = after(80, 24, 0, b"\x1b[?1000h\x1b[?1006h");
     assert_eq!(em.wheel(&wheel_up(0, 0), 0), Wheel::Nothing);
     let mut em = after(80, 24, 1000, b"\x1b[?1000h\x1b[?1006h");
     assert_eq!(
@@ -315,23 +319,37 @@ fn wheel_result(json: &serde_json::Value) -> Wheel {
     }
 }
 
+/// A wheel row's screen and turn, its protocol and result aside.
+fn wheel_case(row: &serde_json::Value) -> String {
+    let mut case = row.clone();
+    let fields = case.as_object_mut().expect("a row");
+    fields.remove("protocol");
+    fields.remove("result");
+    case.to_string()
+}
+
 #[test]
 fn mouse_matches_xterm() {
     let rows = fixture_rows(include_str!("conformance/mouse.json"));
+    // Where xterm sends DEFAULT, the program hears nothing: a report row
+    // expects none, a wheel row what its turn does with no tracking.
+    let untracked: HashMap<String, Wheel> = rows
+        .iter()
+        .filter(|row| text(&row["kind"]) == "wheel" && text(&row["protocol"]) == "NONE")
+        .map(|row| (wheel_case(row), wheel_result(&row["result"])))
+        .collect();
     let (mut reports, mut wheels) = (0, 0);
-    for row in rows {
+    for row in &rows {
         let protocol = text(&row["protocol"]);
         let encoding = text(&row["encoding"]);
+        let default = encoding == "DEFAULT";
         let modes = [decset(protocol), decset(encoding)].concat();
         if text(&row["kind"]) == "report" {
             let mut em = after(number(&row["cols"]), number(&row["rows"]), 0, &modes);
             for (at, step) in row["events"].as_array().expect("events").iter().enumerate() {
                 let sent = em.report_mouse(&mouse_event(&step["event"]));
-                assert_eq!(
-                    sent,
-                    bytes(&step["bytes"]),
-                    "{protocol} {encoding}, event {at}: {step}"
-                );
+                let expected = if default { None } else { bytes(&step["bytes"]) };
+                assert_eq!(sent, expected, "{protocol} {encoding}, event {at}: {step}");
                 reports += 1;
             }
         } else {
@@ -355,11 +373,12 @@ fn mouse_matches_xterm() {
                 ..event(4, 2, MouseButton::Wheel, action(text(&row["action"])))
             };
             let lines = u32::try_from(number(&row["lines"])).expect("lines");
-            assert_eq!(
-                em.wheel(&turn, lines),
-                wheel_result(&row["result"]),
-                "{row}"
-            );
+            let expected = if default {
+                untracked[&wheel_case(row)].clone()
+            } else {
+                wheel_result(&row["result"])
+            };
+            assert_eq!(em.wheel(&turn, lines), expected, "{row}");
             wheels += 1;
         }
     }

@@ -145,16 +145,20 @@ reports, and the encoders of what the user does:
   browser path on macOS with `macOptionIsMeta` off: `encode_key` (the
   keydown's `evaluateKeyboardEvent` and the keypress that follows when the
   keydown leaves it), `encode_paste` (`prepareTextForTerminal` and
-  `bracketTextForPaste`), `VtEmulator::report_mouse` (`CoreMouseService`,
-  the DEFAULT encoding as raw bytes), `VtEmulator::wheel` (xterm's two wheel
-  listeners: a report, arrow keys on a screen without scrollback, or a view
-  scroll) and `VtEmulator::move_to_cell` (`moveToCellSequence`, for
+  `bracketTextForPaste`), `VtEmulator::report_mouse` (`CoreMouseService`),
+  `VtEmulator::wheel` (xterm's two wheel listeners: a report, arrow keys on
+  a screen without scrollback, or a view scroll) and
+  `VtEmulator::move_to_cell` (`moveToCellSequence`, for
   Option+click). Two fixes to `moveToCellSequence`: a walk that would never
   end sends nothing instead of hanging, and a row above the screen reads as
-  no line.
+  no line. A departure from `CoreMouseService`: the mouse is reported in
+  SGR only — a program that tracks it without SGR (`?1006`, or `?1016`)
+  hears none of it, its clicks and wheel the terminal's as when it tracks
+  nothing (`MouseProtocol::reported`), and the DEFAULT encoding is gone.
 - The replies, the mouse, the paste, Option+click and the keys are checked
   byte for byte against tables xterm 5.5 itself generates
-  (`tests/conformance/*.json`, written by `conformance/*.test.ts`).
+  (`tests/conformance/*.json`, written by `conformance/*.test.ts`); the
+  mouse table's DEFAULT rows are read as the program hearing nothing.
 - Printable ASCII takes a fast path: in ground, with no UTF-8 sequence
   open, the parser hands a run of bytes 0x20–0x7E over as one `PrintAscii`,
   and the screen writes it a row's part at a time, as printing it byte by

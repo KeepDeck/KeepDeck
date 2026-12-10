@@ -25,6 +25,19 @@ pub struct MouseProtocol {
     pub encoding: MouseEncoding,
 }
 
+impl MouseProtocol {
+    /// Which mouse events the program hears: those its tracking asks for,
+    /// in SGR (`?1006`, or `?1016` in pixels). Without SGR it hears none,
+    /// as a program that tracks nothing: its clicks and its wheel stay the
+    /// terminal's.
+    pub fn reported(self) -> MouseTracking {
+        match self.encoding {
+            MouseEncoding::Default => MouseTracking::Off,
+            MouseEncoding::Sgr | MouseEncoding::SgrPixels => self.tracking,
+        }
+    }
+}
+
 /// Which mouse events are reported (xterm's NONE, X10, VT200, DRAG, ANY).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MouseTracking {
@@ -43,7 +56,8 @@ pub enum MouseTracking {
 /// How a mouse report is encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MouseEncoding {
-    /// xterm's DEFAULT: `CSI M` and three bytes.
+    /// xterm's DEFAULT, `CSI M` and three bytes: never sent, the program
+    /// hears no mouse ([`MouseProtocol::reported`]).
     #[default]
     Default,
     /// `?1006`: `CSI < … M/m`.

@@ -1,7 +1,9 @@
 //! Mouse reports and wheel turns, as xterm 5.5 decides them: the core's
 //! `CoreMouseService.triggerMouseEvent` (`common/services/CoreMouseService.ts`)
 //! and the browser terminal's two wheel listeners (`browser/Terminal.ts:607-661`
-//! with 690-704, and 800-825).
+//! with 690-704, and 800-825) — but only in SGR: a program that tracks the
+//! mouse without it hears none of it, as one that tracks nothing
+//! ([`MouseProtocol::reported`]), so xterm's DEFAULT encoding is never sent.
 
 #[cfg(test)]
 mod tests;
@@ -68,16 +70,15 @@ impl MouseReports {
         if reported.action == MouseAction::Move && repeated {
             return None;
         }
-        if !restrict(protocol.tracking, &mut reported) {
+        if !restrict(protocol.reported(), &mut reported) {
             return None;
         }
-        // Kept even when the encoding then drops the report (line 288).
         self.last = Some(reported);
-        encode(&reported, protocol.encoding)
+        Some(encode(&reported, pixels))
     }
 
     /// What a wheel turn of `lines` whole lines does: a report when the
-    /// program tracks the wheel, arrow keys on a screen with no scrollback
+    /// program hears the wheel, arrow keys on a screen with no scrollback
     /// (neither for a turn of no whole line), else a scroll of the view,
     /// whatever its lines: xterm's viewport scrolls by the turn's pixels,
     /// a part of a line too (`Viewport.handleWheel`,
@@ -95,7 +96,7 @@ impl MouseReports {
         }
         // xterm's VT200, DRAG and ANY take wheel events (690-704).
         let tracked = matches!(
-            modes.mouse.tracking,
+            modes.mouse.reported(),
             MouseTracking::Normal | MouseTracking::ButtonEvent | MouseTracking::AnyEvent
         );
         if tracked {
@@ -159,9 +160,9 @@ fn restrict(tracking: MouseTracking, event: &mut Reported) -> bool {
     }
 }
 
-/// `eventCode` (92-114): the button, the action and the modifiers in one
-/// number. Only SGR reports which button was released.
-fn event_code(event: &Reported, sgr: bool) -> u32 {
+/// `eventCode` (92-114), as SGR has it: the button, the action and the
+/// modifiers in one number; a release names its button.
+fn event_code(event: &Reported) -> u32 {
     let mut code =
         u32::from(event.ctrl) << 4 | u32::from(event.shift) << 2 | u32::from(event.alt) << 3;
     if event.button == MouseButton::Wheel {
@@ -174,40 +175,22 @@ fn event_code(event: &Reported, sgr: bool) -> u32 {
         MouseButton::Right => 2,
         MouseButton::None | MouseButton::Wheel => 3,
     };
-    match event.action {
-        MouseAction::Move => code |= 32,
-        MouseAction::Up if !sgr => code |= 3,
-        _ => {}
+    if event.action == MouseAction::Move {
+        code |= 32;
     }
     code
 }
 
-/// The encodings (121-151). DEFAULT's three values are raw bytes, one each
-/// (sent through the binary channel, not UTF-8), and a value past 255 drops
-/// the report.
-fn encode(event: &Reported, encoding: MouseEncoding) -> Option<Vec<u8>> {
+/// SGR (121-151): `CSI < code ; x ; y`, then `m` for a release and `M`
+/// for the rest; at the cell, or at the pixel under `?1016` (`pixels`).
+fn encode(event: &Reported, pixels: bool) -> Vec<u8> {
     let released = event.action == MouseAction::Up && event.button != MouseButton::Wheel;
     let end = if released { 'm' } else { 'M' };
-    match encoding {
-        MouseEncoding::Default => {
-            let value = |n: usize| u8::try_from(n + 32).ok();
-            let code = value(event_code(event, false) as usize)?;
-            Some(vec![
-                0x1B,
-                b'[',
-                b'M',
-                code,
-                value(event.col)?,
-                value(event.row)?,
-            ])
-        }
-        MouseEncoding::Sgr => {
-            let code = event_code(event, true);
-            Some(format!("\x1b[<{code};{};{}{end}", event.col, event.row).into_bytes())
-        }
-        MouseEncoding::SgrPixels => {
-            let code = event_code(event, true);
-            Some(format!("\x1b[<{code};{};{}{end}", event.x, event.y).into_bytes())
-        }
-    }
+    let code = event_code(event);
+    let report = if pixels {
+        format!("\x1b[<{code};{};{}{end}", event.x, event.y)
+    } else {
+        format!("\x1b[<{code};{};{}{end}", event.col, event.row)
+    };
+    report.into_bytes()
 }

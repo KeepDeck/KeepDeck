@@ -104,14 +104,22 @@ fn the_program_hears_the_pointer_by_its_protocol_unless_shift_is_held() {
 }
 
 #[test]
-fn a_report_past_the_ascii_columns_is_written_as_its_raw_bytes() {
-    let (terminals, mut ears) = shown(Grid { cols: 120, rows: 5 });
-    terminals.output(A, bytes("x\x1b[?1000h"));
+fn a_program_tracking_without_sgr_hears_nothing_and_a_drag_selects() {
+    let (terminals, mut ears) = shown(GRID);
+    // Presses and releases (1000), with no SGR.
+    terminals.output(A, bytes("hello there\x1b[?1000h"));
     let _ = ears.frame(A);
-    // Cell 100 of row 0: 32 + 101, past ASCII and not UTF-8.
-    let down = left(Action::Down, 1, Mods::default(), 402.0, 2.0);
-    point(&terminals, down);
-    assert_eq!(ears.expect(A).said, wrote(&[0x1b, b'[', b'M', 32, 133, 33]));
+    let none = Mods::default();
+    point(&terminals, left(Action::Down, 1, none, 1.0, 2.0));
+    point(&terminals, left(Action::Move, 1, none, 19.0, 2.0));
+    point(&terminals, left(Action::Up, 1, none, 19.0, 2.0));
+    assert_eq!(
+        copy_view(&terminals, V),
+        Copied::Text { lines: 1, bytes: 5 }
+    );
+    while let Some(heard) = ears.next(A, QUIET) {
+        assert!(matches!(heard.said, Said::Shown(_)), "{:?}", heard.said);
+    }
 }
 
 #[test]

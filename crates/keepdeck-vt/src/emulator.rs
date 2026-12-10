@@ -154,9 +154,10 @@ impl VtEmulator {
         stopped.then_some(read)
     }
 
-    /// The report of a mouse event under the program's mouse protocol, or
-    /// `None` when it reports nothing. The bytes are the caller's to send;
-    /// they never join the replies.
+    /// The report of a mouse event under the program's mouse protocol, in
+    /// SGR, or `None` when it reports nothing — no event without SGR
+    /// ([`crate::MouseProtocol::reported`]). The bytes are the caller's to
+    /// send; they never join the replies.
     pub fn report_mouse(&mut self, event: &MouseEvent) -> Option<Vec<u8>> {
         let state = &mut self.state;
         let protocol = state.modes.mouse;
