@@ -930,9 +930,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             // since.
             _ => stay(),
         },
+        // Drawn by the screen's change that comes next.
         Event::Blinks(blinks) => match (blinks, state.blink) {
             (true, Blink::Blinking { .. }) | (false, Blink::Steady) => stay(),
-            // Drawn by the screen's change that comes next.
             (true, Blink::Steady) => {
                 let mut next = state.clone();
                 next.blink = next.blinking();
