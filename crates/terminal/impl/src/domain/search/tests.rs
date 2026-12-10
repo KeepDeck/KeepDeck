@@ -459,7 +459,7 @@ impl Driven {
     }
 
     fn current(&self) -> Option<Hit> {
-        self.finding.found().current()
+        self.finding.found().current
     }
 
     /// Its count, its current hit's place, and whether it is scanning or

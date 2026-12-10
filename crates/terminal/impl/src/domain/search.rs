@@ -686,11 +686,6 @@ impl Found {
         self.past.len() + self.live.len()
     }
 
-    /// The hit the search stands on.
-    pub fn current(&self) -> Option<Hit> {
-        self.current
-    }
-
     /// The hits on `lines`, in order.
     pub fn within(&self, lines: RangeInclusive<LineNo>) -> impl Iterator<Item = &Hit> {
         let (first, last) = (*lines.start(), *lines.end());
