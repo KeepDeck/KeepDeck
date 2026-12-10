@@ -210,6 +210,62 @@ describe("stop / restart / remove", () => {
     expect(manager.getSessions()[0]).toMatchObject({ port: 17_050, status: { kind: "running" } });
   });
 
+  it("two restarts on top of each other leave one terminal, opened after the old one's release", async () => {
+    // "Run again" twice while the first restart still waits: the old
+    // terminal's release and both ports are held until the test lets them go.
+    const id = await launched();
+    host.spawned[0].exit(1);
+    let release: () => void = () => {};
+    host.spawned[0].close.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            host.said.push("release t1");
+            resolve();
+          };
+        }),
+    );
+    const portsAsked: Array<() => void> = [];
+    ports.allocate.mockImplementation(() => new Promise<number>((resolve) => portsAsked.push(() => resolve(17_050))));
+    /** Everything already answered moves on. */
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const givePorts = () => {
+      for (const give of portsAsked.splice(0)) give();
+    };
+
+    const first = manager.restartRun(id);
+    const second = manager.restartRun(id);
+    await settled();
+    givePorts();
+    await settled();
+    release();
+    await settled();
+    givePorts();
+    await Promise.all([first, second]);
+    await vi.waitFor(() => expect(manager.getSessions()[0].terminal).not.toBeNull());
+
+    expect(host.said).toEqual(["open t1", "release t1", "open t2"]);
+    expect(manager.getSessions()[0]).toMatchObject({ terminal: "t2", status: { kind: "running" } });
+  });
+
+  it("a restart overtaken while it waits for its port opens nothing", async () => {
+    const id = await launched();
+    host.spawned[0].exit(1);
+    const portsAsked: Array<() => void> = [];
+    ports.allocate.mockImplementation(() => new Promise<number>((resolve) => portsAsked.push(() => resolve(17_050))));
+
+    const first = manager.restartRun(id);
+    await vi.waitFor(() => expect(portsAsked).toHaveLength(1));
+    const second = manager.restartRun(id);
+    await vi.waitFor(() => expect(portsAsked).toHaveLength(2));
+    for (const give of portsAsked.splice(0)) give();
+    await Promise.all([first, second]);
+    await vi.waitFor(() => expect(manager.getSessions()[0].terminal).not.toBeNull());
+
+    expect(host.said).toEqual(["open t1", "stop t1", "release t1", "open t2"]);
+    expect(manager.getSessions()[0].terminal).toBe("t2");
+  });
+
   it("restartRun lets the old log go from view before its terminal is released", async () => {
     const id = await launched();
     const shown: (string | null)[] = [];

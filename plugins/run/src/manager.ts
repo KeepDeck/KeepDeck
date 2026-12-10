@@ -12,8 +12,9 @@ import { runSpawnOptions, sameWorkspace, type RunRequest, type RunSession } from
  * Each run's process runs in a terminal the host keeps and draws: the log is
  * that terminal (`RunSession.terminal`), shown by the host's terminal view.
  * The terminal outlives its program — the log stays after an exit and a
- * Stop — and is released only by its handle's `close`: a restart closes the
- * old one before it starts the next, and removing a run closes its own.
+ * Stop — and is released only by its handle's `close`: a restart opens the
+ * next one only once the terminals the run let go before it are released,
+ * and removing a run closes its own.
  * Stopping signals the whole process group, so a stopped dev server takes its
  * `&`-children with it.
  */
@@ -41,8 +42,11 @@ interface Entry {
   session: RunSession;
   /** The terminal of the current attempt, once its spawn answered. */
   handle: PluginTerminalHandle | null;
-  /** The current spawn: an exit or a handle of any earlier one is stale. */
+  /** The current spawn, or the restart that will make it: an exit or a
+   * handle of any earlier one is stale, and an earlier restart gives way. */
   attempt: number;
+  /** The releases of the terminals the run let go, until they are over. */
+  releasing: Promise<void>;
   /** Guards against events landing after an explicit remove. */
   removed: boolean;
 }
@@ -73,6 +77,13 @@ export function createRunManager(
     notify();
   }
 
+  /** Let `handle`, a terminal of `entry`'s, go: its release joins what the
+   * run's next open waits for. */
+  function release(entry: Entry, handle: PluginTerminalHandle): void {
+    const closed = handle.close().catch(() => {});
+    entry.releasing = Promise.all([entry.releasing, closed]).then(() => {});
+  }
+
   /** Spawn (or respawn, for restart) the entry's command in a terminal of
    * its own, as the entry's next attempt. */
   function spawn(entry: Entry): void {
@@ -91,7 +102,7 @@ export function createRunManager(
         if (!current()) {
           // Removed, or restarted, while the spawn was in flight: nobody
           // shows this terminal — let it go.
-          void handle.close().catch(() => {});
+          release(entry, handle);
           return;
         }
         entry.handle = handle;
@@ -113,18 +124,23 @@ export function createRunManager(
   async function restartRun(id: string): Promise<void> {
     const entry = entries.get(id);
     if (!entry) return;
-    // From here the old attempt's late word is stale; its log goes from
+    // From here the old attempt's late word is stale, and so is any restart
+    // still on its way: the newest one alone opens. The old log goes from
     // view before its terminal is released.
-    entry.attempt += 1;
+    const mine = ++entry.attempt;
+    const overtaken = () => entry.removed || entry.attempt !== mine;
     const old = entry.handle;
     entry.handle = null;
     update(entry, { terminal: null });
-    // Released before the next one opens: restarts never pile terminals up.
-    if (old) await old.close().catch(() => {});
+    if (old) release(entry, old);
+    // What the run let go is released before the next one opens: restarts
+    // never pile terminals up, however close together.
+    await entry.releasing;
+    if (overtaken()) return;
     const port = await services.ports
       .allocate(entry.session.worktree)
       .catch(() => undefined);
-    if (entry.removed) return;
+    if (overtaken()) return;
     entry.session = {
       ...entry.session,
       port,
@@ -178,6 +194,7 @@ export function createRunManager(
       },
       handle: null,
       attempt: 0,
+      releasing: Promise.resolve(),
       removed: false,
     };
     // Register BEFORE the first await. The dedup scan above is synchronous, so
@@ -220,7 +237,7 @@ export function createRunManager(
     entry.handle = null;
     if (handle) {
       log.info(`${id}: remove`);
-      void handle.close().catch(() => {});
+      release(entry, handle);
     }
     entries.delete(id);
     notify();
