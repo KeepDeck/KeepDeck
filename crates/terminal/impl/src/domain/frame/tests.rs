@@ -399,14 +399,19 @@ fn a_block_cursor_s_glyph_keeps_its_own_colour_where_it_reads_on_the_cursor() {
 #[test]
 fn a_block_cursor_s_glyph_too_close_to_the_cursor_moves_until_it_reads() {
     let t = theme();
-    let (block, others) = under_each_cursor("ab", &[], |f| cell(f, 0, 1).fg);
-    let moved = readable(t.foreground, t.cursor);
-    assert_ne!(
-        moved, t.foreground,
-        "the foreground is too close to the cursor"
-    );
-    assert_eq!(block, moved);
-    assert_eq!(others, [t.foreground; 4]);
+    // The foreground is light, as the cursor is. Faint ANSI 1 is dark, but
+    // half see-through it shows mid grey on the cursor.
+    let faint = Rgba {
+        a: 128,
+        ..t.ansi[1]
+    };
+    for (bytes, own) in [("ab", t.foreground), ("a\x1b[2;31mb", faint)] {
+        let (block, others) = under_each_cursor(bytes, &[], |f| cell(f, 0, 1).fg);
+        let moved = readable(own, t.cursor);
+        assert_ne!(moved, own, "{bytes:?} is too close to the cursor");
+        assert_eq!(block, moved, "{bytes:?} under the block");
+        assert_eq!(others, [own; 4], "{bytes:?} under any other cursor");
+    }
 }
 
 /// A Frame's spans, each its row and its columns ([`spans_of`]).
