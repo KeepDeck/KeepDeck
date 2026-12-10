@@ -145,6 +145,9 @@ describe("the chosen plate and the drag's ghost", () => {
     )[1];
     expect(block).toMatch(/background-color: var\(--kd-text\);/);
     expect(block).not.toMatch(/border/);
+    // A ghost that toggles — the find bar's options — is chosen the same.
+    const ghost = present(/\.kd-btn--ghost\[aria-pressed="true"\][^{]*\{([^}]*)\}/.exec(button), "the rule for the pressed ghost button")[1];
+    expect(ghost).toBe(block);
   });
 
   it("the row ghost casts no filter shadow — it wears the float shell", () => {
