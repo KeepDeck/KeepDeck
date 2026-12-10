@@ -24,6 +24,9 @@
 //!   what waited is written, in order. The person's input never waits.
 //! - **First words.** The program's first output with bytes says it is
 //!   launched, once ([`Effect::Spoke`]).
+//! - **The history's limit.** A new limit may drop lines of the history at
+//!   once: the screen is shown, so what shows it and searches it learns of
+//!   them — unless an update is held, whose Show does.
 //!
 //! Whoever feeds the terminal hands each piece of output over as
 //! [`Event::Fed`] with the emulator's facts as they are; the machine alone
@@ -149,6 +152,8 @@ pub enum Event {
     Input(Writer),
     /// The readiness's timer: the deck's input waits no more.
     Ready,
+    /// The history's limit changed: lines past it may be gone.
+    Limited,
 }
 
 /// What the terminal asks for, in order.
@@ -435,6 +440,9 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             ready: true,
         })
         .run(Effect::WriteHeld),
+        // Never half an update: its Show shows what the limit dropped.
+        Event::Limited if hold.is_some() => stay(),
+        Event::Limited => stay().run(Effect::Show),
     }
 }
 

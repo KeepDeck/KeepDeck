@@ -33,7 +33,9 @@
 //! the view shows this terminal. A copy is
 //! asked of the terminal's machine in the inbox's order and waits, with
 //! any other, until the machine says to read the shown buffer to the
-//! clipboard. A view's search reads the screen's lines here as its views
+//! clipboard. A new history limit is set on the screen at once and told to
+//! the terminal's machine, which says whether to show it. A view's search
+//! reads the screen's lines here as its views
 //! ask: a Find that offers the selection is given its text first; the
 //! live lines are read at once, what they hold told before anything else
 //! queued, so the change that asked draws it; a chunk of the history is
@@ -338,10 +340,11 @@ impl Feeder {
                 Flow::On
             }
             Inbound::HistoryLimit(rows) => {
-                if let Some(screen) = &mut self.screen {
-                    screen.set_history_limit(rows);
-                }
-                Flow::On
+                let Some(screen) = &mut self.screen else {
+                    return Flow::On;
+                };
+                screen.set_history_limit(rows);
+                self.steps(Step::Terminal(Event::Limited))
             }
             Inbound::Copy(copying, done) => {
                 self.copies.push_back((copying, done));

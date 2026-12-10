@@ -102,6 +102,15 @@ fn held() -> Terminal {
 }
 
 #[test]
+fn a_new_history_limit_shows_the_screen_unless_an_update_is_held() {
+    let mut terminal = started();
+    assert_eq!(on(&mut terminal, Event::Limited), [Effect::Show]);
+    let mut terminal = held();
+    assert_eq!(on(&mut terminal, Event::Limited), []);
+    assert_eq!(hold(&terminal).map(|hold| hold.read), Some(0), "held on");
+}
+
+#[test]
 fn output_with_no_update_open_is_shown() {
     let mut terminal = started();
     assert_eq!(on(&mut terminal, output(5)), [Effect::Show]);

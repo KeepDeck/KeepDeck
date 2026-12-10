@@ -183,3 +183,38 @@ fn a_long_history_is_read_a_chunk_at_a_time_and_output_between_two_chunks() {
         "output read before the reading's end"
     );
 }
+
+#[test]
+fn a_lower_history_limit_drops_the_hits_of_the_lines_it_evicts_at_once() {
+    let (terminals, mut ears) = terminals();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    terminals.output(A, lines(0..500));
+    until(
+        &mut ears,
+        |said| matches!(said, Said::Shown(frame) if text(frame).contains("line 499")),
+    );
+    let read = |said: &Said| match said {
+        Said::Out(Out::Found {
+            findings:
+                Findings::Counted {
+                    count,
+                    scanning: false,
+                    ..
+                },
+            ..
+        }) => Some(*count),
+        _ => None,
+    };
+    terminals.search(A, V, find("line", false));
+    let heard = until(&mut ears, |said| read(said).is_some());
+    assert_eq!(heard.last().and_then(read), Some(500));
+    // An idle program prints nothing more: the limit alone shows it.
+    terminals.set_history_limit(100);
+    let heard = until(&mut ears, |said| read(said).is_some());
+    let count = heard.last().and_then(read).expect("counted");
+    assert!(
+        (1..500).contains(&count),
+        "the evicted lines' hits went: {count}"
+    );
+}
