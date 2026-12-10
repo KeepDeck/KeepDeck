@@ -46,6 +46,15 @@ fn decscusr_sets_blink_by_parity() {
     assert!(!emulator(b"\x1b[4 q").state.cursor.blink);
 }
 
+#[test]
+fn the_views_cursor_carries_the_blink_the_program_asks_for() {
+    let blinks = |bytes: &[u8]| emulator(bytes).view().cursor().blink;
+    assert!(blinks(b""), "the setup's, until the program asks");
+    assert!(!blinks(b"\x1b[2 q"), "a steady block");
+    assert!(blinks(b"\x1b[2 q\x1b[?12h"));
+    assert!(!blinks(b"\x1b[?12l"));
+}
+
 /// SGR 5/25: a flag only the crate reads.
 #[test]
 fn sgr_sets_blink() {

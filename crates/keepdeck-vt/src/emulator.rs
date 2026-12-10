@@ -243,6 +243,7 @@ impl VtEmulator {
             col: screen.x,
             visible: !state.cursor.hidden,
             shape: state.cursor.shape,
+            blink: state.cursor.blink,
         };
         RenderView::new(screen, width, cursor, &state.colors)
     }

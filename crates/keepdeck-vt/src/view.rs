@@ -42,6 +42,10 @@ pub struct CursorState {
     pub col: usize,
     pub visible: bool,
     pub shape: CursorShape,
+    /// The program asks it to blink (DECSCUSR 0, 1, 3, 5, `?12` set) or to
+    /// stand steady (DECSCUSR 2, 4, 6, `?12` reset); until it asks, the
+    /// setup's `cursor_blink`. Whether it blinks is the renderer's choice.
+    pub blink: bool,
 }
 
 /// The cursor's shape (DECSCUSR).
