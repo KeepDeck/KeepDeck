@@ -75,6 +75,32 @@ fn a_whole_cyrillic_word_is_not_found_inside_a_longer_one() {
 }
 
 #[test]
+fn a_whole_word_needs_an_edge_at_its_start_and_at_its_end_and_a_digit_joins() {
+    let mut em = screen(
+        40,
+        6,
+        &lines(&["суперфайл", "2файл", "файл1", "xabc", "abc1"]),
+    );
+    assert_eq!(hits(&mut em, "файл", WORD), [], "a letter or a digit joins");
+    assert_eq!(hits(&mut em, "abc", WORD), []);
+    assert_eq!(hits(&mut em, "файл", PLAIN).len(), 3, "found unwhole");
+}
+
+#[test]
+fn hangul_joins_a_word_and_thai_lao_khmer_and_myanmar_join_none() {
+    let mut em = screen(
+        40,
+        6,
+        &lines(&["한국어로", "ภาษาไทย", "ພາສາລາວ", "ភាសាខ្មែរ", "မြန်မာစာ"]),
+    );
+    assert_eq!(hits(&mut em, "한국어", WORD), [], "Korean spaces its words");
+    assert_eq!(hits(&mut em, "ภาษา", WORD), [(1, 0, 4)]);
+    assert_eq!(hits(&mut em, "ພາສາ", WORD), [(2, 0, 4)]);
+    assert_eq!(hits(&mut em, "ភាសា", WORD).len(), 1);
+    assert_eq!(hits(&mut em, "မြန်မာ", WORD).len(), 1);
+}
+
+#[test]
 fn a_cjk_word_is_found_wherever_it_stands_and_a_latin_one_only_whole() {
     let mut em = screen(
         40,
@@ -104,6 +130,31 @@ fn a_match_that_cuts_a_cluster_is_no_hit_and_hides_none_after_it() {
     assert_eq!(hits(&mut em, "e", PLAIN), [], "a base without its mark");
     // `ae` ends inside `é`; the match after it starts inside `ae`.
     assert_eq!(hits(&mut em, "ae|e\u{301}", REGEX), [(0, 1, 2)]);
+}
+
+#[test]
+fn a_match_that_starts_inside_a_cluster_is_no_hit() {
+    let mut em = screen(
+        40,
+        4,
+        &lines(&["e\u{301}", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"]),
+    );
+    assert_eq!(
+        hits(&mut em, "\u{301}", PLAIN),
+        [],
+        "a mark without its base"
+    );
+    assert_eq!(hits(&mut em, "\u{1f467}", PLAIN), [], "half a ZWJ sequence");
+    assert_eq!(
+        hits(
+            &mut em,
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            PLAIN
+        )
+        .len(),
+        1,
+        "the whole sequence"
+    );
 }
 
 #[test]
