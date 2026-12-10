@@ -119,25 +119,31 @@ order it comes with the input; a Find that offers the selection is given
 its text by the feeder first. Then, on the feeder's thread:
 
 - **A Find** reads the screen's lines at once, and the history from the
-  screen's top toward the oldest line 4096 lines at a time: each chunk's
-  hits come back through the feeder's inbox, behind the output and input
-  waiting there, so a keystroke or a piece of output waits for one chunk
-  at most. A newer Find is a new attempt, and an older one's late chunk
-  changes nothing. No chunk is read while the program holds an update
-  open: the next change of the screen goes on with the reading.
+  screen's top toward the oldest line 4096 lines at a time — less, once a
+  chunk has read 512 KiB of text, each match it tried counted as 16 bytes
+  of it, so long lines and a query that matches nothing cost a chunk no
+  more: each chunk's hits come back through the feeder's inbox, behind the
+  output and input waiting there, so a keystroke or a piece of output
+  waits for one chunk at most. A newer Find is a new attempt, and an older
+  one's late chunk changes nothing. No chunk is read while the program
+  holds an update open: the next change of the screen goes on with the
+  reading.
 - **Each change of the screen** reads the screen's lines again first — the
   ones output pushed into the history since too — so the change draws its
-  own hits; the lines evicted take their hits with them, and ED3 or RIS
-  reads the history again without dropping what is shown meanwhile.
+  own hits; the lines evicted — by output, or by a lower history limit,
+  which shows the screen at once — take their hits with them, and ED3 or
+  RIS reads the history again without dropping what is shown meanwhile.
 - **Its hits are drawn natively**, on the Frame's rows alone: the found
   text and the hit it stands on in the theme's colours, under the
   selection, the link under the pointer over them all; a focused block
   cursor's cells show no found tint. A step older or newer moves to the
-  next hit round both ends and shows it, five rows inside the view.
+  next hit round both ends and shows it, five rows inside the view, and
+  the view stays there, output or not, until the person moves it.
 - **The page is told** what a search finds — its count, the hit it stands
   on, whether it is still reading or capped at 100 000 hits, a query
-  refused, its end — as `Out::Found`, when that changes; a switch of the
-  screens ends the search.
+  refused with that query — as `Out::Found`, when that changes; a switch of
+  the screens ends the search, and its end, naming the Find it ended, is
+  told whether that Find was answered or not.
 
 ## The terminals in the app
 
@@ -158,22 +164,35 @@ the page's first claim, in the page's theme, each screen keeping
   what each terminal takes and draws; `term_input` — «paste and send»;
   `term_copy` — the terminal's whole shown buffer copied from the core
   straight to the clipboard, answered with its lines and bytes once it is
-  (`Copied`); `term_history_limit` — the rows of history every terminal
-  keeps, from then on and in each one opened after (the page sets it once
-  it has claimed the terminals); `pty_release` — the terminal and its
-  history freed, answered `Freed` or `Nothing`. A release and the end of
-  the page life the terminal was opened in are the two ways a history goes:
-  a program's exit frees nothing.
+  (`Copied`); `term_select` — a view's selection the page asks for: all of
+  it; `term_search` — a view's search: a Find, a step to an older or a
+  newer hit, its end, what it finds told on the facts channel;
+  `term_link` — the link a click at a point of a view opens, if any;
+  `term_wheel` — the window's scroll gesture claimed for a view, at the
+  pointer's point; `term_history_limit` — the rows of history every
+  terminal keeps, from then on and in each one opened after (the page sets
+  it once it has claimed the terminals), the lines past it dropped at
+  once; `pty_release` — the terminal and its history freed, answered
+  `Freed` or `Nothing`. A release and the end of the page life the
+  terminal was opened in are the two ways a history goes: a program's exit
+  frees nothing.
 - **The clipboard** is written through the app's clipboard plugin, by one
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.
-- **Facts for the page**: a title and a fall go out on the facts channel.
-  The other facts have no reader in the app yet, and no display is
-  attached to the window's terminals: their Frames go nowhere.
+- **Facts for the page** go out on the facts channel: of a terminal, its
+  title, its fall, its release's last word, its launch and the input
+  written to it; of a view, where its caret stands, whether it selects
+  anything, what the pointer over it shows, and what its search finds
+  (`Found`: its count, the hit it stands on, whether it still reads or is
+  capped, a query refused with that query, the end of the Find it names);
+  of the window's display, its cell, its scale, whether the page shows it
+  through, and how the system shows scrollbars. A terminal's directory,
+  its prompts' marks and its icon name have no reader yet.
 
-What crosses to the page — the theme, the layout, the input, the marker's
-format, the facts, a release's answer, a copy's answer — is typed for it by
-ts-rs, in `src/ipc/generated/terminal`, written by `cargo test`.
+What crosses to the page — the theme, the layout, the input, a selection
+asked, a search, a link, the marker's format, the facts, a release's
+answer, a copy's answer — is typed for it by ts-rs, in
+`src/ipc/generated/terminal`, written by `cargo test`.
 
 ## What a feeder costs
 
