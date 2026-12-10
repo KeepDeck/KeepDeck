@@ -7,6 +7,7 @@ import {
   removePreset,
   resolveOpenApp,
   sameWorkspace,
+  takesInput,
   updatePreset,
   type RunSession,
 } from "../domain";
@@ -100,10 +101,9 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
   const shown = logOpen
     ? (sessions.find((s) => s.id === picked) ?? sessions[sessions.length - 1])
     : undefined;
-  // Input is armed only for the shown session while it runs. Deriving it means
-  // a switch or an exit disarms automatically — the toggle only ever pins an id.
-  const interactive =
-    !!shown && armedId === shown.id && shown.status.kind === "running";
+  // The toggle only ever pins an id: whether input reaches the shown run is
+  // `takesInput`'s to say.
+  const interactive = takesInput(shown, armedId);
 
   const pick = (id: string) => {
     setPicked(id);
@@ -536,12 +536,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
               <CloseIcon />
             </button>
           </div>
-          <RunLog
-            key={shown.id}
-            sessionId={shown.id}
-            cwd={shown.worktree}
-            interactive={interactive}
-          />
+          <RunLog key={shown.id} session={shown} input={interactive} />
         </div>
       )}
     </div>

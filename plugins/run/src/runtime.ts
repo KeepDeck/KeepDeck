@@ -1,10 +1,11 @@
+import type { ComponentType } from "react";
 import type {
   PluginEvents,
-  PluginHostFacts,
   PluginLogger,
   PluginOpener,
   PluginSettings,
   PluginStorage,
+  TerminalViewProps,
 } from "@keepdeck/plugin-api";
 import type { RunManager } from "./manager";
 
@@ -23,13 +24,14 @@ export interface RunRuntime {
 }
 
 /** What the tab tree needs from the host — the parts of its context the
- * presets, the "Open in" choice and the log view read. */
+ * presets, the "Open in" choice and the log read: the log is a run's
+ * terminal, shown by the host's terminal view. */
 export interface RunViewPorts {
   storage: Pick<PluginStorage, "workspace">;
   events: Pick<PluginEvents, "onDeckChanged">;
   settings: Pick<PluginSettings, "read" | "onChange">;
-  host: PluginHostFacts;
   services: { opener: PluginOpener };
+  ui: { TerminalView: ComponentType<TerminalViewProps> };
   log: PluginLogger;
 }
 

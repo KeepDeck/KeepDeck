@@ -6,11 +6,6 @@ import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
 import { setRuntime } from "../runtime";
 import { inertViewPorts, openerOf } from "../runPorts.test-support";
-
-// xterm can't mount under happy-dom; the log's contract is the manager's
-// attach/replay, covered in manager.test.ts and RunLog.test.tsx.
-vi.mock("./RunLog", () => ({ RunLog: () => null }));
-
 import { RunTab } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -41,6 +36,7 @@ const running = (over: Partial<RunSession> = {}): RunSession => ({
   branch: "kd/b",
   port: 17_040,
   status: { kind: "running" },
+  terminal: "12",
   ...over,
 });
 
@@ -56,9 +52,6 @@ function makeManager() {
     removeDeadRunsFor: vi.fn(),
     stopWorkspaceRuns: vi.fn(),
     stopAll: vi.fn(),
-    attachRun: vi.fn(() => () => {}),
-    writeRun: vi.fn(),
-    resizeRun: vi.fn(),
     getSessions: vi.fn((): RunSession[] => manager.sessions),
     subscribe: vi.fn(() => () => {}),
   };
@@ -277,6 +270,20 @@ describe("RunTab — the merged Commands list", () => {
     act(() => present(button("Disable input for Dev"), "the button with text \"Disable input for Dev\"").click());
     expect(button("Enable input for Dev")).not.toBeNull();
     expect(document.querySelector(".run__logbox--interactive")).toBeNull();
+  });
+
+  it("lets the person's input reach the shown run's terminal only while it is armed and runs", async () => {
+    manager.sessions = [running()];
+    await mount(PRESETS);
+    const input = () => document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.input;
+    expect(input()).toBe("false");
+    act(() => present(button("Enable input for Dev"), "the input toggle").click());
+    expect(input()).toBe("true");
+    // The run exits: its log stays, read-only.
+    manager.sessions = [running({ status: { kind: "exited", code: 0 } })];
+    await mount(PRESETS);
+    expect(input()).toBe("false");
+    expect(document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.terminal).toBe("12");
   });
 
   it("offers no input toggle for a session that is not running", async () => {

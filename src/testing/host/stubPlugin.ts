@@ -283,9 +283,11 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     minApiVersion: API_VERSION,
     category: "cli",
     description: "The agent of the page's tests on the host harness.",
-    // An agent's bin is run only under an exec capability that names it; a
-    // history reads its store under a read capability, as a CLI's does.
-    capabilities: [{ kind: "exec", commands: ["node"] }, ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : [])],
+    // An agent's bin is run only under an exec capability that names it — and
+    // the user's shell, which a plugin's own run (the Run plugin's) goes
+    // through; a history reads its store under a read capability, as a CLI's
+    // does.
+    capabilities: [{ kind: "exec", commands: ["node", "$SHELL"] }, ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : [])],
     contributes: {
       commands: [{ id: STUB_COMMAND, label: "Ping" }],
       agents: [

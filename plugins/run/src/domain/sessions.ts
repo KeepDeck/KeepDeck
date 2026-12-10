@@ -7,9 +7,9 @@ import type { WorkspaceRef } from "@keepdeck/plugin-api";
  * Strictly OUTSIDE the agent world: a run session is not a pane, joins no grid,
  * records no agent session identity and is never persisted — after a restart
  * the panel offers the presets again instead of resurrecting dead processes.
- * Only the platform services are shared with agents: the session spawn (a PTY
- * with a group kill behind close) and the port allocator, both reached through
- * the plugin's `ctx.services`.
+ * Only the platform services are shared with agents: a terminal the host keeps
+ * (a PTY with a group kill behind stop) and the port allocator, both reached
+ * through the plugin's `ctx.services`.
  */
 
 /** Where a run session is in its life. `stopping` covers the SIGTERM grace
@@ -38,6 +38,10 @@ export interface RunSession {
    * lacks the variable — no invented default). */
   port?: number;
   status: RunStatus;
+  /** The terminal the host keeps for its process — its log — once the spawn
+   * answered; none while it spawns, after a failed spawn, or while a
+   * restart lets the last one go. Kept after an exit. */
+  terminal: string | null;
 }
 
 export function sameWorkspace(
@@ -90,9 +94,9 @@ export function commandRows(
 }
 
 /** Spawn options for a run command: the user's shell, non-interactive `-c` — no
- * job control, so the whole command tree shares one process group and a close
- * kills everything. Size is a placeholder; the log view resizes the PTY to its
- * real grid on attach. */
+ * job control, so the whole command tree shares one process group and a stop
+ * kills everything. Size is a placeholder: the host sizes the terminal to the
+ * log's view once it shows it. */
 export function runSpawnOptions(session: {
   command: string;
   worktree: string;
