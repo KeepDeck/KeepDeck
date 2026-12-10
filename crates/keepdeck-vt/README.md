@@ -77,7 +77,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   (`ShownRow`: the id, the row's first cell in its line, the row): whoever
   reads it never counts evicted lines itself. `LineText` is a line's text
   with its cells (a selection's and a search's points are a line and a cell
-  of it), `Toward` the way `scan` goes.
+  of it) and its clusters, each one's bytes and cells read in one walk
+  (`Cluster`), `Toward` the way `scan` goes.
 
 ## How it reads the bytes
 

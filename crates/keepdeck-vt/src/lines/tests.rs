@@ -615,6 +615,51 @@ fn a_cut_cluster_leaves_its_line_s_text_as_it_was_at_every_width() {
     }
 }
 
+/// Line `line`'s clusters: each one's text and cells.
+fn clusters_of(em: &mut VtEmulator, line: u64) -> Vec<(String, u32, u32)> {
+    let mut clusters = Vec::new();
+    em.scan(LineNo(line), Toward::Newer, |_, text| {
+        clusters = text
+            .clusters()
+            .map(|cluster| {
+                let bytes = &text.text()[cluster.bytes];
+                (bytes.to_string(), cluster.cells.start, cluster.cells.end)
+            })
+            .collect();
+        ControlFlow::Break(())
+    });
+    clusters
+}
+
+fn want(clusters: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
+    clusters
+        .iter()
+        .map(|&(text, start, end)| (text.to_string(), start, end))
+        .collect()
+}
+
+#[test]
+fn a_line_s_clusters_are_its_items_with_their_bytes_and_cells() {
+    // A combining mark is its base's, a wide char covers its spacer, an
+    // empty cell is a space of its own.
+    let mut em = emulator(80, 8, 100, "e\u{301}中\x1b[2Cz\r\n".as_bytes());
+    let expected = [
+        ("e\u{301}", 0, 1),
+        ("中", 1, 3),
+        (" ", 3, 4),
+        (" ", 4, 5),
+        ("z", 5, 6),
+    ];
+    assert_eq!(clusters_of(&mut em, 0), want(&expected));
+    // The columns a narrowing cut off `कोः` are its own: no cluster of
+    // theirs, at the width that cut it and at the one it came at.
+    let mut em = emulator(80, 8, 100, "aकोःb\r\n".as_bytes());
+    let expected = want(&[("a", 0, 1), ("कोः", 1, 4), ("b", 4, 5)]);
+    assert_eq!(clusters_of(&mut em, 0), expected);
+    em.resize(2, 8);
+    assert_eq!(clusters_of(&mut em, 0), expected);
+}
+
 #[test]
 fn at_its_width_a_unit_after_its_gap_starts_a_row_where_it_would_fit() {
     // `कोः` takes three columns: at column 2 of four it wraps whole and

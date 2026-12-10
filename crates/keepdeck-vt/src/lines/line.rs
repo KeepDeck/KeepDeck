@@ -1088,6 +1088,26 @@ impl<'a> LineText<'a> {
             .find(|item| cell < item.at + item.columns)
             .map_or(self.text.len(), |item| item.text.start)
     }
+
+    /// The line's clusters in order, in one walk: each one's bytes of the
+    /// text and the cells it covers. An empty cell is a cluster of one
+    /// space; a wide one covers its spacer and its padding, the columns a
+    /// narrower width cut off it included, which are no clusters of their
+    /// own.
+    pub fn clusters(&self) -> impl Iterator<Item = Cluster> + 'a {
+        Items::new(self.text, self.layout, self.cells).map(|item| Cluster {
+            bytes: item.text,
+            cells: item.at..item.at + item.columns,
+        })
+    }
+}
+
+/// One cluster of a line: its bytes of the line's text, and the cells of
+/// the line it covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cluster {
+    pub bytes: Range<usize>,
+    pub cells: Range<u32>,
 }
 
 impl std::fmt::Debug for LineText<'_> {
