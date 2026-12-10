@@ -151,10 +151,11 @@ reports, and the encoders of what the user does:
   `VtEmulator::move_to_cell` (`moveToCellSequence`, for
   Option+click). Two fixes to `moveToCellSequence`: a walk that would never
   end sends nothing instead of hanging, and a row above the screen reads as
-  no line. A departure from `CoreMouseService`: the mouse is reported in
-  SGR only — a program that tracks it without SGR (`?1006`, or `?1016`)
-  hears none of it, its clicks and wheel the terminal's as when it tracks
-  nothing (`MouseProtocol::reported`), and the DEFAULT encoding is gone.
+  no line. A departure from `CoreMouseService` and the wheel listeners:
+  the mouse is reported in SGR only — a program that tracks it without
+  SGR (`?1006`, or `?1016`) hears none of it, its clicks and wheel the
+  terminal's as when it tracks nothing (`MouseProtocol::reported`), and
+  the DEFAULT encoding is gone.
 - The replies, the mouse, the paste, Option+click and the keys are checked
   byte for byte against tables xterm 5.5 itself generates
   (`tests/conformance/*.json`, written by `conformance/*.test.ts`); the
