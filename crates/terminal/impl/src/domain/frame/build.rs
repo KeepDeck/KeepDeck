@@ -523,7 +523,7 @@ fn frame_cell(cell: &Cell, colors: &Colors, under_block_cursor: bool) -> FrameCe
     }
 }
 
-/// The style a cell's underline is drawn in, as today's xterm draws it:
+/// The style a cell's underline is drawn in, as xterm 5.5 draws it:
 ///
 /// - **Hidden text** (SGR 8): none — xterm draws no glyph for it
 ///   (`TextureAtlas.ts:449-451`).

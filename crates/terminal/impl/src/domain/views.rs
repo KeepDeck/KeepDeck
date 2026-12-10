@@ -175,7 +175,7 @@ pub const FADE: Duration = Duration::from_secs(1);
 
 /// The width, in points, of the strip along a view's right edge over which
 /// a scrollbar over the content shows and takes the pointer — the width
-/// xterm reserves for one beside it.
+/// xterm 5.5 reserves for one beside it.
 pub const BAR_ZONE: f64 = 15.0;
 
 /// The least height of a thumb, in points: what a long history leaves to

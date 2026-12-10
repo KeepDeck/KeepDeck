@@ -1,4 +1,4 @@
-//! What the pointer does in a view, as xterm does it today:
+//! What the pointer does in a view, as xterm 5.5 does it:
 //!
 //! - **Over the scrollbar** — beside the grid, or along its right edge when
 //!   the scrollbar is drawn over it, there only while it has a thumb and

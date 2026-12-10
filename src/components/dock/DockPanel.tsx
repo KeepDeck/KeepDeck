@@ -23,7 +23,8 @@ export interface DockTabItem {
  * CONTROLLED by the caller — it's remembered per workspace in the deck, so
  * switching workspaces and back returns to the tab that workspace last looked
  * at. Hidden tabs stay MOUNTED, like the settings dialog's sections: the run
- * log's terminal must not re-mount (and replay) on every tab switch.
+ * log's terminal view must not re-mount on every tab switch — a view mounted
+ * anew starts over, its scroll and its selection gone.
  *
  * The panel paints its surface on a floor of its own, under the tabs and
  * the bodies, which the terminal surface cuts where a terminal shows in the

@@ -83,7 +83,7 @@ pub enum ScrollerStyle {
 
 impl ScrollerStyle {
     /// The width, in CSS px, the scrollbar takes beside a view's grid: none
-    /// over the content; beside it, what xterm reserves today.
+    /// over the content; beside it, what xterm 5.5 reserves.
     pub fn track(self) -> f64 {
         match self {
             ScrollerStyle::Overlay => 0.0,

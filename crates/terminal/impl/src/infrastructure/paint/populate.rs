@@ -294,7 +294,7 @@ impl Raster<'_> {
 }
 
 /// A cell's underline, overline and strike-through, across its own width,
-/// each a stroke thick on whole pixel rows, as today's xterm draws them: the
+/// each a stroke thick on whole pixel rows, as xterm 5.5 draws them: the
 /// dotted and dashed underlines on the single one's line; the curly one wave a
 /// cell, down then up, around a stroke below that line — so it rises no higher
 /// than the line — meeting the next cell there, and kept in the cell; the dotted
