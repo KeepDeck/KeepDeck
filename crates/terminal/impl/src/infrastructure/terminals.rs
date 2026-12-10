@@ -35,7 +35,8 @@
 //! the terminal's machine's; which view is drawn, where it stands and at
 //! what size is its views'; which terminal a view shows is the routes';
 //! which view a gesture scrolls, and how, is the gesture's; what input
-//! sends is the keys'; what a copy's text is, is the clipboard's; the
+//! sends is the keys'; what a view's search finds, and when it reads, is
+//! the search's and its views'; what a copy's text is, is the clipboard's; the
 //! history limit is the setting's; who
 //! hears a fact or a fall is whoever gave the outlet, how bytes reach the
 //! PTY is whoever gave the writer, how a text reaches the clipboard is
@@ -72,6 +73,7 @@ use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::links::Link;
 use crate::domain::metrics::CellMetrics;
 use crate::domain::pointer::Hover;
+use crate::domain::search::{Findings, Search};
 use crate::domain::selection::Select;
 use crate::domain::terminal::{self, Event, Grid, PtyWriter};
 use crate::domain::theme::TerminalTheme;
@@ -113,6 +115,9 @@ pub enum Out {
     /// What the pointer over `view` shows changed: its cursor, and whether
     /// a link is under it.
     Hovered { view: ViewId, hover: Hover },
+    /// What `view`'s search tells the page changed: its count and the hit
+    /// it stands on, its query refused, or its end.
+    Found { view: ViewId, findings: Findings },
 }
 
 /// What became of an input: a terminal took it — written, or kept to be
@@ -490,6 +495,13 @@ impl Terminals {
     /// `select` in `view` of `session`'s terminal.
     pub fn select(&self, session: SessionId, view: ViewId, select: Select) -> Took {
         self.take(session, Inbound::Select { view, select })
+    }
+
+    /// `search` asked of `view`'s search in `session`'s terminal, in the
+    /// order it comes with the input; what the search tells the page comes
+    /// out as [`Out::Found`].
+    pub fn search(&self, session: SessionId, view: ViewId, search: Search) -> Took {
+        self.take(session, Inbound::Search { view, search })
     }
 
     /// The link a click at `point` of `view` of `session`'s terminal

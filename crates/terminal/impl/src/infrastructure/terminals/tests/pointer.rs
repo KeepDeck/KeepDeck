@@ -22,12 +22,12 @@ fn pointer(action: Action, button: Button, clicks: u32, mods: Mods, x: f64, y: f
     }
 }
 
-fn left(action: Action, clicks: u32, mods: Mods, x: f64, y: f64) -> Pointer {
+pub(super) fn left(action: Action, clicks: u32, mods: Mods, x: f64, y: f64) -> Pointer {
     pointer(action, Button::Left, clicks, mods, x, y)
 }
 
 /// `pointer` over view V of A, as the page sends it: through A's input.
-fn point(terminals: &Terminals, pointer: Pointer) -> Took {
+pub(super) fn point(terminals: &Terminals, pointer: Pointer) -> Took {
     terminals.input(A, Input::Pointer { view: V, pointer })
 }
 
@@ -50,7 +50,7 @@ fn link(terminals: &Terminals, view: ViewId, x: f64, y: f64) -> Option<Link> {
 }
 
 /// A shown on a view at `grid`, the display's metrics known.
-fn shown(grid: Grid) -> (Terminals, Ears) {
+pub(super) fn shown(grid: Grid) -> (Terminals, Ears) {
     let (terminals, mut ears) = terminals();
     terminals.metrics(CELL, SCALE);
     terminals.open(A, grid, ears.pty(A)).expect("A opens");

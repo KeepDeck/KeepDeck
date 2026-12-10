@@ -33,7 +33,12 @@
 //! the view shows this terminal. A copy is
 //! asked of the terminal's machine in the inbox's order and waits, with
 //! any other, until the machine says to read the shown buffer to the
-//! clipboard. It decides nothing.
+//! clipboard. A view's search reads the screen's lines here as its views
+//! ask: a Find that offers the selection is given its text first; the
+//! live lines are read at once, what they hold told before anything else
+//! queued, so the change that asked draws it; a chunk of the history is
+//! read and what it found posted to this inbox, behind whatever waits
+//! there. It decides nothing.
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -58,6 +63,7 @@ use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
 use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
+use crate::domain::search::{self, History, Search};
 use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
@@ -91,6 +97,8 @@ pub(super) enum Inbound {
         point: CssPoint,
         answer: LinkAnswer,
     },
+    /// What the page asks of a view's search.
+    Search { view: ViewId, search: Search },
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.
     Stop,
@@ -365,6 +373,16 @@ impl Feeder {
             } => {
                 answer(self.link(view, point));
                 Flow::On
+            }
+            Inbound::Search { view, search } => {
+                // A Find that offers the selection searches its text.
+                let search = match &mut self.screen {
+                    Some(screen) => {
+                        search::offer(search, screen, views::selection(&self.views, view))
+                    }
+                    None => search,
+                };
+                self.steps(Step::Views(views::Event::Search { view, search }))
             }
             Inbound::Stop => Flow::End,
         }
@@ -650,7 +668,7 @@ impl Feeder {
         screen.close_frame();
         let buffer = views::Event::Buffer {
             alt: screen.modes().alt_screen,
-            first: screen.view().first(),
+            history: History::of(screen),
         };
         let blinks = views::Event::Blinks(screen.view().cursor().blink);
         let changed = views::Event::Changed {
@@ -770,6 +788,35 @@ impl Feeder {
             views::Effect::Hovered { view, hover } => {
                 (self.out)(self.session, Out::Hovered { view, hover });
             }
+            views::Effect::Scan { view, chunk } => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                let scanned = views::Event::Scanned {
+                    view,
+                    attempt: chunk.attempt,
+                    scanned: chunk.read(screen),
+                };
+                // Behind what waits: output and input are read between two
+                // chunks.
+                let _ = self.inbox.send(Inbound::View(scanned));
+            }
+            views::Effect::Rescan { view, rescan } => {
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
+                let rescanned = views::Event::Rescanned {
+                    view,
+                    attempt: rescan.attempt,
+                    from: rescan.from,
+                    hits: rescan.read(screen).hits,
+                };
+                // Before the screen's change that asked it draws.
+                queue.push_front(Step::Views(rescanned));
+            }
+            views::Effect::Found { view, findings } => {
+                (self.out)(self.session, Out::Found { view, findings });
+            }
         }
     }
 
@@ -789,7 +836,7 @@ impl Feeder {
         let (top, count) = frame::window(&screen.view_at(cols), seated.viewport, rows);
         screen.show(draw.view.0, cols, top, count);
         let overlay = Overlay {
-            found: None,
+            found: draw.found.as_deref(),
             highlights: &draw.highlights,
             cursor: draw.cursor,
             preedit: draw.preedit.as_deref(),

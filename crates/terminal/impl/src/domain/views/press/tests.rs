@@ -455,7 +455,11 @@ fn a_resize_keeps_the_selection_and_a_copy_reads_it_at_the_new_width() {
 fn a_switch_of_the_screens_clears_it_and_eviction_moves_or_drops_it() {
     let buffer = |alt, first| Event::Buffer {
         alt,
-        first: LineNo(first),
+        history: History {
+            first: LineNo(first),
+            live: LineNo(first),
+            wipes: 0,
+        },
     };
     let mut views = selecting();
     on(&mut views, buffer(false, 0));

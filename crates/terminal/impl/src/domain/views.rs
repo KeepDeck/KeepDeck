@@ -77,6 +77,17 @@
 //!   always shown, or over it, shown while the view scrolls and a second
 //!   after, and while the pointer is over it. Its thumb stands where the
 //!   view was drawn last.
+//! - **The search.** Each view keeps its own ([`super::search`]): a Find
+//!   reads the screen's lines at once ([`Effect::Rescan`]) and the history
+//!   in chunks toward the oldest line, each told back after whatever waits
+//!   ([`Effect::Scan`]), so output and input are read between two of them;
+//!   no chunk is read while an update is held — the screen's next change
+//!   goes on with it. Before every change of the screen its search is told
+//!   what the history holds now, and the screen's lines are read again, in
+//!   time for the change to draw them. A switch of the screens ends it. Its
+//!   hits are drawn under the selection and the link; a hit it moves to is
+//!   shown where the view is next drawn ([`seat`]). What it tells the page
+//!   is told when it changes ([`Effect::Found`]).
 
 #[cfg(test)]
 mod tests;
@@ -87,16 +98,21 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId};
+use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent, RenderView, RowId, Toward};
 
 use super::display::ScrollerStyle;
-use super::frame::{Bar, Caret, CursorLook, Highlight, HighlightKind, Shape, Thumb, Viewport};
+use super::frame::{
+    self, Bar, Caret, CursorLook, Highlight, HighlightKind, Shape, TextPoint, Thumb, Viewport,
+};
 use super::gesture::CssPoint;
 use super::keys::{Page, Writer};
 use super::layout::ViewId;
 use super::metrics::CellMetrics;
 use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
+use super::search::{
+    self, Change, Chunk, Finding, Findings, Found, History, Rescan, Scanned, Search,
+};
 use super::selection::{Selection, Unit};
 use super::terminal::Grid;
 
@@ -169,11 +185,22 @@ pub struct Views {
     /// How the display shows scrollbars.
     style: ScrollerStyle,
     /// The buffer the screen shows — the alternate one or not — and the
-    /// first line its history holds, as last told.
-    buffer: Option<(bool, LineNo)>,
+    /// lines it holds as a search reads them, as last told.
+    buffer: Option<(bool, History)>,
+    /// The screen's change is told ([`Event::Buffer`]) and not drawn yet
+    /// ([`Event::Changed`]): what changes meanwhile is drawn by it.
+    changing: bool,
     /// The last attempt given.
     last: Attempt,
 }
+
+/// The lines of a screen no change of which was told yet: none above its
+/// first.
+const UNTOLD: History = History {
+    first: LineNo(0),
+    live: LineNo(0),
+    wipes: 0,
+};
 
 /// The cursor's blink, as the program asks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -233,6 +260,14 @@ struct Row {
     /// Where down the rows above the bottom's the thumb was dragged to, as
     /// a fraction of them: where it stands once drawn.
     jump: Option<f64>,
+    /// Its search.
+    finding: Option<Finding>,
+    /// Its search's Find has not had the screen's lines read yet: nothing
+    /// of it is told until they are, so the page never hears of a count
+    /// before it.
+    answering: bool,
+    /// Where the hit its search moved to starts: shown once drawn.
+    reveal: Option<TextPoint>,
 }
 
 /// What the pointer pressed in a view and holds.
@@ -351,9 +386,27 @@ pub enum Event {
         first: LineNo,
         last: LineNo,
     },
-    /// The screen shows the alternate buffer or not, its history's first
-    /// line `first`: told before each change of the screen.
-    Buffer { alt: bool, first: LineNo },
+    /// The screen shows the alternate buffer or not, holding the lines of
+    /// `history`: told before each change of the screen.
+    Buffer { alt: bool, history: History },
+    /// The page asks `search` of `view`'s search: a Find's query is the
+    /// selection's text already, when it offered it ([`search::offer`]).
+    Search { view: ViewId, search: Search },
+    /// A chunk of `view`'s search's reading under `attempt` found
+    /// `scanned`.
+    Scanned {
+        view: ViewId,
+        attempt: Attempt,
+        scanned: Scanned,
+    },
+    /// `view`'s search read the live lines again under `attempt`, from line
+    /// `from` on: they hold `hits`.
+    Rescanned {
+        view: ViewId,
+        attempt: Attempt,
+        from: LineNo,
+        hits: Vec<search::Hit>,
+    },
     /// How the display shows scrollbars.
     Scroller(ScrollerStyle),
     /// A tick of a drag past `view`.
@@ -406,27 +459,38 @@ pub enum Effect {
     Selected { view: ViewId, has: bool },
     /// What the pointer over `view` shows changed.
     Hovered { view: ViewId, hover: Hover },
+    /// Read `chunk` of `view`'s search's reading of the history, and tell
+    /// what it found ([`Event::Scanned`]) after whatever waits.
+    Scan { view: ViewId, chunk: Chunk },
+    /// Read `view`'s live lines again for its search, at once, and tell
+    /// what they hold ([`Event::Rescanned`]) before anything else.
+    Rescan { view: ViewId, rescan: Rescan },
+    /// What `view`'s search tells the page changed.
+    Found { view: ViewId, findings: Findings },
 }
 
 /// What drawing a view needs: where it stood, the points it has moved
 /// since (down) — or where down the rows above the bottom's its thumb was
-/// dragged to — its size in cells — its width the one its rows are laid
-/// out at — the display's cell and scale, its glide, how it draws the
-/// cursor and the text an input method composes in it, what it lays over
-/// its text — its selection, then the link under the pointer — and its
-/// scrollbar.
+/// dragged to, or the place of a hit its search moved to — its size in
+/// cells — its width the one its rows are laid out at — the display's
+/// cell and scale, its glide, how it draws the cursor and the text an
+/// input method composes in it, what it lays over its text — its search's
+/// hits (boxed, as the views' effects go by value), under its selection,
+/// then the link under the pointer — and its scrollbar.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw {
     pub view: ViewId,
     pub position: Position,
     pub by: f64,
     pub jump: Option<f64>,
+    pub reveal: Option<TextPoint>,
     pub cols: u16,
     pub rows: u16,
     pub metrics: Option<Metrics>,
     pub glide: Option<Segment>,
     pub cursor: CursorLook,
     pub preedit: Option<String>,
+    pub found: Option<Box<Found>>,
     pub highlights: Vec<Highlight>,
     pub bar: Bar,
 }
@@ -462,6 +526,7 @@ impl Views {
             caret: None,
             style: ScrollerStyle::Overlay,
             buffer: None,
+            changing: false,
             last: Attempt::default(),
         }
     }
@@ -496,12 +561,17 @@ impl Views {
             position: row.position,
             by: row.owed,
             jump: row.jump,
+            reveal: row.reveal,
             cols: row.grid.cols,
             rows: row.grid.rows,
             metrics: self.metrics,
             glide: row.glide.map(|glide| glide.segment),
             cursor,
             preedit: row.preedit.clone(),
+            found: row
+                .finding
+                .as_ref()
+                .map(|finding| Box::new(finding.found().clone())),
             highlights: selection.into_iter().chain(link).collect(),
             bar: self.bar(row),
         }
@@ -608,6 +678,44 @@ impl Views {
         change(row);
         next.drawn([view])
     }
+
+    /// `view`'s search changed to `change`: kept in its row with the hit it
+    /// moved to, to show once drawn, its rescan asked onto `asked`, and the
+    /// next chunk of its reading — none while an update is held. Whether
+    /// what the view draws of it changed.
+    fn search(&mut self, view: ViewId, change: Change, asked: &mut Vec<Effect>) -> bool {
+        let held = self.held;
+        let Some(row) = self.rows.get_mut(&view) else {
+            return false;
+        };
+        let Change {
+            mut finding,
+            reveal,
+            rescan,
+        } = change;
+        asked.extend(rescan.map(|rescan| Effect::Rescan { view, rescan }));
+        if !held {
+            if let Some((out, chunk)) = finding.chunk() {
+                finding = out;
+                asked.push(Effect::Scan { view, chunk });
+            }
+        }
+        let drawn = row.finding.as_ref().map(Finding::found) != Some(finding.found());
+        if let Some(hit) = reveal {
+            row.reveal = Some(hit.point());
+        }
+        row.finding = Some(finding);
+        drawn || reveal.is_some()
+    }
+
+    /// `asked`, in order, then `view` drawn when `redraw`.
+    fn asking(self, asked: Vec<Effect>, view: ViewId, redraw: bool) -> Next<Views, Effect> {
+        let Next { state, effects } = if redraw { self.drawn([view]) } else { to(self) };
+        Next {
+            state,
+            effects: asked.into_iter().chain(effects).collect(),
+        }
+    }
 }
 
 impl Row {
@@ -630,6 +738,9 @@ impl Row {
             over_bar: false,
             fade: None,
             jump: None,
+            finding: None,
+            answering: false,
+            reveal: None,
         }
     }
 
@@ -671,11 +782,13 @@ impl Row {
 
 /// What `event` does to a terminal's views, and the effects it asks for, in
 /// order — and after them, for each view whose selection came to hold
-/// something or nothing, or whose pointer shows something else, that fact;
-/// then, for each view drawn anew by anything but the pointer's own events,
-/// whose pointer holds nothing over its text, a read of what lies under the
-/// pointer now: the text may have moved under it. Every effect comes from
-/// here; [`work`] owes only timers.
+/// something or nothing, whose pointer shows something else, or whose
+/// search tells the page something else — that it is over, for one that
+/// went while its view stays — that fact; then, for each view drawn anew
+/// by anything but the pointer's own events, whose pointer holds nothing
+/// over its text, a read of what lies under the pointer now: the text may
+/// have moved under it. Every effect comes from here; [`work`] owes only
+/// timers.
 pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // The pointer's own events read what lies under it themselves.
     let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
@@ -709,7 +822,18 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 view,
                 hover: row.hover,
             });
-            selected.into_iter().chain(hovered)
+            let had = before
+                .filter(|before| !before.answering)
+                .and_then(|before| before.finding.as_ref());
+            let found = (!row.answering && had != row.finding.as_ref())
+                .then(|| {
+                    row.finding
+                        .as_ref()
+                        .map_or(Findings::Ended, Finding::findings)
+                })
+                .filter(|now| had.map(Finding::findings).as_ref() != Some(now))
+                .map(|findings| Effect::Found { view, findings });
+            selected.into_iter().chain(hovered).chain(found)
         })
         .collect();
     told.into_iter().chain(again).fold(next, Next::run)
@@ -729,6 +853,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         }
         Event::Changed { at } => {
             let mut next = state.clone();
+            next.changing = false;
             for row in next.rows.values_mut() {
                 row.rebase(at);
             }
@@ -848,6 +973,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.owed = 0.0;
                 row.glide = None;
                 row.jump = None;
+                row.reveal = None;
                 row.selection = None;
             }
             let order: Vec<ViewId> = next
@@ -959,6 +1085,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             row.thumb = thumb;
             // Where the thumb was dragged to is where it stands now.
             row.jump = None;
+            // So is the hit its search moved to: its glide stopped there.
+            if row.reveal.take().is_some() {
+                row.glide = None;
+            }
             if position == Position::Follow {
                 // The place it glided from is gone: at the bottom, it
                 // follows.
@@ -993,27 +1123,91 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::SelectAll { view, first, last } => state.changed(view, |row| {
             row.selection = Some(Selection::all(first, last));
         }),
-        Event::Buffer { alt, first } => {
-            if state.buffer == Some((alt, first)) {
-                return stay();
-            }
+        Event::Buffer { alt, history } => {
             let switched = state.buffer.is_some_and(|(was, _)| was != alt);
             let mut next = Views {
-                buffer: Some((alt, first)),
+                buffer: Some((alt, history)),
+                changing: true,
                 ..state.clone()
             };
+            let first = history.first;
             // Drawn by the screen's change that comes next.
             for row in next.rows.values_mut() {
                 if switched {
-                    // Another buffer's lines: none of it is selected.
+                    // Another buffer's lines: none of it is selected or
+                    // searched.
                     row.selection = None;
                     row.link = None;
+                    row.finding = None;
+                    row.answering = false;
+                    row.reveal = None;
                 } else {
                     row.selection = row.selection.and_then(|selection| selection.clamp(first));
                     row.link = row.link.filter(|link| link.start.line >= first);
                 }
             }
-            to(next)
+            let searching: Vec<ViewId> = next
+                .rows
+                .iter()
+                .filter(|(_, row)| row.finding.is_some())
+                .map(|(&view, _)| view)
+                .collect();
+            let mut asked = Vec::new();
+            for view in searching {
+                let attempt = next.attempt();
+                let Some(finding) = next.rows.get(&view).and_then(|row| row.finding.as_ref())
+                else {
+                    continue;
+                };
+                let change = finding.moved(history, attempt);
+                next.search(view, change, &mut asked);
+            }
+            asked.into_iter().fold(to(next), Next::run)
+        }
+        Event::Search { view, search } => searched(state, view, search),
+        Event::Scanned {
+            view,
+            attempt,
+            scanned,
+        } => {
+            let Some(change) = state
+                .rows
+                .get(&view)
+                .and_then(|row| row.finding.as_ref())
+                .and_then(|finding| finding.scanned(attempt, &scanned))
+            else {
+                // A chunk of a search replaced or gone.
+                return stay();
+            };
+            let mut next = state.clone();
+            let mut asked = Vec::new();
+            let redraw = next.search(view, change, &mut asked);
+            next.asking(asked, view, redraw)
+        }
+        Event::Rescanned {
+            view,
+            attempt,
+            from,
+            hits,
+        } => {
+            let Some(change) = state
+                .rows
+                .get(&view)
+                .and_then(|row| row.finding.as_ref())
+                .and_then(|finding| finding.rescanned(attempt, from, &hits))
+            else {
+                return stay();
+            };
+            let mut next = state.clone();
+            let mut asked = Vec::new();
+            next.search(view, change, &mut asked);
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.answering = false;
+            }
+            // The answer to a Find is drawn now; the screen's change told
+            // draws the one it asked.
+            let redraw = !next.changing;
+            next.asking(asked, view, redraw)
         }
         Event::Scroller(style) if style == state.style => stay(),
         Event::Scroller(style) => {
@@ -1098,6 +1292,65 @@ fn laid(state: &Views, listed: &[(ViewId, Grid)]) -> Next<Views, Effect> {
     }
 }
 
+/// What the page asks of `view`'s search: a Find replaces it — a new one,
+/// its reading under a new attempt, none while an update is held, which
+/// the screen's next change starts, and nothing told of it until the
+/// screen's lines are read; a step moves its current hit, and an end ends
+/// it. A view drawn with the hits gone or moved to: a Find's, as the
+/// answer to its rescan, when it asked one.
+fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> {
+    let Some(row) = state.rows.get(&view) else {
+        return stay();
+    };
+    let mut next = state.clone();
+    let mut asked = Vec::new();
+    let redraw = match search {
+        Search::Find {
+            query,
+            options,
+            asked: count,
+            ..
+        } => {
+            let attempt = next.attempt();
+            let history = next.buffer.map_or(UNTOLD, |(_, history)| history);
+            let mut change = Finding::find(count, &query, options, attempt, history);
+            let reads = change.rescan.is_some();
+            if next.held {
+                change.rescan = None;
+            }
+            let answered = change.rescan.is_some();
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.answering = reads;
+                row.reveal = None;
+            }
+            next.search(view, change, &mut asked) && !answered
+        }
+        Search::Older | Search::Newer => {
+            let Some(finding) = &row.finding else {
+                return stay();
+            };
+            let toward = if matches!(search, Search::Older) {
+                Toward::Older
+            } else {
+                Toward::Newer
+            };
+            next.search(view, finding.step(toward), &mut asked)
+        }
+        Search::End => {
+            if row.finding.is_none() {
+                return stay();
+            }
+            if let Some(row) = next.rows.get_mut(&view) {
+                row.finding = None;
+                row.answering = false;
+                row.reveal = None;
+            }
+            true
+        }
+    };
+    next.asking(asked, view, redraw)
+}
+
 /// The timers the views need: each gliding view's stop, the blink of the
 /// view with the focus while it is shown and its cursor blinks, each drag
 /// past a view's tick, the end of each Option+click's time, and each
@@ -1167,6 +1420,13 @@ pub fn stands(views: &Views, view: ViewId, at: Duration) -> Option<Draw> {
 /// that line's last — as a change of the view's own width does. Only a
 /// pinned view glides. A view whose thumb was dragged stands at the row
 /// as far down the rows above the bottom's, and owes nothing.
+///
+/// A view whose search moved to a hit, from where it stands so, shows the
+/// row the hit starts on as [`search::reveal`] says, its top a whole row
+/// no lower than the bottom's, and is pinned there — at the bottom's top
+/// too, so the output that comes next does not take the hit away. What it
+/// owed is spent and its glide stops there; with no history above the
+/// screen, it follows.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let held = screen.held();
     let rows = usize::from(draw.rows).max(1);
@@ -1200,6 +1460,23 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
         Some(row_pt) if by.is_finite() => moved(from.0, from.1, by, row_pt),
         _ => from,
     };
+    if let Some(point) = draw.reveal {
+        let top = frame::locate(screen, point)
+            .map_or(index, |at| search::reveal(at.row, index, rows))
+            .min(bottom);
+        let position = match row_id(screen, top) {
+            Some(top) if bottom > 0 => Position::Pinned {
+                top,
+                into: 0.0,
+                wipes,
+            },
+            _ => Position::Follow,
+        };
+        return Seated {
+            position,
+            viewport: viewport(position, None, draw.metrics),
+        };
+    }
     let at_bottom = match row_pt {
         Some(row_pt) => {
             index as f64 * row_pt + into >= bottom as f64 * row_pt - SCROLL_BOTTOM_EPSILON

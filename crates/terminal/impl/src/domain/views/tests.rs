@@ -156,6 +156,8 @@ fn a_new_view_follows_the_newest_output() {
             cursor: CursorLook::Unfocused,
             preedit: None,
             jump: None,
+            reveal: None,
+            found: None,
             highlights: Vec::new(),
             bar: Bar::default(),
         })]
@@ -765,6 +767,8 @@ fn draw(position: Position, by: f64) -> Draw {
         cursor: CursorLook::Unfocused,
         preedit: None,
         jump: None,
+        reveal: None,
+        found: None,
         highlights: Vec::new(),
         bar: Bar::default(),
     }
@@ -1461,4 +1465,406 @@ fn where_the_text_input_stands_is_told_for_the_view_with_the_focus_as_it_moves()
             caret: caret(1, 0)
         }]
     );
+}
+
+// ---- the search ----
+
+const PLAIN: search::SearchOptions = search::SearchOptions {
+    match_case: false,
+    regex: false,
+    whole_word: false,
+};
+
+/// The page's `asked`th Find of `query` in `V`.
+fn find(query: &str, asked: u32) -> Event {
+    Event::Search {
+        view: V,
+        search: Search::Find {
+            query: query.into(),
+            options: PLAIN,
+            offered: false,
+            asked,
+        },
+    }
+}
+
+fn asked(search: Search) -> Event {
+    Event::Search { view: V, search }
+}
+
+/// The main screen holds lines from `first`, its top line `live`.
+fn main_screen(first: u64, live: u64) -> Event {
+    Event::Buffer {
+        alt: false,
+        history: History {
+            first: LineNo(first),
+            live: LineNo(live),
+            wipes: 0,
+        },
+    }
+}
+
+fn hit(line: u64, start: u32, end: u32) -> search::Hit {
+    search::Hit {
+        line: LineNo(line),
+        start,
+        end,
+    }
+}
+
+/// The rescans asked, in order.
+fn rescans(effects: &[Effect]) -> Vec<Rescan> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Rescan { rescan, .. } => Some(rescan.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The chunks asked, in order.
+fn chunks(effects: &[Effect]) -> Vec<Chunk> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Scan { chunk, .. } => Some(chunk.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines the rescans and the chunks asked start from.
+fn froms(effects: &[Effect]) -> (Vec<u64>, Vec<u64>) {
+    (
+        rescans(effects)
+            .iter()
+            .map(|rescan| rescan.from.0)
+            .collect(),
+        chunks(effects).iter().map(|chunk| chunk.from.0).collect(),
+    )
+}
+
+/// What the page was told of a search, in order.
+fn told(effects: &[Effect]) -> Vec<Findings> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Found { findings, .. } => Some(findings.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `rescan` answered: the live lines hold `hits`.
+fn rescanned(rescan: &Rescan, hits: &[search::Hit]) -> Event {
+    Event::Rescanned {
+        view: V,
+        attempt: rescan.attempt,
+        from: rescan.from,
+        hits: hits.to_vec(),
+    }
+}
+
+/// `chunk` answered: it found `hits`, and the next read starts at `next`.
+fn scanned(chunk: &Chunk, hits: &[search::Hit], next: Option<u64>) -> Event {
+    Event::Scanned {
+        view: V,
+        attempt: chunk.attempt,
+        scanned: Scanned {
+            hits: hits.to_vec(),
+            next: next.map(LineNo),
+        },
+    }
+}
+
+/// What the page is told of the first Find of `alpha`.
+fn counted(count: u32, current: Option<u32>, scanning: bool) -> Findings {
+    Findings::Counted {
+        asked: 1,
+        query: "alpha".into(),
+        count,
+        current,
+        scanning,
+        capped: false,
+    }
+}
+
+/// `V` shown, the screen's top line 100 of lines from 0, drawn.
+fn searchable() -> Views {
+    let mut views = showing(&[V]);
+    on(&mut views, main_screen(0, 100));
+    on(&mut views, changed());
+    views
+}
+
+/// [`searchable`], its Find of `alpha` answered with `hits` on the
+/// screen's lines; the chunk it asked.
+fn searching(hits: &[search::Hit]) -> (Views, Chunk) {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    on(&mut views, rescanned(&rescans(&effects)[0], hits));
+    (views, chunks(&effects)[0].clone())
+}
+
+#[test]
+fn a_find_reads_the_screen_s_lines_at_once_and_the_history_a_chunk_at_a_time() {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    assert_eq!(froms(&effects), (vec![100], vec![99]));
+    assert_eq!(drawn(&effects), [], "its rescan's answer draws it");
+    assert_eq!(told(&effects), [], "nothing told before the lines are read");
+
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(102, 0, 5)]),
+    );
+    let draw = draw_of(&effects, V);
+    assert_eq!(draw.found.map(|found| found.count()), Some(2));
+    assert_eq!(told(&effects), [counted(2, Some(1), true)]);
+
+    let (mut views, chunk) = searching(&[hit(100, 0, 5)]);
+    let effects = on(&mut views, scanned(&chunk, &[hit(60, 0, 5)], Some(40)));
+    assert_eq!(froms(&effects), (vec![], vec![40]), "on toward the oldest");
+    assert_eq!(drawn(&effects), [V]);
+    assert_eq!(told(&effects), [counted(2, Some(1), true)]);
+    let next = chunks(&effects)[0].clone();
+    let effects = on(&mut views, scanned(&next, &[], None));
+    assert_eq!(froms(&effects), (vec![], vec![]), "read to the oldest");
+    assert_eq!(drawn(&effects), [], "no hit more");
+    assert_eq!(told(&effects), [counted(2, Some(1), false)]);
+}
+
+#[test]
+fn no_chunk_is_read_while_an_update_is_held_and_the_screen_s_next_change_reads_on() {
+    let mut views = searchable();
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, find("alpha", 1));
+    assert_eq!(froms(&effects), (vec![], vec![]), "nothing read");
+    on(&mut views, Event::Held(false));
+    let effects = on(&mut views, main_screen(0, 101));
+    assert_eq!(froms(&effects), (vec![100], vec![99]));
+
+    let (mut views, chunk) = searching(&[]);
+    on(&mut views, Event::Held(true));
+    let effects = on(&mut views, scanned(&chunk, &[], Some(50)));
+    assert_eq!(froms(&effects), (vec![], vec![]), "held: no next chunk");
+    let effects = on(&mut views, main_screen(0, 100));
+    assert_eq!(
+        froms(&effects),
+        (vec![100], vec![]),
+        "a change shown inside the update reads its lines, not the history"
+    );
+    on(&mut views, Event::Held(false));
+    let effects = on(&mut views, main_screen(0, 100));
+    assert_eq!(froms(&effects), (vec![100], vec![50]));
+}
+
+#[test]
+fn a_late_chunk_or_rescan_of_a_find_replaced_changes_nothing() {
+    let mut views = searchable();
+    let first = on(&mut views, find("alpha", 1));
+    on(&mut views, find("beta", 2));
+    let late = [
+        rescanned(&rescans(&first)[0], &[hit(100, 0, 5)]),
+        scanned(&chunks(&first)[0], &[hit(60, 0, 5)], None),
+    ];
+    for event in late {
+        assert_eq!(update(&views, event), stay());
+    }
+}
+
+#[test]
+fn before_each_change_of_the_screen_its_lines_are_read_again_from_the_older_top() {
+    let (mut views, _) = searching(&[hit(100, 0, 5)]);
+    let effects = on(&mut views, main_screen(0, 120));
+    assert_eq!(froms(&effects), (vec![100], vec![]), "a chunk is out");
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(121, 0, 5)]),
+    );
+    assert_eq!(drawn(&effects), [], "the screen's change draws it");
+    let effects = on(&mut views, changed());
+    assert_eq!(
+        draw_of(&effects, V).found.map(|found| found.count()),
+        Some(2)
+    );
+    // A taller view takes lines back from the history.
+    let effects = on(&mut views, main_screen(0, 90));
+    assert_eq!(froms(&effects), (vec![90], vec![]));
+}
+
+#[test]
+fn a_switch_of_the_screens_ends_the_search_and_says_so() {
+    let (mut views, _) = searching(&[hit(100, 0, 5)]);
+    let effects = on(
+        &mut views,
+        Event::Buffer {
+            alt: true,
+            history: History {
+                first: LineNo(100),
+                live: LineNo(100),
+                wipes: 0,
+            },
+        },
+    );
+    assert_eq!(froms(&effects), (vec![], vec![]));
+    assert_eq!(told(&effects), [Findings::Ended]);
+    let effects = on(&mut views, changed());
+    assert_eq!(draw_of(&effects, V).found, None);
+}
+
+#[test]
+fn the_page_hears_of_a_search_when_what_it_tells_changes() {
+    let (mut views, _) = searching(&[hit(100, 0, 5), hit(102, 0, 5)]);
+    // Output pushed a line into the history: the search changes, what it
+    // tells does not.
+    let effects = on(&mut views, main_screen(0, 101));
+    assert_eq!(told(&effects), []);
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 0, 5), hit(102, 0, 5)]),
+    );
+    assert_eq!(told(&effects), [], "the same hits");
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(told(&effects), [counted(2, Some(2), true)]);
+    let effects = on(&mut views, asked(Search::Newer));
+    assert_eq!(told(&effects), [counted(2, Some(1), true)]);
+    let effects = on(&mut views, asked(Search::End));
+    assert_eq!(told(&effects), [Findings::Ended]);
+    assert_eq!(draw_of(&effects, V).found, None, "drawn with no hits");
+    assert_eq!(update(&views, asked(Search::End)), stay());
+
+    // A query no needle reads is told at once.
+    let refused = Event::Search {
+        view: V,
+        search: Search::Find {
+            query: "a(".into(),
+            options: search::SearchOptions {
+                regex: true,
+                ..PLAIN
+            },
+            offered: false,
+            asked: 3,
+        },
+    };
+    assert_eq!(
+        told(&on(&mut views, refused)),
+        [Findings::Refused {
+            asked: 3,
+            refusal: search::Refusal::Syntax
+        }]
+    );
+}
+
+#[test]
+fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
+    let (mut views, _) = gliding_v();
+    on(&mut views, main_screen(0, 100));
+    on(&mut views, changed());
+    let effects = on(&mut views, find("alpha", 1));
+    let effects = on(
+        &mut views,
+        rescanned(&rescans(&effects)[0], &[hit(100, 3, 8)]),
+    );
+    let draw = draw_of(&effects, V);
+    let point = TextPoint {
+        line: LineNo(100),
+        col: 3,
+    };
+    assert_eq!(draw.reveal, Some(point), "the Find's first hit");
+    assert!(draw.glide.is_some(), "seat stops it");
+    seated(&mut views, &effects, pinned(97, 0.0));
+    let effects = on(&mut views, changed());
+    let draw = draw_of(&effects, V);
+    assert_eq!((draw.reveal, draw.glide), (None, None), "spent, stopped");
+    // A step reveals the hit it moves to.
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(draw_of(&effects, V).reveal, Some(point));
+    // The person's input takes a reveal not shown yet.
+    on(&mut views, Event::Held(true));
+    on(&mut views, asked(Search::Older));
+    on(&mut views, Event::Wrote(Writer::Person));
+    on(&mut views, Event::Held(false));
+    assert_eq!(draw_of(&on(&mut views, changed()), V).reveal, None);
+}
+
+// ---- a hit moved to, seated on a real screen ----
+
+/// Lines 0 to 59 printed, the screen below them: 61 rows held, so a view
+/// 12 rows tall stands at row 49 at the bottom.
+fn sixty() -> VtEmulator {
+    let mut em = emulator(1000);
+    print(&mut em, 0..60);
+    em.close_frame();
+    em
+}
+
+/// Where a view 12 rows tall at `position` stands to show the hit that
+/// starts on line `line`.
+fn revealing(em: &VtEmulator, position: Position, line: u64) -> Position {
+    let draw = Draw {
+        rows: 12,
+        reveal: Some(TextPoint {
+            line: LineNo(line),
+            col: 0,
+        }),
+        ..draw(position, 0.0)
+    };
+    seat_on(em, &draw)
+}
+
+#[test]
+fn a_hit_moved_to_stands_five_rows_inside_the_view_or_the_view_stays_pinned() {
+    let em = sixty();
+    let shows = |position, line| line_of(revealing(&em, position, line));
+    // Above: its row 5 rows from the bottom edge.
+    assert_eq!(shows(Position::Follow, 40), Some((34, 0.0)));
+    assert_eq!(shows(pinned(10, 2.0), 14), Some((8, 0.0)));
+    // Below: 5 rows from the top edge, never past the bottom's top.
+    assert_eq!(shows(pinned(10, 2.0), 30), Some((25, 0.0)));
+    assert_eq!(shows(pinned(10, 2.0), 58), Some((49, 0.0)));
+    // Five rows inside already: pinned where it stands, on a whole row.
+    assert_eq!(shows(pinned(10, 2.0), 15), Some((10, 0.0)));
+    assert_eq!(shows(pinned(10, 2.0), 16), Some((10, 0.0)));
+    assert_eq!(
+        shows(Position::Follow, 55),
+        Some((49, 0.0)),
+        "a following view too"
+    );
+    // A line not held moves nothing.
+    assert_eq!(shows(pinned(10, 2.0), 500), Some((10, 0.0)));
+}
+
+#[test]
+fn a_hit_moved_to_stops_the_glide_and_a_screen_with_no_history_follows() {
+    let em = sixty();
+    let gliding = Draw {
+        rows: 12,
+        glide: Some(Segment {
+            o0: 0.0,
+            v0: 100.0,
+            t0: ms(3),
+        }),
+        reveal: Some(TextPoint {
+            line: LineNo(30),
+            col: 0,
+        }),
+        ..draw(pinned(10, 0.0), 0.0)
+    };
+    let seated = seat(&em.view(), &gliding, em.wipes());
+    assert_eq!(
+        seated.viewport,
+        Viewport::At {
+            top: RowId {
+                line: LineNo(25),
+                sub: 0
+            },
+            offset_px: 0.0
+        }
+    );
+    let mut short = emulator(1000);
+    print(&mut short, 0..1);
+    short.close_frame();
+    assert_eq!(revealing(&short, Position::Follow, 0), Position::Follow);
 }

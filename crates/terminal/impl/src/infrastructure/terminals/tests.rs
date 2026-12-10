@@ -1798,3 +1798,4 @@ fn dropped_paths_are_the_persons_text_an_images_bracketed() {
 }
 
 mod pointer;
+mod search;
