@@ -88,7 +88,7 @@ The parser and the screen were then rewritten to follow xterm.js 5.5.0:
 - Printing works by grapheme cluster as Ink counts it: UAX #29 cluster
   boundaries (`unicode-segmentation`, a new dependency) and string-width's
   widths, with the Unicode sets V8 knows generated into `src/width/sets.rs`
-  by `conformance/unicodeSets.test.ts`. A cluster wider than two columns is
+  by a generator now only in git history. A cluster wider than two columns is
   padded; one that widens or narrows moves the cursor; a default-ignorable
   standing alone takes no cell; a cluster holds at most 32 code points. Fixes
   to xterm's wide-character hygiene: inserting cells blanks a spacer left
@@ -157,9 +157,10 @@ reports, and the encoders of what the user does:
   terminal's as when it tracks nothing (`MouseProtocol::reported`), and
   the DEFAULT encoding is gone.
 - The replies, the mouse, the paste, Option+click and the keys are checked
-  byte for byte against tables xterm 5.5 itself generates
-  (`tests/conformance/*.json`, written by `conformance/*.test.ts`); the
-  mouse table's DEFAULT rows are read as the program hearing nothing.
+  byte for byte against tables xterm 5.5 itself generated
+  (`tests/conformance/*.json`, written by generators since removed and
+  kept in git history); the mouse table's DEFAULT rows are read as the
+  program hearing nothing.
 - Printable ASCII takes a fast path: in ground, with no UTF-8 sequence
   open, the parser hands a run of bytes 0x20–0x7E over as one `PrintAscii`,
   and the screen writes it a row's part at a time, as printing it byte by

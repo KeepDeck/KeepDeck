@@ -1,6 +1,7 @@
-//! The diff-run against `@xterm/headless` 5.5: a stream replayed into a
-//! `VtEmulator` and compared, at every quiet point, with the snapshot xterm
-//! left there (`conformance/snapshots.test.ts`). What differs is classified
+//! The diff-run against xterm.js 5.5: a stream replayed into a `VtEmulator`
+//! and compared, at every quiet point, with the snapshot xterm.js's headless
+//! build left there, written by a generator since removed and kept in git
+//! history (the README's Conformance). What differs is classified
 //! (`classify`); a difference with no class is a bug.
 //!
 //! This file holds the model both sides are read into, the replay and the

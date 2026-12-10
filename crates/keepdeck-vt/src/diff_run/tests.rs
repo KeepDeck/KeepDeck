@@ -142,8 +142,13 @@ fn read_line(value: &Value, cols: usize, styles: &[Style]) -> Line {
 /// A reference's snapshots of `stream`, its lines read at the width each
 /// point had.
 fn read_reference(path: &Path, stream: &Stream) -> Reference {
-    let text = std::fs::read_to_string(path)
-        .unwrap_or_else(|_| panic!("{}: VT_CONFORMANCE=write pnpm test:vt", path.display()));
+    let text = std::fs::read_to_string(path).unwrap_or_else(|_| {
+        panic!(
+            "{}: no snapshot; xterm.js 5.5 made them through a generator since removed, \
+             kept in git history (the README's Conformance)",
+            path.display()
+        )
+    });
     let snapshot: Value = serde_json::from_str(&text).expect("json");
     let styles: Vec<Style> = snapshot["styles"]
         .as_array()
@@ -341,8 +346,9 @@ fn committed_streams_match_xterm_or_fall_in_a_class() {
 }
 
 /// The campaign: every stream in `VT_CAMPAIGN_DIR` against the snapshots
-/// beside it (`pnpm test:vt` with the same variable writes them). Writes
-/// `report.json` there.
+/// beside it, written through xterm.js by the snapshots' generator on a
+/// commit that still has it (the README's campaigns). Writes `report.json`
+/// there.
 #[test]
 #[ignore = "the campaign: VT_CAMPAIGN_DIR holds the streams and their snapshots"]
 fn campaign() {

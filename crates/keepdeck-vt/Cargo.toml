@@ -34,7 +34,8 @@ lz4_flex = { version = "0.14", default-features = false, features = ["alloc", "s
 [dev-dependencies]
 # Its source read for IO, a clock, randomness and threads.
 keepdeck-purity = { path = "../keepdeck-purity" }
-# The tests read the conformance tables xterm generates.
+# The tests read the conformance tables, generated from xterm.js 5.5 and V8
+# by generators since removed and kept in git history.
 serde_json = "1"
 # The benches.
 criterion = "0.8"

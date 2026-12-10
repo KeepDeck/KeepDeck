@@ -129,31 +129,30 @@ Its three dependencies are `unicode-segmentation`, `unicode-width` and
 
 ## Conformance
 
-`pnpm test:vt` runs the checks against the JavaScript the crate follows. It
-regenerates nothing by default: it fails when a file it generates differs
-from what the JavaScript makes now. `VT_CONFORMANCE=write pnpm test:vt`
-writes them anew. The generators are `conformance/*.test.ts`:
+The tables the crate is held to were generated from xterm.js 5.5 and V8
+by generators since removed; the generators are kept in git history
+(`git log --diff-filter=D -- crates/keepdeck-vt/conformance` names the
+commit that removed them, and its parent still has them). Nothing
+regenerates the tables now: committed, they are the Rust tests' expected
+values. They were made so:
 
-- `unicodeSets.test.ts`: `src/width/sets.rs` and
-  `tests/conformance/rgi_singles.json`, from V8's Unicode sets;
-- `replies.test.ts`, `mouse.test.ts`, `paste.test.ts` and
-  `moveToCell.test.ts`: what xterm 5.5 answers and sends, run as it is
-  (`@xterm/headless`, and xterm's own sources with the browser parts ported
-  in `conformance/xterm`);
-- `keys.test.ts`: every key of the ABC and Russian – PC layouts with every
-  modifier, as WebKit reports it (`conformance/webkit.ts`,
-  `conformance/layouts.ts`), through xterm's key path, beside what today's
-  KeepDeck sends. That `today` column is the terminal feature's check (its
-  key tests read it, this crate's do not), made here from the page's key
-  map until that rule leaves the page; it moves with the rule. What macOS
-  gives with Option, Ctrl or Cmd held is read
-  from the layouts, not recorded; `conformance/manual/README.md` is the
-  person's check of it.
+- `src/width/sets.rs` and `tests/conformance/rgi_singles.json`: V8's
+  Unicode sets;
+- `replies.json`, `mouse.json`, `paste.json` and `move_to_cell.json`: what
+  xterm 5.5 answers and sends, run as it is (xterm.js's headless build, and
+  xterm's own sources with the browser parts ported);
+- `keys.json`: every key of the ABC and Russian – PC layouts with every
+  modifier, as WebKit reports it, through xterm's key path, beside what
+  KeepDeck's xterm.js pane sent. That `today` column is the terminal
+  feature's check (its key tests read it, this crate's do not). What macOS
+  gives with Option, Ctrl or Cmd held was read from the layouts, not
+  recorded.
 
-- `snapshots.test.ts`: the diff-run's references. Every stream under
-  `tests/conformance/streams` runs through `@xterm/headless` 5.5 twice —
-  `today` (the pane's options, Unicode 6) and `unicode11` (the same with the
-  Unicode 11 addon) — and what a program shows at each quiet point goes into
+- `snapshots/`: the diff-run's references. Every stream under
+  `tests/conformance/streams` ran through xterm.js 5.5's headless build
+  twice — `today` (the options KeepDeck's xterm.js pane had, Unicode 6) and
+  `unicode11` (the same with the Unicode 11 addon) — and what a program
+  shows at each quiet point went into
   `tests/conformance/snapshots/<stream>.<reference>.json`.
 
 The Rust tests (`tests/replies.rs`, `tests/mouse.rs`, `tests/paste.rs`,
@@ -173,18 +172,18 @@ one stream that fills 10 000. The committed streams are:
   screen, height and width changes, wide characters and clusters, a UTF-8
   sequence split after `E2 80`, modes, erases and edits, ED1 in the last column, start-up probes, Ink-like
   frames, OSC titles and colours), each written as text and control
-  sequences in `conformance/record/scenarios.py` and turned into streams by
-  `python3 -I conformance/record/scenarios.py tests/conformance/streams`;
+  sequences in a script that turned them into streams;
 - recordings of plain tools, made with macOS `script -q -r` and turned into
-  a stream by `node conformance/record/toStream.ts REC 100 30 SOURCE`
-  (a quiet point at every gap of 300 ms or more), each run as
+  a stream (a quiet point at every gap of 300 ms or more), each run as
   `sh -c 'export TERM=xterm-256color; stty cols 100 rows 30; …'` with keys
   from a pipe kept open past the program's exit:
   `ls -la -G` and `git --no-pager log --graph --decorate --color=always
   -n 150` on this repository (150 keeps the recording under 256 KiB),
-  `vim -u NONE -N` editing a file and quitting, `less` on this README,
-  `python3 -I conformance/record/curses_demo.py` and a `printf` of Unicode
-  samples. Nothing that lists processes, and no agent CLI, is recorded;
+  `vim -u NONE -N` editing a file and quitting, `less` on this README, a
+  curses demo and a `printf` of Unicode samples. Nothing that lists
+  processes, and no agent CLI, is recorded. The scenarios' script, the
+  recordings' converter and the demo went with the generators
+  (`conformance/record`, in git history);
 - the first 50 streams of the fuzz grammar (`fuzz-NNNN`), written by
   `VT_CAMPAIGN_DIR=… VT_CAMPAIGN_STREAMS=50 cargo test -p keepdeck-vt
   --release --lib props::tests::write_campaign_streams -- --ignored`.
@@ -247,17 +246,19 @@ Two campaigns go further than `cargo test`, and run by hand:
   `proptest-regressions/`, and its fix has a test of its own.
 - The diff-run over 2000 streams of the grammar: written by
   `write_campaign_streams` (above) with `VT_CAMPAIGN_STREAMS=2000`, run
-  through xterm by `VT_CAMPAIGN_DIR=… pnpm vitest run -c
+  through xterm.js by the snapshots' generator, on a commit that still has
+  it (see Conformance): `VT_CAMPAIGN_DIR=… pnpm vitest run -c
   vitest.vt.config.ts crates/keepdeck-vt/conformance/snapshots.test.ts`,
   then replayed by `VT_CAMPAIGN_DIR=… cargo test -p keepdeck-vt --release
   --lib diff_run::tests::campaign -- --ignored --nocapture`, which writes
   `report.json` beside them and fails on a divergence with no class. Two
   controls run the same streams with the code points above U+009F taken
-  out, `python3 -I conformance/record/controls.py ascii|samewidth SRC
-  DST`: all of them, or all but the CJK, Hangul and fullwidth ones both
-  sides measure as two columns. With no width counted apart, the widths
-  classes have nothing to excuse, and the controls check wide characters,
-  wrapping, reflow and pair hygiene on their own.
+  out, by a script on that commit, `python3 -I
+  conformance/record/controls.py ascii|samewidth SRC DST`: all of them, or
+  all but the CJK, Hangul and fullwidth ones both sides measure as two
+  columns. With no width counted apart, the widths classes have nothing to
+  excuse, and the controls check wide characters, wrapping, reflow and pair
+  hygiene on their own.
 
 The last run (December 2026) fuzzed 200 000 streams (6 minutes), each
 property at 20 000 cases (the reflow property at 100 000), and compared
