@@ -232,7 +232,8 @@ fn a_find_that_offers_the_selection_searches_it_when_it_lies_within_one_line() {
 
 #[test]
 fn runs_share_their_hits_split_by_line_and_merge_past_their_most() {
-    let runs = Runs::of((0..100).map(|line| Arc::from([hit(line, 0, 1), hit(line, 5, 6)])));
+    let runs =
+        Runs::of((0..100).map(|line| Run::of(Arc::from([hit(line, 0, 1), hit(line, 5, 6)]))));
     assert!(runs.runs.len() <= RUNS, "{} runs", runs.runs.len());
     assert_eq!(runs.len(), 200);
     assert!(runs.iter().is_sorted());
@@ -264,6 +265,32 @@ fn runs_share_their_hits_split_by_line_and_merge_past_their_most() {
     );
     assert_eq!(runs.below(&hit(50, 5, 6)), 101);
     assert_eq!(runs.at(101), Some(hit(50, 5, 6)));
+}
+
+#[test]
+fn a_part_of_runs_shares_their_hits_and_runs_rebuilt_unchanged_pair_up() {
+    let runs =
+        Runs::of((0..100).map(|line| Run::of(Arc::from([hit(line, 0, 1), hit(line, 5, 6)]))));
+    let last = |runs: &Runs| runs.runs.last().cloned().expect("a run");
+    // The newest hits of a long run are no copy of it.
+    let newest = runs.newest(1);
+    assert!(Arc::ptr_eq(&last(&newest).hits, &last(&runs).hits));
+    assert_eq!(&*last(&newest), [hit(99, 5, 6)]);
+    // What a screen's change rebuilds with nothing new in it shares every
+    // run: told apart from the past run by run, not hit by hit.
+    let rebuilt = runs
+        .from(LineNo(0))
+        .before(LineNo(1000))
+        .then(&Runs::default());
+    assert!(!Arc::ptr_eq(&rebuilt.runs, &runs.runs), "rebuilt");
+    assert_eq!(rebuilt.runs.len(), runs.runs.len());
+    assert!(rebuilt
+        .runs
+        .iter()
+        .zip(runs.runs.iter())
+        .all(|(run, its)| run.same(its)));
+    assert_eq!(rebuilt, runs);
+    assert_ne!(rebuilt, runs.from(LineNo(1)).then(&runs.before(LineNo(1))));
 }
 
 // --- A view's search -------------------------------------------------------------

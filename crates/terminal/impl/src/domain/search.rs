@@ -436,27 +436,79 @@ pub fn reveal(row: usize, top: usize, rows: usize) -> usize {
     }
 }
 
+/// A run of hits in order: a part of a shared list, so a part of it is
+/// taken with no copy.
+#[derive(Clone, Debug)]
+struct Run {
+    hits: Arc<[Hit]>,
+    part: Range<usize>,
+}
+
+impl std::ops::Deref for Run {
+    type Target = [Hit];
+
+    fn deref(&self) -> &[Hit] {
+        &self.hits[self.part.clone()]
+    }
+}
+
+impl Run {
+    /// All of `hits`.
+    fn of(hits: Arc<[Hit]>) -> Run {
+        let part = 0..hits.len();
+        Run { hits, part }
+    }
+
+    /// Its hits from `start` to `end`, not included, of its own: the list
+    /// shared.
+    fn part(&self, start: usize, end: usize) -> Run {
+        Run {
+            hits: Arc::clone(&self.hits),
+            part: self.part.start + start..self.part.start + end,
+        }
+    }
+
+    /// Whether `other` is the same part of the same list.
+    fn same(&self, other: &Run) -> bool {
+        Arc::ptr_eq(&self.hits, &other.hits) && self.part == other.part
+    }
+}
+
 /// Hits in order, as a short list of shared runs: a clone shares them, a
-/// change copies the list and a run at most — or, past [`RUNS`] runs, the
-/// two neighbours that hold the fewest hits together.
+/// change copies the list — or, past [`RUNS`] runs, the two neighbours that
+/// hold the fewest hits together; a part of a run shares its hits.
 #[derive(Clone, Debug, Default)]
 struct Runs {
-    runs: Arc<[Arc<[Hit]>]>,
+    runs: Arc<[Run]>,
     len: usize,
 }
 
 impl PartialEq for Runs {
+    /// Run by run, where the runs line up: one shared reads none of its
+    /// hits — a screen's change leaves most of the past as it was.
     fn eq(&self, other: &Self) -> bool {
-        self.len == other.len
-            && (Arc::ptr_eq(&self.runs, &other.runs) || self.iter().eq(other.iter()))
+        if self.len != other.len {
+            return false;
+        }
+        if Arc::ptr_eq(&self.runs, &other.runs) {
+            return true;
+        }
+        let pairs = || self.runs.iter().zip(other.runs.iter());
+        let aligned =
+            self.runs.len() == other.runs.len() && pairs().all(|(run, its)| run.len() == its.len());
+        if aligned {
+            pairs().all(|(run, its)| run.same(its) || **run == **its)
+        } else {
+            self.iter().eq(other.iter())
+        }
     }
 }
 
 impl Runs {
     /// `runs`, in order, the empty ones dropped and neighbours merged past
     /// [`RUNS`].
-    fn of(runs: impl IntoIterator<Item = Arc<[Hit]>>) -> Runs {
-        let mut runs: Vec<Arc<[Hit]>> = runs.into_iter().filter(|run| !run.is_empty()).collect();
+    fn of(runs: impl IntoIterator<Item = Run>) -> Runs {
+        let mut runs: Vec<Run> = runs.into_iter().filter(|run| !run.is_empty()).collect();
         while runs.len() > RUNS {
             let at = (0..runs.len() - 1)
                 .min_by_key(|&i| runs[i].len() + runs[i + 1].len())
@@ -466,7 +518,7 @@ impl Runs {
                 .chain(runs[at + 1].iter())
                 .copied()
                 .collect();
-            runs.splice(at..at + 2, [merged]);
+            runs.splice(at..at + 2, [Run::of(merged)]);
         }
         let len = runs.iter().map(|run| run.len()).sum();
         Runs {
@@ -498,16 +550,16 @@ impl Runs {
 
     /// The hits before `cut`.
     fn head(&self, cut: Cut) -> Runs {
-        let part = self.runs.get(cut.run).map(|run| Arc::from(&run[..cut.hit]));
+        let part = self.runs.get(cut.run).map(|run| run.part(0, cut.hit));
         Runs::of(self.runs[..cut.run].iter().cloned().chain(part))
     }
 
     /// The hits from `cut` on.
     fn tail(&self, cut: Cut) -> Runs {
-        let part = self.runs.get(cut.run).map(|run| match cut.hit {
-            0 => run.clone(),
-            hit => Arc::from(&run[hit..]),
-        });
+        let part = self
+            .runs
+            .get(cut.run)
+            .map(|run| run.part(cut.hit, run.len()));
         let after = self.runs.get(cut.run + 1..).unwrap_or_default();
         Runs::of(part.into_iter().chain(after.iter().cloned()))
     }
@@ -867,8 +919,8 @@ impl Finding {
         let mut over = false;
         if let Some(pass) = &mut next.pass {
             match &mut pass.aside {
-                Some(aside) => aside.hits = Runs::of(std::iter::once(fresh)).then(&aside.hits),
-                None => next.found.past = Runs::of(std::iter::once(fresh)).then(&next.found.past),
+                Some(aside) => aside.hits = Runs::of([Run::of(fresh)]).then(&aside.hits),
+                None => next.found.past = Runs::of([Run::of(fresh)]).then(&next.found.past),
             }
             pass.asked = false;
             match remaining {
@@ -896,7 +948,7 @@ impl Finding {
             .past
             .from(self.first)
             .before(from)
-            .then(&Runs::of(std::iter::once(Arc::from(&hits[..split]))));
+            .then(&Runs::of([Run::of(Arc::from(&hits[..split]))]));
         next.found.live = Arc::from(&hits[split..]);
         Some(next.settled())
     }
