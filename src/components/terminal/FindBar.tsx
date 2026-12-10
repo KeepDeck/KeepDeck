@@ -7,6 +7,8 @@ import { noAutoCorrect } from "../../ui/inputProps";
 
 export interface FindBarProps {
   view: FindBarView;
+  /** The bar's root: whoever reads whether the bar holds the keyboard. */
+  root: RefObject<HTMLDivElement | null>;
   /** The field's ref: whoever focuses it and gives the pane the keyboard. */
   field: RefObject<HTMLInputElement | null>;
   onType(query: string): void;
@@ -26,9 +28,9 @@ const ARROWS = { down: ChevronDownIcon, up: ChevronUpIcon };
  * toggles, the counter, the steps and the close. Maps `view` and emits what
  * the person does; decides nothing.
  */
-export function FindBar({ view, field, onType, onToggle, onStep, onClose, onKey, onPress }: FindBarProps) {
+export function FindBar({ view, root, field, onType, onToggle, onStep, onClose, onKey, onPress }: FindBarProps) {
   return (
-    <div className="find-bar" role="search" onMouseDown={onPress} onKeyDown={onKey}>
+    <div ref={root} className="find-bar" role="search" onMouseDown={onPress} onKeyDown={onKey}>
       <div className="find-bar__field">
         <input
           ref={field}

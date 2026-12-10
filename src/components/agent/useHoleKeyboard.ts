@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useRuntimePart } from "../../app/runtimeContext";
-import { holdsKeyboard } from "../../presentation/terminal/paneTerminalView";
+import { holdsKeyboard, keyboardTakenBy } from "../../presentation/terminal/paneTerminalView";
 import { usePaneInputFocus, type PaneKeyboard } from "../../presentation/usePaneInputFocus";
 import type { HoleKeyboard } from "../terminal/TerminalHole";
 
@@ -10,12 +10,11 @@ export type PaneKeyboardPlace = { visible: boolean; selected: boolean; keyboardF
 /**
  * A pane hole's keyboard: the callback its hole hands its input to, the
  * ref of its find bar's field, and the way the keyboard goes back to the
- * pane. The input is focused while the pane holds the keyboard
- * (`holdsKeyboard`) — unless the field holds it already: a click into the
- * open bar of a pane not selected yet keeps its caret there — and both are
- * blurred when the pane lets go, so typing never goes to a field out of
- * sight under a covering dock. Each input a hole mounts is a new one, so a
- * terminal shown again takes the keyboard again.
+ * pane. While the pane holds the keyboard (`holdsKeyboard`) it goes where
+ * `keyboardTakenBy` says — the input, or the field that holds it already —
+ * and both are blurred when the pane lets go, so typing never goes to a
+ * field out of sight under a covering dock. Each input a hole mounts is a
+ * new one, so a terminal shown again takes the keyboard again.
  */
 export function useHoleKeyboard(paneId: string, place: PaneKeyboardPlace): HoleKeyboard {
   const input = useRef<HTMLTextAreaElement | null>(null);
@@ -28,7 +27,8 @@ export function useHoleKeyboard(paneId: string, place: PaneKeyboardPlace): HoleK
   const paneInputFocus = useRuntimePart("paneInputFocus");
   const keyboard: PaneKeyboard = {
     take: () => {
-      if (field.current === null || field.current !== document.activeElement) input.current?.focus({ preventScroll: true });
+      const fieldFocused = field.current !== null && field.current === document.activeElement;
+      if (keyboardTakenBy(fieldFocused) === "input") input.current?.focus({ preventScroll: true });
     },
     release: () => {
       input.current?.blur();

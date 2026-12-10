@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { holdsKeyboard, launchingView, shownSession, type PaneKeyboardState } from "./paneTerminalView";
+import { holdsKeyboard, keyboardTakenBy, launchingView, shownSession, type PaneKeyboardState } from "./paneTerminalView";
 
 describe("shownSession — which terminal a pane shows", () => {
   it("is the session its program runs in, or ran in while its terminal is kept", () => {
@@ -24,6 +24,13 @@ describe("holdsKeyboard — when a pane's hole holds the keyboard", () => {
     for (const field of ["input", "visible", "selected", "keyboardFocusEnabled"] as const) {
       expect(holdsKeyboard({ ...held, [field]: false }), field).toBe(false);
     }
+  });
+});
+
+describe("keyboardTakenBy — where a pane that takes the keyboard puts it", () => {
+  it("puts it in the hole's input, unless the find bar's field holds it already", () => {
+    expect(keyboardTakenBy(false)).toBe("input");
+    expect(keyboardTakenBy(true)).toBe("field");
   });
 });
 

@@ -38,6 +38,13 @@ export function holdsKeyboard(pane: PaneKeyboardState): boolean {
   return pane.input && pane.visible && pane.selected && pane.keyboardFocusEnabled;
 }
 
+/** Where a pane that takes the keyboard puts it: in its hole's input —
+ * unless its find bar's field holds it already (`fieldFocused`): a click
+ * into the open bar of a pane not selected yet keeps its caret there. */
+export function keyboardTakenBy(fieldFocused: boolean): "input" | "field" {
+  return fieldFocused ? "field" : "input";
+}
+
 /** What the launch overlay says: its status's name and its label, and once
  * the wait is judged slow, the notice and the fork's label. */
 export interface LaunchingView {

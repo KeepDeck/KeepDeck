@@ -216,7 +216,7 @@ describe("TerminalHole", () => {
       expect(searched[searched.length - 1]).toMatchObject({ kind: "find", query: "x", offered: true });
     });
 
-    it("closes when its view ends the search, giving the keyboard back only when it was in the field", () => {
+    it("closes when its view ends the search, giving the keyboard back unless it is held elsewhere", () => {
       const { surface, calls } = recordingSurface();
       render(surface, 7);
       act(() => calls[0]?.find());
@@ -225,9 +225,11 @@ describe("TerminalHole", () => {
       expect([bar(), givenBack]).toEqual([null, 1]);
       act(() => calls[0]?.find());
       told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false, capped: false });
-      act(() => field().blur());
+      const elsewhere = document.body.appendChild(document.createElement("input"));
+      act(() => elsewhere.focus());
       told(calls, { kind: "ended", asked: 2 });
-      expect([bar(), givenBack]).toEqual([null, 1]);
+      expect([bar(), givenBack, document.activeElement]).toEqual([null, 1, elsewhere]);
+      elsewhere.remove();
     });
   });
 });

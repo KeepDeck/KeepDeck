@@ -49,7 +49,7 @@ export function TerminalHole({ session, keyboard, cwd }: { session: SessionId; k
         <PaneHintView hint={hint} />
       </div>
       {bar.view && (
-        <FindBar view={bar.view} field={keyboard.field} onType={bar.type} onToggle={bar.toggle} onStep={bar.step} onClose={bar.close} onKey={bar.key} onPress={bar.press} />
+        <FindBar view={bar.view} root={bar.root} field={keyboard.field} onType={bar.type} onToggle={bar.toggle} onStep={bar.step} onClose={bar.close} onKey={bar.key} onPress={bar.press} />
       )}
     </>
   );

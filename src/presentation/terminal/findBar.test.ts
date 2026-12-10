@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Findings } from "../../ipc/generated/terminal/Findings";
-import { closed, FIND_BAR, findBarKey, findBarView, heard, opened, stepped, toggled, typed, type FindBar, type FindBarKeyFields } from "./findBar";
+import { closed, FIND_BAR, findBarKey, findBarView, givesBack, heard, opened, pressHoldsKeyboard, stepped, toggled, typed, type FindBar, type FindBarKeyFields } from "./findBar";
 
 /** The `asked`th Find counted: `count` hits, `current` the one it stands on. */
 function counted(asked: number, count: number, over: Partial<Extract<Findings, { kind: "counted" }>> = {}): Findings {
@@ -153,6 +153,27 @@ describe("the find bar as it shows", () => {
     expect(view?.words).toEqual({ placeholder: "Find", field: "Find in terminal", close: "Close find" });
     expect(findBarView(searching("x", 2))?.canStep).toBe(true);
     expect(findBarView(searching("x", 0))?.canStep).toBe(false);
+  });
+});
+
+describe("where the keyboard goes with the find bar", () => {
+  it("goes back to the pane when the bar closes — by the person or by its view — with the keyboard in it or nowhere, and stays elsewhere", () => {
+    const open = searching("x", 1);
+    const shut = closed(open).bar;
+    const ended = heard(open, { kind: "ended", asked: open.asked });
+    for (const after of [shut, ended]) {
+      expect(givesBack(open, after, "bar")).toBe(true);
+      expect(givesBack(open, after, "none")).toBe(true);
+      expect(givesBack(open, after, "elsewhere")).toBe(false);
+    }
+    // Nothing closed: it stays where it is.
+    expect(givesBack(open, stepped(open, "older").bar, "bar")).toBe(false);
+    expect(givesBack(shut, closed(shut).bar, "none")).toBe(false);
+  });
+
+  it("stays where it is on a press on the bar's buttons, and a press in the field is the field's", () => {
+    expect(pressHoldsKeyboard(false)).toBe(true);
+    expect(pressHoldsKeyboard(true)).toBe(false);
   });
 });
 

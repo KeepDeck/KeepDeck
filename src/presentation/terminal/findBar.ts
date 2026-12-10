@@ -114,6 +114,24 @@ export function heard(bar: FindBar, findings: Findings): FindBar {
   return { ...bar, findings, query: findings.query, selects: bar.selects + 1 };
 }
 
+/** Where the keyboard is as the bar changes: in the bar — its field or one
+ * of its buttons — nowhere, or elsewhere on the page. */
+export type FindBarKeyboard = "bar" | "none" | "elsewhere";
+
+/** Whether the keyboard goes back to the pane as the bar went from
+ * `before` to `after`: when it closed — by the person or by its view — with
+ * the keyboard in it or nowhere; held elsewhere, it stays there. */
+export function givesBack(before: FindBar, after: FindBar, keyboard: FindBarKeyboard): boolean {
+  return before.open && !after.open && keyboard !== "elsewhere";
+}
+
+/** Whether a press on the bar leaves the keyboard where it is: on anything
+ * but its field (`onField`) — a toggle, a step, the close — so the person
+ * types on in the field after it; a press in the field is the field's. */
+export function pressHoldsKeyboard(onField: boolean): boolean {
+  return !onField;
+}
+
 /** How the counter reads: a count, a quiet word, or a refusal. */
 export type FindCounterTone = "count" | "quiet" | "refused";
 

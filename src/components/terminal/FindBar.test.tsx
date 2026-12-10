@@ -29,7 +29,7 @@ describe("FindBar — maps its view and emits what the person does", () => {
 
   beforeEach(() => {
     root = createRoot(document.body.appendChild(document.createElement("div")));
-    props = { view: VIEW, field: createRef<HTMLInputElement>(), onType: vi.fn(), onToggle: vi.fn(), onStep: vi.fn(), onClose: vi.fn(), onKey: vi.fn(), onPress: vi.fn() };
+    props = { view: VIEW, root: createRef<HTMLDivElement>(), field: createRef<HTMLInputElement>(), onType: vi.fn(), onToggle: vi.fn(), onStep: vi.fn(), onClose: vi.fn(), onKey: vi.fn(), onPress: vi.fn() };
   });
 
   afterEach(() => {
@@ -45,6 +45,7 @@ describe("FindBar — maps its view and emits what the person does", () => {
     const field = present(document.querySelector<HTMLInputElement>(".find-bar__input"), "the field");
     expect([field.value, field.placeholder, field.getAttribute("aria-label")]).toEqual(["файл", "Find", "Find in terminal"]);
     expect(props.field.current).toBe(field);
+    expect(props.root.current).toBe(document.querySelector(".find-bar"));
     const after = [...present(document.querySelector(".find-bar"), "the bar").children].slice(1).map((child) => child.getAttribute("title") ?? child.getAttribute("aria-label") ?? child.className);
     expect(after).toEqual(["find-bar__counter find-bar__counter--count", "Newer match", "Older match", "Close find"]);
     const toggles = [...document.querySelectorAll(".find-bar__field .find-bar__toggle")].map((toggle) => [toggle.textContent, toggle.getAttribute("title"), toggle.getAttribute("aria-pressed")]);
