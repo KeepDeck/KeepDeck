@@ -1369,6 +1369,23 @@ fn a_cursor_the_program_asks_to_blink_again_blinks_at_once_from_shown() {
 }
 
 #[test]
+fn a_blinking_cursor_the_program_asks_to_blink_goes_on_as_it_was() {
+    let mut views = showing(&[V]);
+    on(&mut views, Event::Focus { view: V, on: true });
+    let blink = blink_timer(&views).expect("it blinks");
+    on(&mut views, Event::Blinked(blink));
+    let owed = blink_timer(&views);
+    // Every frame of output asks again: it restarts nothing.
+    assert!(on(&mut views, Event::Blinks(true)).is_empty());
+    assert_eq!(
+        blink_timer(&views),
+        owed,
+        "output does not restart the blink"
+    );
+    assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, HIDDEN);
+}
+
+#[test]
 fn what_an_input_method_composes_is_drawn_in_its_view_until_it_is_empty() {
     let mut views = showing(&[V, W]);
     let compose = |view, text: &str| Event::Preedit {
