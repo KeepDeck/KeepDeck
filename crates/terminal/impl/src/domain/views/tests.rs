@@ -36,6 +36,7 @@ fn pinned(line: u64, into: f64) -> Position {
         },
         into,
         wipes: 0,
+        revealed: false,
     }
 }
 
@@ -1011,6 +1012,7 @@ fn a_resize_keeps_the_line_read() {
         },
         into: 0.0,
         wipes: 0,
+        revealed: false,
     };
     let at = seat_on(&em, &draw(third, 0.0));
     assert_eq!(at, third);
@@ -1127,6 +1129,7 @@ fn pinned_on(line: u64, sub: u32, into: f64) -> Position {
         },
         into,
         wipes: 0,
+        revealed: false,
     }
 }
 
@@ -1200,7 +1203,10 @@ fn at_another_width_eviction_keeps_the_line_then_the_oldest_and_ed3_that_drops_i
     feed(&mut em, &output);
     em.close_frame();
     let kept = seat_at_2(&mut em, &draw(at, 0.0));
-    let Position::Pinned { top, into, wipes } = kept else {
+    let Position::Pinned {
+        top, into, wipes, ..
+    } = kept
+    else {
         panic!("still pinned: {kept:?}")
     };
     assert_eq!((top.line, top.sub, into, wipes), (LineNo(6), 2, 1.0, 1));
@@ -1855,6 +1861,39 @@ fn a_hit_moved_to_stands_five_rows_inside_the_view_or_the_view_stays_pinned() {
     );
     // A line not held moves nothing.
     assert_eq!(shows(pinned(10, 2.0), 500), Some((10, 0.0)));
+}
+
+#[test]
+fn a_view_a_hit_moved_to_stays_there_at_the_bottom_too_until_the_person_moves_it() {
+    let mut em = sixty();
+    let tall = |position, by| Draw {
+        rows: 12,
+        ..draw(position, by)
+    };
+    let revealed = revealing(&em, Position::Follow, 58);
+    assert_eq!(line_of(revealed), Some((49, 0.0)), "the bottom's top");
+    // Drawn again with nothing between: it stays, where a view the person
+    // pinned there follows.
+    assert_eq!(seat_on(&em, &tall(revealed, 0.0)), revealed);
+    assert_eq!(seat_on(&em, &tall(pinned(49, 0.0), 0.0)), Position::Follow);
+    // Output takes the hit away no more than it moves any pinned view.
+    print(&mut em, 60..70);
+    em.close_frame();
+    assert_eq!(seat_on(&em, &tall(revealed, 0.0)), revealed);
+    // The person moves it as any view: a row down, then to the bottom.
+    let moved = seat_on(&em, &tall(revealed, ROW_PT));
+    assert_eq!(line_of(moved), Some((50, 0.0)));
+    assert!(matches!(
+        moved,
+        Position::Pinned {
+            revealed: false,
+            ..
+        }
+    ));
+    assert_eq!(
+        seat_on(&em, &tall(revealed, 20.0 * ROW_PT)),
+        Position::Follow
+    );
 }
 
 #[test]

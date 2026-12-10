@@ -86,8 +86,9 @@
 //!   what the history holds now, and the screen's lines are read again, in
 //!   time for the change to draw them. A switch of the screens ends it. Its
 //!   hits are drawn under the selection and the link; a hit it moves to is
-//!   shown where the view is next drawn ([`seat`]). What it tells the page
-//!   is told when it changes ([`Effect::Found`]).
+//!   shown where the view is next drawn ([`seat`]), and the view stays
+//!   there, at the bottom too, until the person moves it. What it tells the
+//!   page is told when it changes ([`Effect::Found`]).
 
 #[cfg(test)]
 mod tests;
@@ -140,8 +141,15 @@ pub enum Position {
     Follow,
     /// Row `top` — a row at the view's width — at the view's top edge,
     /// `into` points of it above the edge (`0 ≤ into <` a row's height), as
-    /// the history stood after `wipes` wipes of it.
-    Pinned { top: RowId, into: f64, wipes: u64 },
+    /// the history stood after `wipes` wipes of it; `revealed` while it
+    /// stands where its search put it to show a hit, and the person has not
+    /// moved it since.
+    Pinned {
+        top: RowId,
+        into: f64,
+        wipes: u64,
+        revealed: bool,
+    },
 }
 
 /// A glide's or a blink's attempt: what its timer names.
@@ -1425,36 +1433,41 @@ pub fn stands(views: &Views, view: ViewId, at: Duration) -> Option<Draw> {
 ///
 /// A view whose search moved to a hit, from where it stands so, shows the
 /// row the hit starts on as [`search::reveal`] says, its top a whole row
-/// no lower than the bottom's, and is pinned there — at the bottom's top
-/// too, so output that comes before it is drawn again does not take the
-/// hit away; drawn again still at the bottom, it follows, as any view
-/// does. What it owed is spent and its glide stops there; with no history
-/// above the screen, it follows.
+/// no lower than the bottom's, and is pinned there, revealed — at the
+/// bottom's top too. What it owed is spent and its glide stops there; with
+/// no history above the screen, it follows. A view standing revealed on its
+/// row stays there, output or not — at the bottom too, no lower than its
+/// top, where any other view follows — until the person moves it: by what
+/// it owes, a glide or its thumb.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let held = screen.held();
     let rows = usize::from(draw.rows).max(1);
     let bottom = held.saturating_sub(rows);
     let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
-    let from = match (draw.jump, draw.position) {
-        (Some(down), _) => ((down.clamp(0.0, 1.0) * bottom as f64).round() as usize, 0.0),
-        (None, Position::Follow) => (bottom, 0.0),
+    let (from, revealed) = match (draw.jump, draw.position) {
+        (Some(down), _) => (
+            ((down.clamp(0.0, 1.0) * bottom as f64).round() as usize, 0.0),
+            false,
+        ),
+        (None, Position::Follow) => ((bottom, 0.0), false),
         (
             None,
             Position::Pinned {
                 top,
                 into,
                 wipes: seen,
+                revealed,
             },
         ) => {
             let index = screen.index_of(top);
             if row_id(screen, index).is_some_and(|id| id.line == top.line) {
-                (index, into)
+                ((index, into), revealed)
             } else if wipes > seen {
                 // ED3 or RIS took its line, and no reprint brought it back.
-                (bottom, 0.0)
+                ((bottom, 0.0), false)
             } else {
                 // Evicted: the oldest row held.
-                (0, 0.0)
+                ((0, 0.0), false)
             }
         }
     };
@@ -1472,6 +1485,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
                 top,
                 into: 0.0,
                 wipes,
+                revealed: true,
             },
             _ => Position::Follow,
         };
@@ -1480,12 +1494,15 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
             viewport: viewport(position, None, draw.metrics),
         };
     }
-    let at_bottom = match row_pt {
-        Some(row_pt) => {
-            index as f64 * row_pt + into >= bottom as f64 * row_pt - SCROLL_BOTTOM_EPSILON
-        }
-        None => index >= bottom,
-    };
+    let stays = revealed && by == 0.0 && draw.glide.is_none() && bottom > 0;
+    let index = if stays { index.min(bottom) } else { index };
+    let at_bottom = !stays
+        && match row_pt {
+            Some(row_pt) => {
+                index as f64 * row_pt + into >= bottom as f64 * row_pt - SCROLL_BOTTOM_EPSILON
+            }
+            None => index >= bottom,
+        };
     let position = (!at_bottom)
         .then(|| row_id(screen, index))
         .flatten()
@@ -1493,6 +1510,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
             top,
             into,
             wipes,
+            revealed: stays,
         });
     Seated {
         position,

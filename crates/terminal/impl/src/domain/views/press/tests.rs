@@ -1034,6 +1034,7 @@ fn a_gliding_view_underlines_no_link_until_it_stops() {
                 },
                 into: 0.0,
                 wipes: 0,
+                revealed: false,
             };
             on(
                 &mut views,
