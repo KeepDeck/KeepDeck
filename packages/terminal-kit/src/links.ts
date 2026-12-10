@@ -1,70 +1,32 @@
-/**
- * Detect clickable links in a line of terminal output — http(s) URLs ([F14]) and
- * file paths ([F10]) — for an xterm link provider. Pure (string in, ranges out)
- * so detection is unit-testable without xterm.
- *
- * Detection is deliberately conservative to limit false positives: a "path" must
- * either be absolute / `./` / `../` / `~/`-prefixed, or be a multi-segment path
- * ending in a `.ext`. Plain words and `and/or`-style tokens are ignored. Paths
- * may carry a trailing `:line(:col)` (kept in the clickable range, stripped when
- * opening). No spaces inside paths.
- */
+// Opening a link a terminal found under a click — a URL or a file path —
+// and saying at the click what came of it. The terminal core finds the
+// link; this opens it through the opener the surface hands in, so it is
+// unit-testable without a terminal.
+
+import type { PaneHint } from "./PaneHint";
+
+/** What a link leads to: a web address, or a file's path. */
 export type LinkKind = "url" | "path";
 
-export interface DetectedLink {
-  /** 0-based char offset where the link starts in the line. */
-  start: number;
-  /** 0-based char offset one past the link's end. */
-  end: number;
-  kind: LinkKind;
-  /** The matched text (path links keep their `:line:col`). */
-  text: string;
-}
-
-const URL_RE = /\bhttps?:\/\/[^\s'"`<>()[\]{}]+/g;
-
-const LINE_COL = "(?::\\d+(?::\\d+)?)?";
-// Absolute or ./ ../ ~/-prefixed path: a leading slash then ≥1 segment (no
-// extension required — absolute paths often have none).
-const ABS = "(?:~|\\.\\.?)?\\/(?:[\\w.@%+\\-]+\\/)*[\\w.@%+\\-]+";
-// Relative path ending in a file with an extension: seg/…/name.ext (segments
-// carry no dots so `and/or` and `n/a` aren't matched).
-const REL_EXT = "(?:[\\w@%+\\-]+\\/)+[\\w@%+\\-]+(?:\\.[\\w@%+\\-]+)+";
-// A leading boundary so a path isn't matched mid-token — e.g. the `/a` inside
-// `n/a`, or a path glued onto a preceding word/path character.
-const BOUNDARY = "(?<![\\w@%+./~-])";
-const PATH_RE = new RegExp(`${BOUNDARY}(?:${ABS}|${REL_EXT})${LINE_COL}`, "g");
-
-/** Trailing punctuation that's almost always sentence/markup, not part of a URL. */
-function trimTrailingPunct(s: string): string {
-  return s.replace(/[.,;:!?)\]}'"]+$/, "");
-}
-
-export function detectLinks(line: string): DetectedLink[] {
-  const links: DetectedLink[] = [];
-
-  for (const m of line.matchAll(URL_RE)) {
-    const text = trimTrailingPunct(m[0]);
-    if (text) {
-      links.push({ start: m.index, end: m.index + text.length, kind: "url", text });
-    }
-  }
-
-  for (const m of line.matchAll(PATH_RE)) {
-    const start = m.index;
-    const end = start + m[0].length;
-    // Skip a path that overlaps a URL we already matched (URL path components).
-    if (links.some((l) => start < l.end && end > l.start)) continue;
-    links.push({ start, end, kind: "path", text: m[0] });
-  }
-
-  return links.sort((a, b) => a.start - b.start);
-}
-
-/** Where a detected link leads: a URL itself, a path without its trailing
- * `:line(:col)`. */
-export function linkTarget(link: Pick<DetectedLink, "kind" | "text">): string {
-  return link.kind === "url" ? link.text : link.text.replace(/:\d+(?::\d+)?$/, "");
+/**
+ * Where link activation lands: cwd for relative paths, hints for feedback, and
+ * — INVERTED for the kit — the open primitives themselves. The kit owns no
+ * ipc: a consumer injects `openUrl`/`openPath` (the host binds its Tauri
+ * ipc; a test hands in `vi.fn()`s), so the kit stays transport-agnostic.
+ */
+export interface TerminalLinkTarget {
+  /** Working dir resolving relative path links; null resolves against the
+   * app's cwd (the backend's default). */
+  cwd: string | null;
+  /** Transient in-surface feedback (the ⌘ affordance, a failed open),
+   * anchored at surface-local coordinates. */
+  showHint(hint: PaneHint): void;
+  /** Open a URL in the user's default browser ([F14]). */
+  openUrl(url: string): Promise<void>;
+  /** Open a file path. A resolution may carry a `notice` — something the
+   * opener wants said AT the click (e.g. a routing fallback) — which
+   * `openLink` shows as a hint; plain `void` stays silent. */
+  openPath(path: string): Promise<void | { notice?: string }>;
 }
 
 /**
@@ -92,4 +54,39 @@ export function openErrorHint(err: unknown, target: string): string {
     }
   }
   return `Couldn't open ${target}`;
+}
+
+/** A surface-local point a hint is anchored at. */
+type HintPoint = Pick<PaneHint, "x" | "y">;
+
+/** The hint a plain (or wrong-modifier) click on a link gets at `at`: how
+ *  to open it — the ⌘ affordance is undiscoverable otherwise ([U8]). */
+export function linkHint(at: HintPoint): PaneHint {
+  return { text: "⌘-click to open", ...at };
+}
+
+/** Open a link where it leads — a URL in the browser, a file's path,
+ *  relative to the surface's cwd, by `target`'s opener — and say at `at`, the
+ *  surface-local point clicked, what came of it: a notice the opener gives,
+ *  or why it failed. Every terminal surface opens its links through here. */
+export function openLink(
+  link: { kind: LinkKind; target: string },
+  at: HintPoint,
+  target: TerminalLinkTarget,
+): void {
+  const dest =
+    link.kind === "url"
+      ? link.target
+      : resolvePath(link.target, target.cwd ?? "");
+  const open =
+    link.kind === "url" ? target.openUrl(dest) : target.openPath(dest);
+  // Surface the failure — a deleted file, a bad URL — next to the link that
+  // was clicked instead of swallowing it ([F16]); a successful open may still
+  // carry a notice worth saying at the click (an opener routing fallback).
+  open.then(
+    (result) => {
+      if (result && result.notice) target.showHint({ text: result.notice, ...at });
+    },
+    (err: unknown) => target.showHint({ text: openErrorHint(err, dest), ...at }),
+  );
 }

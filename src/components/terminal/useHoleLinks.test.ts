@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkOpenNotice } from "./terminalLinks";
+import { linkOpenNotice } from "./useHoleLinks";
 
 describe("linkOpenNotice", () => {
   it("says 'Opened externally' exactly when a handler declined AND system took it", () => {

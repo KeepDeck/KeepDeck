@@ -40,11 +40,10 @@ function withFileOpen(
 }
 
 /**
- * The links of a terminal's hole, opened as an xterm surface opens its own:
- * the link a Cmd-click found — a URL in the browser, a path, relative to
- * `cwd`, through the app runtime's file-open chain — and a plain click on
- * one told how to open it. What comes of either is said in `hint`, the
- * hint the hole shows, for its while.
+ * The links of a terminal's hole: the link a Cmd-click found — a URL in the
+ * browser, a path, relative to `cwd`, through the app runtime's file-open
+ * chain — opened, and a plain click on one told how to open it. What comes
+ * of either is said in `hint`, the hint the hole shows, for its while.
  */
 export function useHoleLinks(cwd: string | null): {
   links: Pick<HoleCalls, "open" | "hint">;

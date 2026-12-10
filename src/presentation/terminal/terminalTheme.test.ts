@@ -1,11 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
 import { TERMINAL_TEXT, terminalTheme } from "./terminalTheme";
 
-/** The sixteen ANSI colours by name, in xterm's order. */
+/** The sixteen ANSI colours by name, in their standard order. */
 const ANSI = [
   "black",
   "red",
@@ -27,11 +24,7 @@ const ANSI = [
 
 type Named = (typeof ANSI)[number] | "foreground" | "background" | "cursor" | "selectionBackground";
 
-const at = (name: Named): string => {
-  const written = TERMINAL_THEME[name];
-  if (typeof written !== "string") throw new Error(`the theme has no ${name}`);
-  return written;
-};
+const at = (name: Named): string => TERMINAL_THEME[name];
 
 /** A colour as the theme writes it, read here on its own: `#rrggbb`, or
  * `rgba(r, g, b, a)`. */
@@ -73,21 +66,11 @@ describe("terminalTheme — the page's terminal theme as the window's terminals 
     expect(() => terminalTheme({ ...TERMINAL_THEME, cursor: "white" })).toThrow(/cursor/);
     expect(() => terminalTheme({ ...TERMINAL_THEME, red: "rgba(256, 0, 0, 1)" })).toThrow(/red/);
     expect(() => terminalTheme({ ...TERMINAL_THEME, blue: "rgba(0, 0, 0, 2)" })).toThrow(/blue/);
-    expect(() => terminalTheme({ ...TERMINAL_THEME, brightWhite: undefined })).toThrow(/brightWhite/);
   });
 });
 
 describe("TERMINAL_TEXT — the text the page's claim brings", () => {
   it("is the agents' terminal face on its 16 px line", () => {
     expect(TERMINAL_TEXT).toEqual({ size: TERMINAL_FONT_SIZE, lineHeight: 16 });
-  });
-});
-
-describe("the native terminals' presentation", () => {
-  it("names nothing of xterm, which it replaces: the theme's type is terminal-kit's", () => {
-    const dir = fileURLToPath(new URL("./", import.meta.url));
-    const production = readdirSync(dir).filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name));
-    expect(production).toContain("terminalTheme.ts");
-    expect(production.filter((name) => readFileSync(join(dir, name), "utf8").includes("@xterm"))).toEqual([]);
   });
 });

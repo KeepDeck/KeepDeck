@@ -13,8 +13,8 @@ export interface PaneHint {
 
 /**
  * Transient notice over a terminal surface ([F16]/[U8]) — "⌘-click to open",
- * "File not found" — shared by every xterm host (agent panes, the Run log).
- * Renders as a positioned sibling of the xterm host inside a
+ * "File not found" — shared by every terminal surface (agent panes, the Run
+ * log). Renders as a positioned sibling of the terminal's hole inside a
  * `position: relative` box, next to the clicked point. Positioned once its
  * size is measurable — before paint, so it never flashes at the wrong spot;
  * re-runs per show (each hint is a fresh object).

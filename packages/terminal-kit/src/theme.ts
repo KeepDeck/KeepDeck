@@ -1,22 +1,45 @@
-import type { ITheme } from "@xterm/xterm";
+/** A terminal's colours, as the page writes them: CSS colours, `#rrggbb`
+ * or `rgba(r, g, b, a)` — the ink, the tile, the cursor, the selection's
+ * tint, and the sixteen ANSI colours by their standard names. */
+export interface TerminalPalette {
+  background: string;
+  foreground: string;
+  cursor: string;
+  selectionBackground: string;
+  black: string;
+  red: string;
+  green: string;
+  yellow: string;
+  blue: string;
+  magenta: string;
+  cyan: string;
+  white: string;
+  brightBlack: string;
+  brightRed: string;
+  brightGreen: string;
+  brightYellow: string;
+  brightBlue: string;
+  brightMagenta: string;
+  brightCyan: string;
+  brightWhite: string;
+}
 
 /**
  * How every terminal in the deck is drawn — the agents' panes and the run
  * log alike, so the two can never disagree on a colour.
  *
- * xterm takes a JS theme object and cannot read CSS custom properties, so the
- * values are written out here; tokens.test.ts holds each one that has a token
- * (the tile, the text, the status hues) to tokens.css. The background is the
- * tile the terminal sits in. The sixteen ANSI colours are tuned for that
- * near-black: the four status hues ARE the status palette, the rest keep
- * xterm's lightness order (black darkest, bright white lightest) so a TUI's
- * own chrome still reads.
+ * The page hands the window's terminals these colours as values, not CSS
+ * custom properties, so they are written out here; tokens.test.ts holds each
+ * one that has a token (the tile, the text, the status hues) to tokens.css.
+ * The background is the tile the terminal sits in. The sixteen ANSI colours
+ * are tuned for that near-black: the four status hues ARE the status palette,
+ * the rest keep the standard lightness order (black darkest, bright white
+ * lightest) so a TUI's own chrome still reads.
  */
-export const TERMINAL_THEME: ITheme = {
+export const TERMINAL_THEME: TerminalPalette = {
   background: "#121214",
   foreground: "#d4d4d8",
   cursor: "#ececef",
-  cursorAccent: "#121214",
   selectionBackground: "rgba(114, 165, 243, 0.32)",
   black: "#2a2a2f",
   red: "#ef6f6f",
@@ -36,14 +59,10 @@ export const TERMINAL_THEME: ITheme = {
   brightWhite: "#ececef",
 };
 
-/** The terminal face: the system monospace, the same in every terminal. */
-export const TERMINAL_FONT_FAMILY = "ui-monospace, SFMono-Regular, Menlo, monospace";
-
-/** xterm takes numbers, not `var()`: an agent's terminal is set at the
- * chrome's normal step (13px), a run log at its small step (11px). The
- * host's tokens.test holds both equal to tokens.css. */
+/** The terminals' text size, in CSS px: the chrome's normal step (13px),
+ * as a number the page's claim hands the window's terminals. The host's
+ * tokens.test holds it equal to tokens.css. */
 export const TERMINAL_FONT_SIZE = 13;
-export const TERMINAL_LOG_FONT_SIZE = 11;
 
 /** An agent's terminal line, in CSS px, at TERMINAL_FONT_SIZE: the height
  * of a row of the native terminal, whose cell the display measures from the

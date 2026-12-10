@@ -3,7 +3,7 @@ import { PaneHintView } from "@keepdeck/terminal-kit";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import { useTerminalHole } from "../../app/useTerminalHole";
 import { FindBar } from "./FindBar";
-import { useHoleLinks } from "./terminalLinks";
+import { useHoleLinks } from "./useHoleLinks";
 import { useFindBar } from "./useFindBar";
 
 /** A hole's keyboard, as whoever gives its pane the keyboard holds it: the

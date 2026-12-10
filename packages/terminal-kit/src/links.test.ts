@@ -1,79 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { detectLinks, linkTarget, openErrorHint, resolvePath } from "./links";
-
-const kinds = (line: string) =>
-  detectLinks(line).map((l) => `${l.kind}:${l.text}`);
-
-describe("detectLinks — URLs", () => {
-  it("detects an http(s) URL", () => {
-    expect(kinds("see https://github.com/o/r/issues/1")).toEqual([
-      "url:https://github.com/o/r/issues/1",
-    ]);
-  });
-
-  it("trims trailing sentence punctuation from a URL", () => {
-    const links = detectLinks("open https://example.com.");
-    expect(links[0].text).toBe("https://example.com");
-    expect(links[0].kind).toBe("url");
-  });
-
-  it("does not also match the URL's path as a file path", () => {
-    expect(kinds("https://github.com/a/b.ts")).toEqual([
-      "url:https://github.com/a/b.ts",
-    ]);
-  });
-});
-
-describe("detectLinks — paths", () => {
-  it("detects an absolute path", () => {
-    expect(kinds("at /Users/me/proj/main.rs done")).toEqual([
-      "path:/Users/me/proj/main.rs",
-    ]);
-  });
-
-  it("detects an absolute path without an extension", () => {
-    expect(kinds("cd /usr/local/bin")).toEqual(["path:/usr/local/bin"]);
-  });
-
-  it("detects ./ ../ ~/ prefixed paths", () => {
-    expect(kinds("./src/a.ts")).toEqual(["path:./src/a.ts"]);
-    expect(kinds("../pkg/b.rs")).toEqual(["path:../pkg/b.rs"]);
-    expect(kinds("~/notes/todo.md")).toEqual(["path:~/notes/todo.md"]);
-  });
-
-  it("detects a relative path with an extension", () => {
-    expect(kinds("edit src/app/main.tsx now")).toEqual([
-      "path:src/app/main.tsx",
-    ]);
-  });
-
-  it("keeps a trailing :line:col in the match", () => {
-    expect(kinds("error in src/foo.ts:42:7")).toEqual(["path:src/foo.ts:42:7"]);
-    expect(kinds("/a/b/x.go:10")).toEqual(["path:/a/b/x.go:10"]);
-  });
-
-  it("ignores extension-less relative tokens like and/or, n/a", () => {
-    expect(detectLinks("either and/or, n/a here")).toEqual([]);
-  });
-
-  it("finds several links on one line", () => {
-    expect(kinds("see https://x.com and /tmp/log.txt")).toEqual([
-      "url:https://x.com",
-      "path:/tmp/log.txt",
-    ]);
-  });
-});
-
-describe("linkTarget", () => {
-  it("leads a path to its file without its :line(:col)", () => {
-    expect(linkTarget({ kind: "path", text: "/a/b/x.ts:9:2" })).toBe("/a/b/x.ts");
-    expect(linkTarget({ kind: "path", text: "src/foo.ts:42" })).toBe("src/foo.ts");
-  });
-
-  it("leads a URL where it says", () => {
-    expect(linkTarget({ kind: "url", text: "https://x.dev:8080" })).toBe("https://x.dev:8080");
-  });
-});
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { linkHint, openErrorHint, openLink, resolvePath } from "./links";
+import type { PaneHint } from "./PaneHint";
 
 describe("resolvePath", () => {
   const cwd = "/Users/me/proj";
@@ -127,5 +54,59 @@ describe("openErrorHint", () => {
   it("tolerates undefined/null rejections", () => {
     expect(openErrorHint(undefined, "x.ts")).toBe("Couldn't open x.ts");
     expect(openErrorHint(null, "x.ts")).toBe("Couldn't open x.ts");
+  });
+});
+
+describe("openLink — a link the terminal found, opened where it leads", () => {
+  // The open primitives are injected on the target, not imported: a test
+  // hands in `vi.fn()`s directly, no ipc module to mock.
+  const opener = {
+    openUrl: vi.fn(async (_url: string) => {}),
+    openPath: vi.fn(async (_path: string): Promise<void | { notice?: string }> => {}),
+  };
+  let showHint: ReturnType<typeof vi.fn<(hint: PaneHint) => void>>;
+  const target = (cwd: string | null) => ({ cwd, showHint, ...opener });
+  const flush = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    showHint = vi.fn();
+  });
+
+  it("opens a URL as it is and a relative path against the surface's cwd", () => {
+    openLink({ kind: "url", target: "https://a.b/c" }, { x: 1, y: 2 }, target("/wt"));
+    openLink({ kind: "path", target: "src/a.ts" }, { x: 1, y: 2 }, target("/wt"));
+    expect(opener.openUrl).toHaveBeenCalledWith("https://a.b/c");
+    expect(opener.openPath).toHaveBeenCalledWith("/wt/src/a.ts");
+  });
+
+  it("opens a path where it leads, cutting no :line(:col) off it again", () => {
+    openLink({ kind: "path", target: "notes:12" }, { x: 1, y: 2 }, target("/wt"));
+    expect(opener.openPath).toHaveBeenCalledWith("/wt/notes:12");
+  });
+
+  it("says at the point clicked why an open failed", async () => {
+    opener.openPath.mockRejectedValueOnce({ kind: "notFound", path: "/wt/gone.md" });
+    openLink({ kind: "path", target: "gone.md" }, { x: 5, y: 6 }, target("/wt"));
+    await flush();
+    expect(showHint).toHaveBeenCalledWith({ text: "File not found: /wt/gone.md", x: 5, y: 6 });
+  });
+
+  it("shows an opener's notice at the click; a silent resolution shows nothing", async () => {
+    opener.openPath.mockResolvedValueOnce({ notice: "Opened externally" });
+    openLink({ kind: "path", target: "a.md" }, { x: 7, y: 8 }, target("/wt"));
+    await flush();
+    expect(showHint).toHaveBeenCalledWith({ text: "Opened externally", x: 7, y: 8 });
+    showHint.mockClear();
+    openLink({ kind: "path", target: "b.md" }, { x: 7, y: 8 }, target("/wt"));
+    await flush();
+    expect(showHint).not.toHaveBeenCalled();
+  });
+
+  it("has a plain click on a link say how to open it", () => {
+    expect(linkHint({ x: 3, y: 4 })).toEqual({ text: "⌘-click to open", x: 3, y: 4 });
   });
 });
