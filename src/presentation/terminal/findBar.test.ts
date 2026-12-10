@@ -64,10 +64,10 @@ describe("what the find bar hears of its view's search", () => {
     const { bar } = typed(typed(opened(FIND_BAR).bar, "a").bar, "ab");
     expect(heard(bar, counted(2, 9, { query: "a" }))).toBe(bar);
     expect(heard(bar, counted(3, 4, { query: "ab" })).findings).toEqual(counted(3, 4, { query: "ab" }));
-    expect(heard(bar, { kind: "refused", asked: 2, refusal: "syntax" })).toBe(bar);
+    expect(heard(bar, { kind: "refused", asked: 2, query: "a", refusal: "syntax" })).toBe(bar);
   });
 
-  it("shows, untouched, the query the view searched — the selection it offered — selected; touched, what was typed", () => {
+  it("shows, untouched, the query the view searched or refused — the selection it offered — selected; touched, what was typed", () => {
     const { bar } = opened(FIND_BAR);
     const offered = heard(bar, counted(1, 2, { query: "selected text" }));
     expect(offered).toMatchObject({ query: "selected text", selects: 2 });
@@ -75,6 +75,11 @@ describe("what the find bar hears of its view's search", () => {
     expect(heard(offered, counted(1, 3, { query: "selected text" })).selects).toBe(2);
     const typedOver = typed(offered, "mine").bar;
     expect(heard(typedOver, counted(typedOver.asked, 1, { query: "other" })).query).toBe("mine");
+    // A selection that is no pattern is refused beside its own text.
+    const regex = opened(closed(toggled(typedOver, "regex").bar).bar).bar;
+    const refused = heard(regex, { kind: "refused", asked: regex.asked, query: "a(", refusal: "syntax" });
+    expect(refused).toMatchObject({ query: "a(", selects: regex.selects + 1 });
+    expect(findBarView(refused)?.counter).toEqual({ text: "Invalid pattern", tone: "refused" });
   });
 
   it("closes on the view's own end of its latest Find's search, answered or not, but not on an earlier Find's", () => {
@@ -115,8 +120,8 @@ describe("the find bar as it shows", () => {
 
   it("says why a query cannot be searched", () => {
     const bar = typed(opened(FIND_BAR).bar, "(").bar;
-    expect(counter(heard(bar, { kind: "refused", asked: bar.asked, refusal: "syntax" }))).toEqual({ text: "Invalid pattern", tone: "refused" });
-    expect(counter(heard(bar, { kind: "refused", asked: bar.asked, refusal: "tooBig" }))).toEqual({ text: "Pattern too large", tone: "refused" });
+    expect(counter(heard(bar, { kind: "refused", asked: bar.asked, query: "(", refusal: "syntax" }))).toEqual({ text: "Invalid pattern", tone: "refused" });
+    expect(counter(heard(bar, { kind: "refused", asked: bar.asked, query: "(", refusal: "tooBig" }))).toEqual({ text: "Pattern too large", tone: "refused" });
   });
 
   it("has no counter for an empty field, nor before the view answers", () => {

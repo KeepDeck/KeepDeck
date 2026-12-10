@@ -203,6 +203,7 @@ fn a_bad_or_too_big_pattern_is_refused_and_an_empty_query_is_no_needle() {
         refused.finding.findings(),
         Findings::Refused {
             asked: 3,
+            query: "a(".into(),
             refusal: Refusal::Syntax
         }
     );

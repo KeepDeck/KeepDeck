@@ -191,7 +191,7 @@ while :; do sleep 0.05; done`);
     await search(wholeWord("プログラム", 3), 4);
     await search({ kind: "find", query: "(", options: { matchCase: false, regex: true, wholeWord: false }, offered: false, asked: 4 }, 5);
     await search({ kind: "end" }, 6);
-    expect(findings()).toEqual([counted(1, "файл", 2, 1), counted(1, "файл", 2, 2), counted(2, "中文", 1, 1), counted(3, "プログラム", 1, 1), { kind: "refused", asked: 4, refusal: "syntax" }, { kind: "ended", asked: 4 }] satisfies Findings[]);
+    expect(findings()).toEqual([counted(1, "файл", 2, 1), counted(1, "файл", 2, 2), counted(2, "中文", 1, 1), counted(3, "プログラム", 1, 1), { kind: "refused", asked: 4, query: "(", refusal: "syntax" }, { kind: "ended", asked: 4 }] satisfies Findings[]);
   });
 
   it("brackets a dropped image's path whatever the program asked, and leaves another path raw", async () => {

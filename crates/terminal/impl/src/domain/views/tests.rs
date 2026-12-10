@@ -1772,6 +1772,7 @@ fn the_page_hears_of_a_search_when_what_it_tells_changes() {
         told(&on(&mut views, refused)),
         [Findings::Refused {
             asked: 3,
+            query: "a(".into(),
             refusal: search::Refusal::Syntax
         }]
     );

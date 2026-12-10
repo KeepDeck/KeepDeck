@@ -154,8 +154,13 @@ pub enum Findings {
         scanning: bool,
         capped: bool,
     },
-    /// The `asked`th Find's query is refused.
-    Refused { asked: u32, refusal: Refusal },
+    /// The `asked`th Find's `query` — the selection's text, when it
+    /// offered one — is refused.
+    Refused {
+        asked: u32,
+        query: String,
+        refusal: Refusal,
+    },
     /// The search of the `asked`th Find is over — whether or not it told
     /// anything before.
     Ended { asked: u32 },
@@ -897,6 +902,7 @@ impl Finding {
         match &self.needle {
             Some(Err(refusal)) => Findings::Refused {
                 asked: self.asked,
+                query: self.query.to_string(),
                 refusal: *refusal,
             },
             _ => Findings::Counted {

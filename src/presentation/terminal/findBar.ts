@@ -100,8 +100,8 @@ export function closed(bar: FindBar): FindBarStep {
 
 /**
  * What the view told of its search. Findings of an earlier Find are past.
- * Untouched, the field shows the query the view searched — the selection
- * it offered — selected. The end of the latest Find's search — the view
+ * Untouched, the field shows the query the view searched or refused — the
+ * selection it offered — selected. The end of the latest Find's search — the view
  * ended it as its screen switched, answered or not — closes the bar; the
  * end of an earlier Find's is past: the latest replaced that search.
  */
@@ -109,7 +109,7 @@ export function heard(bar: FindBar, findings: Findings): FindBar {
   if (!bar.open) return bar;
   if (findings.kind === "ended") return findings.asked < bar.asked ? bar : { ...bar, open: false, findings: null };
   if (findings.asked !== bar.asked) return bar;
-  if (bar.touched || findings.kind !== "counted" || findings.query === bar.query) return { ...bar, findings };
+  if (bar.touched || findings.query === bar.query) return { ...bar, findings };
   return { ...bar, findings, query: findings.query, selects: bar.selects + 1 };
 }
 
