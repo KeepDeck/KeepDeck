@@ -108,6 +108,37 @@ source's events (`scroll`) and the page's claim of a gesture for a view
 (`claim`), and what it asks of a view — a scroll, a glide, a halt — goes
 to the terminal the view is routed to.
 
+## A view's search
+
+Each view keeps a search of its own (`domain::search`, held by the views):
+a regular expression or a literal, matched one logical line at a time over
+the screen and the whole history in one numbering, packed blocks read
+through the history's cache. `Terminals::search` takes what the page asks
+of a view's search — a Find, a step older or newer, the end — in the
+order it comes with the input; a Find that offers the selection is given
+its text by the feeder first. Then, on the feeder's thread:
+
+- **A Find** reads the screen's lines at once, and the history from the
+  screen's top toward the oldest line 4096 lines at a time: each chunk's
+  hits come back through the feeder's inbox, behind the output and input
+  waiting there, so a keystroke or a piece of output waits for one chunk
+  at most. A newer Find is a new attempt, and an older one's late chunk
+  changes nothing. No chunk is read while the program holds an update
+  open: the next change of the screen goes on with the reading.
+- **Each change of the screen** reads the screen's lines again first — the
+  ones output pushed into the history since too — so the change draws its
+  own hits; the lines evicted take their hits with them, and ED3 or RIS
+  reads the history again without dropping what is shown meanwhile.
+- **Its hits are drawn natively**, on the Frame's rows alone: the found
+  text and the hit it stands on in the theme's colours, under the
+  selection, the link under the pointer over them all; a focused block
+  cursor's cells show no found tint. A step older or newer moves to the
+  next hit round both ends and shows it, five rows inside the view.
+- **The page is told** what a search finds — its count, the hit it stands
+  on, whether it is still reading or capped at 100 000 hits, a query
+  refused, its end — as `Out::Found`, when that changes; a switch of the
+  screens ends the search.
+
 ## The terminals in the app
 
 The app (`src-tauri/src/terminal_core`) builds the window's terminals at
