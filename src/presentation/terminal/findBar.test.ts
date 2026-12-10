@@ -77,16 +77,19 @@ describe("what the find bar hears of its view's search", () => {
     expect(heard(typedOver, counted(typedOver.asked, 1, { query: "other" })).query).toBe("mine");
   });
 
-  it("closes on the view's own end of the search, but not on an end said before its latest Find began one", () => {
+  it("closes on the view's own end of its latest Find's search, answered or not, but not on an earlier Find's", () => {
     const answered = searching("x", 1);
-    expect(heard(answered, { kind: "ended" })).toMatchObject({ open: false, findings: null, query: "x" });
+    expect(heard(answered, { kind: "ended", asked: answered.asked })).toMatchObject({ open: false, findings: null, query: "x" });
+    // The screen switched before the view answered the latest Find.
+    const unanswered = typed(answered, "xy").bar;
+    expect(heard(unanswered, { kind: "ended", asked: unanswered.asked })).toMatchObject({ open: false, findings: null, query: "xy" });
     // Closed and opened again before the closing's end came back: that end
     // is the old search's.
     const reopened = opened(closed(answered).bar).bar;
-    expect(heard(reopened, { kind: "ended" })).toBe(reopened);
+    expect(heard(reopened, { kind: "ended", asked: answered.asked })).toBe(reopened);
     // Typed while the screen switched: the end came before the Find did.
     const retyped = typed(answered, "xy").bar;
-    expect(heard(retyped, { kind: "ended" })).toBe(retyped);
+    expect(heard(retyped, { kind: "ended", asked: answered.asked })).toBe(retyped);
   });
 
   it("hears nothing while closed", () => {

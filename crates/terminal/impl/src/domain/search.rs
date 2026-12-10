@@ -156,8 +156,9 @@ pub enum Findings {
     },
     /// The `asked`th Find's query is refused.
     Refused { asked: u32, refusal: Refusal },
-    /// The search is over.
-    Ended,
+    /// The search of the `asked`th Find is over — whether or not it told
+    /// anything before.
+    Ended { asked: u32 },
 }
 
 /// A query compiled to match lines: equal to another of the same query
@@ -884,6 +885,11 @@ impl Finding {
     /// The hits as they are drawn.
     pub fn found(&self) -> &Found {
         &self.found
+    }
+
+    /// What the page is told once it is over.
+    pub fn ended(&self) -> Findings {
+        Findings::Ended { asked: self.asked }
     }
 
     /// What the page is told of it.

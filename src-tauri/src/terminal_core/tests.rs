@@ -1295,7 +1295,7 @@ async fn a_views_search_is_asked_through_the_core_and_what_it_finds_reaches_the_
         &heard,
         &TerminalFact::Found {
             view,
-            findings: Findings::Ended,
+            findings: Findings::Ended { asked: 1 },
         },
     );
     assert_eq!(

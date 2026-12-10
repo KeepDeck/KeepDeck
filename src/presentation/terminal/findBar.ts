@@ -17,7 +17,7 @@ export type FindOption = keyof SearchOptions;
 
 /** What the view said of one of the bar's Finds: its count, or its
  * refusal. */
-type Answer = Extract<Findings, { asked: number }>;
+type Answer = Exclude<Findings, { kind: "ended" }>;
 
 /** A find bar as it stands. */
 export interface FindBar {
@@ -63,11 +63,6 @@ function find(bar: FindBar, offered: boolean): FindBarStep {
   return { bar: { ...bar, asked }, search: { kind: "find", query: bar.query, options: bar.options, offered, asked } };
 }
 
-/** Whether the view answered `bar`'s latest Find. */
-function answered(bar: FindBar): boolean {
-  return bar.findings !== null && bar.findings.asked === bar.asked;
-}
-
 /** Whether `bar` has a hit to move to. */
 function canStep(bar: FindBar): boolean {
   return bar.open && bar.findings?.kind === "counted" && bar.findings.count > 0;
@@ -106,13 +101,13 @@ export function closed(bar: FindBar): FindBarStep {
 /**
  * What the view told of its search. Findings of an earlier Find are past.
  * Untouched, the field shows the query the view searched — the selection
- * it offered — selected. The search ended by the view (its screen switched)
- * closes the bar; one heard before the bar's latest Find was answered was
- * said before that Find began a search, and is past too.
+ * it offered — selected. The end of the latest Find's search — the view
+ * ended it as its screen switched, answered or not — closes the bar; the
+ * end of an earlier Find's is past: the latest replaced that search.
  */
 export function heard(bar: FindBar, findings: Findings): FindBar {
   if (!bar.open) return bar;
-  if (findings.kind === "ended") return answered(bar) ? { ...bar, open: false, findings: null } : bar;
+  if (findings.kind === "ended") return findings.asked < bar.asked ? bar : { ...bar, open: false, findings: null };
   if (findings.asked !== bar.asked) return bar;
   if (bar.touched || findings.kind !== "counted" || findings.query === bar.query) return { ...bar, findings };
   return { ...bar, findings, query: findings.query, selects: bar.selects + 1 };

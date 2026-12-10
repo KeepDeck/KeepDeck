@@ -1694,24 +1694,44 @@ fn before_each_change_of_the_screen_its_lines_are_read_again_from_the_older_top(
     assert_eq!(froms(&effects), (vec![90], vec![]));
 }
 
+/// The screen switched to the alternate buffer, its lines from 100.
+fn alternate() -> Event {
+    Event::Buffer {
+        alt: true,
+        history: History {
+            first: LineNo(100),
+            live: LineNo(100),
+            wipes: 0,
+        },
+    }
+}
+
 #[test]
 fn a_switch_of_the_screens_ends_the_search_and_says_so() {
     let (mut views, _) = searching(&[hit(100, 0, 5)]);
-    let effects = on(
-        &mut views,
-        Event::Buffer {
-            alt: true,
-            history: History {
-                first: LineNo(100),
-                live: LineNo(100),
-                wipes: 0,
-            },
-        },
-    );
+    let effects = on(&mut views, alternate());
     assert_eq!(froms(&effects), (vec![], vec![]));
-    assert_eq!(told(&effects), [Findings::Ended]);
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
     let effects = on(&mut views, changed());
     assert_eq!(draw_of(&effects, V).found, None);
+}
+
+#[test]
+fn a_search_ended_before_its_find_was_answered_says_so_too() {
+    // A Find while the program holds an update: nothing read, nothing told.
+    let mut views = searchable();
+    on(&mut views, Event::Held(true));
+    assert_eq!(told(&on(&mut views, find("alpha", 1))), []);
+    on(&mut views, Event::Held(false));
+    // The change that shows the update switched the screens.
+    let effects = on(&mut views, alternate());
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
+    // Ended by the page before its answer, it says so as well.
+    let mut views = searchable();
+    on(&mut views, Event::Held(true));
+    on(&mut views, find("alpha", 1));
+    let effects = on(&mut views, asked(Search::End));
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
 }
 
 #[test]
@@ -1731,7 +1751,7 @@ fn the_page_hears_of_a_search_when_what_it_tells_changes() {
     let effects = on(&mut views, asked(Search::Newer));
     assert_eq!(told(&effects), [counted(2, Some(1), true)]);
     let effects = on(&mut views, asked(Search::End));
-    assert_eq!(told(&effects), [Findings::Ended]);
+    assert_eq!(told(&effects), [Findings::Ended { asked: 1 }]);
     assert_eq!(draw_of(&effects, V).found, None, "drawn with no hits");
     assert_eq!(update(&views, asked(Search::End)), stay());
 

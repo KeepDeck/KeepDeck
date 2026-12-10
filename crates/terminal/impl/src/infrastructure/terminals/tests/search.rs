@@ -108,7 +108,7 @@ fn a_find_tints_its_hits_in_the_view_and_tells_the_page_what_it_found() {
     );
     terminals.search(A, V, Search::End);
     assert_eq!(tints(&ears.frame(A).0), []);
-    assert_eq!(ears.expect(A).said, found(Findings::Ended));
+    assert_eq!(ears.expect(A).said, found(Findings::Ended { asked: 1 }));
     ears.silent(A);
     assert_eq!(terminals.search(B, V, Search::End), Took::NoTerminal);
 }

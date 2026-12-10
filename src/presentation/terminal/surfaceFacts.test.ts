@@ -57,7 +57,7 @@ describe("heard — what the page knows of the window's terminals", () => {
     expect(heard(facts, { kind: "caret", view: 1, col: 2, row: 0 })).toBe(facts);
     expect(heard(facts, { kind: "selected", view: 1, has: true })).toBe(facts);
     expect(heard(facts, { kind: "hover", view: 1, cursor: "pointer", link: true })).toBe(facts);
-    expect(heard(facts, { kind: "found", view: 1, findings: { kind: "ended" } })).toBe(facts);
+    expect(heard(facts, { kind: "found", view: 1, findings: { kind: "ended", asked: 1 } })).toBe(facts);
   });
 
   it("leaves what it was given as it was", () => {

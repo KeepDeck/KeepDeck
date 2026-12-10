@@ -201,12 +201,12 @@ describe("TerminalHole", () => {
       render(surface, 7);
       act(() => calls[0]?.find());
       told(calls, { kind: "counted", asked: 1, query: "", count: 0, current: null, scanning: false, capped: false });
-      told(calls, { kind: "ended" });
+      told(calls, { kind: "ended", asked: 1 });
       expect([bar(), givenBack]).toEqual([null, 1]);
       act(() => calls[0]?.find());
       told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false, capped: false });
       act(() => field().blur());
-      told(calls, { kind: "ended" });
+      told(calls, { kind: "ended", asked: 2 });
       expect([bar(), givenBack]).toEqual([null, 1]);
     });
   });

@@ -784,7 +784,7 @@ impl Row {
 /// order — and after them, for each view whose selection came to hold
 /// something or nothing, whose pointer shows something else, or whose
 /// search tells the page something else — that it is over, for one that
-/// went while its view stays — that fact; then, for each view drawn anew
+/// went while its view stays, its Find answered or not — that fact; then, for each view drawn anew
 /// by anything but the pointer's own events, whose pointer holds nothing
 /// over its text, a read of what lies under the pointer now: the text may
 /// have moved under it. Every effect comes from here; [`work`] owes only
@@ -822,17 +822,19 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 view,
                 hover: row.hover,
             });
-            let had = before
+            let had = before.and_then(|before| before.finding.as_ref());
+            let told = before
                 .filter(|before| !before.answering)
                 .and_then(|before| before.finding.as_ref());
-            let found = (!row.answering && had != row.finding.as_ref())
-                .then(|| {
-                    row.finding
-                        .as_ref()
-                        .map_or(Findings::Ended, Finding::findings)
-                })
-                .filter(|now| had.map(Finding::findings).as_ref() != Some(now))
-                .map(|findings| Effect::Found { view, findings });
+            let found = match &row.finding {
+                // Over, told or not yet: the page waits on no answer.
+                None => had.map(Finding::ended),
+                Some(_) if row.answering => None,
+                Some(now) if told == Some(now) => None,
+                Some(now) => Some(now.findings())
+                    .filter(|findings| told.map(Finding::findings).as_ref() != Some(findings)),
+            }
+            .map(|findings| Effect::Found { view, findings });
             selected.into_iter().chain(hovered).chain(found)
         })
         .collect();
