@@ -16,9 +16,10 @@
 //!   are a word's. A match that is no hit hides none after it: matching
 //!   goes on from the char after its start. Hits go left to right, none
 //!   over another.
-//! - **Whole word.** An edge between two chars is a word's unless both
-//!   join a word; a line's ends are edges. A letter, a mark, a digit and a
-//!   connector join — but those of the scripts written with no space
+//! - **Whole word.** An edge between two clusters is a word's unless the
+//!   bases of both join a word — an emoji's variation selector or a joiner
+//!   joins nothing; a line's ends are edges. A letter, a mark, a digit and
+//!   a connector join — but those of the scripts written with no space
 //!   between words (Han, kana, Thai, Lao, Khmer, Myanmar), which join
 //!   nothing: with no dictionary, a CJK word may begin or end at any of
 //!   them. ASCII's `\b` would see an edge beside every Cyrillic letter.
@@ -201,7 +202,8 @@ impl Needle {
         clusters: &mut Vec<Cluster>,
         hits: &mut Vec<Hit>,
     ) {
-        let body = text.text().trim_end_matches(' ');
+        let all = text.text();
+        let body = all.trim_end_matches(' ');
         clusters.clear();
         let mut at = 0;
         while at <= body.len() {
@@ -211,7 +213,7 @@ impl Needle {
             if clusters.is_empty() {
                 clusters.extend(text.clusters());
             }
-            match self.cells(body, found.range(), clusters) {
+            match self.cells(all, found.range(), clusters) {
                 Some((start, end)) => {
                     hits.push(Hit { line, start, end });
                     at = found.end();
@@ -227,18 +229,28 @@ impl Needle {
         }
     }
 
-    /// The cells the match `bytes` of `body` covers, when it is a hit.
-    fn cells(&self, body: &str, bytes: Range<usize>, clusters: &[Cluster]) -> Option<(u32, u32)> {
+    /// The cells the match `bytes` of `text`, whose `clusters` these are,
+    /// covers, when it is a hit.
+    fn cells(&self, text: &str, bytes: Range<usize>, clusters: &[Cluster]) -> Option<(u32, u32)> {
         if bytes.is_empty() {
             return None;
         }
-        let first = clusters.get(clusters.partition_point(|c| c.bytes.end <= bytes.start))?;
-        let last = clusters.get(clusters.partition_point(|c| c.bytes.end < bytes.end))?;
-        let whole = |word: bool| !word || (edge(body, bytes.start) && edge(body, bytes.end));
-        (first.bytes.start == bytes.start
-            && last.bytes.end == bytes.end
-            && whole(self.options.whole_word))
-        .then_some((first.cells.start, last.cells.end))
+        let first = clusters.partition_point(|c| c.bytes.end <= bytes.start);
+        let last = clusters.partition_point(|c| c.bytes.end < bytes.end);
+        let (head, tail) = (clusters.get(first)?, clusters.get(last)?);
+        if head.bytes.start != bytes.start || tail.bytes.end != bytes.end {
+            return None;
+        }
+        // Each side of an edge is its cluster's base: an emoji's variation
+        // selector or a joiner is no letter of a word.
+        let base = |at: Option<usize>| {
+            let cluster = clusters.get(at?)?;
+            text[cluster.bytes.start..].chars().next()
+        };
+        let whole = !self.options.whole_word
+            || (edge(base(first.checked_sub(1)), base(Some(first)))
+                && edge(base(Some(last)), base(Some(last + 1))));
+        whole.then_some((head.cells.start, tail.cells.end))
     }
 }
 
@@ -257,11 +269,10 @@ fn joins(c: char) -> bool {
     JOINS.is_match(c.encode_utf8(&mut utf8))
 }
 
-/// Whether byte `at` of `text` is a word's edge: the chars on both sides
-/// of it do not both join one; the text's ends are edges.
-fn edge(text: &str, at: usize) -> bool {
-    let before = text[..at].chars().next_back();
-    let after = text[at..].chars().next();
+/// Whether the edge between the clusters whose bases are `before` and
+/// `after` is a word's: they do not both join one; the text's ends — no
+/// cluster — are edges.
+fn edge(before: Option<char>, after: Option<char>) -> bool {
     !(before.is_some_and(joins) && after.is_some_and(joins))
 }
 

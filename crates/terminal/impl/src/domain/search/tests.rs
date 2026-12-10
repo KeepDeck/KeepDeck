@@ -87,6 +87,23 @@ fn a_whole_word_needs_an_edge_at_its_start_and_at_its_end_and_a_digit_joins() {
 }
 
 #[test]
+fn a_whole_word_s_edge_is_judged_by_the_base_of_the_cluster_beside_it() {
+    let mut em = screen(
+        40,
+        6,
+        &lines(&[
+            "\u{2764}\u{fe0f}abc",
+            "\u{26a0}\u{fe0f}Warning",
+            "abc\u{2764}\u{fe0f}",
+            "e\u{301}abc",
+        ]),
+    );
+    assert_eq!(hits(&mut em, "abc", WORD), [(0, 2, 5), (2, 0, 3)]);
+    assert_eq!(hits(&mut em, "Warning", WORD), [(1, 2, 9)]);
+    assert_eq!(hits(&mut em, "abc\u{2764}", REGEX), [], "half a cluster");
+}
+
+#[test]
 fn hangul_joins_a_word_and_thai_lao_khmer_and_myanmar_join_none() {
     let mut em = screen(
         40,
