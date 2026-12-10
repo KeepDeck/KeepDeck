@@ -171,8 +171,7 @@ while :; do sleep 0.05; done`);
   });
 
   it("searches a view's lines for whole words in Cyrillic and CJK, steps to an older hit, refuses a broken pattern, and ends", async () => {
-    const p = await program(String.raw`printf '%s
-' 'файлы мой файл.' '(файл) файл_1' '这是中文测试' 'コンピュータプログラム'; title printed; while :; do sleep 0.05; done`);
+    const p = await program(String.raw`printf '%s\r\n' 'файлы мой файл.' '(файл) файл_1' '这是中文测试' 'コンピュータプログラム'; title printed; while :; do sleep 0.05; done`);
     await until("it printed its lines", () => p.titled("printed"));
     const layout: Layout = { epoch: 1, shown: [{ view: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, clip: null }], ghost: null, blur: 0 };
     await invoke("term_layout", { layout, terminals: [{ view: 1, session: p.session, cols: 80, rows: 24 }] satisfies ViewTerminal[] });
