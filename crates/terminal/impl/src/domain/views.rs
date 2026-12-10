@@ -1424,9 +1424,10 @@ pub fn stands(views: &Views, view: ViewId, at: Duration) -> Option<Draw> {
 /// A view whose search moved to a hit, from where it stands so, shows the
 /// row the hit starts on as [`search::reveal`] says, its top a whole row
 /// no lower than the bottom's, and is pinned there — at the bottom's top
-/// too, so the output that comes next does not take the hit away. What it
-/// owed is spent and its glide stops there; with no history above the
-/// screen, it follows.
+/// too, so output that comes before it is drawn again does not take the
+/// hit away; drawn again still at the bottom, it follows, as any view
+/// does. What it owed is spent and its glide stops there; with no history
+/// above the screen, it follows.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let held = screen.held();
     let rows = usize::from(draw.rows).max(1);
