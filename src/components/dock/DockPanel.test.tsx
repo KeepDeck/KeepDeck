@@ -121,9 +121,9 @@ describe("DockPanel (controlled tab)", () => {
       mode: "floating",
     });
 
-    // Identity, not equality. A tab body holds a plugin's iframe or an xterm,
-    // and neither has any state a test can inspect — the DOM node surviving IS
-    // the document staying loaded and the scrollback staying put.
+    // Identity, not equality. A tab body may hold a plugin's iframe, which has
+    // no state a test can inspect — the DOM node surviving IS the document
+    // staying loaded.
     //
     // What this catches is a change of ELEMENT: a different tag, a wrapper, a
     // key that varies with the mode, a portal. It does NOT catch a ternary

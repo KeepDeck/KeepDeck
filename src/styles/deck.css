@@ -225,8 +225,8 @@ button.deck__ws-name--up:hover {
 }
 
 /* Agent grid (always square). Workspaces stack in place; only the active grid
-   is visible — inactive ones keep their size (so xterm needs no refit) and stay
-   mounted (so their sessions keep running). */
+   is visible — inactive ones keep their size (so their terminals are not
+   resized) and stay mounted (so their sessions keep running). */
 .deck__stage {
   position: relative;
   flex: 1;
@@ -245,8 +245,8 @@ button.deck__ws-name--up:hover {
 }
 
 /* One workspace's layer, stacked over the stage. Only the active one is
-   visible; inactive ones keep their size (so xterm needs no refit) and stay
-   mounted (so live panes keep running). A column: the grid on top, a
+   visible; inactive ones keep their size (so their terminals are not resized)
+   and stay mounted (so live panes keep running). A column: the grid on top, a
    minimized-agents tray below it when present. */
 .deck__workspace {
   position: absolute;

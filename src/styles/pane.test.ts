@@ -14,7 +14,7 @@ import { instanceOf } from "../testing/values.test-support";
 
 /**
  * The pane's own wrappers, hand-written: mounting the real `AgentPane` costs
- * the module mocks its test file needs (xterm, the PTY registry), and this file
+ * the module mocks its test file needs (terminal, PTY registry), and this file
  * is about the cascade, not the component. The nesting below is not taken on
  * trust — `AgentPane.test.tsx` asserts that a stopped pane really renders
  * `.pane > .pane__body > .pane__card`, so this fixture cannot quietly outlive
@@ -204,14 +204,14 @@ describe("pane layout", () => {
   it("stops a pane painting past its own edge, without making it scrollable", () => {
     // The floor behind the fix above rather than a restatement of it: sizing
     // decides what SHOULD fit, this decides what happens when something
-    // doesn't. It matters because the surface next door cannot defend itself —
-    // a docked `.dock` is a static in-flow sibling of a positioned
-    // `.deck__stage`, so the deck paints over it whenever it overflows.
+    // doesn't: a card that outsizes its pane would paint over the tile next
+    // door.
     //
     // `hidden` would satisfy the first half and break the terminal: it makes
-    // the pane a scroll container, and xterm keeps the textarea it focuses for
-    // keystrokes at `left: -9999em`, so every keypress could scroll the tile
-    // away from its own output. Only `clip` clips without scrolling.
+    // the pane a scroll container, and the hole's textarea, which takes the
+    // keystrokes, stands at the caret's cell, so focusing it at an edge could
+    // scroll the tile, and its terminal's hole with it. Only `clip` clips
+    // without scrolling.
     mountBody();
 
     expect(styleOf(".pane").overflow).toBe("clip");

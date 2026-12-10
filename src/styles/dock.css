@@ -33,8 +33,8 @@
    a resize of every one of them.
 
    A modifier on the element the docked mode already renders, never a second
-   element or a portal: the tab bodies hold plugin iframes and xterm, and both
-   are destroyed by a re-parent. Absolute against `.deck__body`.
+   element or a portal: the tab bodies hold plugin iframes and terminal holes,
+   and both are destroyed by a re-parent. Absolute against `.deck__body`.
 
    Deliberately NO z-index. It paints over the deck by document order alone —
    it is the stage's later sibling — which works because `.deck__stage` isolates

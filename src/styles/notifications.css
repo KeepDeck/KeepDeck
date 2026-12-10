@@ -22,8 +22,8 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  /* Above every in-deck layer (xterm's canvases max at 10, the pane exit
-     card sits at 11); below the resident plugin overlays (100). */
+  /* Above every in-deck layer (the pane exit card sits at 11); below the
+     resident plugin overlays (100). */
   z-index: 60;
   width: 320px;
   max-height: 420px;

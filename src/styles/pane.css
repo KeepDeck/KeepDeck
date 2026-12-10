@@ -9,15 +9,11 @@
      row, made once for the whole tile: whatever the content does, it stops at
      the tile's edge. The body had no floor at all, so one card that outsized
      its pane reached both the neighbouring tile and the dock beside the deck.
-     The dock cannot defend itself there: docked it is a STATIC in-flow sibling
-     of a positioned `.deck__stage` (deck.css), and positioned boxes paint after
-     static ones, so the deck's overflow lands on top of it by definition.
-     Floating, the dock is absolute and wins by document order — which is
-     exactly why the same leak was invisible in that mode.
 
      `clip`, never `hidden`: `hidden` would make every pane a scroll container,
-     and xterm parks the textarea it focuses for keystrokes at `left: -9999em`
-     (xterm.css) — focusing it would scroll the tile off its own terminal. */
+     and the hole's textarea, which takes the keystrokes, stands at the caret's
+     cell — focusing it at an edge would scroll the tile, and its terminal's
+     hole with it. */
   overflow: clip;
   /* A tile on the canvas. The 1px border is always reserved so the rim
      status.css paints for focus and attention never shifts layout; at rest it

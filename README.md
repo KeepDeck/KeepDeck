@@ -56,8 +56,9 @@ from source instead, see [Package (macOS)](#package-macos).
 
 ## Stack
 
-- **Frontend:** Tauri 2 + React + TypeScript + Vite,
-  [xterm.js](https://xtermjs.org).
+- **Frontend:** Tauri 2 + React + TypeScript + Vite. The terminals are drawn
+  natively under the page by a Rust terminal core; its VT emulator,
+  `keepdeck-vt`, follows [xterm.js](https://xtermjs.org) 5.5 (see its NOTICE).
 - **Backend:** a Rust workspace. `src-tauri` is the Tauri app bridging the core
   to the UI (per-session channels, native menu, durable state); the core lives
   in pure-Rust crates with no Tauri dependency:

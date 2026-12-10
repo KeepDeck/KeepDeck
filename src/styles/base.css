@@ -15,8 +15,8 @@
      `user-select: none` settles the cursor too — is FALSE here: it was measured
      in the app, on chrome that had carried `user-select: none` for months and
      drew the I-beam anyway. Selection is worth suppressing on its own account:
-     a dragged pane title used to bleed the selection into xterm's helper
-     elements (the terminal keeps its own, xterm-managed selection).
+     a dragged pane title used to bleed the selection into the chrome around it
+     (a terminal keeps its own selection, in the terminal core).
 
      Both belong to the DOCUMENT root, not the app root (`.deck`, where the
      selection half used to sit): dialogs, popovers, tooltips and floating menus
@@ -46,7 +46,7 @@ body {
 /* Every element carries no-overscroll, so a new scroll area never has to opt in
    by hand and none of them bounce at their edges or chain the scroll up to a
    parent or the window. Inert on anything that doesn't scroll. Project-wide, so
-   individual scrollers (tree, code preview, rail, overlays, xterm…) don't each
+   individual scrollers (tree, code preview, rail, overlays…) don't each
    re-declare it. */
 * {
   overscroll-behavior: none;

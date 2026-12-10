@@ -32,8 +32,8 @@ export interface DockTabItem {
  * `floating` is the same panel over the deck instead of beside it, and it is a
  * CLASS, not a branch: both geometries render the identical element in the
  * identical place, so switching between them moves nothing in the tree. That
- * is load-bearing — a tab's content is a plugin's own iframe or an xterm, and
- * either one re-mounted is a document reloaded and a scrollback lost.
+ * is load-bearing — a tab's content may be a plugin's own iframe, and an
+ * iframe re-mounted is a document reloaded.
  */
 export function DockPanel({
   tabs,
