@@ -27,8 +27,6 @@ pub struct TerminalTheme {
     pub foreground: Rgba,
     pub background: Rgba,
     pub cursor: Rgba,
-    /// The text under a block cursor (the page's `cursorAccent`).
-    pub cursor_text: Rgba,
     /// The page's `selectionBackground`.
     pub selection: Rgba,
     /// The tint over found text.

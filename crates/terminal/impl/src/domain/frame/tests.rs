@@ -18,7 +18,6 @@ fn theme() -> TerminalTheme {
         foreground: rgba(212, 212, 216, 255),
         background: rgba(18, 18, 20, 255),
         cursor: rgba(236, 236, 239, 255),
-        cursor_text: rgba(1, 2, 3, 255),
         selection: rgba(114, 165, 243, 82),
         found: rgba(255, 254, 61, 89),
         found_current: rgba(238, 146, 59, 140),

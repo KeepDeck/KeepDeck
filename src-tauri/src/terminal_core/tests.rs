@@ -53,7 +53,6 @@ fn theme() -> TerminalTheme {
         foreground: gray(220),
         background: gray(20),
         cursor: gray(240),
-        cursor_text: gray(0),
         selection: gray(100),
         found: gray(110),
         found_current: gray(120),

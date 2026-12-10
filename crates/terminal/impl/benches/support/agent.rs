@@ -132,7 +132,6 @@ pub fn theme() -> TerminalTheme {
         foreground: rgb(212, 212, 216),
         background: rgb(18, 18, 20),
         cursor: rgb(236, 236, 239),
-        cursor_text: rgb(18, 18, 20),
         selection: rgb(114, 165, 243),
         found: rgb(255, 254, 61),
         found_current: rgb(238, 146, 59),

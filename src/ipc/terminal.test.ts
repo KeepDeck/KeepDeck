@@ -16,7 +16,7 @@ const { claimTerminals, inputTerminal } = await import("./terminal");
 
 const black = { r: 0, g: 0, b: 0, a: 255 };
 const ansi: TerminalTheme["ansi"] = [black, black, black, black, black, black, black, black, black, black, black, black, black, black, black, black];
-const theme: TerminalTheme = { foreground: black, background: black, cursor: black, cursorText: black, selection: black, found: black, foundCurrent: black, scrollbar: black, ansi };
+const theme: TerminalTheme = { foreground: black, background: black, cursor: black, selection: black, found: black, foundCurrent: black, scrollbar: black, ansi };
 const text = { size: 13, lineHeight: 16 };
 const marker: MarkerFormat = { width: 3, height: 5, period: 128 };
 

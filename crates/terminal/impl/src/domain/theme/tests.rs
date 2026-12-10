@@ -15,7 +15,6 @@ fn palette_takes_theme_colours() {
         foreground: colour(10),
         background: colour(20),
         cursor: colour(30),
-        cursor_text: colour(40),
         selection: colour(50),
         found: colour(60),
         found_current: colour(70),
@@ -35,11 +34,10 @@ fn a_theme_reads_as_the_page_writes_it() {
     let rgba = |n: u8| format!(r#"{{"r":{n},"g":{},"b":{},"a":100}}"#, n + 1, n + 2);
     let ansi: Vec<String> = (0..16).map(|i| rgba(100 + i * 3)).collect();
     let wire = format!(
-        r#"{{"foreground":{},"background":{},"cursor":{},"cursorText":{},"selection":{},"found":{},"foundCurrent":{},"scrollbar":{},"ansi":[{}]}}"#,
+        r#"{{"foreground":{},"background":{},"cursor":{},"selection":{},"found":{},"foundCurrent":{},"scrollbar":{},"ansi":[{}]}}"#,
         rgba(10),
         rgba(20),
         rgba(30),
-        rgba(40),
         rgba(50),
         rgba(60),
         rgba(70),
@@ -53,7 +51,6 @@ fn a_theme_reads_as_the_page_writes_it() {
             foreground: colour(10),
             background: colour(20),
             cursor: colour(30),
-            cursor_text: colour(40),
             selection: colour(50),
             found: colour(60),
             found_current: colour(70),

@@ -7,10 +7,6 @@ import type { Rgba } from "./Rgba";
  */
 export type TerminalTheme = { foreground: Rgba, background: Rgba, cursor: Rgba, 
 /**
- * The text under a block cursor (the page's `cursorAccent`).
- */
-cursorText: Rgba, 
-/**
  * The page's `selectionBackground`.
  */
 selection: Rgba, 

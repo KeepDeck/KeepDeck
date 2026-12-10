@@ -503,7 +503,6 @@ fn setup_gives_the_grid_the_history_the_palette_and_the_panes_options() {
         foreground: colour(1),
         background: colour(2),
         cursor: colour(3),
-        cursor_text: colour(4),
         selection: colour(5),
         found: colour(6),
         found_current: colour(7),

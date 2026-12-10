@@ -25,7 +25,7 @@ const ANSI = [
   "brightWhite",
 ] as const;
 
-type Named = (typeof ANSI)[number] | "foreground" | "background" | "cursor" | "cursorAccent" | "selectionBackground";
+type Named = (typeof ANSI)[number] | "foreground" | "background" | "cursor" | "selectionBackground";
 
 const at = (name: Named): string => {
   const written = TERMINAL_THEME[name];
@@ -51,7 +51,6 @@ describe("terminalTheme — the page's terminal theme as the window's terminals 
       foreground: bytes(at("foreground")),
       background: bytes(at("background")),
       cursor: bytes(at("cursor")),
-      cursorText: bytes(at("cursorAccent")),
       selection: bytes(at("selectionBackground")),
       found: { r: 255, g: 254, b: 61, a: 89 },
       foundCurrent: { r: 238, g: 146, b: 59, a: 140 },
@@ -63,10 +62,10 @@ describe("terminalTheme — the page's terminal theme as the window's terminals 
   });
 
   it("reads an rgba colour's alpha in [0, 1] as a byte", () => {
-    const theme = { ...TERMINAL_THEME, selectionBackground: "rgba(1, 2, 3, 1)", cursorAccent: "rgba(4,5,6,0)", foreground: "rgba(7, 8, 9, .5)" };
+    const theme = { ...TERMINAL_THEME, selectionBackground: "rgba(1, 2, 3, 1)", cursor: "rgba(4,5,6,0)", foreground: "rgba(7, 8, 9, .5)" };
     const sent = terminalTheme(theme);
     expect(sent.selection).toEqual({ r: 1, g: 2, b: 3, a: 255 });
-    expect(sent.cursorText).toEqual({ r: 4, g: 5, b: 6, a: 0 });
+    expect(sent.cursor).toEqual({ r: 4, g: 5, b: 6, a: 0 });
     expect(sent.foreground).toEqual({ r: 7, g: 8, b: 9, a: 128 });
   });
 

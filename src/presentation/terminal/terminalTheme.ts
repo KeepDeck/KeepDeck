@@ -45,10 +45,10 @@ function colourOf(written: string | undefined, name: string): Rgba {
 }
 
 /** `theme` — the page's terminal theme, its one source of colour — as the
- * window's terminals take it: the text under a block cursor is its
- * `cursorAccent`, the selection its `selectionBackground`, the sixteen
- * ANSI colours in xterm's order, and the colours only the native terminals
- * draw ({@link NATIVE_COLOURS}). */
+ * window's terminals take it: the selection is its `selectionBackground`,
+ * the sixteen ANSI colours in xterm's order, and the colours only the native
+ * terminals draw ({@link NATIVE_COLOURS}). Its `cursorAccent` is xterm's
+ * alone: a native block cursor draws its glyph in the glyph's own colour. */
 export function terminalTheme(theme: PageTheme): TerminalTheme {
   const c = (name: ColourName) => colourOf(theme[name], name);
   const native = (name: keyof typeof NATIVE_COLOURS) => colourOf(NATIVE_COLOURS[name], name);
@@ -56,7 +56,6 @@ export function terminalTheme(theme: PageTheme): TerminalTheme {
     foreground: c("foreground"),
     background: c("background"),
     cursor: c("cursor"),
-    cursorText: c("cursorAccent"),
     selection: c("selectionBackground"),
     found: native("found"),
     foundCurrent: native("foundCurrent"),
