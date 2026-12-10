@@ -72,6 +72,14 @@ describe("DockPanel (controlled tab)", () => {
     );
   });
 
+  it("lays its floor first in the panel, under the tabs and the bodies, hidden from assistive tech", () => {
+    render({ tabs: TABS, activeTab: "p:one", onSelectTab: () => {} });
+    const floor = host.querySelector(".dock")?.firstElementChild;
+    expect(floor?.className).toBe("dock__floor");
+    expect(floor?.getAttribute("aria-hidden")).toBe("true");
+    expect(floor?.childElementCount).toBe(0);
+  });
+
   it("carries the floating geometry as a modifier on the panel itself", () => {
     render({ tabs: TABS, activeTab: "p:one", onSelectTab: () => {} });
     expect(host.querySelector(".dock")?.className).toBe("dock");

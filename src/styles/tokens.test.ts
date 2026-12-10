@@ -180,7 +180,8 @@ describe("the design tokens", () => {
     // floating layers; the tiers split them, and this keeps them split.
     const surface = (file: string, selector: string) =>
       ruleBody(readStyles(file), selector)["background-color"];
-    expect(surface("dock.css", ".dock")).toBe("var(--kd-float)");
+    // The dock's surface is its floor's: the panel itself paints nothing.
+    expect(surface("dock.css", ".dock__floor")).toBe("var(--kd-float)");
     // The dialogs take it from the one float shell.
     // (ruleBody reads the group through its last selector.)
     expect(ruleBody(readStyles("float.css"), ".pane-drag-ghost")["background-color"]).toBe(

@@ -1,14 +1,30 @@
 /* The dock: the collapsible tool panel floating on the right. Tabs across
-   the top; each tab's body scrolls on its own. */
+   the top; each tab's body scrolls on its own.
+
+   The panel paints no surface of its own: its floor does, under the tabs and
+   the bodies, so the terminal surface can cut the floor where a terminal
+   shows in the dock (presentation/terminal/covers.ts) and nothing of the dock
+   paints over the terminal. */
 
 .dock {
+  position: relative;
   width: 340px;
   flex: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid var(--kd-seam);
+}
+
+/* Absolute, first in the dock: the tabs and the bodies, positioned, paint
+   over it by tree order, with no z-index — none of them a stacking context
+   (see `.dock--floating`). It takes no pointer: a press goes to what lies
+   over it. */
+.dock__floor {
+  position: absolute;
+  inset: 0;
   background-color: var(--kd-float);
+  pointer-events: none;
 }
 
 /* The floating mode (settings → Dock): the same panel at the same edge and the
@@ -36,6 +52,7 @@
 }
 
 .dock__tabs {
+  position: relative;
   display: flex;
   gap: 2px;
   padding: 8px 8px 0;
@@ -63,6 +80,7 @@
 }
 
 .dock__body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;

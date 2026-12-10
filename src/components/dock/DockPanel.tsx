@@ -25,6 +25,10 @@ export interface DockTabItem {
  * at. Hidden tabs stay MOUNTED, like the settings dialog's sections: the run
  * log's terminal must not re-mount (and replay) on every tab switch.
  *
+ * The panel paints its surface on a floor of its own, under the tabs and
+ * the bodies, which the terminal surface cuts where a terminal shows in the
+ * dock: the panel itself paints nothing over a terminal.
+ *
  * `floating` is the same panel over the deck instead of beside it, and it is a
  * CLASS, not a branch: both geometries render the identical element in the
  * identical place, so switching between them moves nothing in the tree. That
@@ -60,6 +64,7 @@ export function DockPanel({
       // Docked it covers nothing, and the marker would be a lie.
       {...(floating ? dropBlocker() : {})}
     >
+      <div className="dock__floor" aria-hidden />
       <div className="dock__tabs" role="tablist">
         {tabs.map((tab) => (
           <button

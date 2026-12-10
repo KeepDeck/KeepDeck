@@ -123,7 +123,7 @@ const DECK = `
               </div>
             </main>
           </div>
-          <aside class="dock"></aside>
+          <aside class="dock"><div class="dock__floor"></div><div class="dock__tabs"></div><div class="dock__body"></div></aside>
         </div>
       </div>
     </div>
@@ -188,7 +188,16 @@ describe("the page over the terminals", () => {
     expect(at(".pane__card").backgroundColor).toBe(tile);
     expect(at(".deck__bar").backgroundColor).toBe(token("--kd-canvas"));
     expect(at(".strip").backgroundColor).toBe(token("--kd-strip"));
-    expect(at(".dock").backgroundColor).toBe(token("--kd-float"));
+    // The dock paints its surface on its floor, which the surface cuts
+    // where a terminal shows in the dock: the dock itself paints nothing.
+    expect(paintsNothing(at(".dock"))).toBe(true);
+    expect(at(".dock__floor").backgroundColor).toBe(token("--kd-float"));
+    // Laid over the dock's box, under the tabs and the bodies: positioned,
+    // they paint over it by tree order.
+    expect(at(".dock").position).toBe("relative");
+    expect(at(".dock__floor").position).toBe("absolute");
+    expect(at(".dock__floor").pointerEvents).toBe("none");
+    expect([at(".dock__tabs").position, at(".dock__body").position]).toEqual(["relative", "relative"]);
   });
 });
 

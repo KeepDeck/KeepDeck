@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blurOf, holeCut, stageCut } from "./covers";
+import { blurOf, floorCut, holeCut, stageCut } from "./covers";
 
 /** A scrim shown — it has a box — that computes `filters`. */
 const shown = (...filters: string[]) => ({ boxes: 1, filters });
@@ -82,5 +82,33 @@ describe("holeCut — what a hole on the stage shows of itself", () => {
     expect(holeCut({ x: 1180, y: 44, width: 320, height: 400 }, cut)).toBe("hidden");
     // From the dock's very edge on.
     expect(holeCut({ x: 1172, y: 44, width: 320, height: 400 }, cut)).toBe("hidden");
+  });
+});
+
+describe("floorCut — what the dock's floor paints around the terminals in the dock", () => {
+  /** The floor's box: the floating dock's, inside its left border. */
+  const FLOOR = { x: 1173, y: 44, width: 339, height: 856 };
+  const BOX = "0px 0px, 339px 0px, 339px 856px, 0px 856px, 0px 0px";
+
+  it("cuts nothing while no terminal shows in the dock", () => {
+    expect(floorCut(FLOOR, [])).toBe("");
+    // Nor for one that lies over none of the floor.
+    expect(floorCut(FLOOR, [{ x: 220, y: 44, width: 640, height: 400 }])).toBe("");
+  });
+
+  it("cuts a terminal's box out of the floor, in the floor's coordinates, back at its corner", () => {
+    expect(floorCut(FLOOR, [{ x: 1185, y: 300, width: 315, height: 588 }])).toBe(`polygon(evenodd, ${BOX}, 12px 256px, 327px 256px, 327px 844px, 12px 844px, 12px 256px, 0px 0px)`);
+  });
+
+  it("cuts only the part of a terminal that lies over the floor", () => {
+    expect(floorCut(FLOOR, [{ x: 1100, y: 800, width: 200, height: 300 }])).toBe(`polygon(evenodd, ${BOX}, 0px 756px, 127px 756px, 127px 856px, 0px 856px, 0px 756px, 0px 0px)`);
+  });
+
+  it("cuts each terminal in the dock out of the floor, in their order", () => {
+    const top = { x: 1185, y: 100, width: 315, height: 200 };
+    const bottom = { x: 1185, y: 400, width: 315, height: 200 };
+    expect(floorCut(FLOOR, [top, bottom])).toBe(
+      `polygon(evenodd, ${BOX}, 12px 56px, 327px 56px, 327px 256px, 12px 256px, 12px 56px, 0px 0px, 12px 356px, 327px 356px, 327px 556px, 12px 556px, 12px 356px, 0px 0px)`,
+    );
   });
 });

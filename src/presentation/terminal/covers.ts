@@ -14,6 +14,10 @@ export const STAGE = ".deck__stage";
 /** The dock while it floats over the stage. */
 export const FLOATING = ".dock--floating";
 
+/** The dock's floor: the layer that paints the dock's surface under what
+ * the dock holds. */
+export const FLOOR = ".dock__floor";
+
 /** A blur in a computed filter list, its radius a length in px. */
 const BLUR = /\bblur\(\s*(\d+(?:\.\d+)?|\.\d+)px\s*\)/g;
 
@@ -81,4 +85,30 @@ export function holeCut(hole: CssRect, cut: StageCut): HoleCut {
   const inside = hole.x >= shows.x && hole.y >= shows.y && hole.x + hole.width <= shows.x + shows.width && hole.y + hole.height <= shows.y + shows.height;
   if (inside) return null;
   return overlap(hole, shows) ?? "hidden";
+}
+
+/** `x y` of a polygon's vertex, in px. */
+const vertex = (x: number, y: number): string => `${x}px ${y}px`;
+
+/**
+ * The dock's floor's `clip-path` that cuts it where `holes` — the boxes of
+ * the terminals shown in the dock — lie over `floor`, its box, each from the
+ * viewport's top-left: none, "", while no hole lies over it. Else one
+ * even-odd polygon in the floor's own coordinates: the floor's box, then
+ * each hole's box clamped to the floor, each contour going out from the
+ * floor's corner and back to it, so the floor paints all of itself but
+ * where a terminal shows.
+ */
+export function floorCut(floor: CssRect, holes: readonly CssRect[]): string {
+  const contours: string[] = [];
+  for (const hole of holes) {
+    const part = overlap(hole, floor);
+    if (part === null) continue;
+    const [left, top] = [part.x - floor.x, part.y - floor.y];
+    const [right, bottom] = [left + part.width, top + part.height];
+    contours.push([vertex(left, top), vertex(right, top), vertex(right, bottom), vertex(left, bottom), vertex(left, top), vertex(0, 0)].join(", "));
+  }
+  if (contours.length === 0) return "";
+  const box = [vertex(0, 0), vertex(floor.width, 0), vertex(floor.width, floor.height), vertex(0, floor.height), vertex(0, 0)].join(", ");
+  return `polygon(evenodd, ${[box, ...contours].join(", ")})`;
 }

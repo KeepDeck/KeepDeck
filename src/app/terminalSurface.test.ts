@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { Findings } from "../ipc/generated/terminal/Findings";
@@ -44,7 +45,7 @@ vi.mock("../ipc/terminal", () => ({
   },
 }));
 
-import { startTerminalSurface, type Hole, type HoleCalls } from "./terminalSurface";
+import { startTerminalSurface, type Hole, type HoleCalls, type TerminalSurface } from "./terminalSurface";
 import type { TerminalWindow } from "./terminalWindow";
 
 /** A page life's terminals as the surface reads them, their facts told by
@@ -467,6 +468,7 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
 describe("the terminal surface's frame", () => {
   let told: ReturnType<typeof windowTold>;
   let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let surface: TerminalSurface;
   let held: Hole;
   let frames: FrameRequestCallback[];
 
@@ -489,7 +491,8 @@ describe("the terminal surface's frame", () => {
     // Shown, as WebKit computes it: happy-dom computes no visibility.
     hole.element.style.visibility = "visible";
     hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
-    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, NO_CALLS);
+    surface = startTerminalSurface(told.terminals);
+    held = surface.hole(hole.element, SESSION, NO_CALLS);
     // The claim's answer is in: the first frame lays the hole out.
     await Promise.resolve();
     frame();
@@ -508,5 +511,37 @@ describe("the terminal surface's frame", () => {
     held.input(true);
     frame();
     expect(laid()).toEqual([[[1, true]], [[1, false]], [[1, true]]]);
+  });
+
+  it("cuts the dock's floor where a terminal shows in the dock, in the frame that cuts the stage and lays them out", () => {
+    /** `element` measured at `box`. */
+    const at = (element: Element, box: { x: number; y: number; width: number; height: number }) => {
+      element.getBoundingClientRect = () => DOMRect.fromRect(box);
+    };
+    document.body.insertAdjacentHTML("beforeend", `<div class="deck__stage"></div><aside class="dock dock--floating"><div class="dock__floor"></div><div class="dock__body"></div></aside>`);
+    const [stage, dock, floor, body] = [".deck__stage", ".dock", ".dock__floor", ".dock__body"].map((selector) => present(document.querySelector<HTMLElement>(selector), selector));
+    at(stage, { x: 0, y: 0, width: 1000, height: 800 });
+    at(dock, { x: 660, y: 0, width: 340, height: 800 });
+    at(floor, { x: 661, y: 0, width: 339, height: 800 });
+    // A pane's hole on the stage, partly under the dock: the dock cuts it,
+    // and it cuts nothing of the floor.
+    stage.append(hole.element);
+    at(hole.element, { x: 560, y: 600, width: 200, height: 150 });
+    const docked = holeElement();
+    body.append(docked.element);
+    docked.element.style.visibility = "visible";
+    at(docked.element, { x: 673, y: 100, width: 315, height: 400 });
+    const second = surface.hole(docked.element, 8, NO_CALLS);
+    frame();
+    expect(stage.style.clipPath).toBe("inset(0px 340px 0px 0px)");
+    expect(floor.style.clipPath).toBe("polygon(evenodd, 0px 0px, 339px 0px, 339px 800px, 0px 800px, 0px 0px, 12px 100px, 327px 100px, 327px 500px, 12px 500px, 12px 100px, 0px 0px)");
+    expect(laid().slice(-1)[0]).toEqual([
+      [1, true],
+      [2, true],
+    ]);
+    // Its terminal gone, the floor is whole again.
+    second.release();
+    frame();
+    expect(floor.style.clipPath).toBe("");
   });
 });

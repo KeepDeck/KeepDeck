@@ -13,7 +13,7 @@ import type { ViewId } from "../ipc/generated/terminal/ViewId";
 import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
-import { blurOf, FLOATING, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
+import { blurOf, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
@@ -61,12 +61,6 @@ interface Claimed {
   marker: HTMLElement;
 }
 
-/** The stage as the surface last cut it: the element, and its clip-path. */
-interface Cut {
-  stage: HTMLElement;
-  clipPath: string;
-}
-
 /** A box as the page measured it, from the viewport's top-left. */
 function rectOf(element: Element): CssRect {
   const box = element.getBoundingClientRect();
@@ -103,14 +97,15 @@ interface HeldHole {
  * hole (a hole registered or let go, a hole resized, the window resized,
  * the screen's resolution, anything on the page that changed, a fact that
  * resizes holes) asks for one frame. That frame measures every hole, the
- * scrims shown — a dialog's backdrop, a peek — and the stage and the dock
- * floating over it, and cuts the stage where the dock covers it; when the
+ * scrims shown — a dialog's backdrop, a peek — the stage and the dock
+ * floating over it, and the dock's floor, and cuts the stage where the dock
+ * covers it and the floor where a terminal shows in the dock; when the
  * layout — the holes, each as the dock cuts it and taking input as it says,
- * and the blur the scrims put over them — differs from the last one sent — the first always does, so
- * the display's start check has a layout to wait on — it is a new epoch:
- * the marker moved to it, and the layout sent unawaited, in the same frame,
- * so the display places it, blurred and cut as the page is, in the commit
- * that shows the marker there.
+ * and the blur the scrims put over them — differs from the last one sent —
+ * the first always does, so the display's start check has a layout to wait
+ * on — it is a new epoch: the marker moved to it, and the layout sent
+ * unawaited, in the same frame, so the display places it, blurred and cut
+ * as the page is, in the commit that shows the marker there.
  *
  * Each hole's text input is the terminal's: its keys as the classifier
  * sorts them, a composition while it lasts and the text it ends in, text an
@@ -139,9 +134,9 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   let epoch = 0;
   let sent: string | null = null;
   let requested = false;
-  // The stage as the surface last cut it. Only the surface cuts the
-  // stage: one it has not cut is whole.
-  let lastCut: Cut | null = null;
+  // The clip-path the surface last cut each of the stage and the dock's
+  // floor by. Only the surface cuts them: one it has not cut is whole.
+  const cuts = new WeakMap<HTMLElement, string>();
 
   function request(): void {
     if (claimed === null || requested) return;
@@ -149,13 +144,12 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     requestAnimationFrame(frame);
   }
 
-  /** `stage` cut by `clipPath`, written only when it changes: the write is
-   * a change on the page, and asks for a frame of its own. */
-  function cutStage(stage: HTMLElement, clipPath: string): void {
-    const there = lastCut?.stage === stage ? lastCut.clipPath : "";
-    if (clipPath === there) return;
-    stage.style.clipPath = clipPath;
-    lastCut = { stage, clipPath };
+  /** `element` cut by `clipPath`, written only when it changes: the write
+   * is a change on the page, and asks for a frame of its own. */
+  function cut(element: HTMLElement, clipPath: string): void {
+    if ((cuts.get(element) ?? "") === clipPath) return;
+    element.style.clipPath = clipPath;
+    cuts.set(element, clipPath);
   }
 
   function frame(): void {
@@ -171,13 +165,22 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       staged: stage?.contains(element) ?? false,
     }));
     const blur = blurOf(measureScrims());
-    let cut: StageCut | null = null;
+    let staged: StageCut | null = null;
     if (stage !== null) {
       const dock = document.querySelector(FLOATING);
-      cut = stageCut(rectOf(stage), dock === null ? null : rectOf(dock));
-      cutStage(stage, cut.clipPath);
+      staged = stageCut(rectOf(stage), dock === null ? null : rectOf(dock));
+      cut(stage, staged.clipPath);
     }
-    const layout = layoutOf(measured, terminals.facts(), { blur, cut });
+    const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged });
+    const floor = document.querySelector<HTMLElement>(FLOOR);
+    if (floor !== null) {
+      // The terminals shown in the floor's dock.
+      const docked = layout.shown.filter(({ view }) => {
+        const element = holes.get(view)?.element;
+        return element !== undefined && floor.parentElement?.contains(element) === true;
+      });
+      cut(floor, floorCut(rectOf(floor), docked.map(({ rect }) => rect)));
+    }
     if (layout.key === sent) return;
     sent = layout.key;
     epoch += 1;
