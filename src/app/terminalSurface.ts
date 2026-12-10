@@ -115,7 +115,8 @@ interface HeldHole {
  * terminal says its caret stands, the input stands too, so an input
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
- * its searches go to its view in the order of its input.
+ * its searches go to its view in the order of its input, and what its view
+ * says its search finds goes to its `found`.
  *
  * The pointer over each hole is its view's too: a press, the moves of a
  * drag — inside the hole or out of it — and of a hover, at most one a
@@ -203,6 +204,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       const hole = holes.get(fact.view);
       if (hole) hole.selects = fact.has;
     }
+    if (fact.kind === "found") holes.get(fact.view)?.calls.found(fact.findings);
     if (fact.kind === "hover") {
       const hole = holes.get(fact.view);
       if (!hole) return;

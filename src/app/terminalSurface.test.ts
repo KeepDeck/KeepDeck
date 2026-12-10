@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
+import type { Findings } from "../ipc/generated/terminal/Findings";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
@@ -95,6 +96,7 @@ describe("the terminal surface's holes, their text input", () => {
   let told: ReturnType<typeof windowTold>;
   let hole: { element: HTMLElement; input: HTMLTextAreaElement };
   let found: number;
+  let findings: Findings[];
   let held: Hole;
   let letGo: () => void;
 
@@ -106,7 +108,8 @@ describe("the terminal surface's holes, their text input", () => {
     told = windowTold();
     hole = holeElement();
     found = 0;
-    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1) });
+    findings = [];
+    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
     letGo = held.release;
   });
 
@@ -220,6 +223,15 @@ describe("the terminal surface's holes, their text input", () => {
       ["search", SESSION, 1, { kind: "find", query: "файл", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 }],
       ["search", SESSION, 1, { kind: "older" }],
     ]);
+  });
+
+  it("hands what its view says its search finds to the hole, nothing of another view's, and nothing once let go", () => {
+    const counted: Findings = { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, capped: false };
+    told.tell({ kind: "found", view: 1, findings: counted });
+    told.tell({ kind: "found", view: 2, findings: { kind: "ended" } });
+    letGo();
+    told.tell({ kind: "found", view: 1, findings: { kind: "ended" } });
+    expect(findings).toEqual([counted]);
   });
 
   it("reads a paste in the terminal, from the pasteboard, and not in the input", () => {
