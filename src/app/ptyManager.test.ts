@@ -60,6 +60,24 @@ describe("the session registry, told by the terminals", () => {
     expect(view.heard).toEqual(["ready", "launched"]);
   });
 
+  it("forgets the word of a session no pane's spawn named once none is out: it was no pane's", async () => {
+    const door = createSessionDoor();
+    const registry = createPtyManager(door.open);
+    registry.acquire("pane-1", PANE, LAUNCH);
+    const paneSession = door.makeSession();
+    // A plugin's terminal speaks while the pane's spawn is out.
+    const pluginSession = door.makeSession();
+    registry.launched(pluginSession.id);
+    door.spawns[0].resolve(paneSession);
+    await settle();
+    // A later spawn answering with that id (none ever does, ids are never
+    // reused) finds nothing kept of it.
+    registry.acquire("pane-2", PANE, LAUNCH);
+    door.spawns[1].resolve(pluginSession);
+    await settle();
+    expect(registry.isLaunched("pane-2")).toBe(false);
+  });
+
   it("says whose pane a session is, and keeps the session of an exited program with its terminal", async () => {
     const door = createSessionDoor();
     const registry = createPtyManager(door.open);

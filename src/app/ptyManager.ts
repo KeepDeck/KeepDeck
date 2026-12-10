@@ -306,8 +306,20 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const states = new Map<string, PaneSessionState>();
   const stateListeners = new Set<() => void>();
   /** Sessions whose terminal said they spoke before their spawn answered:
-   * the spawn that names one marks its pane then. */
+   * the spawn that names one marks its pane then. Kept only while a pane's
+   * spawn is out: once none is, whatever spoke is no pane's — a plugin's
+   * terminal — and is forgotten. */
   const spokeEarly = new Set<SessionId>();
+
+  /** A pane's spawn still out: its session may yet name one that spoke. */
+  function awaiting(entry: Entry): boolean {
+    return entry.session === null && entry.failed === null;
+  }
+
+  /** Forget what spoke early once no pane's spawn is out. */
+  function forgetEarly(): void {
+    if (![...entries.values()].some(awaiting)) spokeEarly.clear();
+  }
 
   function setSessionState(paneId: string, next: PaneSessionState): void {
     states.set(paneId, next);
@@ -417,6 +429,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
             .stop()
             .catch(() => {})
             .then(() => release(paneId, session));
+          forgetEarly();
           return;
         }
         entry.session = session;
@@ -428,12 +441,17 @@ export function createPtyManager(open: OpenSession): PtyManager {
         sinks.get(paneId)?.onReady();
         // Its terminal may have said it spoke before the spawn answered.
         if (spokeEarly.delete(session.id)) launched(session.id);
+        forgetEarly();
       })
       .catch((err: unknown) => {
-        if (entry.closed) return;
+        if (entry.closed) {
+          forgetEarly();
+          return;
+        }
         entry.failed = errorMessage(err);
         setSessionState(paneId, { kind: "failed", message: entry.failed });
         log.error("web:pty", `${paneId}: spawn failed: ${entry.failed}`);
+        forgetEarly();
         const sink = sinks.get(paneId);
         if (sink) {
           entry.failedAnnounced = true;
@@ -498,7 +516,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
     if (!entry) {
       // A spawn still out may be this session's: its program can speak
       // before the spawn's answer is in. With none out, it is no pane's.
-      if ([...entries.values()].some((waiting) => waiting.session === null && waiting.failed === null)) spokeEarly.add(session);
+      if ([...entries.values()].some(awaiting)) spokeEarly.add(session);
       return;
     }
     if (entry.launched) return;
