@@ -35,8 +35,8 @@ pub struct Frame {
     /// face and a colour that reads on it.
     pub cursor: Option<FrameCursor>,
     /// Highlighted runs, one per frame row they cover, drawn in this order,
-    /// over the text or under its glyphs as their look says — none over a
-    /// Block cursor's cells.
+    /// over the text or under its glyphs as their look says. Of them, a
+    /// Block cursor's cells keep only the selection, under their glyphs.
     pub highlights: Vec<FrameSpan>,
     /// What no cell paints: the pane's clear colour (the theme's background).
     pub background: Rgba,

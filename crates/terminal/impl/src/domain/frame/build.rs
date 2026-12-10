@@ -444,8 +444,8 @@ fn shape(shape: VtCursorShape) -> CursorShape {
 
 /// The columns of frame row `row` that `cursor` stands on: its own and, on
 /// a wide character, the next one; none on another row or with no cursor.
-/// The cells a focused block leaves bare ([`frame_cell`]) and the ones it
-/// cuts out of each span ([`beside`]) are these, so the two always agree.
+/// The cells a focused block draws on ([`frame_cell`]) and the ones it
+/// splits each span at ([`around`]) are these, so the two always agree.
 fn covered(cursor: Option<FrameCursor>, row: u16) -> Range<u16> {
     cursor
         .filter(|cursor| cursor.row == row)
@@ -632,8 +632,8 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
 }
 
 /// Each highlight as one span per frame row it covers, in its kind's colour
-/// and look, in the order given, beside a focused `block` cursor's cells
-/// ([`beside`]); an empty one draws nothing.
+/// and look, in the order given, split at a focused `block` cursor's cells
+/// ([`around`]); an empty one draws nothing.
 ///
 /// - **Linear:** start and end put in reading order, each row clipped to its
 ///   columns. A point's column counts along its whole line: a row of the
@@ -653,20 +653,27 @@ fn spans(
 ) -> Vec<FrameSpan> {
     let mut spans = Vec::new();
     for highlight in highlights {
-        let (color, look) = match highlight.kind {
-            HighlightKind::Found => (theme.found, SpanLook::Tint),
-            HighlightKind::FoundCurrent => (theme.found_current, SpanLook::Tint),
-            HighlightKind::Selection => (theme.selection, SpanLook::Tint),
-            HighlightKind::Link => (theme.foreground, SpanLook::Underline),
+        // On a block cursor's cells, the selection lies under the glyph; the
+        // block hides the others.
+        let (color, look, on_block) = match highlight.kind {
+            HighlightKind::Found => (theme.found, SpanLook::Tint, None),
+            HighlightKind::FoundCurrent => (theme.found_current, SpanLook::Tint, None),
+            HighlightKind::Selection => (
+                theme.selection,
+                SpanLook::Tint,
+                Some(SpanLook::TintUnderGlyph),
+            ),
+            HighlightKind::Link => (theme.foreground, SpanLook::Underline, None),
         };
         let span = |index: usize, start_col: u32, end_col: u32| {
-            (start_col < end_col).then(|| FrameSpan {
+            let span = FrameSpan {
                 row: to_u16(index),
                 start_col: to_u16(start_col as usize),
                 end_col: to_u16(end_col as usize),
                 color,
                 look,
-            })
+            };
+            (start_col < end_col).then_some((span, on_block))
         };
         match highlight.shape {
             Shape::Linear => {
@@ -706,29 +713,46 @@ fn spans(
     }
     spans
         .into_iter()
-        .flat_map(|span| beside(span, block))
+        .flat_map(|(span, on_block)| around(span, block, on_block))
         .collect()
 }
 
-/// `span` without the cells a focused `block` cursor covers on its row: the
-/// part before them and the part after, each when it is not empty. Today's
-/// canvas xterm draws its cursor layer over its selection and link layers
-/// (`CanvasRenderer.ts`: text 0, selection 1, link 2, cursor 3), and its
-/// block fills the cell whole — so no selection's tint and no line under a
-/// link is drawn on a block cursor's cell, nor the found text's tint, which
-/// goes with the selection's.
-fn beside(span: FrameSpan, block: Option<FrameCursor>) -> impl Iterator<Item = FrameSpan> {
+/// `span` split at the cells a focused `block` cursor covers on its row:
+/// the parts beside them as they are, and the part on them in `on_block`'s
+/// look — none when the block hides it — each when it is not empty, in
+/// column order. The block is a rectangle on its cells under their glyphs:
+/// it hides the line under a link and the found text's tints, and the
+/// selection lies over it, under the glyph.
+fn around(
+    span: FrameSpan,
+    block: Option<FrameCursor>,
+    on_block: Option<SpanLook>,
+) -> impl Iterator<Item = FrameSpan> {
     let under_block = covered(block, span.row);
-    let part = |start_col: u16, end_col: u16| {
-        (start_col < end_col).then_some(FrameSpan {
+    let part = |start_col: u16, end_col: u16, look: Option<SpanLook>| {
+        look.filter(|_| start_col < end_col).map(|look| FrameSpan {
             start_col,
             end_col,
+            look,
             ..span
         })
     };
     [
-        part(span.start_col, span.end_col.min(under_block.start)),
-        part(span.start_col.max(under_block.end), span.end_col),
+        part(
+            span.start_col,
+            span.end_col.min(under_block.start),
+            Some(span.look),
+        ),
+        part(
+            span.start_col.max(under_block.start),
+            span.end_col.min(under_block.end),
+            on_block,
+        ),
+        part(
+            span.start_col.max(under_block.end),
+            span.end_col,
+            Some(span.look),
+        ),
     ]
     .into_iter()
     .flatten()

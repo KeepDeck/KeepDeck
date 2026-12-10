@@ -430,20 +430,37 @@ fn a_block_cursor_s_cell_shows_no_link_line() {
 }
 
 #[test]
-fn a_block_cursor_s_cells_show_no_selection_tint() {
-    let (block, others) = spans_around_the_cursor("abcd", HighlightKind::Selection);
-    assert_eq!(block, [(0, 0, 1), (0, 2, 4)]);
+fn a_block_cursor_s_cells_keep_the_selection_under_their_glyph() {
+    use SpanLook::{Tint, TintUnderGlyph as Under};
+    let laid = [highlight(
+        HighlightKind::Selection,
+        Shape::Linear,
+        (0, 0),
+        (0, 4),
+    )];
+    let looks = |f: &Frame| {
+        f.highlights
+            .iter()
+            .map(|span| (span.start_col, span.end_col, span.look))
+            .collect::<Vec<_>>()
+    };
+    let (block, others) = under_each_cursor("abcd", &laid, looks);
+    assert_eq!(block, [(0, 1, Tint), (1, 2, Under), (2, 4, Tint)]);
     for spans in others {
-        assert_eq!(spans, [(0, 0, 4)]);
+        assert_eq!(spans, [(0, 4, Tint)]);
     }
-    let (block, _) = spans_around_the_cursor("a日d", HighlightKind::Selection);
-    assert_eq!(block, [(0, 0, 1), (0, 3, 4)], "both columns of a wide one");
+    let (block, _) = under_each_cursor("a日d", &laid, looks);
+    assert_eq!(
+        block,
+        [(0, 1, Tint), (1, 3, Under), (3, 4, Tint)],
+        "both columns of a wide one"
+    );
 }
 
 #[test]
 fn a_block_cursor_cuts_only_its_own_row_s_spans() {
     let laid = [highlight(
-        HighlightKind::Selection,
+        HighlightKind::Found,
         Shape::Linear,
         (0, 0),
         (1, 4),
