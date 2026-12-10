@@ -12,7 +12,8 @@ import type { SurfaceFacts } from "./surfaceFacts";
 /** A terminal's hole as the page measured it in one frame: its view, the
  * terminal it shows, whether the person's input through it reaches the
  * program, its box from the viewport's top-left, its computed
- * `visibility`, and whether it lies on the stage. */
+ * `visibility`, whether it lies on the stage, and whether in the dock
+ * whose floor paints under it. */
 export interface MeasuredHole {
   view: ViewId;
   session: SessionId;
@@ -20,6 +21,7 @@ export interface MeasuredHole {
   rect: CssRect;
   visibility: string;
   staged: boolean;
+  docked: boolean;
 }
 
 /** What covers the page's holes in the same frame: the blur, in CSS px,
@@ -33,12 +35,14 @@ export interface Covers {
 /** One frame's layout of the page's terminal views: each view shown at its
  * hole, the terminal each shows, its size in cells and whether it takes
  * input, the blur over them all — and `key`, the three as one value, the
- * same for the same layout. */
+ * same for the same layout — and the boxes of the holes shown in the dock,
+ * where its floor is cut (`floorCut`). */
 export interface SurfaceLayout {
   shown: Placed[];
   terminals: ViewTerminal[];
   blur: number;
   key: string;
+  docked: CssRect[];
 }
 
 /**
@@ -53,11 +57,14 @@ export interface SurfaceLayout {
  * leaves, and none of it — not shown — under the dock; its terminal keeps
  * the hole's size. A hole off the stage is never cut. A view not shown is
  * hidden, so its layer and drawables go; listed again, it is drawn anew.
- * A change of blur alone is a new layout too.
+ * A change of blur alone is a new layout too. A hole shown in the dock
+ * cuts the dock's floor at its box; one not shown cuts nothing, as its
+ * terminal does not show there.
  */
 export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, covers: Covers): SurfaceLayout {
   const shown: Placed[] = [];
   const terminals: ViewTerminal[] = [];
+  const docked: CssRect[] = [];
   const { cell } = facts;
   const { blur, cut } = covers;
   for (const hole of holes) {
@@ -68,8 +75,9 @@ export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, co
     if (clip === "hidden") continue;
     shown.push({ view: hole.view, rect: hole.rect, clip });
     terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows, input: hole.input });
+    if (hole.docked) docked.push(hole.rect);
   }
-  return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]) };
+  return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]), docked };
 }
 
 /** Where the epoch marker stands for `epoch`: moved right one marker width

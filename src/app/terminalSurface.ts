@@ -156,6 +156,8 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     requested = false;
     if (claimed === null) return;
     const stage = document.querySelector<HTMLElement>(STAGE);
+    const floor = document.querySelector<HTMLElement>(FLOOR);
+    const dock = floor?.parentElement ?? null;
     const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input }]) => ({
       view,
       session,
@@ -163,24 +165,17 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       rect: rectOf(element),
       visibility: getComputedStyle(element).visibility,
       staged: stage?.contains(element) ?? false,
+      docked: dock?.contains(element) ?? false,
     }));
     const blur = blurOf(measureScrims());
     let staged: StageCut | null = null;
     if (stage !== null) {
-      const dock = document.querySelector(FLOATING);
-      staged = stageCut(rectOf(stage), dock === null ? null : rectOf(dock));
+      const floating = document.querySelector(FLOATING);
+      staged = stageCut(rectOf(stage), floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
     const layout = layoutOf(measured, terminals.facts(), { blur, cut: staged });
-    const floor = document.querySelector<HTMLElement>(FLOOR);
-    if (floor !== null) {
-      // The terminals shown in the floor's dock.
-      const docked = layout.shown.filter(({ view }) => {
-        const element = holes.get(view)?.element;
-        return element !== undefined && floor.parentElement?.contains(element) === true;
-      });
-      cut(floor, floorCut(rectOf(floor), docked.map(({ rect }) => rect)));
-    }
+    if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (layout.key === sent) return;
     sent = layout.key;
     epoch += 1;

@@ -14,6 +14,7 @@ const hole = (view: number, over: Partial<MeasuredHole> = {}): MeasuredHole => (
   rect: { x: 12, y: 40, width: 800, height: 480 },
   visibility: "visible",
   staged: false,
+  docked: false,
   ...over,
 });
 
@@ -99,6 +100,16 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(blurred.shown).toEqual(sharp.shown);
     expect(blurred.key).not.toBe(sharp.key);
     expect(layoutOf([hole(1)], SIZED, { ...BARE, blur: 2 }).key).toBe(blurred.key);
+  });
+
+  it("cuts the dock's floor under each hole shown in the dock, and under no other", () => {
+    const docked = hole(1, { rect: { x: 1185, y: 300, width: 315, height: 588 }, docked: true });
+    const hidden = hole(2, { docked: true, visibility: "hidden" });
+    const sliver = hole(3, { rect: { x: 1185, y: 40, width: 315, height: 15 }, docked: true });
+    const layout = bare([docked, hidden, sliver, hole(4)], SIZED);
+    expect(layout.docked).toEqual([docked.rect]);
+    // Nothing shown in the dock, the floor is whole.
+    expect(bare([hidden, hole(4)], SIZED).docked).toEqual([]);
   });
 
   describe("under the floating dock", () => {
