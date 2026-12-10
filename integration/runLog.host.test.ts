@@ -12,7 +12,7 @@ import { answersTo, callsOf, useHost, type Host } from "../src/testing/host/host
  * same gate), each run's program in a terminal the window's core keeps. A
  * restart releases the last run's terminal before it opens the next, so
  * however often a run is restarted it holds one terminal; removing it
- * holds none.
+ * stops its program if it still runs, and holds none.
  */
 describe("the Run log's terminals, on the host", () => {
   const host = useHost();
@@ -71,5 +71,20 @@ describe("the Run log's terminals, on the host", () => {
     await host().until("the removed run's terminal is freed", () => r.freed.length === 4, 15_000);
     expect(r.opened() - r.freed.length).toBe(0);
     expect(answersTo(host(), "pty_release")).toEqual(["freed", "freed", "freed", "freed"]);
+  });
+
+  it("stops a run's program that still runs when the run is removed, then frees its terminal", async () => {
+    const r = await running();
+    const id = await r.manager.launchRun(r.ws, { worktree: host().work }, { command: "sleep 30", name: "Wait" });
+    const run = () => r.manager.getSessions().find((session) => session.id === id);
+    await host().until("the run's terminal is open", () => (run()?.terminal ?? null) !== null, 15_000);
+    expect(run()?.status.kind).toBe("running");
+    r.manager.removeRun(id);
+    // The app's own word that the program ended under the stop.
+    await host().until("its program is stopped", () => answersTo(host(), "pty_stop").length === 1, 15_000);
+    expect(answersTo(host(), "pty_stop")).toEqual(["exited"]);
+    await host().until("its terminal is freed", () => r.freed.length === 1, 15_000);
+    expect(doors(host())).toEqual(["open", "release"]);
+    expect(answersTo(host(), "pty_release")).toEqual(["freed"]);
   });
 });
