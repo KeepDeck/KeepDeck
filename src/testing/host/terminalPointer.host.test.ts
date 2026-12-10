@@ -53,14 +53,17 @@ describe("the pointer over a terminal's view, through the core's doors", () => {
     pointer: { at: { x, y }, button, action, clicks: 1, mods: { shift: false, alt: false, ctrl: false, meta: false } },
   });
 
-  it("writes a click's DEFAULT report to a program that asked for the mouse", async () => {
-    const p = await shown(String.raw`printf '\033[?1000h'; title ready; title "click $(bytes 12)"`);
+  it("writes a click's SGR report to a program that asked for the mouse in SGR", async () => {
+    // A program hears the mouse only in SGR (`?1006`): one that asks for
+    // `?1000` alone hears nothing, and its clicks stay the terminal's.
+    const p = await shown(String.raw`printf '\033[?1000h\033[?1006h'; title ready; title "click $(bytes 18)"`);
     // On the third cell of the first row, pressed and let go.
     expect(await inputTerminal(p.session, pointer("down", "left", 20, 8))).toBe("taken");
     await inputTerminal(p.session, pointer("up", "left", 20, 8));
     await until("it read the click", () => p.facts.titles(p.session).some((title) => title.startsWith("click ")));
-    // ESC [ M, then 32 + the button (0 pressed, 3 let go), 32 + its column, 32 + its row.
-    expect(p.facts.titles(p.session)).toEqual(["ready", `click ${hex("\x1b[M #!\x1b[M##!")}`]);
+    // CSI <, the button (0, the left), its column and row from 1, then M
+    // pressed and m let go.
+    expect(p.facts.titles(p.session)).toEqual(["ready", `click ${hex("\x1b[<0;3;1M\x1b[<0;3;1m")}`]);
   });
 
   it("selects by a drag and copies the view's selection, selects all, finds a link and says what the pointer shows", async () => {
