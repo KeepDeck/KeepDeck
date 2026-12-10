@@ -71,7 +71,7 @@ export function AgentTerminal({
 
   return (
     <>
-      {session !== null && <TerminalHole key={session} session={session} keyboard={keyboard} cwd={cwd} />}
+      {session !== null && <TerminalHole key={session} session={session} input keyboard={keyboard} cwd={cwd} />}
       {launching && <TerminalLaunching startupSince={startupSince} startupSlow={startupSlow} onForkStalled={onForkStalled} />}
     </>
   );

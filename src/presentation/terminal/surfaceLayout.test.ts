@@ -10,6 +10,7 @@ const SIZED: SurfaceFacts = heard(heard(NO_FACTS, { kind: "scale", scale: 2 }), 
 const hole = (view: number, over: Partial<MeasuredHole> = {}): MeasuredHole => ({
   view,
   session: view * 10,
+  input: true,
   rect: { x: 12, y: 40, width: 800, height: 480 },
   visibility: "visible",
   staged: false,
@@ -32,6 +33,14 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(layout.terminals).toEqual([
       { view: 1, session: 10, cols: 100, rows: 30, input: true },
       { view: 2, session: 20, cols: 50, rows: 15, input: true },
+    ]);
+  });
+
+  it("lists each terminal taking input as its hole does", () => {
+    const layout = bare([hole(1, { input: false }), hole(2)], SIZED);
+    expect(layout.terminals.map(({ view, input }) => [view, input])).toEqual([
+      [1, false],
+      [2, true],
     ]);
   });
 
@@ -78,6 +87,7 @@ describe("layoutOf — the layout the page's holes make", () => {
     expect(bare([hole(1), hole(2, { visibility: "hidden" })], SIZED).key).toBe(key);
     expect(bare([hole(1, { rect: { x: 13, y: 40, width: 800, height: 480 } })], SIZED).key).not.toBe(key);
     expect(bare([hole(1, { session: 11 })], SIZED).key).not.toBe(key);
+    expect(bare([hole(1, { input: false })], SIZED).key).not.toBe(key);
     expect(bare([hole(1)], heard(heard(SIZED, { kind: "scale", scale: 1 }), { kind: "cellMetrics", cell: { width: 16, height: 32 } })).key).not.toBe(key);
     expect(bare([], SIZED).key).not.toBe(key);
   });

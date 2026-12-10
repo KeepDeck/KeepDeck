@@ -69,7 +69,7 @@ describe("an agent's terminal, on the app itself", () => {
       onSpawnError: () => {},
       onTitle: (title: string) => setPaneAutoTitle(ws.id, paneId, title),
     });
-    const surface = { hole: () => ({ search() {}, release() {} }) };
+    const surface = { hole: () => ({ search() {}, input() {}, release() {} }) };
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() => root?.render(createElement(AppRuntimeProvider, { runtime: d.runtime }, createElement(TerminalSurfaceProvider, { surface }, pane))));
     const overlay = () => document.querySelector(".terminal-pane__launching");

@@ -10,11 +10,13 @@ import { holeCut, type StageCut } from "./covers";
 import type { SurfaceFacts } from "./surfaceFacts";
 
 /** A terminal's hole as the page measured it in one frame: its view, the
- * terminal it shows, its box from the viewport's top-left, its computed
+ * terminal it shows, whether the person's input through it reaches the
+ * program, its box from the viewport's top-left, its computed
  * `visibility`, and whether it lies on the stage. */
 export interface MeasuredHole {
   view: ViewId;
   session: SessionId;
+  input: boolean;
   rect: CssRect;
   visibility: string;
   staged: boolean;
@@ -29,8 +31,9 @@ export interface Covers {
 }
 
 /** One frame's layout of the page's terminal views: each view shown at its
- * hole, the terminal each shows and its size in cells, the blur over them
- * all — and `key`, the three as one value, the same for the same layout. */
+ * hole, the terminal each shows, its size in cells and whether it takes
+ * input, the blur over them all — and `key`, the three as one value, the
+ * same for the same layout. */
 export interface SurfaceLayout {
   shown: Placed[];
   terminals: ViewTerminal[];
@@ -64,7 +67,7 @@ export function layoutOf(holes: readonly MeasuredHole[], facts: SurfaceFacts, co
     const clip = hole.staged && cut !== null ? holeCut(hole.rect, cut) : null;
     if (clip === "hidden") continue;
     shown.push({ view: hole.view, rect: hole.rect, clip });
-    terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows, input: true });
+    terminals.push({ view: hole.view, session: hole.session, cols: size.cols, rows: size.rows, input: hole.input });
   }
   return { shown, terminals, blur, key: JSON.stringify([shown, terminals, blur]) };
 }

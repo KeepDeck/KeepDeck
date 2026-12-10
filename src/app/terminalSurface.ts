@@ -42,9 +42,12 @@ export interface HoleCalls {
   found(findings: Findings): void;
 }
 
-/** A hole as its view's: `search` in it, until `release` lets it go. */
+/** A hole as its view's: `search` in it, whether the person's input
+ * through it reaches its program — every hole's does until it says — until
+ * `release` lets it go. */
 export interface Hole {
   search(search: Search): void;
+  input(on: boolean): void;
   release(): void;
 }
 
@@ -80,13 +83,14 @@ function measureScrims(): MeasuredScrim[] {
 }
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
- * text input, if it has one, what it calls on, and whether its view
- * selects anything and has a link under the pointer, as the view last
- * said. */
+ * text input, if it has one, whether the person's input through it reaches
+ * the program, what it calls on, and whether its view selects anything and
+ * has a link under the pointer, as the view last said. */
 interface HeldHole {
   element: HTMLElement;
   session: SessionId;
-  input: HTMLTextAreaElement | null;
+  textarea: HTMLTextAreaElement | null;
+  input: boolean;
   calls: HoleCalls;
   selects: boolean;
   link: boolean;
@@ -101,8 +105,8 @@ interface HeldHole {
  * resizes holes) asks for one frame. That frame measures every hole, the
  * scrims shown — a dialog's backdrop, a peek — and the stage and the dock
  * floating over it, and cuts the stage where the dock covers it; when the
- * layout — the holes, each as the dock cuts it, and the blur the scrims put
- * over them — differs from the last one sent — the first always does, so
+ * layout — the holes, each as the dock cuts it and taking input as it says,
+ * and the blur the scrims put over them — differs from the last one sent — the first always does, so
  * the display's start check has a layout to wait on — it is a new epoch:
  * the marker moved to it, and the layout sent unawaited, in the same frame,
  * so the display places it, blurred and cut as the page is, in the commit
@@ -111,7 +115,9 @@ interface HeldHole {
  * Each hole's text input is the terminal's: its keys as the classifier
  * sorts them, a composition while it lasts and the text it ends in, text an
  * input method or dictation puts in, a paste of the pasteboard, its focus —
- * each sent to the terminal in order, the input left empty. Where the
+ * each sent to the terminal in order, the input left empty — what the
+ * person writes naming the hole's view, so the terminal drops it while the
+ * layout lists the view without input (`Hole.input`). Where the
  * terminal says its caret stands, the input stands too, so an input
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
@@ -156,9 +162,10 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
     requested = false;
     if (claimed === null) return;
     const stage = document.querySelector<HTMLElement>(STAGE);
-    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session }]) => ({
+    const measured: MeasuredHole[] = Array.from(holes, ([view, { element, session, input }]) => ({
       view,
       session,
+      input,
       rect: rectOf(element),
       visibility: getComputedStyle(element).visibility,
       staged: stage?.contains(element) ?? false,
@@ -186,7 +193,7 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
 
   /** The hole's input to where `view`'s caret stands, in its cells. */
   function placeInput(view: ViewId, col: number, row: number): void {
-    const input = holes.get(view)?.input;
+    const input = holes.get(view)?.textarea;
     const cell = terminals.facts().cell;
     if (!input || cell === null) return;
     const box = cellBox(col, row, cell.metrics, cell.scale);
@@ -247,11 +254,11 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
   return {
     hole(element, session, calls) {
       const view = nextView++;
-      const input = element.querySelector("textarea");
-      const hole: HeldHole = { element, session, input, calls, selects: false, link: false };
+      const textarea = element.querySelector("textarea");
+      const hole: HeldHole = { element, session, textarea, input: true, calls, selects: false, link: false };
       holes.set(view, hole);
       resized.observe(element);
-      const letInputGo = input ? takeInput(input, view, hole) : () => {};
+      const letInputGo = textarea ? takeInput(textarea, view, hole) : () => {};
       // A view's pointer shows text until the view says otherwise.
       element.style.cursor = pointerCursor("text");
       const letPointerGo = takePointer(hole, view);
@@ -259,6 +266,11 @@ export function startTerminalSurface(terminals: TerminalWindow): TerminalSurface
       return {
         search(search) {
           if (holes.has(view)) searchTerminal(session, view, search).catch((thrown: unknown) => log.warn("web:terminal", `search: ${errorMessage(thrown)}`));
+        },
+        input(on) {
+          if (!holes.has(view) || hole.input === on) return;
+          hole.input = on;
+          request();
         },
         release() {
           if (!holes.delete(view)) return;
@@ -355,7 +367,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
   function flush(): void {
     const text = textarea.value;
     textarea.value = "";
-    if (text !== "") send(session, { kind: "text", text, submit: false, by: "person" });
+    if (text !== "") send(session, { kind: "text", text, submit: false, by: "person", view });
   }
 
   function endComposition(): void {
@@ -385,7 +397,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole):
   });
   on("paste", (event) => {
     event.preventDefault();
-    send(session, { kind: "pasteboard" });
+    send(session, { kind: "pasteboard", view });
   });
   on("copy", (event) => {
     if (!hole.selects) return;
@@ -474,7 +486,7 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
   on("pointerdown", (event) => element.setPointerCapture(event.pointerId));
   on("mousedown", (event) => {
     event.preventDefault();
-    hole.input?.focus({ preventScroll: true });
+    hole.textarea?.focus({ preventScroll: true });
     move();
     const verdict = pointer.down(fields(event), hole.link);
     switch (verdict.kind) {

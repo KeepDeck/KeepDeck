@@ -6,17 +6,22 @@ import type { Findings } from "../ipc/generated/terminal/Findings";
 import type { Input } from "../ipc/generated/terminal/Input";
 import type { Link } from "../ipc/generated/terminal/Link";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
+import type { ViewTerminal } from "../ipc/generated/terminal/ViewTerminal";
+import type { Claim } from "../ipc/terminal";
 import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
 
 // The terminal core's doors: what the surface sends each terminal, in order,
 // and what else it asks of them.
-const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], link: null as Link | null }));
+const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], laid: [] as ViewTerminal[][], link: null as Link | null }));
 vi.mock("../ipc/terminal", () => ({
   inputTerminal: (session: number, input: Input) => {
     core.sent.push({ session, input });
     return Promise.resolve("taken");
   },
-  layoutTerminals: () => Promise.resolve(),
+  layoutTerminals: (_layout: unknown, terminals: ViewTerminal[]) => {
+    core.laid.push(terminals);
+    return Promise.resolve();
+  },
   copyTerminal: (...args: unknown[]) => {
     core.asked.push(["copy", ...args]);
     return Promise.resolve({ kind: "text", lines: 1, bytes: 1 });
@@ -43,13 +48,14 @@ import { startTerminalSurface, type Hole, type HoleCalls } from "./terminalSurfa
 import type { TerminalWindow } from "./terminalWindow";
 
 /** A page life's terminals as the surface reads them, their facts told by
- * the case — the claim's answer never in, so the surface lays nothing out. */
-function windowTold() {
+ * the case — the claim's answer, unless a case gives one, never in, so the
+ * surface lays nothing out. */
+function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
   let facts = NO_FACTS;
   const listeners = new Set<(fact: TerminalFact) => void>();
   const terminals: TerminalWindow = {
-    claim: () => new Promise(() => {}),
-    claimed: () => new Promise(() => {}),
+    claim: () => answer,
+    claimed: () => answer,
     facts: () => facts,
     subscribe(listener) {
       listeners.add(listener);
@@ -134,7 +140,7 @@ describe("the terminal surface's holes, their text input", () => {
     vi.runAllTimers();
     expect(sent().slice(3)).toEqual([
       { kind: "compose", view: 1, text: "" },
-      { kind: "text", text: "你", submit: false, by: "person" },
+      { kind: "text", text: "你", submit: false, by: "person", view: 1 },
     ]);
     expect(hole.input.value).toBe("");
   });
@@ -144,9 +150,9 @@ describe("the terminal surface's holes, their text input", () => {
     typeInto(hole.input, "😀");
     typeInto(hole.input, "world", "insertReplacementText");
     expect(sent()).toEqual([
-      { kind: "text", text: "hello", submit: false, by: "person" },
-      { kind: "text", text: "😀", submit: false, by: "person" },
-      { kind: "text", text: "world", submit: false, by: "person" },
+      { kind: "text", text: "hello", submit: false, by: "person", view: 1 },
+      { kind: "text", text: "😀", submit: false, by: "person", view: 1 },
+      { kind: "text", text: "world", submit: false, by: "person", view: 1 },
     ]);
     expect(hole.input.value).toBe("");
   });
@@ -237,7 +243,7 @@ describe("the terminal surface's holes, their text input", () => {
   it("reads a paste in the terminal, from the pasteboard, and not in the input", () => {
     const paste = new Event("paste", { cancelable: true });
     hole.input.dispatchEvent(paste);
-    expect(sent()).toEqual([{ kind: "pasteboard" }]);
+    expect(sent()).toEqual([{ kind: "pasteboard", view: 1 }]);
     expect(paste.defaultPrevented).toBe(true);
   });
 
@@ -455,5 +461,52 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     frame();
     hole.element.dispatchEvent(mouse("mousedown", { clientX: 110, clientY: 70, button: 0, detail: 1 }));
     expect([pointed(), core.asked]).toEqual([[], []]);
+  });
+});
+
+describe("the terminal surface's frame", () => {
+  let told: ReturnType<typeof windowTold>;
+  let hole: { element: HTMLElement; input: HTMLTextAreaElement };
+  let held: Hole;
+  let frames: FrameRequestCallback[];
+
+  /** Run the frames asked for so far. */
+  const frame = () => {
+    for (const run of frames.splice(0)) run(0);
+  };
+  /** Each layout sent, as the views it lists and whether each takes input. */
+  const laid = () => core.laid.map((terminals) => terminals.map(({ view, input }) => [view, input]));
+
+  beforeEach(async () => {
+    core.laid.splice(0);
+    document.body.innerHTML = "";
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    told = windowTold(Promise.resolve({ kind: "claimed", marker: { width: 4, height: 4, period: 8 } }));
+    told.tell({ kind: "scale", scale: 2 });
+    told.tell({ kind: "cellMetrics", cell: { width: 16, height: 32 } });
+    hole = holeElement();
+    // Shown, as WebKit computes it: happy-dom computes no visibility.
+    hole.element.style.visibility = "visible";
+    hole.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 400, height: 200 });
+    held = startTerminalSurface(told.terminals).hole(hole.element, SESSION, NO_CALLS);
+    // The claim's answer is in: the first frame lays the hole out.
+    await Promise.resolve();
+    frame();
+  });
+
+  afterEach(() => {
+    held.release();
+    vi.unstubAllGlobals();
+  });
+
+  it("lays its hole out taking input until it says otherwise, and anew each time it says, in the same view", () => {
+    held.input(false);
+    frame();
+    held.input(false);
+    frame();
+    held.input(true);
+    frame();
+    expect(laid()).toEqual([[[1, true]], [[1, false]], [[1, true]]]);
   });
 });

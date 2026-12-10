@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, type RefCallback } from "react";
+import { useCallback, useContext, useEffect, useRef, type RefCallback } from "react";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { Search } from "../ipc/generated/terminal/Search";
 import type { Hole, HoleCalls, TerminalSurface } from "./terminalSurface";
@@ -13,12 +13,16 @@ function useTerminalSurface(): TerminalSurface {
 /** A hole `session`'s terminal shows through: its ref — the element is the
  * surface's hole while it is mounted, a view of its own, and let go when it
  * unmounts or shows another terminal — and `search` in its view while
- * there is one. What it calls on goes to the latest `calls`: new ones never
- * move the hole to another view. */
-export function useTerminalHole(session: SessionId, calls: HoleCalls): { ref: RefCallback<HTMLElement>; search(search: Search): void } {
+ * there is one. The person's input through it reaches the program while
+ * `input` says so, from the hole's first layout on; a change of `input`
+ * tells the hole it has, never moving it to another view. What it calls on
+ * goes to the latest `calls`: new ones never move the hole either. */
+export function useTerminalHole(session: SessionId, input: boolean, calls: HoleCalls): { ref: RefCallback<HTMLElement>; search(search: Search): void } {
   const surface = useTerminalSurface();
   const latest = useRef(calls);
   latest.current = calls;
+  const takes = useRef(input);
+  takes.current = input;
   const held = useRef<Hole | null>(null);
   const ref = useCallback(
     (element: HTMLElement | null) => {
@@ -29,6 +33,7 @@ export function useTerminalHole(session: SessionId, calls: HoleCalls): { ref: Re
         find: () => latest.current.find(),
         found: (findings) => latest.current.found(findings),
       });
+      hole.input(takes.current);
       held.current = hole;
       return () => {
         if (held.current === hole) held.current = null;
@@ -37,6 +42,9 @@ export function useTerminalHole(session: SessionId, calls: HoleCalls): { ref: Re
     },
     [surface, session],
   );
+  useEffect(() => {
+    held.current?.input(input);
+  }, [input]);
   const search = useCallback((search: Search) => held.current?.search(search), []);
   return { ref, search };
 }
