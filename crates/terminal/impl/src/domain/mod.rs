@@ -9,8 +9,8 @@
 //! scroll's arithmetic and the window's scroll gesture, each terminal's
 //! views (which show it, where each stands in its history, when each is
 //! drawn), what goes on the clipboard and its port, the port of the
-//! display its views are shown in, and the attempts its machines' timers
-//! name. Pure — no IO, no clock, no threads, no
+//! display its views are shown in, the attempts its machines' timers
+//! name, and a search of its lines and a view's search. Pure — no IO, no clock, no threads, no
 //! GPU, nothing of the infrastructure; `tests/domain_is_pure.rs` reads the
 //! source and holds it to that.
 
@@ -32,6 +32,7 @@ pub mod routes;
 #[cfg(test)]
 mod screen_for_tests;
 pub mod scroll;
+pub mod search;
 pub mod selection;
 pub mod terminal;
 pub mod theme;

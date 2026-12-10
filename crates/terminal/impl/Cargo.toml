@@ -21,6 +21,9 @@ ts-rs = "12"
 # The lifecycle's session id: the terminals are kept by it, and a view of
 # the page's layout names its terminal by it.
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
+# The search's needle: a query compiled to a regular expression, matched
+# with Unicode's classes and case folding — the line already in the lock.
+regex = "1"
 # The infrastructure only — the domain names none of these, and a test holds it
 # to that: the painter's GPU (Metal through wgpu, only the backend and shader
 # language it uses), its text shaping and rasterising, its instance bytes, and

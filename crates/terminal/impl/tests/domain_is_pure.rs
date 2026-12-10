@@ -3,8 +3,9 @@
 //! pure by its own test (its `tests/pure.rs`); serde, which reads the page's
 //! layout and writes the marker's format as the domain's data, and ts-rs,
 //! which types that data for the page; keepdeck-fsm, which its machines are
-//! written against; and the lifecycle's api, pure too, whose session id a
-//! view's terminal is named by.
+//! written against; the lifecycle's api, pure too, whose session id a
+//! view's terminal is named by; and regex, which compiles and matches a
+//! search's needle.
 
 use std::path::Path;
 
@@ -16,6 +17,7 @@ fn the_domain_names_nothing_that_does_io_and_nothing_of_the_infrastructure() {
             "keepdeck_fsm",
             "keepdeck_lifecycle_api",
             "keepdeck_vt",
+            "regex",
             "serde",
             "ts_rs",
         ],
