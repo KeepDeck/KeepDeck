@@ -394,11 +394,11 @@ fn every_door_that_names_a_view_the_page_let_go_refuses_it_and_its_terminal_hear
             bytes: 19
         }
     );
-    // The page lets V go: the display lets go of it.
+    // The page lets V go: the display forgets it.
     let mut layout = holes(&[]);
     layout.gone = vec![V];
     terminals.layout(layout, &[]);
-    assert_eq!(ears.expect(A).said, Said::Released);
+    assert_eq!(ears.expect(A).said, Said::Forgot);
     let none = Mods::default();
     for input in [
         key(A, PressKey::Enter),

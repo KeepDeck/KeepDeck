@@ -192,7 +192,7 @@ fn each_view_is_handed_on_taking_input_as_the_layout_says() {
 }
 
 #[test]
-fn a_view_let_go_loses_its_route_and_the_display_lets_go_of_it_if_it_had_one() {
+fn a_view_let_go_loses_its_route_and_the_display_forgets_it_if_it_had_one() {
     let mut routes = Routes::default();
     lay(&mut routes, &[shows(1, 10, 80, 24), shows(2, 20, 80, 24)]);
     // View 3 was never laid: every terminal hears it gone, the display
@@ -206,7 +206,7 @@ fn a_view_let_go_loses_its_route_and_the_display_lets_go_of_it_if_it_had_one() {
         [
             Effect::Lay(BTreeMap::from([(SessionId(20), vec![at(2, GRID)])])),
             Effect::Gone(vec![ViewId(1), ViewId(3)]),
-            Effect::Release(ViewId(1)),
+            Effect::Forget(ViewId(1)),
         ]
     );
     assert_eq!(routes.route(ViewId(1)), None);
@@ -225,7 +225,7 @@ fn a_view_only_hidden_keeps_its_route_when_another_is_let_go() {
         [
             Effect::Lay(Laid::new()),
             Effect::Gone(vec![ViewId(1)]),
-            Effect::Release(ViewId(1)),
+            Effect::Forget(ViewId(1)),
         ],
         "nothing of view 2"
     );

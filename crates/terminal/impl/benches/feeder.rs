@@ -94,6 +94,8 @@ mod measure {
         }
 
         fn release(&self, _: ViewId) {}
+
+        fn forget(&self, _: ViewId) {}
     }
 
     /// The terminals, and a word for every Frame they show.

@@ -8,8 +8,9 @@
 //!
 //! A view the page lets go — its hole left the page, not hidden — is gone
 //! for the rest of the page life ([`Routes::gone`]): its route goes in the
-//! layout that says so, every terminal hears it is gone, the display lets
-//! go of it if it was routed, and no later layout routes or lists it again.
+//! layout that says so, every terminal hears it is gone, the display
+//! forgets it if it was routed, and no later layout routes or lists it
+//! again.
 //! The page hands its views ids out ascending and never twice, so the gone
 //! ones are kept as runs of ids that follow one another: as many as the
 //! holes still on the page split them into, not one per view let go.
@@ -72,9 +73,9 @@ pub enum Effect {
     /// Tell every terminal these views are gone: each forgets whatever it
     /// holds of them. Asked only when a layout lets a view go.
     Gone(Vec<ViewId>),
-    /// The display lets go of this view: it was routed until the page let
-    /// it go.
-    Release(ViewId),
+    /// The display forgets this view: it was routed until the page let it
+    /// go.
+    Forget(ViewId),
 }
 
 impl Routes {
@@ -128,7 +129,7 @@ pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
             for &view in &gone {
                 next.let_go(view);
             }
-            let released: Vec<ViewId> = gone
+            let forgotten: Vec<ViewId> = gone
                 .iter()
                 .filter(|&&view| next.by_view.remove(&view).is_some())
                 .copied()
@@ -148,7 +149,7 @@ pub fn update(state: &Routes, event: Event) -> Next<Routes, Effect> {
             let told = (!gone.is_empty()).then_some(Effect::Gone(gone));
             let effects = told
                 .into_iter()
-                .chain(released.into_iter().map(Effect::Release));
+                .chain(forgotten.into_iter().map(Effect::Forget));
             effects.fold(to(next).run(Effect::Lay(laid)), Next::run)
         }
         Event::Forgot(session) => {

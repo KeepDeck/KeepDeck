@@ -149,6 +149,8 @@ mod measure {
         }
 
         fn release(&self, _: ViewId) {}
+
+        fn forget(&self, _: ViewId) {}
     }
 
     /// Waits until no Frame has come for [`QUIET`].

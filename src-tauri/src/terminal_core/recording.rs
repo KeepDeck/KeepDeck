@@ -21,6 +21,7 @@ pub enum Told {
     Place(Layout),
     Show(ViewId, Arc<Frame>),
     Release(ViewId),
+    Forget(ViewId),
 }
 
 /// The scale the recording display says its window is at.
@@ -79,6 +80,10 @@ impl TerminalDisplay for Recording {
 
     fn release(&self, view: ViewId) {
         (self.0)(Told::Release(view));
+    }
+
+    fn forget(&self, view: ViewId) {
+        (self.0)(Told::Forget(view));
     }
 }
 

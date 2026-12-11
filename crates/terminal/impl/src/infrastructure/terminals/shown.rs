@@ -5,9 +5,9 @@
 //! the route read and the display called under one lock, so no layout that
 //! moves the view and no new page life comes between the two; the page's
 //! layout is placed on the display under the same lock, as its routes are
-//! stepped — and a view the page let go is let go there in the same step —
-//! so place, connect, show and release reach the display in the order they
-//! were decided. A call that names a view reaches its terminal only if the
+//! stepped — and a view the page let go is forgotten there in the same
+//! step — so place, connect, show, release and forget reach the display in
+//! the order they were decided. A call that names a view reaches its terminal only if the
 //! page has not let the view go, checked and sent under the same lock, and
 //! a feeder tells the page of a view only while the view is routed to its
 //! terminal. It decides nothing: which view shows which terminal, and which
@@ -55,8 +55,8 @@ impl Shown {
 
     /// The page's views routed as `listed` lists them and the views
     /// `layout` lets go forgotten, `layout` placed on the display — if one
-    /// is attached — and the display letting go of each view let go that
-    /// was routed, then `then` hands each terminal its listed views, as the
+    /// is attached — and the display forgetting each view let go that was
+    /// routed, then `then` hands each terminal its listed views, as the
     /// routes lay them out, and the views let go: all before any feeder can
     /// show a Frame by the new routes, so the display has each layout
     /// before a Frame it shows, and no Frame of a view let go after.
@@ -69,7 +69,7 @@ impl Shown {
         let mut gate = lock(&self.0);
         let mut laid = Laid::new();
         let mut gone = Vec::new();
-        let mut released = Vec::new();
+        let mut forgotten = Vec::new();
         let event = Event::Laid {
             listed: listed.to_vec(),
             gone: layout.gone.clone(),
@@ -78,13 +78,13 @@ impl Shown {
             match effect {
                 Effect::Lay(each) => laid.extend(each),
                 Effect::Gone(views) => gone.extend(views),
-                Effect::Release(view) => released.push(view),
+                Effect::Forget(view) => forgotten.push(view),
             }
         }
         if let Some(display) = &gate.display {
             display.place(layout);
-            for view in released {
-                display.release(view);
+            for view in forgotten {
+                display.forget(view);
             }
         }
         then(laid, gone);

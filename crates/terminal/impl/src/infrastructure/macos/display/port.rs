@@ -13,9 +13,11 @@
 //! from another life's Frame; the old panes keep what they drew until the
 //! stage takes them away.
 //!
-//! A new page life, a layout and a view gone are the stage's: they wait in
-//! the mailbox, in order, with the views whose Frame has something for the
-//! main thread, and the main run loop is woken. The stage takes them at the
+//! A new page life, a layout and a view gone with its terminal are the
+//! stage's: they wait in the mailbox, in order, with the views whose Frame
+//! has something for the main thread, and the main run loop is woken. A
+//! view the page let go leaves the stage nothing: its Frame is forgotten,
+//! and its panes go with the layouts that list it. The stage takes them at the
 //! start of its next pass, before Core Animation's commit — for a call made
 //! on the main thread, the pass of the same turn.
 
@@ -96,6 +98,14 @@ impl TerminalDisplay for Port {
     fn release(&self, view: ViewId) {
         lock(&self.shared.latest).remove(&view);
         self.mailbox.post(Call::Release(view));
+    }
+
+    /// The Frame is forgotten at once, and nothing is left for the stage:
+    /// with no Frame, no pane is made for the view again, and the stage
+    /// drops the panes it has as it drops a hidden view's — in the commit
+    /// that places a layout no longer listing it.
+    fn forget(&self, view: ViewId) {
+        lock(&self.shared.latest).remove(&view);
     }
 }
 

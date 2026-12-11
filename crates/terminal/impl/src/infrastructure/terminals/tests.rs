@@ -75,6 +75,8 @@ pub(super) enum Said {
     Shown(Arc<Frame>),
     /// A view let go.
     Released,
+    /// A view the page let go, forgotten.
+    Forgot,
     /// A new page life.
     Connected,
     /// The page's layout, placed.
@@ -157,6 +159,10 @@ impl TerminalDisplay for Recorder {
 
     fn release(&self, view: ViewId) {
         self.0.say(SessionId(view.0), Said::Released);
+    }
+
+    fn forget(&self, view: ViewId) {
+        self.0.say(SessionId(view.0), Said::Forgot);
     }
 }
 
@@ -534,16 +540,18 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
 }
 
 /// What the display is told, as a test reads its order: a layout placed
-/// with the views it lets go, a view's Frame shown, a view let go.
+/// with the views it lets go, a view's Frame shown, a view let go with its
+/// terminal, a view the page let go forgotten.
 #[derive(Debug, PartialEq)]
 enum Told {
     Placed(Vec<ViewId>),
     Shown(u64),
     Released(u64),
+    Forgot(u64),
 }
 
 #[test]
-fn a_view_let_go_is_let_go_on_the_display_in_its_layout_s_step_and_shows_nothing_after() {
+fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_nothing_after() {
     let told = Arc::new(Mutex::new(Vec::new()));
     let (terminals, mut ears) = terminals_with({
         let told = Arc::clone(&told);
@@ -552,6 +560,7 @@ fn a_view_let_go_is_let_go_on_the_display_in_its_layout_s_step_and_shows_nothing
                 Said::Placed(layout) => Told::Placed(layout.gone.clone()),
                 Said::Shown(_) => Told::Shown(session.0),
                 Said::Released => Told::Released(session.0),
+                Said::Forgot => Told::Forgot(session.0),
                 _ => return,
             };
             lock(&told).push(call);
@@ -587,7 +596,7 @@ fn a_view_let_go_is_let_go_on_the_display_in_its_layout_s_step_and_shows_nothing
     let mut layout = holes(&listed);
     layout.gone = vec![ViewId(2)];
     terminals.layout(layout, &listed);
-    assert_eq!(ears.expect(B).said, Said::Released, "view 2 let go");
+    assert_eq!(ears.expect(B).said, Said::Forgot, "view 2 forgotten");
     assert_eq!(
         ears.expect(A).said,
         wrote(b"\x1b[O"),
@@ -600,12 +609,12 @@ fn a_view_let_go_is_let_go_on_the_display_in_its_layout_s_step_and_shows_nothing
         lock(&told)[..],
         [
             Told::Placed(vec![ViewId(2)]),
-            Told::Released(2),
+            Told::Forgot(2),
             Told::Shown(1)
         ],
-        "let go right after its layout is placed, and nothing shown in it after"
+        "forgotten right after its layout is placed, and nothing shown in it after"
     );
-    // A released lets go of view 1 alone: view 2 is let go once.
+    // A released lets go of view 1 alone: view 2 is not let go again.
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));

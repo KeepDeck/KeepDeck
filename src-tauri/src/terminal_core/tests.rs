@@ -119,6 +119,7 @@ enum Call {
     /// A view's Frame, as text.
     Show(ViewId, String),
     Release(ViewId),
+    Forget(ViewId),
 }
 
 impl From<&Told> for Call {
@@ -129,6 +130,7 @@ impl From<&Told> for Call {
             Told::Place(layout) => Call::Place(layout.clone()),
             Told::Show(view, frame) => Call::Show(*view, recording::text(frame)),
             Told::Release(view) => Call::Release(*view),
+            Told::Forget(view) => Call::Forget(*view),
         }
     }
 }

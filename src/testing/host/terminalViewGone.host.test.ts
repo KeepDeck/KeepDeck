@@ -33,16 +33,17 @@ describe("a terminal view the page lets go, on the app itself", () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
 
-  /** Where on the tape the display was told to let `view` go, from `mark`
-   * on; -1 while it was not. */
-  const releasedAt = (view: ViewId, mark: number): number =>
+  /** Where on the tape the display was told `call` of `view` — "forget" a
+   * view the page let go, "release" one gone with its terminal — from
+   * `mark` on; -1 while it was not. */
+  const toldAt = (call: "forget" | "release", view: ViewId, mark: number): number =>
     host().tape.findIndex(({ way, line }, at) => {
-      if (at < mark || way !== "← host" || !line.includes('"display":"release"')) return false;
+      if (at < mark || way !== "← host" || !line.includes(`"display":"${call}"`)) return false;
       const said: unknown = JSON.parse(line);
       return typeof said === "object" && said !== null && "view" in said && said.view === view;
     });
 
-  it("is let go on the display in the layout that tells it, and nothing names it after, its terminal shown on in the view that stays", async () => {
+  it("is forgotten on the display in the layout that tells it, and nothing names it after, its terminal shown on in the view that stays", async () => {
     const start = host().tape.length;
     const d = (deck = await startDeck(host()));
     await d.workspaceUp();
@@ -86,24 +87,24 @@ while :; do i=$((i+1)); printf '\r\ntick %d' "$i"; sleep 0.05; done`),
         expect(laid(host(), hiding).map(({ layout }) => [layout.shown.map((placed) => placed.view), layout.gone])).toEqual([[[1], []]]);
       }
       // Let go — the fifth while hidden, which moves nothing on the page —
-      // and told the core in the next layout, the display letting go of its
-      // view in that layout's step.
+      // and told the core in the next layout, the display forgetting its
+      // view in that layout's step: its panes go as that layout is placed.
       const letting = host().tape.length;
       hole.release();
       element.remove();
-      await until(`view ${view} let go on the display`, () => releasedAt(view, letting) >= 0);
+      await until(`view ${view} forgotten on the display`, () => toldAt("forget", view, letting) >= 0);
       const told = laid(host(), letting);
       expect(told.map(({ layout }) => [layout.shown.map((placed) => placed.view), layout.gone])).toEqual([[[1], [view]]]);
       const calls = displayed(host(), letting);
       const placedAt = calls.findIndex((call) => call.display === "place" && call.epoch === told[0].layout.epoch);
-      expect(calls[placedAt + 1]).toEqual({ display: "release", view });
+      expect(calls[placedAt + 1]).toEqual({ display: "forget", view });
       // Every door that names it refuses it.
       expect(await inputTerminal(session.id, { kind: "focus", view, on: true })).toBe("viewGone");
       expect(await selectTerminal(session.id, view, "all")).toBe("viewGone");
       expect(await searchTerminal(session.id, view, { kind: "end" })).toBe("viewGone");
       expect(await copyTerminal(session.id, view)).toEqual({ kind: "nothing" });
       expect(await terminalLink(session.id, view, { x: 8, y: 8 })).toBeNull();
-      letGo.push({ view, at: releasedAt(view, letting) });
+      letGo.push({ view, at: toldAt("forget", view, letting) });
     }
 
     // The program prints on, shown in the view that stays; no view let go is
@@ -118,10 +119,11 @@ while :; do i=$((i+1)); printf '\r\ntick %d' "$i"; sleep 0.05; done`),
     expect(laid(host(), start).flatMap(({ layout }) => layout.gone ?? [])).toEqual([2, 3, 4, 5, 6, 7]);
 
     // The session released: its terminal lets go of the view that stays,
-    // and of none let go before.
+    // and of none the page let go before.
     const releasing = host().tape.length;
     expect(await session.release()).toBe("freed");
-    await until("the view that stays let go, its terminal freed", () => releasedAt(1, releasing) >= 0 && heardFrom(host(), releasing).some((fact) => JSON.stringify(fact) === JSON.stringify({ kind: "freed", session: session.id })));
-    expect(displayed(host(), start).flatMap((call) => (call.display === "release" ? [call.view] : []))).toEqual([2, 3, 4, 5, 6, 7, 1]);
+    await until("the view that stays let go, its terminal freed", () => toldAt("release", 1, releasing) >= 0 && heardFrom(host(), releasing).some((fact) => JSON.stringify(fact) === JSON.stringify({ kind: "freed", session: session.id })));
+    const views = (call: "forget" | "release") => displayed(host(), start).flatMap((said) => (said.display === call ? [said.view] : []));
+    expect([views("forget"), views("release")]).toEqual([[2, 3, 4, 5, 6, 7], [1]]);
   });
 });

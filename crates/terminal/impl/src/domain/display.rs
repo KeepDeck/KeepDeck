@@ -36,6 +36,12 @@ pub trait TerminalDisplay: Send + Sync {
 
     /// `view` is gone: its Frame is forgotten and its panes go.
     fn release(&self, view: ViewId);
+
+    /// The page let `view` go, in the layout placed last: its Frame is
+    /// forgotten at once, and its panes go in the commit that places a
+    /// layout that no longer lists it — as a hidden view's do — so its hole
+    /// is never shown empty while the page still shows it.
+    fn forget(&self, view: ViewId);
 }
 
 /// One refresh of the display: `at` is when the frame drawn for it shows,

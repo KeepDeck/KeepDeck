@@ -66,7 +66,8 @@ of it comes.
 
 The display is a port of the domain too, `TerminalDisplay`: a new page
 life (`connect`), the page's layout of one epoch (`place`), a view's latest
-Frame (`show`), a view gone (`release`). Any thread may call it, and the
+Frame (`show`), a view gone with its terminal (`release`), a view the page
+let go (`forget`). Any thread may call it, and the
 calls take effect in the order they were made. On macOS `Display::port()`
 implements it: a Frame shown goes to the render thread at once and is
 drawn on the display's next tick if it differs from the one the view
@@ -76,8 +77,10 @@ refresh shows — and the ticks go on until the glide stops, so a glide
 costs the terminal one Frame, not one a refresh. The main thread is woken
 for a Frame only when it has work there —
 a view's first Frame, which its panes are made from, or a new background.
-A layout, a new page life and a view gone wait for the stage's next pass,
-in order, before Core Animation's commit.
+A layout, a new page life and a view gone with its terminal wait for the
+stage's next pass, in order, before Core Animation's commit; a view the
+page let go leaves the stage nothing — its Frame forgotten, its panes go
+as the layouts that list it go.
 
 The page's layout says which view shows which terminal at what size in
 cells (`ViewTerminal`, in the domain's layout), and `Routes` keep which
@@ -85,7 +88,9 @@ terminal each view shows: the one it is listed with first, still while it
 is hidden. A hole that leaves the page — let go, not merely hidden — is
 said in the next layout (`Layout.gone`), and its view is gone for the rest
 of the page life: in that layout's step the routes forget its route and
-the display lets go of its Frame and its panes, every terminal's views
+the display its Frame — its panes go in the commit that places that
+layout, as a hidden view's do, so its hole never shows empty while the
+page still shows it — every terminal's views
 machine forgets its row — its place, selection, search, glide, the focus
 and the caret, the program hearing the focus lost if it heard it — its
 screen keeps none of its rows from packing, though no frame closes, and no

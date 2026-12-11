@@ -264,7 +264,7 @@ fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
         &mut ears,
         |said| matches!(said, Said::Out(Out::Fact(Fact::Title(title))) if title == "two"),
     );
-    assert!(heard.contains(&Said::Released), "V let go: {heard:?}");
+    assert!(heard.contains(&Said::Forgot), "V forgotten: {heard:?}");
     assert!(
         !heard
             .iter()

@@ -130,6 +130,7 @@ fn displayed(told: Told) {
             json!({ "display": "show", "view": view.0, "text": text(&frame) })
         }
         Told::Release(view) => json!({ "display": "release", "view": view.0 }),
+        Told::Forget(view) => json!({ "display": "forget", "view": view.0 }),
     });
 }
 
