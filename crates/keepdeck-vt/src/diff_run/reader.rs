@@ -4,7 +4,7 @@
 //! and the sequences after which the replay looks at the screen.
 
 use super::classify::Rules;
-use crate::emulator::apply::{count, DCH, DECDC, DECSED, DECSTR, ED, REP, RIS, SGR, SL};
+use crate::emulator::apply::{count, DCH, DECDC, DECSED, DECSTR, ED, REP, RIS, SGR, SL, SU};
 use crate::parser::{Action, Flow, Params, Parser};
 use crate::width;
 
@@ -44,6 +44,8 @@ pub(super) enum Marked {
     DeleteChars(usize),
     /// SL or DECDC: the region's rows moved `count` cells left.
     ShiftLeft(usize),
+    /// SU: the region's rows scrolled up `count` times.
+    ScrollUp(usize),
 }
 
 impl Reader {
@@ -107,6 +109,7 @@ impl Reader {
                         ED | DECSED if params.get(0) == 1 => marked = Some(Marked::Ed1),
                         DCH => marked = Some(Marked::DeleteChars(times())),
                         SL | DECDC => marked = Some(Marked::ShiftLeft(times())),
+                        SU => marked = Some(Marked::ScrollUp(times())),
                         _ => {}
                     }
                     tail.clear();

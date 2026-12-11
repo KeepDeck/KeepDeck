@@ -226,6 +226,10 @@ pub(crate) struct Marks {
     /// cluster with a drift was printed, and no point has matched fully
     /// since.
     pub(crate) displaced: bool,
+    /// The rows the SUs run on the main buffer may have sent into our
+    /// history, each SU's count at most the screen's rows (see
+    /// `su-to-history`).
+    pub(crate) su_rows: usize,
 }
 
 /// Replays `stream` and compares it with `reference` at every quiet point.
@@ -488,9 +492,9 @@ fn track_xterm_alt(
 }
 
 /// Feeds `bytes` to `em`, stopping after each sequence `reader` marks to
-/// note what it did: the lines an ED1 in the last column sets apart, and how
-/// far DCH, SL and DECDC moved alternate lines left. Returns what the bytes
-/// printed.
+/// note what it did: the lines an ED1 in the last column sets apart, how
+/// far DCH, SL and DECDC moved alternate lines left, and the rows SU may
+/// have sent into the history. Returns what the bytes printed.
 fn feed(
     em: &mut VtEmulator,
     reader: &mut Reader,
@@ -512,6 +516,9 @@ fn feed(
                 *marks.alt_shifts.entry(cursor_line(em)).or_default() += count;
             }
             Some(Marked::ShiftLeft(count)) if alt => marks.alt_shift_all += count,
+            Some(Marked::ScrollUp(count)) if !alt => {
+                marks.su_rows += count.min(em.view().visible_rows());
+            }
             _ => {}
         }
     }

@@ -54,6 +54,9 @@ pub(crate) enum Improvement {
     /// a resize that gives it rows brings them back down. The alternate
     /// buffer has no scrollback, and keepdeck-vt's keeps none.
     AltKeepsNoHistory,
+    /// SU on the main buffer with its region at the top sends the rows it
+    /// scrolls into the history, as a line feed does; xterm drops them.
+    SuToHistory,
 }
 
 impl Class {
@@ -72,6 +75,7 @@ impl Class {
                 "improvement:sgr59-default-underline"
             }
             Self::Improvement(Improvement::AltKeepsNoHistory) => "improvement:alt-keeps-no-history",
+            Self::Improvement(Improvement::SuToHistory) => "improvement:su-to-history",
             Self::Unclassified => "unclassified",
         }
     }
@@ -229,6 +233,20 @@ pub(crate) fn classify(frame: &Frame<'_>, marks: &mut Marks) -> Vec<(Item, Class
         for found in &mut found {
             if found.1 == Class::Unclassified && movable(&found.0) {
                 found.1 = Class::Improvement(Improvement::Ed1WrapBelowCursor);
+            }
+        }
+    }
+    // SU sent our history rows xterm's dropped: the history read with them
+    // taken out.
+    let screen = screen_rows(ours);
+    let open_history = |found: &(Item, Class, String)| {
+        let history_row = matches!(found.0, Item::Row(from_end) if from_end >= screen);
+        found.1 == Class::Unclassified && (history_row || found.0 == Item::History)
+    };
+    if found.iter().any(open_history) && su_kept(frame, &rules, marks) {
+        for found in &mut found {
+            if open_history(found) {
+                found.1 = Class::Improvement(Improvement::SuToHistory);
             }
         }
     }
@@ -718,6 +736,27 @@ pub(crate) fn displaced(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> 
         (0, left) => at_limit(frame.ours) || above(left, &theirs),
         _ => false,
     }
+}
+
+/// `su-to-history`: our history holds more rows than xterm's, and xterm's
+/// history lines are ours in order (each the same, or apart in widths
+/// only) with lines taken out, no more than the rows the SUs asked for: a
+/// row SU sent is a line or a piece of one, which a reflow keeps.
+fn su_kept(frame: &Frame<'_>, rules: &Rules<'_>, marks: &Marks) -> bool {
+    let (ours, theirs) = (frame.ours, frame.theirs);
+    if ours.alt || ours.history <= theirs.history {
+        return false;
+    }
+    let mine = logical(&ours.lines[..ours.history], Some(frame.ids));
+    let xterm = logical(&theirs.lines[..theirs.history], None);
+    if mine.len() > xterm.len() + marks.su_rows {
+        return false;
+    }
+    let mut mine = mine.iter().rev();
+    xterm
+        .iter()
+        .rev()
+        .all(|line| mine.any(|candidate| rules.explained(&candidate.cells, &line.cells)))
 }
 
 /// Whether `shot`'s history holds all it can: the alternate buffer keeps

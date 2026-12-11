@@ -46,34 +46,19 @@ impl Ring {
 }
 
 impl Screen {
-    /// One row up within the scroll region: the line feed, the index and the
-    /// wrap at the region's bottom. A region at the top sends its first row
-    /// above the screen — into the history on the main buffer, out on the
-    /// alternate one — and opens a blank row in `fill` after its bottom; any
-    /// other region turns in place.
+    /// One row up within the scroll region: the line feed, the index, the
+    /// wrap and SU at the region's bottom. The main buffer's region at the
+    /// top sends its first row above the screen, into the history, where
+    /// the row after it still continues it; any other region's first row
+    /// leaves. A blank row in `fill` opens after the region's bottom.
     pub(crate) fn scroll(&mut self, fill: &Cell, wrapped: bool) {
         let history = self.ring.history();
-        let cols = self.cols;
-        if self.top == 0 {
-            let bottom = history + self.bottom;
-            if self.store.is_none() && bottom == self.ring.lines.len() - 1 {
-                // The top row leaves and comes back as the blank.
-                let mut row = self.ring.lines.pop_front().unwrap_or_default();
-                row.reset(cols, fill, wrapped);
-                self.ring.lines.push_back(row);
-            } else {
-                let row = self.ring.blank(cols, fill, wrapped);
-                self.ring.lines.insert(bottom + 1, row);
-                self.settle(&[]);
-            }
+        if self.top == 0 && self.store.is_some() {
+            let row = self.ring.blank(self.cols, fill, wrapped);
+            self.ring.lines.insert(history + self.bottom + 1, row);
+            self.settle(&[]);
         } else {
-            let mut row = self
-                .ring
-                .lines
-                .remove(history + self.top)
-                .unwrap_or_default();
-            row.reset(cols, fill, wrapped);
-            self.ring.lines.insert(history + self.bottom, row);
+            self.rotate_up(history + self.top, history + self.bottom, fill, wrapped);
         }
         self.mark_scrolled();
     }
@@ -97,21 +82,12 @@ impl Screen {
         }
     }
 
-    /// SU (`CSI Ps S`): the region's rows move up `count` times; nothing
-    /// reaches the history, and the new rows at the bottom are in `fill`.
+    /// SU (`CSI Ps S`): `count` scrolls, each a line feed's at the region's
+    /// bottom, no more than the region has rows; the cursor stays.
     pub(crate) fn scroll_up(&mut self, count: usize, fill: &Cell) {
-        let count = count.min(self.bottom - self.top + 1);
-        let history = self.ring.history();
-        for _ in 0..count {
-            let mut row = self
-                .ring
-                .lines
-                .remove(history + self.top)
-                .unwrap_or_default();
-            row.reset(self.cols, fill, false);
-            self.ring.lines.insert(history + self.bottom, row);
+        for _ in 0..count.min(self.bottom - self.top + 1) {
+            self.scroll(fill, false);
         }
-        self.mark_rows(self.top, self.bottom);
     }
 
     /// SD (`CSI Ps T`): the region's rows move down `count` times; the new
@@ -133,10 +109,11 @@ impl Screen {
         self.ring.lines.insert(at, row);
     }
 
-    /// The line at `at` leaves and a blank in `fill` comes in at `bottom`.
-    pub(super) fn rotate_up(&mut self, at: usize, bottom: usize, fill: &Cell) {
+    /// The line at `at` leaves and a blank in `fill`, continuing the row
+    /// above when `wrapped`, comes in at `bottom`.
+    pub(super) fn rotate_up(&mut self, at: usize, bottom: usize, fill: &Cell, wrapped: bool) {
         let mut row = self.ring.lines.remove(at).unwrap_or_default();
-        row.reset(self.cols, fill, false);
+        row.reset(self.cols, fill, wrapped);
         self.ring.lines.insert(bottom, row);
     }
 }

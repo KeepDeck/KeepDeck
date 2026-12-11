@@ -303,7 +303,7 @@ impl Screen {
         }
         let history = self.history();
         for _ in 0..count.min(self.bottom - self.top + 1) {
-            self.rotate_up(history + self.y, history + self.bottom, fill);
+            self.rotate_up(history + self.y, history + self.bottom, fill, false);
         }
         self.mark_rows(self.y, self.bottom);
         self.x = 0;

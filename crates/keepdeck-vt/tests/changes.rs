@@ -64,7 +64,8 @@ fn a_line_feed_onto_a_continuation_row_marks_it() {
 #[test]
 fn su_sd_il_dl_ri_mark_moved_rows() {
     for (bytes, expected) in [
-        (&b"\x1b[S"[..], vec![0, 1, 2, 3]),
+        // SU scrolls as a line feed does: the rows keep their numbers.
+        (&b"\x1b[S"[..], vec![4]),
         (b"\x1b[T", vec![0, 1, 2, 3]),
         (b"\x1b[3;1H\x1b[L", vec![2, 3]),
         (b"\x1b[3;1H\x1b[M", vec![2, 3]),

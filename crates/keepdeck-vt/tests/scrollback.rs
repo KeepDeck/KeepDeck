@@ -1,9 +1,11 @@
 //! The history: what a scroll sends into it, its limit, and the line numbers
 //! that run on past evicted lines (`BufferService.scroll`).
 
-use keepdeck_vt::{LineNo, RowId, TermColor};
+use keepdeck_vt::{LineNo, RowId, TermColor, VtEmulator};
 
-use crate::support::{cell, emulator, feed, held_lines, held_texts, screen, screen_text};
+use crate::support::{
+    cell, cursor, emulator, feed, held_lines, held_text, held_texts, screen, screen_text,
+};
 
 /// `count` numbered lines, one per row.
 fn lines(count: usize) -> Vec<u8> {
@@ -65,10 +67,61 @@ fn scroll_region_at_top_with_bottom_above_last_row_pushes_top_into_history() {
 }
 
 #[test]
-fn su_never_reaches_history() {
-    let em = screen(4, 2, 10, b"a\r\nb\x1b[2S");
-    assert_eq!(em.view().held(), 2);
-    assert_eq!(screen_text(&em), ["", ""]);
+fn su_scrolls_as_line_feeds_at_the_region_s_bottom_do() {
+    let lines = |em: &mut VtEmulator| (held_lines(em), held_texts(em), cursor(em));
+    let mut su = screen(4, 3, 10, b"a\r\nb\r\nc\x1b[2S");
+    let mut fed = screen(4, 3, 10, b"a\r\nb\r\nc\n\n");
+    assert_eq!(held_texts(&su), ["a", "b", "c", "", ""]);
+    assert_eq!(cursor(&su), (2, 1), "the cursor stays");
+    assert_eq!(lines(&mut su), lines(&mut fed));
+}
+
+#[test]
+fn su_s_new_rows_are_in_the_erase_fill() {
+    let em = screen(4, 2, 10, b"a\x1b[44m\x1b[S");
+    assert_eq!(cell(&em, 1, 0).bg(), TermColor::Indexed(4));
+}
+
+#[test]
+fn su_scrolls_no_more_than_the_region_s_rows() {
+    let em = screen(4, 3, 100, b"a\r\nb\r\nc\x1b[9999S");
+    assert_eq!(held_texts(&em), ["a", "b", "c", "", "", ""]);
+    let em = screen(4, 3, 100, b"\x1b[1;2ra\r\nb\x1b[3;1Hc\x1b[9999S");
+    assert_eq!(held_texts(&em), ["a", "b", "", "", "c"]);
+}
+
+#[test]
+fn su_on_the_alternate_screen_or_below_a_top_margin_drops_rows() {
+    let mut em = screen(4, 2, 10, b"x\x1b[?1049ha\r\nb\x1b[2S");
+    assert_eq!(held_texts(&em), ["", ""]);
+    feed(&mut em, b"\x1b[?1049l");
+    assert_eq!(held_texts(&em), ["x", ""], "the main history keeps nothing");
+    let em = screen(4, 4, 10, b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[S");
+    assert_eq!(held_texts(&em), ["a", "c", "", "d"]);
+}
+
+#[test]
+fn a_line_su_splits_stays_one_line() {
+    // `abcd` goes into the history and `ef`, which continues it, stays on
+    // the screen, still continuing it: copy reads one line, and a resize
+    // keeps it whole.
+    let mut em = screen(4, 3, 10, b"x\r\nabcdef\r\n\x1b[S");
+    assert_eq!(screen_text(&em), ["ef", "", ""]);
+    let lines = [(0, "x".to_string()), (1, "abcdef".to_string())];
+    assert_eq!(held_lines(&mut em)[..2], lines);
+    em.resize(6, 3);
+    assert_eq!(held_lines(&mut em)[..2], lines);
+}
+
+#[test]
+fn a_scrolled_back_view_stays_on_its_row_over_su_as_over_a_line_feed() {
+    for bytes in [&b"\x1b[S"[..], b"\n"] {
+        let mut em = screen(4, 3, 10, b"a\r\nb\r\nc");
+        let anchor = em.view().rows(1..2).next().expect("row b").id;
+        feed(&mut em, bytes);
+        let at = em.view().index_of(anchor);
+        assert_eq!(held_text(&em, at), "b", "{bytes:?}");
+    }
 }
 
 #[test]

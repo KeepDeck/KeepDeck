@@ -1875,3 +1875,73 @@ fn kept_alternate_lines_do_not_excuse_a_cursor_moved_along_its_row() {
         ]
     );
 }
+
+// --- su-to-history ---------------------------------------------------------
+
+/// Narrow rows, each a line, on a screen of the last two.
+fn lines_of(texts: &[&str]) -> Shot {
+    let lines = texts.iter().map(|text| row(false, narrow(text))).collect();
+    shot(false, lines, 2)
+}
+
+const SU: Class = Class::Improvement(Improvement::SuToHistory);
+
+#[test]
+fn su_class_takes_out_no_more_lines_than_the_sus_asked_for() {
+    // Ours keeps `s` and `t`, scrolled off by SU; xterm's history is `a`.
+    let ours = lines_of(&["a", "s", "t", "x", "y"]);
+    let theirs = |history: &str, last: &str| lines_of(&[history, "x", last]);
+    let all = |class| {
+        vec![
+            (Item::Row(4), class),
+            (Item::Row(3), class),
+            (Item::Row(2), class),
+            (Item::History, class),
+        ]
+    };
+    for (theirs, asked, expected) in [
+        (theirs("a", "y"), 2, all(SU)),
+        (theirs("a", "y"), 1, all(Class::Unclassified)),
+        (theirs("b", "y"), 2, all(Class::Unclassified)),
+        (
+            theirs("a", "z"),
+            2,
+            [vec![(Item::Row(0), Class::Unclassified)], all(SU)].concat(),
+        ),
+    ] {
+        let mut marks = Marks {
+            su_rows: asked,
+            ..Marks::default()
+        };
+        let mut found = classes(&ours, &theirs, &BTreeMap::new(), &mut marks);
+        found.sort_by_key(|(item, _)| format!("{item:?}"));
+        let mut expected = expected;
+        expected.sort_by_key(|(item, _)| format!("{item:?}"));
+        assert_eq!(found, expected, "asked {asked}");
+    }
+}
+
+#[test]
+fn only_an_su_counts_rows_into_the_history() {
+    // xterm's history is ours with the two rows the scroll sent taken out.
+    for (bytes, expected) in [
+        ("a\r\nb\r\nc\x1b[2S", SU),
+        ("a\r\nb\r\nc\n\n", Class::Unclassified),
+    ] {
+        let stream = Stream {
+            cols: 3,
+            rows: 3,
+            scrollback: 10,
+            steps: vec![self::bytes(bytes), Step::Quiet],
+        };
+        let found = altered(&stream, BTreeMap::new(), |theirs| {
+            theirs.lines.drain(..2);
+            theirs.history = 0;
+        });
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|(_, class)| *class == expected),
+            "{bytes:?}: {found:?}"
+        );
+    }
+}

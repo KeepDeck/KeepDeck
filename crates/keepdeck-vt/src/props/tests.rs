@@ -896,12 +896,12 @@ fn a_cluster_a_narrowing_cuts_compares_with_the_padding_it_was_written_with() {
 
 #[test]
 fn the_reflow_check_joins_a_continuing_line_only_when_the_width_changes() {
-    // `x` goes to the history; the SU deletes `abcd`, the screen's first
-    // row, and leaves `ef`, which continued it, first in the ring: a line
-    // of its own, continuing `x`. A resize to another width takes `x` back
-    // into the ring and joins the two; one to the current size does
-    // nothing, and the two stay apart.
-    let stream = b"x\r\nabcdef\r\n\x1b[S";
-    reflow_keeps_lines(setup_of(4, 3, 10), stream, 5).expect("another width");
-    reflow_keeps_lines(setup_of(4, 3, 10), stream, 4).expect("the current size");
+    // A line of 300 rows goes to the history in a piece of `PIECE` rows,
+    // and its rest, first in the ring, is a line of its own, continuing the
+    // piece. A resize to another width takes the piece back into the ring
+    // and joins the two; one to the current size does nothing, and the two
+    // stay apart.
+    let stream = ["a".repeat(4 * 300).as_bytes(), b"\r\n"].concat();
+    reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 5).expect("another width");
+    reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 4).expect("the current size");
 }
