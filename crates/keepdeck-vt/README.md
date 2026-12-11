@@ -90,7 +90,23 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
 - The screen is xterm's `Buffer`: a ring of rows, the cursor with its
   pending wrap, the scroll region, tab stops, the saved cursor, the wrapped
   flags, and the main and alternate buffers. A resize rewraps the main
-  buffer's wrapped lines as xterm's reflow does.
+  buffer's wrapped lines as xterm's reflow does. It departs from xterm on
+  purpose in two places:
+  - SU is the scroll a line feed does at the region's bottom, `count` times
+    and no more than the region's rows, the cursor staying where it is. With
+    the region at the top of the main buffer its first rows go into the
+    history, under its limit, as a line feed sends them; xterm drops them.
+    On the alternate buffer, and in a region below a top margin, they
+    leave.
+  - A row continues the row above only while that row is the one it
+    wrapped from. IL, DL, SD, RI at the region's top and a scroll that
+    keeps no history end the continuation of each row they stand under
+    another: the row moved up into a gap, the row pushed down below the
+    rows put in, and the first row below the region. Neither copy nor a
+    resize joins two lines that never were one; xterm keeps the flag and
+    joins them. Rows a scroll sends into the history keep their
+    continuation, blank rows come in continuing nothing, and the ring's
+    first row keeps its flag while no line is held above it.
 - The main buffer's history is a line store: a line that leaves the screen
   whole is kept once, as its UTF-8 text, its style runs over a palette its
   block shares, and where its wide clusters fell, and laid out again at any
@@ -224,10 +240,21 @@ Every divergence falls in one class:
   — or blanks the tail of a pair keepdeck-vt holds whole),
   `utf8-split-after-80` (xterm loses a character whose UTF-8 sequence a
   chunk split after a held `0x80`), `sgr59-default-underline` (SGR 59
-  reads back as white in xterm) and `alt-keeps-no-history` (xterm's
+  reads back as white in xterm), `alt-keeps-no-history` (xterm's
   alternate buffer, made shorter while hidden, keeps lines above its
   screen and brings them back when it grows: only where its rows and its
-  cursor stand that many rows lower).
+  cursor stand that many rows lower), `su-to-history` (keepdeck-vt's
+  history holds the lines an SU sent there, which xterm's SU drops: only
+  the lines the replay saw an SU send since a point last matched fully,
+  every other history line paired with xterm's from the last, xterm's
+  older lines left over only where keepdeck-vt's history is at its limit)
+  and `continuation-cut` (a row keepdeck-vt parted from the row above
+  where xterm's still continues it, only while rows can part: since an
+  IL, DL, SD or an RI on the screen's top row, or in a region short of
+  the screen, until a point matches fully. Before a width change only the
+  flag differs; after one, xterm's lines are keepdeck-vt's joined where
+  blanks run to the end of a row at a width the screen had since, and
+  what that join moved).
 
 One difference has no class and no committed stream: DECRC goes back to
 the place on the screen DECSC saved, as DEC defines them, where xterm goes
