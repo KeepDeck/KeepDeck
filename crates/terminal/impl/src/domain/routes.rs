@@ -64,7 +64,9 @@ pub enum Event {
 /// to show, each taking input or not.
 pub type Laid = BTreeMap<SessionId, Vec<Listed>>;
 
-/// What the routes ask, in order.
+/// What the routes ask: none waits on another, and in any order they end
+/// alike — a terminal forgets a view gone whether it hears its new views
+/// before or after, and none of them lists one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Tell each terminal its views as laid out now, none listed twice — a
